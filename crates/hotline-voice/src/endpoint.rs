@@ -503,7 +503,8 @@ const SHORT_UTTERANCE_WORDS: usize = 4;
 /// leading into more, a single word only if it is a whole answer. Either
 /// way, a sentence whose last words are "to" and a verb ("Remind me to
 /// call") is waiting for its object, and one ending on an article,
-/// conjunction, preposition or filler is unfinished whatever follows it.
+/// conjunction, preposition or filler is unfinished whatever follows it,
+/// a question mark included.
 pub fn looks_complete(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.ends_with("...") || trimmed.ends_with('…') {
@@ -523,11 +524,13 @@ pub fn looks_complete(text: &str) -> bool {
         return false;
     };
     let to_verb = words.len() >= 2 && words[words.len() - 2] == "to";
-    if trimmed.ends_with('?') || trimmed.ends_with('!') {
-        return true;
-    }
+    // Before the question mark: a recognizer punctuates a hesitant draft as
+    // readily with `?` as with `.` ("can you look at the?").
     if DANGLING.contains(&last.as_str()) || to_verb {
         return false;
+    }
+    if trimmed.ends_with('?') || trimmed.ends_with('!') {
+        return true;
     }
     if trimmed.ends_with('.') {
         return true;

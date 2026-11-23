@@ -116,7 +116,7 @@ test("each call model shows only its own rows: a live model its voice, Turn by t
 	try {
 		await render({ front: { provider: "grok", credential: "xai-subscription" } });
 		expect(rows()).toEqual(["Images", "Model", "Voice", "Call assistant"]);
-		expect(container.textContent).toContain("Hears, talks and uses tools in one stream");
+		expect(container.textContent).toContain("One model from a provider hears, talks and uses tools in one stream");
 		expect(container.textContent).toContain("Eve on Grok subscription");
 		expect(container.textContent).toContain("Talk over it to interrupt.");
 

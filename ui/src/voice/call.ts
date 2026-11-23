@@ -143,7 +143,7 @@ const TEXT_ONSET_PREROLL_MS = 500;
 /** A voice front hears 16 kHz PCM, sent in 40 ms frames as it is spoken. */
 const FRONT_FRAME_SAMPLES = WAV_RATE / 25;
 
-const FRONT_GONE = "Live voice disconnected and could not reconnect.";
+const FRONT_GONE = "The realtime voice disconnected and could not reconnect.";
 
 type Names = (personaId: string) => string | undefined;
 
@@ -427,7 +427,7 @@ export class Call {
 			this.pcm = !this.textInput && response?.input?.includes("audio/pcm") === true;
 			// A live call is never accepted as Turn by turn, even from an older desk.
 			if (this.front !== null && response?.front?.inputRate !== WAV_RATE) {
-				throw new Error("The desk could not start live voice.");
+				throw new Error("The desk could not start the realtime voice.");
 			}
 			this.front = response?.front !== undefined && response.front.inputRate === WAV_RATE ? response.front : null;
 		} catch (error) {

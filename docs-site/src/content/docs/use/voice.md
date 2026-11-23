@@ -21,7 +21,7 @@ speech recognition.
 
 **Settings → Voice → Calls → Model** chooses how a call runs:
 
-- **A live model**: Grok Voice, GPT-Live or GPT Realtime, listed once for
+- **A realtime model**: Grok Voice, GPT-Live or GPT Realtime, listed once for
   each connected login or key that runs it. It hears, talks and uses tools
   in one stream, so it adds only a **Voice** row. Talk over it to interrupt.
 - **Hotline Voice**: the desk hears you and speaks for your teammate, on the
@@ -30,7 +30,7 @@ speech recognition.
 - **Off**: no calls, to the desk or a teammate.
 
 With none chosen, calls run on Grok Voice when an xAI login or key is
-connected, and Hotline Voice otherwise; with no live voice provider
+connected, and Hotline Voice otherwise; with no realtime voice provider
 connected, the screen shows Hotline Voice and its rows. **Call assistant**
 sits under both, see [Call the desk](#call-the-desk).
 
@@ -102,7 +102,7 @@ Press the phone key in the band at the top of the conversation
 (**Call** and the teammate's name). If dictation is not set up, the key in an
 empty message box (**Talk to** and the teammate's name) starts a call too.
 
-A live call opens with a voice that speaks as the teammate, in the voice set
+A realtime call opens with a voice that speaks as the teammate, in the voice set
 on its card. It answers conversation and looks things up itself, with the
 tools the teammate is allowed; anything that changes code goes to the
 teammate's own agent and model, in the chapter you are in, with the same

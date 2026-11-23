@@ -51,12 +51,13 @@ One call to a new teammate (Hotline Agent on the Ollama model), placed over
 the loopback Door as the window places one: `streamAudio`, Turn by turn.
 The teammate has the least a Hotline Agent teammate can hold: workspace
 reach on the throwaway workspace (its shell runs in the sandbox and writes
-only there), no MCP servers, no computer, no background work. There is no
+only there), no MCP servers, no computer, no background work, and its web
+search turned off (the desk lends web search to every teammate otherwise). There is no
 switch for a teammate with no tools at all; the report names the tools it
 held.
 
-On `new`, the call asks the desk to end its turns (`endpoint: true`) and
-sets the local front. Once the front says it is warm, each clip goes up as
+On `new`, the call asks the desk to end its turns (`endpoint: true`, with
+`locale: en-US` as the window sends its language) and sets the local front. Once the front says it is warm, each clip goes up as
 the window's microphone does on such a call: `voice.listen` in 40 ms pieces
 in real time, from 400 ms before the voice and on through the quiet after
 it, until the desk's `endpoint` event commits the turn. The harness then

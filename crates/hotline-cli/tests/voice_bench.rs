@@ -906,7 +906,8 @@ fn voice_bench() {
         // The least a Hotline Agent teammate can hold: workspace reach on
         // the throwaway workspace (no machine reach, so its shell runs in
         // the sandbox and writes only there), no MCP servers, no computer,
-        // no background work. There is no switch for no tools at all.
+        // no background work, and no web search, which the desk otherwise
+        // lends every teammate. There is no switch for no tools at all.
         let created = door
             .call(
                 "persona.create",
@@ -918,6 +919,16 @@ fn voice_bench() {
             "the bench teammate reaches past its workspace: {created}"
         );
         let persona = created["id"].as_str().unwrap().to_string();
+        let updated = door
+            .call(
+                "persona.update",
+                json!({"id": persona, "patch": {"webSearchPolicy": {"mode": "none", "providers": []}}}),
+            )
+            .await;
+        assert_eq!(
+            updated["webSearchPolicy"]["mode"], "none",
+            "the bench teammate keeps web search: {updated}"
+        );
         let mut voice = json!({
             "front": {"provider": "turn-by-turn"},
             "stt": {"provider": "local", "model": stt},
@@ -933,7 +944,9 @@ fn voice_bench() {
         let call = uuid::Uuid::new_v4().to_string();
         let mut start = json!({"callId": call, "personaId": persona, "streamAudio": true, "mode": "pipeline"});
         if route == Route::New {
+            // As the window asks, with its language.
             start["endpoint"] = json!(true);
+            start["locale"] = json!("en-US");
         }
         let started = door.call("voice.call_start", start).await;
         match route {

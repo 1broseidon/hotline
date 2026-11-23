@@ -37,6 +37,7 @@ Optional:
 |---|---|---|
 | `HOTLINE_VOICE_BENCH_PATH` | `new` | `new`: the desk ends turns from the whole microphone and a local front answers; `old`: the client ends turns after its own pause and the teammate answers |
 | `HOTLINE_VOICE_BENCH_FRONT` | `gemma4:26b-mlx` on `new`, none on `old` | the local front's Ollama model (`settings.voice.localFront`); `off` for none |
+| `HOTLINE_VOICE_BENCH_SPEC` | on | `off` stops the local front starting a turn at the provisional mark (`"speculate": false`) |
 | `HOTLINE_VOICE_BENCH_MODEL` | `gemma4:e4b-mlx` | the teammate's Ollama model, also the call assistant's |
 | `HOTLINE_VOICE_BENCH_STT` | `parakeet-tdt-110m-en` | the desk model that hears; `110m` and `v3` (`parakeet-tdt-0.6b-v3`) name the two Parakeets |
 | `HOTLINE_VOICE_BENCH_ACK` | on | `off` turns the desk's acknowledgement off (used only by turns the teammate answers) |
@@ -93,6 +94,15 @@ From the desk's `[voice] marks` line:
 | `ack` | the desk's acknowledgement went out, on turns that had one |
 | `stt` | `stt_final` less `commit`: how long hearing took once the turn was over |
 | `resumed` | ms after commit the person's voice began again, from the desk's `[voice] resumed` line |
+
+With a local front, a turn may start at the provisional mark and be held
+until the commit (speculation): its `first_token`, `first_unit` and
+`tts_first` can then come before `commit`, and the line says `spec=hit`
+(kept), `miss` (the committed words or request differed, started again) or
+`cancelled` (the person carried on; the last speculation of the turn was
+thrown away and none was left at the commit). First words on finished
+phrases are broken out by it, and a last table counts every speculation on
+the call by outcome and why, from the desk's `[voice] spec` lines.
 
 `verdict` is the completeness rule's call on the pause that committed
 (`finished` commits at 550 ms, `unfinished` at 1200, `-` when no draft

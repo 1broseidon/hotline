@@ -351,6 +351,9 @@ struct Turn {
     from: String,
     /// The local front's route for the turn, from its line.
     route: String,
+    /// What became of the turn's speculative start: `hit`, `miss`,
+    /// `cancelled`, or `-` for none.
+    spec: String,
     /// The verdict on the pause that committed, from `pauses=`.
     verdict: String,
     /// The desk committed before the clip's voice was over.
@@ -376,6 +379,7 @@ impl Turn {
             desk: BTreeMap::new(),
             from: "-".into(),
             route: "-".into(),
+            spec: "-".into(),
             verdict: "-".into(),
             cut: false,
             timed_out: true,
@@ -616,6 +620,41 @@ fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, String, BTreeM
     Some((from, verdict, marks))
 }
 
+/// What became of turn `seq`'s speculative start, from its marks line.
+fn desk_spec(log: &str, call: &str, seq: u32) -> Option<String> {
+    let head = format!("[voice] marks call={call} seq={seq} ");
+    log.lines()
+        .find(|line| line.starts_with(&head))?
+        .split_whitespace()
+        .find_map(|pair| pair.strip_prefix("spec="))
+        .map(str::to_string)
+}
+
+/// Every speculation of `call` by what became of it and why, from the
+/// desk's `[voice] spec` lines: one a speculation, cancelled ones included.
+fn spec_outcomes(log: &str, call: &str) -> String {
+    let head = format!("[voice] spec call={call} ");
+    let mut counted = BTreeMap::<String, usize>::new();
+    for rest in log.lines().filter_map(|line| line.strip_prefix(&head)) {
+        let field = |name: &str| {
+            rest.split_whitespace()
+                .find_map(|pair| pair.strip_prefix(name))
+                .unwrap_or("-")
+                .to_string()
+        };
+        *counted
+            .entry(format!("{}\t{}", field("outcome="), field("why=")))
+            .or_default() += 1;
+    }
+    let mut out = String::from(
+        "\nspeculation\twhy\tcount\t(every speculation on the call, turn 1 included)\n",
+    );
+    for (outcome, count) in counted {
+        let _ = writeln!(out, "{outcome}\t{count}");
+    }
+    out
+}
+
 /// The local front's route for turn `seq` of `call`, from its line.
 fn front_route(log: &str, call: &str, seq: u32) -> Option<String> {
     let head = format!("[voice] local front call={call} seq={seq} route=");
@@ -718,6 +757,22 @@ fn report(turns: &[Turn], header: &str) -> String {
             .filter_map(|turn| turn.desk.get("handed").copied())
             .collect();
         let _ = writeln!(out, "{name}\t{}", spread(&values));
+    }
+    let _ = writeln!(
+        out,
+        "\nfirst words (handed) on finished phrases by speculation\tn\tp50\tp90\t(warm turns)"
+    );
+    let mut specs: Vec<&str> = warm.iter().map(|turn| turn.spec.as_str()).collect();
+    specs.sort_unstable();
+    specs.dedup();
+    for spec in specs {
+        let values: Vec<u64> = warm
+            .iter()
+            .filter(|turn| turn.verdict == "finished" && turn.spec == spec)
+            .filter_map(|turn| turn.desk.get("handed").copied())
+            .collect();
+        let turns = warm.iter().filter(|turn| turn.spec == spec).count();
+        let _ = writeln!(out, "{spec} ({turns} turns)\t{}", spread(&values));
     }
     let mut routes = BTreeMap::<&str, usize>::new();
     for turn in turns {
@@ -844,6 +899,7 @@ fn voice_bench() {
     let ollama =
         setting("HOTLINE_VOICE_BENCH_OLLAMA").unwrap_or_else(|| "http://127.0.0.1:11434".into());
     let acknowledge = setting("HOTLINE_VOICE_BENCH_ACK").as_deref() != Some("off");
+    let speculate = setting("HOTLINE_VOICE_BENCH_SPEC").as_deref() != Some("off");
     let pause = Duration::from_millis(
         setting("HOTLINE_VOICE_BENCH_PAUSE").map_or(WINDOW_PAUSE_MS, |ms| ms.parse().unwrap()),
     );
@@ -899,7 +955,7 @@ fn voice_bench() {
     let log = || std::fs::read_to_string(&log_path).unwrap_or_default();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (turns, tools, warm) = runtime.block_on(async {
+    let (turns, tools, warm, call) = runtime.block_on(async {
         let mut door = Door::open(&root).await;
         door.call("credential.connect_local", json!({"baseUrl": ollama}))
             .await;
@@ -937,7 +993,7 @@ fn voice_bench() {
             "acknowledge": acknowledge,
         });
         if let Some(front) = &front {
-            voice["localFront"] = json!({"model": front});
+            voice["localFront"] = json!({"model": front, "speculate": speculate});
         }
         door.call("settings.update", json!({"patch": {"voice": voice}}))
             .await;
@@ -1000,6 +1056,9 @@ fn voice_bench() {
             if let Some(route) = front_route(&log, &call, turn.seq) {
                 turn.route = route;
             }
+            if let Some(spec) = desk_spec(&log, &call, turn.seq) {
+                turn.spec = spec;
+            }
             eprintln!(
                 "turn {} {}: route {} handed {:?} words {:?} said {:?}",
                 turn.seq,
@@ -1033,11 +1092,11 @@ fn voice_bench() {
         if !door.refused.is_empty() {
             eprintln!("refused by the desk: {:?}", door.refused);
         }
-        (turns, tools, warm)
+        (turns, tools, warm, call)
     });
     let load_after = load();
     let header = format!(
-        "voice bench: {} turns, path {}, local front {}, teammate ollama/{model}, hearing local/{stt}, voice local/phonon-31m-en, acknowledge {}, {}\nload average before {load_before}, after {load_after}\nfront: {}\nthe teammate held: {}",
+        "voice bench: {} turns, path {}, local front {}{}, teammate ollama/{model}, hearing local/{stt}, voice local/phonon-31m-en, acknowledge {}, {}\nload average before {load_before}, after {load_after}\nfront: {}\nthe teammate held: {}",
         turns.len(),
         match route {
             Route::New => "new (desk ends turns, voice.listen in 40 ms pieces)",
@@ -1046,6 +1105,11 @@ fn voice_bench() {
         front
             .as_deref()
             .map_or("none".into(), |front| format!("ollama/{front}")),
+        if front.is_some() && !speculate {
+            " (no speculation)"
+        } else {
+            ""
+        },
         if acknowledge { "on" } else { "off" },
         match route {
             Route::New => "the desk's pause".to_string(),
@@ -1058,7 +1122,8 @@ fn voice_bench() {
             tools.join(",")
         },
     );
-    let text = report(&turns, &header);
+    let mut text = report(&turns, &header);
+    text.push_str(&spec_outcomes(&log(), &call));
     println!("{text}");
     if let Some(out) = setting("HOTLINE_VOICE_BENCH_OUT") {
         let out = PathBuf::from(out);

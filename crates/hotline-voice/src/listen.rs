@@ -20,7 +20,7 @@
 use super::endpoint::{Endpointer, Mark, MarkKind, Mode, Reason, english_locale, reads_english};
 use super::input::{close_live, pcm_chunk, takes_live_pcm};
 use super::marks::{Marks, Pause, resumed_line};
-use super::speech::{Clip, wav};
+use super::speech::{self, Clip, wav};
 use super::vad::{RATE, Vad, Voice};
 use super::{Call, Calls, Hold, TranscriptSource, Work};
 use hotline_contract::{VoiceEndpointKind, VoiceEvent, VoiceInputMode, VoiceState};
@@ -114,6 +114,9 @@ pub(crate) struct Listener {
     /// resumed this turn, for its endpoint line.
     provisional: Option<u64>,
     resumed: u32,
+    /// The pause under way, if it has had its provisional mark: when the
+    /// voice before it was last heard, on the listening clock.
+    pause: Option<u64>,
     /// Bumped at every provisional and resumed mark: a draft heard for an
     /// earlier pause is not this one's.
     draft: u64,
@@ -174,6 +177,7 @@ impl Listener {
             turn: None,
             provisional: None,
             resumed: 0,
+            pause: None,
             draft: 0,
             events: broadcast::channel(32).0,
             wake: Arc::new(Notify::new()),
@@ -298,6 +302,7 @@ impl Listener {
         self.turn = None;
         self.provisional = None;
         self.resumed = 0;
+        self.pause = None;
         self.draft += 1;
         self.redraft = false;
         self.provisional_at = None;
@@ -367,11 +372,15 @@ impl Calls {
             unreachable!("matched as audio above");
         };
         let mut marks = Vec::new();
+        let mut released = false;
         let endpointer = &mut listener.endpointer;
         vad.push_pcm16(piece, |now, change| {
             match change {
                 Some(Voice::Began { at }) => endpointer.voice_on(at),
-                Some(Voice::Ended { at, .. }) => marks.extend(endpointer.voice_off(at)),
+                Some(Voice::Ended { at, .. }) => {
+                    released = true;
+                    marks.extend(endpointer.voice_off(at));
+                }
                 None => {}
             }
             marks.extend(endpointer.tick(now));
@@ -399,7 +408,13 @@ impl Calls {
         if turn.len() > TURN_BYTES {
             turn.truncate(TURN_BYTES);
         }
-        self.endpointed(call, listener, marks)
+        self.endpointed(call, listener, marks)?;
+        // Silero let the voice go: the words before this pause are heard
+        // now, ahead of its provisional mark, which keeps them if it comes.
+        if released && listener.pause.is_none() && listener.endpointer.in_pause() {
+            self.ask_draft(call, listener);
+        }
+        Ok(())
     }
 
     /// The client's draft of turn `seq` and its meter, on a call the desk
@@ -597,6 +612,7 @@ impl Calls {
                 MarkKind::Provisional => {
                     listener.provisional = Some(mark.silence_ms());
                     listener.provisional_at = Some(listener.instant(mark.at));
+                    listener.pause = Some(mark.last_voice);
                     listener.draft += 1;
                     // A verdict counts for the pause its draft was asked in.
                     if !listener.hears_words() {
@@ -607,6 +623,7 @@ impl Calls {
                 }
                 MarkKind::Resumed => {
                     listener.resumed += 1;
+                    listener.pause = None;
                     listener.draft += 1;
                     listener.provisional_at = None;
                     listener.pauses.push(Pause {
@@ -729,7 +746,8 @@ impl Calls {
     /// time: asked while one runs, the next starts when it is done, on the
     /// audio there is by then.
     fn ask_draft(self: &Arc<Self>, call: &Call, listener: &mut Listener) {
-        let (Hearing::Audio { turn, .. }, Some(seq)) = (&listener.hearing, listener.turn) else {
+        let (Hearing::Audio { turn, vad, .. }, Some(seq)) = (&listener.hearing, listener.turn)
+        else {
             return;
         };
         let Some(stt) = call.speech_services.stt.clone() else {
@@ -743,11 +761,25 @@ impl Calls {
         let english_model = stt.id().provider_id == crate::speech::local::PROVIDER_ID
             && stt.id().model_id.ends_with("-en");
         let pcm = turn.clone();
+        // The turn's audio ends now: where in it the pause's voice was last
+        // heard, marked or only let go of by Silero.
+        let began = vad.now_ms().saturating_sub(pcm.len() as u64 / 32);
+        let pause = match listener.pause {
+            Some(last) => Some((last, true)),
+            None if listener.endpointer.in_pause() => {
+                listener.endpointer.last_voice().map(|last| (last, false))
+            }
+            None => None,
+        }
+        .map(|(last, marked)| speech::Pause {
+            voiced_ms: last.saturating_sub(began),
+            marked,
+        });
         let asked = listener.draft;
         let id = call.id.clone();
         let this = Arc::downgrade(self);
         tokio::spawn(async move {
-            let words = stt.draft(pcm).await;
+            let words = stt.draft(pcm, pause).await;
             let Some(this) = this.upgrade() else { return };
             let _ = this.change(&id, |call| {
                 let Some(mut listener) = call.listener.take() else {

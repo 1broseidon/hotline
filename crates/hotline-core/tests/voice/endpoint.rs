@@ -5,6 +5,7 @@
 
 use super::*;
 use hotline_voice::endpoint::MarkKind;
+use hotline_voice::speech::Pause;
 use std::sync::Mutex;
 
 /// Ears that hear every clip as one finished sentence and keep its length,
@@ -17,6 +18,8 @@ struct Ears {
     drafting: std::sync::atomic::AtomicUsize,
     most_at_once: std::sync::atomic::AtomicUsize,
     drafts: std::sync::atomic::AtomicUsize,
+    /// Each draft's audio length in ms, and the pause it was asked in.
+    asked: Mutex<Vec<(u64, Option<Pause>)>>,
 }
 
 #[async_trait::async_trait]
@@ -34,7 +37,11 @@ impl Speech for Ears {
     async fn speak(&self, text: &str) -> Result<Clip, SpeechError> {
         FakeSpeech.speak(text).await
     }
-    async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
+    async fn draft(&self, pcm: Vec<u8>, pause: Option<Pause>) -> Option<String> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((pcm.len() as u64 / 32, pause));
         let ms = self.draft_ms?;
         self.drafts.fetch_add(1, Ordering::SeqCst);
         let now = self.drafting.fetch_add(1, Ordering::SeqCst) + 1;
@@ -513,5 +520,49 @@ async fn a_draft_that_lands_while_the_voice_is_on_does_not_shorten_the_next_paus
     // long pause, never a verdict from words drafted while the voice was on.
     let silence = commit["event"]["silenceMs"].as_u64().unwrap();
     assert!(silence >= 1_000, "{commit}");
+    line.server.abort();
+}
+
+#[tokio::test]
+async fn a_pause_is_drafted_when_silero_lets_go_and_again_at_its_mark() {
+    let mut line = call_with(
+        "audio",
+        Ears {
+            draft_ms: Some(20),
+            ..Ears::default()
+        },
+    )
+    .await;
+    let mut audio = quiet(500);
+    audio.extend(&speech()[..16_000]);
+    audio.extend(quiet(2_000));
+    for (index, piece) in audio.chunks(1_024).enumerate() {
+        send(&mut line.socket, json!({"id":10 + index,"cmd":"voice.listen","params":{"callId":line.call,"index":index,"data":STANDARD.encode(piece)}})).await;
+        tokio::time::sleep(Duration::from_millis(32)).await;
+    }
+    frames_until(&mut line.socket, |f| f["event"]["type"] == "heard").await;
+    let asked = line.ears.asked.lock().unwrap().clone();
+    // Silero let go: heard ahead of the mark, the pause not yet marked;
+    // then the provisional mark, for the same voice, marked.
+    let ahead = asked
+        .iter()
+        .position(|(_, pause)| pause.is_some_and(|pause| !pause.marked))
+        .unwrap_or_else(|| panic!("a draft ahead of the mark: {asked:?}"));
+    let (_, Some(early)) = asked[ahead] else {
+        unreachable!()
+    };
+    let marked = asked[ahead + 1..]
+        .iter()
+        .find_map(|(length, pause)| {
+            pause
+                .filter(|pause| pause.marked)
+                .map(|pause| (*length, pause))
+        })
+        .unwrap_or_else(|| panic!("a draft at the mark: {asked:?}"));
+    assert_eq!(marked.1.voiced_ms, early.voiced_ms, "{asked:?}");
+    // The voice was last heard before the audio each was given ends: in
+    // the quiet, 200 ms before the mark's.
+    assert!(early.voiced_ms < asked[ahead].0, "{asked:?}");
+    assert!(marked.1.voiced_ms + 200 <= marked.0 + 32, "{asked:?}");
     line.server.abort();
 }

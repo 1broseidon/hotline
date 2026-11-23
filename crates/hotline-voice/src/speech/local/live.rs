@@ -34,6 +34,7 @@
 //! is known by its audio: the turn so far always begins with the audio heard
 //! before, so anything else starts afresh.
 
+use crate::endpoint::UNFINISHED_MS;
 use crate::speech::SpeechError;
 
 const RATE: usize = 16_000;
@@ -70,8 +71,9 @@ pub(super) const SHAPE: Shape = Shape {
 };
 
 /// Parakeet English (110M), which heard worse with silence added (7.40%
-/// with v3's shape) and best trimmed close with none: 5.37%, the cuts
-/// costing it half a point (7 words in 1,378).
+/// with v3's shape) and best trimmed close with none: 5.44% against 4.86%
+/// heard whole. Starting each segment where the last one ended, the pause
+/// and all, was worse still (6.02%).
 pub(super) const ENGLISH_SHAPE: Shape = Shape {
     lead_in_ms: 100,
     margin_ms: 100,
@@ -110,8 +112,14 @@ const TAIL_VOICE_MS: usize = 70;
 /// Shorter than a tenth of a second, the engine throws rather than answer.
 const SHORTEST: usize = RATE / 10;
 
-/// Hears one stretch of audio: the model, or a stand-in in a test.
-pub(super) type Hear<'a> = dyn FnMut(&[f32]) -> Result<String, SpeechError> + 'a;
+/// Hears one stretch of audio, listening for the names or not: the model,
+/// or a stand-in in a test.
+pub(super) type Hear<'a> = dyn FnMut(&[f32], bool) -> Result<String, SpeechError> + 'a;
+
+/// Voice shorter than this is a short answer, which on a call to a
+/// teammate is heard without the names: "Ship it" came back "Shield." with
+/// a teammate of that name listened for.
+const SHORT_ANSWER_MS: usize = 1_000;
 
 /// One segment of a turn and its words.
 #[derive(Debug)]
@@ -154,6 +162,10 @@ pub(super) struct Turn {
     names: Vec<String>,
     /// What the last call decoded.
     pub(super) last: Decoded,
+    /// Whether a name said alone is a turn on this call: on the desk's,
+    /// where a teammate is called by name, it is; on a teammate's own, a
+    /// short answer is likelier, and is heard without the names.
+    pub(super) names_alone: bool,
 }
 
 impl Turn {
@@ -253,9 +265,10 @@ impl Turn {
         end: usize,
         hear: &mut Hear<'_>,
     ) -> Result<String, SpeechError> {
-        let start = first_voice(samples, self.covered, end, threshold(samples))
-            .map_or(self.covered, |onset| self.lead_in(onset));
-        self.hear_padded(&samples[start..end], hear)
+        let onset = first_voice(samples, self.covered, end, threshold(samples));
+        let start = onset.map_or(self.covered, |onset| self.lead_in(onset));
+        let names = self.names_for(voice_span(samples, start, end));
+        self.hear_padded(&samples[start..end], names, hear)
     }
 
     /// The words so far and then `more`.
@@ -281,11 +294,11 @@ impl Turn {
             return Ok(self.text());
         };
         if self.covered == 0 {
-            return self.hear(&samples, hear);
+            return self.hear_whole(&samples, hear);
         }
         match self.tail(&samples) {
-            Some((start, end)) => {
-                let tail = self.hear_padded(&samples[start..end], hear)?;
+            Some((start, end, names)) => {
+                let tail = self.hear_padded(&samples[start..end], names, hear)?;
                 Ok(self.with(&tail))
             }
             None => Ok(self.text()),
@@ -297,12 +310,15 @@ impl Turn {
     /// segment heard ahead with no voice after it is the last pause's too:
     /// a commit comes only after the provisional mark, which may not have
     /// had its draft yet. A turn no pause was heard in is heard whole, as
-    /// one clip, as it always was.
+    /// one clip, as it always was. Audio after the last segment longer than
+    /// the longest pause that commits (`endpoint::UNFINISHED_MS`) cannot all
+    /// be the commit's silence, so it is heard as it is, whatever the level
+    /// finds in it: in a loud room the level can miss the voice.
     pub(super) fn end(&mut self, pcm: &[u8], hear: &mut Hear<'_>) -> Result<String, SpeechError> {
         let heard_before = (self.covered > 0 || self.ahead.is_some()) && pcm.starts_with(&self.pcm);
         let Some(samples) = self.take(pcm).filter(|_| heard_before) else {
             self.restart();
-            return self.hear(&to_samples(pcm), hear);
+            return self.hear_whole(&to_samples(pcm), hear);
         };
         if let Some(ahead) = self.ahead.take()
             && ahead.from == self.covered
@@ -311,24 +327,30 @@ impl Turn {
             self.keep(ahead.text);
             self.covered = ahead.end;
         }
-        if let Some((start, end)) = self.tail(&samples) {
-            let text = self.hear_padded(&samples[start..end], hear)?;
+        let longest_silence = (UNFINISHED_MS as usize + self.shape.margin_ms) * SAMPLES_PER_MS;
+        if let Some((start, end, names)) = self.tail(&samples) {
+            let text = self.hear_padded(&samples[start..end], names, hear)?;
             self.keep(text);
             self.covered = end;
+        } else if samples.len().saturating_sub(self.covered) > longest_silence {
+            let rest = samples[self.covered..].to_vec();
+            let text = self.hear_whole(&rest, hear)?;
+            self.keep(text);
+            self.covered = samples.len();
         }
         let text = self.text();
         if text.is_empty() && first_voice(&samples, 0, samples.len(), threshold(&samples)).is_some()
         {
             // Every segment heard nothing, yet there was voice: a one-word
             // answer can be too short for the model alone.
-            return self.hear(&samples, hear);
+            return self.hear_whole(&samples, hear);
         }
         Ok(text)
     }
 
     /// The voice after the last pause, if there is any worth hearing: from
     /// its lead-in to the last voiced slice and the margin.
-    fn tail(&self, samples: &[f32]) -> Option<(usize, usize)> {
+    fn tail(&self, samples: &[f32]) -> Option<(usize, usize, bool)> {
         let floor = threshold(samples);
         let from = self.covered.min(samples.len());
         let onset = first_voice(samples, from, samples.len(), floor)?;
@@ -336,35 +358,63 @@ impl Turn {
         let end = last
             .saturating_add(self.shape.margin_ms * SAMPLES_PER_MS)
             .min(samples.len());
-        Some((self.lead_in(onset), end))
+        let start = self.lead_in(onset);
+        Some((start, end, self.names_for(voice_span(samples, start, end))))
+    }
+
+    /// Whether to listen for the names in `voice` samples of voice.
+    fn names_for(&self, voice: usize) -> bool {
+        self.names_alone || voice >= SHORT_ANSWER_MS * SAMPLES_PER_MS
+    }
+
+    /// Whether to listen for the names across the whole of `samples`.
+    fn names_in(&self, samples: &[f32]) -> bool {
+        self.names_for(voice_span(samples, 0, samples.len()))
     }
 
     fn lead_in(&self, onset: usize) -> usize {
         onset
-            .saturating_sub(self.shape.lead_in_ms * SAMPLES_PER_MS)
+            .saturating_sub(self.shape.lead_in_ms.saturating_mul(SAMPLES_PER_MS))
             .max(self.covered)
     }
 
     /// Hears a segment, with digital silence either side if it is short.
-    fn hear_padded(&mut self, samples: &[f32], hear: &mut Hear<'_>) -> Result<String, SpeechError> {
+    fn hear_padded(
+        &mut self,
+        samples: &[f32],
+        names: bool,
+        hear: &mut Hear<'_>,
+    ) -> Result<String, SpeechError> {
         let pad = self.shape.pad_ms * SAMPLES_PER_MS;
         if pad == 0 || samples.len() >= self.shape.pad_below_ms.saturating_mul(SAMPLES_PER_MS) {
-            return self.hear(samples, hear);
+            return self.hear(samples, names, hear);
         }
         let mut padded = Vec::with_capacity(samples.len() + 2 * pad);
         padded.resize(pad, 0.0);
         padded.extend_from_slice(samples);
         padded.resize(padded.len() + pad, 0.0);
-        self.hear(&padded, hear)
+        self.hear(&padded, names, hear)
     }
 
-    fn hear(&mut self, samples: &[f32], hear: &mut Hear<'_>) -> Result<String, SpeechError> {
+    /// Hears a whole stretch as it is, listening for the names unless it is
+    /// a short answer on a teammate's call.
+    fn hear_whole(&mut self, samples: &[f32], hear: &mut Hear<'_>) -> Result<String, SpeechError> {
+        let names = self.names_in(samples);
+        self.hear(samples, names, hear)
+    }
+
+    fn hear(
+        &mut self,
+        samples: &[f32],
+        names: bool,
+        hear: &mut Hear<'_>,
+    ) -> Result<String, SpeechError> {
         if samples.len() < SHORTEST {
             return Ok(String::new());
         }
         self.last.samples += samples.len();
         self.last.decodes += 1;
-        Ok(hear(samples)?.trim().to_string())
+        Ok(hear(samples, names)?.trim().to_string())
     }
 
     fn keep(&mut self, text: String) {
@@ -426,6 +476,26 @@ fn first_voice(samples: &[f32], from: usize, to: usize, threshold: f32) -> Optio
     None
 }
 
+/// How long the voice in `from..to` lasts, first loud slice to last: loud
+/// is within 20 dB of the loudest, so a room's noise, which the turn's
+/// quiet can put over the voice level, does not lengthen it.
+fn voice_span(samples: &[f32], from: usize, to: usize) -> usize {
+    let to = to.min(samples.len());
+    let levels: Vec<(usize, f32)> = (from..to)
+        .step_by(SLICE)
+        .filter(|at| at + SLICE <= to)
+        .map(|at| (at, level(&samples[at..at + SLICE])))
+        .collect();
+    let peak = levels.iter().map(|(_, level)| *level).fold(0.0, f32::max);
+    let loud = (peak / 10.0).max(MIN_VOICE_LEVEL);
+    let mut voiced = levels.iter().filter(|(_, level)| *level >= loud);
+    match (voiced.next(), voiced.next_back()) {
+        (Some((first, _)), Some((last, _))) => last + SLICE - first,
+        (Some(_), None) => SLICE,
+        _ => 0,
+    }
+}
+
 /// Where the last voiced slice in `from..to` ends.
 fn last_voice(samples: &[f32], from: usize, to: usize, threshold: f32) -> Option<usize> {
     let to = to.min(samples.len());
@@ -469,6 +539,8 @@ const CAPITALISED: &[&str] = &[
 /// Segments' words as one utterance: see the module's doc.
 fn join<'a>(segments: impl IntoIterator<Item = &'a str>, names: &[String]) -> String {
     let mut joined = String::new();
+    // The last segment joined after another, if any.
+    let mut last = None;
     for segment in segments {
         let segment = segment.trim();
         if segment.is_empty() {
@@ -488,6 +560,16 @@ fn join<'a>(segments: impl IntoIterator<Item = &'a str>, names: &[String]) -> St
         } else {
             joined.push_str(&lowered(segment, names));
         }
+        last = Some(segment);
+    }
+    // The model closes a clip of a word or two with a full stop almost
+    // every time; after a pause that is a word heard alone, not the end of
+    // a sentence, and the rule judges the joined text by its end.
+    if last.is_some_and(|last| last.split_whitespace().count() <= 2)
+        && joined.ends_with('.')
+        && !joined.ends_with("..")
+    {
+        joined.pop();
     }
     joined
 }

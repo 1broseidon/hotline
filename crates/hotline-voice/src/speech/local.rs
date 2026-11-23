@@ -740,6 +740,9 @@ pub struct Local {
     /// decode of the turn runs at a time and the commit waits for the
     /// pause's draft rather than hearing the same words again.
     turn: Arc<tokio::sync::Mutex<live::Turn>>,
+    /// Whether the call is the desk's, where a name alone is a turn
+    /// ([`Speech::hears_desk_call`]).
+    desk_call: std::sync::atomic::AtomicBool,
 }
 
 impl Local {
@@ -753,6 +756,7 @@ impl Local {
                 &[],
                 shape,
             ))),
+            desk_call: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -775,10 +779,18 @@ impl Local {
         + 'static,
     ) -> Result<(String, live::Decoded), SpeechError> {
         let mut turn = self.turn.clone().lock_owned().await;
+        turn.names_alone = self.desk_call.load(std::sync::atomic::Ordering::Relaxed);
         let model = self.model.clone();
         let hotwords = self.hotwords.clone();
         tokio::task::spawn_blocking(move || {
-            let mut hear = |samples: &[f32]| recognize(&model, RATE as u32, samples, &hotwords);
+            let mut hear = |samples: &[f32], names: bool| {
+                recognize(
+                    &model,
+                    RATE as u32,
+                    samples,
+                    if names { &hotwords } else { &[] },
+                )
+            };
             let words = heard(&mut turn, &mut hear)?;
             Ok((words, turn.last))
         })
@@ -838,6 +850,11 @@ impl Speech for Local {
 
     fn supports_live_input(&self) -> bool {
         true
+    }
+
+    fn hears_desk_call(&self, desk: bool) {
+        self.desk_call
+            .store(desk, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The model hears the turn since its last marked pause ([`live`]), and

@@ -230,6 +230,11 @@ pub trait Speech: Send + Sync {
     async fn draft(&self, _pcm: Vec<u8>, _pause: Option<Pause>) -> Option<String> {
         None
     }
+    /// Whether the call this listener hears is the desk's (`desk`), where a
+    /// name said alone is a turn, or a teammate's own, where a word or two
+    /// is likelier a short answer than a name: only a listener that listens
+    /// for names minds.
+    fn hears_desk_call(&self, _desk: bool) {}
     /// Readies what hearing or speaking needs before anyone speaks, and
     /// keeps it ready until `until` is cancelled; a call holds this open
     /// while it lasts. It hears and says nothing, so nothing is written or

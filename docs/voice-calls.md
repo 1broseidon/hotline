@@ -313,22 +313,31 @@ if they have not come in 1.5 s.
 
 The desk's own models hear an audio turn a pause at a time
 (`speech/local/live.rs`), since each decode reads its whole clip again (on
-Parakeet v3 about 65 ms a second of speech under load). When Silero lets a
-voice go inside a turn, about 100 ms after the last sound, the desk hears the
-segment since the last pause: from 250 ms before its first sound, found by
+Parakeet v3 about 65 ms a second of speech). When Silero lets a voice go
+inside a turn, 100 to 180 ms after the last sound, the desk hears the segment
+since the last pause: on v3 from 250 ms before its first sound, found by
 level, to 150 ms after its last, with 200 ms of digital silence either side
-when it is shorter than 1.5 s, in place of the room's noise (Parakeet
-English: 100 ms either side and no silence, which it hears better). The provisional
-mark that follows for the same voice keeps that segment; voice back before it
-drops it, and the next pause hears from the last kept cut. A turn is only cut
-at a marked pause. The turn's words are its segments joined: a full stop
-ending a segment that is not the last is dropped and the next word lowered,
-unless it is a name the model listens for, "I", a day or a month. At the
-commit, a turn with no voice since its last marked pause is that pause's
-draft, word for word, with nothing heard again; voice after it (a turn cut at
-20 s) is heard as one more segment, and a turn whose segments heard nothing
-though there was voice is heard whole once. A turn no pause was marked in is
-heard whole, as before. Each decode logs its audio and what was heard:
+when it is shorter than 1.5 s, in place of the room's noise; on Parakeet
+English 100 ms either side, with no silence added. The provisional mark that follows for
+the same voice keeps that segment; voice back before it drops it, and the
+next pause hears from the last kept cut. A turn is only cut at a marked
+pause. The turn's words are its segments joined: a full stop ending a
+segment that is not the last is dropped and the next word lowered, unless it
+is a name the model listens for, "I", a day or a month, and so is the full
+stop of a last segment of one or two words heard after a pause, which the
+model closes with one almost every time ("Remind me to call oh", which the
+rule then judges unfinished). On a call to a teammate, a segment with under a
+second of voice is heard without the names listened for: with a teammate
+named Shield, "Ship it" came back "Shield.". On a desk call, where a name
+said alone is a turn, the names are always listened for. At the commit, a
+turn with no voice since its last marked pause is that pause's draft, word
+for word, with nothing heard again; voice after it (a turn cut at 20 s) is
+heard as one more segment, and so is anything after the last segment longer
+than the longest pause that commits, which cannot all be silence even where
+a loud room hides the voice from the level. A turn whose segments heard
+nothing though there was voice is heard whole once. A turn no pause was
+heard in is heard whole, as before. Each decode logs its audio and what was
+heard:
 
 ```text
 [voice] draft local/parakeet-tdt-0.6b-v3: 6.2s of turn, 1.9s heard in 74ms

@@ -477,6 +477,7 @@ impl Calls {
         if !self.connected(stt.as_ref()) {
             return Err("The voice provider no longer accepts live PCM.".into());
         }
+        stt.hears_desk_call(call.desk);
         let work_slot = call
             .work
             .try_reserve()

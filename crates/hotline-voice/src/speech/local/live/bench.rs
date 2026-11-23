@@ -18,6 +18,7 @@
 //! | `HOTLINE_LIVE_BENCH_SET` | `script` | `script` (the voice bench's 30 turns), `long`, `short` (one-word answers, clean and in room noise) or `all` |
 //! | `HOTLINE_LIVE_BENCH_PACE` | `realtime` | `realtime`, or `fast`: each decode alone, for its cost |
 //! | `HOTLINE_LIVE_BENCH_METHODS` | `whole,pauses,ahead` | which ways of hearing to replay |
+//! | `HOTLINE_LIVE_BENCH_CALL` | `direct` | `desk`: a desk call, where a name said alone is a turn |
 //! | `HOTLINE_LIVE_BENCH_ONLY` | all | only the clips whose name holds this |
 //! | `HOTLINE_LIVE_BENCH_DEBUG` | off | set: print each clip's marks and decodes |
 //! | `HOTLINE_LIVE_BENCH_SHAPE` | the model's ([`Shape::for_model`]) | `lead,margin,pad,pad_below` ms, to try another cut |
@@ -243,6 +244,12 @@ fn clips(dir: &Path, set: &str) -> Vec<Clip> {
 
 // ------------------------------------------------------------ hearing
 
+/// Whether the replayed call is the desk's (`HOTLINE_LIVE_BENCH_CALL=desk`),
+/// where a name alone is a turn, or a teammate's own, as the voice bench's.
+fn desk_call() -> bool {
+    std::env::var("HOTLINE_LIVE_BENCH_CALL").as_deref() == Ok("desk")
+}
+
 /// The shape segments are cut to: the model's own, or
 /// `HOTLINE_LIVE_BENCH_SHAPE=lead,margin,pad,pad_below` in ms.
 fn shape(id: &str) -> Shape {
@@ -306,19 +313,25 @@ fn worker(model: Installed, method: Method) -> (mpsc::Sender<Job>, mpsc::Receive
         let hotwords = super::super::hotwords(NAMES.iter().copied());
         let mut turn = Turn::listening_for(&hotwords, shape(&model.id));
         let mut cut_at: Option<u64> = None;
+        turn.names_alone = desk_call();
         for job in take {
             let started = Instant::now();
             let mut heard = 0;
-            let mut hear = |samples: &[f32]| {
+            let mut hear = |samples: &[f32], names: bool| {
                 heard += samples.len();
-                recognize(&model, RATE as u32, samples, &hotwords)
+                recognize(
+                    &model,
+                    RATE as u32,
+                    samples,
+                    if names { &hotwords } else { &[] },
+                )
             };
             let (id, is_final, words) = match (job, method) {
                 (Job::Draft { id, pcm, .. }, Method::Whole) => {
-                    (id, false, hear(&to_samples(&pcm)).unwrap())
+                    (id, false, hear(&to_samples(&pcm), true).unwrap())
                 }
                 (Job::Final { turn, pcm }, Method::Whole) => {
-                    (turn as u64, true, hear(&to_samples(&pcm)).unwrap())
+                    (turn as u64, true, hear(&to_samples(&pcm), true).unwrap())
                 }
                 (Job::Draft { id, pcm, pause }, Method::Pauses | Method::Ahead) => {
                     let words = match pause {
@@ -866,6 +879,9 @@ fn the_clips_heard_whole_and_a_pause_at_a_time() {
             let mut ahead = 0;
             let mut names_right = (0, 0);
             let mut short_right = (0, 0);
+            // Hesitant endpoint clips committed before their voice was
+            // over, by the pause in them.
+            let mut cut: BTreeMap<u64, Vec<String>> = BTreeMap::new();
             let mut rows = Vec::new();
             for clip in &clips {
                 let run = replay(clip, &model, method, realtime, scratch.path());
@@ -898,6 +914,17 @@ fn the_clips_heard_whole_and_a_pause_at_a_time() {
                 let whole_words = norm(&whole);
                 b.whole_edits += edits(&whole_words, &norm(&words));
                 b.whole_words += whole_words.len();
+                if let Some(pause) = clip
+                    .name
+                    .split("-p")
+                    .nth(1)
+                    .and_then(|rest| rest.trim_end_matches(".raw").parse::<u64>().ok())
+                {
+                    let cuts = cut.entry(pause).or_default();
+                    if run.turns.len() > 1 {
+                        cuts.push(clip.name.clone());
+                    }
+                }
                 if clip.reference.split_whitespace().count() <= 3 {
                     short_right.1 += 1;
                     short_right.0 += usize::from(norm(&words) == reference);
@@ -999,6 +1026,15 @@ fn the_clips_heard_whole_and_a_pause_at_a_time() {
                 percentile(&all_drafts, 90.0),
                 all_drafts.iter().max().copied().unwrap_or(0),
             );
+            if !cut.is_empty() {
+                println!(
+                    "hesitant clips committed before their voice was over, by their pause: {}",
+                    cut.iter()
+                        .map(|(pause, cuts)| format!("{pause} ms {} {cuts:?}", cuts.len()))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+            }
         }
     }
     println!("load at end: {}", load());
@@ -1096,6 +1132,130 @@ fn one_word_answers_by_what_surrounds_them() {
                 "{id} room {lead} ms before / {margin} ms after, {pad} ms of digital silence each side: {right}/{} right, cost p50 {} ms; missed {missed:?}",
                 clips.len(),
                 percentile(&costs, 50.0)
+            );
+        }
+    }
+    println!("load at end: {}", load());
+}
+
+/// Names listened for against one-word answers: "Ship it" and "Stop." on a
+/// teammate's call, with a teammate named Shield and one named Stoppard
+/// listened for, and the bare names on a desk call, where saying one is a
+/// turn. Each clip is heard as a turn of one pause is: its segment at the
+/// pause, then the commit. Opt-in; the bare names are `say` renders at
+/// `HOTLINE_LIVE_BENCH_NAMES` (`<voice>-Shield.wav`, `<voice>-Dana.wav`).
+#[test]
+#[ignore = "needs HOTLINE_SPEECH_ROOT, HOTLINE_LIVE_BENCH_CLIPS and HOTLINE_LIVE_BENCH_NAMES"]
+fn names_against_one_word_answers() {
+    let root = PathBuf::from(std::env::var("HOTLINE_SPEECH_ROOT").expect("a speech root"));
+    let dir = PathBuf::from(std::env::var("HOTLINE_LIVE_BENCH_CLIPS").expect("the clips"));
+    let names_dir = PathBuf::from(std::env::var("HOTLINE_LIVE_BENCH_NAMES").expect("the names"));
+    let wav = |path: &Path| {
+        let bytes = std::fs::read(path).unwrap();
+        let (_, pcm) = crate::speech::wav::mono_pcm16(&bytes).unwrap();
+        to_samples(pcm)
+    };
+    let mut answers: Vec<(String, Vec<f32>, &str)> = Vec::new();
+    for voice in ["Daniel", "Karen", "Samantha"] {
+        answers.push((
+            format!("{voice}-fin5"),
+            read(&dir, &format!("tts-endpoint/clips/{voice}-fin5.raw")),
+            "ship it",
+        ));
+        for after in [200, 600] {
+            // In room noise, 400 ms of it before.
+            let path = format!("short-answers-noisy/{voice}-fin5b400a{after}-ship.pcm");
+            if dir.join(&path).exists() {
+                answers.push((
+                    format!("{voice}-fin5-noisy-{after}"),
+                    read(&dir, &path),
+                    "ship it",
+                ));
+            }
+        }
+        answers.push((
+            format!("{voice}-Stop"),
+            wav(&dir.join(format!("short-answers/{voice}-Stop.wav"))),
+            "stop",
+        ));
+    }
+    let mut bare: Vec<(String, Vec<f32>, &str)> = Vec::new();
+    for voice in ["Daniel", "Karen", "Samantha"] {
+        for name in ["Shield", "Dana"] {
+            bare.push((
+                format!("{voice}-{name}"),
+                wav(&names_dir.join(format!("{voice}-{name}.wav"))),
+                if name == "Shield" { "shield" } else { "dana" },
+            ));
+        }
+    }
+    let names = super::super::hotwords(["Shield", "Stoppard", "Dana"]);
+    println!("load at start: {}", load());
+    for id in ["parakeet-tdt-0.6b-v3", "parakeet-tdt-110m-en"] {
+        let model = chosen(&root, Some(id)).unwrap();
+        recognize(&model, 16_000, &answers[0].1, &names).unwrap();
+        let heard = |name: &str, clip: &[f32], desk: bool| {
+            // The room around a noisy clip is its own noise, as on a call.
+            let room: Vec<f32> = if name.contains("noisy") {
+                clip[..400 * 16].to_vec()
+            } else {
+                vec![0.0; 400 * 16]
+            };
+            let mut samples = room.clone();
+            samples.extend(clip);
+            samples.extend(room.iter().cycle().take(1_200 * 16));
+            let pcm: Vec<u8> = samples
+                .iter()
+                .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())
+                .collect();
+            let floor = threshold(&samples);
+            let onset = first_voice(&samples, 0, samples.len(), floor).unwrap();
+            let last = last_voice(&samples, onset, samples.len(), floor).unwrap();
+            let mut turn = Turn::listening_for(&names, Shape::for_model(id));
+            turn.names_alone = desk;
+            let mut hear = |s: &[f32], listen: bool| {
+                if std::env::var("HOTLINE_LIVE_BENCH_DEBUG").is_ok() {
+                    println!("    {name}: {} ms heard, names {listen}", s.len() / 16);
+                }
+                recognize(&model, 16_000, s, if listen { &names } else { &[] })
+            };
+            let voiced_ms = (last / 16) as u64;
+            turn.pause(
+                &pcm[..((last + 200 * 16) * 2).min(pcm.len())],
+                voiced_ms,
+                true,
+                &mut hear,
+            )
+            .unwrap();
+            turn.end(&pcm, &mut hear).unwrap()
+        };
+        for (what, clips, desk) in [
+            (
+                "answers on a teammate's call, names only on long segments",
+                &answers,
+                false,
+            ),
+            (
+                "answers with the names always listened for (before)",
+                &answers,
+                true,
+            ),
+            ("bare names on a desk call", &bare, true),
+            ("bare names on a teammate's call", &bare, false),
+        ] {
+            let mut right = 0;
+            let mut said = Vec::new();
+            for (name, clip, wanted) in clips {
+                let words = heard(name, clip, desk);
+                if norm(&words).join(" ") == *wanted {
+                    right += 1;
+                } else {
+                    said.push(format!("{name}={words:?}"));
+                }
+            }
+            println!(
+                "{id}: {what}: {right}/{} right; wrong {said:?}",
+                clips.len()
             );
         }
     }

@@ -228,6 +228,7 @@ impl Calls {
                     match result {
                         Ok(clip) => {
                             if !interrupted.is_cancelled() && !ended.is_cancelled() {
+                                self.voice_ready(id, &line);
                                 self.clip(id, &line, index, false, &clip, Some(interrupted), Words::sentence(&written));
                                 index += 1;
                             }
@@ -421,6 +422,7 @@ impl Calls {
         if line.interrupted.is_cancelled() || line.ended.is_cancelled() {
             return Ok(());
         }
+        self.voice_ready(line.call, line.id);
         self.clip(
             line.call,
             line.id,
@@ -472,6 +474,9 @@ impl Calls {
                 // Audio after the final chunk is as unusable as the wrong kind.
                 if finished || !playable(&clip, bytes) {
                     return Err(unusable());
+                }
+                if !published {
+                    self.voice_ready(id, line);
                 }
                 let words = if published {
                     Words::More {
@@ -558,6 +563,20 @@ impl Calls {
         }
     }
 
+    /// The voice has the first audio of `line` ready. On the turn's first
+    /// line of the teammate's own, that is its `tts_first` mark; the desk's
+    /// acknowledgement and its line on the work are not the teammate's.
+    fn voice_ready(&self, id: &str, line: &str) {
+        let _ = self.change(id, |call| {
+            let own = call.ack_line.as_deref() != Some(line)
+                && call.progress.line.as_deref() != Some(line);
+            if own && let Some(timing) = &mut call.turn_timing {
+                timing.marks.mark_tts_first();
+            }
+            Ok(())
+        });
+    }
+
     /// Sends clip `index` of `line`, carrying `words`, unless the call is
     /// held or the line was cut; the call keeps what it sent, to place a
     /// cut in it later ([`super::heard`]).
@@ -630,17 +649,14 @@ impl Calls {
             Ok(None)
         });
         if let Ok(Some((call_id, seq, timing, target, tts_id))) = telemetry {
+            // Before the roster is read for the model's name, which takes a while.
+            let handed = std::time::Instant::now();
             let model = target.as_deref().map(|persona| self.writer(persona));
             eprintln!(
                 "{}",
-                timing.format_line(
-                    std::time::Instant::now(),
-                    &call_id,
-                    seq,
-                    model.as_deref(),
-                    &tts_id
-                )
+                timing.format_line(handed, &call_id, seq, model.as_deref(), &tts_id)
             );
+            eprintln!("{}", timing.marks_line(handed, &call_id, seq));
         }
     }
 }

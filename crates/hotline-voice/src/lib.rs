@@ -19,6 +19,7 @@ mod front_prompt;
 pub mod front_tools;
 mod heard;
 mod input;
+mod marks;
 mod progress;
 pub mod realtime;
 mod record;
@@ -330,6 +331,8 @@ pub(crate) struct TurnTiming {
     /// On the call's first timed turn only: how long after the call was
     /// placed its thread's agent was up, when the call started one.
     session_ready: Option<Option<Duration>>,
+    /// The marks timed from the person's last voiced frame ([`marks`]).
+    pub(crate) marks: marks::Marks,
 }
 
 impl TurnTiming {
@@ -346,6 +349,7 @@ impl TurnTiming {
             progress: None,
             tts_started: None,
             session_ready: None,
+            marks: marks::Marks::reported(started, silence),
         }
     }
 

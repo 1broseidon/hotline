@@ -793,14 +793,10 @@ impl Speech for Local {
         true
     }
 
-    /// An English-only model (its id ends `-en`) hears the turn so far, as
-    /// it would at the end: Parakeet English takes 20 to 40 ms on a few
-    /// seconds. A multilingual model's words are not the endpointer's to
-    /// judge, so it says nothing.
+    /// The model hears the turn so far, as it would at the end. Whether the
+    /// words are English, and so judged, is the endpointer's to say: a
+    /// multilingual model drafts too.
     async fn draft(&self, pcm: Vec<u8>) -> Option<String> {
-        if !self.model.id.ends_with("-en") {
-            return None;
-        }
         let model = self.model.clone();
         let hotwords = self.hotwords.clone();
         tokio::task::spawn_blocking(move || {

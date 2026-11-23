@@ -97,6 +97,7 @@ pub(crate) async fn run(
             mode,
             input_rate,
             endpoint,
+            locale,
         } => {
             let request = crate::voice::CallRequest {
                 target: persona_id,
@@ -106,6 +107,7 @@ pub(crate) async fn run(
                 mode: mode.unwrap_or_default(),
                 mic_rate: input_rate,
                 endpoint: endpoint.unwrap_or_default(),
+                locale,
             };
             Ok(json!(voice(parts)?.start_call(
                 &call_id,

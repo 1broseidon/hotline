@@ -12,6 +12,11 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct Ears {
     heard_ms: Mutex<Vec<usize>>,
+    /// Drafts, when set: each takes this long, and how many ran at once.
+    draft_ms: Option<u64>,
+    drafting: std::sync::atomic::AtomicUsize,
+    most_at_once: std::sync::atomic::AtomicUsize,
+    drafts: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait::async_trait]
@@ -28,6 +33,15 @@ impl Speech for Ears {
     }
     async fn speak(&self, text: &str) -> Result<Clip, SpeechError> {
         FakeSpeech.speak(text).await
+    }
+    async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
+        let ms = self.draft_ms?;
+        self.drafts.fetch_add(1, Ordering::SeqCst);
+        let now = self.drafting.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_at_once.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        self.drafting.fetch_sub(1, Ordering::SeqCst);
+        Some("Check the runners".into())
     }
 }
 
@@ -78,8 +92,12 @@ struct Line {
 /// A desk with `ears`, and a call on it that asked the desk to end turns,
 /// heard as `input_mode`, subscribed.
 async fn call(input_mode: &str) -> Line {
+    call_with(input_mode, Ears::default()).await
+}
+
+async fn call_with(input_mode: &str, ears: Ears) -> Line {
     let root = tempfile::tempdir().unwrap();
-    let ears = Arc::new(Ears::default());
+    let ears = Arc::new(ears);
     let desk = Arc::new(
         hotline_core::desk::Desk::open_with_voice_services(
             root.path(),
@@ -264,9 +282,15 @@ async fn a_phones_words_and_meter_are_ended_by_the_desks_own_clock() {
         commit["event"]["silenceMs"].as_u64().unwrap() >= 550,
         "{commit}"
     );
+    // The client finishes its recognizer, whose words trail its drafts, and
+    // the turn is taken with them.
+    report(&mut line.socket, 14, json!({"cmd":"voice.text","params":{"callId":line.call,"seq":1,"text":"Can you look at the build from today?"}})).await;
     let heard = frame_where(&mut line.socket, |f| f["event"]["type"] == "heard").await;
     assert_eq!(heard["event"]["seq"], 1);
-    assert_eq!(heard["event"]["text"], "Can you look at the build?");
+    assert_eq!(
+        heard["event"]["text"],
+        "Can you look at the build from today?"
+    );
     let mut kinds = Vec::new();
     while let Ok(endpointed) = marks.try_recv() {
         kinds.push(match endpointed.mark.kind {
@@ -280,6 +304,12 @@ async fn a_phones_words_and_meter_are_ended_by_the_desks_own_clock() {
         kinds,
         ["start", "provisional", "resumed", "provisional", "commit"]
     );
+    // A clock that cannot be one is refused: past 2^53, or a voice change
+    // later than the report.
+    for (id, at, voice_at) in [(30, 1u64 << 54, 0u64), (31, 100, 200)] {
+        let refused = answer(&mut line.socket, id, json!({"cmd":"voice.partial","params":{"callId":line.call,"seq":2,"text":"","speaking":false,"at":at,"voiceAt":voice_at}})).await;
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
     // A late report for the turn already taken changes nothing.
     let late = answer(
         &mut line.socket,
@@ -326,4 +356,121 @@ async fn a_call_that_did_not_ask_ends_its_own_turns_as_before() {
     .await;
     assert_eq!(refused["ok"], false, "{refused}");
     server.abort();
+}
+
+#[tokio::test]
+async fn a_turn_the_call_stops_listening_under_is_never_taken() {
+    let mut line = call("text").await;
+    let mut marks = line.calls.endpoints(&line.call).unwrap();
+    let partial = |id: u32, speaking: bool, at: u64| json!({"id":id,"cmd":"voice.partial","params":{"callId":line.call,"seq":1,"text":"Send the report","speaking":speaking,"at":at,"voiceAt":at,"locale":"en-US"}});
+    send(&mut line.socket, partial(10, true, 5_000)).await;
+    common::until("the turn has begun", || {
+        matches!(marks.try_recv(), Ok(endpointed) if matches!(endpointed.mark.kind, MarkKind::Start { .. }))
+    })
+    .await;
+    send(&mut line.socket, partial(11, false, 5_300)).await;
+    // Held mid-turn, as a dropped connection holds the call too: the pause
+    // runs out with nobody listening, and nothing is taken.
+    let held = answer(
+        &mut line.socket,
+        12,
+        json!({"cmd":"voice.hold","params":{"callId":line.call,"hold":true}}),
+    )
+    .await;
+    assert_eq!(held["ok"], true, "{held}");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let back = answer(
+        &mut line.socket,
+        13,
+        json!({"cmd":"voice.hold","params":{"callId":line.call,"hold":false}}),
+    )
+    .await;
+    assert_eq!(back["ok"], true, "{back}");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    while let Ok(endpointed) = marks.try_recv() {
+        assert!(
+            !matches!(endpointed.mark.kind, MarkKind::Commit { .. }),
+            "{endpointed:?}"
+        );
+    }
+    assert!(line.ears.heard_ms.lock().unwrap().is_empty());
+    let snapshot = line.calls.subscribe(&line.call).unwrap().0;
+    assert!(
+        matches!(
+            snapshot,
+            hotline_core::contract::VoiceEvent::State {
+                state: hotline_core::contract::VoiceState::Listening,
+                ..
+            }
+        ),
+        "{snapshot:?}"
+    );
+    line.server.abort();
+}
+
+#[tokio::test]
+async fn one_draft_runs_at_a_time_however_many_pauses_there_are() {
+    let mut line = call_with(
+        "audio",
+        Ears {
+            draft_ms: Some(700),
+            ..Ears::default()
+        },
+    )
+    .await;
+    // Four short pauses, each long enough for a provisional mark, each
+    // asking for a draft while the last is still running.
+    let mut audio = quiet(500);
+    for _ in 0..4 {
+        audio.extend(&speech()[..16_000]);
+        audio.extend(quiet(300));
+    }
+    audio.extend(quiet(2000));
+    for (index, piece) in audio.chunks(6400).enumerate() {
+        send(&mut line.socket, json!({"id":10 + index,"cmd":"voice.listen","params":{"callId":line.call,"index":index,"data":STANDARD.encode(piece)}})).await;
+    }
+    frames_until(&mut line.socket, |f| f["event"]["type"] == "heard").await;
+    assert_eq!(line.ears.most_at_once.load(Ordering::SeqCst), 1);
+    assert!(line.ears.drafts.load(Ordering::SeqCst) >= 1);
+    line.server.abort();
+}
+
+#[tokio::test]
+async fn a_client_clock_that_jumps_ahead_does_not_lengthen_later_pauses() {
+    let mut line = call("text").await;
+    let clock = std::time::Instant::now();
+    let client = move || 50_000 + clock.elapsed().as_millis() as u64;
+    let call = line.call.clone();
+    let partial = move |speaking: bool, ahead: u64| {
+        let at = client() + ahead;
+        json!({"cmd":"voice.partial","params":{"callId":call,"seq":1,"text":"Ship it now.","speaking":speaking,"at":at,"voiceAt":at,"locale":"en-US"}})
+    };
+    report(&mut line.socket, 10, partial(true, 0)).await;
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    // One report whose clock says a second and a half later than it is.
+    report(&mut line.socket, 11, partial(true, 1_500)).await;
+    report(&mut line.socket, 12, partial(false, 0)).await;
+    let commit = frame_where(&mut line.socket, |f| {
+        f["event"]["type"] == "endpoint" && f["event"]["kind"] == "commit"
+    })
+    .await;
+    // Believed, the jump would have put the end of the voice a second and a
+    // half back, and the turn would have been taken at once.
+    let silence = commit["event"]["silenceMs"].as_u64().unwrap();
+    assert!((550..1_200).contains(&silence), "{commit}");
+    line.server.abort();
+}
+
+#[tokio::test]
+async fn a_final_that_never_comes_leaves_the_turn_as_drafted() {
+    let mut line = call("text").await;
+    let partial = |speaking: bool, at: u64| json!({"cmd":"voice.partial","params":{"callId":line.call,"seq":1,"text":"Ship it now.","speaking":speaking,"at":at,"voiceAt":at,"locale":"en-US"}});
+    report(&mut line.socket, 10, partial(true, 1_000)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    report(&mut line.socket, 11, partial(false, 1_300)).await;
+    let heard = frame_where(&mut line.socket, |f| f["event"]["type"] == "heard").await;
+    assert_eq!(heard["event"]["text"], "Ship it now.");
+    // The final, late, is taken as said and changes nothing.
+    report(&mut line.socket, 12, json!({"cmd":"voice.text","params":{"callId":line.call,"seq":1,"text":"Ship it now, please."}})).await;
+    line.server.abort();
 }

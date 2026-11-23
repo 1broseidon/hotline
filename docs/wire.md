@@ -1870,7 +1870,7 @@ No extra speech credential is created.
 | `voice.interrupt` | `{callId}` | void |
 | `voice.input_state` | `{callId, speaking}`; Turn by turn capture onset/drop, before a finalized utterance | void |
 | `voice.listen` | `{callId,index,data}` | void; a call the desk ends turns on (`endpoint`), hearing audio: the microphone while the call listens, PCM16 mono at 16 kHz |
-| `voice.partial` | `{callId,seq,text,speaking,at,voiceAt,locale?}` | void; a call the desk ends turns on, with the client's own recognizer: the draft so far and the meter |
+| `voice.partial` | `{callId,seq,text,speaking,at,voiceAt,locale?}` | void; a call the desk ends turns on, with the client's own recognizer: the draft so far and the meter; the final words follow a commit as `voice.text` |
 | `voice.front_audio` | `{callId,seq,data}` | void; front calls only, PCM16 mono at the negotiated `inputRate`; see [voice-calls.md](voice-calls.md) |
 | `voice.front_barge` | `{callId,playedMs}` | void; front calls only |
 | `voice.hold` | `{callId,hold}` | void |
@@ -1968,9 +1968,14 @@ listener. A text call sends `voice.partial` whenever the draft or the meter
 changes: the whole draft of turn `seq` (the next after the last `heard`),
 whether the voice is on, and on one monotonic clock of the client's, in
 milliseconds, `at` (now) and `voiceAt` (when the voice began, if on, or was
-last heard, if not), with the recognizer's `locale`. The desk maps that
-clock onto its own and commits the turn with the latest draft; a report for
-a turn already taken is ignored. Either way the desk sends `endpoint`
+last heard, if not; never later than `at`, both under 2^53), with the
+recognizer's `locale`. The desk maps that clock onto its own; a report
+that seems to come more than a second sooner than any before is not used
+to move it. On a commit the client finishes its recognizer and sends its
+final words as `voice.text` with the committed `seq`; the desk takes the
+turn with them, or with the last draft after 1.5 s. A report for a turn
+already taken is ignored. `locale` on `voice.call_start` names the
+person's language for either kind of call. Either way the desk sends `endpoint`
 events: `start` when a turn begins, `commit` with `silenceMs` when it is
 taken (then `heard` follows as for any turn), and `dropped` when what began
 was only noise. When it commits and why is in the

@@ -17,7 +17,7 @@
 //! leaves the turn's audio and its listener alone, so the words either side
 //! of it are one utterance.
 
-use super::endpoint::{Endpointer, Mark, MarkKind, Mode, Reason};
+use super::endpoint::{Endpointer, Mark, MarkKind, Mode, Reason, english_locale, reads_english};
 use super::input::{close_live, pcm_chunk, takes_live_pcm};
 use super::speech::{Clip, wav};
 use super::vad::{RATE, Vad, Voice};
@@ -33,6 +33,39 @@ use tokio_util::sync::CancellationToken;
 const PREROLL_BYTES: usize = 400 * 32;
 /// The most a turn's audio may be: the desk hears 20 seconds at a time.
 const TURN_BYTES: usize = 640_000;
+/// A client's clock is a JavaScript number: past 2^53 it is not exact.
+const MAX_CLIENT_MS: u64 = 1 << 53;
+/// How much sooner than the quickest report so far a report may seem to
+/// arrive before its clock is not believed: network jitter, not a client
+/// clock that jumped ahead, which would make every later pause look longer.
+const CLOCK_SLACK_MS: i64 = 1_000;
+/// A turn that begins this soon after the last commit is logged with how
+/// soon: the person was likely not done (design section 3.3).
+const SPOKE_AGAIN_MS: u128 = 2_000;
+/// How long a committed words turn waits for the client's recognizer to
+/// finish it (`voice.text`) before it is taken as last drafted. The Mac's
+/// analyzer finishes in about 70 ms once asked; its drafts trail the voice
+/// by 0.7 s at the median, so a turn taken as drafted loses words.
+const FINAL_WAIT_MS: u64 = 1_500;
+
+/// A words turn the desk committed, waiting for the client's final words.
+struct Awaited {
+    seq: u32,
+    draft: String,
+    silence_ms: u64,
+    since: tokio::time::Instant,
+}
+
+/// What the client's finished words for turn `seq` are to the listener.
+pub(crate) enum Final {
+    /// The turn the desk committed and is waiting for: taken with these
+    /// words (the draft, when the final is empty), and the quiet so far.
+    Awaited { text: String, silence_ms: u32 },
+    /// The desk took that turn already, as drafted, when its final was late.
+    Late,
+    /// Not a turn the desk ended: a client's own, as before.
+    Own,
+}
 
 /// A text client's meter: whether the voice is on, and when it last changed
 /// (began, if it is on; was last heard, if not), at `at` on its clock.
@@ -84,32 +117,43 @@ pub(crate) struct Listener {
     events: broadcast::Sender<Endpointed>,
     /// Tells a words call's timer its deadline moved.
     pub(crate) wake: Arc<Notify>,
+    /// The language the client said the person speaks, if it did.
+    locale: Option<String>,
+    /// A draft recognition is running, and another is wanted when it is
+    /// done: one at a time, so a turn of many short pauses never queues a
+    /// recognition per pause ahead of the commit's own.
+    drafting: bool,
+    redraft: bool,
+    /// The last commit: when, which turn, by which rule.
+    committed: Option<(tokio::time::Instant, u32, &'static str)>,
+    /// A words turn committed and waiting for its final words.
+    awaited: Option<Awaited>,
 }
 
 impl Listener {
     /// A listener for a call that hears `input`: audio, through Silero, or
     /// words from the client's recognizer.
-    pub(crate) fn new(input: VoiceInputMode) -> Result<Self, String> {
-        let (hearing, english) = match input {
-            VoiceInputMode::Audio => (
-                Hearing::Audio {
-                    vad: Box::new(Vad::new()?),
-                    next: 0,
-                    before: VecDeque::new(),
-                    turn: Vec::new(),
-                },
-                // Only an English model drafts the words the rule judges.
-                true,
-            ),
-            VoiceInputMode::Text => (
-                Hearing::Words {
-                    started: tokio::time::Instant::now(),
-                    offset: None,
-                    text: String::new(),
-                },
-                false,
-            ),
+    /// `root` is the desk's speech root, where the voice detector's model
+    /// is kept.
+    pub(crate) fn new(
+        input: VoiceInputMode,
+        locale: Option<&str>,
+        root: &std::path::Path,
+    ) -> Result<Self, String> {
+        let hearing = match input {
+            VoiceInputMode::Audio => Hearing::Audio {
+                vad: Box::new(Vad::new(root)?),
+                next: 0,
+                before: VecDeque::new(),
+                turn: Vec::new(),
+            },
+            VoiceInputMode::Text => Hearing::Words {
+                started: tokio::time::Instant::now(),
+                offset: None,
+                text: String::new(),
+            },
         };
+        let english = locale.is_some_and(english_locale);
         Ok(Self {
             endpointer: Endpointer::new(Mode::Call { english }),
             hearing,
@@ -119,7 +163,23 @@ impl Listener {
             draft: 0,
             events: broadcast::channel(32).0,
             wake: Arc::new(Notify::new()),
+            locale: locale.map(str::to_string),
+            drafting: false,
+            redraft: false,
+            committed: None,
+            awaited: None,
         })
+    }
+
+    /// Judges `words`, the turn so far, as English or not, and hands them
+    /// to the endpointer: by the language the client named (`locale`, else
+    /// the one it named at call start), else by the words themselves.
+    fn judge(&mut self, words: &str, locale: Option<&str>) {
+        let english = locale
+            .or(self.locale.as_deref())
+            .map_or_else(|| reads_english(words), english_locale);
+        self.endpointer.set_mode(Mode::Call { english });
+        self.endpointer.words(words);
     }
 
     pub(crate) fn hears_words(&self) -> bool {
@@ -139,21 +199,46 @@ impl Listener {
         let Hearing::Words { started, .. } = &self.hearing else {
             return None;
         };
+        if let Some(awaited) = &self.awaited {
+            return Some(awaited.since + std::time::Duration::from_millis(FINAL_WAIT_MS));
+        }
         let due = self.endpointer.deadline()?;
         Some(*started + std::time::Duration::from_millis(due))
     }
 
+    /// The client's finished words for turn `seq`, as `voice.text` brings
+    /// them: see [`Final`].
+    pub(crate) fn take_final(&mut self, seq: u32, text: &str) -> Final {
+        match self.awaited.take_if(|awaited| awaited.seq == seq) {
+            Some(awaited) => Final::Awaited {
+                text: if text.trim().is_empty() {
+                    awaited.draft
+                } else {
+                    text.trim().to_string()
+                },
+                silence_ms: u32::try_from(
+                    awaited.silence_ms + awaited.since.elapsed().as_millis() as u64,
+                )
+                .unwrap_or(u32::MAX),
+            },
+            None if self
+                .committed
+                .is_some_and(|(_, committed, _)| committed == seq) =>
+            {
+                Final::Late
+            }
+            None => Final::Own,
+        }
+    }
+
     /// Forgets the turn in progress: the call stopped listening under it.
     fn forget(&mut self) {
-        let english = match self.hearing {
-            Hearing::Audio { .. } => true,
-            Hearing::Words { .. } => self.endpointer_english(),
-        };
-        self.endpointer = Endpointer::new(Mode::Call { english });
+        self.endpointer = Endpointer::new(self.endpointer.mode());
         self.turn = None;
         self.provisional = None;
         self.resumed = 0;
         self.draft += 1;
+        self.redraft = false;
         match &mut self.hearing {
             Hearing::Audio { turn, before, .. } => {
                 turn.clear();
@@ -161,10 +246,6 @@ impl Listener {
             }
             Hearing::Words { text, .. } => text.clear(),
         }
-    }
-
-    fn endpointer_english(&self) -> bool {
-        self.endpointer.mode() == Mode::Call { english: true }
     }
 }
 
@@ -269,6 +350,11 @@ impl Calls {
         if text.len() > 32_000 || text.chars().count() > 8_000 {
             return Err("A voice transcript may contain at most 8,000 characters.".into());
         }
+        if voiced.at > MAX_CLIENT_MS || voiced.voice_at > voiced.at {
+            return Err(
+                "Send `at` and `voiceAt` as milliseconds, `voiceAt` no later than `at`.".into(),
+            );
+        }
         self.change(id, |call| {
             let mut listener = call
                 .listener
@@ -294,6 +380,10 @@ impl Calls {
         if !listener.hears_words() {
             return Err("This call hears audio, not the words heard.".into());
         }
+        // The client is finishing the turn the desk committed.
+        if listener.awaited.is_some() {
+            return Ok(());
+        }
         // A late report for a turn already taken, or before the next.
         if seq != listener.turn.unwrap_or_else(|| next_seq(call)) {
             return Ok(());
@@ -303,11 +393,6 @@ impl Calls {
             return Ok(());
         }
         let now = listener.now_ms();
-        let english = locale.is_some_and(|locale| {
-            let locale = locale.trim().to_ascii_lowercase();
-            locale == "en" || locale.starts_with("en-") || locale.starts_with("en_")
-        });
-        listener.endpointer.set_mode(Mode::Call { english });
         let Hearing::Words {
             offset,
             text: draft,
@@ -316,11 +401,18 @@ impl Calls {
         else {
             unreachable!("checked as words above");
         };
-        let lag = now as i64 - voiced.at as i64;
-        let offset = *offset.insert(offset.map_or(lag, |offset| offset.min(lag)));
-        let changed_at = u64::try_from(voiced.voice_at as i64 + offset)
+        // Both below 2^53 (checked in `partial`), so none of this overflows.
+        let lag = i64::try_from(now).unwrap_or(i64::MAX) - i64::try_from(voiced.at).unwrap_or(0);
+        let offset = *offset.insert(match *offset {
+            None => lag,
+            Some(least) if lag >= least - CLOCK_SLACK_MS => least.min(lag),
+            Some(least) => least,
+        });
+        let changed_at = i64::try_from(voiced.voice_at)
             .unwrap_or(0)
-            .min(now);
+            .saturating_add(offset)
+            .clamp(0, i64::try_from(now).unwrap_or(i64::MAX));
+        let changed_at = u64::try_from(changed_at).unwrap_or(0);
         let mut marks = Vec::new();
         if voiced.speaking {
             listener.endpointer.voice_on(changed_at);
@@ -328,7 +420,7 @@ impl Calls {
             marks.extend(listener.endpointer.voice_off(changed_at));
         }
         text.trim().clone_into(draft);
-        listener.endpointer.words(text);
+        listener.judge(text, locale);
         marks.extend(listener.endpointer.tick(now));
         self.endpointed(call, listener, marks)
     }
@@ -362,13 +454,35 @@ impl Calls {
                 let Some(mut listener) = call.listener.take() else {
                     return Ok(());
                 };
-                let ticked = if listening(call, &mut listener) {
+                let late = listener
+                    .awaited
+                    .take_if(|awaited| awaited.since.elapsed().as_millis() >= u128::from(FINAL_WAIT_MS));
+                let ticked = if !listening(call, &mut listener) {
+                    listener.forget();
+                    listener.awaited = None;
+                    Ok(())
+                } else if let Some(awaited) = late {
+                    eprintln!(
+                        "[voice] endpoint call={id} seq={}: no final words in {FINAL_WAIT_MS}ms, taken as drafted",
+                        awaited.seq
+                    );
+                    let silence = u32::try_from(
+                        awaited.silence_ms + awaited.since.elapsed().as_millis() as u64,
+                    )
+                    .ok();
+                    let seq = awaited.seq;
+                    self.queue_on(call, seq, Some(VoiceInputMode::Text), silence, |speech| {
+                        Work::Text {
+                            seq,
+                            text: awaited.draft,
+                            source: TranscriptSource::Device,
+                            speech,
+                        }
+                    })
+                } else {
                     let now = listener.now_ms();
                     let marks = listener.endpointer.tick(now).into_iter().collect();
                     self.endpointed(call, &mut listener, marks)
-                } else {
-                    listener.forget();
-                    Ok(())
                 };
                 call.listener = Some(listener);
                 if let Err(error) = &ticked {
@@ -396,6 +510,15 @@ impl Calls {
                     {
                         listener.forget();
                         return Err(error);
+                    }
+                    if let Some((at, previous, rule)) = listener.committed.take()
+                        && at.elapsed().as_millis() < SPOKE_AGAIN_MS
+                    {
+                        eprintln!(
+                            "[voice] endpoint call={} seq={previous} spoke_again={}ms rule={rule}",
+                            call.id,
+                            at.elapsed().as_millis()
+                        );
                     }
                     listener.turn = Some(seq);
                     call.caller_speaking = true;
@@ -432,14 +555,10 @@ impl Calls {
                             .provisional
                             .map_or_else(|| "-".into(), |ms| format!("{ms}ms")),
                         mark.silence_ms(),
-                        match reason {
-                            Reason::Finished => "finished",
-                            Reason::Unfinished => "unfinished",
-                            Reason::Dictation => "dictation",
-                            Reason::Longest => "longest",
-                        },
+                        rule(reason),
                         listener.resumed,
                     );
+                    listener.committed = Some((tokio::time::Instant::now(), seq, rule(reason)));
                     let taken = self.take_turn(call, listener, seq, mark);
                     listener.forget();
                     call.caller_speaking = false;
@@ -500,19 +619,19 @@ impl Calls {
                 })?;
                 Ok(true)
             }
+            // The client finishes its recognizer on the commit and sends the
+            // final words (`voice.text`): the turn waits for them, briefly.
             Hearing::Words { text, .. } => {
-                let text = std::mem::take(text);
-                if text.is_empty() {
+                let draft = std::mem::take(text);
+                if draft.is_empty() {
                     return Ok(false);
                 }
-                self.queue_on(call, seq, Some(VoiceInputMode::Text), silence, |speech| {
-                    Work::Text {
-                        seq,
-                        text,
-                        source: TranscriptSource::Device,
-                        speech,
-                    }
-                })?;
+                listener.awaited = Some(Awaited {
+                    seq,
+                    draft,
+                    silence_ms: mark.silence_ms(),
+                    since: tokio::time::Instant::now(),
+                });
                 Ok(true)
             }
         }
@@ -520,33 +639,55 @@ impl Calls {
 
     /// At a provisional mark, an audio call whose listener drafts for free
     /// hears the turn so far, so the endpointer can judge its words. The
-    /// draft lands only on the pause it was asked for.
-    fn ask_draft(self: &Arc<Self>, call: &Call, listener: &Listener) {
+    /// draft lands only on the pause it was asked for, and one runs at a
+    /// time: asked while one runs, the next starts when it is done, on the
+    /// audio there is by then.
+    fn ask_draft(self: &Arc<Self>, call: &Call, listener: &mut Listener) {
         let (Hearing::Audio { turn, .. }, Some(seq)) = (&listener.hearing, listener.turn) else {
             return;
         };
         let Some(stt) = call.speech_services.stt.clone() else {
             return;
         };
+        if listener.drafting {
+            listener.redraft = true;
+            return;
+        }
+        listener.drafting = true;
         let pcm = turn.clone();
         let asked = listener.draft;
         let id = call.id.clone();
         let this = Arc::downgrade(self);
         tokio::spawn(async move {
-            let Some(words) = stt.draft(pcm).await else {
-                return;
-            };
+            let words = stt.draft(pcm).await;
             let Some(this) = this.upgrade() else { return };
             let _ = this.change(&id, |call| {
-                if let Some(listener) = call.listener.as_mut()
-                    && listener.turn == Some(seq)
+                let Some(mut listener) = call.listener.take() else {
+                    return Ok(());
+                };
+                listener.drafting = false;
+                if listener.turn == Some(seq)
                     && listener.draft == asked
+                    && let Some(words) = &words
                 {
-                    listener.endpointer.words(&words);
+                    listener.judge(words, None);
                 }
+                if std::mem::take(&mut listener.redraft) {
+                    this.ask_draft(call, &mut listener);
+                }
+                call.listener = Some(listener);
                 Ok(())
             });
         });
+    }
+}
+
+fn rule(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Finished => "finished",
+        Reason::Unfinished => "unfinished",
+        Reason::Dictation => "dictation",
+        Reason::Longest => "longest",
     }
 }
 

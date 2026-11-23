@@ -136,11 +136,13 @@ installs one, and the window credits each with its license
 (`crates/hotline-voice/src/speech/local/install.rs`): Parakeet under
 CC BY 4.0, Whisper and Moonshine under MIT.
 
-One model is bundled: Silero VAD v6 (`crates/hotline-voice/src/assets/silero_vad.onnx`,
-MIT, from `github.com/snakers4/silero-vad` at
-`src/silero_vad/data/silero_vad.onnx`, SHA-256
-`f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`), which
-tells the desk when a person on a call is talking.
+One model is bundled: Silero VAD v6.3 (`crates/hotline-voice/src/assets/silero_vad.onnx`,
+MIT), byte for byte the file upstream publishes at tag v6.3:
+`https://github.com/snakers4/silero-vad/raw/v6.3/src/silero_vad/data/silero_vad.onnx`,
+SHA-256 `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`
+(checked against that URL on 2026-11-23). It tells the desk when a person
+on a call is talking, and is written under the speech models and checked
+against this hash before each load (`crates/hotline-voice/src/vad.rs`).
 
 ## The desk's voice
 

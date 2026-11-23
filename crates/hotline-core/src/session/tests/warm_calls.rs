@@ -322,6 +322,7 @@ async fn a_desk_call_and_a_live_call_start_no_agent_ahead_of_the_first_line() {
                 mode: VoiceCallMode::Pipeline,
                 mic_rate: None,
                 endpoint: false,
+                locale: None,
             },
             handle(&room),
         )
@@ -341,6 +342,7 @@ async fn a_desk_call_and_a_live_call_start_no_agent_ahead_of_the_first_line() {
                 mode: VoiceCallMode::Front,
                 mic_rate: Some(24_000),
                 endpoint: false,
+                locale: None,
             },
             handle(&room),
         )

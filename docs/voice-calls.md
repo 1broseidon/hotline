@@ -263,7 +263,7 @@ go of (`vad.rs`).
 | Mark | When | Effect |
 | --- | --- | --- |
 | start | 200 ms of voice, or 64 ms with words | the turn opens; `endpoint` `start` |
-| provisional | 200 ms of silence | none audible or visible; a desk English model drafts the words so far |
+| provisional | 200 ms of silence | none audible or visible; the desk's own model drafts the words so far, one draft at a time |
 | resumed | 64 ms of voice (two Silero frames) after a provisional mark | none; the turn's audio and listener are left alone, so the words either side are one turn |
 | commit | 550 ms of silence when the words are plainly finished, else 1200 ms; 20 s of turn at most | the turn is taken; `endpoint` `commit` |
 
@@ -272,15 +272,31 @@ ending in `.`, `?` or `!`, or at most four words not ending on one that
 leads on. A last word that no sentence ends on keeps the long pause even
 with a full stop after it, and so do "to" and a verb ("Remind me to call"),
 which on the endpoint bench's clips was called finished at its pause. Only
-English drafts are judged: a client's other `locale`, a multilingual model
-and any paid or remote listener (which would charge or keep the person
-waiting at each pause) commit at 1200 ms. The three numbers are constants in
+English is judged: by the `locale` the client names (`voice.call_start`,
+or each `voice.partial`), else by the words themselves (ASCII with a common
+English word in them). Anything else, and any turn heard by a paid or
+remote listener (which would charge or keep the person waiting at each
+pause), commits at 1200 ms. A turn that carries on after a pause is not
+finished until a new draft says so. The three numbers are constants in
 `endpoint.rs`; the measurements behind them, and why there is no audio
 turn model, are in the voice-local design. Each commit logs one line:
 
 ```text
 [voice] endpoint call=<id> seq=3 by=audio provisional=219ms commit=566ms window=550ms rule=finished resumed=0
 ```
+
+A turn that begins within 2 s of a commit adds one line saying how soon,
+the sign that the commit cut the person off (design section 3.3):
+
+```text
+[voice] endpoint call=<id> seq=3 spoke_again=840ms rule=finished
+```
+
+A words call's drafts trail the voice (the Mac's analyzer by 0.7 s at the
+median on the bench's clips), so a commit there asks the client to finish
+its recognizer: it sends the final words with `voice.text` for the
+committed `seq`, and the desk takes the turn with them, or as last drafted
+if they have not come in 1.5 s.
 
 The provisional, resumed and commit marks are published on the desk
 (`Calls::endpoints`) for work that starts early at a provisional mark; it

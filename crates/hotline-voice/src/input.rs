@@ -2,6 +2,7 @@
 //! it is paid for.
 
 use super::ledger::{self, Kind};
+use super::listen::Final;
 use super::settings::VoiceSettings;
 use super::speech::local;
 use super::speech::{self, Clip, SpeechOutput};
@@ -66,6 +67,8 @@ impl Calls {
     /// Only a finalized device transcript enters the paid response pipeline.
     /// `silence_ms` is how long the client waited after the person stopped
     /// speaking before it ended the turn, for the turn's timing line.
+    /// On a call the desk ends turns on, these are the final words of the
+    /// turn it committed ([`super::listen`]), timed from its commit.
     pub fn text(
         &self,
         id: &str,
@@ -73,7 +76,19 @@ impl Calls {
         text: &str,
         silence_ms: Option<u32>,
     ) -> Result<(), String> {
-        self.queue_text(id, seq, text, TranscriptSource::Device, silence_ms)
+        let awaited = self.change(id, |call| {
+            Ok(call
+                .listener
+                .as_mut()
+                .map_or(Final::Own, |listener| listener.take_final(seq, text)))
+        })?;
+        match awaited {
+            Final::Own => self.queue_text(id, seq, text, TranscriptSource::Device, silence_ms),
+            Final::Late => Ok(()),
+            Final::Awaited { text, silence_ms } => {
+                self.queue_text(id, seq, &text, TranscriptSource::Device, Some(silence_ms))
+            }
+        }
     }
 
     /// Acknowledge work only once it has been admitted or explicitly queued.

@@ -431,7 +431,8 @@ export class Call {
 				...(this.target !== undefined ? { personaId: this.target.personaId, ...(this.target.thread !== undefined ? { thread: this.target.thread } : {}) } : {}),
 				...(this.textInput ? { inputMode: "text" } : {}),
 				...(this.front !== null ? { mode: "front", inputRate: WAV_RATE } : this.options.turnByTurn ? { mode: "pipeline" } : {}),
-				...(this.front === null ? { endpoint: true } : {}),
+				// The language the person speaks: only English words are judged finished early.
+				...(this.front === null ? { endpoint: true, ...this.spokenLocale() } : {}),
 			}) as { input?: string[]; personaId?: string; front?: VoiceFront; endpoint?: boolean } | null;
 			this.started = true;
 			if (this.target !== undefined && response?.personaId !== this.target.personaId) {
@@ -1123,6 +1124,12 @@ export class Call {
 		}
 	}
 
+	/** This Mac's recognizer's language on a text call, else the window's own. */
+	private spokenLocale(): { locale?: string } {
+		const locale = this.textLocale !== "" ? this.textLocale : (globalThis.navigator?.language ?? "");
+		return locale !== "" ? { locale } : {};
+	}
+
 	private listenRefused(error: unknown): void {
 		if (this.ended || this.held) return;
 		const trouble = error instanceof Error ? error.message : String(error);
@@ -1160,15 +1167,17 @@ export class Call {
 				this.set({ phase: "hearing" });
 				return;
 			case "commit": {
-				// The desk took the turn: what this Mac heard is the line until the desk's own `heard` replaces it.
-				const text = this.textInput ? this.spoken(this.textPart) : "";
+				if (silenceMs !== undefined) this.note(`the desk ended turn ${seq} after ${silenceMs} ms of quiet`);
+				this.reportedVoice = false;
+				// This Mac's drafts trail the voice: the desk waits for the recognizer's finished words.
+				if (this.textInput) {
+					void this.sendText(silenceMs);
+					return;
+				}
 				this.cutIn();
 				this.seq = Math.max(this.seq, seq);
-				if (text !== "") this.line({ kind: "you", id: `heard-${seq}`, text });
 				this.endpoint = { at: this.now(), seq };
-				if (silenceMs !== undefined) this.note(`the desk ended turn ${seq} after ${silenceMs} ms of quiet`);
 				this.heard = false;
-				this.reportedVoice = false;
 				this.set({ phase: "thinking" });
 				this.settle();
 				return;

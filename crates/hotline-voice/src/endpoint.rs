@@ -30,6 +30,13 @@ pub const PROVISIONAL_MS: u64 = 200;
 /// Silence that commits a turn whose words are plainly finished.
 pub const FINISHED_MS: u64 = 550;
 /// Silence that commits any other turn: unfinished, unsure, or no words.
+///
+/// Every one of the endpoint bench's 24 clips with a 1200 ms pause in the
+/// middle of a sentence is cut at this number: the pauses are exactly
+/// 1200 ms of synthetic silence, measured from the last sound. Hesitant
+/// clips cut at an unfinished window of 1000 / 1200 / 1300 / 1400 / 1500 ms:
+/// 24 / 23 / 2 / 0 / 0 of 72 (`endpoint/bench.rs`). Kept at 1200 by ruling
+/// until real calls say how long people pause (design section 3.3).
 pub const UNFINISHED_MS: u64 = 1200;
 /// Silence that commits a dictation, which runs on through pauses for thought.
 pub const DICTATION_MS: u64 = 2000;
@@ -285,7 +292,13 @@ impl Endpointer {
 
     /// Voice is back in an open turn, since `since`: a pause that had its
     /// provisional mark says so once.
+    /// The words heard before the pause are no longer the whole turn, so
+    /// whether they sounded finished is no longer known: it waits for words
+    /// that take in what came after (a new draft), or the long pause.
     fn resume(&mut self, since: u64) -> Option<Mark> {
+        if self.last_voice.is_none_or(|last| last < since) {
+            self.finished = false;
+        }
         if !std::mem::take(&mut self.provisional) {
             return None;
         }
@@ -436,6 +449,36 @@ const COMPLETE_SINGLE: &[&str] = &[
     "yep",
     "yup",
 ];
+
+/// Words common in English and rare as words of the other languages a desk
+/// model hears (German "was", "so", "will", "in", Spanish "no", "a" are
+/// left out): one of them in a draft makes it English enough to judge.
+const ENGLISH: &[&str] = &[
+    "about", "are", "be", "because", "bye", "can", "could", "did", "do", "does", "for", "from",
+    "goodbye", "have", "hello", "how", "i", "i'm", "is", "it", "it's", "just", "me", "my", "nope",
+    "not", "now", "of", "okay", "please", "should", "thank", "thanks", "that", "the", "they",
+    "this", "to", "we", "what", "when", "where", "which", "who", "why", "with", "would", "yeah",
+    "yep", "yes", "you", "your",
+];
+
+/// Whether a BCP 47 tag ("en-US", "en_GB", "en") names English.
+pub fn english_locale(locale: &str) -> bool {
+    let locale = locale.trim().to_ascii_lowercase();
+    locale == "en" || locale.starts_with("en-") || locale.starts_with("en_")
+}
+
+/// Whether a draft with no language named reads as English: plain ASCII
+/// with at least one common English word. A cheap check on the words
+/// themselves, for a turn whose client said nothing of its language; one
+/// that fails waits the long pause, which is the safe way to be wrong.
+pub fn reads_english(text: &str) -> bool {
+    text.is_ascii()
+        && text
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .map(|word| word.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '\'')))
+            .any(|word| ENGLISH.contains(&word))
+}
 
 /// The longest draft without a full stop that may still count as finished.
 const SHORT_UTTERANCE_WORDS: usize = 4;

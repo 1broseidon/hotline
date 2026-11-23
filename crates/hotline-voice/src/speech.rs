@@ -220,9 +220,9 @@ pub trait Speech: Send + Sync {
     }
     /// The words of a turn so far, 16 kHz PCM16, for the desk's endpointer
     /// to judge whether they sound finished (`endpoint.rs`); `None` when
-    /// this listener cannot say for free, at once and in English. Only the
-    /// desk's own English models draft: a paid or remote listener would
-    /// charge or keep the person waiting at every pause.
+    /// this listener cannot say for free and at once. Only the desk's own
+    /// models draft: a paid or remote listener would charge or keep the
+    /// person waiting at every pause.
     async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
         None
     }

@@ -53,6 +53,11 @@ pub enum Command {
         /// ignores this and the client ends turns itself, as before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoint: Option<bool>,
+        /// The language the person speaks, as a BCP 47 tag ("en-US"): on a
+        /// call the desk ends turns on, only English words are judged
+        /// finished early. Omitted, the desk judges by the words themselves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
     },
     /// One finalized on-device transcript; partial recognition is never submitted.
     #[serde(rename = "voice.text")]

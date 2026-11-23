@@ -10,15 +10,22 @@
 //! noise. Silero decides whether it was voice; the level only says where it
 //! ended.
 //!
-//! The model is Silero VAD v6 (MIT, snakers4/silero-vad,
-//! `src/silero_vad/data/silero_vad.onnx`, SHA-256 f6f4407b…0b448e09b31),
-//! bundled so a call never waits on a download to know when someone spoke.
+//! The model is Silero VAD v6.3 (MIT, snakers4/silero-vad at tag v6.3,
+//! `src/silero_vad/data/silero_vad.onnx`, SHA-256 in [`MODEL_SHA256`] and
+//! `THIRD-PARTY-NOTICES.md`), bundled so a call never waits on a download to
+//! know when someone spoke. The engine loads a model only from a file, so it
+//! is written beside the downloaded speech models and checked against its
+//! hash before every load, as those are: a damaged model file can stop the
+//! engine, and with it the desk.
 
+use sha2::{Digest, Sha256};
 use sherpa_onnx::{SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 use std::io::Write;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
 
 const MODEL: &[u8] = include_bytes!("assets/silero_vad.onnx");
+/// The bundled model's SHA-256, as upstream publishes it at tag v6.3.
+pub const MODEL_SHA256: &str = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31";
 pub const RATE: u32 = 16_000;
 /// One Silero window: 512 samples at 16 kHz.
 pub const FRAME_SAMPLES: usize = 512;
@@ -38,9 +45,11 @@ const FLOOR_FOLLOWS_BELOW: f32 = 2.0;
 const FLOOR_MARGIN: f32 = 3.2;
 /// About -48 dBFS: under this, a slice is never voice, however quiet the room.
 const MIN_VOICE_LEVEL: f32 = 0.004;
-/// How far back from Silero's letting go the last sound is looked for: its
-/// hangover and a little more, never into speech it heard plainly.
-const LOOK_BACK_MS: u64 = 256;
+/// How far back from Silero's letting go the last sound is looked for: about
+/// its hangover, no more. On a real microphone a soft ending ("s", "f", a
+/// trailing vowel) can sit under the noise margin, and a longer look back
+/// would end the turn early by the difference.
+const LOOK_BACK_MS: u64 = 150;
 
 /// One frame's verdict. Times are milliseconds of the stream, from its
 /// first sample.
@@ -54,29 +63,25 @@ pub enum Voice {
     Ended { at: u64, released: u64 },
 }
 
-/// The bundled model, written once per process where the engine can open it.
-fn model_path() -> Result<&'static str, String> {
-    static WRITTEN: OnceLock<Result<(tempfile::TempPath, String), String>> = OnceLock::new();
-    WRITTEN
-        .get_or_init(|| {
-            let mut file = tempfile::Builder::new()
-                .prefix("hotline-silero-")
-                .suffix(".onnx")
-                .tempfile()
-                .map_err(|error| format!("The voice detector could not be unpacked: {error}"))?;
-            file.write_all(MODEL)
-                .and_then(|()| file.flush())
-                .map_err(|error| format!("The voice detector could not be unpacked: {error}"))?;
-            let path = file.into_temp_path();
-            let name = path
-                .to_str()
-                .ok_or("The voice detector's path is not text.")?
-                .to_string();
-            Ok((path, name))
-        })
-        .as_ref()
-        .map(|(_, name)| name.as_str())
-        .map_err(Clone::clone)
+/// The bundled model as a file under the desk's speech models
+/// (`speech-models/cache`), written again whenever it is missing or its
+/// bytes are not the bundled ones.
+fn model_path(root: &Path) -> Result<PathBuf, String> {
+    let unpack =
+        |error: std::io::Error| format!("The voice detector could not be unpacked: {error}");
+    let dir = crate::speech::local::models_dir(root).join("cache");
+    let path = dir.join(format!("silero-vad-{}.onnx", &MODEL_SHA256[..16]));
+    let intact =
+        std::fs::read(&path).is_ok_and(|bytes| hex::encode(Sha256::digest(&bytes)) == MODEL_SHA256);
+    if !intact {
+        std::fs::create_dir_all(&dir).map_err(unpack)?;
+        let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(unpack)?;
+        file.write_all(MODEL)
+            .and_then(|()| file.flush())
+            .map_err(unpack)?;
+        file.persist(&path).map_err(|error| unpack(error.error))?;
+    }
+    Ok(path)
 }
 
 /// One stream's voice detector.
@@ -94,10 +99,17 @@ pub struct Vad {
 }
 
 impl Vad {
-    pub fn new() -> Result<Self, String> {
+    /// A detector whose model file is kept under `root`, the desk's speech
+    /// root.
+    pub fn new(root: &Path) -> Result<Self, String> {
+        let path = model_path(root)?;
         let config = VadModelConfig {
             silero_vad: SileroVadModelConfig {
-                model: Some(model_path()?.to_string()),
+                model: Some(
+                    path.to_str()
+                        .ok_or("The voice detector's path is not text.")?
+                        .to_string(),
+                ),
                 threshold: THRESHOLD,
                 // Silence and onset are the endpointer's to judge; the
                 // detector says only voice or not, per frame. The engine
@@ -228,8 +240,23 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_model_is_upstreams_and_is_written_again_when_damaged() {
+        assert_eq!(hex::encode(Sha256::digest(MODEL)), MODEL_SHA256);
+        let root = tempfile::tempdir().unwrap();
+        let path = model_path(root.path()).unwrap();
+        assert!(path.starts_with(crate::speech::local::models_dir(root.path())));
+        std::fs::write(&path, b"damaged").unwrap();
+        Vad::new(root.path()).expect("a damaged copy is replaced before loading");
+        assert_eq!(std::fs::read(&path).unwrap(), MODEL);
+        std::fs::remove_file(&path).unwrap();
+        Vad::new(root.path()).expect("a missing copy is written again");
+        assert_eq!(std::fs::read(&path).unwrap(), MODEL);
+    }
+
+    #[test]
     fn the_bundled_model_loads_and_hears_silence_as_silence() {
-        let mut vad = Vad::new().expect("the bundled Silero model loads");
+        let root = tempfile::tempdir().unwrap();
+        let mut vad = Vad::new(root.path()).expect("the bundled Silero model loads");
         let mut changes = Vec::new();
         vad.push(&vec![0.0; 16_000], |_, change| changes.extend(change));
         assert!(changes.is_empty(), "{changes:?}");
@@ -238,7 +265,8 @@ mod tests {
 
     #[test]
     fn the_last_sound_is_found_in_the_run_silero_lets_go_of() {
-        let mut vad = Vad::new().expect("the bundled Silero model loads");
+        let root = tempfile::tempdir().unwrap();
+        let mut vad = Vad::new(root.path()).expect("the bundled Silero model loads");
         vad.push(&vec![0.0; 3200], |_, _| {});
         let ended = 200 + 100;
         let mut slices = vec![0.0; 3200];

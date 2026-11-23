@@ -70,8 +70,8 @@ struct Run {
 /// Silero on the clip, frame by frame, and the endpointer on its verdicts.
 /// `refined`: silence counts from the last sound in Silero's run, as the
 /// desk does; otherwise from where Silero let go.
-fn replay(samples: &[f32], clip: &Clip, refined: bool) -> Run {
-    let mut vad = Vad::new().expect("Silero loads");
+fn replay(samples: &[f32], clip: &Clip, refined: bool, root: &std::path::Path) -> Run {
+    let mut vad = Vad::new(root).expect("Silero loads");
     let mut e = Endpointer::new(Mode::Call { english: true });
     let mut run = Run {
         commit: None,
@@ -142,6 +142,7 @@ fn the_bench_clips_replayed_through_silero_and_the_endpointer() {
         std::env::var("HOTLINE_ENDPOINT_CLIPS").expect("HOTLINE_ENDPOINT_CLIPS names the clips"),
     );
     let clips = clips(&dir);
+    let root = tempfile::tempdir().expect("a scratch speech root");
     assert_eq!(clips.len(), 96, "the bench's 96 clips");
     println!(
         "| method | false cut-offs (all 96) | cut on 400/800/1200 ms pauses (24 each) | cut on finished (24) | latency median / p90 ms (finished) | latency median ms (hesitant, kept whole) | commit mark median / p90 ms (finished) | provisional median ms after speech end (finished) | resumed |"
@@ -168,7 +169,7 @@ fn the_bench_clips_replayed_through_silero_and_the_endpointer() {
                 .iter()
                 .map(|b| f32::from_le_bytes(*b))
                 .collect();
-            let run = replay(&samples, clip, refined);
+            let run = replay(&samples, clip, refined, root.path());
             resumed += run.resumed;
             if clip.pause.is_some() {
                 longest_pause.push(
@@ -232,6 +233,66 @@ fn the_bench_clips_replayed_through_silero_and_the_endpointer() {
             at(1300),
             at(1400),
             at(1500)
+        );
+    }
+}
+
+/// What a draft costs at the provisional mark on the desk's default model,
+/// Parakeet v3, at a few turn lengths: the bench's clips laid end to end.
+/// Opt-in: it needs a speech root with the model installed, at
+/// `HOTLINE_SPEECH_ROOT`, and the clips.
+#[tokio::test]
+#[ignore = "needs HOTLINE_SPEECH_ROOT with parakeet-tdt-0.6b-v3, and HOTLINE_ENDPOINT_CLIPS"]
+async fn a_draft_on_parakeet_v3_at_several_turn_lengths() {
+    use crate::speech::Speech;
+    let root = PathBuf::from(std::env::var("HOTLINE_SPEECH_ROOT").expect("a speech root"));
+    let dir = PathBuf::from(std::env::var("HOTLINE_ENDPOINT_CLIPS").expect("the clips"));
+    let model = crate::speech::local::chosen(&root, Some("parakeet-tdt-0.6b-v3"))
+        .expect("Parakeet v3 installed under the root");
+    let ears = crate::speech::local::Local::new(model);
+    let pcm = |keys: &[&str]| -> Vec<u8> {
+        keys.iter()
+            .flat_map(|key| {
+                let raw = std::fs::read(dir.join(format!("{key}.raw"))).expect("the clip");
+                let samples: Vec<f32> = raw
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
+                    .collect();
+                // The speech, not the bench's three seconds of tail.
+                let end = samples.len().saturating_sub(2_800 * 16);
+                samples[..end]
+                    .iter()
+                    .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())
+                    .collect::<Vec<u8>>()
+            })
+            .collect()
+    };
+    // Loaded once, as a call loads it at its start.
+    ears.draft(pcm(&["Daniel-fin2"])).await;
+    for keys in [
+        &["Daniel-fin2"][..],
+        &["Karen-fin0"],
+        &["Samantha-hes4-p400"],
+        &["Daniel-hes2-p800", "Karen-hes5-p400"],
+        &["Daniel-hes2-p800", "Karen-hes5-p400", "Samantha-hes6-p800"],
+    ] {
+        let audio = pcm(keys);
+        let seconds = audio.len() as f64 / 32_000.0;
+        let mut costs = Vec::new();
+        let mut words = None;
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            words = ears.draft(audio.clone()).await;
+            costs.push(started.elapsed().as_millis() as i64);
+        }
+        let words = words.unwrap_or_default();
+        println!(
+            "{seconds:.1}s of turn: draft {} ms median ({costs:?}), english={} finished={} {words:?}",
+            percentile(&mut costs, 50.0),
+            reads_english(&words),
+            looks_complete(&words),
         );
     }
 }

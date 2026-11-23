@@ -27,6 +27,8 @@ pub struct CallRequest {
     pub mic_rate: Option<u32>,
     /// Turn by turn only: the desk ends the person's turns ([`super::listen`]).
     pub endpoint: bool,
+    /// The language the person speaks, when the client says.
+    pub locale: Option<String>,
 }
 
 pub(super) struct Connection {
@@ -70,6 +72,7 @@ impl Calls {
             mode: VoiceCallMode::Selected,
             mic_rate: None,
             endpoint: false,
+            locale: None,
         };
         self.start_call(id, request, room)
     }
@@ -102,6 +105,7 @@ impl Calls {
             mode,
             mic_rate,
             endpoint,
+            locale,
         } = request;
         let desk = target.is_none();
         if desk && thread.is_some() {
@@ -131,6 +135,31 @@ impl Calls {
                 .validate_call_thread(target, thread)?;
         }
         Uuid::parse_str(id).map_err(|_| "A voice call needs a UUID.".to_string())?;
+        // A front hears for itself; a desk that cannot load its voice
+        // detector says so, and the client ends turns as before. The
+        // detector loads its model, so it is made before the calls are
+        // locked, and only for a call not already made.
+        let mut listener = (endpoint && !live && !self.is_up(id))
+            .then(|| {
+                let loading = Instant::now();
+                let made = super::listen::Listener::new(
+                    input_mode,
+                    locale.as_deref(),
+                    self.room.speech_root(),
+                );
+                eprintln!(
+                    "[voice] call {id}: the desk ends turns, its listener ready in {}ms",
+                    loading.elapsed().as_millis()
+                );
+                made
+            })
+            .and_then(|listener| {
+                listener
+                    .map_err(|why| {
+                        eprintln!("[voice] call {id}: the desk cannot end turns: {why}");
+                    })
+                    .ok()
+            });
         let mut calls = lock(&self.calls);
         if let Some(call) = calls.iter().find(|call| call.id == id)
             && (call.desk != desk
@@ -177,17 +206,6 @@ impl Calls {
             let prepare = (!desk)
                 .then(|| target.clone().zip(thread.clone()))
                 .flatten();
-            // A front hears for itself; a desk that cannot load its voice
-            // detector says so, and the client ends turns as before.
-            let listener = (endpoint && !live)
-                .then(|| super::listen::Listener::new(input_mode))
-                .and_then(|listener| {
-                    listener
-                        .map_err(|why| {
-                            eprintln!("[voice] call {id}: the desk cannot end turns: {why}");
-                        })
-                        .ok()
-                });
             let (tx, rx) = mpsc::channel(16);
             let cancel = CancellationToken::new();
             calls.push_back(Call {
@@ -244,7 +262,7 @@ impl Calls {
                 cards: super::cards::Queue::default(),
                 caller_speaking: false,
                 voiced: Voiced::Silent,
-                listener,
+                listener: listener.take(),
             });
             if let Some(wake) = calls
                 .iter()

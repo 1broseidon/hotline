@@ -419,7 +419,8 @@ describe("a call with the desk", () => {
 	test("desk calls omit a target and gracefully keep whole WAV input on an older desk", async () => {
 		const r = rig();
 		await r.call.start();
-		expect(r.sent.find((one) => one.cmd === "voice.call_start")!.params).toEqual({ callId: r.call.id, streamAudio: true, endpoint: true });
+		const language = globalThis.navigator?.language ?? "";
+		expect(r.sent.find((one) => one.cmd === "voice.call_start")!.params).toEqual({ callId: r.call.id, streamAudio: true, endpoint: true, ...(language !== "" ? { locale: language } : {}) });
 		r.speak(0.3, 1_000, 1_600);
 		r.speak(0, 1_650, 3_000);
 		expect(r.sent.filter((one) => one.cmd === "voice.audio")).toHaveLength(0);
@@ -1695,6 +1696,7 @@ describe("a call the desk ends turns on", () => {
 	test("this Mac's words and meter go to the desk, which ends the turn with them", async () => {
 		const r = textRig(fakeSpeech(), { callId: "c", input: ["text/plain"], output: "audio/wav", inputMode: "text", endpoint: true });
 		await r.call.start();
+		expect(r.sent.find((one) => one.cmd === "voice.call_start")!.params["locale"]).toBe("en-US");
 		const partials = () => r.sent.filter((one) => one.cmd === "voice.partial").map((one) => one.params);
 		r.levels(-20, 1_200, 1_400);
 		expect(r.call.current.phase).toBe("hearing");
@@ -1708,14 +1710,13 @@ describe("a call the desk ends turns on", () => {
 		expect(quiet).toMatchObject({ speaking: false, voiceAt: 1_400 });
 		expect(r.sentText()).toEqual([]);
 		expect(r.call.current.phase).toBe("hearing");
-		r.desk({ type: "state", state: "thinking" });
 		r.desk({ type: "endpoint", seq: 1, kind: "commit", silenceMs: 560 });
 		expect(r.call.current.phase).toBe("thinking");
-		expect(r.call.current.lines).toEqual([{ kind: "you", id: "heard-1", text: "check the runners" }]);
-		expect(r.speech.counts.cancels).toBeGreaterThan(0);
 		await tick();
-		// The desk took the words it had; nothing is sent again.
-		expect(r.sentText()).toEqual([]);
+		// The recognizer is finished for its whole words, which go to the desk as the turn's.
+		expect(r.speech.counts.stops).toBe(1);
+		expect(r.sentText()).toEqual([{ callId: r.call.id, seq: 1, text: "Check the runners.", silenceMs: 560 }]);
+		expect(r.call.current.lines).toEqual([{ kind: "you", id: "heard-1", text: "Check the runners." }]);
 		r.desk({ type: "heard", seq: 1, text: "check the runners" });
 		r.desk({ type: "state", state: "listening" });
 		r.levels(-20, 3_200, 3_400);

@@ -223,6 +223,7 @@ async fn front_answer(hung_up: bool) {
                 mode: VoiceCallMode::Front,
                 mic_rate: Some(24_000),
                 endpoint: false,
+                locale: None,
             },
             handle(&room),
         )

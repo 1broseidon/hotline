@@ -583,7 +583,13 @@ inputRate?: number,
  * answer's `endpoint` says whether the desk took it; an older desk
  * ignores this and the client ends turns itself, as before.
  */
-endpoint?: boolean, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, 
+endpoint?: boolean, 
+/**
+ * The language the person speaks, as a BCP 47 tag ("en-US"): on a
+ * call the desk ends turns on, only English words are judged
+ * finished early. Omitted, the desk judges by the words themselves.
+ */
+locale?: string, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, 
 /**
  * How long the client waited after the person stopped speaking
  * before it ended the turn, in milliseconds: diagnostics for the

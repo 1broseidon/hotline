@@ -149,6 +149,32 @@ fn speech_resuming_after_the_provisional_mark_is_resumed_and_never_committed() {
 }
 
 #[test]
+fn a_finished_verdict_does_not_outlive_the_pause_it_was_made_in() {
+    let mut e = english();
+    let mut marks = frames(&mut e, true, 0, 640);
+    e.words("Ship it now.");
+    marks.extend(frames(&mut e, false, 640, 1000));
+    // The person carries on, and no draft of the longer turn has come.
+    marks.extend(frames(&mut e, true, 1000, 1600));
+    marks.extend(frames(&mut e, false, 1600, 4000));
+    assert_eq!(
+        kinds(&marks),
+        ["start", "provisional", "resumed", "provisional", "commit"]
+    );
+    let committed = commit(&marks);
+    assert_eq!(committed.last_voice, 1600);
+    assert!((UNFINISHED_MS..UNFINISHED_MS + FRAME).contains(&committed.silence_ms()));
+
+    // Words that arrive while the voice is on are about that voice: kept.
+    let mut e = english();
+    e.voice_on(0);
+    run_until(&mut e, 300);
+    e.words("Ship it now.");
+    let marks = spoken(&mut e, 300, 900, 3000);
+    assert_eq!(commit(&marks).silence_ms(), FINISHED_MS);
+}
+
+#[test]
 fn two_voiced_frames_resume_and_one_is_a_click() {
     let mut e = english();
     let mut marks = frames(&mut e, true, 0, 640);

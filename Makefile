@@ -2,7 +2,7 @@
 # nothing done in it can reach real data.
 dev: export HOTLINE_DATA_DIR := $(CURDIR)/.hotline-dev
 
-.PHONY: check ui-check deps dev build verify icons tray-icons speech-engine precheck precheck-full hooks hooks-nudge secrets-e2e
+.PHONY: check ui-check deps dev build verify icons tray-icons speech-engine precheck precheck-full hooks hooks-nudge secrets-e2e voice-bench
 
 # What GitHub's runners would fail, caught on this Mac before a push: Windows
 # by cross-compiling, each window test file alone, the workflows linted.
@@ -119,6 +119,14 @@ build: speech-engine
 # over the wire.
 verify: speech-engine
 	cargo test --workspace --test '*'
+
+# How long a Turn by turn call to a teammate takes, stage by stage, on local
+# models: a release `hotline serve` on a throwaway data directory, recorded
+# clips played into a call in real time. It needs Ollama and the clips and
+# models it names; crates/hotline-cli/tests/voice_bench/README.md says which.
+voice-bench: speech-engine
+	cargo build --release -p hotline-cli --bin hotline
+	HOTLINE_VOICE_BENCH_BIN=$(CURDIR)/target/release/hotline cargo test -p hotline-cli --test integration voice_bench -- --ignored --nocapture
 
 # Every platform's app icon, rendered from the one tile in assets/. The CLI
 # also writes Android and iOS sets; there is no phone here yet, so they go.

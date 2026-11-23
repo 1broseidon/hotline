@@ -154,6 +154,7 @@ make verify     # the headless harnesses, driving the real core over the wire
 make precheck   # what CI's runners would fail, caught here; see Before pushing
 make build      # a release bundle under target/release/bundle (unsigned)
 make icons      # every platform's app icon, and the tray marks, from assets/
+make voice-bench  # a Turn by turn call's latency per stage on local models (crates/hotline-cli/tests/voice_bench/README.md)
 ```
 
 A release is a tag `desktop-vX.Y.Z` whose version matches `Cargo.toml` and

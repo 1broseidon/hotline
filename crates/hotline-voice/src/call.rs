@@ -208,6 +208,17 @@ impl Calls {
                 .flatten();
             let (tx, rx) = mpsc::channel(16);
             let cancel = CancellationToken::new();
+            // A local front answers first on a Turn by turn call to a
+            // teammate, when the room set one; it loads now, beside the call.
+            let local = (realtime.is_none() && !desk && target.is_some())
+                .then(|| super::local_front::configured(self))
+                .flatten()
+                .and_then(super::local_front::LocalFront::new);
+            if let Some(local) = &local {
+                eprintln!("[voice] call {id}: turn by turn with a local front");
+                let (local, calls, id) = (local.clone(), self.clone(), id.to_string());
+                tokio::spawn(async move { local.warm(&calls, &id).await });
+            }
             calls.push_back(Call {
                 conversation: super::spoken::CallContext::default(),
                 id: id.into(),
@@ -258,6 +269,7 @@ impl Calls {
                 last_llm_spoken: None,
                 session_ready: Some(None),
                 front: realtime.is_some().then(|| Front::new(mic_rate)),
+                local,
                 live_error: None,
                 cards: super::cards::Queue::default(),
                 caller_speaking: false,

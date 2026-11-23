@@ -3,6 +3,7 @@ mod call_threads {
     mod closing;
     mod files;
     mod live_work;
+    mod local_front;
     mod new_teammate;
     mod person_name;
     mod reader;

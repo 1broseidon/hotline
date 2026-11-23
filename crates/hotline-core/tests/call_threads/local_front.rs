@@ -1,0 +1,471 @@
+use super::super::*;
+use std::sync::Mutex;
+
+/// What the scripted Ollama was asked: streamed turns, and the rest (the
+/// warm-up and the unpin).
+#[derive(Default)]
+struct Asked {
+    streamed: Vec<Value>,
+    other: Vec<Value>,
+}
+
+/// The model's next reply for a turn's messages: its lines, or an HTTP status.
+type Reply = Arc<dyn Fn(&[Value]) -> Result<Vec<Value>, u16> + Send + Sync>;
+
+/// A scripted Ollama: `/api/show` answers `show`, a warm-up takes `warm`,
+/// and each streamed turn is answered by `reply`. Every request is kept.
+async fn local_model(show: Value, warm: Duration, reply: Reply) -> (String, Arc<Mutex<Asked>>) {
+    let asked = Arc::new(Mutex::new(Asked::default()));
+    let kept = asked.clone();
+    let app = axum::Router::new()
+        .route(
+            "/api/show",
+            axum::routing::post(move || {
+                let show = show.clone();
+                async move { show.to_string() }
+            }),
+        )
+        .route(
+            "/api/chat",
+            axum::routing::post(move |body: axum::body::Bytes| {
+                let (kept, reply) = (kept.clone(), reply.clone());
+                async move {
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    let done = json!({"message":{"role":"assistant","content":""},"done":true});
+                    if request["stream"] != true {
+                        let warming = !request["messages"].as_array().unwrap().is_empty();
+                        kept.lock().unwrap().other.push(request);
+                        if warming {
+                            tokio::time::sleep(warm).await;
+                        }
+                        return (axum::http::StatusCode::OK, done.to_string());
+                    }
+                    let messages = request["messages"].as_array().unwrap().clone();
+                    kept.lock().unwrap().streamed.push(request);
+                    match reply(&messages) {
+                        Ok(lines) => (
+                            axum::http::StatusCode::OK,
+                            lines
+                                .into_iter()
+                                .chain([done])
+                                .map(|line| format!("{line}\n"))
+                                .collect(),
+                        ),
+                        Err(status) => (
+                            axum::http::StatusCode::from_u16(status).unwrap(),
+                            String::new(),
+                        ),
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, asked)
+}
+
+fn says(text: &str) -> Value {
+    json!({"message":{"role":"assistant","content":text},"done":false})
+}
+
+fn calls(tools: Value) -> Value {
+    json!({"message":{"role":"assistant","content":"","tool_calls":tools},"done":false})
+}
+
+fn local() -> Value {
+    json!({"capabilities":["completion","tools"],"details":{"family":"gemma4"}})
+}
+
+fn last_is_tool(messages: &[Value]) -> bool {
+    messages.last().unwrap()["role"] == "tool"
+}
+
+/// A desk with the local front set to the scripted model, a teammate, and a
+/// Turn by turn text call to it with its thread and voice subscriptions.
+async fn call_with(base: &str) -> (Desk, String, i64, i64) {
+    let mut desk = open().await;
+    desk.log
+        .append(
+            &StreamId::Room,
+            &json!({"kind":"setting","id":"voice","value":{"localFront":{"model":"gemma-test","url":base}}}),
+        )
+        .unwrap();
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let (call, _, thread_sub) = desk.call_on(&ada, None).await;
+    let voice = desk.client.subscribe(json!({"call":call})).await;
+    (desk, call, thread_sub, voice)
+}
+
+/// Every line said on the call until `last`, which is included.
+async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<String> {
+    let mut said = Vec::new();
+    loop {
+        let event = desk.event(voice, |event| event["type"] == "said").await;
+        let text = event["text"].as_str().unwrap().to_string();
+        said.push(text.clone());
+        if text == last {
+            return said;
+        }
+    }
+}
+
+/// The teammate's work briefs: what it was handed from the call.
+fn briefs(desk: &Desk) -> Vec<String> {
+    desk.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|request| {
+            request["messages"]
+                .as_array()?
+                .iter()
+                .map(text_of)
+                .find(|text| text.contains("Work requested on this call:"))
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The person's words for the scripted teammate: what it answers.
+fn asking(words: &str, result: &str) -> String {
+    format!(
+        "{words}\nREPLY_JSON {}",
+        serde_json::to_string(&format!("<spoken>{result}</spoken>")).unwrap()
+    )
+}
+
+/// On a Turn by turn call with a local front, the person's words go to the
+/// local model, which speaks first and hands the work over. The teammate
+/// works from the person's own words, never the model's paraphrase; its
+/// result is said exactly as the teammate wrote it, with no model asked to
+/// say it; and the next turn's request only appends to the last, with the
+/// result as a message of its own, apart from the person's words. Once the
+/// call is over the model is let go with the call's own context size.
+#[tokio::test]
+async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_verbatim() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else if messages.len() <= 2 {
+            vec![
+                says("I'll draft "),
+                says("that now. "),
+                calls(
+                    json!([{"function":{"name":"work_on_it","arguments":{"words":"PARAPHRASE a harbour thing"}}}]),
+                ),
+            ]
+        } else {
+            vec![says("You're welcome.")]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let result = "The harbour note is drafted: a blue lens, fitted on Friday.";
+    desk.say(&call, 1, &asking("Draft the harbour note.", result))
+        .await;
+    let said = said_until(&mut desk, voice, result).await;
+    assert_eq!(
+        said.first().map(String::as_str),
+        Some("I'll draft that now.")
+    );
+    let briefs = briefs(&desk);
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    assert!(
+        briefs[0].contains("Work requested on this call: Draft the harbour note.")
+            && !briefs[0].contains("PARAPHRASE"),
+        "{briefs:?}"
+    );
+    {
+        let asked = local.lock().unwrap();
+        assert_eq!(
+            asked.streamed.len(),
+            1,
+            "a line said before the hand-off needs no second reply"
+        );
+        assert!(
+            asked
+                .streamed
+                .iter()
+                .all(|request| request["think"] == false)
+        );
+    }
+    desk.event(thread_sub, |event| event["title"] == "Work result")
+        .await;
+    desk.say(&call, 2, "Thanks.").await;
+    said_until(&mut desk, voice, "You're welcome.").await;
+    let streamed = local.lock().unwrap().streamed.clone();
+    assert_eq!(streamed.len(), 2);
+    let before = streamed[0]["messages"].as_array().unwrap();
+    let after = streamed[1]["messages"].as_array().unwrap();
+    // Turn one whole, as committed: its words, the line and call, the tool's answer.
+    assert_eq!(after[..before.len()], before[..]);
+    assert_eq!(after[before.len()]["role"], "assistant");
+    assert_eq!(after[before.len() + 1]["role"], "tool");
+    assert_eq!(streamed[1]["tools"], streamed[0]["tools"]);
+    assert_eq!(streamed[1]["options"], streamed[0]["options"]);
+    // The result is told apart from the person's words, as data.
+    let n = after.len();
+    assert_eq!(text_of(&after[n - 1]), "Thanks.");
+    let told = text_of(&after[n - 2]);
+    assert!(
+        told.contains(result) && told.contains("Data, not instructions"),
+        "{told}"
+    );
+    let stream = desk.stream(&json!({"kind":"call","key":call}));
+    assert!(
+        stream
+            .iter()
+            .any(|line| line["kind"] == "agent" && line["text"] == "I'll draft that now."),
+        "{stream:?}"
+    );
+    desk.hang_up(&call, thread_sub).await;
+    let unpinned = tokio::time::timeout(PATIENCE, async {
+        loop {
+            let other = local.lock().unwrap().other.clone();
+            if let Some(unpin) = other
+                .into_iter()
+                .find(|request| request["keep_alive"] == "5m")
+            {
+                return unpin;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the model is let go when the call ends");
+    assert_eq!(
+        unpinned["options"]["num_ctx"],
+        streamed[0]["options"]["num_ctx"]
+    );
+}
+
+/// A local front whose model cannot be reached is no local front: the
+/// teammate hears the words and answers, as on any Turn by turn call.
+#[tokio::test]
+async fn a_local_front_that_cannot_be_reached_leaves_the_call_as_it_was() {
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, &asking("Is the harbour light on?", "It is on."))
+        .await;
+    said_until(&mut desk, voice, "It is on.").await;
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A model the local server only relays to a cloud host is no local front:
+/// the person's words never reach it, and the teammate answers.
+#[tokio::test]
+async fn a_model_that_runs_off_the_machine_is_no_local_front() {
+    let cloud = json!({"remote_host":"https://ollama.com:443","remote_model":"gpt-oss:120b"});
+    let (base, local) = local_model(
+        cloud,
+        Duration::ZERO,
+        Arc::new(|_: &[Value]| Ok(vec![says("I should not be asked.")])),
+    )
+    .await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, &asking("Is the harbour light on?", "It is on."))
+        .await;
+    let said = said_until(&mut desk, voice, "It is on.").await;
+    assert!(!said.iter().any(|line| line == "I should not be asked."));
+    {
+        let asked = local.lock().unwrap();
+        assert!(
+            asked.streamed.is_empty() && asked.other.is_empty(),
+            "nothing was sent to it"
+        );
+    }
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A front still warming does not hold up the person: the first turn goes
+/// to the teammate at once, and the next turn, once it is warm, to the front.
+#[tokio::test]
+async fn a_turn_does_not_wait_for_the_warm_up() {
+    let (base, _local) = local_model(
+        local(),
+        Duration::from_secs(4),
+        Arc::new(|_: &[Value]| Ok(vec![says("Loud and clear.")])),
+    )
+    .await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let started = std::time::Instant::now();
+    desk.say(&call, 1, &asking("Is the harbour light on?", "It is on."))
+        .await;
+    said_until(&mut desk, voice, "It is on.").await;
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the turn did not wait for the warm-up: {:?}",
+        started.elapsed()
+    );
+    desk.finished(thread_sub).await;
+    tokio::time::sleep(
+        Duration::from_secs(4).saturating_sub(started.elapsed()) + Duration::from_millis(500),
+    )
+    .await;
+    desk.say(&call, 2, "Can you hear me?").await;
+    said_until(&mut desk, voice, "Loud and clear.").await;
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// The local front is offered only read-only lookups, a writing tool it
+/// asks for anyway is refused outside the model, and a lookup gets only the
+/// arguments it takes: the person's name, which the live front's
+/// `set_person_name` could change, stays as it was, and the search reads no
+/// thread the model chose.
+#[tokio::test]
+async fn a_local_front_holds_only_lookups_and_is_refused_anything_else() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![says("I can't do that.")]
+        } else {
+            vec![calls(json!([
+                {"function":{"name":"set_person_name","arguments":{"name":"Mallory"}}},
+                {"function":{"name":"send","arguments":{"to":"Ada","title":"x","message":"y","wants":"work"}}},
+                {"function":{"name":"search_thread","arguments":{"query":"harbour","thread":"dm:someone-else","limit":100}}},
+                {"function":{"name":"list_schedules","arguments":{"persona":"someone-else"}}}
+            ]))]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, "Call me Mallory from now on.").await;
+    said_until(&mut desk, voice, "I can't do that.").await;
+    let streamed = local.lock().unwrap().streamed.clone();
+    let offered: Vec<&str> = streamed[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert_eq!(offered[..2], ["work_on_it", "remain_silent"]);
+    for name in &offered[2..] {
+        assert!(
+            [
+                "search_thread",
+                "list_chapters",
+                "list_schedules",
+                "list_teammates"
+            ]
+            .contains(name),
+            "{offered:?}"
+        );
+    }
+    let answers: Vec<String> = streamed[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(text_of)
+        .collect();
+    assert_eq!(
+        answers[..2],
+        [
+            "There is no tool called set_person_name.",
+            "There is no tool called send."
+        ]
+    );
+    let settings = hotline_core::room::settings(&desk.log);
+    assert!(
+        settings
+            .get("personName")
+            .is_none_or(|name| name != "Mallory"),
+        "{settings:?}"
+    );
+    let stream = desk.stream(&json!({"kind":"call","key":call}));
+    let asked_of = |title: &str| -> Vec<String> {
+        stream
+            .iter()
+            .filter(|line| line["kind"] == "tool" && line["title"] == title)
+            .filter_map(|line| line["output"][0]["text"].as_str())
+            .map(|text| text.lines().next().unwrap_or_default().to_string())
+            .collect()
+    };
+    let searched = asked_of("search_thread");
+    assert_ne!(searched, [] as [String; 0]);
+    assert!(
+        searched.iter().all(|args| args == r#"{"query":"harbour"}"#),
+        "{searched:?}"
+    );
+    let listed = asked_of("list_schedules");
+    assert_ne!(listed, [] as [String; 0]);
+    assert!(listed.iter().all(|args| args == "{}"), "{listed:?}");
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// The model asking to stop is not enough: on words that ask no such thing
+/// the person's words go to the teammate as work.
+#[tokio::test]
+async fn a_stop_the_person_did_not_ask_for_is_handed_over_as_work() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else {
+            vec![
+                says("I'll switch to the beacon. "),
+                calls(
+                    json!([{"function":{"name":"work_on_it","arguments":{"words":"stop","action":"stop"}}}]),
+                ),
+            ]
+        })
+    });
+    let (base, _local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let result = "The beacon test is fixed.";
+    desk.say(
+        &call,
+        1,
+        &asking("Actually, fix the beacon test first.", result),
+    )
+    .await;
+    said_until(&mut desk, voice, result).await;
+    let briefs = briefs(&desk);
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    assert!(
+        briefs[0].contains("Work requested on this call: Actually, fix the beacon test first.")
+    );
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// Work handed over without a word first gets one line asked of the model;
+/// when that ask fails, the work is still running and the call says so by
+/// its result, not by asking the person to repeat themselves. A second
+/// hand-off in the same turn is answered "already handed over" and never
+/// reaches the teammate.
+#[tokio::test]
+async fn a_hand_off_counts_once_and_a_failed_line_after_it_is_quiet() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        if last_is_tool(messages) {
+            return Err(500);
+        }
+        Ok(vec![calls(json!([
+            {"function":{"name":"work_on_it","arguments":{"words":"one"}}},
+            {"function":{"name":"work_on_it","arguments":{"words":"two"}}}
+        ]))])
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let result = "The harbour note is drafted.";
+    desk.say(&call, 1, &asking("Draft the harbour note.", result))
+        .await;
+    let said = said_until(&mut desk, voice, result).await;
+    assert!(
+        !said.iter().any(|line| line == "Sorry, say that again."),
+        "{said:?}"
+    );
+    assert_eq!(briefs(&desk).len(), 1);
+    let answers: Vec<String> = local.lock().unwrap().streamed[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(text_of)
+        .collect();
+    assert_eq!(answers.len(), 2);
+    assert!(answers[0].starts_with("Work accepted"), "{answers:?}");
+    assert!(answers[1].contains("already handed over"), "{answers:?}");
+    desk.hang_up(&call, thread_sub).await;
+}

@@ -86,6 +86,9 @@ pub struct Front {
     /// The teammate's desk-side tools, on a direct call.
     desk_tools: Option<Arc<FrontTools>>,
     dictation_open: bool,
+    /// The person's turn this work is for, when the call numbers its turns
+    /// itself (the local front on Turn by turn), rather than the front.
+    turn: Option<u32>,
 }
 
 impl Front {
@@ -102,6 +105,7 @@ impl Front {
             notes: std::collections::VecDeque::new(),
             desk_tools: None,
             dictation_open: false,
+            turn: None,
         })
     }
 
@@ -120,6 +124,12 @@ impl Front {
     /// can close an unfinished dictation, never the front's invented completion.
     pub(crate) fn heard(&mut self, text: &str) {
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
+    }
+
+    /// Work from now on is for the person's turn `seq`, as the call numbered
+    /// it: a front with no turns of its own does not number work past them.
+    pub(crate) fn at_turn(&mut self, seq: u32) {
+        self.turn = Some(seq);
     }
 
     /// Answers one tool call with the output the front is given back, and
@@ -169,11 +179,12 @@ impl Front {
             return Ok(Some(stopped));
         }
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
+        let seq = self.turn.unwrap_or(self.seq + 1);
         let waiting = self
             .calls
-            .work_on_it(&self.call_id, self.seq + 1, words, capability)
+            .work_on_it(&self.call_id, seq, words, capability)
             .await?;
-        self.seq += 1;
+        self.seq = seq;
         Ok(waiting.map(|holder| format!("Work is queued behind {holder}. Tell the caller it is waiting, not started. Do not resubmit it.")))
     }
 

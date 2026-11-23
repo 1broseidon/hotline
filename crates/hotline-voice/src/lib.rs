@@ -27,6 +27,7 @@ pub mod front_tools;
 mod heard;
 mod input;
 mod listen;
+mod local_front;
 mod marks;
 mod progress;
 pub mod realtime;
@@ -563,6 +564,9 @@ pub struct Call {
     pub(crate) session_ready: Option<Option<Duration>>,
     /// On a front call, its sound; gone once the front is.
     front: Option<Front>,
+    /// On a Turn by turn call to a teammate, the local model that answers
+    /// first ([`local_front`]), when the room set one.
+    local: Option<Arc<local_front::LocalFront>>,
     live_error: Option<String>,
     cards: cards::Queue,
     caller_speaking: bool,

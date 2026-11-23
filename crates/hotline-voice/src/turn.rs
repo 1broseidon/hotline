@@ -504,6 +504,14 @@ impl Calls {
             let _ = self.finish(id, VoiceEndReason::Goodbye);
             return Ok(());
         }
+        if target.is_some()
+            && let Some(answered) = self
+                .local_turn(id, seq, &text, speech_cancel, &context.cancel)
+                .await
+        {
+            routed(id, seq, "for the local front to answer");
+            return answered;
+        }
         if let Some(target) = target {
             return match self
                 .hand_over(id, context, seq, &target, &text, speech_cancel)

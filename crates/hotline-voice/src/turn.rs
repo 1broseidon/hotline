@@ -12,8 +12,8 @@ use super::speech::{self, Clip};
 use super::spoken::sentences;
 use super::synthesis::{goodbye, speech_ready};
 use super::{
-    BUDGET_LINE, Calls, Delivery, ERROR_LINE, MAX_FAILURES, NOTHING_SAID, RETRY_LINE, REWRITE_WAIT,
-    Reply, TranscriptSource, Voiced, Work, lock, realtime, routing, spoken,
+    BUDGET_LINE, Calls, Delivery, ERROR_LINE, IN_THE_CHAT, MAX_FAILURES, NOTHING_SAID, RETRY_LINE,
+    REWRITE_WAIT, Reply, TranscriptSource, Voiced, Work, lock, realtime, routing, spoken,
 };
 use hotline_contract::{VoiceEndReason, VoiceEvent, VoiceState};
 use std::sync::atomic::Ordering;
@@ -801,6 +801,12 @@ impl Calls {
                 if sentences.send(sentence).await.is_err() {
                     return;
                 }
+            }
+            // All the reply had was left out as not speech: the call says
+            // where it is rather than nothing, in a fixed line.
+            if !first_unit_recorded && spoken.withheld() && !speech.is_cancelled() {
+                let _ = sentences.send(IN_THE_CHAT.to_string()).await;
+                return;
             }
             let versions = spoken::versions(&whole);
             let written = versions.written;

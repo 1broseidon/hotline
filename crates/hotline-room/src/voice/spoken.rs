@@ -228,6 +228,8 @@ pub struct Spoken {
     /// The opening: sentences from before any spoken version, held until the
     /// reply says whether it has one.
     held: Vec<String>,
+    /// A sentence was left out as no speech ([`not_speech`]).
+    dropped: bool,
 }
 
 /// How a reply that has been read to its end finishes being said.
@@ -360,10 +362,22 @@ impl Spoken {
         self.gate(sentences, out);
     }
 
+    /// Whether anything of the reply was left unsaid as not speech: code, a
+    /// table, or a sentence [`not_speech`] drops. A reply of which nothing
+    /// else was said is in the chat, and the call says so.
+    pub fn withheld(&self) -> bool {
+        self.visual || self.dropped
+    }
+
     /// Sentences of the spoken version are said; any other is held as the
-    /// opening, as far as the fallback reads.
+    /// opening, as far as the fallback reads. A sentence that is not speech
+    /// ([`not_speech`]) is neither.
     fn gate(&mut self, sentences: Vec<String>, out: &mut Vec<String>) {
         for sentence in sentences {
+            if not_speech(&sentence) {
+                self.dropped = true;
+                continue;
+            }
             if self.place == Place::Spoken {
                 self.first_unit_sent = true;
                 out.push(sentence);
@@ -672,6 +686,60 @@ fn common_in_order(a: &[String], b: &[String]) -> usize {
     row[b.len()]
 }
 
+/// Whether a sentence of a reply is not speech, and is left out when the
+/// reply is said on a call (the chat keeps it). A fixed rule, never a model,
+/// and it only removes: a key and value ("outcome: type: done", "Status:
+/// green"), markup alone or a model's control token (`<channel|>`), a link
+/// alone, or code alone (an inline code span, a JSON object, a shell line).
+/// A label before a sentence ("Note: the build passed.") is speech.
+pub fn not_speech(sentence: &str) -> bool {
+    fn rule(pattern: &str) -> Regex {
+        Regex::new(pattern).expect("fixed speech rule")
+    }
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| rule(r"^(?:[-*+•]|\d{1,3}[.)])\s+"));
+    static KEY_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        rule(
+            r"^[*_`]*([A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z0-9_-]+){0,2})[*_`]*\s*[:=][*_`]*(?:\s+(.*))?$",
+        )
+    });
+    static TAG: LazyLock<Regex> = LazyLock::new(|| rule(r"<[^<>\n]{1,80}>"));
+    static CONTROL: LazyLock<Regex> =
+        LazyLock::new(|| rule(r"<\|[^<>\n]{0,40}>|<[A-Za-z_]{1,30}\|>"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| {
+        rule(r"(?i)^[<(\[]?(?:https?://|www\.)\S+?[>)\]]?[.,;:]?$|^\[[^\]\n]*\]\([^)\s]+\)[.,;:]?$")
+    });
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        rule(r#"^`[^`]+`[.,;:]?$|^\{.*[:"].*\}[.,;]?$|^\[\s*[\[{"].*\][.,;]?$|^\$\s+\S"#)
+    });
+    let text = sentence.trim();
+    let text = ITEM.replace(text, "");
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    if CONTROL.is_match(text) || LINK.is_match(text) || CODE.is_match(text) {
+        return true;
+    }
+    if TAG.is_match(text) && !TAG.replace_all(text, "").chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let Some(found) = KEY_VALUE.captures(text) else {
+        return false;
+    };
+    let key = &found[1];
+    let value = found.get(2).map_or("", |value| value.as_str().trim());
+    // A key as a program writes one: a single word in lower case, or with
+    // `_` or an inner capital ("outcome", "tool_name", "requestId").
+    let identifier = !key.contains(' ')
+        && (key.chars().all(|c| !c.is_uppercase())
+            || key.contains('_')
+            || key.chars().skip(1).any(char::is_uppercase));
+    identifier
+        || (!value.is_empty()
+            && value.split_whitespace().count() <= 4
+            && !value.ends_with(['.', '!', '?']))
+}
+
 /// What is sent to speech for a sentence: the words a person would say for
 /// what is written. Markdown and code marks go, a link is said as "a link",
 /// and money, percentages and arrows are said as words. The line shown on the
@@ -893,6 +961,74 @@ mod tests {
             Ending::Spoken(rest) | Ending::Untagged(rest) => out.extend(rest),
         }
         out
+    }
+
+    /// Lines a teammate's model wrote that are not speech are left out of
+    /// what a call says, by the fixed rule and never reworded; prose around
+    /// them is said as written (the voice bench said "...at four. outcome:
+    /// type: done" aloud).
+    #[test]
+    fn lines_that_are_not_speech_are_left_out_of_what_is_said() {
+        for junk in [
+            "outcome: type: done",
+            "outcome:",
+            "activity: thinking outcome:",
+            "type: done",
+            "tool_name: schedule",
+            "requestId: 4f2a",
+            "Status: green",
+            "- Tests: 42 passed",
+            "**Status:** green",
+            "<channel|>",
+            "(Waiting state established in previous turn.)<channel|>",
+            "<|end|>",
+            "</outcome>",
+            "<br/>",
+            "https://example.com/pr/12",
+            "<https://example.com/pr/12>",
+            "[the PR](https://example.com/pr/12)",
+            "`cargo test -p hotline-voice`",
+            r#"{"type": "done"}"#,
+            "$ make check",
+        ] {
+            assert!(not_speech(junk), "{junk}");
+        }
+        for speech in [
+            "Okay, I've set a reminder to call the dentist at four.",
+            "Note: the build passed on both machines.",
+            "Two things: the build is green and the tests pass.",
+            "Here's what I found: nothing yet.",
+            "The meeting is at 4:30.",
+            "It's on https://example.com if you want it.",
+            "Shall I send it?",
+            "Yes.",
+            "3. Then we ship it.",
+            "Two things:",
+        ] {
+            assert!(!not_speech(speech), "{speech}");
+        }
+        assert_eq!(
+            said(&["Okay, I've set a reminder to call the dentist at four. outcome: type: done"]),
+            ["Okay, I've set a reminder to call the dentist at four."]
+        );
+        assert_eq!(
+            said(&["<spoken>It's done.\nstatus: ok\nhttps://example.com/x</spoken>"]),
+            ["It's done."]
+        );
+        let mut spoken = Spoken::streaming();
+        let mut out = spoken.push("outcome:\n  type: done\n");
+        match spoken.finish() {
+            Ending::Spoken(rest) | Ending::Untagged(rest) => out.extend(rest),
+        }
+        assert!(out.is_empty(), "{out:?}");
+        assert!(
+            spoken.withheld(),
+            "nothing was left, so the call says it is in the chat"
+        );
+        let mut plain = Spoken::streaming();
+        plain.push("It's done.");
+        plain.finish();
+        assert!(!plain.withheld());
     }
 
     /// What the chat is shown of a reply streamed in these chunks.

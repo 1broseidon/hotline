@@ -802,3 +802,87 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
     .await;
     desk.hang_up(&call, thread_sub).await;
 }
+
+/// A teammate's result is said as written less the lines that are not
+/// speech, by the desk's fixed rule (no model rewords it); one with nothing
+/// left is said to be in the chat. As on any Turn by turn call: here with a
+/// local front, then with none.
+#[tokio::test]
+async fn a_result_is_said_without_its_lines_that_are_not_speech() {
+    let junk = |words: &str, reply: &str| {
+        format!(
+            "{words}\nREPLY_JSON {}",
+            serde_json::to_string(reply).unwrap()
+        )
+    };
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else {
+            vec![
+                says("I'll set that reminder. "),
+                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"remind"}}}])),
+            ]
+        })
+    });
+    let (base, _local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(
+        &call,
+        1,
+        &junk(
+            "Remind me to call the dentist at four.",
+            "Okay, I've set a reminder to call the dentist at four.\noutcome:\n  type: done",
+        ),
+    )
+    .await;
+    let said = said_until(
+        &mut desk,
+        voice,
+        "Okay, I've set a reminder to call the dentist at four.",
+    )
+    .await;
+    assert!(
+        !said.iter().any(|line| line.contains("outcome")),
+        "{said:?}"
+    );
+    desk.event(thread_sub, |event| event["title"] == "Work result")
+        .await;
+    desk.say(
+        &call,
+        2,
+        &junk(
+            "Remind me again at five.",
+            "activity: thinking\noutcome: type: done\nhttps://example.com/reminders/5",
+        ),
+    )
+    .await;
+    let said = said_until(&mut desk, voice, "The result is in the chat.").await;
+    assert!(
+        !said
+            .iter()
+            .any(|line| line.contains("outcome") || line.contains("example.com")),
+        "{said:?}"
+    );
+    desk.hang_up(&call, thread_sub).await;
+
+    let mut desk = open().await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let (call, _, thread_sub) = desk.call_on(&ada, None).await;
+    let voice = desk.client.subscribe(json!({"call":call})).await;
+    desk.say(
+        &call,
+        1,
+        &junk(
+            "Is the harbour light on?",
+            "It is on.\nstatus: ok\n`light --status`",
+        ),
+    )
+    .await;
+    said_until(&mut desk, voice, "It is on.").await;
+    desk.finished(thread_sub).await;
+    desk.say(&call, 2, "Thanks.").await;
+    let said = said_until(&mut desk, voice, "On it.").await;
+    assert!(!said.iter().any(|line| line.contains("status")), "{said:?}");
+    desk.hang_up(&call, thread_sub).await;
+}

@@ -74,6 +74,9 @@ const RETRY_LINE: &str = "Sorry, say that again.";
 /// latest words ends having said nothing aloud, as a failed or silent turn
 /// does: the call never just goes back to listening.
 pub const NOTHING_SAID: &str = "No answer came back. Check the chat.";
+/// Said for a teammate's reply on a call when all of it was left out as
+/// not speech (code, a table, key and value lines, markup, a link alone).
+const IN_THE_CHAT: &str = "The result is in the chat.";
 const ERROR_LINE: &str = "Voice keeps failing. Please continue by text.";
 const MAX_FAILURES: u8 = 3;
 const MAX_AUDIO: usize = 2 * 1024 * 1024;

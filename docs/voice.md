@@ -961,6 +961,48 @@ speaks in it while calls still run on that front, or that provider and model;
 otherwise, or if the provider refuses the voice, the call uses the desk's
 voice. Desk calls always use the desk's voice.
 
+### A local front on Turn by turn
+
+`"localFront": {"model": "gemma4:26b-mlx"}` in `settings.voice` puts a small
+local model in front of the teammate on a Turn by turn call to a teammate
+(`hotline-voice`'s `local_front.rs`). It is off unless set, has no switch in
+Settings, and is read when a call starts. The model runs on the Ollama server
+connected in Settings, or on `"url"` when given, and only on this machine: a
+server that is not loopback leaves the call without it. Live calls, desk
+calls and calls without the setting are unchanged.
+
+The person's finalized words go to the local model instead of the
+teammate's session, because the session takes seconds to its first words
+and the local model a fraction of one. It is the second driver of the
+front's seam (`front.rs`): it talks, it looks things up, and it hands work
+over with `work_on_it`. Its tools are `work_on_it`, `remain_silent` and four
+read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
+`list_teammates`) under the teammate's lease; anything else it asks for is
+refused by the desk, so it never writes, sends or changes a setting. Work
+reaches the teammate with the person's own words, never the model's account
+of them, and the teammate's result is said as the teammate wrote it, by the
+call's usual path; the local model is told it was said and never rewords
+it. Cards stay with the core, before the model sees the words. The
+acknowledgement and the call assistant's rewrite are not used on these
+turns: the local model's own first line is the acknowledgement.
+
+Its prompt (`front_prompt::local_instructions`, about 650 tokens with its
+tools) and tools are fixed for the call and read once when the call starts,
+with the model kept loaded (`keep_alive`) and thinking off. Each turn only
+appends to the message list, so Ollama's cache holds and a turn pays for its
+own words; past about 8,000 tokens of history the oldest half goes in one
+block. A turn's messages join the list only once the turn is over, and its
+tool calls run only after the model's reply has ended. When the model is
+unreachable at the start, or gives nothing before failing on a turn (no
+first line within 8 seconds), the words go to the teammate as on any Turn by
+turn call. Each turn logs `[voice] local front call=<id> seq=<n>
+first_token=… first_unit=… rounds=… tools=…`, never the words.
+
+The model is chosen by the scripted deck run as text through this prompt
+(`cargo test -p hotline-voice local_front::deck -- --ignored --nocapture`):
+it fails if it does not hand work over, stops work it was asked to change,
+or states results it never looked up.
+
 ### Acknowledging while the teammate thinks
 
 A teammate's model can take ten seconds to write its first words, and Turn

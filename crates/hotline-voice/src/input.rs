@@ -93,7 +93,7 @@ impl Calls {
                         .into(),
                 );
             }
-            if call.front.is_none() {
+            if call.front.is_none() && call.local.is_none() {
                 return Err("This call has no live voice.".into());
             }
             if call.state == VoiceState::Held {

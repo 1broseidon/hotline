@@ -74,7 +74,7 @@ test("ChatGPT images require a picker selection, Automatic clears it, calls with
 		await render();
 		// Nothing chosen and no live voice provider connected: calls run Turn
 		// by turn, as the desk runs them, with no Grok Voice that cannot answer.
-		expect(container.textContent).toContain("Turn by turn");
+		expect(container.textContent).toContain("Hotline Voice");
 		expect(container.textContent).toContain("Transcription");
 		expect(container.textContent).not.toContain("Not connected");
 		// A live model the owner chose stays shown, and says it is not connected.
@@ -123,7 +123,7 @@ test("each call model shows only its own rows: a live model its voice, Turn by t
 		for (const provider of ["turn-by-turn", "legacy"]) {
 			await render({ front: { provider }, stt: { provider: "local", model: "parakeet-tdt-0.6b-v3" }, tts: { provider: "ollama", model: "phonon", voice: "Zoey" } });
 			expect(rows()).toEqual(["Images", "Model", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks"]);
-			expect(container.textContent).toContain("The teammate answers; the desk transcribes and speaks");
+			expect(container.textContent).toContain("The desk hears you and speaks for your teammate, on the transcription, model and speech you choose");
 			expect(container.textContent).toContain("Parakeet · free");
 			expect(container.textContent).toContain("Phonon through Ollama · free");
 			expect(container.textContent).toContain("Phonon · Zoey");

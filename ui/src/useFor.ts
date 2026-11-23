@@ -443,7 +443,7 @@ export function callRows(kind: CallKind): string[] {
 /** What the Model row says of each choice, and the hint under the group. */
 export const CALL_WORDS: Record<CallKind, { detail: string; hint?: string }> = {
 	live: { detail: "Hears, talks and uses tools in one stream", hint: "Talk over it to interrupt." },
-	"turn-by-turn": { detail: "The teammate answers; the desk transcribes and speaks", hint: "Tap to interrupt." },
+	"turn-by-turn": { detail: "The desk hears you and speaks for your teammate, on the transcription, model and speech you choose", hint: "Tap to interrupt." },
 	off: { detail: "No calls, to the desk or a teammate" },
 };
 
@@ -469,7 +469,7 @@ export function callModelChoices(live: CapabilityLiveModel[], front: FrontSettin
 	if (callKind(front) === "live" && chosenLive(live, front) === undefined) {
 		choices.push({ id: liveId(front.provider, front.credential ?? ""), name: LIVE_NAMES[front.provider] ?? front.provider, detail: "Not connected", group: "Live" });
 	}
-	choices.push({ id: TURN_BY_TURN, name: "Turn by turn", detail: "teammate's own model", group: "Turn by turn" });
+	choices.push({ id: TURN_BY_TURN, name: "Hotline Voice", detail: "your models", group: "Hotline" });
 	choices.push({ id: OFF, name: "Off", detail: "No calls", group: "No calls" });
 	return choices;
 }

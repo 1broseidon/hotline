@@ -156,7 +156,7 @@ export function CallSettings({
 					<Picker
 						value={callModelId(live, front)}
 						choices={callModelChoices(live, front)}
-						placeholder="Turn by turn"
+						placeholder="Hotline Voice"
 						label="Model for calls"
 						onChange={(id) => write({ voice: frontPatch(voice, callModelPick(id)) })}
 					/>

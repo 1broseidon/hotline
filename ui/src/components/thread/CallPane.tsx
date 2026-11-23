@@ -84,7 +84,7 @@ export function CallPane({
 	const endedAt = live ? undefined : (hungUp ?? link?.at ?? row?.updatedAt);
 	// The voice the desk puts on its calls: a live model by its name, else Turn by turn.
 	const status = useRoomRead("voice.status", "", live);
-	const model = !live || status === undefined ? undefined : status.front !== undefined ? liveName(status.front.providerId) : "Turn by turn";
+	const model = !live || status === undefined ? undefined : status.front !== undefined ? liveName(status.front.providerId) : "Hotline Voice";
 	const placedOn = events.find((event): event is Extract<TranscriptEvent, { kind: "user" }> => event.kind === "user" && event.client !== undefined)?.client;
 	const [refused, setRefused] = useState<string | null>(null);
 	const refuse = (error: unknown) => setRefused(error instanceof Error ? error.message : String(error));

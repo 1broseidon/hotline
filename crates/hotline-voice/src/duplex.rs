@@ -28,9 +28,10 @@ const CHUNK_LIMIT: usize = 32 * 1024;
 /// A paid front is charged for its minutes as they pass, so a spent budget
 /// ends the call within one of them.
 const SPEND_EVERY: Duration = Duration::from_secs(60);
-const LIVE_BUDGET: &str = "The Voice budget is spent. Raise it in Settings or choose Turn by turn.";
+const LIVE_BUDGET: &str =
+    "The Voice budget is spent. Raise it in Settings or choose Hotline Voice.";
 const LIVE_UNAVAILABLE: &str =
-    "Live voice is unavailable. You can try again or choose Turn by turn.";
+    "Live voice is unavailable. You can try again or choose Hotline Voice.";
 
 /// A front call's side of the sound. Held by the call, dropped with it.
 pub(super) struct Front {

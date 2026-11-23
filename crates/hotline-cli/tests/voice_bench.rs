@@ -325,7 +325,11 @@ fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, BTreeMap<Strin
     let resumed = log
         .lines()
         .filter_map(|line| line.strip_prefix(&resumed))
-        .filter_map(|rest| rest.strip_prefix("after_commit="))
+        .filter_map(|rest| {
+            rest.split_whitespace()
+                .next()?
+                .strip_prefix("after_commit=")
+        })
         .filter_map(|ms| ms.strip_suffix("ms")?.parse::<u64>().ok())
         .next();
     let mut from = String::new();

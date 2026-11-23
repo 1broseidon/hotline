@@ -159,6 +159,12 @@ impl Endpointer {
         self.open.is_some() && self.voice_since.is_none()
     }
 
+    /// Whether the words heard so far would commit the pause at
+    /// [`FINISHED_MS`]: plainly finished, in a language the rule judges.
+    pub fn judged_finished(&self) -> bool {
+        self.window().1 == Reason::Finished
+    }
+
     /// Whether a turn is open: started and not yet committed.
     pub fn in_turn(&self) -> bool {
         self.open.is_some()

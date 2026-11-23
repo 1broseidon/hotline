@@ -313,7 +313,7 @@ impl Calls {
         call.utterance_pending = true;
         let started = Instant::now();
         call.first_clip_started = Some(started);
-        call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
+        call.turn_timing = Some(super::TurnTiming::begin(call, seq, started, silence_ms));
         call.waiting_sound = false;
         call.last_spoken_at = None;
         call.overrun_nudged = false;
@@ -582,7 +582,9 @@ pub(super) fn close_live(call: &mut Call, silence_ms: Option<u32>) {
     drop(input.sender);
     let started = Instant::now();
     call.first_clip_started = Some(started);
-    call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
+    call.turn_timing = Some(super::TurnTiming::begin(
+        call, input.seq, started, silence_ms,
+    ));
     call.waiting_sound = false;
     call.last_spoken_at = None;
     call.overrun_nudged = false;

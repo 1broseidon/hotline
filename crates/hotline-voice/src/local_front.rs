@@ -531,11 +531,18 @@ impl Calls {
         // to the teammate, and the warm-up carries on for the next.
         let Ok(ready) = tokio::time::timeout(READY_WAIT, local.ready(self, id)).await else {
             eprintln!(
-                "[voice] call {id}: utterance {seq}: the local front is still warming, so the teammate answers"
+                "{}",
+                fallback_line(id, seq, "the local front is still warming")
             );
             return None;
         };
-        let ready = ready?;
+        let Some(ready) = ready else {
+            eprintln!(
+                "{}",
+                fallback_line(id, seq, "the local front could not be made ready")
+            );
+            return None;
+        };
         match self
             .local_reply(&local, &ready, id, seq, text, interrupted, ended)
             .await
@@ -543,7 +550,8 @@ impl Calls {
             Turn::Done(result) => Some(result),
             Turn::Without(why) => {
                 eprintln!(
-                    "[voice] call {id}: utterance {seq}: the local front did not answer, so the teammate does: {why}"
+                    "{}",
+                    fallback_line(id, seq, &format!("the local front did not answer: {why}"))
                 );
                 None
             }
@@ -642,9 +650,13 @@ impl Calls {
                         let (output, more, handoff) = self
                             .local_tool(ready, name, arguments, text, spoke, ended)
                             .await;
+                        if LOOKUPS.iter().any(|(known, _)| *known == name) {
+                            log.looked = true;
+                        }
                         match handoff {
                             Handoff::Took => {
                                 handed = true;
+                                log.handed = true;
                                 refused = None;
                             }
                             Handoff::Failed => refused = Some(output.clone()),
@@ -682,7 +694,8 @@ impl Calls {
             );
         }
         let reply = std::mem::take(&mut *lock(&reply));
-        if !reply.text.is_empty() {
+        let said = !reply.text.is_empty();
+        if said {
             lock(&ready.own).insert(reply.line.clone());
             let _ = self.change(id, |call| {
                 call.conversation.remember(&reply.text);
@@ -690,10 +703,16 @@ impl Calls {
             });
             self.keep_as(id, Speaker::Voice, &reply.line, &reply.text);
         }
+        let route = match &thought {
+            Thought::Failed(_) => "failed",
+            Thought::Refused(_) => "refused",
+            _ if log.handed => "handoff",
+            _ if log.looked => "lookup",
+            _ if said => "answer",
+            _ => "silent",
+        };
         eprintln!(
-            "[voice] local front call={id} seq={seq} first_token={} first_unit={} rounds={} tools={} dropped_history={dropped}",
-            log.first_token.map_or("-".into(), |ms| format!("{ms}ms")),
-            log.first_unit.map_or("-".into(), |ms| format!("{ms}ms")),
+            "[voice] local front call={id} seq={seq} route={route} rounds={} tools={} dropped_history={dropped}",
             log.rounds,
             if log.tools.is_empty() {
                 "-".into()
@@ -701,6 +720,11 @@ impl Calls {
                 log.tools.join(",")
             },
         );
+        // A turn said nothing of its own: its marks line is written now, so
+        // a later clip (a result) is not taken for its first words.
+        if !said && matches!(thought, Thought::Done) {
+            self.unvoiced(id);
+        }
         Turn::Done(match thought {
             Thought::Failed(error) => Err(error),
             Thought::Refused(why) => {
@@ -832,14 +856,22 @@ enum Thought {
     Refused(String),
 }
 
-/// One turn's line in the log: times from the words reaching the front,
-/// never the words.
+/// One turn's line in the log, never the words: its route, rounds and
+/// tools. Its times go on the turn's `[voice] marks` line; these two only
+/// say whether each has been marked.
 #[derive(Default)]
 pub(crate) struct TurnLog {
     first_token: Option<u128>,
     first_unit: Option<u128>,
     rounds: usize,
     tools: Vec<String>,
+    handed: bool,
+    looked: bool,
+}
+
+/// A turn the local front left to the teammate, and why.
+fn fallback_line(id: &str, seq: u32, why: &str) -> String {
+    format!("[voice] local front call={id} seq={seq} route=fallback why={why}")
 }
 
 #[cfg(test)]

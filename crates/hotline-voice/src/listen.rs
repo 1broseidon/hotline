@@ -19,12 +19,14 @@
 
 use super::endpoint::{Endpointer, Mark, MarkKind, Mode, Reason, english_locale, reads_english};
 use super::input::{close_live, pcm_chunk, takes_live_pcm};
+use super::marks::{Marks, Pause, resumed_line};
 use super::speech::{Clip, wav};
 use super::vad::{RATE, Vad, Voice};
 use super::{Call, Calls, Hold, TranscriptSource, Work};
 use hotline_contract::{VoiceEndpointKind, VoiceEvent, VoiceInputMode, VoiceState};
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 
@@ -39,9 +41,10 @@ const MAX_CLIENT_MS: u64 = 1 << 53;
 /// arrive before its clock is not believed: network jitter, not a client
 /// clock that jumped ahead, which would make every later pause look longer.
 const CLOCK_SLACK_MS: i64 = 1_000;
-/// A turn that begins this soon after the last commit is logged with how
-/// soon: the person was likely not done (design section 3.3).
-const SPOKE_AGAIN_MS: u128 = 2_000;
+/// A turn whose voice begins this soon after the last commit is logged with
+/// how soon ([`resumed_line`]): the person was likely not done (design
+/// section 3.3).
+const SPOKE_AGAIN: Duration = Duration::from_secs(2);
 /// How long a committed words turn waits for the client's recognizer to
 /// finish it (`voice.text`) before it is taken as last drafted. The Mac's
 /// analyzer finishes in about 70 ms once asked; its drafts trail the voice
@@ -125,7 +128,18 @@ pub(crate) struct Listener {
     drafting: bool,
     redraft: bool,
     /// The last commit: when, which turn, by which rule.
-    committed: Option<(tokio::time::Instant, u32, &'static str)>,
+    committed: Option<(Instant, u32, &'static str)>,
+    /// Where the audio clock stood when the last piece was heard: its
+    /// milliseconds, and the desk's instant then. Marks are stamped in the
+    /// stream's milliseconds; the turn's marks line needs instants.
+    clock: Option<(u64, Instant)>,
+    /// The open turn's marks so far: the provisional mark of the pause in
+    /// progress, and the pauses that resumed.
+    provisional_at: Option<Instant>,
+    pauses: Vec<Pause>,
+    /// The completeness rule's verdict on the words of this pause, once a
+    /// draft (or, on a words call, the client's latest) judged them.
+    judged: Option<bool>,
     /// A words turn committed and waiting for its final words.
     awaited: Option<Awaited>,
 }
@@ -168,6 +182,10 @@ impl Listener {
             redraft: false,
             committed: None,
             awaited: None,
+            clock: None,
+            provisional_at: None,
+            pauses: Vec::new(),
+            judged: None,
         })
     }
 
@@ -186,6 +204,43 @@ impl Listener {
         };
         self.endpointer.set_mode(Mode::Call { english });
         self.endpointer.words(words);
+        self.judged = Some(self.endpointer.judged_finished());
+    }
+
+    /// The desk's instant for `ms` on the listening clock.
+    fn instant(&self, ms: u64) -> Instant {
+        match (&self.hearing, self.clock) {
+            (Hearing::Words { started, .. }, _) => started.into_std() + Duration::from_millis(ms),
+            (Hearing::Audio { .. }, Some((at_ms, at))) if at_ms >= ms => at
+                .checked_sub(Duration::from_millis(at_ms - ms))
+                .unwrap_or(at),
+            (Hearing::Audio { .. }, Some((at_ms, at))) => at + Duration::from_millis(ms - at_ms),
+            (Hearing::Audio { .. }, None) => Instant::now(),
+        }
+    }
+
+    /// The marks of a turn the endpointer committed at `mark`, by `reason`:
+    /// its last voiced frame, its provisional mark and commit, and every
+    /// pause in it with the rule's verdict, the committing pause last.
+    fn turn_marks(&mut self, mark: &Mark, reason: Reason) -> Marks {
+        let mut marks = Marks::default();
+        marks.voiced_until(self.instant(mark.last_voice));
+        marks.mark_commit(self.instant(mark.at));
+        if let Some(at) = self.provisional_at.take() {
+            marks.mark_endpoint_prov(at);
+        }
+        for pause in self.pauses.drain(..) {
+            marks.note_pause(pause);
+        }
+        marks.note_pause(Pause {
+            ms: u32::try_from(mark.silence_ms()).unwrap_or(u32::MAX),
+            finished: match reason {
+                Reason::Finished => Some(true),
+                Reason::Unfinished => self.judged.map(|_| false),
+                Reason::Dictation | Reason::Longest => None,
+            },
+        });
+        marks
     }
 
     pub(crate) fn hears_words(&self) -> bool {
@@ -245,6 +300,9 @@ impl Listener {
         self.resumed = 0;
         self.draft += 1;
         self.redraft = false;
+        self.provisional_at = None;
+        self.pauses.clear();
+        self.judged = None;
         match &mut self.hearing {
             Hearing::Audio { turn, before, .. } => {
                 turn.clear();
@@ -318,6 +376,7 @@ impl Calls {
             }
             marks.extend(endpointer.tick(now));
         });
+        listener.clock = Some((vad.now_ms(), Instant::now()));
         // The piece belongs to the turn it was heard in: one already open,
         // or one it opens, which takes the audio from before its onset too.
         if listener.turn.is_some() {
@@ -508,7 +567,7 @@ impl Calls {
     ) -> Result<(), String> {
         for mark in marks {
             match mark.kind {
-                MarkKind::Start { .. } => {
+                MarkKind::Start { began } => {
                     let seq = next_seq(call);
                     if let Hearing::Audio { turn, .. } = &listener.hearing
                         && takes_live_pcm(call)
@@ -517,15 +576,15 @@ impl Calls {
                         listener.forget();
                         return Err(error);
                     }
+                    let began = listener.instant(began);
                     if let Some((at, previous, rule)) = listener.committed.take()
-                        && at.elapsed().as_millis() < SPOKE_AGAIN_MS
+                        && let Some(after) = began.checked_duration_since(at)
+                        && after < SPOKE_AGAIN
                     {
-                        eprintln!(
-                            "[voice] endpoint call={} seq={previous} spoke_again={}ms rule={rule}",
-                            call.id,
-                            at.elapsed().as_millis()
-                        );
+                        eprintln!("{}", resumed_line(&call.id, previous, after, rule));
                     }
+                    listener.provisional_at = None;
+                    listener.pauses.clear();
                     listener.turn = Some(seq);
                     call.caller_speaking = true;
                     call.activity = std::time::Instant::now();
@@ -537,16 +596,26 @@ impl Calls {
                 }
                 MarkKind::Provisional => {
                     listener.provisional = Some(mark.silence_ms());
+                    listener.provisional_at = Some(listener.instant(mark.at));
                     listener.draft += 1;
                     // A verdict counts for the pause its draft was asked in.
                     if !listener.hears_words() {
                         listener.endpointer.unjudge();
+                        listener.judged = None;
                     }
                     self.ask_draft(call, listener);
                 }
                 MarkKind::Resumed => {
                     listener.resumed += 1;
                     listener.draft += 1;
+                    listener.provisional_at = None;
+                    listener.pauses.push(Pause {
+                        ms: u32::try_from(mark.silence_ms()).unwrap_or(u32::MAX),
+                        finished: listener.judged,
+                    });
+                    if !listener.hears_words() {
+                        listener.judged = None;
+                    }
                 }
                 MarkKind::Commit { reason, window_ms } => {
                     let Some(seq) = listener.turn else {
@@ -568,8 +637,15 @@ impl Calls {
                         rule(reason),
                         listener.resumed,
                     );
-                    listener.committed = Some((tokio::time::Instant::now(), seq, rule(reason)));
+                    let marks = listener.turn_marks(&mark, reason);
+                    listener.committed = Some((listener.instant(mark.at), seq, rule(reason)));
+                    // For the turn's timing, once its work is queued.
+                    call.endpoint_marks = Some((seq, marks));
                     let taken = self.take_turn(call, listener, seq, mark);
+                    // A words turn takes them once its final words come.
+                    if !matches!(taken, Ok(true)) {
+                        call.endpoint_marks = None;
+                    }
                     listener.forget();
                     call.caller_speaking = false;
                     let kind = if matches!(taken, Ok(true)) {
@@ -775,6 +851,64 @@ mod tests {
         assert!(judged(VoiceInputMode::Audio, None)("Ship it.", en));
         assert!(judged(VoiceInputMode::Audio, Some("en-GB"))("Yes.", en));
         assert!(!judged(VoiceInputMode::Audio, Some("el-GR"))("Yes.", en));
+    }
+
+    /// A committed turn's marks run from the last voiced instant the
+    /// endpointer heard, with the provisional mark of the pause that ended
+    /// it, every pause before with its verdict, and the committing pause.
+    #[test]
+    fn a_committed_turn_is_timed_from_the_endpointers_last_voice() {
+        let root = tempfile::tempdir().unwrap();
+        let mut listener = Listener::new(VoiceInputMode::Text, Some("en-US"), root.path()).unwrap();
+        let Hearing::Words { started, .. } = &listener.hearing else {
+            unreachable!("a words listener");
+        };
+        let zero = started.into_std();
+        listener.pauses.push(Pause {
+            ms: 420,
+            finished: Some(false),
+        });
+        listener.provisional_at = Some(listener.instant(1_200));
+        listener.judge("Check the runners.", None, None);
+        let commit = Mark {
+            kind: MarkKind::Commit {
+                reason: Reason::Finished,
+                window_ms: 550,
+            },
+            at: 1_550,
+            last_voice: 1_000,
+        };
+        let marks = listener.turn_marks(&commit, Reason::Finished);
+        let started = zero + Duration::from_millis(1_700);
+        let mut timing = crate::TurnTiming::start(started, None);
+        timing.marks = marks;
+        assert_eq!(
+            timing.marks_line(Some(zero + Duration::from_millis(1_900)), "c1", 1),
+            "[voice] marks call=c1 seq=1 from=voice endpoint_prov=200ms commit=550ms handed=900ms pauses=420:unfinished,550:finished"
+        );
+        assert!(
+            listener.provisional_at.is_none() && listener.pauses.is_empty(),
+            "the next turn starts clean"
+        );
+        // A pause no draft judged commits unjudged at the long window.
+        listener.judged = None;
+        let long = Mark {
+            kind: MarkKind::Commit {
+                reason: Reason::Unfinished,
+                window_ms: 1_200,
+            },
+            at: 3_200,
+            last_voice: 2_000,
+        };
+        let mut timing = crate::TurnTiming::start(zero, None);
+        timing.marks = listener.turn_marks(&long, Reason::Unfinished);
+        assert!(
+            timing
+                .marks_line(None, "c1", 2)
+                .ends_with("commit=1200ms pauses=1200:-"),
+            "{}",
+            timing.marks_line(None, "c1", 2)
+        );
     }
 
     #[test]

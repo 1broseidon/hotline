@@ -291,11 +291,18 @@ turn model, are in the voice-local design. Each commit logs one line:
 [voice] endpoint call=<id> seq=3 by=audio provisional=219ms commit=566ms window=550ms rule=finished resumed=0
 ```
 
-A turn that begins within 2 s of a commit adds one line saying how soon,
-the sign that the commit cut the person off (design section 3.3):
+The same marks go on the turn's `[voice] marks` line
+([voice.md](voice.md#timing)): its clock zero is the last voiced instant the
+endpointer heard (`from=voice`), with `endpoint_prov` (the provisional mark of
+the pause that committed), `commit`, and `pauses=` listing every pause of
+200 ms or more in the turn with the rule's verdict on it when it was judged
+(`420:unfinished,566:finished`; `-` when no draft landed in it). A turn
+whose voice begins within 2 s of a commit adds one line saying how soon
+after the commit, the sign that the commit cut the person off (design
+section 3.3):
 
 ```text
-[voice] endpoint call=<id> seq=3 spoke_again=840ms rule=finished
+[voice] resumed call=<id> seq=3 after_commit=840ms rule=finished
 ```
 
 A words call's drafts trail the voice (the Mac's analyzer by 0.7 s at the

@@ -3,14 +3,16 @@
 //! when their wait began. The `[voice] turn` line beside it keeps its own
 //! stage-to-stage deltas, so what already reads that line reads it as before.
 //!
-//! Today the desk does not hear where speech ended: the client decides the
-//! turn is over and says how long it waited (`silenceMs`), so the last voiced
-//! frame is the commit less that pause. A client that reports no pause (the
-//! phone) has no clock zero, and its line is anchored at the commit instead
-//! (`from=commit`). The desk's own endpointer, when it lands, stamps the last
-//! voiced frame from the audio itself ([`Marks::voiced_until`]), and with it
-//! the provisional endpoint, the in-turn pauses and their verdicts.
-//! Speculation adds `spec`. Each of those is absent until something sets it.
+//! On a call the desk ends turns on ([`super::listen`]), the endpointer
+//! stamps the last voiced frame from the audio itself (or the client's meter,
+//! on a words call), and with it the provisional endpoint of the pause that
+//! committed, the commit, and every pause of 200 ms or more in the turn with
+//! the completeness rule's verdict on it (`from=voice`). On a call whose
+//! client ends its own turns, the last voiced frame is the commit less the
+//! pause the client says it waited (`silenceMs`); a client that reports none
+//! (an older phone) leaves no clock zero, and its line is anchored at the
+//! commit instead (`from=commit`). Speculation will add `spec`. Each mark is
+//! absent until something sets it.
 //!
 //! Whether the person spoke again within two seconds of the commit decides
 //! whether commit can come sooner, and it is known only after this line is
@@ -20,7 +22,9 @@
 //!
 //! What the line cannot see: when the client played the first clip. No
 //! client reports it yet, so `handed` (the first clip of the teammate's own
-//! going out to the clients) is the last mark the desk has.
+//! going out to the clients) is the last mark the desk has. A turn that ends
+//! with nothing said (a local front that stays silent) writes its line when
+//! it ends, without `handed`.
 
 use super::TurnTiming;
 use std::fmt::Write;
@@ -66,8 +70,12 @@ pub(crate) struct Pause {
 pub(crate) struct Marks {
     /// The person's last voiced frame: the marks line's clock zero.
     voiced_until: Option<Instant>,
-    /// When the endpointer first thought the turn might be over.
+    /// When the endpointer first thought the turn might be over, in the
+    /// pause that ended it.
     endpoint_prov: Option<Instant>,
+    /// When the endpointer took the turn as over, when it did: a words
+    /// turn is timed by the desk only once the client's final words come.
+    commit: Option<Instant>,
     /// The first audio of the teammate's own out of the voice.
     tts_first: Option<Instant>,
     spec: Option<Spec>,
@@ -86,35 +94,19 @@ impl Marks {
     }
 
     /// The person's last voiced frame, as the desk heard it in the audio.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the desk endpointer calls it; until then only tests do"
-        )
-    )]
     pub(crate) fn voiced_until(&mut self, at: Instant) {
         self.voiced_until = Some(at);
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the desk endpointer calls it; until then only tests do"
-        )
-    )]
     pub(crate) fn mark_endpoint_prov(&mut self, at: Instant) {
         self.endpoint_prov.get_or_insert(at);
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the desk endpointer calls it; until then only tests do"
-        )
-    )]
+    /// The endpointer took the turn as over at `at`.
+    pub(crate) fn mark_commit(&mut self, at: Instant) {
+        self.commit = Some(at);
+    }
+
     pub(crate) fn note_pause(&mut self, pause: Pause) {
         self.pauses.push(pause);
     }
@@ -132,28 +124,23 @@ impl Marks {
     }
 }
 
-/// Turn `seq` of call `call_id` was committed and the person spoke again
-/// `after` its commit: the cut-off the commit made, when it is short.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the desk endpointer calls it; until then only tests do"
-    )
-)]
-pub(crate) fn resumed_line(call_id: &str, seq: u32, after: Duration) -> String {
+/// Turn `seq` of call `call_id` was committed by `rule` (`finished`,
+/// `unfinished`, ...) and the person's voice began again `after` its commit:
+/// the cut-off the commit made, when it is short.
+pub(crate) fn resumed_line(call_id: &str, seq: u32, after: Duration, rule: &str) -> String {
     format!(
-        "[voice] resumed call={call_id} seq={seq} after_commit={}ms",
+        "[voice] resumed call={call_id} seq={seq} after_commit={}ms rule={rule}",
         after.as_millis()
     )
 }
 
 impl TurnTiming {
     /// The turn's marks line, as of `handed`, the moment its first clip of
-    /// the teammate's own went out. `commit` is when the desk took the turn
-    /// as over; `first_token` is the model's first output of any kind,
-    /// thought or reply; `ack` is the desk's acknowledgement going out.
-    pub(crate) fn marks_line(&self, handed: Instant, call_id: &str, seq: u32) -> String {
+    /// the teammate's own went out (`None` for a turn that said nothing).
+    /// `commit` is when the desk took the turn as over; `first_token` is the
+    /// model's first output of any kind, thought or reply; `ack` is the
+    /// desk's acknowledgement going out.
+    pub(crate) fn marks_line(&self, handed: Option<Instant>, call_id: &str, seq: u32) -> String {
         let (zero, from) = match self.marks.voiced_until {
             Some(at) => (at, "voice"),
             None => (self.started, "commit"),
@@ -170,12 +157,12 @@ impl TurnTiming {
             (think, spoken) => think.or(spoken),
         };
         mark("endpoint_prov", self.marks.endpoint_prov);
-        mark("commit", Some(self.started));
+        mark("commit", Some(self.marks.commit.unwrap_or(self.started)));
         mark("stt_final", self.stt_done);
         mark("first_token", first_token);
         mark("first_unit", self.first_unit);
         mark("tts_first", self.marks.tts_first);
-        mark("handed", Some(handed));
+        mark("handed", handed);
         mark("ack", self.ack);
         if let Some(spec) = self.marks.spec {
             let _ = write!(line, " spec={}", spec.name());
@@ -216,7 +203,7 @@ mod tests {
         timing.llm_think = Some(at(1_500));
         timing.first_unit = Some(at(2_100));
         timing.marks.tts_first = Some(at(2_130));
-        let line = timing.marks_line(at(2_131), "c1", 4);
+        let line = timing.marks_line(Some(at(2_131)), "c1", 4);
         assert_eq!(
             line,
             "[voice] marks call=c1 seq=4 from=voice commit=1200ms stt_final=1290ms first_token=2700ms first_unit=3300ms tts_first=3330ms handed=3331ms"
@@ -229,7 +216,7 @@ mod tests {
     fn a_turn_with_no_reported_pause_is_timed_from_the_commit() {
         let commit = Instant::now();
         let timing = TurnTiming::start(commit, None);
-        let line = timing.marks_line(commit + Duration::from_millis(700), "c1", 1);
+        let line = timing.marks_line(Some(commit + Duration::from_millis(700)), "c1", 1);
         assert_eq!(
             line,
             "[voice] marks call=c1 seq=1 from=commit commit=0ms handed=700ms"
@@ -258,7 +245,7 @@ mod tests {
         });
         timing.marks.mark_spec(Spec::Hit);
         timing.ack = Some(at(10));
-        let line = timing.marks_line(at(60), "c1", 2);
+        let line = timing.marks_line(Some(at(60)), "c1", 2);
         assert_eq!(
             line,
             "[voice] marks call=c1 seq=2 from=voice endpoint_prov=200ms commit=550ms handed=610ms ack=560ms spec=hit pauses=420:unfinished,550:finished"
@@ -269,8 +256,8 @@ mod tests {
             .collect();
         assert_eq!(named, ["hit", "miss", "cancelled"]);
         assert_eq!(
-            resumed_line("c1", 2, Duration::from_millis(730)),
-            "[voice] resumed call=c1 seq=2 after_commit=730ms"
+            resumed_line("c1", 2, Duration::from_millis(730), "finished"),
+            "[voice] resumed call=c1 seq=2 after_commit=730ms rule=finished"
         );
     }
 }

@@ -1016,7 +1016,10 @@ failing on a turn (no first line within 8 seconds), the words go to the
 teammate as on any Turn by turn call, and the next turn tries the front
 again. A line asked for after a hand-off that fails ends the turn quietly:
 the work is running. Each turn logs `[voice] local front call=<id> seq=<n>
-first_token=… first_unit=… rounds=… tools=…`, never the words.
+route=… rounds=… tools=…`, never the words: `route` is `answer`, `lookup`,
+`handoff`, `silent`, `refused` (work refused and nothing said), `failed`,
+or `fallback` with `why=` when the teammate answered instead. Its times are
+on the turn's `[voice] marks` line ([Timing](#timing)).
 
 The model is chosen by the scripted deck run as text through this prompt
 (`cargo test -p hotline-voice local_front::deck -- --ignored --nocapture`):
@@ -1220,6 +1223,21 @@ A call's first timed turn adds `session_ready=` after `desk_total`: see
   `desk_total`, plus transport.
 
 It measures desk publication, not transport or client playback latency.
+
+Beside it, one `[voice] marks` line per turn (`marks.rs`) times every stage
+from the person's last voiced frame, which is when their wait began:
+
+```text
+[voice] marks call=<id> seq=3 from=voice endpoint_prov=214ms commit=566ms stt_final=640ms first_token=812ms first_unit=1010ms tts_first=1046ms handed=1047ms pauses=566:finished
+```
+
+`from=voice` when the desk's endpointer heard the turn end
+([where a turn ends](voice-calls.md#where-a-turn-ends)), or when the client
+said how long it waited; `from=commit` when neither gives a clock zero.
+`first_token` and `first_unit` are the model's that answered: the local
+front's on a call that has one, else the teammate's. A turn that says
+nothing writes its line when it ends, without `handed`. `make voice-bench`
+reads these lines (`crates/hotline-cli/tests/voice_bench/README.md`).
 
 ### The call's thread starts with the call
 

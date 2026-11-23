@@ -656,7 +656,27 @@ impl Calls {
                 "{}",
                 timing.format_line(handed, &call_id, seq, model.as_deref(), &tts_id)
             );
-            eprintln!("{}", timing.marks_line(handed, &call_id, seq));
+            eprintln!("{}", timing.marks_line(Some(handed), &call_id, seq));
+        }
+    }
+}
+
+impl Calls {
+    /// The turn in progress ended with nothing of its own said: its marks
+    /// line is written now, without `handed`, and the next clip (a result,
+    /// a notice) is not taken for its first words.
+    pub(super) fn unvoiced(&self, id: &str) {
+        let line = self.change(id, |call| {
+            if call.first_clip_started.take().is_none() {
+                return Ok(None);
+            }
+            Ok(call
+                .turn_timing
+                .take()
+                .map(|timing| timing.marks_line(None, &call.id, call.seq.unwrap_or_default())))
+        });
+        if let Ok(Some(line)) = line {
+            eprintln!("{line}");
         }
     }
 }

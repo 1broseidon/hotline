@@ -364,6 +364,17 @@ impl TurnTiming {
         }
     }
 
+    /// Turn `seq`'s timing on `call`, from `started`: the endpointer's marks
+    /// when the desk ended the turn, else those the client's `silence` gives.
+    pub(crate) fn begin(call: &mut Call, seq: u32, started: Instant, silence: Option<u32>) -> Self {
+        let mut timing = Self::start(started, silence);
+        if let Some((_, marks)) = call.endpoint_marks.take_if(|(turn, _)| *turn == seq) {
+            timing.marks = marks;
+        }
+        call.endpoint_marks = None;
+        timing
+    }
+
     /// Makes this the call's first timed turn, whose line says how long the
     /// call took to have its thread's agent up (`-` when it started none).
     pub(crate) fn first_of_call(&mut self, session_ready: Option<Duration>) {
@@ -519,6 +530,9 @@ pub struct Call {
     pub utterance_pending: bool,
     pub first_clip_started: Option<Instant>,
     pub(crate) turn_timing: Option<TurnTiming>,
+    /// The marks the desk's endpointer took for turn `seq` at its commit
+    /// ([`listen`]), for that turn's timing once its work is queued.
+    pub(crate) endpoint_marks: Option<(u32, marks::Marks)>,
     waiting_sound: bool,
     /// When the last non-empty spoken clip played on this turn: the overrun
     /// note counts its 90 seconds from here.

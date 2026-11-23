@@ -248,6 +248,7 @@ impl Calls {
                 utterance_pending: false,
                 first_clip_started: None,
                 turn_timing: None,
+                endpoint_marks: None,
                 waiting_sound: false,
                 last_spoken_at: None,
                 overrun_nudged: false,

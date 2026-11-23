@@ -6,7 +6,9 @@ use super::settings::VoiceSettings;
 use super::speech::local;
 use super::speech::{self, Clip, SpeechOutput};
 use super::synthesis::own_voice;
-use super::{CallSpeech, Calls, FRONT_LINE, Input, MAX_AUDIO, TranscriptSource, Work, realtime};
+use super::{
+    Call, CallSpeech, Calls, FRONT_LINE, Input, MAX_AUDIO, TranscriptSource, Work, realtime,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hotline_contract::{VoiceInputMode, VoiceState};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -240,61 +242,71 @@ impl Calls {
         work: impl FnOnce(CancellationToken) -> Work,
     ) -> Result<(), String> {
         self.change(id, |call| {
-            match (input_mode, call.front.is_some()) {
-                (Some(_), true) => return Err(FRONT_LINE.into()),
-                (None, false) => return Err("This call has no voice front.".into()),
-                _ => {}
-            }
-            if let Some(input_mode) = input_mode
-                && call.input_mode != input_mode
-            {
-                return Err(match call.input_mode {
-                    VoiceInputMode::Text => {
-                        "This call accepts finalized text, not microphone audio."
-                    }
-                    VoiceInputMode::Audio => {
-                        "This call accepts microphone audio, not device transcripts."
-                    }
-                }
-                .into());
-            }
-            if call.state == VoiceState::Held {
-                return Err("Resume the call before speaking.".into());
-            }
-            if call.seq.is_some_and(|previous| seq <= previous) {
-                return Err("Utterance sequence numbers must rise.".into());
-            }
-            if call.utterance_pending {
-                return Err("The previous utterance is still being handled.".into());
-            }
-            let speech = CancellationToken::new();
-            // A front speaks for itself; only the person's input is heard
-            // and answered by the pipeline's providers.
-            if let Some(input_mode) = input_mode {
-                call.speech_services = self.resolve_speech(input_mode, call.target.as_deref())?;
-            }
-            call.work
-                .try_send(work(speech.clone()))
-                .map_err(|_| "The voice call is busy. Try again shortly.".to_string())?;
-            call.input = None;
-            call.speech.cancel();
-            call.speech = speech;
-            call.deliveries.cancel();
-            call.deliveries = CancellationToken::new();
-            call.stop_streams(false);
-            call.utterance_pending = true;
-            let started = Instant::now();
-            call.first_clip_started = Some(started);
-            call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
-            call.waiting_sound = false;
-            call.last_spoken_at = None;
-            call.overrun_nudged = false;
-            call.feedback_at = Some(tokio::time::Instant::now());
-            call.seq = Some(seq);
-            call.activity = Instant::now();
-            call.state(VoiceState::Thinking, None);
-            Ok(())
+            self.queue_on(call, seq, input_mode, silence_ms, work)
         })
+    }
+
+    /// [`Self::queue_utterance`] on a call already in hand.
+    pub(super) fn queue_on(
+        &self,
+        call: &mut Call,
+        seq: u32,
+        input_mode: Option<VoiceInputMode>,
+        silence_ms: Option<u32>,
+        work: impl FnOnce(CancellationToken) -> Work,
+    ) -> Result<(), String> {
+        match (input_mode, call.front.is_some()) {
+            (Some(_), true) => return Err(FRONT_LINE.into()),
+            (None, false) => return Err("This call has no voice front.".into()),
+            _ => {}
+        }
+        if let Some(input_mode) = input_mode
+            && call.input_mode != input_mode
+        {
+            return Err(match call.input_mode {
+                VoiceInputMode::Text => "This call accepts finalized text, not microphone audio.",
+                VoiceInputMode::Audio => {
+                    "This call accepts microphone audio, not device transcripts."
+                }
+            }
+            .into());
+        }
+        if call.state == VoiceState::Held {
+            return Err("Resume the call before speaking.".into());
+        }
+        if call.seq.is_some_and(|previous| seq <= previous) {
+            return Err("Utterance sequence numbers must rise.".into());
+        }
+        if call.utterance_pending {
+            return Err("The previous utterance is still being handled.".into());
+        }
+        let speech = CancellationToken::new();
+        // A front speaks for itself; only the person's input is heard
+        // and answered by the pipeline's providers.
+        if let Some(input_mode) = input_mode {
+            call.speech_services = self.resolve_speech(input_mode, call.target.as_deref())?;
+        }
+        call.work
+            .try_send(work(speech.clone()))
+            .map_err(|_| "The voice call is busy. Try again shortly.".to_string())?;
+        call.input = None;
+        call.speech.cancel();
+        call.speech = speech;
+        call.deliveries.cancel();
+        call.deliveries = CancellationToken::new();
+        call.stop_streams(false);
+        call.utterance_pending = true;
+        let started = Instant::now();
+        call.first_clip_started = Some(started);
+        call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
+        call.waiting_sound = false;
+        call.last_spoken_at = None;
+        call.overrun_nudged = false;
+        call.feedback_at = Some(tokio::time::Instant::now());
+        call.seq = Some(seq);
+        call.activity = Instant::now();
+        call.state(VoiceState::Thinking, None);
+        Ok(())
     }
 
     /// A direct call to `target` speaks in that teammate's own voice when it has one.
@@ -392,13 +404,8 @@ impl Calls {
         last: bool,
         silence_ms: Option<u32>,
     ) -> Result<(), String> {
-        if data.len() > 32_768 * 4 / 3 + 4 {
-            return Err("A voice audio chunk is too large.".into());
-        }
-        let bytes = STANDARD
-            .decode(data)
-            .map_err(|_| "Voice audio must be standard base64.".to_string())?;
-        if bytes.len() > 32_768 || bytes.len() % 2 != 0 || (bytes.is_empty() && !last) {
+        let bytes = pcm_chunk(data)?;
+        if bytes.is_empty() && !last {
             return Err("Send at most 32 KiB of PCM16 per chunk.".into());
         }
         self.change(id, |call| {
@@ -408,117 +415,164 @@ impl Calls {
             if call.front.is_some() {
                 return Err(FRONT_LINE.into());
             }
-            if call.input_mode != VoiceInputMode::Audio
-                || !call.stream_audio
-                || !call
-                    .speech_services
-                    .stt
-                    .as_ref()
-                    .is_some_and(|s| s.supports_live_input())
-            {
+            if !call.stream_audio || !takes_live_pcm(call) {
                 return Err("This call does not accept live PCM.".into());
             }
             if index == 0 {
-                if bytes.is_empty()
-                    || call.utterance_pending
-                    || call.seq.is_some_and(|previous| seq <= previous)
-                {
-                    return Err("Start a new, increasing voice sequence with audio.".into());
-                }
-                let services =
-                    self.resolve_speech(VoiceInputMode::Audio, call.target.as_deref())?;
-                let stt = services
-                    .stt
-                    .as_ref()
-                    .filter(|s| s.supports_live_input())
-                    .cloned()
-                    .ok_or("The voice provider no longer accepts live PCM.")?;
-                if !self.connected(stt.as_ref()) {
-                    return Err("The voice provider no longer accepts live PCM.".into());
-                }
-                let work_slot = call
-                    .work
-                    .try_reserve()
-                    .map_err(|_| "The voice call is busy. Try again shortly.".to_string())?;
-                self.pay(
-                    Kind::Stt,
-                    ledger::stt_live_usd(&stt.id().provider_id, bytes.len() as f64 / 32_000.0),
-                )?;
-                let (sender, input) = mpsc::channel(32);
-                sender
-                    .try_send(bytes.clone())
-                    .map_err(|_| "The voice input is busy.".to_string())?;
-                let committed = Arc::new(AtomicU32::new(0));
-                let speech = CancellationToken::new();
-                work_slot.send(Work::Live {
-                    seq,
-                    input: Mutex::new(Some(input)),
-                    committed: committed.clone(),
-                    stt: stt.clone(),
-                    speech: speech.clone(),
-                });
-                call.speech.cancel();
-                call.speech = speech;
-                call.deliveries.cancel();
-                call.deliveries = CancellationToken::new();
-                call.stop_streams(false);
-                call.speech_services = services;
-                call.seq = Some(seq);
-                call.utterance_pending = true;
-                call.input = Some(Input {
-                    seq,
-                    index: 1,
-                    bytes: bytes.len(),
-                    sender,
-                    committed,
-                    stt,
-                });
+                self.open_live(call, seq, bytes)?;
             } else {
                 let input = call
                     .input
-                    .as_mut()
+                    .as_ref()
                     .ok_or("There is no live voice input to continue.")?;
                 if input.seq != seq || input.index != index {
                     return Err("Voice audio chunks must arrive in order.".into());
                 }
-                if input.bytes + bytes.len() > 640_000 {
-                    return Err("A voice turn may last at most 20 seconds.".into());
-                }
-                if !bytes.is_empty() {
-                    let slot = input
-                        .sender
-                        .try_reserve()
-                        .map_err(|_| "The live voice input is busy. Call again.".to_string())?;
-                    // No provider work is accepted before its budget reservation.
-                    self.pay(
-                        Kind::Stt,
-                        ledger::stt_live_usd(
-                            &input.stt.id().provider_id,
-                            bytes.len() as f64 / 32_000.0,
-                        ),
-                    )?;
-                    slot.send(bytes.clone());
-                }
-                input.bytes += bytes.len();
-                input.index += 1;
+                self.more_live(call, &bytes)?;
             }
-            call.activity = Instant::now();
             if last {
-                let input = call.input.take().expect("accepted input");
-                input.committed.store(input.bytes as u32, Ordering::SeqCst);
-                drop(input.sender);
-                let started = Instant::now();
-                call.first_clip_started = Some(started);
-                call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
-                call.waiting_sound = false;
-                call.last_spoken_at = None;
-                call.overrun_nudged = false;
-                call.feedback_at = Some(tokio::time::Instant::now());
-                call.state(VoiceState::Thinking, None);
+                close_live(call, silence_ms);
             }
             Ok(())
         })
     }
+
+    /// Opens turn `seq` of live PCM with its first audio, `bytes`: the
+    /// listener is resolved again, its first audio paid for and the turn's
+    /// work queued, reading the rest as it comes.
+    pub(super) fn open_live(
+        &self,
+        call: &mut Call,
+        seq: u32,
+        bytes: Vec<u8>,
+    ) -> Result<(), String> {
+        if bytes.is_empty()
+            || call.utterance_pending
+            || call.seq.is_some_and(|previous| seq <= previous)
+        {
+            return Err("Start a new, increasing voice sequence with audio.".into());
+        }
+        let services = self.resolve_speech(VoiceInputMode::Audio, call.target.as_deref())?;
+        let stt = services
+            .stt
+            .as_ref()
+            .filter(|s| s.supports_live_input())
+            .cloned()
+            .ok_or("The voice provider no longer accepts live PCM.")?;
+        if !self.connected(stt.as_ref()) {
+            return Err("The voice provider no longer accepts live PCM.".into());
+        }
+        let work_slot = call
+            .work
+            .try_reserve()
+            .map_err(|_| "The voice call is busy. Try again shortly.".to_string())?;
+        self.pay(
+            Kind::Stt,
+            ledger::stt_live_usd(&stt.id().provider_id, bytes.len() as f64 / 32_000.0),
+        )?;
+        let (sender, input) = mpsc::channel(32);
+        let length = bytes.len();
+        sender
+            .try_send(bytes)
+            .map_err(|_| "The voice input is busy.".to_string())?;
+        let committed = Arc::new(AtomicU32::new(0));
+        let speech = CancellationToken::new();
+        work_slot.send(Work::Live {
+            seq,
+            input: Mutex::new(Some(input)),
+            committed: committed.clone(),
+            stt: stt.clone(),
+            speech: speech.clone(),
+        });
+        call.speech.cancel();
+        call.speech = speech;
+        call.deliveries.cancel();
+        call.deliveries = CancellationToken::new();
+        call.stop_streams(false);
+        call.speech_services = services;
+        call.seq = Some(seq);
+        call.utterance_pending = true;
+        call.input = Some(Input {
+            seq,
+            index: 1,
+            bytes: length,
+            sender,
+            committed,
+            stt,
+        });
+        call.activity = Instant::now();
+        Ok(())
+    }
+
+    /// More of the open live turn's audio, paid for before it is passed on.
+    pub(super) fn more_live(&self, call: &mut Call, bytes: &[u8]) -> Result<(), String> {
+        let input = call
+            .input
+            .as_mut()
+            .ok_or("There is no live voice input to continue.")?;
+        if input.bytes + bytes.len() > 640_000 {
+            return Err("A voice turn may last at most 20 seconds.".into());
+        }
+        if !bytes.is_empty() {
+            let slot = input
+                .sender
+                .try_reserve()
+                .map_err(|_| "The live voice input is busy. Call again.".to_string())?;
+            // No provider work is accepted before its budget reservation.
+            self.pay(
+                Kind::Stt,
+                ledger::stt_live_usd(&input.stt.id().provider_id, bytes.len() as f64 / 32_000.0),
+            )?;
+            slot.send(bytes.to_vec());
+        }
+        input.bytes += bytes.len();
+        input.index += 1;
+        call.activity = Instant::now();
+        Ok(())
+    }
+}
+
+/// One base64 piece of PCM16: at most 32 KiB, whole samples.
+pub(super) fn pcm_chunk(data: &str) -> Result<Vec<u8>, String> {
+    if data.len() > 32_768 * 4 / 3 + 4 {
+        return Err("A voice audio chunk is too large.".into());
+    }
+    let bytes = STANDARD
+        .decode(data)
+        .map_err(|_| "Voice audio must be standard base64.".to_string())?;
+    if bytes.len() > 32_768 || bytes.len() % 2 != 0 {
+        return Err("Send at most 32 KiB of PCM16 per chunk.".into());
+    }
+    Ok(bytes)
+}
+
+/// Whether the call hears audio with a listener that takes live PCM.
+pub(super) fn takes_live_pcm(call: &Call) -> bool {
+    call.input_mode == VoiceInputMode::Audio
+        && call
+            .speech_services
+            .stt
+            .as_ref()
+            .is_some_and(|s| s.supports_live_input())
+}
+
+/// Ends the open live turn: what it carried is all there is, the listener
+/// finalizes, and the call thinks. `silence_ms` is how long the person had
+/// been quiet when the turn was called over, for the turn's timing line.
+pub(super) fn close_live(call: &mut Call, silence_ms: Option<u32>) {
+    let Some(input) = call.input.take() else {
+        return;
+    };
+    input.committed.store(input.bytes as u32, Ordering::SeqCst);
+    drop(input.sender);
+    let started = Instant::now();
+    call.first_clip_started = Some(started);
+    call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
+    call.waiting_sound = false;
+    call.last_spoken_at = None;
+    call.overrun_nudged = false;
+    call.feedback_at = Some(tokio::time::Instant::now());
+    call.state(VoiceState::Thinking, None);
 }
 
 pub fn validate_audio(mime: &str, bytes: &[u8], duration: u32) -> Result<u32, String> {

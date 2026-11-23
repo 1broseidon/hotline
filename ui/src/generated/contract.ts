@@ -575,7 +575,15 @@ mode?: VoiceCallMode,
  * The rate of the microphone audio a front call will send:
  * 16000 or 24000. Omitted, the front's own rate.
  */
-inputRate?: number, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, 
+inputRate?: number, 
+/**
+ * Turn by turn: the desk decides where the person's turns end, and
+ * the client sends what it hears with `voice.listen` (audio) or
+ * `voice.partial` (its own words) instead of finished turns. The
+ * answer's `endpoint` says whether the desk took it; an older desk
+ * ignores this and the client ends turns itself, as before.
+ */
+endpoint?: boolean, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, 
 /**
  * How long the client waited after the person stopped speaking
  * before it ended the turn, in milliseconds: diagnostics for the
@@ -587,7 +595,7 @@ silenceMs?: number, } } | { "cmd": "voice.audio", "params": { callId: string, se
  * stopped speaking before it ended the turn, in milliseconds, for
  * the desk's turn timing line. Older clients omit it.
  */
-silenceMs?: number, } } | { "cmd": "voice.front_audio", "params": { callId: string, seq: number, data: string, } } | { "cmd": "voice.front_barge", "params": { callId: string, playedMs: number, } } | { "cmd": "voice.utterance", "params": { callId: string, seq: number, mimeType: string, data: string, durationMs: number, 
+silenceMs?: number, } } | { "cmd": "voice.listen", "params": { callId: string, index: number, data: string, } } | { "cmd": "voice.partial", "params": { callId: string, seq: number, text: string, speaking: boolean, at: number, voiceAt: number, locale?: string, } } | { "cmd": "voice.front_audio", "params": { callId: string, seq: number, data: string, } } | { "cmd": "voice.front_barge", "params": { callId: string, playedMs: number, } } | { "cmd": "voice.utterance", "params": { callId: string, seq: number, mimeType: string, data: string, durationMs: number, 
 /**
  * How long the client waited after the person stopped speaking
  * before it ended the turn, in milliseconds: diagnostics for the
@@ -3760,7 +3768,13 @@ export type VoiceCall = { callId: string, input: Array<string>, output: string, 
  * Absent means the call runs on the transcribe, answer, speak pipeline,
  * as every desk before the front did, so a client falls back on it.
  */
-front?: VoiceFront, };
+front?: VoiceFront, 
+/**
+ * The desk ends this call's turns, as `endpoint` asked: the client
+ * sends `voice.listen` or `voice.partial`, and waits for `endpoint`
+ * events. Absent, the client ends turns itself.
+ */
+endpoint?: boolean, };
 
 /**
  * What answers the person on a call. Omission follows Settings.
@@ -3768,6 +3782,11 @@ front?: VoiceFront, };
 export type VoiceCallMode = "selected" | "pipeline" | "front";
 
 export type VoiceEndReason = "client" | "goodbye" | "budget" | "replaced" | "error" | "idle";
+
+/**
+ * Where the desk's endpointer stands on the person's turn.
+ */
+export type VoiceEndpointKind = "start" | "commit" | "dropped";
 
 export type VoiceEvent = { "type": "state", state: VoiceState, 
 /**
@@ -3789,7 +3808,7 @@ listening?: boolean, } | { "type": "heard", seq: number, text: string, } | { "ty
 /**
  * Remove a card settled at the desk or on the call.
  */
-resolved?: boolean, } | { "type": "frontAudio", seq: number, data: string, } | { "type": "frontStop", } | { "type": "frontEnded", };
+resolved?: boolean, } | { "type": "frontAudio", seq: number, data: string, } | { "type": "frontStop", } | { "type": "endpoint", seq: number, kind: VoiceEndpointKind, silenceMs?: number, } | { "type": "frontEnded", };
 
 /**
  * How a front call carries sound. Both directions are mono PCM16

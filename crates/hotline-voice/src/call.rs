@@ -25,6 +25,8 @@ pub struct CallRequest {
     pub input_mode: VoiceInputMode,
     pub mode: VoiceCallMode,
     pub mic_rate: Option<u32>,
+    /// Turn by turn only: the desk ends the person's turns ([`super::listen`]).
+    pub endpoint: bool,
 }
 
 pub(super) struct Connection {
@@ -67,6 +69,7 @@ impl Calls {
             input_mode,
             mode: VoiceCallMode::Selected,
             mic_rate: None,
+            endpoint: false,
         };
         self.start_call(id, request, room)
     }
@@ -98,6 +101,7 @@ impl Calls {
             input_mode,
             mode,
             mic_rate,
+            endpoint,
         } = request;
         let desk = target.is_none();
         if desk && thread.is_some() {
@@ -173,6 +177,17 @@ impl Calls {
             let prepare = (!desk)
                 .then(|| target.clone().zip(thread.clone()))
                 .flatten();
+            // A front hears for itself; a desk that cannot load its voice
+            // detector says so, and the client ends turns as before.
+            let listener = (endpoint && !live)
+                .then(|| super::listen::Listener::new(input_mode))
+                .and_then(|listener| {
+                    listener
+                        .map_err(|why| {
+                            eprintln!("[voice] call {id}: the desk cannot end turns: {why}");
+                        })
+                        .ok()
+                });
             let (tx, rx) = mpsc::channel(16);
             let cancel = CancellationToken::new();
             calls.push_back(Call {
@@ -229,7 +244,17 @@ impl Calls {
                 cards: super::cards::Queue::default(),
                 caller_speaking: false,
                 voiced: Voiced::Silent,
+                listener,
             });
+            if let Some(wake) = calls
+                .iter()
+                .find(|call| call.id == id)
+                .and_then(|call| call.listener.as_ref())
+                .filter(|listener| listener.hears_words())
+                .map(|listener| listener.wake.clone())
+            {
+                tokio::spawn(self.clone().endpoint_timer(id.into(), cancel.clone(), wake));
+            }
             if let Some(realtime) = realtime {
                 tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
             } else {
@@ -319,6 +344,10 @@ impl Calls {
                 .expect("inserted call")
                 .output
                 .clone(),
+            endpoint: calls
+                .iter()
+                .find(|call| call.id == id)
+                .is_some_and(|call| call.listener.is_some()),
         })
     }
 

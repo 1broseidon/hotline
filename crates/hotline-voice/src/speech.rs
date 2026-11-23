@@ -20,7 +20,7 @@ pub mod local;
 pub(crate) mod ollama;
 mod openai_shape;
 mod providers;
-mod wav;
+pub(crate) mod wav;
 pub(crate) mod xai;
 
 pub use clip::{MIN_GOODBYE_MS, billable_ms, plausible_goodbye};
@@ -217,6 +217,14 @@ pub trait Speech: Send + Sync {
         _sample_rate: u32,
     ) -> Result<String, SpeechError> {
         Err(SpeechError::UnsupportedFormat("live PCM".into()))
+    }
+    /// The words of a turn so far, 16 kHz PCM16, for the desk's endpointer
+    /// to judge whether they sound finished (`endpoint.rs`); `None` when
+    /// this listener cannot say for free, at once and in English. Only the
+    /// desk's own English models draft: a paid or remote listener would
+    /// charge or keep the person waiting at every pause.
+    async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
+        None
     }
     /// Readies what hearing or speaking needs before anyone speaks, and
     /// keeps it ready until `until` is cancelled; a call holds this open

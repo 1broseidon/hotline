@@ -96,6 +96,7 @@ pub(crate) async fn run(
             input_mode,
             mode,
             input_rate,
+            endpoint,
         } => {
             let request = crate::voice::CallRequest {
                 target: persona_id,
@@ -104,12 +105,43 @@ pub(crate) async fn run(
                 input_mode: input_mode.unwrap_or_default(),
                 mode: mode.unwrap_or_default(),
                 mic_rate: input_rate,
+                endpoint: endpoint.unwrap_or_default(),
             };
             Ok(json!(voice(parts)?.start_call(
                 &call_id,
                 request,
                 room.clone()
             )?))
+        }
+        Command::VoiceListen {
+            call_id,
+            index,
+            data,
+        } => {
+            voice(parts)?.listen(&call_id, index, &data)?;
+            Ok(Value::Null)
+        }
+        Command::VoicePartial {
+            call_id,
+            seq,
+            text,
+            speaking,
+            at,
+            voice_at,
+            locale,
+        } => {
+            voice(parts)?.partial(
+                &call_id,
+                seq,
+                &text,
+                crate::voice::ClientMeter {
+                    speaking,
+                    at,
+                    voice_at,
+                },
+                locale.as_deref(),
+            )?;
+            Ok(Value::Null)
         }
         Command::VoiceFrontAudio { call_id, seq, data } => {
             voice(parts)?.front_audio(&call_id, seq, &data)?;

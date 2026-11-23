@@ -321,6 +321,7 @@ async fn a_desk_call_and_a_live_call_start_no_agent_ahead_of_the_first_line() {
                 input_mode: VoiceInputMode::Text,
                 mode: VoiceCallMode::Pipeline,
                 mic_rate: None,
+                endpoint: false,
             },
             handle(&room),
         )
@@ -339,6 +340,7 @@ async fn a_desk_call_and_a_live_call_start_no_agent_ahead_of_the_first_line() {
                 input_mode: VoiceInputMode::Audio,
                 mode: VoiceCallMode::Front,
                 mic_rate: Some(24_000),
+                endpoint: false,
             },
             handle(&room),
         )

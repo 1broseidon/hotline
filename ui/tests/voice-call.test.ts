@@ -419,7 +419,7 @@ describe("a call with the desk", () => {
 	test("desk calls omit a target and gracefully keep whole WAV input on an older desk", async () => {
 		const r = rig();
 		await r.call.start();
-		expect(r.sent.find((one) => one.cmd === "voice.call_start")!.params).toEqual({ callId: r.call.id, streamAudio: true });
+		expect(r.sent.find((one) => one.cmd === "voice.call_start")!.params).toEqual({ callId: r.call.id, streamAudio: true, endpoint: true });
 		r.speak(0.3, 1_000, 1_600);
 		r.speak(0, 1_650, 3_000);
 		expect(r.sent.filter((one) => one.cmd === "voice.audio")).toHaveLength(0);
@@ -1649,3 +1649,76 @@ describe("interrupting by talking over the teammate, heard by this Mac", () => {
 	});
 });
 
+
+describe("a call the desk ends turns on", () => {
+	const DESK_ENDS = { callId: "c", input: ["audio/wav", "audio/mp4"], output: "audio/wav", inputMode: "audio", endpoint: true };
+
+	test("the microphone goes to the desk while the call listens, and only the desk ends the turn", async () => {
+		const r = rig({}, DESK_ENDS);
+		await r.call.start();
+		r.speak(0.3, 1_000, 1_600);
+		const listened = () => r.sent.filter((one) => one.cmd === "voice.listen");
+		expect(listened().length).toBeGreaterThan(10);
+		expect(listened().map((one) => one.params["index"])).toEqual(listened().map((_, i) => i));
+		// 40 ms of 16 kHz PCM16 a piece.
+		expect(atob(listened()[0]!.params["data"] as string).length).toBe(1_280);
+		// The window's own meter decides nothing: the desk says the person is talking.
+		expect(r.call.current.phase).toBe("listening");
+		r.desk({ type: "endpoint", seq: 1, kind: "start" });
+		expect(r.call.current.phase).toBe("hearing");
+		r.speak(0, 1_650, 4_000);
+		expect(r.call.current.phase).toBe("hearing");
+		expect(r.sent.some((one) => ["voice.utterance", "voice.audio", "voice.text"].includes(one.cmd))).toBe(false);
+		r.desk({ type: "state", state: "thinking" });
+		r.desk({ type: "endpoint", seq: 1, kind: "commit", silenceMs: 1_210 });
+		expect(r.call.current.phase).toBe("thinking");
+		expect(r.notes.some((line) => line.includes("after 1210 ms of quiet"))).toBe(true);
+		const before = listened().length;
+		r.speak(0.3, 4_050, 4_500);
+		expect(listened().length).toBe(before);
+		r.desk({ type: "state", state: "listening" });
+		expect(r.call.current.phase).toBe("listening");
+		r.speak(0.3, 4_550, 4_800);
+		expect(listened().length).toBeGreaterThan(before);
+		expect(listened().at(-1)!.params["index"]).toBe(listened().length - 1);
+	});
+
+	test("a noise the desk drops leaves the call listening", async () => {
+		const r = rig({}, DESK_ENDS);
+		await r.call.start();
+		r.speak(0.3, 1_000, 1_200);
+		r.desk({ type: "endpoint", seq: 1, kind: "start" });
+		r.desk({ type: "endpoint", seq: 1, kind: "dropped" });
+		expect(r.call.current.phase).toBe("listening");
+	});
+
+	test("this Mac's words and meter go to the desk, which ends the turn with them", async () => {
+		const r = textRig(fakeSpeech(), { callId: "c", input: ["text/plain"], output: "audio/wav", inputMode: "text", endpoint: true });
+		await r.call.start();
+		const partials = () => r.sent.filter((one) => one.cmd === "voice.partial").map((one) => one.params);
+		r.levels(-20, 1_200, 1_400);
+		expect(r.call.current.phase).toBe("hearing");
+		expect(partials().at(-1)).toMatchObject({ seq: 1, speaking: true, locale: "en-US" });
+		r.speech.emit({ type: "partial", text: "check the runners" });
+		expect(partials().at(-1)).toMatchObject({ seq: 1, text: "check the runners", speaking: true });
+		r.speech.finalize("Check the runners.");
+		r.levels(-74, 1_450, 3_000);
+		// The meter said the voice stopped, and when it was last heard; the pause is the desk's to time.
+		const quiet = partials().at(-1)!;
+		expect(quiet).toMatchObject({ speaking: false, voiceAt: 1_400 });
+		expect(r.sentText()).toEqual([]);
+		expect(r.call.current.phase).toBe("hearing");
+		r.desk({ type: "state", state: "thinking" });
+		r.desk({ type: "endpoint", seq: 1, kind: "commit", silenceMs: 560 });
+		expect(r.call.current.phase).toBe("thinking");
+		expect(r.call.current.lines).toEqual([{ kind: "you", id: "heard-1", text: "check the runners" }]);
+		expect(r.speech.counts.cancels).toBeGreaterThan(0);
+		await tick();
+		// The desk took the words it had; nothing is sent again.
+		expect(r.sentText()).toEqual([]);
+		r.desk({ type: "heard", seq: 1, text: "check the runners" });
+		r.desk({ type: "state", state: "listening" });
+		r.levels(-20, 3_200, 3_400);
+		expect(partials().at(-1)).toMatchObject({ seq: 2, speaking: true });
+	});
+});

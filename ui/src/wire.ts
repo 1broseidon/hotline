@@ -117,6 +117,8 @@ type Results = {
 	"voice.utterance": null;
 	"voice.text": null;
 	"voice.audio": null;
+	"voice.listen": null;
+	"voice.partial": null;
 	"voice.front_audio": null;
 	"voice.front_barge": null;
 	"voice.interrupt": null;

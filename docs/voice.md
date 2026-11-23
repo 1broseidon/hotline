@@ -985,8 +985,11 @@ read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
 `list_teammates`) under the teammate's lease; anything else it asks for is
 refused by the desk, so it never writes, sends or changes a setting. Work
 reaches the teammate with the person's own words, never the model's account
-of them, once a turn (a second hand-off in the turn is answered "already
-handed over"), and work stops only when those words ask for it (stop,
+of them, once a turn (a second hand-off in the turn, after one the call
+accepted, queued or stopped, is answered "already handed over"; one the
+call refused may be asked again, and when the model then says nothing the
+call says "I couldn't start that. Ask me again in a moment."), and work
+stops only when those words ask for it (stop,
 cancel, never mind, drop it, forget it, scrap that): the model asking to
 stop on other words hands them over as work. Lookups get only the
 arguments they take (a search its query, the lists none). Lines said on the

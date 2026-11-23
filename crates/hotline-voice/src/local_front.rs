@@ -29,7 +29,7 @@ mod deck;
 pub(crate) mod ollama;
 mod units;
 
-use super::front::{self, REMAIN_SILENT, Speaks};
+use super::front::{self, Handoff, REMAIN_SILENT, Speaks};
 use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
 use super::realtime::WORK_ON_IT;
@@ -61,6 +61,10 @@ const SAY_A_LINE: &str = "You have said nothing yet: say one short line, in your
 /// The answer to a second hand-off in one turn: the person asked once.
 const HANDED_ALREADY: &str =
     "Work was already handed over on this turn. Say nothing more about it.";
+
+/// Said, as the teammate, when the person asked for work, the call refused
+/// it and the model said nothing about that.
+const NOT_STARTED: &str = "I couldn't start that. Ask me again in a moment.";
 
 /// The read-only lookups a local front may hold, each with the short
 /// description its prompt budget allows. A desk tool not listed here is not
@@ -585,6 +589,7 @@ impl Calls {
             let units = units;
             let mut spoke = false;
             let mut handed = false;
+            let mut refused: Option<String> = None;
             for at in 0..ROUNDS {
                 let body = lock(&ready.context).request(&draft);
                 if at == 0 {
@@ -629,12 +634,23 @@ impl Calls {
                     let name = call["function"]["name"].as_str().unwrap_or_default();
                     let arguments = &call["function"]["arguments"];
                     log.tools.push(name.to_string());
+                    // Only work the call took is handed over: a hand-off
+                    // that was refused may be asked again, and is said.
                     let (output, more) = if name == WORK_ON_IT && handed {
                         (HANDED_ALREADY.to_string(), false)
                     } else {
-                        handed |= name == WORK_ON_IT;
-                        self.local_tool(ready, name, arguments, text, spoke, ended)
-                            .await
+                        let (output, more, handoff) = self
+                            .local_tool(ready, name, arguments, text, spoke, ended)
+                            .await;
+                        match handoff {
+                            Handoff::Took => {
+                                handed = true;
+                                refused = None;
+                            }
+                            Handoff::Failed => refused = Some(output.clone()),
+                            Handoff::None | Handoff::NotYet => {}
+                        }
+                        (output, more)
                     };
                     again |= more;
                     draft.push(context::tool(name, &output));
@@ -643,7 +659,12 @@ impl Calls {
                     break;
                 }
             }
-            Thought::Done
+            // Work asked for and refused, and nothing said about it: the
+            // person is told rather than left in silence.
+            match refused {
+                Some(why) if !spoke && !handed => Thought::Refused(why),
+                _ => Thought::Done,
+            }
         };
         let speak = self.say_reply(id, &mut said, &reply, interrupted, ended);
         let (thought, spoken) = tokio::join!(think, speak);
@@ -682,6 +703,13 @@ impl Calls {
         );
         Turn::Done(match thought {
             Thought::Failed(error) => Err(error),
+            Thought::Refused(why) => {
+                eprintln!(
+                    "[voice] call {id}: utterance {seq}: work was asked for and did not start: {why}"
+                );
+                let told = self.say(id, NOT_STARTED, interrupted, ended).await;
+                spoken.and(told)
+            }
             _ => spoken,
         })
     }
@@ -722,7 +750,8 @@ impl Calls {
     }
 
     /// Runs one tool the model called, after its reply has ended, and says
-    /// what the model is told back and whether it should reply again.
+    /// what the model is told back, whether it should reply again, and what
+    /// became of work it handed over.
     async fn local_tool(
         &self,
         ready: &Ready,
@@ -731,23 +760,23 @@ impl Calls {
         heard: &str,
         spoke: bool,
         ended: &CancellationToken,
-    ) -> (String, bool) {
+    ) -> (String, bool, Handoff) {
         match name {
             WORK_ON_IT => {
                 // The teammate works from what the person said, never from
                 // the small model's account of it; only the action is its.
                 let action = handed_action(arguments, heard);
                 let handed = json!({"words": heard, "action": action}).to_string();
-                let (output, reply) = ready
+                let (output, reply, handoff) = ready
                     .bridge
                     .lock()
                     .await
-                    .tool_call(WORK_ON_IT, &handed)
+                    .answer_tool(WORK_ON_IT, &handed)
                     .await;
                 if !spoke && action == "work" && output.starts_with("Work accepted") {
-                    return (format!("{output} {SAY_A_LINE}"), true);
+                    return (format!("{output} {SAY_A_LINE}"), true, handoff);
                 }
-                (output, reply || !spoke)
+                (output, reply || !spoke, handoff)
             }
             REMAIN_SILENT => {
                 let _ = ready
@@ -756,20 +785,24 @@ impl Calls {
                     .await
                     .tool_call(REMAIN_SILENT, "{}")
                     .await;
-                (String::new(), false)
+                (String::new(), false, Handoff::None)
             }
             lookup
                 if LOOKUPS.iter().any(|(known, _)| *known == lookup) && ready.tools.has(lookup) =>
             {
                 let arguments = match lookup_arguments(lookup, arguments) {
                     Ok(arguments) => arguments.to_string(),
-                    Err(refused) => return (refused, true),
+                    Err(refused) => return (refused, true, Handoff::None),
                 };
                 let line = ready.tools.begin(lookup, &arguments);
                 let found = ready.tools.call(lookup, &arguments, line, ended).await;
-                (scrub(&found), true)
+                (scrub(&found), true, Handoff::None)
             }
-            other => (format!("There is no tool called {other}."), true),
+            other => (
+                format!("There is no tool called {other}."),
+                true,
+                Handoff::None,
+            ),
         }
     }
 
@@ -795,6 +828,8 @@ enum Thought {
     Done,
     Failed(String),
     Without(String),
+    /// Work was asked for, the call refused it, and nothing was said: why.
+    Refused(String),
 }
 
 /// One turn's line in the log: times from the words reaching the front,

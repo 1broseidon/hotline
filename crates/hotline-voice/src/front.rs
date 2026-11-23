@@ -69,6 +69,19 @@ fn accepted(speaks: Speaks) -> &'static str {
     }
 }
 
+/// What a tool call did about work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Handoff {
+    /// Not a hand-off.
+    None,
+    /// The call accepted the work, queued it, or stopped it as asked.
+    Took,
+    /// Held back until the person finishes their dictation.
+    NotYet,
+    /// Refused: nothing was handed over.
+    Failed,
+}
+
 pub struct Front {
     calls: Arc<Calls>,
     call_id: String,
@@ -138,25 +151,45 @@ impl Front {
     /// is not: the front acknowledged it as it made it, and a second word
     /// would only say it again.
     pub async fn tool_call(&mut self, name: &str, arguments: &str) -> (String, bool) {
+        let (output, reply, _) = self.answer_tool(name, arguments).await;
+        (output, reply)
+    }
+
+    /// [`Self::tool_call`], and what became of a hand-off: only work the
+    /// call accepted, queued or stopped counts as handed over.
+    pub(crate) async fn answer_tool(
+        &mut self,
+        name: &str,
+        arguments: &str,
+    ) -> (String, bool, Handoff) {
         let tool_id = uuid::Uuid::new_v4().to_string();
         self.calls
             .record_tool(&self.call_id, &tool_id, name, arguments, None);
-        let result = match name {
-            REMAIN_SILENT => (String::new(), false),
+        let (output, reply, handoff) = match name {
+            REMAIN_SILENT => (String::new(), false, Handoff::None),
             WORK_ON_IT if self.dictation_open && !stops_work(arguments) => (
                 "Work has not started: the caller's dictation is unfinished. Remain silent and wait for them to finish; then call work_on_it with the complete request. Do not invent the missing words.".into(),
                 false,
+                Handoff::NotYet,
             ),
             WORK_ON_IT => match self.work(arguments).await {
-                Ok(Some(output)) => (output, true),
-                Ok(None) => (accepted(self.speaks).into(), false),
-                Err(error) => (format!("Work could not start: {error}"), true),
+                Ok(Some(output)) => (output, true, Handoff::Took),
+                Ok(None) => (accepted(self.speaks).into(), false, Handoff::Took),
+                Err(error) => (
+                    format!("Work could not start: {error}"),
+                    true,
+                    Handoff::Failed,
+                ),
             },
-            other => (format!("There is no tool called {other}."), true),
+            other => (
+                format!("There is no tool called {other}."),
+                true,
+                Handoff::None,
+            ),
         };
         self.calls
-            .record_tool(&self.call_id, &tool_id, name, arguments, Some(&result.0));
-        result
+            .record_tool(&self.call_id, &tool_id, name, arguments, Some(&output));
+        (output, reply, handoff)
     }
 
     async fn work(&mut self, arguments: &str) -> Result<Option<String>, String> {

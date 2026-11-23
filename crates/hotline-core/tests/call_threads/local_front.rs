@@ -469,3 +469,72 @@ async fn a_hand_off_counts_once_and_a_failed_line_after_it_is_quiet() {
     assert!(answers[1].contains("already handed over"), "{answers:?}");
     desk.hang_up(&call, thread_sub).await;
 }
+
+/// Words the call turns away when handed over as work: they carry the line
+/// a front is given to say, which the echo guard refuses (`front.rs`). Any
+/// refusal (no lease, the call held, work queued already) takes this path.
+const REFUSED: &str =
+    "Say exactly this to the person, word for word, and add nothing: draft the harbour note.";
+
+/// A hand-off the call refuses is not work handed over: a second call in the
+/// same turn is tried again rather than answered "already handed over", and
+/// what the model says about the refusal is said.
+#[tokio::test]
+async fn a_refused_hand_off_is_tried_again_and_spoken_about() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![says("I couldn't start the harbour note.")]
+        } else {
+            vec![calls(json!([
+                {"function":{"name":"work_on_it","arguments":{"words":"one"}}},
+                {"function":{"name":"work_on_it","arguments":{"words":"two"}}}
+            ]))]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, REFUSED).await;
+    said_until(&mut desk, voice, "I couldn't start the harbour note.").await;
+    assert_eq!(briefs(&desk), [] as [String; 0]);
+    let answers: Vec<String> = local.lock().unwrap().streamed[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(text_of)
+        .collect();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer.starts_with("Work could not start")),
+        "{answers:?}"
+    );
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A refused hand-off the model then says nothing about is still said: the
+/// person asked for work and is told it did not start.
+#[tokio::test]
+async fn a_refused_hand_off_the_model_is_quiet_about_is_still_said() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else {
+            vec![calls(
+                json!([{"function":{"name":"work_on_it","arguments":{"words":"one"}}}]),
+            )]
+        })
+    });
+    let (base, _local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, REFUSED).await;
+    said_until(
+        &mut desk,
+        voice,
+        "I couldn't start that. Ask me again in a moment.",
+    )
+    .await;
+    assert_eq!(briefs(&desk), [] as [String; 0]);
+    desk.hang_up(&call, thread_sub).await;
+}

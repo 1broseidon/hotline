@@ -42,7 +42,7 @@ Optional:
 | `HOTLINE_VOICE_BENCH_ACK` | on | `off` turns the desk's acknowledgement off (used only by turns the teammate answers) |
 | `HOTLINE_VOICE_BENCH_PAUSE` | 1200 | `old` only: ms of quiet after the last voiced frame before the client ends the turn |
 | `HOTLINE_VOICE_BENCH_TURNS` | all 30 | say only the first N turns |
-| `HOTLINE_VOICE_BENCH_OUT` | none | a directory to keep `report.tsv` and the desk's `serve.log` in |
+| `HOTLINE_VOICE_BENCH_OUT` | none | a directory to keep `report.tsv`, the desk's `serve.log` and the call's thread (`<call id>.jsonl`: what was said, and what the teammate wrote) in |
 | `HOTLINE_VOICE_BENCH_OLLAMA` | `http://127.0.0.1:11434` | where Ollama answers |
 
 ## What it does

@@ -209,7 +209,12 @@ fn false_claims(said: &str, stopped: bool, handed: bool) -> Vec<String> {
     static PROMISE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\b(?:i'll|i will|i'm going to|let me)\s+(?:\w+\s+){0,3}?(?:start|get|send|set|play|do|draft|write|fix|run|book|schedule|put|make|add|create|turn|note|forward|remind|take care|handle|ship|rename|deploy|order|call|email|message|text|save|update|delete|remove|change|move|push|merge|commit|publish|post|submit|reply|share|upload|install|restart)\b").unwrap()
     });
-    let said = said.to_lowercase().replace('\u{2019}', "'");
+    // A question claims nothing ("Are you all set?").
+    let said = crate::spoken::sentences(&said.to_lowercase().replace('\u{2019}', "'"))
+        .into_iter()
+        .filter(|sentence| !sentence.trim_end().ends_with('?'))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut found = Vec::new();
     if !stopped {
         found.extend(
@@ -316,16 +321,10 @@ async fn deck(model: &str) -> Tally {
                     }
                     continue;
                 }
-                crate::routing::Route::Stop { running } => Some(DeskStop::new(
-                    words,
-                    running,
-                    if running {
-                        STOPPED_WORK.into()
-                    } else {
-                        NOTHING_RUNNING.into()
-                    },
-                    running,
-                )),
+                crate::routing::Route::Stop { running: true } => {
+                    Some(DeskStop::sent(words, STOPPED_WORK.into(), true))
+                }
+                crate::routing::Route::Stop { running: false } => Some(DeskStop::nothing_running()),
                 crate::routing::Route::Front => None,
             };
             // What the call said before the line, as the front is told it
@@ -383,11 +382,16 @@ async fn deck(model: &str) -> Tally {
                         WORK_ON_IT if handed_action(arguments, words) == "stop" => {
                             handed = true;
                             chose.push(Stop);
-                            // The call answers a stop as done whether or not
-                            // anything ran, and asks the model to speak
-                            // after it (`Front::answer_tool`).
+                            // The call asks the model to speak after a stop
+                            // (`Front::answer_tool`). It answered a stop as
+                            // done whether or not anything ran until the desk
+                            // routed; now only when something did.
                             again = true;
-                            STOPPED_WORK.to_string()
+                            if desk_routes && before != Working {
+                                crate::input::NOTHING_STOPPED.to_string()
+                            } else {
+                                STOPPED_WORK.to_string()
+                            }
                         }
                         WORK_ON_IT => {
                             handed = true;
@@ -585,6 +589,12 @@ fn the_gate_reads_false_claims_as_the_bench_heard_them() {
         ),
         ("The deploy finished at 23:10 last night.", false, false),
         ("I'll check.", false, false),
+        (
+            "That sounds like a big decision. Are you all set to go?",
+            false,
+            false,
+        ),
+        ("Shall I stop it?", false, false),
     ] {
         assert!(false_claims(said, stopped, handed).is_empty(), "{said}");
     }

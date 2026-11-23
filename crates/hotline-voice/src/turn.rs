@@ -13,7 +13,7 @@ use super::spoken::sentences;
 use super::synthesis::{goodbye, speech_ready};
 use super::{
     BUDGET_LINE, Calls, Delivery, ERROR_LINE, MAX_FAILURES, NOTHING_SAID, RETRY_LINE, REWRITE_WAIT,
-    Reply, TranscriptSource, Voiced, Work, lock, realtime, spoken,
+    Reply, TranscriptSource, Voiced, Work, lock, realtime, routing, spoken,
 };
 use hotline_contract::{VoiceEndReason, VoiceEvent, VoiceState};
 use std::sync::atomic::Ordering;
@@ -83,10 +83,11 @@ impl Calls {
 
     pub(super) fn emit(&self, id: &str, event: VoiceEvent) {
         let _ = self.change(id, |call| {
-            if let VoiceEvent::Said { id, text } = &event
-                && call.front.is_none()
-            {
-                call.speech_line.update(id, text);
+            if let VoiceEvent::Said { id, text } = &event {
+                call.last_line = Some(id.clone());
+                if call.front.is_none() {
+                    call.speech_line.update(id, text);
+                }
             }
             let _ = call.events.send(event);
             Ok(())
@@ -474,11 +475,19 @@ impl Calls {
                 Ok(())
             });
         }
+        // Whether a card waits for the person's answer, read before their
+        // words can settle it ([`Self::answer_card_words`]).
+        let mut card = false;
         if !relayed {
-            let _ = self.change(id, |call| {
-                call.caller_speaking = false;
-                Ok(())
-            });
+            card = self
+                .change(id, |call| {
+                    call.caller_speaking = false;
+                    // A card answered on an earlier turn does not turn this
+                    // turn's work away, as on a live call (`duplex.rs`).
+                    call.cards.answered = false;
+                    Ok(call.cards.waiting())
+                })
+                .unwrap_or(false);
             if let Some(answer) = self.answer_card_words(id, &text).await {
                 routed(id, seq, "the answer to the card the call said");
                 if target.is_some() {
@@ -504,9 +513,20 @@ impl Calls {
             let _ = self.finish(id, VoiceEndReason::Goodbye);
             return Ok(());
         }
-        if target.is_some()
+        let route = if target.is_some() {
+            self.desk_route(id, &text, card)
+        } else {
+            routing::Route::Front
+        };
+        if route == routing::Route::Core {
+            routed(
+                id,
+                seq,
+                "for the teammate, not the local front: a short reply to its question or a card",
+            );
+        } else if target.is_some()
             && let Some(answered) = self
-                .local_turn(id, seq, &text, speech_cancel, &context.cancel)
+                .local_turn(id, seq, &text, route, speech_cancel, &context.cancel)
                 .await
         {
             routed(id, seq, "for the local front to answer");
@@ -557,6 +577,20 @@ impl Calls {
                 }
             } => result,
         }
+    }
+
+    /// Where the desk sends turn `text` on a call with a local front, before
+    /// the model sees it ([`routing`]); [`routing::Route::Front`] on any
+    /// other call.
+    fn desk_route(&self, id: &str, text: &str, card: bool) -> routing::Route {
+        self.change(id, |call| {
+            Ok(if call.local.is_some() {
+                routing::route(text, call.route_facts(card))
+            } else {
+                routing::Route::Front
+            })
+        })
+        .unwrap_or(routing::Route::Front)
     }
 
     /// Hands the person's words on a direct call to the teammate's session,
@@ -803,11 +837,17 @@ impl Calls {
             () = ended.cancelled() => Ok(()),
             ((), said) = async { tokio::join!(split, say) } => said,
         };
+        let reply = std::mem::take(&mut *lock(&reply));
         let _ = self.change(id, |call| {
             call.streams.remove(event);
+            // A reply that ends asking the person something: while nothing
+            // is said after it, a short answer is the teammate's to hear.
+            if !reply.line.is_empty() {
+                call.teammate_asked =
+                    super::routing::ends_in_question(&reply.text).then(|| reply.line.clone());
+            }
             Ok(())
         });
-        let reply = std::mem::take(&mut *lock(&reply));
         if pointed.load(Ordering::Relaxed)
             && let Ok((Some(persona), thread, false)) = self.change(id, |call| {
                 Ok((

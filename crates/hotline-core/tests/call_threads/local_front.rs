@@ -562,3 +562,243 @@ async fn a_lookup_answered_with_nothing_is_asked_for_its_words() {
     assert_eq!(local.lock().unwrap().streamed.len(), 3);
     desk.hang_up(&call, thread_sub).await;
 }
+
+/// The words of the tool answers in a streamed request, in order.
+fn tool_answers(request: &Value) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(text_of)
+        .collect()
+}
+
+/// A bare "Stop." with work running is the desk's: the stop is sent before
+/// the model sees the turn, through the call's own `work_on_it`, after the
+/// person's words on the call; the model is given the stop and its answer as
+/// its own call and speaks from that, and the teammate's turn ends.
+#[tokio::test]
+async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_from_it() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        let last = text_of(messages.last().unwrap());
+        Ok(if last.starts_with("Stopped work") {
+            vec![says("I've stopped the harbour note.")]
+        } else if last_is_tool(messages) {
+            vec![]
+        } else {
+            vec![
+                says("I'll draft that now. "),
+                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"draft"}}}])),
+            ]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let gate = desk.root.path().join("never-opened");
+    desk.say(
+        &call,
+        1,
+        &format!(
+            "Draft the harbour note.\nCALL list_teammates {{}}\nWAIT_FOR {}",
+            gate.display()
+        ),
+    )
+    .await;
+    said_until(&mut desk, voice, "I'll draft that now.").await;
+    // The teammate is at work: its tool has answered and its next step waits.
+    crate::common::until("the teammate at work", || {
+        desk.requests.lock().unwrap().iter().any(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages.last().is_some_and(|last| last["role"] == "tool")
+                    && messages
+                        .iter()
+                        .any(|message| text_of(message).contains("Work requested on this call"))
+            })
+        })
+    })
+    .await;
+    desk.say(&call, 2, "Stop.").await;
+    said_until(&mut desk, voice, "I've stopped the harbour note.").await;
+    let streamed = local.lock().unwrap().streamed.clone();
+    assert_eq!(streamed.len(), 2, "one reply a turn");
+    let messages = streamed[1]["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert_eq!(text_of(&messages[n - 3]), "Stop.");
+    let call_made = &messages[n - 2]["tool_calls"][0]["function"];
+    assert_eq!(call_made["name"], "work_on_it");
+    assert_eq!(call_made["arguments"]["action"], "stop");
+    let answer = text_of(&messages[n - 1]);
+    assert!(
+        answer.starts_with("Stopped work on") && answer.contains("unfinished"),
+        "{answer}"
+    );
+    let stream = desk.stream(&json!({"kind":"call","key":call}));
+    let heard = stream
+        .iter()
+        .position(|line| line["kind"] == "user" && line["text"] == "Stop.")
+        .expect("the person's words are on the call");
+    let stopped = stream
+        .iter()
+        .position(|line| {
+            line["kind"] == "tool"
+                && line["title"] == "work_on_it"
+                && line["output"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("\"stop\"") && text.contains("Stopped work"))
+        })
+        .expect("the desk's stop is on the call");
+    assert!(
+        heard < stopped,
+        "the words come before the stop they asked for"
+    );
+    std::fs::write(&gate, "").unwrap();
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A bare stop with nothing running sends nothing: the model is told there
+/// was nothing to stop, so it cannot say it stopped anything.
+#[tokio::test]
+async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(
+            if text_of(messages.last().unwrap()).starts_with("Nothing is running") {
+                vec![says("Nothing's running right now.")]
+            } else {
+                vec![says("I've stopped.")]
+            },
+        )
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, "Okay, stop.").await;
+    let said = said_until(&mut desk, voice, "Nothing's running right now.").await;
+    assert!(!said.iter().any(|line| line == "I've stopped."), "{said:?}");
+    let streamed = local.lock().unwrap().streamed.clone();
+    assert_eq!(streamed.len(), 1);
+    assert_eq!(
+        tool_answers(&streamed[0]),
+        [hotline_voice::test_support::NOTHING_RUNNING]
+    );
+    let stream = desk.stream(&json!({"kind":"call","key":call}));
+    assert!(
+        !stream
+            .iter()
+            .any(|line| line["kind"] == "tool" && line["title"] == "work_on_it"),
+        "no stop was sent: {stream:?}"
+    );
+    assert_eq!(briefs(&desk), [] as [String; 0]);
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A short reply after the teammate's own question goes to the teammate, as
+/// on a call with no local front: the local model is never asked about it.
+#[tokio::test]
+async fn a_short_reply_to_the_teammates_question_goes_to_the_teammate() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else if messages.len() <= 2 {
+            vec![
+                says("I'll draft that now. "),
+                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"draft"}}}])),
+            ]
+        } else {
+            vec![says("I'll get that done for you.")]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let asked = "The note for Sam is drafted. Shall I send it?";
+    desk.say(&call, 1, &asking("Draft the note for Sam.", asked))
+        .await;
+    said_until(&mut desk, voice, asked).await;
+    desk.event(thread_sub, |event| event["title"] == "Work result")
+        .await;
+    desk.say(&call, 2, "Yes.").await;
+    let said = said_until(&mut desk, voice, "On it.").await;
+    assert!(
+        !said
+            .iter()
+            .any(|line| line == "I'll get that done for you."),
+        "{said:?}"
+    );
+    assert_eq!(local.lock().unwrap().streamed.len(), 1);
+    // Something said after the question ends it: the next short reply is
+    // the front's again.
+    desk.say(&call, 3, "Okay.").await;
+    said_until(&mut desk, voice, "I'll get that done for you.").await;
+    assert_eq!(local.lock().unwrap().streamed.len(), 2);
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A card said on the call takes its yes or no on the core's path, as on a
+/// live call; any other short reply to it goes where it would with no local
+/// front, to the teammate, and the local model is never asked. A card
+/// answered on one turn does not turn away the next turn's work.
+#[tokio::test]
+async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else {
+            vec![
+                says("I'll ask. "),
+                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"ask"}}}])),
+            ]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let card_said = |question: &'static str| {
+        move |e: &Value| {
+            e["kind"] == "agent"
+                && e["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(question) && s.contains("Say yes or no"))
+        }
+    };
+    desk.say(
+        &call,
+        1,
+        "CALL ask_question {\"question\":\"Is the harbour north of town?\"}",
+    )
+    .await;
+    desk.event(thread_sub, card_said("Is the harbour north of town?"))
+        .await;
+    desk.say(&call, 2, "Yes please.").await;
+    said_until(&mut desk, voice, "On it.").await;
+    assert_eq!(
+        local.lock().unwrap().streamed.len(),
+        1,
+        "the reply to the card never reached the local model"
+    );
+    desk.say(
+        &call,
+        3,
+        "CALL ask_question {\"question\":\"Is the beacon blue?\"}",
+    )
+    .await;
+    let second = desk
+        .event(thread_sub, |e| {
+            e["kind"] == "human_action"
+                && e["status"] == "pending"
+                && e["reason"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Is the beacon blue?"))
+        })
+        .await;
+    desk.event(thread_sub, card_said("Is the beacon blue?"))
+        .await;
+    desk.say(&call, 4, "yes").await;
+    desk.event(thread_sub, |e| {
+        e["id"] == second["id"] && e["status"] == "done"
+    })
+    .await;
+    desk.say(&call, 5, "Draft the harbour note.").await;
+    desk.event(thread_sub, |e| {
+        e["kind"] == "notice" && e["text"] == "Work: Draft the harbour note."
+    })
+    .await;
+    desk.hang_up(&call, thread_sub).await;
+}

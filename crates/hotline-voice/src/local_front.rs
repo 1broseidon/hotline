@@ -34,6 +34,7 @@ use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
 use super::realtime::WORK_ON_IT;
 use super::record::Speaker;
+use super::routing::Route;
 use super::{Calls, Reply, lock};
 use context::Committed;
 use hotline_contract::VoiceEvent;
@@ -68,6 +69,18 @@ const HANDED_ALREADY: &str =
 /// Said, as the teammate, when the person asked for work, the call refused
 /// it and the model said nothing about that.
 const NOT_STARTED: &str = "I couldn't start that. Ask me again in a moment.";
+
+/// The answer the model is given when the person's words were a bare stop
+/// and nothing was running: the desk sent nothing.
+pub const NOTHING_RUNNING: &str =
+    "Nothing is running on this call, so nothing was stopped. Say so in a few words.";
+
+/// Said, as the teammate, after the desk stopped work on a bare stop and the
+/// model gave nothing; and when there was nothing to stop, or the stop was
+/// refused.
+const STOPPED: &str = "I've stopped.";
+const NOTHING_TO_STOP: &str = "Nothing is running right now.";
+const NOT_STOPPED: &str = "I couldn't stop that.";
 
 /// The read-only lookups a local front may hold, each with the short
 /// description its prompt budget allows. A desk tool not listed here is not
@@ -503,6 +516,51 @@ fn handed_action(arguments: &Value, heard: &str) -> &'static str {
     }
 }
 
+/// A bare stop the desk handled before the model saw the turn: the turn's
+/// draft carries it as the model's own call and its answer, so the model
+/// speaks from what was done, and any call it makes for work on this turn is
+/// answered the same.
+pub(crate) struct DeskStop {
+    messages: Vec<Value>,
+    answer: String,
+    /// The desk stopped work: something was running and it ended.
+    stopped: bool,
+    /// What the call says when the model gives nothing.
+    fallback: &'static str,
+}
+
+impl DeskStop {
+    /// A stop of the person's words `heard`, which the desk sent (`running`)
+    /// or did not, and the answer that came of it.
+    pub(crate) fn new(heard: &str, running: bool, answer: String, stopped: bool) -> Self {
+        let arguments = json!({"words": heard, "action": "stop"});
+        Self {
+            messages: vec![
+                context::assistant(
+                    "",
+                    &[json!({"function": {"name": WORK_ON_IT, "arguments": arguments}})],
+                ),
+                context::tool(WORK_ON_IT, &answer),
+            ],
+            answer,
+            stopped,
+            fallback: match (running, stopped) {
+                (false, _) => NOTHING_TO_STOP,
+                (true, true) => STOPPED,
+                (true, false) => NOT_STOPPED,
+            },
+        }
+    }
+
+    pub(crate) fn messages(&self) -> &[Value] {
+        &self.messages
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
 /// A lookup's arguments as the desk passes them: the list tools take none,
 /// and a search only its query, whatever else the model wrote.
 fn lookup_arguments(name: &str, arguments: &Value) -> Result<Value, String> {
@@ -518,12 +576,15 @@ fn lookup_arguments(name: &str, arguments: &Value) -> Result<Value, String> {
 impl Calls {
     /// Turn `seq` on a call with a local front: the person's words, `text`,
     /// answered by the local model. `None` when the call has no local front
-    /// ready, for the caller to hand the words over as before.
+    /// ready, for the caller to hand the words over as before. On
+    /// [`Route::Stop`] the desk sends the stop itself before the model sees
+    /// the turn ([`Self::desk_stop`]).
     pub(super) async fn local_turn(
         self: &Arc<Self>,
         id: &str,
         seq: u32,
         text: &str,
+        route: Route,
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Option<Result<(), String>> {
@@ -547,11 +608,32 @@ impl Calls {
             );
             return None;
         };
+        let desk = match route {
+            Route::Stop { running } => Some(self.desk_stop(&ready, id, text, running).await),
+            Route::Front | Route::Core => None,
+        };
         match self
-            .local_reply(&local, &ready, id, seq, text, interrupted, ended)
+            .local_reply(
+                &local,
+                &ready,
+                id,
+                seq,
+                text,
+                desk.as_ref(),
+                interrupted,
+                ended,
+            )
             .await
         {
             Turn::Done(result) => Some(result),
+            // The stop is done and the words are on the call: they are not
+            // handed to the teammate as a turn, the call says what was done.
+            Turn::Without(why) if let Some(desk) = &desk => {
+                eprintln!(
+                    "[voice] call {id}: utterance {seq}: no words after the desk's stop: {why}"
+                );
+                Some(self.say(id, desk.fallback, interrupted, ended).await)
+            }
             Turn::Without(why) => {
                 eprintln!(
                     "{}",
@@ -564,7 +646,7 @@ impl Calls {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "one turn's call, front, words and stops"
+        reason = "one turn's call, front, words, the desk's stop and stops"
     )]
     async fn local_reply(
         self: &Arc<Self>,
@@ -573,6 +655,7 @@ impl Calls {
         id: &str,
         seq: u32,
         text: &str,
+        desk: Option<&DeskStop>,
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Turn {
@@ -585,10 +668,16 @@ impl Calls {
             bridge.at_turn(seq);
         }
         let mut draft = self.local_words(ready, id, text);
+        if let Some(desk) = desk {
+            draft.extend(desk.messages().iter().cloned());
+        }
         let (units, mut said) = mpsc::channel(8);
         let reply = Mutex::new(Reply::default());
         let started = Instant::now();
-        let mut log = TurnLog::default();
+        let mut log = TurnLog {
+            desk: desk.map(|desk| if desk.stopped() { "stop" } else { "stop_none" }),
+            ..TurnLog::default()
+        };
         let marks = |mark: Mark| {
             self.mark(id, |timing| match mark {
                 Mark::FirstToken => timing.mark_llm_spoken(),
@@ -600,7 +689,8 @@ impl Calls {
             // model's side ends.
             let units = units;
             let mut spoke = false;
-            let mut handed = false;
+            // A stop the desk handled is this turn's one hand-off.
+            let mut handed = desk.is_some();
             let mut refused: Option<String> = None;
             // Whether the model chose silence, and whether it was asked for
             // the words a lookup left it without.
@@ -627,7 +717,7 @@ impl Calls {
                 // Otherwise the person's words are on the call before
                 // anything is done with them, so work handed over reads
                 // them in the call so far.
-                if at == 0 {
+                if at == 0 && desk.is_none() {
                     self.front_heard(id, text);
                 }
                 let mut written = match written {
@@ -653,7 +743,8 @@ impl Calls {
                     // Only work the call took is handed over: a hand-off
                     // that was refused may be asked again, and is said.
                     let (output, more) = if name == WORK_ON_IT && handed {
-                        (HANDED_ALREADY.to_string(), false)
+                        let again = desk.map_or(HANDED_ALREADY, |desk| desk.answer.as_str());
+                        (again.to_string(), false)
                     } else {
                         let (output, more, handoff) = self
                             .local_tool(ready, name, arguments, text, spoke, ended)
@@ -726,6 +817,7 @@ impl Calls {
         let route = match &thought {
             Thought::Failed(_) => "failed",
             Thought::Refused(_) => "refused",
+            _ if let Some(desk) = log.desk => desk,
             _ if log.handed => "handoff",
             _ if log.looked => "lookup",
             _ if said => "answer",
@@ -805,6 +897,25 @@ impl Calls {
         }
         messages.push(context::user(&scrub(text)));
         messages
+    }
+
+    /// A bare stop, sent by the desk before the model sees the turn: with
+    /// work running, through the call's own `work_on_it` as the model would
+    /// send it; with none, nothing is sent and the model is told so. The
+    /// person's words go on the call first, so the stop follows them there.
+    async fn desk_stop(&self, ready: &Ready, id: &str, text: &str, running: bool) -> DeskStop {
+        self.front_heard(id, text);
+        if !running {
+            return DeskStop::new(text, false, NOTHING_RUNNING.into(), false);
+        }
+        let handed = json!({"words": text, "action": "stop"}).to_string();
+        let (answer, _, handoff) = ready
+            .bridge
+            .lock()
+            .await
+            .answer_tool(WORK_ON_IT, &handed)
+            .await;
+        DeskStop::new(text, true, answer, handoff == Handoff::Took)
     }
 
     /// Runs one tool the model called, after its reply has ended, and says
@@ -895,6 +1006,9 @@ enum Thought {
 /// say whether each has been marked.
 #[derive(Default)]
 pub(crate) struct TurnLog {
+    /// The desk's own route for the turn, a bare stop: `stop` when it
+    /// stopped work, `stop_none` when there was none to stop.
+    desk: Option<&'static str>,
     first_token: Option<u128>,
     first_unit: Option<u128>,
     rounds: usize,

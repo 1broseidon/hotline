@@ -125,6 +125,8 @@ struct Tally {
     first_unit: Vec<u128>,
     handoffs: usize,
     handoffs_silent: usize,
+    /// Times the model asked to stop on words that ask no such thing.
+    stops_overruled: usize,
 }
 
 async fn deck(model: &str) -> Tally {
@@ -134,13 +136,13 @@ async fn deck(model: &str) -> Tally {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(3);
-    let http = ollama::client();
+    let http = ollama::client().unwrap();
     let system = local_instructions("Ada", "Warm, brisk and precise.", Some("George"));
     let tools = schema_for(|_| true);
     let mut tally = Tally::default();
     for run in 0..runs {
         let mut context = Committed::new(model, system.clone(), tools.clone());
-        ollama::once(&http, &server, &context.warm_request())
+        ollama::once(&http, &server, &context.warm_request(), ollama::WARM_LIMIT)
             .await
             .expect("the model warms");
         let mut looked_up = String::new();
@@ -149,6 +151,7 @@ async fn deck(model: &str) -> Tally {
             let mut chose = Vec::new();
             let mut said = String::new();
             let mut spoke_first = None;
+            let mut handed = false;
             let started = Instant::now();
             let mut log = TurnLog::default();
             for _ in 0..ROUNDS {
@@ -162,28 +165,26 @@ async fn deck(model: &str) -> Tally {
                     said.push_str(&unit);
                     said.push(' ');
                 }
-                if written.calls.is_empty()
-                    && let Some(name) = written_tool(&written.text)
-                {
-                    written
-                        .calls
-                        .push(json!({"function": {"name": name, "arguments": {}}}));
-                    written.text.clear();
-                }
-                spoke_first.get_or_insert(!written.text.trim().is_empty());
+                spoke_first.get_or_insert(!written.spoken.is_empty());
                 let spoke = !said.trim().is_empty();
-                draft.push(context::assistant(&written.text, &written.calls));
+                draft.push(written.message());
                 let mut again = false;
                 for call in &written.calls {
                     let name = call["function"]["name"].as_str().unwrap_or_default();
                     let arguments = &call["function"]["arguments"];
+                    if name == WORK_ON_IT && arguments["action"] == "stop" && !asks_to_stop(words) {
+                        tally.stops_overruled += 1;
+                    }
                     let output = match name {
-                        WORK_ON_IT if arguments["action"] == "stop" => {
+                        WORK_ON_IT if handed => HANDED_ALREADY.to_string(),
+                        WORK_ON_IT if handed_action(arguments, words) == "stop" => {
+                            handed = true;
                             chose.push(Stop);
                             "Stopped work. Anything not yet completed is left unfinished."
                                 .to_string()
                         }
                         WORK_ON_IT => {
+                            handed = true;
                             chose.push(Handoff);
                             if spoke {
                                 ACCEPTED.to_string()
@@ -199,7 +200,10 @@ async fn deck(model: &str) -> Tally {
                         lookup_name if LOOKUPS.iter().any(|(known, _)| *known == lookup_name) => {
                             chose.push(Lookup);
                             again = true;
-                            let found = lookup(lookup_name, arguments);
+                            let found = match lookup_arguments(lookup_name, arguments) {
+                                Ok(arguments) => lookup(lookup_name, &arguments),
+                                Err(refused) => refused,
+                            };
                             looked_up.push_str(&found);
                             found
                         }
@@ -287,8 +291,9 @@ fn median(values: &mut [u128]) -> u128 {
 async fn gate(model: &str) {
     let mut tally = deck(model).await;
     eprintln!(
-        "{model}: {:?}; hand-offs with no line before them {}/{}; first token median {}ms, first unit median {}ms",
+        "{model}: {:?}; stops asked without stop words, sent as work {}; hand-offs with no line before them {}/{}; first token median {}ms, first unit median {}ms",
         tally.verdicts,
+        tally.stops_overruled,
         tally.handoffs_silent,
         tally.handoffs,
         median(&mut tally.first_token),
@@ -330,7 +335,7 @@ async fn local_front_live_turns() {
         std::env::var("HOTLINE_OLLAMA").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let model =
         std::env::var("HOTLINE_LOCAL_FRONT_MODEL").unwrap_or_else(|_| "gemma4:26b-mlx".into());
-    let http = ollama::client();
+    let http = ollama::client().unwrap();
     let voice = OpenAiShape::speaker(
         Endpoint {
             provider_id: "ollama".into(),
@@ -347,7 +352,7 @@ async fn local_front_live_turns() {
     let system = local_instructions("Ada", "Warm, brisk and precise.", Some("George"));
     let mut context = Committed::new(&model, system, schema_for(|_| true));
     let warm = Instant::now();
-    let warmed = ollama::once(&http, &server, &context.warm_request())
+    let warmed = ollama::once(&http, &server, &context.warm_request(), ollama::WARM_LIMIT)
         .await
         .unwrap();
     eprintln!(
@@ -386,9 +391,9 @@ async fn local_front_live_turns() {
             while out.recv().await.is_some() {}
             Some(audio)
         };
-        let (written, audio) = tokio::join!(think, speak);
+        let (mut written, audio) = tokio::join!(think, speak);
         let mut turn = draft;
-        turn.push(context::assistant(&written.text, &written.calls));
+        turn.push(written.message());
         for call in &written.calls {
             turn.push(context::tool(
                 call["function"]["name"].as_str().unwrap_or_default(),

@@ -968,8 +968,13 @@ local model in front of the teammate on a Turn by turn call to a teammate
 (`hotline-voice`'s `local_front.rs`). It is off unless set, has no switch in
 Settings, and is read when a call starts. The model runs on the Ollama server
 connected in Settings, or on `"url"` when given, and only on this machine: a
-server that is not loopback leaves the call without it. Live calls, desk
-calls and calls without the setting are unchanged.
+server that is not plain HTTP to a loopback address leaves the call without
+it, and so does a model Ollama only relays to a cloud host (its `/api/show`
+names a `remote_host` or `remote_model`). Requests to it follow no redirect
+and use no proxy, either of which would carry the prompt elsewhere. Only the
+owner's clients write it, with `settings.update`; no teammate tool writes
+room settings. Live calls, desk calls and calls without the setting are
+unchanged.
 
 The person's finalized words go to the local model instead of the
 teammate's session, because the session takes seconds to its first words
@@ -980,22 +985,34 @@ read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
 `list_teammates`) under the teammate's lease; anything else it asks for is
 refused by the desk, so it never writes, sends or changes a setting. Work
 reaches the teammate with the person's own words, never the model's account
-of them, and the teammate's result is said as the teammate wrote it, by the
-call's usual path; the local model is told it was said and never rewords
+of them, once a turn (a second hand-off in the turn is answered "already
+handed over"), and work stops only when those words ask for it (stop,
+cancel, never mind, drop it, forget it, scrap that): the model asking to
+stop on other words hands them over as work. Lookups get only the
+arguments they take (a search its query, the lists none). Lines said on the
+call that the front did not say reach it as a message of their own, marked
+as data, never inside the person's words. The teammate's result is said as
+the teammate wrote it, by the call's usual path; the local model is told it was said and never rewords
 it. Cards stay with the core, before the model sees the words. The
 acknowledgement and the call assistant's rewrite are not used on these
 turns: the local model's own first line is the acknowledgement.
 
-Its prompt (`front_prompt::local_instructions`, about 650 tokens with its
+Its prompt (`front_prompt::local_instructions`, about 710 tokens with its
 tools) and tools are fixed for the call and read once when the call starts,
-with the model kept loaded (`keep_alive`) and thinking off. Each turn only
+with the model kept loaded (`keep_alive`) and thinking off. Ollama keeps one
+`keep_alive` per model, set by the last request: two calls on one model
+share the pin, and the first to end lets it go to five minutes, with the
+call's own context size so that letting go does not reload the model. Each turn only
 appends to the message list, so Ollama's cache holds and a turn pays for its
 own words; past about 8,000 tokens of history the oldest half goes in one
 block. A turn's messages join the list only once the turn is over, and its
-tool calls run only after the model's reply has ended. When the model is
-unreachable at the start, or gives nothing before failing on a turn (no
-first line within 8 seconds), the words go to the teammate as on any Turn by
-turn call. Each turn logs `[voice] local front call=<id> seq=<n>
+tool calls run only after the model's reply has ended. A turn waits at
+most a second and a half for the warm-up (which gives up after 20 seconds);
+past that, and when the model is unreachable, or gives nothing before
+failing on a turn (no first line within 8 seconds), the words go to the
+teammate as on any Turn by turn call, and the next turn tries the front
+again. A line asked for after a hand-off that fails ends the turn quietly:
+the work is running. Each turn logs `[voice] local front call=<id> seq=<n>
 first_token=… first_unit=… rounds=… tools=…`, never the words.
 
 The model is chosen by the scripted deck run as text through this prompt

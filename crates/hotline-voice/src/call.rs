@@ -180,7 +180,7 @@ impl Calls {
             let local = (realtime.is_none() && !desk && target.is_some())
                 .then(|| super::local_front::configured(self))
                 .flatten()
-                .map(super::local_front::LocalFront::new);
+                .and_then(super::local_front::LocalFront::new);
             if let Some(local) = &local {
                 eprintln!("[voice] call {id}: turn by turn with a local front");
                 let (local, calls, id) = (local.clone(), self.clone(), id.to_string());

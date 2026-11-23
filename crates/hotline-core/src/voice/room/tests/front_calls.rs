@@ -55,6 +55,8 @@ async fn a_front_takes_calls_on_a_desk_with_no_pipeline_speech() {
                 input_mode: VoiceInputMode::Audio,
                 mode: VoiceCallMode::Front,
                 mic_rate: Some(48_000),
+                endpoint: false,
+                locale: None,
             },
             desk.clone(),
         )
@@ -71,6 +73,8 @@ async fn a_front_takes_calls_on_a_desk_with_no_pipeline_speech() {
                     input_mode: VoiceInputMode::Audio,
                     mode: VoiceCallMode::Pipeline,
                     mic_rate: None,
+                    endpoint: false,
+                    locale: None,
                 },
                 desk.clone(),
             )

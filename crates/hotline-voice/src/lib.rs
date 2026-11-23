@@ -19,12 +19,14 @@ pub mod call_room;
 pub mod cards;
 pub mod dispatcher;
 mod duplex;
+pub mod endpoint;
 mod front;
 mod front_context;
 mod front_prompt;
 pub mod front_tools;
 mod heard;
 mod input;
+mod listen;
 mod marks;
 mod progress;
 pub mod realtime;
@@ -33,6 +35,7 @@ mod replies;
 pub mod speech;
 mod synthesis;
 mod turn;
+mod vad;
 mod waiting_sound;
 
 pub use hotline_room::voice::{ledger, metering, settings, spoken};
@@ -49,6 +52,7 @@ use hotline_contract::{
 };
 use hotline_store::log::Log;
 use ledger::Kind;
+pub use listen::{ClientMeter, Endpointed};
 use metering::{BUDGET_ERROR, Budget};
 use record::Record;
 use settings::VoiceSettings;
@@ -564,6 +568,9 @@ pub struct Call {
     caller_speaking: bool,
     /// What became of what the turn loop's current step sent the voice.
     voiced: Voiced,
+    /// On a Turn by turn call that asked the desk to end its turns, where
+    /// the person's turn stands ([`listen`]).
+    listener: Option<listen::Listener>,
 }
 
 /// What became of the sentences one step of a call sent its voice to say,

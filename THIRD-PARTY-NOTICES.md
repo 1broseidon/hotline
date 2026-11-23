@@ -4,8 +4,8 @@ Hotline is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`). What a
 release carries from other people falls in four parts: the Rust crates
 linked into the binaries, the packages built into the window, the fonts
 and prebuilt bundles among those packages, and the speech engine's native
-libraries. The speech models are not in a release; each is downloaded when
-its owner asks for it.
+libraries. The speech models are not in a release, save the small voice
+detector below; each other one is downloaded when its owner asks for it.
 
 This is an inventory of what the gates read, written for whoever reviews a
 license. It is not a legal opinion. The app bundle does not carry it yet.
@@ -135,6 +135,14 @@ The models are downloaded from the sherpa-onnx releases when their owner
 installs one, and the window credits each with its license
 (`crates/hotline-voice/src/speech/local/install.rs`): Parakeet under
 CC BY 4.0, Whisper and Moonshine under MIT.
+
+One model is bundled: Silero VAD v6.3 (`crates/hotline-voice/src/assets/silero_vad.onnx`,
+MIT), byte for byte the file upstream publishes at tag v6.3:
+`https://github.com/snakers4/silero-vad/raw/v6.3/src/silero_vad/data/silero_vad.onnx`,
+SHA-256 `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`
+(checked against that URL on 2026-11-23). It tells the desk when a person
+on a call is talking, and is written under the speech models and checked
+against this hash before each load (`crates/hotline-voice/src/vad.rs`).
 
 ## The desk's voice
 

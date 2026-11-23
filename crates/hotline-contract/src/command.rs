@@ -46,6 +46,18 @@ pub enum Command {
         /// 16000 or 24000. Omitted, the front's own rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_rate: Option<u32>,
+        /// Turn by turn: the desk decides where the person's turns end, and
+        /// the client sends what it hears with `voice.listen` (audio) or
+        /// `voice.partial` (its own words) instead of finished turns. The
+        /// answer's `endpoint` says whether the desk took it; an older desk
+        /// ignores this and the client ends turns itself, as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<bool>,
+        /// The language the person speaks, as a BCP 47 tag ("en-US"): on a
+        /// call the desk ends turns on, only English words are judged
+        /// finished early. Omitted, the desk judges by the words themselves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
     },
     /// One finalized on-device transcript; partial recognition is never submitted.
     #[serde(rename = "voice.text")]
@@ -72,6 +84,37 @@ pub enum Command {
         /// the desk's turn timing line. Older clients omit it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         silence_ms: Option<u32>,
+    },
+    /// A call the desk ends turns on (`endpoint`), hearing audio: the
+    /// microphone, all of it while the call listens, as PCM16 mono at 16 kHz
+    /// in pieces of at most 32 KiB, `index` rising by one per piece from 0.
+    /// The desk says where turns start and end (`endpoint` events). A piece
+    /// sent while the call is not listening is not heard.
+    #[serde(rename = "voice.listen")]
+    VoiceListen {
+        call_id: String,
+        index: u32,
+        data: String,
+    },
+    /// A call the desk ends turns on (`endpoint`), with the client's own
+    /// recognizer: the draft of turn `seq` so far, whole, and whether the
+    /// person's voice is on by the client's meter. Sent whenever either
+    /// changes. `at` is now and `voiceAt` when the voice last changed (when
+    /// it began if `speaking`, else when it was last heard), both in
+    /// milliseconds on one monotonic clock of the client's. `locale` is the
+    /// language the recognizer hears in: only English gets the shorter pause
+    /// after words that sound finished. The desk commits the turn with the
+    /// latest draft; the client sends no `voice.text`.
+    #[serde(rename = "voice.partial")]
+    VoicePartial {
+        call_id: String,
+        seq: u32,
+        text: String,
+        speaking: bool,
+        at: u64,
+        voice_at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
     },
     /// Front call: microphone PCM16 mono at the negotiated input rate, at most
     /// 32 KiB, sequence increasing. A desk that is behind refuses the frame;

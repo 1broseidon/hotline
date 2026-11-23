@@ -848,6 +848,25 @@ pub struct VoiceCall {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub front: Option<VoiceFront>,
+    /// The desk ends this call's turns, as `endpoint` asked: the client
+    /// sends `voice.listen` or `voice.partial`, and waits for `endpoint`
+    /// events. Absent, the client ends turns itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub endpoint: bool,
+}
+
+/// Where the desk's endpointer stands on the person's turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum VoiceEndpointKind {
+    /// The person is talking: a turn has begun.
+    Start,
+    /// The turn is over and the desk is taking it.
+    Commit,
+    /// The turn ended with nothing to take, a noise: the call listens on.
+    Dropped,
 }
 
 /// How a front call carries sound. Both directions are mono PCM16
@@ -998,6 +1017,14 @@ pub enum VoiceEvent {
     /// answer with `voice.front_barge`, the milliseconds actually played.
     #[serde(rename = "frontStop")]
     FrontStop {},
+    /// On a call the desk ends turns on: where turn `seq` stands.
+    /// `silenceMs`, on a commit, is how long the person had been quiet.
+    Endpoint {
+        seq: u32,
+        kind: VoiceEndpointKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silence_ms: Option<u32>,
+    },
     /// Older desks used this to switch the call to Turn by turn. Clients
     /// must stop instead.
     #[serde(rename = "frontEnded")]

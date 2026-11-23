@@ -218,6 +218,14 @@ pub trait Speech: Send + Sync {
     ) -> Result<String, SpeechError> {
         Err(SpeechError::UnsupportedFormat("live PCM".into()))
     }
+    /// The words of a turn so far, 16 kHz PCM16, for the desk's endpointer
+    /// to judge whether they sound finished (`endpoint.rs`); `None` when
+    /// this listener cannot say for free and at once. Only the desk's own
+    /// models draft: a paid or remote listener would charge or keep the
+    /// person waiting at every pause.
+    async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
+        None
+    }
     /// Readies what hearing or speaking needs before anyone speaks, and
     /// keeps it ready until `until` is cancelled; a call holds this open
     /// while it lasts. It hears and says nothing, so nothing is written or

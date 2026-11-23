@@ -42,6 +42,8 @@ Historical dispatcher tapes remain private to owner seats.
 | Direct call record | A direct call is a thread: its person and voice lines are written to `calls/<callId>.jsonl` behind the call, and the DM carries one `call` marker (`id`, `ts`, `callId`, `title`, `status` `live` or `ended`, `durationMs`, `outcome`) rewritten as the call goes. | Additive; a client that does not know the kind skips it (the phone does). A write never waits on the call's path to the ear. Desk calls with a lead use the same thread record; a no-lead fallback keeps its own call stream without a DM marker. |
 | Direct turns | Live voice answers conversation and read-only lookups (`search_thread`, `read_thread`, `list_chapters`, `list_schedules`, `web_search`, `list_teammates`) itself. The desk lead also has the bounded handoff tool described above. `work_on_it(words, action)` starts or steers one clone on the attached thread, using the teammate's model, harness and grants; `action: "stop"` cancels its work and queued changes. It returns after admission, or says that it queued behind another call thread for the same teammate, while conversation and reads keep answering. The teammate has one call-thread occupant. Each live call can wait with one request; the other thread is named if a slot request is refused. The transcript keeps the caller’s words. Stop, hold, or hang-up withdraws a request still waiting for the slot; accepted work keeps the ordinary call-thread lifecycle. Turn by turn does not wait for a different call thread’s slot. The whole call is the brief, so “write that down” includes earlier conversation. The clone posts full drafts or files with a subject and returns a short spoken result; the core classifies written results and permits a contextual chat pointer at most once in three caller turns. Conversation keeps the spoken words as its written record. GPT-Live's client delegation invokes this same work tool. The front has no raw MCP or posting tools and no call-assistant delegation loop. Both speakers and all tools are kept on the call thread. Live speech updates fold under one id and are buffered until completion or a work boundary. Clone prose is held until the turn ends, then kept as one Work result tool entry; only the answer after the last tool is offered to the voice, never the clone’s opening acknowledgement. What the voice actually says is recorded separately once. An interruption notice says what was heard in full, the sentence cut off with an exact or labelled-estimate cut point, and what was not heard, or, without a playback report, the whole generated line with the stopping point unknown; the next turn receives it separately from the caller’s saved words. A hang-up with a report notes what never played, which the closing note reads. The home session is never interrupted. `remain_silent` lets an incomplete utterance continue; dictation instructions explicitly wait through “draft…”, “say…” and “write…”. GPT Realtime uses semantic turn detection with low eagerness; Grok and GPT-Live retain provider turn detection and the listening instructions. Real pauses are checked in task-206's scenario pass. Turn by turn feeds each utterance to the shared thread occupant with the spoken/written contract, as a turn of its own queued behind any turn still open, never steered into it; the call waits for the turn with the latest words, never an earlier one, and one that ends with nothing said for them says "No answer came back. Check the chat." Each utterance logs where it went ([voice.md](voice.md)). Hang-up detaches speech while accepted work finishes; only the in-flight turn automatically posts its completed reply. The room posts a closing note once the thread is idle, then parks it. | Both drivers use the same thread policy and turn runner. Standing grants and the independently revocable thread lease govern work. Live provider failure never silently selects Turn by turn. |
 
+| `voice.call_start.endpoint`, reply `endpoint`, `voice.listen`, `voice.partial`, `endpoint` event | Additive: a client asks, and only a desk that answers `endpoint: true` ends the call's turns; an older desk ignores the field and the client ends turns as before. See [Where a turn ends](#where-a-turn-ends). | Owner/local desk. A call that did not ask refuses both commands. Partial words never dispatch work; only a commit queues the turn, through the same sequence, pending-turn, hold and budget gates as `voice.text`, `voice.utterance` and `voice.audio`. |
+
 Changes to optional fields are additive (R1); routing, streaming and reply
 attribution change behavior (R2). Core owns origin and seat enforcement;
 clients cannot claim voice origin through a normal session command.
@@ -246,3 +248,62 @@ yes to one is refused without settling it or handing that yes off as work.
 The wire's optional `card.resolved` removes answered or withdrawn cards from
 the call pane. Old clients ignore the field and can still open the card's
 conversation. Physical device timing remains part of task-206's scenario pass.
+
+## Where a turn ends
+
+On a Turn by turn call whose client asked (`endpoint`), the desk decides
+where the person's turn ends, once, for the window and the phone alike
+(`crates/hotline-voice/src/endpoint.rs`, `listen.rs`). Voice or not is
+Silero VAD, run on the desk on the window's audio, or the client's own meter
+when it recognizes the words itself. Every time is counted from the last
+voiced moment, which is when the person's wait begins; Silero lets go of a
+voice about 100 ms late, so the desk finds the last sound in the run it let
+go of (`vad.rs`).
+
+| Mark | When | Effect |
+| --- | --- | --- |
+| start | 200 ms of voice, or 64 ms with words | the turn opens; `endpoint` `start` |
+| provisional | 200 ms of silence | none audible or visible; the desk's own model drafts the words so far, one draft at a time |
+| resumed | 64 ms of voice (two Silero frames) after a provisional mark | none; the turn's audio and listener are left alone, so the words either side are one turn |
+| commit | 550 ms of silence when the words are plainly finished, else 1200 ms; 20 s of turn at most | the turn is taken; `endpoint` `commit` |
+
+Plainly finished is the transcript rule the window used before: a sentence
+ending in `.`, `?` or `!`, or at most four words not ending on one that
+leads on. A last word that no sentence ends on keeps the long pause even
+with a full stop after it, and so do "to" and a verb ("Remind me to call"),
+which on the endpoint bench's clips was called finished at its pause. Only
+English is judged. A client's recognizer hears in the `locale` it names
+(`voice.partial`, else `voice.call_start`); with none, the words decide.
+The desk's own model is judged only when the language named is English or
+none (on an audio call that is the window's language, not necessarily the
+speaker's) and the model hears English alone (`-en`) or the draft holds a
+word that is English alone ("the", "you", "what", "with", "please" and a
+few more; "me", "do", "is", "to" are everyday words elsewhere too). Anything
+else, and any turn heard by a paid or remote listener (which would charge
+or keep the person waiting at each pause), commits at 1200 ms. A verdict
+counts only for the pause its draft was asked in: each provisional mark
+forgets the last, and a draft wanted while one runs starts only if the
+person is still quiet when that one lands. The three numbers are constants in
+`endpoint.rs`; the measurements behind them, and why there is no audio
+turn model, are in the voice-local design. Each commit logs one line:
+
+```text
+[voice] endpoint call=<id> seq=3 by=audio provisional=219ms commit=566ms window=550ms rule=finished resumed=0
+```
+
+A turn that begins within 2 s of a commit adds one line saying how soon,
+the sign that the commit cut the person off (design section 3.3):
+
+```text
+[voice] endpoint call=<id> seq=3 spoke_again=840ms rule=finished
+```
+
+A words call's drafts trail the voice (the Mac's analyzer by 0.7 s at the
+median on the bench's clips), so a commit there asks the client to finish
+its recognizer: it sends the final words with `voice.text` for the
+committed `seq`, and the desk takes the turn with them, or as last drafted
+if they have not come in 1.5 s.
+
+The provisional, resumed and commit marks are published on the desk
+(`Calls::endpoints`) for work that starts early at a provisional mark; it
+must make no sound, record nothing and run no tool before the commit.

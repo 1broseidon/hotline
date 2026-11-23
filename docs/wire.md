@@ -1869,6 +1869,8 @@ No extra speech credential is created.
 | `voice.utterance` | `{callId,seq,mimeType,data,durationMs,silenceMs?}` | void |
 | `voice.interrupt` | `{callId}` | void |
 | `voice.input_state` | `{callId, speaking}`; Turn by turn capture onset/drop, before a finalized utterance | void |
+| `voice.listen` | `{callId,index,data}` | void; a call the desk ends turns on (`endpoint`), hearing audio: the microphone while the call listens, PCM16 mono at 16 kHz |
+| `voice.partial` | `{callId,seq,text,speaking,at,voiceAt,locale?}` | void; a call the desk ends turns on, with the client's own recognizer: the draft so far and the meter; the final words follow a commit as `voice.text` |
 | `voice.front_audio` | `{callId,seq,data}` | void; front calls only, PCM16 mono at the negotiated `inputRate`; see [voice-calls.md](voice-calls.md) |
 | `voice.front_barge` | `{callId,playedMs}` | void; front calls only |
 | `voice.hold` | `{callId,hold}` | void |
@@ -1955,6 +1957,30 @@ indices increase within the call; an empty final chunk commits the turn.
 Partial recognition never dispatches work. Hold, interrupt, disconnect and
 revocation cancel unfinished microphone input. See [the call contract ledger](voice-calls.md).
 
+`endpoint: true` on a Turn by turn `voice.call_start` asks the desk to end
+the person's turns, and the answer's `endpoint: true` says it will; an older
+desk omits it and the client ends turns itself as above. On such a call the
+client never sends a finished turn. An audio call sends the microphone with
+`voice.listen` while the call listens (`index` rises by one per piece from
+0; a repeated index is ignored, a gap is lost audio); the desk runs Silero
+on it, keeps the audio from just before the onset, and gives the turn to its
+listener. A text call sends `voice.partial` whenever the draft or the meter
+changes: the whole draft of turn `seq` (the next after the last `heard`),
+whether the voice is on, and on one monotonic clock of the client's, in
+milliseconds, `at` (now) and `voiceAt` (when the voice began, if on, or was
+last heard, if not; never later than `at`, both under 2^53), with the
+recognizer's `locale`. The desk maps that clock onto its own; a report
+that seems to come more than a second sooner than any before is not used
+to move it. On a commit the client finishes its recognizer and sends its
+final words as `voice.text` with the committed `seq`; the desk takes the
+turn with them, or with the last draft after 1.5 s. A report for a turn
+already taken is ignored. `locale` on `voice.call_start` names the
+person's language for either kind of call. Either way the desk sends `endpoint`
+events: `start` when a turn begins, `commit` with `silenceMs` when it is
+taken (then `heard` follows as for any turn), and `dropped` when what began
+was only noise. When it commits and why is in the
+[call contract ledger](voice-calls.md#where-a-turn-ends).
+
 `silenceMs`, on `voice.text`, `voice.utterance` or the final `voice.audio`
 chunk, is the pause the client waited for after the person stopped speaking
 before it ended the turn. The desk only logs it, in the turn's timing line
@@ -1990,6 +2016,7 @@ The call subscription starts with a one-element `snapshot` containing its
 | `clip` | matching `id`, `index`, `final`, `mimeType`, base64 `data` |
 | `delivery` | `personaId`, `eventId`, narrated `text` |
 | `card` | `personaId`, `requestId`, `kind` |
+| `endpoint` | `seq`, `kind`: `start`, `commit` or `dropped`; `silenceMs` on a commit |
 
 An end reason is `client`, `goodbye`, `budget`, `replaced`, `error` or `idle`.
 Each clip is independently playable, limited to 2 MiB decoded audio. Progressive

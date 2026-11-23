@@ -802,6 +802,21 @@ impl Speech for Local {
         true
     }
 
+    /// The model hears the turn so far, as it would at the end. Whether the
+    /// words are English, and so judged, is the endpointer's to say: a
+    /// multilingual model drafts too.
+    async fn draft(&self, pcm: Vec<u8>) -> Option<String> {
+        let model = self.model.clone();
+        let hotwords = self.hotwords.clone();
+        tokio::task::spawn_blocking(move || {
+            let samples = Samples::from_pcm16(RATE as u32, &pcm);
+            recognize(&model, samples.rate, &samples.values, &hotwords).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// Loads the model, hearing nothing, and keeps it until `until`. An
     /// utterance that arrives during the load waits for it ([`Slot::get`]).
     async fn stay_ready(&self, until: CancellationToken) {

@@ -70,10 +70,14 @@ const HANDED_ALREADY: &str =
 /// it and the model said nothing about that.
 const NOT_STARTED: &str = "I couldn't start that. Ask me again in a moment.";
 
-/// The answer the model is given when the person's words were a bare stop
-/// and nothing was running: the desk sent nothing.
+/// The note the model is given after the person's words when they were a
+/// bare stop and nothing was running: the desk sent nothing. A note, not a
+/// stop call and its answer: on the voice bench, a stop call the model was
+/// shown as its own, answered "nothing was stopped", was still spoken as
+/// "I've stopped everything." on five of six calls; this note, 0 of 60 in a
+/// replay of the same context.
 pub const NOTHING_RUNNING: &str =
-    "Nothing is running on this call, so nothing was stopped. Say so in a few words.";
+    "[Nothing is running on this call, so there is nothing to stop. Say so in a few words.]";
 
 /// Said, as the teammate, after the desk stopped work on a bare stop and the
 /// model gave nothing; and when there was nothing to stop, or the stop was
@@ -516,23 +520,23 @@ fn handed_action(arguments: &Value, heard: &str) -> &'static str {
     }
 }
 
-/// A bare stop the desk handled before the model saw the turn: the turn's
-/// draft carries it as the model's own call and its answer, so the model
-/// speaks from what was done, and any call it makes for work on this turn is
-/// answered the same.
+/// A bare stop the desk handled before the model saw the turn. With work
+/// running, the turn's draft carries the stop as the model's own call and
+/// its answer, so the model speaks from what was done; with none, a note
+/// that nothing was running ([`NOTHING_RUNNING`]). Any call the model makes
+/// for work on this turn is answered the same.
 pub(crate) struct DeskStop {
     messages: Vec<Value>,
     answer: String,
+    running: bool,
     /// The desk stopped work: something was running and it ended.
     stopped: bool,
-    /// What the call says when the model gives nothing.
-    fallback: &'static str,
 }
 
 impl DeskStop {
-    /// A stop of the person's words `heard`, which the desk sent (`running`)
-    /// or did not, and the answer that came of it.
-    pub(crate) fn new(heard: &str, running: bool, answer: String, stopped: bool) -> Self {
+    /// A stop of the person's words `heard`, sent by the desk with work
+    /// running, and `answer`, what came of it.
+    pub(crate) fn sent(heard: &str, answer: String, stopped: bool) -> Self {
         let arguments = json!({"words": heard, "action": "stop"});
         Self {
             messages: vec![
@@ -543,12 +547,18 @@ impl DeskStop {
                 context::tool(WORK_ON_IT, &answer),
             ],
             answer,
+            running: true,
             stopped,
-            fallback: match (running, stopped) {
-                (false, _) => NOTHING_TO_STOP,
-                (true, true) => STOPPED,
-                (true, false) => NOT_STOPPED,
-            },
+        }
+    }
+
+    /// A bare stop with nothing running: nothing is sent.
+    pub(crate) fn nothing_running() -> Self {
+        Self {
+            messages: vec![context::user(NOTHING_RUNNING)],
+            answer: NOTHING_RUNNING.trim_matches(['[', ']']).into(),
+            running: false,
+            stopped: false,
         }
     }
 
@@ -558,6 +568,24 @@ impl DeskStop {
 
     pub(crate) fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    /// The turn's route in the log.
+    fn route(&self) -> &'static str {
+        match (self.running, self.stopped) {
+            (false, _) => "stop_none",
+            (true, true) => "stop",
+            (true, false) => "stop_refused",
+        }
+    }
+
+    /// What the call says when the model gives nothing.
+    fn fallback(&self) -> &'static str {
+        match (self.running, self.stopped) {
+            (false, _) => NOTHING_TO_STOP,
+            (true, true) => STOPPED,
+            (true, false) => NOT_STOPPED,
+        }
     }
 }
 
@@ -632,7 +660,7 @@ impl Calls {
                 eprintln!(
                     "[voice] call {id}: utterance {seq}: no words after the desk's stop: {why}"
                 );
-                Some(self.say(id, desk.fallback, interrupted, ended).await)
+                Some(self.say(id, desk.fallback(), interrupted, ended).await)
             }
             Turn::Without(why) => {
                 eprintln!(
@@ -675,7 +703,7 @@ impl Calls {
         let reply = Mutex::new(Reply::default());
         let started = Instant::now();
         let mut log = TurnLog {
-            desk: desk.map(|desk| if desk.stopped() { "stop" } else { "stop_none" }),
+            desk: desk.map(DeskStop::route),
             ..TurnLog::default()
         };
         let marks = |mark: Mark| {
@@ -906,7 +934,7 @@ impl Calls {
     async fn desk_stop(&self, ready: &Ready, id: &str, text: &str, running: bool) -> DeskStop {
         self.front_heard(id, text);
         if !running {
-            return DeskStop::new(text, false, NOTHING_RUNNING.into(), false);
+            return DeskStop::nothing_running();
         }
         let handed = json!({"words": text, "action": "stop"}).to_string();
         let (answer, _, handoff) = ready
@@ -915,7 +943,7 @@ impl Calls {
             .await
             .answer_tool(WORK_ON_IT, &handed)
             .await;
-        DeskStop::new(text, true, answer, handoff == Handoff::Took)
+        DeskStop::sent(text, answer, handoff == Handoff::Took)
     }
 
     /// Runs one tool the model called, after its reply has ended, and says
@@ -1007,7 +1035,8 @@ enum Thought {
 #[derive(Default)]
 pub(crate) struct TurnLog {
     /// The desk's own route for the turn, a bare stop: `stop` when it
-    /// stopped work, `stop_none` when there was none to stop.
+    /// stopped work, `stop_none` when there was none to stop, `stop_refused`
+    /// when the call refused it.
     desk: Option<&'static str>,
     first_token: Option<u128>,
     first_unit: Option<u128>,
@@ -1126,6 +1155,37 @@ mod tests {
             assert_eq!(handed_action(&stop, heard), "work", "{heard}");
         }
         assert_eq!(handed_action(&json!({"words": "x"}), "Stop."), "work");
+    }
+
+    /// The desk's stop is the model's own call and its answer only when it
+    /// sent one; with nothing running the model is told so in a note.
+    #[test]
+    fn a_desk_stop_is_shown_to_the_model_as_what_it_did() {
+        let sent = DeskStop::sent("Stop.", "Stopped work on the note.".into(), true);
+        assert_eq!(
+            sent.messages()[0]["tool_calls"][0]["function"]["arguments"]["action"],
+            "stop"
+        );
+        assert_eq!(sent.messages()[1]["content"], "Stopped work on the note.");
+        assert_eq!((sent.route(), sent.fallback()), ("stop", STOPPED));
+        let refused = DeskStop::sent(
+            "Stop.",
+            "Work could not start: Resume the call first.".into(),
+            false,
+        );
+        assert_eq!(
+            (refused.route(), refused.fallback()),
+            ("stop_refused", NOT_STOPPED)
+        );
+        let none = DeskStop::nothing_running();
+        assert_eq!(none.messages().len(), 1);
+        assert_eq!(none.messages()[0]["role"], "user");
+        assert_eq!(none.messages()[0]["content"], NOTHING_RUNNING);
+        assert!(!none.stopped());
+        assert_eq!(
+            (none.route(), none.fallback()),
+            ("stop_none", NOTHING_TO_STOP)
+        );
     }
 
     #[test]

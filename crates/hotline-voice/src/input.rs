@@ -18,6 +18,10 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+/// What a stop answers when nothing was running on the call.
+pub(crate) const NOTHING_STOPPED: &str =
+    "Nothing was running, so nothing was stopped. Tell the person there was nothing to stop.";
+
 impl Calls {
     pub fn input_state(&self, id: &str, speaking: bool) -> Result<(), String> {
         self.change(id, |call| {
@@ -174,15 +178,21 @@ impl Calls {
         result
     }
 
+    /// Stops the call's work. What it answers says whether anything was
+    /// running ([`super::Call::route_facts`]): a stop answered as done when
+    /// nothing ran was said as "I've stopped." on the voice bench. The
+    /// teammate's work is cancelled either way.
     pub(crate) async fn stop_work(&self, id: &str) -> Result<String, String> {
-        let (persona, thread, unfinished, waiting) = self.change(id, |call| {
+        let (persona, thread, unfinished, running, waiting) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
+            let running = call.route_facts(false).working;
             Ok((
                 call.target.clone().ok_or("Choose a teammate first.")?,
                 call.thread.clone().ok_or("The call has no thread.")?,
                 call.words.clone(),
+                running,
                 call.withdraw_call_admission(),
             ))
         })?;
@@ -190,10 +200,14 @@ impl Calls {
         self.change(id, |call| {
             call.answering = None;
             call.state(call.resting(), None);
-            Ok(format!(
-                "Stopped work on {}. Anything not yet completed is left unfinished.",
-                hotline_room::text::clip(&unfinished, 180)
-            ))
+            Ok(if running {
+                format!(
+                    "Stopped work on {}. Anything not yet completed is left unfinished.",
+                    hotline_room::text::clip(&unfinished, 180)
+                )
+            } else {
+                NOTHING_STOPPED.into()
+            })
         })
     }
 

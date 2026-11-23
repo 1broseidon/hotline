@@ -656,18 +656,25 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
     desk.hang_up(&call, thread_sub).await;
 }
 
-/// A bare stop with nothing running sends nothing: the model is told there
-/// was nothing to stop, so it cannot say it stopped anything.
+/// A bare stop with nothing running sends nothing: the model is told in a
+/// note that nothing was running, so it cannot say it stopped anything. A
+/// stop the model sends itself on other words is answered as nothing
+/// stopped too, not as done.
 #[tokio::test]
 async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so() {
     let reply: Reply = Arc::new(|messages: &[Value]| {
-        Ok(
-            if text_of(messages.last().unwrap()).starts_with("Nothing is running") {
-                vec![says("Nothing's running right now.")]
-            } else {
-                vec![says("I've stopped.")]
-            },
-        )
+        let last = text_of(messages.last().unwrap());
+        Ok(if last.contains("Nothing is running") {
+            vec![says("Nothing's running right now.")]
+        } else if last.starts_with("Nothing was running") {
+            vec![says("There was nothing to stop.")]
+        } else if last.contains("cancel dad") {
+            vec![calls(
+                json!([{"function":{"name":"work_on_it","arguments":{"words":"cancel","action":"stop"}}}]),
+            )]
+        } else {
+            vec![says("I've stopped.")]
+        })
     });
     let (base, local) = local_model(local(), Duration::ZERO, reply).await;
     let (mut desk, call, thread_sub, voice) = call_with(&base).await;
@@ -676,9 +683,11 @@ async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so
     assert!(!said.iter().any(|line| line == "I've stopped."), "{said:?}");
     let streamed = local.lock().unwrap().streamed.clone();
     assert_eq!(streamed.len(), 1);
+    assert_eq!(tool_answers(&streamed[0]), [] as [String; 0]);
+    let messages = streamed[0]["messages"].as_array().unwrap();
     assert_eq!(
-        tool_answers(&streamed[0]),
-        [hotline_voice::test_support::NOTHING_RUNNING]
+        text_of(messages.last().unwrap()),
+        hotline_voice::test_support::NOTHING_RUNNING
     );
     let stream = desk.stream(&json!({"kind":"call","key":call}));
     assert!(
@@ -686,6 +695,16 @@ async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so
             .iter()
             .any(|line| line["kind"] == "tool" && line["title"] == "work_on_it"),
         "no stop was sent: {stream:?}"
+    );
+    desk.say(&call, 2, "No, cancel dad.").await;
+    said_until(&mut desk, voice, "There was nothing to stop.").await;
+    let streamed = local.lock().unwrap().streamed.clone();
+    let answers = tool_answers(&streamed[2]);
+    assert!(
+        answers
+            .last()
+            .is_some_and(|answer| answer.starts_with("Nothing was running")),
+        "{answers:?}"
     );
     assert_eq!(briefs(&desk), [] as [String; 0]);
     desk.hang_up(&call, thread_sub).await;

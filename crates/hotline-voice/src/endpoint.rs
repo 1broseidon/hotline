@@ -148,6 +148,17 @@ impl Endpointer {
         self.mode = mode;
     }
 
+    /// Forgets whether the words sounded finished: a new pause waits for a
+    /// draft of its own.
+    pub fn unjudge(&mut self) {
+        self.finished = false;
+    }
+
+    /// Whether a turn is open and the person is quiet in it.
+    pub fn in_pause(&self) -> bool {
+        self.open.is_some() && self.voice_since.is_none()
+    }
+
     /// Whether a turn is open: started and not yet committed.
     pub fn in_turn(&self) -> bool {
         self.open.is_some()
@@ -450,15 +461,13 @@ const COMPLETE_SINGLE: &[&str] = &[
     "yup",
 ];
 
-/// Words common in English and rare as words of the other languages a desk
-/// model hears (German "was", "so", "will", "in", Spanish "no", "a" are
-/// left out): one of them in a draft makes it English enough to judge.
+/// Words that are English alone: everyday words of Dutch, Portuguese,
+/// Spanish, Italian, Polish or the Scandinavian languages ("me", "do", "is",
+/// "we", "to", "it") are left out. One of them in a draft makes it English
+/// enough to judge; a short answer with none waits the long pause.
 const ENGLISH: &[&str] = &[
-    "about", "are", "be", "because", "bye", "can", "could", "did", "do", "does", "for", "from",
-    "goodbye", "have", "hello", "how", "i", "i'm", "is", "it", "it's", "just", "me", "my", "nope",
-    "not", "now", "of", "okay", "please", "should", "thank", "thanks", "that", "the", "they",
-    "this", "to", "we", "what", "when", "where", "which", "who", "why", "with", "would", "yeah",
-    "yep", "yes", "you", "your",
+    "about", "because", "could", "have", "please", "should", "thanks", "that", "the", "they",
+    "this", "what", "where", "which", "with", "would", "you", "your",
 ];
 
 /// Whether a BCP 47 tag ("en-US", "en_GB", "en") names English.

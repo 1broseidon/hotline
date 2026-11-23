@@ -172,12 +172,18 @@ impl Listener {
     }
 
     /// Judges `words`, the turn so far, as English or not, and hands them
-    /// to the endpointer: by the language the client named (`locale`, else
-    /// the one it named at call start), else by the words themselves.
-    fn judge(&mut self, words: &str, locale: Option<&str>) {
-        let english = locale
-            .or(self.locale.as_deref())
-            .map_or_else(|| reads_english(words), english_locale);
+    /// to the endpointer. A client's recognizer hears in the language it
+    /// names (`locale`, else the one named at call start), else the words
+    /// say. The desk's own model (`english_model`: hears English only, or
+    /// not) is judged English only when the language named, which on an
+    /// audio call is the window's, not the speaker's, is English or none, and
+    /// either the model hears English alone or the words read as English.
+    fn judge(&mut self, words: &str, locale: Option<&str>, english_model: Option<bool>) {
+        let named = locale.or(self.locale.as_deref());
+        let english = match english_model {
+            None => named.map_or_else(|| reads_english(words), english_locale),
+            Some(only) => named.is_none_or(english_locale) && (only || reads_english(words)),
+        };
         self.endpointer.set_mode(Mode::Call { english });
         self.endpointer.words(words);
     }
@@ -420,7 +426,7 @@ impl Calls {
             marks.extend(listener.endpointer.voice_off(changed_at));
         }
         text.trim().clone_into(draft);
-        listener.judge(text, locale);
+        listener.judge(text, locale, None);
         marks.extend(listener.endpointer.tick(now));
         self.endpointed(call, listener, marks)
     }
@@ -532,6 +538,10 @@ impl Calls {
                 MarkKind::Provisional => {
                     listener.provisional = Some(mark.silence_ms());
                     listener.draft += 1;
+                    // A verdict counts for the pause its draft was asked in.
+                    if !listener.hears_words() {
+                        listener.endpointer.unjudge();
+                    }
                     self.ask_draft(call, listener);
                 }
                 MarkKind::Resumed => {
@@ -654,6 +664,8 @@ impl Calls {
             return;
         }
         listener.drafting = true;
+        let english_model = stt.id().provider_id == crate::speech::local::PROVIDER_ID
+            && stt.id().model_id.ends_with("-en");
         let pcm = turn.clone();
         let asked = listener.draft;
         let id = call.id.clone();
@@ -670,9 +682,11 @@ impl Calls {
                     && listener.draft == asked
                     && let Some(words) = &words
                 {
-                    listener.judge(words, None);
+                    listener.judge(words, None, Some(english_model));
                 }
-                if std::mem::take(&mut listener.redraft) {
+                // Only in a pause: a draft asked while the voice is on would
+                // judge half a sentence.
+                if std::mem::take(&mut listener.redraft) && listener.endpointer.in_pause() {
                     this.ask_draft(call, &mut listener);
                 }
                 call.listener = Some(listener);
@@ -713,4 +727,64 @@ fn listening(call: &Call, listener: &mut Listener) -> bool {
     }
     !call.utterance_pending
         && (call.state == VoiceState::Listening || call.listening_while_thinking())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judged(
+        input: VoiceInputMode,
+        call_locale: Option<&str>,
+    ) -> impl Fn(&str, Option<bool>) -> bool {
+        let root = tempfile::tempdir().unwrap();
+        let listener =
+            std::cell::RefCell::new(Listener::new(input, call_locale, root.path()).unwrap());
+        move |words, english_model| {
+            let mut listener = listener.borrow_mut();
+            listener.judge(words, None, english_model);
+            listener.endpointer.mode() == Mode::Call { english: true }
+        }
+    }
+
+    #[test]
+    fn the_desks_multilingual_model_is_judged_english_only_when_the_words_and_the_language_agree() {
+        let v3 = Some(false);
+        // A window on an English Mac, a person speaking Greek.
+        let english_mac = judged(VoiceInputMode::Audio, Some("en-US"));
+        assert!(!english_mac("Μπορείς να δεις το build;", v3));
+        assert!(english_mac("Can you look at the build?", v3));
+        // Everyday words of other languages are not English enough.
+        assert!(!english_mac("Ik wil het niet.", v3));
+        assert!(!english_mac("Me do it.", v3));
+        // No language named: the words decide.
+        let unnamed = judged(VoiceInputMode::Audio, None);
+        assert!(unnamed("Check the runners.", v3));
+        assert!(
+            !unnamed("Ship it.", v3),
+            "a short answer with no English-only word waits"
+        );
+        // A German window: never judged, whatever the words.
+        let german = judged(VoiceInputMode::Audio, Some("de-DE"));
+        assert!(!german("Check the runners.", v3));
+    }
+
+    #[test]
+    fn an_english_only_model_is_english_by_construction_unless_the_language_named_is_not() {
+        let en = Some(true);
+        assert!(judged(VoiceInputMode::Audio, None)("Ship it.", en));
+        assert!(judged(VoiceInputMode::Audio, Some("en-GB"))("Yes.", en));
+        assert!(!judged(VoiceInputMode::Audio, Some("el-GR"))("Yes.", en));
+    }
+
+    #[test]
+    fn a_client_recognizer_hears_in_the_language_it_names() {
+        let words = judged(VoiceInputMode::Text, Some("en-US"));
+        assert!(words("Ship it.", None));
+        let words = judged(VoiceInputMode::Text, Some("nl-NL"));
+        assert!(!words("Check the runners.", None));
+        let words = judged(VoiceInputMode::Text, None);
+        assert!(words("Check the runners.", None));
+        assert!(!words("Ship it.", None));
+    }
 }

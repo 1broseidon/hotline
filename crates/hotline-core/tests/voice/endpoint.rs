@@ -474,3 +474,44 @@ async fn a_final_that_never_comes_leaves_the_turn_as_drafted() {
     report(&mut line.socket, 12, json!({"cmd":"voice.text","params":{"callId":line.call,"seq":1,"text":"Ship it now, please."}})).await;
     line.server.abort();
 }
+
+#[tokio::test]
+async fn a_draft_that_lands_while_the_voice_is_on_does_not_shorten_the_next_pause() {
+    let mut line = call_with(
+        "audio",
+        Ears {
+            draft_ms: Some(1_300),
+            ..Ears::default()
+        },
+    )
+    .await;
+    let speech = speech();
+    let mut audio = quiet(500);
+    audio.extend(&speech[6_400..25_600]);
+    // A pause: a draft is asked for and runs 1.3 s...
+    audio.extend(quiet(300));
+    // ...the person carries on, pauses (another draft wanted while the first
+    // runs), and talks on through both landing.
+    audio.extend(&speech[25_600..38_400]);
+    audio.extend(quiet(300));
+    audio.extend(&speech[6_400..38_400]);
+    audio.extend(&speech[6_400..25_600]);
+    audio.extend(quiet(2_500));
+    // In real time, so the drafts land where they would on a call.
+    for (index, piece) in audio.chunks(6400).enumerate() {
+        send(&mut line.socket, json!({"id":10 + index,"cmd":"voice.listen","params":{"callId":line.call,"index":index,"data":STANDARD.encode(piece)}})).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let frames = frames_until(&mut line.socket, |f| {
+        f["event"]["type"] == "endpoint" && f["event"]["kind"] == "commit"
+    })
+    .await;
+    let commit = frames.last().unwrap();
+    // The second draft, wanted in the second pause, would start when the
+    // first lands, mid-sentence, and land mid-sentence too. The last pause
+    // waits for its own draft (asked 200 ms in, 1.3 s to run), or the
+    // long pause, never a verdict from words drafted while the voice was on.
+    let silence = commit["event"]["silenceMs"].as_u64().unwrap();
+    assert!(silence >= 1_000, "{commit}");
+    line.server.abort();
+}

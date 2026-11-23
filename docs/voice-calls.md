@@ -272,12 +272,18 @@ ending in `.`, `?` or `!`, or at most four words not ending on one that
 leads on. A last word that no sentence ends on keeps the long pause even
 with a full stop after it, and so do "to" and a verb ("Remind me to call"),
 which on the endpoint bench's clips was called finished at its pause. Only
-English is judged: by the `locale` the client names (`voice.call_start`,
-or each `voice.partial`), else by the words themselves (ASCII with a common
-English word in them). Anything else, and any turn heard by a paid or
-remote listener (which would charge or keep the person waiting at each
-pause), commits at 1200 ms. A turn that carries on after a pause is not
-finished until a new draft says so. The three numbers are constants in
+English is judged. A client's recognizer hears in the `locale` it names
+(`voice.partial`, else `voice.call_start`); with none, the words decide.
+The desk's own model is judged only when the language named is English or
+none (on an audio call that is the window's language, not necessarily the
+speaker's) and the model hears English alone (`-en`) or the draft holds a
+word that is English alone ("the", "you", "what", "with", "please" and a
+few more; "me", "do", "is", "to" are everyday words elsewhere too). Anything
+else, and any turn heard by a paid or remote listener (which would charge
+or keep the person waiting at each pause), commits at 1200 ms. A verdict
+counts only for the pause its draft was asked in: each provisional mark
+forgets the last, and a draft wanted while one runs starts only if the
+person is still quiet when that one lands. The three numbers are constants in
 `endpoint.rs`; the measurements behind them, and why there is no audio
 turn model, are in the voice-local design. Each commit logs one line:
 

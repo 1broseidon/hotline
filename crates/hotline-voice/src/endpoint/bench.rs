@@ -296,3 +296,64 @@ async fn a_draft_on_parakeet_v3_at_several_turn_lengths() {
         );
     }
 }
+
+/// One-word answers ("Yes.", "No.", "Okay.", "Stop.", "Yep.", "Nope."),
+/// rendered with macOS `say` and trimmed to their sound, heard by Parakeet
+/// v3 and Parakeet English with the silence a turn has around them: none,
+/// a draft's (400 ms of onset audio before, 200 ms after), a commit's (400
+/// before, 600 after) and a second on each side. Opt-in: the `.pcm` clips
+/// at `HOTLINE_SHORT_ANSWERS` and the models under `HOTLINE_SPEECH_ROOT`.
+#[tokio::test]
+#[ignore = "needs HOTLINE_SPEECH_ROOT with both Parakeets, and HOTLINE_SHORT_ANSWERS"]
+async fn one_word_answers_on_both_parakeets() {
+    use crate::speech::Speech;
+    let root = PathBuf::from(std::env::var("HOTLINE_SPEECH_ROOT").expect("a speech root"));
+    let dir = PathBuf::from(std::env::var("HOTLINE_SHORT_ANSWERS").expect("the clips"));
+    let mut clips: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+        .expect("the clips")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "pcm"))
+        .map(|entry| {
+            let name = entry
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            // About -24 dBFS, as the bench's clips are.
+            let pcm: Vec<u8> = std::fs::read(entry.path())
+                .unwrap()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|b| (i16::from_le_bytes(*b) / 3).to_le_bytes())
+                .collect();
+            (name, pcm)
+        })
+        .collect();
+    clips.sort();
+    for id in ["parakeet-tdt-0.6b-v3", "parakeet-tdt-110m-en"] {
+        let model = crate::speech::local::chosen(&root, Some(id)).expect("installed");
+        let ears = crate::speech::local::Local::new(model);
+        for (before, after) in [(0usize, 0usize), (400, 200), (400, 600), (1000, 1000)] {
+            let mut heard = 0;
+            let mut said = Vec::new();
+            for (name, pcm) in &clips {
+                let mut audio = vec![0u8; before * 32];
+                audio.extend(pcm);
+                audio.extend(vec![0u8; after * 32]);
+                let words = ears.draft(audio).await.unwrap_or_default();
+                let wanted = name.rsplit('-').next().unwrap().to_lowercase();
+                if words.to_lowercase().contains(&wanted) {
+                    heard += 1;
+                } else {
+                    said.push(format!("{name}={words:?}"));
+                }
+            }
+            println!(
+                "{id} with {before} ms before, {after} ms after: {heard}/{} heard; missed {said:?}",
+                clips.len()
+            );
+        }
+    }
+}

@@ -12,6 +12,7 @@
     expect(dead_code, reason = "the local front will use the bank when wired")
 )]
 pub(crate) mod ack_bank;
+pub use ack_bank::prepare_ack_bank;
 mod acknowledgement;
 mod call;
 pub mod call_room;

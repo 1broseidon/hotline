@@ -171,6 +171,15 @@ pub struct Installed {
     files: Vec<FileHash>,
 }
 
+impl Installed {
+    /// Identifies the files a derived cache depends on without rehashing them at call start.
+    pub(crate) fn recorded_file_hashes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.files
+            .iter()
+            .map(|file| (file.name.as_str(), file.sha256.as_str()))
+    }
+}
+
 /// The models on disk, in the catalogue's order (most accurate first), then
 /// any the catalogue no longer lists. The voice is among them: what hears
 /// is the ones whose engine does not speak. A directory without its manifest or one

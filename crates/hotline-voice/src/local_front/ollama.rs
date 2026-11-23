@@ -19,6 +19,18 @@ pub(crate) enum Step {
     Text(String),
     /// A call as Ollama reports it: `{"function": {"name", "arguments"}}`.
     Tool(Value),
+    /// The reply is done: what Ollama says it cost, for the turn's log line.
+    Done(Cost),
+}
+
+/// What one reply cost, as Ollama's last line reports it: the prompt tokens
+/// it read that its cache did not hold, how long reading them took, and how
+/// long loading the model took, if it had to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Cost {
+    pub prompt_tokens: u64,
+    pub prompt_ms: u64,
+    pub load_ms: u64,
 }
 
 /// The longest a reply may take from request to its last line.
@@ -125,7 +137,16 @@ fn read_line(line: &[u8], steps: &mpsc::UnboundedSender<Step>) -> Result<bool, S
     {
         let _ = steps.send(Step::Tool(call.clone()));
     }
-    Ok(line["done"] == true)
+    let done = line["done"] == true;
+    if done {
+        let ms = |key: &str| line[key].as_u64().unwrap_or(0) / 1_000_000;
+        let _ = steps.send(Step::Done(Cost {
+            prompt_tokens: line["prompt_eval_count"].as_u64().unwrap_or(0),
+            prompt_ms: ms("prompt_eval_duration"),
+            load_ms: ms("load_duration"),
+        }));
+    }
+    Ok(done)
 }
 
 /// One whole request that is not streamed, as a warm-up is.
@@ -323,12 +344,20 @@ mod tests {
         );
         assert!(!read_line(b"  \n", &steps).unwrap());
         assert!(!read_line(br#"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"work_on_it","arguments":{"words":"fix"}}}]},"done":false}"#, &steps).unwrap());
-        assert!(read_line(br#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}"#, &steps).unwrap());
+        assert!(read_line(br#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":42,"prompt_eval_duration":118000000,"load_duration":2000000}"#, &steps).unwrap());
         assert_eq!(read.try_recv().unwrap(), Step::Text("I'll fix".into()));
         let Step::Tool(call) = read.try_recv().unwrap() else {
             panic!("a tool call")
         };
         assert_eq!(call["function"]["name"], "work_on_it");
+        assert_eq!(
+            read.try_recv().unwrap(),
+            Step::Done(Cost {
+                prompt_tokens: 42,
+                prompt_ms: 118,
+                load_ms: 2
+            })
+        );
         assert!(read.try_recv().is_err());
         assert!(
             read_line(br#"{"error":"model not found"}"#, &steps)

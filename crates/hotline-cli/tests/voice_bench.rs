@@ -1,12 +1,23 @@
-//! How long a Turn by turn call to a teammate takes to answer, turn by turn,
-//! on local models only: the desk's Parakeet hears, the teammate thinks on
-//! Ollama, Phonon speaks. A real `hotline serve`, the binary `make
-//! voice-bench` builds for release, runs on a throwaway data directory; the
-//! harness places one call to a teammate over the loopback Door, as the
-//! window does, and plays recorded clips into it as the window's microphone
-//! would, in real time, as live PCM (`voice.audio`), ending each turn after
-//! the window's own pause. It prints, per turn and as p50/p90, the desk's
-//! `[voice] marks` line (every mark after the last voiced frame) and what the
+//! How long a Hotline Voice call to a teammate takes to answer, turn by
+//! turn, on local models only: the desk's Parakeet hears, a small model on
+//! Ollama answers first (the local front) or the teammate does, Phonon
+//! speaks. A real `hotline serve`, the binary `make voice-bench` builds for
+//! release, runs on a throwaway data directory; the harness places one call
+//! to a teammate over the loopback Door, as the window does, and plays
+//! recorded clips into it as the window's microphone would, in real time.
+//!
+//! Two paths, by `HOTLINE_VOICE_BENCH_PATH`:
+//!
+//! - `new` (the default): the call asks the desk to end its turns
+//!   (`endpoint: true`) and the microphone goes up whole in 40 ms pieces
+//!   (`voice.listen`), quiet included, as the window sends it now; the desk's
+//!   endpointer commits each turn. The local front answers, on the model
+//!   `HOTLINE_VOICE_BENCH_FRONT` names.
+//! - `old`: the window as it was, live PCM per turn (`voice.audio`) ended
+//!   after its own fixed pause, the teammate answering.
+//!
+//! It prints, per turn and as p50/p90, the desk's `[voice] marks` line (every
+//! mark after the last voiced frame), the local front's route, and what the
 //! client itself saw. Nothing is asserted beyond the call answering, so a
 //! loaded machine reports slow numbers rather than failing.
 //!
@@ -21,7 +32,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
@@ -29,18 +40,31 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const RATE: usize = 16_000;
-/// The window sends live PCM a fifth of a second at a time (`ui/src/voice/stream.ts`).
+/// The old window sent live PCM a fifth of a second at a time (`ui/src/voice/stream.ts`).
 const CHUNK: usize = RATE / 5;
-/// And from this long before the voice began (`PREROLL_MS`, `ui/src/voice/call.ts`).
+/// The window sends the microphone to a desk that ends turns 40 ms at a
+/// time (`FRONT_FRAME_SAMPLES`, `ui/src/voice/call.ts`).
+const PIECE: usize = RATE / 25;
+/// The old window's live PCM started this long before the voice began
+/// (`PREROLL_MS`, `ui/src/voice/call.ts`); the new path plays the clip from
+/// the same point, as the room's sound before the person speaks.
 const PREROLL: usize = RATE * 2 / 5;
-/// The window's pause before it ends an audio turn (`AUDIO_SILENCE_MS`, `ui/src/voice/turn.ts`).
+/// The old window's pause before it ends an audio turn (`AUDIO_SILENCE_MS`, `ui/src/voice/turn.ts`).
 const WINDOW_PAUSE_MS: u64 = 1200;
 /// A 10 ms frame is voiced above -45 dBFS, as the endpoint clips' truth was made.
 const VOICED_RMS: f64 = 0.005_623;
+/// Voice is at least this many voiced 10 ms frames in a row.
+const VOICED_RUN: usize = 5;
 /// The longest a turn may take before the harness gives up on it and goes on.
 const TURN_PATIENCE: Duration = Duration::from_secs(180);
 /// The quiet between the call's last reply and the next thing said.
 const BETWEEN_TURNS: Duration = Duration::from_millis(800);
+/// How much quiet the new path sends after a clip's last voice before it
+/// takes the desk as never committing: well past the longest pause.
+const QUIET_CAP: Duration = Duration::from_secs(4);
+/// How long the new path waits for work the front handed over to finish,
+/// so its result is not said over the next turn.
+const WORK_PATIENCE: Duration = Duration::from_secs(90);
 
 /// The marks of the desk's line, in the order the table shows them.
 const DESK_MARKS: [&str; 9] = [
@@ -55,6 +79,15 @@ const DESK_MARKS: [&str; 9] = [
     "resumed",
 ];
 
+/// Which way the call is placed and its turns ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    /// The desk ends turns from the whole microphone; a local front answers.
+    New,
+    /// The client ends turns after its own pause; the teammate answers.
+    Old,
+}
+
 fn setting(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -67,6 +100,46 @@ fn required(name: &str, what: &str) -> PathBuf {
     );
     assert!(path.exists(), "{name}: {} is not there", path.display());
     path
+}
+
+/// The hearing model by its id, or by `110m` / `v3`.
+fn hearing(name: &str) -> String {
+    match name {
+        "110m" => "parakeet-tdt-110m-en".into(),
+        "v3" => "parakeet-tdt-0.6b-v3".into(),
+        id => id.into(),
+    }
+}
+
+/// The served desk, stopped when this is dropped, a failed run included, so
+/// no release server outlives the run on its deleted data directory.
+struct Served(Option<Child>);
+
+impl Served {
+    fn stop(mut self) {
+        if let Some(child) = self.0.take() {
+            stop(child);
+        }
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        // SAFETY: a signal to our own child, by the pid it was spawned with.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// One clip as 16 kHz mono PCM16: a WAV in that format, or raw 32-bit float
@@ -117,25 +190,41 @@ fn samples(path: &Path) -> Vec<i16> {
     panic!("{}: no samples", path.display())
 }
 
-/// Where the voice starts and ends in a clip, in samples: the first and the
-/// end of the last voiced 10 ms frame.
+/// Where the voice starts and ends in a clip, in samples: the first voiced
+/// 10 ms frame and the end of the last, counting only runs of at least
+/// [`VOICED_RUN`] frames. The endpoint clips end on a click (one frame near
+/// -30 dBFS, seconds after the words), which is not voice.
 fn voiced(clip: &[i16]) -> (usize, usize) {
     let frame = RATE / 100;
-    let loud: Vec<usize> = clip
+    let loud: Vec<bool> = clip
         .chunks(frame)
-        .enumerate()
-        .filter(|(_, frame)| {
+        .map(|frame| {
             let energy: f64 = frame
                 .iter()
                 .map(|sample| (f64::from(*sample) / 32_768.0).powi(2))
                 .sum();
             (energy / frame.len() as f64).sqrt() > VOICED_RMS
         })
-        .map(|(index, _)| index)
         .collect();
-    let (first, last) = (loud.first().copied(), loud.last().copied());
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < loud.len() {
+        if !loud[at] {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < loud.len() && loud[at] {
+            at += 1;
+        }
+        if at - start >= VOICED_RUN {
+            runs.push((start, at));
+        }
+    }
+    let first = runs.first().map(|run| run.0);
+    let last = runs.last().map(|run| run.1);
     let (first, last) = first.zip(last).expect("a clip with a voice in it");
-    (first * frame, ((last + 1) * frame).min(clip.len()))
+    (first * frame, (last * frame).min(clip.len()))
 }
 
 fn pcm(samples: &[i16]) -> String {
@@ -149,6 +238,8 @@ struct Door {
     next: u64,
     /// The call's events, each with when it arrived.
     events: Vec<(Instant, Value)>,
+    /// Commands the desk refused, by what it said.
+    refused: Vec<String>,
 }
 
 impl Door {
@@ -165,6 +256,7 @@ impl Door {
             socket,
             next: 0,
             events: Vec::new(),
+            refused: Vec::new(),
         }
     }
 
@@ -191,8 +283,18 @@ impl Door {
         let frame: Value = serde_json::from_str(&text).unwrap();
         if frame["event"].is_object() {
             self.events.push((Instant::now(), frame["event"].clone()));
+        } else if frame["ok"] == false {
+            self.refused.push(frame["error"].to_string());
         }
         Some(frame)
+    }
+
+    /// Reads until `at`.
+    async fn read_until(&mut self, at: Instant) {
+        while Instant::now() < at {
+            self.read(at.saturating_duration_since(Instant::now()))
+                .await;
+        }
     }
 
     /// A command's reply, which must say ok.
@@ -214,6 +316,21 @@ impl Door {
     async fn drain(&mut self) {
         while self.read(Duration::from_millis(1)).await.is_some() {}
     }
+
+    /// The latest state the call said it is in, and whether it listens.
+    fn listening(&self, after: Instant) -> Option<(bool, bool)> {
+        self.events
+            .iter()
+            .rev()
+            .filter(|(at, event)| *at >= after && event["type"] == "state")
+            .map(|(_, event)| {
+                (
+                    event["state"] == "listening",
+                    event["state"] == "listening" || event["listening"] == true,
+                )
+            })
+            .next()
+    }
 }
 
 /// One turn as the client saw it, and the desk's marks for it.
@@ -221,104 +338,244 @@ struct Turn {
     seq: u32,
     clip: String,
     speech_ms: u64,
-    /// The pause the client waited after the last voiced frame.
+    /// The quiet after the last voiced frame before the turn was ended: the
+    /// client's own pause, or, on the new path, until the desk's commit
+    /// reached the client.
     pause_ms: u64,
     heard: Option<u64>,
     first_sound: Option<u64>,
     words: String,
+    /// The lines said for the turn, in order, as the client was shown them.
+    said: Vec<String>,
     desk: BTreeMap<String, u64>,
     from: String,
+    /// The local front's route for the turn, from its line.
+    route: String,
+    /// The verdict on the pause that committed, from `pauses=`.
+    verdict: String,
+    /// The desk committed before the clip's voice was over.
+    cut: bool,
     timed_out: bool,
+    /// On the new path, the client's times from the commit reaching it,
+    /// placed on the desk's clock once its marks are read: the desk heard
+    /// the last voiced frame, the client did not.
+    after_commit: Option<(Option<u64>, Option<u64>)>,
 }
 
-/// Plays one clip into the call as the window would, ends the turn after
-/// `pause` of quiet past its last voiced frame, and waits until the call
-/// listens again.
-async fn say(door: &mut Door, call: &str, seq: u32, path: &Path, pause: Duration) -> Turn {
+impl Turn {
+    fn new(seq: u32, path: &Path, speech_ms: u64) -> Turn {
+        Turn {
+            seq,
+            clip: path.file_name().unwrap().to_string_lossy().into_owned(),
+            speech_ms,
+            pause_ms: 0,
+            heard: None,
+            first_sound: None,
+            words: String::new(),
+            said: Vec::new(),
+            desk: BTreeMap::new(),
+            from: "-".into(),
+            route: "-".into(),
+            verdict: "-".into(),
+            cut: false,
+            timed_out: true,
+            after_commit: None,
+        }
+    }
+
+    /// The desk's marks for the turn, and the client's times on its clock.
+    fn marked(&mut self, from: String, verdict: String, marks: BTreeMap<String, u64>) {
+        if let (Some((heard, first_sound)), Some(commit)) = (self.after_commit, marks.get("commit"))
+        {
+            self.heard = heard.map(|ms| commit + ms);
+            self.first_sound = first_sound.map(|ms| commit + ms);
+        }
+        self.from = from;
+        self.verdict = verdict;
+        self.desk = marks;
+    }
+
+    /// What the client saw after `after`: when the first clip of any line
+    /// came, and every line said, once each, latest text.
+    fn saw(&mut self, door: &Door, after: Instant, zero: Instant) {
+        let since = |at: Instant| at.saturating_duration_since(zero).as_millis() as u64;
+        self.first_sound = door
+            .events
+            .iter()
+            .find(|(at, event)| *at >= after && event["type"] == "clip" && event["data"] != "")
+            .map(|(at, _)| since(*at));
+        let mut lines: Vec<(String, String)> = Vec::new();
+        for (_, event) in door.events.iter().filter(|(at, _)| *at >= after) {
+            if event["type"] != "said" {
+                continue;
+            }
+            let (id, text) = (
+                event["id"].to_string(),
+                event["text"].as_str().unwrap_or_default(),
+            );
+            match lines.iter_mut().find(|(line, _)| *line == id) {
+                Some((_, said)) => *said = text.to_string(),
+                None => lines.push((id, text.to_string())),
+            }
+        }
+        self.said = lines.into_iter().map(|(_, text)| text).collect();
+        self.words = door
+            .events
+            .iter()
+            .find(|(_, event)| event["type"] == "heard" && event["seq"] == self.seq)
+            .and_then(|(_, event)| event["text"].as_str())
+            .unwrap_or_default()
+            .to_string();
+    }
+}
+
+/// A clip as the microphone hears it from just before its voice: the
+/// samples from there, where its voice ends in them, and how long it speaks.
+fn heard_from(path: &Path) -> (Vec<i16>, usize, u64) {
     let clip = samples(path);
     let (onset, end) = voiced(&clip);
     let from = onset.saturating_sub(PREROLL);
+    (
+        clip[from..].to_vec(),
+        end - from,
+        ((end - onset) * 1000 / RATE) as u64,
+    )
+}
+
+/// Plays one clip into the call as the old window would, ends the turn
+/// after `pause` of quiet past its last voiced frame, and waits until the
+/// call listens again.
+async fn say_old(door: &mut Door, call: &str, seq: u32, path: &Path, pause: Duration) -> Turn {
+    let (clip, end, speech_ms) = heard_from(path);
     let pause_samples = pause.as_millis() as usize * RATE / 1000;
     // What the microphone hears: the clip from just before the voice, and
     // the room's quiet once the clip runs out.
-    let mut heard: Vec<i16> = clip[from..clip.len().min(end + pause_samples)].to_vec();
-    heard.resize(end - from + pause_samples, 0);
+    let mut heard: Vec<i16> = clip[..clip.len().min(end + pause_samples)].to_vec();
+    heard.resize(end + pause_samples, 0);
     door.events.clear();
     let started = Instant::now();
     let at_sample =
         |sample: usize| started + Duration::from_micros(sample as u64 * 1_000_000 / RATE as u64);
-    let last_voice = at_sample(end - from);
+    let last_voice = at_sample(end);
     let mut index = 0u32;
     let mut sent = 0;
     while sent + CHUNK <= heard.len() {
         // A chunk goes out once the microphone has all of it.
-        let due = at_sample(sent + CHUNK);
-        while Instant::now() < due {
-            door.read(due.saturating_duration_since(Instant::now()))
-                .await;
-        }
+        door.read_until(at_sample(sent + CHUNK)).await;
         door.send(json!({"cmd": "voice.audio", "params": {"callId": call, "seq": seq, "index": index, "data": pcm(&heard[sent..sent + CHUNK]), "final": false}})).await;
         index += 1;
         sent += CHUNK;
     }
-    let endpoint = last_voice + pause;
-    while Instant::now() < endpoint {
-        door.read(endpoint.saturating_duration_since(Instant::now()))
-            .await;
-    }
-    let pause_ms = last_voice.elapsed().as_millis() as u64;
-    door.send(json!({"cmd": "voice.audio", "params": {"callId": call, "seq": seq, "index": index, "data": pcm(&heard[sent..]), "final": true, "silenceMs": pause_ms}})).await;
-    let since_voice = |at: Instant| at.saturating_duration_since(last_voice).as_millis() as u64;
-    let deadline = Instant::now() + TURN_PATIENCE;
-    let mut heard_at = None;
-    let mut timed_out = true;
-    while Instant::now() < deadline {
-        let Some(_) = door.read(Duration::from_millis(200)).await else {
-            continue;
-        };
-        heard_at = heard_at.or_else(|| {
-            door.events
-                .iter()
-                .find(|(_, event)| event["type"] == "heard" && event["seq"] == seq)
-                .map(|(at, _)| *at)
-        });
-        if heard_at.is_some()
-            && door.events.iter().any(|(at, event)| {
-                Some(*at) > heard_at && event["type"] == "state" && event["state"] == "listening"
-            })
-        {
-            timed_out = false;
-            break;
-        }
-    }
-    let first_sound = door
-        .events
-        .iter()
-        .find(|(_, event)| event["type"] == "clip" && event["data"] != "")
-        .map(|(at, _)| since_voice(*at));
-    let words = door
-        .events
-        .iter()
-        .find(|(_, event)| event["type"] == "heard")
-        .and_then(|(_, event)| event["text"].as_str())
-        .unwrap_or_default()
-        .to_string();
-    Turn {
-        seq,
-        clip: path.file_name().unwrap().to_string_lossy().into_owned(),
-        speech_ms: ((end - onset) * 1000 / RATE) as u64,
-        pause_ms,
-        heard: heard_at.map(since_voice),
-        first_sound,
-        words,
-        desk: BTreeMap::new(),
-        from: "-".into(),
-        timed_out,
-    }
+    door.read_until(last_voice + pause).await;
+    let mut turn = Turn::new(seq, path, speech_ms);
+    turn.pause_ms = last_voice.elapsed().as_millis() as u64;
+    door.send(json!({"cmd": "voice.audio", "params": {"callId": call, "seq": seq, "index": index, "data": pcm(&heard[sent..]), "final": true, "silenceMs": turn.pause_ms}})).await;
+    let ended = Instant::now();
+    turn.timed_out = !answered(door, seq, false).await;
+    turn.heard =
+        heard_at(door, seq).map(|at| at.saturating_duration_since(last_voice).as_millis() as u64);
+    turn.saw(door, ended, last_voice);
+    turn
 }
 
-/// The desk's `[voice] marks` line for turn `seq` of `call`, as marks in ms.
-fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, BTreeMap<String, u64>)> {
+/// When the client was told what turn `seq` heard.
+fn heard_at(door: &Door, seq: u32) -> Option<Instant> {
+    door.events
+        .iter()
+        .find(|(_, event)| event["type"] == "heard" && event["seq"] == seq)
+        .map(|(at, _)| *at)
+}
+
+/// Waits until turn `seq` was heard and the call listens again: back to
+/// listening, or, with `while_thinking`, thinking while it listens (the
+/// window listens then). Whether it did within [`TURN_PATIENCE`].
+async fn answered(door: &mut Door, seq: u32, while_thinking: bool) -> bool {
+    let deadline = Instant::now() + TURN_PATIENCE;
+    while Instant::now() < deadline {
+        door.read(Duration::from_millis(200)).await;
+        let Some(heard) = heard_at(door, seq) else {
+            continue;
+        };
+        if let Some((listening, listens)) = door.listening(heard)
+            && (listening || (while_thinking && listens))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Plays one clip into a call the desk ends turns on, as the window would:
+/// the microphone in 40 ms pieces as it hears them, from just before the
+/// voice and on through the quiet after it, until the desk commits the
+/// turn; then waits until the call listens again and the work it handed
+/// over, if any, is over. `index` is the call's next piece.
+async fn say_new(door: &mut Door, call: &str, index: &mut u32, path: &Path) -> Turn {
+    let (clip, end, speech_ms) = heard_from(path);
+    door.events.clear();
+    let started = Instant::now();
+    let at_sample =
+        |sample: usize| started + Duration::from_micros(sample as u64 * 1_000_000 / RATE as u64);
+    let last_voice = at_sample(end);
+    let mut sent = 0;
+    let commit = loop {
+        let commit = door
+            .events
+            .iter()
+            .find(|(_, event)| event["type"] == "endpoint" && event["kind"] == "commit");
+        if let Some((at, event)) = commit {
+            break Some((*at, u32::try_from(event["seq"].as_u64().unwrap()).unwrap()));
+        }
+        if Instant::now() > last_voice + QUIET_CAP {
+            break None;
+        }
+        door.read_until(at_sample(sent + PIECE)).await;
+        let mut piece = clip
+            .get(sent..(sent + PIECE).min(clip.len()))
+            .unwrap_or_default()
+            .to_vec();
+        piece.resize(PIECE, 0);
+        door.send(json!({"cmd": "voice.listen", "params": {"callId": call, "index": *index, "data": pcm(&piece)}})).await;
+        *index += 1;
+        sent += PIECE;
+    };
+    let started_seq = door
+        .events
+        .iter()
+        .rev()
+        .find(|(_, event)| event["type"] == "endpoint" && event["kind"] == "start")
+        .and_then(|(_, event)| event["seq"].as_u64())
+        .map_or(0, |seq| u32::try_from(seq).unwrap());
+    let Some((committed, seq)) = commit else {
+        let mut turn = Turn::new(started_seq, path, speech_ms);
+        turn.pause_ms = last_voice.elapsed().as_millis() as u64;
+        return turn;
+    };
+    let mut turn = Turn::new(seq, path, speech_ms);
+    turn.cut = committed < last_voice;
+    turn.pause_ms = committed.saturating_duration_since(last_voice).as_millis() as u64;
+    turn.timed_out = !answered(door, seq, true).await;
+    // Work handed over is said when it is done: wait for it, so its result
+    // is not said over the next turn.
+    let deadline = Instant::now() + WORK_PATIENCE;
+    while Instant::now() < deadline
+        && !door
+            .listening(committed)
+            .is_some_and(|(listening, _)| listening)
+    {
+        door.read(Duration::from_millis(200)).await;
+    }
+    turn.saw(door, committed, committed);
+    turn.after_commit = Some((
+        heard_at(door, seq).map(|at| at.saturating_duration_since(committed).as_millis() as u64),
+        turn.first_sound,
+    ));
+    turn
+}
+
+/// The desk's `[voice] marks` line for turn `seq` of `call`, as marks in ms,
+/// with its clock zero and the verdict on the pause that committed.
+fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, String, BTreeMap<String, u64>)> {
     let head = format!("[voice] marks call={call} seq={seq} ");
     let line = log.lines().find(|line| line.starts_with(&head))?;
     let resumed = format!("[voice] resumed call={call} seq={seq} ");
@@ -333,6 +590,7 @@ fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, BTreeMap<Strin
         .filter_map(|ms| ms.strip_suffix("ms")?.parse::<u64>().ok())
         .next();
     let mut from = String::new();
+    let mut verdict = "-".to_string();
     let mut marks = BTreeMap::new();
     for pair in line[head.len()..].split_whitespace() {
         let Some((key, value)) = pair.split_once('=') else {
@@ -340,6 +598,14 @@ fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, BTreeMap<Strin
         };
         if key == "from" {
             from = value.to_string();
+        } else if key == "pauses" {
+            if let Some((_, last)) = value
+                .rsplit(',')
+                .next()
+                .and_then(|last| last.split_once(':'))
+            {
+                verdict = last.to_string();
+            }
         } else if let Some(ms) = value.strip_suffix("ms").and_then(|ms| ms.parse().ok()) {
             marks.insert(key.to_string(), ms);
         }
@@ -347,7 +613,16 @@ fn desk_marks(log: &str, call: &str, seq: u32) -> Option<(String, BTreeMap<Strin
     if let Some(ms) = resumed {
         marks.insert("resumed".into(), ms);
     }
-    Some((from, marks))
+    Some((from, verdict, marks))
+}
+
+/// The local front's route for turn `seq` of `call`, from its line.
+fn front_route(log: &str, call: &str, seq: u32) -> Option<String> {
+    let head = format!("[voice] local front call={call} seq={seq} route=");
+    log.lines()
+        .find_map(|line| line.strip_prefix(&head))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_string)
 }
 
 /// The value at quantile `q` of `values`, nearest rank.
@@ -372,7 +647,9 @@ fn load() -> String {
 }
 
 /// The report: a row per turn, then p50/p90 per mark over the warm turns
-/// (every turn after the first, whose numbers carry the call's cold start).
+/// (every turn after the first, whose numbers carry the call's cold start),
+/// first words by how the turn was committed, the front's routes, and the
+/// turns that went wrong.
 fn report(turns: &[Turn], header: &str) -> String {
     let columns: Vec<&str> = DESK_MARKS
         .iter()
@@ -391,23 +668,29 @@ fn report(turns: &[Turn], header: &str) -> String {
         out,
         "All in ms after the last voiced frame, but `resumed` (after commit) and `stt` (decode after commit). Desk marks from `[voice] marks`; c_ = what the client saw."
     );
-    let _ = write!(out, "\nseq\tclip\tspeech\tpause\tfrom");
+    let _ = write!(out, "\nseq\tclip\tspeech\tpause\tfrom\tverdict\troute");
     for column in &columns {
         let _ = write!(out, "\t{column}");
     }
-    let _ = writeln!(out, "\twords");
+    let _ = writeln!(out, "\twords\tsaid");
     for turn in turns {
         let _ = write!(
             out,
-            "{}\t{}\t{}\t{}\t{}",
-            turn.seq, turn.clip, turn.speech_ms, turn.pause_ms, turn.from
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            turn.seq, turn.clip, turn.speech_ms, turn.pause_ms, turn.from, turn.verdict, turn.route
         );
         for column in &columns {
             let cell = value(turn, column).map_or_else(|| "-".to_string(), |ms| ms.to_string());
             let _ = write!(out, "\t{cell}");
         }
-        let flag = if turn.timed_out { " [timed out]" } else { "" };
-        let _ = writeln!(out, "\t{}{flag}", turn.words);
+        let mut flags = String::new();
+        if turn.timed_out {
+            flags.push_str(" [timed out]");
+        }
+        if turn.cut {
+            flags.push_str(" [cut mid-clip]");
+        }
+        let _ = writeln!(out, "\t{}{flags}\t{}", turn.words, turn.said.join(" | "));
     }
     let warm = turns.get(1..).unwrap_or_default();
     let _ = writeln!(
@@ -417,14 +700,55 @@ fn report(turns: &[Turn], header: &str) -> String {
     );
     for column in &columns {
         let values: Vec<u64> = warm.iter().filter_map(|turn| value(turn, column)).collect();
-        let shown = |q| quantile(&values, q).map_or_else(|| "-".to_string(), |ms| ms.to_string());
-        let _ = writeln!(
-            out,
-            "{column}\t{}\t{}\t{}",
-            values.len(),
-            shown(0.5),
-            shown(0.9)
-        );
+        let _ = writeln!(out, "{column}\t{}", spread(&values));
+    }
+    let _ = writeln!(
+        out,
+        "\nfirst words (handed) by the pause that committed\tn\tp50\tp90\t(warm turns)"
+    );
+    for (name, verdict) in [
+        ("finished (550)", Some("finished")),
+        ("unfinished (1200)", Some("unfinished")),
+        ("unjudged (1200, no draft in time)", Some("-")),
+        ("all", None),
+    ] {
+        let values: Vec<u64> = warm
+            .iter()
+            .filter(|turn| verdict.is_none_or(|verdict| turn.verdict == verdict))
+            .filter_map(|turn| turn.desk.get("handed").copied())
+            .collect();
+        let _ = writeln!(out, "{name}\t{}", spread(&values));
+    }
+    let mut routes = BTreeMap::<&str, usize>::new();
+    for turn in turns {
+        *routes.entry(turn.route.as_str()).or_default() += 1;
+    }
+    let _ = writeln!(
+        out,
+        "\nroute\tturns\t(every turn; - is no local front line)"
+    );
+    for (route, count) in routes {
+        let _ = writeln!(out, "{route}\t{count}");
+    }
+    let _ = writeln!(out, "\nturns that went wrong");
+    for turn in turns {
+        let mut wrong = Vec::new();
+        if turn.timed_out {
+            wrong.push("timed out".to_string());
+        }
+        if turn.cut {
+            wrong.push("committed before the clip's voice was over".to_string());
+        }
+        if turn.said.is_empty() && turn.route != "silent" {
+            wrong.push("nothing said".to_string());
+        }
+        // A hand-off's result is a second line, said when the work is done.
+        if turn.said.len() > 1 && turn.route != "handoff" {
+            wrong.push(format!("{} lines said", turn.said.len()));
+        }
+        if !wrong.is_empty() {
+            let _ = writeln!(out, "{}\t{}\t{}", turn.seq, turn.clip, wrong.join("; "));
+        }
     }
     let _ = writeln!(
         out,
@@ -450,6 +774,12 @@ fn report(turns: &[Turn], header: &str) -> String {
         );
     }
     out
+}
+
+/// `n`, p50 and p90 of `values`, tab-separated.
+fn spread(values: &[u64]) -> String {
+    let shown = |q| quantile(values, q).map_or_else(|| "-".to_string(), |ms| ms.to_string());
+    format!("{}\t{}\t{}", values.len(), shown(0.5), shown(0.9))
 }
 
 /// How long the desk took to hear a turn after it was over: its words, less
@@ -480,7 +810,7 @@ fn seed_model(models: &Path, root: &Path, id: &str) {
 }
 
 #[test]
-#[ignore = "needs Ollama with the model pulled, the desk's speech models and recorded clips: `make voice-bench`"]
+#[ignore = "needs Ollama with the models pulled, the desk's speech models and recorded clips: `make voice-bench`"]
 fn voice_bench() {
     let binary = required(
         "HOTLINE_VOICE_BENCH_BIN",
@@ -494,8 +824,23 @@ fn voice_bench() {
         "HOTLINE_VOICE_BENCH_MODELS",
         "a directory of speech models as a desk keeps them",
     );
+    let route = match setting("HOTLINE_VOICE_BENCH_PATH").as_deref() {
+        None | Some("new") => Route::New,
+        Some("old") => Route::Old,
+        Some(other) => panic!("HOTLINE_VOICE_BENCH_PATH is new or old, not {other}"),
+    };
     let model = setting("HOTLINE_VOICE_BENCH_MODEL").unwrap_or_else(|| "gemma4:e4b-mlx".into());
-    let stt = setting("HOTLINE_VOICE_BENCH_STT").unwrap_or_else(|| "parakeet-tdt-110m-en".into());
+    let front = match setting("HOTLINE_VOICE_BENCH_FRONT").as_deref() {
+        Some("off" | "none") => None,
+        Some(front) => Some(front.to_string()),
+        None if route == Route::New => Some("gemma4:26b-mlx".into()),
+        None => None,
+    };
+    let stt = hearing(
+        setting("HOTLINE_VOICE_BENCH_STT")
+            .as_deref()
+            .unwrap_or("parakeet-tdt-110m-en"),
+    );
     let ollama =
         setting("HOTLINE_VOICE_BENCH_OLLAMA").unwrap_or_else(|| "http://127.0.0.1:11434".into());
     let acknowledge = setting("HOTLINE_VOICE_BENCH_ACK").as_deref() != Some("off");
@@ -531,94 +876,174 @@ fn voice_bench() {
         "agents".into(),
     ];
     args.extend(listen_args(&free_address()));
-    let server = Command::new(&binary)
-        .args(&args)
-        .arg("--data")
-        .arg(&root)
-        .env_remove("HOTLINE_DATA_DIR")
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DBUS_SESSION_BUS_ADDRESS")
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(&log_path).unwrap())
-        .spawn()
-        .unwrap();
+    // Declared after the directory, so dropped first: a failed run stops
+    // the server before its data directory goes.
+    let server = Served(Some(
+        Command::new(&binary)
+            .args(&args)
+            .arg("--data")
+            .arg(&root)
+            .env_remove("HOTLINE_DATA_DIR")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log_path).unwrap())
+            .spawn()
+            .unwrap(),
+    ));
     until("the server writes door.json", || {
         root.join("door.json").exists()
     });
     let load_before = load();
+    let log = || std::fs::read_to_string(&log_path).unwrap_or_default();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let turns = runtime.block_on(async {
+    let (turns, tools, warm) = runtime.block_on(async {
         let mut door = Door::open(&root).await;
         door.call("credential.connect_local", json!({"baseUrl": ollama}))
             .await;
+        // The least a Hotline Agent teammate can hold: workspace reach on
+        // the throwaway workspace (no machine reach, so its shell runs in
+        // the sandbox and writes only there), no MCP servers, no computer,
+        // no background work. There is no switch for no tools at all.
         let created = door
             .call(
                 "persona.create",
-                json!({"draft": {"name": "Bench", "goal": "Answer on calls.", "cwd": root.join("workspace"), "backendId": "hotline", "modelId": format!("ollama/{model}")}}),
-            )
-            .await;
-        let persona = created["id"].as_str().unwrap().to_string();
-        door.call(
-            "settings.update",
-            json!({"patch": {"voice": {
-                "front": {"provider": "turn-by-turn"},
-                "stt": {"provider": "local", "model": stt},
-                "tts": {"provider": "local", "model": "phonon-31m-en"},
-                "dispatcher": {"provider": "ollama", "model": model},
-                "acknowledge": acknowledge,
-            }}}),
-        )
-        .await;
-        let call = uuid::Uuid::new_v4().to_string();
-        let started = door
-            .call(
-                "voice.call_start",
-                json!({"callId": call, "personaId": persona, "streamAudio": true, "mode": "pipeline"}),
+                json!({"draft": {"name": "Bench", "goal": "Answer on calls.", "cwd": root.join("workspace"), "backendId": "hotline", "modelId": format!("ollama/{model}"), "backgroundWork": false}}),
             )
             .await;
         assert!(
-            started["input"]
-                .as_array()
-                .is_some_and(|input| input.iter().any(|kind| kind == "audio/pcm")),
-            "the call takes no live PCM: {started}"
+            created["reach"].is_null() || created["reach"] == "workspace",
+            "the bench teammate reaches past its workspace: {created}"
         );
+        let persona = created["id"].as_str().unwrap().to_string();
+        let mut voice = json!({
+            "front": {"provider": "turn-by-turn"},
+            "stt": {"provider": "local", "model": stt},
+            "tts": {"provider": "local", "model": "phonon-31m-en"},
+            "dispatcher": {"provider": "ollama", "model": model},
+            "acknowledge": acknowledge,
+        });
+        if let Some(front) = &front {
+            voice["localFront"] = json!({"model": front});
+        }
+        door.call("settings.update", json!({"patch": {"voice": voice}}))
+            .await;
+        let call = uuid::Uuid::new_v4().to_string();
+        let mut start = json!({"callId": call, "personaId": persona, "streamAudio": true, "mode": "pipeline"});
+        if route == Route::New {
+            start["endpoint"] = json!(true);
+        }
+        let started = door.call("voice.call_start", start).await;
+        match route {
+            Route::New => assert_eq!(
+                started["endpoint"], true,
+                "the desk will not end this call's turns: {started}"
+            ),
+            Route::Old => assert!(
+                started["input"]
+                    .as_array()
+                    .is_some_and(|input| input.iter().any(|kind| kind == "audio/pcm")),
+                "the call takes no live PCM: {started}"
+            ),
+        }
         door.send(json!({"sub": {"call": call}})).await;
         // The call loads its models as it starts; the person says hello a
-        // moment later, as on a real call.
+        // moment later, as on a real call, once a local front is warm.
         tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut warm = None;
+        if front.is_some() {
+            let deadline = Instant::now() + Duration::from_secs(90);
+            while Instant::now() < deadline {
+                let log = log();
+                if let Some(line) = log
+                    .lines()
+                    .find(|line| line.contains("local front ready") || line.contains("no local front"))
+                {
+                    warm = Some(line.to_string());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
         door.drain().await;
         let mut turns = Vec::new();
+        let mut index = 0u32;
         for (at, clip) in script.iter().enumerate() {
-            let seq = u32::try_from(at).unwrap() + 1;
-            let mut turn = say(&mut door, &call, seq, clip, pause).await;
+            let mut turn = match route {
+                Route::Old => {
+                    let seq = u32::try_from(at).unwrap() + 1;
+                    say_old(&mut door, &call, seq, clip, pause).await
+                }
+                Route::New => say_new(&mut door, &call, &mut index, clip).await,
+            };
             // The desk writes its line when its first clip goes out.
             tokio::time::sleep(Duration::from_millis(200)).await;
-            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if let Some((from, marks)) = desk_marks(&log, &call, seq) {
-                turn.from = from;
-                turn.desk = marks;
+            let log = log();
+            if let Some((from, verdict, marks)) = desk_marks(&log, &call, turn.seq) {
+                turn.marked(from, verdict, marks);
+            }
+            if let Some(route) = front_route(&log, &call, turn.seq) {
+                turn.route = route;
             }
             eprintln!(
-                "turn {seq} {}: handed {:?} words {:?}",
+                "turn {} {}: route {} handed {:?} words {:?} said {:?}",
+                turn.seq,
                 turn.clip,
+                turn.route,
                 turn.desk.get("handed"),
-                turn.words
+                turn.words,
+                turn.said
             );
             turns.push(turn);
-            tokio::time::sleep(BETWEEN_TURNS).await;
-            door.drain().await;
+            door.read_until(Instant::now() + BETWEEN_TURNS).await;
         }
+        let ledger = door
+            .call("teammate.tools", json!({"personaId": persona}))
+            .await;
         let _ = door.call("voice.call_end", json!({"callId": call})).await;
-        turns
+        let tools: Vec<String> = ledger["rows"].as_array().map_or_else(
+            || vec![format!("no ledger ({ledger})")],
+            |rows| {
+                rows.iter()
+                    .map(|row| {
+                        format!(
+                            "{}:{}",
+                            row["name"].as_str().unwrap_or_default(),
+                            row["state"].as_str().unwrap_or_default()
+                        )
+                    })
+                    .collect()
+            },
+        );
+        if !door.refused.is_empty() {
+            eprintln!("refused by the desk: {:?}", door.refused);
+        }
+        (turns, tools, warm)
     });
     let load_after = load();
     let header = format!(
-        "voice bench: {} turns, teammate ollama/{model}, hearing local/{stt}, voice local/phonon-31m-en, acknowledge {}, client pause {} ms\nload average before {load_before}, after {load_after}",
+        "voice bench: {} turns, path {}, local front {}, teammate ollama/{model}, hearing local/{stt}, voice local/phonon-31m-en, acknowledge {}, {}\nload average before {load_before}, after {load_after}\nfront: {}\nthe teammate held: {}",
         turns.len(),
+        match route {
+            Route::New => "new (desk ends turns, voice.listen in 40 ms pieces)",
+            Route::Old => "old (client ends turns)",
+        },
+        front
+            .as_deref()
+            .map_or("none".into(), |front| format!("ollama/{front}")),
         if acknowledge { "on" } else { "off" },
-        pause.as_millis()
+        match route {
+            Route::New => "the desk's pause".to_string(),
+            Route::Old => format!("client pause {} ms", pause.as_millis()),
+        },
+        warm.as_deref().unwrap_or("-"),
+        if tools.is_empty() {
+            "-".to_string()
+        } else {
+            tools.join(",")
+        },
     );
     let text = report(&turns, &header);
     println!("{text}");
@@ -629,7 +1054,7 @@ fn voice_bench() {
         std::fs::copy(&log_path, out.join("serve.log")).unwrap();
         println!("kept in {}", out.display());
     }
-    stop(server);
+    server.stop();
     assert!(
         turns.iter().any(|turn| turn.desk.contains_key("handed")),
         "no turn was answered aloud; see the desk's log"

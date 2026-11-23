@@ -1016,7 +1016,9 @@ failing on a turn (no first line within 8 seconds), the words go to the
 teammate as on any Turn by turn call, and the next turn tries the front
 again. A line asked for after a hand-off that fails ends the turn quietly:
 the work is running. Each turn logs `[voice] local front call=<id> seq=<n>
-route=… rounds=… tools=…`, never the words: `route` is `answer`, `lookup`,
+route=… rounds=… tools=… prompt=…`, never the words: `prompt` is, per
+model reply, the prompt tokens Ollama read that its cache did not hold, how
+long that took, and how long loading the model took; `route` is `answer`, `lookup`,
 `handoff`, `silent`, `refused` (work refused and nothing said), `failed`,
 or `fallback` with `why=` when the teammate answered instead. Its times are
 on the turn's `[voice] marks` line ([Timing](#timing)).

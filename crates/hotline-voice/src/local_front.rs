@@ -454,6 +454,7 @@ pub(crate) async fn round(
                     }
                 }
                 Step::Tool(call) => reading.written.calls.push(call),
+                Step::Done(cost) => log.costs.push(cost),
             }
         }
     };
@@ -712,12 +713,26 @@ impl Calls {
             _ => "silent",
         };
         eprintln!(
-            "[voice] local front call={id} seq={seq} route={route} rounds={} tools={} dropped_history={dropped}",
+            "[voice] local front call={id} seq={seq} route={route} rounds={} tools={} prompt={} dropped_history={dropped}",
             log.rounds,
             if log.tools.is_empty() {
                 "-".into()
             } else {
                 log.tools.join(",")
+            },
+            if log.costs.is_empty() {
+                "-".into()
+            } else {
+                log.costs
+                    .iter()
+                    .map(|cost| {
+                        format!(
+                            "{}tok/{}ms/load{}ms",
+                            cost.prompt_tokens, cost.prompt_ms, cost.load_ms
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
             },
         );
         // A turn said nothing of its own: its marks line is written now, so
@@ -867,6 +882,8 @@ pub(crate) struct TurnLog {
     tools: Vec<String>,
     handed: bool,
     looked: bool,
+    /// What each round cost, as Ollama reported it.
+    costs: Vec<ollama::Cost>,
 }
 
 /// A turn the local front left to the teammate, and why.

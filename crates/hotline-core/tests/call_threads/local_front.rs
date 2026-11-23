@@ -538,3 +538,27 @@ async fn a_refused_hand_off_the_model_is_quiet_about_is_still_said() {
     assert_eq!(briefs(&desk), [] as [String; 0]);
     desk.hang_up(&call, thread_sub).await;
 }
+
+/// A lookup the model then says nothing about is not left in silence: the
+/// model is asked once for its words, and they are said.
+#[tokio::test]
+async fn a_lookup_answered_with_nothing_is_asked_for_its_words() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        let last = messages.last().unwrap();
+        Ok(if last_is_tool(messages) {
+            vec![]
+        } else if text_of(last).contains("have said nothing") {
+            vec![says("Nothing about the harbour light yet.")]
+        } else {
+            vec![calls(
+                json!([{"function":{"name":"search_thread","arguments":{"query":"harbour light"}}}]),
+            )]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, "Is the harbour light fixed?").await;
+    said_until(&mut desk, voice, "Nothing about the harbour light yet.").await;
+    assert_eq!(local.lock().unwrap().streamed.len(), 3);
+    desk.hang_up(&call, thread_sub).await;
+}

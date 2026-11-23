@@ -58,6 +58,9 @@ const READY_WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
 /// person is not left in silence until the result.
 const SAY_A_LINE: &str = "You have said nothing yet: say one short line, in your own words, about what you are doing now. Do not say it is done.";
 
+/// Said to a model that looked something up and then wrote nothing.
+const SAY_WHAT_WAS_FOUND: &str = "[You looked that up and have said nothing. Tell the person what you found, or that you found nothing, in a sentence or two.]";
+
 /// The answer to a second hand-off in one turn: the person asked once.
 const HANDED_ALREADY: &str =
     "Work was already handed over on this turn. Say nothing more about it.";
@@ -599,6 +602,10 @@ impl Calls {
             let mut spoke = false;
             let mut handed = false;
             let mut refused: Option<String> = None;
+            // Whether the model chose silence, and whether it was asked for
+            // the words a lookup left it without.
+            let mut silenced = false;
+            let mut asked = false;
             for at in 0..ROUNDS {
                 let body = lock(&ready.context).request(&draft);
                 if at == 0 {
@@ -666,9 +673,21 @@ impl Calls {
                         (output, more)
                     };
                     again |= more;
+                    silenced |= name == REMAIN_SILENT;
                     draft.push(context::tool(name, &output));
                 }
-                if !again || interrupted.is_cancelled() {
+                if interrupted.is_cancelled() {
+                    break;
+                }
+                // A lookup the model then said nothing about leaves a person
+                // who asked a question in silence: it is asked once for its
+                // words (seen on 6 of 64 lookups on the voice bench).
+                if !again && !spoke && log.looked && !silenced && !asked && at + 1 < ROUNDS {
+                    asked = true;
+                    draft.push(context::user(SAY_WHAT_WAS_FOUND));
+                    continue;
+                }
+                if !again {
                     break;
                 }
             }

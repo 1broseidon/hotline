@@ -20,7 +20,7 @@ pub mod local;
 pub(crate) mod ollama;
 mod openai_shape;
 mod providers;
-mod wav;
+pub(crate) mod wav;
 pub(crate) mod xai;
 
 pub use clip::{MIN_GOODBYE_MS, billable_ms, plausible_goodbye};

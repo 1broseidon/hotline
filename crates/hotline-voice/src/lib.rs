@@ -7,6 +7,11 @@
 //! downward on the contract, support, store, room, tools and MCP client;
 //! it must never depend on `hotline-core` or Tauri.
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the local front will use the bank when wired")
+)]
+pub(crate) mod ack_bank;
 mod acknowledgement;
 mod call;
 pub mod call_room;

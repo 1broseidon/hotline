@@ -222,8 +222,12 @@ pub trait Speech: Send + Sync {
     /// to judge whether they sound finished (`endpoint.rs`); `None` when
     /// this listener cannot say for free and at once. Only the desk's own
     /// models draft: a paid or remote listener would charge or keep the
-    /// person waiting at every pause.
-    async fn draft(&self, _pcm: Vec<u8>) -> Option<String> {
+    /// person waiting at every pause. `pause` says the person is quiet,
+    /// since when, and whether the endpointer has marked the pause: a
+    /// listener that hears a turn a pause at a time cuts it only at a marked
+    /// one. The same listener then hears the turn's live audio
+    /// (`transcribe_live`) and may answer with its last draft.
+    async fn draft(&self, _pcm: Vec<u8>, _pause: Option<Pause>) -> Option<String> {
         None
     }
     /// Readies what hearing or speaking needs before anyone speaks, and
@@ -258,6 +262,16 @@ pub trait Speech: Send + Sync {
             }
         }
     }
+}
+
+/// A pause a turn's draft is asked in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    /// Where in the turn's audio the voice was last heard, in ms.
+    pub voiced_ms: u64,
+    /// Whether the endpointer has marked it (`MarkKind::Provisional`), or
+    /// the voice detector has only just let the voice go.
+    pub marked: bool,
 }
 
 /// What the owner's connected providers give the desk: one adapter to hear,

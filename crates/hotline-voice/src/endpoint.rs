@@ -165,6 +165,12 @@ impl Endpointer {
         self.window().1 == Reason::Finished
     }
 
+    /// When the open turn's voice was last heard, as its next mark will
+    /// report it: a click does not move it.
+    pub fn last_voice(&self) -> Option<u64> {
+        self.open.and(self.last_voice)
+    }
+
     /// Whether a turn is open: started and not yet committed.
     pub fn in_turn(&self) -> bool {
         self.open.is_some()

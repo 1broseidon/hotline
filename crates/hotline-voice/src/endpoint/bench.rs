@@ -270,7 +270,7 @@ async fn a_draft_on_parakeet_v3_at_several_turn_lengths() {
             .collect()
     };
     // Loaded once, as a call loads it at its start.
-    ears.draft(pcm(&["Daniel-fin2"])).await;
+    ears.draft(pcm(&["Daniel-fin2"]), None).await;
     for keys in [
         &["Daniel-fin2"][..],
         &["Karen-fin0"],
@@ -284,7 +284,7 @@ async fn a_draft_on_parakeet_v3_at_several_turn_lengths() {
         let mut words = None;
         for _ in 0..5 {
             let started = std::time::Instant::now();
-            words = ears.draft(audio.clone()).await;
+            words = ears.draft(audio.clone(), None).await;
             costs.push(started.elapsed().as_millis() as i64);
         }
         let words = words.unwrap_or_default();
@@ -342,7 +342,7 @@ async fn one_word_answers_on_both_parakeets() {
                 let mut audio = vec![0u8; before * 32];
                 audio.extend(pcm);
                 audio.extend(vec![0u8; after * 32]);
-                let words = ears.draft(audio).await.unwrap_or_default();
+                let words = ears.draft(audio, None).await.unwrap_or_default();
                 let wanted = name.rsplit('-').next().unwrap().to_lowercase();
                 if words.to_lowercase().contains(&wanted) {
                     heard += 1;

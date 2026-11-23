@@ -311,6 +311,30 @@ its recognizer: it sends the final words with `voice.text` for the
 committed `seq`, and the desk takes the turn with them, or as last drafted
 if they have not come in 1.5 s.
 
+The desk's own models hear an audio turn a pause at a time
+(`speech/local/live.rs`), since each decode reads its whole clip again (on
+Parakeet v3 about 65 ms a second of speech under load). When Silero lets a
+voice go inside a turn, about 100 ms after the last sound, the desk hears the
+segment since the last pause: from 250 ms before its first sound, found by
+level, to 150 ms after its last, with 200 ms of digital silence either side
+when it is shorter than 1.5 s, in place of the room's noise (Parakeet
+English: 100 ms either side and no silence, which it hears better). The provisional
+mark that follows for the same voice keeps that segment; voice back before it
+drops it, and the next pause hears from the last kept cut. A turn is only cut
+at a marked pause. The turn's words are its segments joined: a full stop
+ending a segment that is not the last is dropped and the next word lowered,
+unless it is a name the model listens for, "I", a day or a month. At the
+commit, a turn with no voice since its last marked pause is that pause's
+draft, word for word, with nothing heard again; voice after it (a turn cut at
+20 s) is heard as one more segment, and a turn whose segments heard nothing
+though there was voice is heard whole once. A turn no pause was marked in is
+heard whole, as before. Each decode logs its audio and what was heard:
+
+```text
+[voice] draft local/parakeet-tdt-0.6b-v3: 6.2s of turn, 1.9s heard in 74ms
+[voice] transcribe local/parakeet-tdt-0.6b-v3: 6.9s of audio, 0.0s heard in 0ms
+```
+
 The provisional, resumed and commit marks are published on the desk
 (`Calls::endpoints`) for work that starts early at a provisional mark; it
 must make no sound, record nothing and run no tool before the commit.

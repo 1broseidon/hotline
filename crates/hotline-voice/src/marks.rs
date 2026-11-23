@@ -11,8 +11,9 @@
 //! client ends its own turns, the last voiced frame is the commit less the
 //! pause the client says it waited (`silenceMs`); a client that reports none
 //! (an older phone) leaves no clock zero, and its line is anchored at the
-//! commit instead (`from=commit`). Speculation will add `spec`. Each mark is
-//! absent until something sets it.
+//! commit instead (`from=commit`). A turn the local front started early says
+//! what became of that (`spec`), and its model and voice marks may then come
+//! before the commit. Each mark is absent until something sets it.
 //!
 //! Whether the person spoke again within two seconds of the commit decides
 //! whether commit can come sooner, and it is known only after this line is
@@ -30,11 +31,7 @@ use super::TurnTiming;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-/// What became of a turn's speculative start, once there is one.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "speculation sets it; until then only tests do")
-)]
+/// What became of a turn's speculative start (`local_front::speculate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spec {
     /// The committed words were the ones speculated on, and its work was kept.
@@ -111,16 +108,18 @@ impl Marks {
         self.pauses.push(pause);
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "speculation calls it; until then only tests do")
-    )]
     pub(crate) fn mark_spec(&mut self, spec: Spec) {
         self.spec = Some(spec);
     }
 
     pub(crate) fn mark_tts_first(&mut self) {
         self.tts_first.get_or_insert_with(Instant::now);
+    }
+
+    /// The voice had the first audio ready at `at`: before the commit, for
+    /// a clip a turn started early made and held.
+    pub(crate) fn mark_tts_ready(&mut self, at: Instant) {
+        self.tts_first.get_or_insert(at);
     }
 }
 

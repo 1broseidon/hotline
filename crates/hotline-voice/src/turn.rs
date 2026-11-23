@@ -443,6 +443,9 @@ impl Calls {
             return Ok(());
         }
         let text = text.trim().chars().take(8_000).collect::<String>();
+        // A local front's reply to these words may have started before the
+        // commit; on any way but the local front's, dropping it stops it.
+        let speculated = self.speculated(id, seq);
         // What a front relays, it heard: the call was shown and kept that.
         let relayed = matches!(source, TranscriptSource::Front);
         if !relayed {
@@ -506,7 +509,7 @@ impl Calls {
         }
         if target.is_some()
             && let Some(answered) = self
-                .local_turn(id, seq, &text, speech_cancel, &context.cancel)
+                .local_turn(id, seq, &text, speculated, speech_cancel, &context.cancel)
                 .await
         {
             routed(id, seq, "for the local front to answer");

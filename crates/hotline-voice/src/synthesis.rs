@@ -158,6 +158,23 @@ impl Calls {
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Result<(), String> {
+        self.say_reply_from(id, answers, reply, interrupted, ended, &Mutex::new(None))
+            .await
+    }
+
+    /// [`Self::say_reply`], with a clip already made for one sentence
+    /// (`made`: the sentence as it will arrive, trimmed, and its clip), as a
+    /// turn started early holds its first: when that sentence comes first,
+    /// its clip is sent at once instead of being synthesised again.
+    pub(super) async fn say_reply_from(
+        &self,
+        id: &str,
+        answers: &mut mpsc::Receiver<String>,
+        reply: &Mutex<Reply>,
+        interrupted: &CancellationToken,
+        ended: &CancellationToken,
+        made: &Mutex<Option<(String, Clip)>>,
+    ) -> Result<(), String> {
         type SynthFuture<'a> =
             Pin<Box<dyn Future<Output = (String, String, Result<Clip, String>)> + Send + 'a>>;
         let mut failure: Option<String> = None;
@@ -294,6 +311,22 @@ impl Calls {
                         }
                         Ok(())
                     });
+                    if in_flight.is_empty()
+                        && let Some((_, clip)) = lock(made).take_if(|(made, _)| made == sentence)
+                    {
+                        self.emit(
+                            id,
+                            VoiceEvent::Said {
+                                id: line.clone(),
+                                text,
+                            },
+                        );
+                        self.voiced(id, &Ok::<(), String>(()));
+                        self.voice_ready(id, &line);
+                        self.clip(id, &line, index, false, &clip, Some(interrupted), Words::sentence(sentence));
+                        index += 1;
+                        continue;
+                    }
                     if *streaming && services.tts.streams_chunks() {
                         self.emit(
                             id,

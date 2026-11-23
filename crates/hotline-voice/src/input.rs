@@ -295,6 +295,8 @@ impl Calls {
         if call.utterance_pending {
             return Err("The previous utterance is still being handled.".into());
         }
+        // Input for another turn, typed or heard, ends a speculation.
+        call.unspeculate_other(seq, "input");
         let speech = CancellationToken::new();
         // A front speaks for itself; only the person's input is heard
         // and answered by the pipeline's providers.

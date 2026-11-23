@@ -739,8 +739,15 @@ impl Call {
         if state == VoiceState::Ended {
             self.keep_front_speech();
         }
-        if matches!(state, VoiceState::Held | VoiceState::Ended) && self.withdraw_call_admission() {
-            self.answering = None;
+        if matches!(state, VoiceState::Held | VoiceState::Ended) {
+            self.unspeculate(if state == VoiceState::Held {
+                "held"
+            } else {
+                "ended"
+            });
+            if self.withdraw_call_admission() {
+                self.answering = None;
+            }
         }
         self.state = state;
         self.reason = reason;

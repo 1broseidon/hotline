@@ -1024,6 +1024,33 @@ long that took, and how long loading the model took; `route` is `answer`, `looku
 or `fallback` with `why=` when the teammate answered instead. Its times are
 on the turn's `[voice] marks` line ([Timing](#timing)).
 
+On a call whose turns the desk ends from the microphone, the local front
+starts each turn early (`local_front/speculate.rs`; `"speculate": false` in
+`localFront` turns it off). At the endpointer's provisional mark, once the
+desk's own model has drafted the words of the pause, the model is sent the
+committed list and the draft as one more user message, and its reply is read
+as a turn reads it: cut into units, the first made into sound when the
+call's voice costs nothing, all of it held. Until the commit nothing of it is
+said, shown, kept on the call or run: no line, no event a client renders
+but where the turn began, no state change, no tool, read-only lookups
+included, and the committed list is untouched, so a speculation thrown away
+leaves the next request byte for byte what it would have been. It is thrown
+away when the person carries on (the resumed mark), the call is held or
+ends, other input arrives, or a newer draft with other words replaces it;
+one runs at a time. At the commit, if the committed words are the draft's
+(case, spacing and punctuation aside) and the request it sent is the one the
+turn would send now, it is kept: its clip goes out at once, its units and
+any held tool call follow in order, and the committed words, not the draft,
+join the list. Otherwise it is dropped and the turn starts from the
+committed words. The marks line says `spec=hit`, `miss` or `cancelled`, and
+the model's and voice's marks may come before `commit`. Each speculation
+logs one `[voice] spec` line when it goes, never its words: what became of
+it and why, when it was sent after the provisional mark, its first token,
+unit and clip after that, and what Ollama says its reply cost. It spends
+nothing: the local front runs on this machine, and a paid voice is not asked
+for the held clip. A call that hears the client's words (`voice.partial`)
+does not speculate.
+
 The model is chosen by the scripted deck run as text through this prompt
 (`cargo test -p hotline-voice local_front::deck -- --ignored --nocapture`):
 it fails if it does not hand work over, stops work it was asked to change,

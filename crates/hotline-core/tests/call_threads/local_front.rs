@@ -4,17 +4,21 @@ use std::sync::Mutex;
 /// What the scripted Ollama was asked: streamed turns, and the rest (the
 /// warm-up and the unpin).
 #[derive(Default)]
-struct Asked {
-    streamed: Vec<Value>,
-    other: Vec<Value>,
+pub(super) struct Asked {
+    pub(super) streamed: Vec<Value>,
+    pub(super) other: Vec<Value>,
 }
 
 /// The model's next reply for a turn's messages: its lines, or an HTTP status.
-type Reply = Arc<dyn Fn(&[Value]) -> Result<Vec<Value>, u16> + Send + Sync>;
+pub(super) type Reply = Arc<dyn Fn(&[Value]) -> Result<Vec<Value>, u16> + Send + Sync>;
 
 /// A scripted Ollama: `/api/show` answers `show`, a warm-up takes `warm`,
 /// and each streamed turn is answered by `reply`. Every request is kept.
-async fn local_model(show: Value, warm: Duration, reply: Reply) -> (String, Arc<Mutex<Asked>>) {
+pub(super) async fn local_model(
+    show: Value,
+    warm: Duration,
+    reply: Reply,
+) -> (String, Arc<Mutex<Asked>>) {
     let asked = Arc::new(Mutex::new(Asked::default()));
     let kept = asked.clone();
     let app = axum::Router::new()
@@ -65,15 +69,15 @@ async fn local_model(show: Value, warm: Duration, reply: Reply) -> (String, Arc<
     (base, asked)
 }
 
-fn says(text: &str) -> Value {
+pub(super) fn says(text: &str) -> Value {
     json!({"message":{"role":"assistant","content":text},"done":false})
 }
 
-fn calls(tools: Value) -> Value {
+pub(super) fn calls(tools: Value) -> Value {
     json!({"message":{"role":"assistant","content":"","tool_calls":tools},"done":false})
 }
 
-fn local() -> Value {
+pub(super) fn local() -> Value {
     json!({"capabilities":["completion","tools"],"details":{"family":"gemma4"}})
 }
 
@@ -98,7 +102,7 @@ async fn call_with(base: &str) -> (Desk, String, i64, i64) {
 }
 
 /// Every line said on the call until `last`, which is included.
-async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<String> {
+pub(super) async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<String> {
     let mut said = Vec::new();
     loop {
         let event = desk.event(voice, |event| event["type"] == "said").await;
@@ -111,7 +115,7 @@ async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<String> {
 }
 
 /// The teammate's work briefs: what it was handed from the call.
-fn briefs(desk: &Desk) -> Vec<String> {
+pub(super) fn briefs(desk: &Desk) -> Vec<String> {
     desk.requests
         .lock()
         .unwrap()
@@ -129,7 +133,7 @@ fn briefs(desk: &Desk) -> Vec<String> {
 }
 
 /// The person's words for the scripted teammate: what it answers.
-fn asking(words: &str, result: &str) -> String {
+pub(super) fn asking(words: &str, result: &str) -> String {
     format!(
         "{words}\nREPLY_JSON {}",
         serde_json::to_string(&format!("<spoken>{result}</spoken>")).unwrap()

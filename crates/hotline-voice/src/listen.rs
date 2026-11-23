@@ -622,6 +622,7 @@ impl Calls {
                     self.ask_draft(call, listener);
                 }
                 MarkKind::Resumed => {
+                    call.unspeculate("resumed");
                     listener.resumed += 1;
                     listener.pause = None;
                     listener.draft += 1;
@@ -791,6 +792,7 @@ impl Calls {
                     && let Some(words) = &words
                 {
                     listener.judge(words, None, Some(english_model));
+                    this.speculate(call, seq, words, listener.provisional_at);
                 }
                 // Only in a pause: a draft asked while the voice is on would
                 // judge half a sentence.

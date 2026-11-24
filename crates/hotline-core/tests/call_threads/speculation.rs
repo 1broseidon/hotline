@@ -25,11 +25,17 @@ struct Script {
 }
 
 #[derive(Default)]
-struct Ears(Mutex<Script>);
+struct Ears {
+    script: Mutex<Script>,
+    /// Every draft asked: when, and whether its pause had been marked.
+    asked: Mutex<Vec<(std::time::Instant, bool)>>,
+    /// How long a draft asked at the mark takes, when it is slow.
+    marked_ms: u64,
+}
 
 impl Ears {
     fn say(&self, partial: &str, whole: &str, heard: &str) {
-        *self.0.lock().unwrap() = Script {
+        *self.script.lock().unwrap() = Script {
             partial: partial.into(),
             whole: whole.into(),
             heard: heard.into(),
@@ -47,13 +53,25 @@ impl Speech for Ears {
         }
     }
     async fn transcribe(&self, _: Clip) -> Result<String, SpeechError> {
-        Ok(self.0.lock().unwrap().heard.clone())
+        Ok(self.script.lock().unwrap().heard.clone())
     }
     async fn speak(&self, _: &str) -> Result<Clip, SpeechError> {
         Err(SpeechError::WrongJob)
     }
-    async fn draft(&self, pcm: Vec<u8>) -> Option<String> {
-        let script = self.0.lock().unwrap();
+    async fn draft(
+        &self,
+        pcm: Vec<u8>,
+        pause: Option<hotline_voice::speech::Pause>,
+    ) -> Option<String> {
+        let marked = pause.is_some_and(|pause| pause.marked);
+        self.asked
+            .lock()
+            .unwrap()
+            .push((std::time::Instant::now(), marked));
+        if marked && self.marked_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(self.marked_ms)).await;
+        }
+        let script = self.script.lock().unwrap();
         Some(if pcm.len() / 32 < HALF_MS {
             script.partial.clone()
         } else {
@@ -62,9 +80,17 @@ impl Speech for Ears {
     }
 }
 
-/// The call's voice: the desk's own, which costs nothing, or a paid one.
+/// The call's voice: the desk's own, or a hosted one, on a subscription or
+/// paid for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Own,
+    Subscription,
+    Paid,
+}
+
 struct Voice {
-    free: bool,
+    kind: Kind,
     spoken: AtomicUsize,
 }
 
@@ -72,10 +98,18 @@ struct Voice {
 impl Speech for Voice {
     fn id(&self) -> SpeechId {
         SpeechId {
-            provider_id: if self.free { "local" } else { "test" }.into(),
+            provider_id: match self.kind {
+                Kind::Own => "local",
+                Kind::Subscription => "xai-subscription",
+                Kind::Paid => "test",
+            }
+            .into(),
             model_id: "voice".into(),
             voice: None,
         }
+    }
+    fn is_subscription(&self) -> bool {
+        self.kind == Kind::Subscription
     }
     async fn transcribe(&self, _: Clip) -> Result<String, SpeechError> {
         Err(SpeechError::WrongJob)
@@ -104,10 +138,24 @@ struct Line {
 }
 
 async fn line(reply: Reply, free: bool, speculate: bool) -> Line {
+    line_with(reply, free, speculate, Ears::default()).await
+}
+
+async fn line_with(reply: Reply, free: bool, speculate: bool, ears: Ears) -> Line {
+    line_in(
+        reply,
+        if free { Kind::Own } else { Kind::Paid },
+        speculate,
+        ears,
+    )
+    .await
+}
+
+async fn line_in(reply: Reply, kind: Kind, speculate: bool, ears: Ears) -> Line {
     let (base, model) = local_model(local(), Duration::ZERO, reply).await;
-    let ears = Arc::new(Ears::default());
+    let ears = Arc::new(ears);
     let spoken = Arc::new(Voice {
-        free,
+        kind,
         spoken: AtomicUsize::new(0),
     });
     let mut desk = open_with(
@@ -537,14 +585,16 @@ async fn a_speculation_on_other_words_is_never_said() {
     line.hang_up().await;
 }
 
-/// Test 7, spend. On a call whose voice is paid for, a speculation thrown
-/// away asked the voice for nothing: the only spend a speculation could
-/// make, since the local front runs on this machine, is a clip made ahead.
-/// On a voice that costs nothing the clip is made, and held.
+/// Test 7, spend, and words that may be thrown away stay on the machine.
+/// A speculation thrown away asked a hosted voice, paid or on a
+/// subscription, for nothing: its words never left the desk, and nothing
+/// was spent (the local front runs on this machine, so a clip made ahead is
+/// the only spend a speculation could make). The desk's own voice makes the
+/// first clip ahead, and holds it.
 #[tokio::test]
-async fn a_speculation_spends_nothing_on_a_paid_voice() {
-    for free in [false, true] {
-        let mut line = line(okay(), free, true).await;
+async fn a_speculation_asks_only_the_desks_own_voice_before_the_commit() {
+    for kind in [Kind::Paid, Kind::Subscription, Kind::Own] {
+        let mut line = line_in(okay(), kind, true, Ears::default()).await;
         line.ears
             .say("Check the", "Check the runners.", "Check the runners.");
         let mut audio = quiet(500);
@@ -559,8 +609,8 @@ async fn a_speculation_spends_nothing_on_a_paid_voice() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(
             line.spoken.spoken.load(Ordering::SeqCst),
-            usize::from(free),
-            "free voice: {free}"
+            usize::from(kind == Kind::Own),
+            "{kind:?}"
         );
         assert!(!line.seen().await.iter().any(|seen| seen == "clip"));
         line.hang_up().await;
@@ -636,7 +686,7 @@ async fn carrying_on_or_holding_the_call_closes_the_models_stream() {
     let (base, asked, closed) = open_ended_model().await;
     let ears = Arc::new(Ears::default());
     let voice = Arc::new(Voice {
-        free: true,
+        kind: Kind::Own,
         spoken: AtomicUsize::new(0),
     });
     let mut desk = open_with(
@@ -677,7 +727,7 @@ async fn carrying_on_or_holding_the_call_closes_the_models_stream() {
         voice: -1,
         ears,
         spoken: Arc::new(Voice {
-            free: true,
+            kind: Kind::Own,
             spoken: AtomicUsize::new(0),
         }),
         model: Arc::default(),
@@ -716,5 +766,137 @@ async fn carrying_on_or_holding_the_call_closes_the_models_stream() {
         closed.load(Ordering::SeqCst) == 2
     })
     .await;
+    line.hang_up().await;
+}
+
+/// A pause whose words were drafted when Silero let the voice go, ahead of
+/// the provisional mark, starts one speculation, at the mark, on those words:
+/// not before it, and not again when the draft asked at the mark (slow here)
+/// adopts them.
+#[tokio::test]
+async fn an_early_draft_starts_one_speculation_at_the_mark() {
+    let mut line = line_with(
+        okay(),
+        true,
+        true,
+        Ears {
+            marked_ms: 600,
+            ..Ears::default()
+        },
+    )
+    .await;
+    line.ears.say(
+        "Check the runners.",
+        "Check the runners.",
+        "Check the runners.",
+    );
+    let mut audio = quiet(500);
+    audio.extend(speech());
+    line.hear(&audio).await;
+    // Quiet 40 ms at a time, as the window sends it, until the mark asks
+    // its draft: until then nothing has been asked of the model.
+    let mut sent = 0;
+    loop {
+        line.hear(&quiet(40)).await;
+        sent += 40;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let asked = line.ears.asked.lock().unwrap().clone();
+        if asked.iter().any(|(_, marked)| *marked) {
+            break;
+        }
+        assert!(
+            line.streamed().is_empty(),
+            "the model was asked before the mark: {asked:?}"
+        );
+        assert!(sent < 1_000, "no provisional mark: {asked:?}");
+    }
+    let asked = line.ears.asked.lock().unwrap().clone();
+    let (early, mark) = (
+        asked[0],
+        asked.iter().find(|(_, marked)| *marked).unwrap().0,
+    );
+    assert!(
+        !early.1 && early.0 < mark,
+        "a draft ahead of the mark: {asked:?}"
+    );
+    // Started at the mark on the early words, while the mark's own draft is
+    // still being heard.
+    soon("the model is asked at the mark", || {
+        line.streamed().len() == 1
+    })
+    .await;
+    assert!(mark.elapsed() < Duration::from_millis(600));
+    line.hear(&quiet(1_300)).await;
+    line.said_until("Okay.").await;
+    let streamed = line.streamed();
+    assert_eq!(streamed.len(), 1, "one speculation, kept at the commit");
+    assert_eq!(last_words(&streamed[0]), "Check the runners.");
+    line.hang_up().await;
+}
+
+/// A line said on the call between the provisional mark and the commit (the
+/// teammate's result) changes the request the turn would send: the
+/// speculation started without it is a miss, never said, and the turn
+/// starts again with the line in its request.
+#[tokio::test]
+async fn a_line_said_before_the_commit_makes_the_speculation_a_miss() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        let last = text_of(messages.last().unwrap());
+        Ok(if messages.last().unwrap()["role"] == "tool" {
+            vec![]
+        } else if messages
+            .iter()
+            .any(|message| text_of(message).contains("Said on the call"))
+        {
+            vec![says("I saw the result.")]
+        } else if last.starts_with("Check the runners.") {
+            vec![
+                says("I'll check. "),
+                calls(json!([{"function":{"name":"work_on_it","arguments":{"words":"check"}}}])),
+            ]
+        } else {
+            vec![says("I did not see it.")]
+        })
+    });
+    let mut line = line(reply, true, true).await;
+    let gate = line.desk.root.path().join("release-result");
+    let result = "The runners are green.";
+    let work = format!(
+        "{}\nCALL list_teammates {{}}\nWAIT_FOR {}",
+        asking("Check the runners.", result),
+        gate.display()
+    );
+    line.ears.say(&work, &work, &work);
+    let mut audio = quiet(500);
+    audio.extend(speech());
+    audio.extend(quiet(1_300));
+    line.hear(&audio).await;
+    line.said_until("I'll check.").await;
+    // The teammate is working; the person speaks again, and pauses.
+    line.ears
+        .say("Anything else?", "Anything else?", "Anything else?");
+    let asked = line.streamed().len();
+    let mut audio = quiet(300);
+    audio.extend(speech());
+    audio.extend(quiet(250));
+    line.hear(&audio).await;
+    until(&line.model, |model| model.streamed.len() > asked).await;
+    // The result is said before the commit.
+    std::fs::write(&gate, "").unwrap();
+    line.said_until(result).await;
+    line.hear(&quiet(1_300)).await;
+    let said = line.said_until("I saw the result.").await;
+    assert!(
+        !said.iter().any(|said| said == "I did not see it."),
+        "{said:?}"
+    );
+    let turn: Vec<Value> = line.streamed()[asked..]
+        .iter()
+        .filter(|request| last_words(request) == "Anything else?")
+        .cloned()
+        .collect();
+    assert_eq!(turn.len(), 2, "the speculation and the turn started again");
+    let told = |request: &Value| request.to_string().contains("Said on the call");
+    assert!(!told(&turn[0]) && told(&turn[1]));
     line.hang_up().await;
 }

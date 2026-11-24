@@ -20,12 +20,14 @@
 //! in order; otherwise it is a miss, dropped, and the turn starts again.
 //!
 //! The local front runs on this machine and costs nothing, so a speculation
-//! is never paid for; the call's voice is asked for the held clip only when
-//! it costs nothing too.
+//! is never paid for. The held clip is made only by the desk's own voice:
+//! words that may be thrown away never leave the machine before the commit,
+//! for a hosted voice, subscription or paid, makes its clips at release, as
+//! a turn that did not speculate does.
 
-use super::super::speech::{Clip, Speech};
+use super::super::speech::{Clip, Speech, SpeechId, local};
 use super::super::synthesis::playable;
-use super::super::{Call, Calls, Hold, TurnTiming, ledger, lock, spoken};
+use super::super::{Call, Calls, Hold, TurnTiming, lock, spoken};
 use super::{LocalFront, Mark, TurnLog, Written, round};
 use hotline_contract::VoiceState;
 use serde_json::Value;
@@ -179,6 +181,12 @@ impl Calls {
     /// local front ready, has speculation turned off, is held or over, or
     /// the draft is empty; and nothing new when the words are the ones
     /// already being speculated on.
+    ///
+    /// Speculation spends nothing because the local front only runs on this
+    /// machine (`local_front::on_this_machine`, `ollama::on_device`). If a
+    /// hosted model is ever allowed in the front slot, speculation must be
+    /// off for it, or each one counted against the Chat budget and stopped
+    /// when the budget is spent: a speculation thrown away was paid for.
     pub(crate) fn speculate(
         &self,
         call: &Call,
@@ -221,9 +229,9 @@ impl Calls {
             call.speech_line.pending.clone(),
             words,
         );
+        // Built under the calls lock: about 40 µs at the history cap.
         let body = lock(&ready.context).request(&messages);
-        let tts = call.speech_services.tts.clone();
-        let free = tts.is_subscription() || ledger::tts_usd(&tts.id().provider_id, 1_000) == 0.0;
+        let voice = self.held_voice(call);
         let stop = call.cancel.child_token();
         let (out, held) = mpsc::unbounded_channel();
         let times = Arc::new(Mutex::new(Times::default()));
@@ -232,7 +240,7 @@ impl Calls {
             local.http.clone(),
             local.config.server.clone(),
             body.clone(),
-            free.then_some(tts),
+            voice,
             times.clone(),
             sent,
             out,
@@ -256,6 +264,23 @@ impl Calls {
             out: held,
             _stop: stop.drop_guard(),
         });
+    }
+
+    /// What makes a speculation's held clip: the desk's own voice, never a
+    /// hosted one, and not the call's adapter, whose turn stopwatch
+    /// (`TurnClock`) a clip made before the commit would stop for the wrong
+    /// turn, but a fresh one in the same voice with no clock, as the
+    /// acknowledgement bank makes its clips. Services injected for tests
+    /// keep no clock and speak as they are.
+    fn held_voice(&self, call: &Call) -> Option<HeldVoice> {
+        let id = call.speech_services.tts.id();
+        if id.provider_id != local::PROVIDER_ID {
+            return None;
+        }
+        Some(match &self.injected {
+            Some(_) => HeldVoice::Ready(call.speech_services.tts.clone()),
+            None => HeldVoice::Desk(self.room.speech_root().to_path_buf(), id),
+        })
     }
 
     /// What committed turn `seq` finds of its speculation: taken, so that
@@ -370,14 +395,39 @@ pub(super) fn outcome(
     });
 }
 
+/// The voice a held clip is made in ([`Calls::held_voice`]).
+enum HeldVoice {
+    /// The desk's own voice `id`, made fresh from the models under `root`.
+    Desk(std::path::PathBuf, SpeechId),
+    Ready(Arc<dyn Speech>),
+}
+
+impl HeldVoice {
+    async fn open(self) -> Option<Arc<dyn Speech>> {
+        let (root, id) = match self {
+            HeldVoice::Ready(voice) => return Some(voice),
+            HeldVoice::Desk(root, id) => (root, id),
+        };
+        let name = id.voice.clone();
+        let model = tokio::task::spawn_blocking(move || {
+            local::installed(&root)
+                .into_iter()
+                .find(|model| model.engine == local::Engine::Phonon && model.id == id.model_id)
+        })
+        .await
+        .ok()??;
+        Some(Arc::new(local::LocalVoice::new(model, name.as_deref())))
+    }
+}
+
 /// The speculation itself: one model reply, read as a turn reads it, its
-/// first speakable unit synthesised by `tts` when given, all of it sent to
-/// `out` and nowhere else.
+/// first speakable unit synthesised in `voice` when given, all of it sent
+/// to `out` and nowhere else.
 async fn run(
     http: reqwest::Client,
     server: String,
     body: Value,
-    tts: Option<Arc<dyn Speech>>,
+    voice: Option<HeldVoice>,
     times: Arc<Mutex<Times>>,
     sent: Instant,
     out: mpsc::UnboundedSender<Out>,
@@ -399,6 +449,11 @@ async fn run(
         written
     };
     let hold = async {
+        // Opened while the model reads its prompt.
+        let tts = match voice {
+            Some(voice) => voice.open().await,
+            None => None,
+        };
         let mut first = true;
         while let Some(unit) = said.recv().await {
             let text = spoken::speech_text(unit.trim());

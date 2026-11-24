@@ -117,6 +117,9 @@ pub(crate) struct Listener {
     /// The pause under way, if it has had its provisional mark: when the
     /// voice before it was last heard, on the listening clock.
     pause: Option<u64>,
+    /// Words drafted when Silero let the voice go, before the pause had its
+    /// provisional mark: what a local front starts on at the mark.
+    early: Option<String>,
     /// Bumped at every provisional and resumed mark: a draft heard for an
     /// earlier pause is not this one's.
     draft: u64,
@@ -178,6 +181,7 @@ impl Listener {
             provisional: None,
             resumed: 0,
             pause: None,
+            early: None,
             draft: 0,
             events: broadcast::channel(32).0,
             wake: Arc::new(Notify::new()),
@@ -303,6 +307,7 @@ impl Listener {
         self.provisional = None;
         self.resumed = 0;
         self.pause = None;
+        self.early = None;
         self.draft += 1;
         self.redraft = false;
         self.provisional_at = None;
@@ -619,7 +624,11 @@ impl Calls {
                         listener.endpointer.unjudge();
                         listener.judged = None;
                     }
+                    let early = listener.early.take();
                     self.ask_draft(call, listener);
+                    if let (Some(words), Some(seq)) = (early, listener.turn) {
+                        self.speculate(call, seq, &words, listener.provisional_at);
+                    }
                 }
                 MarkKind::Resumed => {
                     call.unspeculate("resumed");
@@ -754,6 +763,9 @@ impl Calls {
         let Some(stt) = call.speech_services.stt.clone() else {
             return;
         };
+        // A new draft is asked: what an earlier one heard ahead of the mark
+        // no longer stands for this pause.
+        listener.early = None;
         if listener.drafting {
             listener.redraft = true;
             return;
@@ -792,7 +804,13 @@ impl Calls {
                     && let Some(words) = &words
                 {
                     listener.judge(words, None, Some(english_model));
-                    this.speculate(call, seq, words, listener.provisional_at);
+                    // A local front starts on a pause's words at its mark,
+                    // never before: words that land ahead of it wait there.
+                    if listener.pause.is_some() {
+                        this.speculate(call, seq, words, listener.provisional_at);
+                    } else {
+                        listener.early = Some(words.clone());
+                    }
                 }
                 // Only in a pause: a draft asked while the voice is on would
                 // judge half a sentence.

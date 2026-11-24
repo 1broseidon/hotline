@@ -174,6 +174,18 @@ pub(crate) async fn once(
     Ok(body)
 }
 
+/// The warm-up requests, one after the other ([`super::context::Committed::warm_requests`]).
+pub(crate) async fn warm(
+    http: &reqwest::Client,
+    server: &str,
+    bodies: &[Value],
+) -> Result<(), String> {
+    for body in bodies {
+        once(http, server, body, WARM_LIMIT).await?;
+    }
+    Ok(())
+}
+
 /// Lets the model go back to Ollama's usual idle timeout once the call is
 /// over. With the call's own context size, which Ollama would otherwise
 /// reload the model to change, just to set a timer.

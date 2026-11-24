@@ -1001,8 +1001,13 @@ acknowledgement and the call assistant's rewrite are not used on these
 turns: the local model's own first line is the acknowledgement.
 
 Its prompt (`front_prompt::local_instructions`, about 710 tokens with its
-tools) and tools are fixed for the call and read once when the call starts,
-with the model kept loaded (`keep_alive`) and thinking off. Ollama keeps one
+tools) and tools are fixed for the call and read when the call starts,
+with the model kept loaded (`keep_alive`) and thinking off. The warm-up is
+sent twice, with placeholders that differ from their first token, and again
+after a history drop: Gemma 4's sliding-window layers cannot be cut back
+past about 1,024 tokens, so Ollama's MLX runner reuses a longer cached
+prompt only where two requests parted, and a single warm-up left the first
+turn reading the whole prompt again. Ollama keeps one
 `keep_alive` per model, set by the last request: two calls on one model
 share the pin, and the first to end lets it go to five minutes, with the
 call's own context size so that letting go does not reload the model. Each turn only

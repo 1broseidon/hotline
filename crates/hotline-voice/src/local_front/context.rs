@@ -62,13 +62,24 @@ impl Committed {
         })
     }
 
-    /// Reads the committed list through once, so the next turn finds it
-    /// cached: the same request with a placeholder turn and one token out.
-    pub(crate) fn warm_request(&self) -> Value {
-        let mut body = self.request(&[user("[The call is connected.]")]);
-        body["stream"] = json!(false);
-        body["options"]["num_predict"] = json!(1);
-        body
+    /// Reads the committed list through, so the next turn finds it cached:
+    /// the same request with a placeholder turn and one token out, twice,
+    /// the placeholders differing from their first token. Gemma 4's
+    /// sliding-window layers (about 1,024 tokens) cannot be cut back to an
+    /// earlier point of a longer cached sequence, so Ollama's MLX runner
+    /// reuses one only where it kept a copy: where two requests it was sent
+    /// parted. After one warm-up the first turn, parting from it where the
+    /// person's words begin, read the whole prompt again whenever it was
+    /// longer than the window (prompt read ~350 ms against ~40 ms on 26b at
+    /// 1.7k tokens, as after a history drop); the second warm-up parts
+    /// there, so every turn finds the copy.
+    pub(crate) fn warm_requests(&self) -> [Value; 2] {
+        ["[The call is connected.]", "Connected."].map(|placeholder| {
+            let mut body = self.request(&[user(placeholder)]);
+            body["stream"] = json!(false);
+            body["options"]["num_predict"] = json!(1);
+            body
+        })
     }
 
     /// Appends a finished turn. True when the history passed its cap and its
@@ -203,18 +214,26 @@ mod tests {
     }
 
     #[test]
-    fn the_warm_up_reads_the_same_prefix_and_writes_one_token() {
+    fn the_warm_up_reads_the_same_prefix_twice_parting_where_a_turn_does() {
         let mut list = list();
         list.commit(vec![user("Hello."), assistant("Hi.", &[])]);
-        let warm = list.warm_request();
         let real = list.request(&[user("Fix it.")]);
-        assert_eq!(
-            warm["messages"].as_array().unwrap()[..3],
-            real["messages"].as_array().unwrap()[..3]
-        );
-        assert_eq!(warm["tools"], real["tools"]);
-        assert_eq!(warm["options"]["num_ctx"], real["options"]["num_ctx"]);
-        assert_eq!(warm["options"]["num_predict"], 1);
-        assert_eq!(warm["stream"], false);
+        let warm = list.warm_requests();
+        for warm in &warm {
+            assert_eq!(
+                warm["messages"].as_array().unwrap()[..3],
+                real["messages"].as_array().unwrap()[..3]
+            );
+            assert_eq!(warm["tools"], real["tools"]);
+            assert_eq!(warm["options"]["num_ctx"], real["options"]["num_ctx"]);
+            assert_eq!(warm["options"]["num_predict"], 1);
+            assert_eq!(warm["stream"], false);
+        }
+        // The placeholders differ from their first character on.
+        let words: Vec<&str> = warm
+            .iter()
+            .map(|warm| warm["messages"][3]["content"].as_str().unwrap())
+            .collect();
+        assert_ne!(words[0].chars().next(), words[1].chars().next());
     }
 }

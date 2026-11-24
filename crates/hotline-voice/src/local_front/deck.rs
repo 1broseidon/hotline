@@ -142,9 +142,14 @@ async fn deck(model: &str) -> Tally {
     let mut tally = Tally::default();
     for run in 0..runs {
         let mut context = Committed::new(model, system.clone(), tools.clone());
-        ollama::once(&http, &server, &context.warm_request(), ollama::WARM_LIMIT)
-            .await
-            .expect("the model warms");
+        ollama::once(
+            &http,
+            &server,
+            &context.warm_requests()[0],
+            ollama::WARM_LIMIT,
+        )
+        .await
+        .expect("the model warms");
         let mut looked_up = String::new();
         for (words, expected, also) in DECK {
             let mut draft = vec![context::user(words)];
@@ -352,9 +357,14 @@ async fn local_front_live_turns() {
     let system = local_instructions("Ada", "Warm, brisk and precise.", Some("George"));
     let mut context = Committed::new(&model, system, schema_for(|_| true));
     let warm = Instant::now();
-    let warmed = ollama::once(&http, &server, &context.warm_request(), ollama::WARM_LIMIT)
-        .await
-        .unwrap();
+    let warmed = ollama::once(
+        &http,
+        &server,
+        &context.warm_requests()[0],
+        ollama::WARM_LIMIT,
+    )
+    .await
+    .unwrap();
     eprintln!(
         "{model}: warm {}ms, prompt {} tokens",
         warm.elapsed().as_millis(),

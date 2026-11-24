@@ -289,9 +289,10 @@ async fn a_model_that_runs_off_the_machine_is_no_local_front() {
 /// to the teammate at once, and the next turn, once it is warm, to the front.
 #[tokio::test]
 async fn a_turn_does_not_wait_for_the_warm_up() {
+    // Two warm-up requests, two seconds each: four seconds of warm-up.
     let (base, _local) = local_model(
         local(),
-        Duration::from_secs(4),
+        Duration::from_secs(2),
         Arc::new(|_: &[Value]| Ok(vec![says("Loud and clear.")])),
     )
     .await;

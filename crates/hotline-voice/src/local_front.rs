@@ -211,13 +211,7 @@ impl LocalFront {
         // while this warms is still told to the front.
         let (_, mut events) = calls.subscribe(id)?;
         ollama::on_device(&self.http, &self.config.server, &self.config.model).await?;
-        ollama::once(
-            &self.http,
-            &self.config.server,
-            &context.warm_request(),
-            ollama::WARM_LIMIT,
-        )
-        .await?;
+        ollama::warm(&self.http, &self.config.server, &context.warm_requests()).await?;
         let others = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
         let heard = others.clone();
         tokio::spawn(async move {
@@ -759,11 +753,9 @@ impl Calls {
         // what was heard of a cut reply comes as a note on the next turn.
         let dropped = lock(&ready.context).commit(draft);
         if dropped {
-            let body = lock(&ready.context).warm_request();
+            let bodies = lock(&ready.context).warm_requests();
             let (http, server) = (local.http.clone(), local.config.server.clone());
-            tokio::spawn(
-                async move { ollama::once(&http, &server, &body, ollama::WARM_LIMIT).await },
-            );
+            tokio::spawn(async move { ollama::warm(&http, &server, &bodies).await });
         }
         let reply = std::mem::take(&mut *lock(&reply));
         let said = !reply.text.is_empty();

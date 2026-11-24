@@ -39,6 +39,7 @@ use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
 use super::realtime::WORK_ON_IT;
 use super::record::Speaker;
+use super::routing::Route;
 use super::{Calls, Reply, lock};
 use context::Committed;
 use hotline_contract::VoiceEvent;
@@ -73,6 +74,25 @@ const HANDED_ALREADY: &str =
 /// Said, as the teammate, when the person asked for work, the call refused
 /// it and the model said nothing about that.
 const NOT_STARTED: &str = "I couldn't start that. Ask me again in a moment.";
+
+/// The note the model is given after the person's words when they were a
+/// bare stop and nothing was running: the desk sent nothing. "On this call",
+/// because a teammate's own jobs and subagents can outlive the turn the call
+/// waited on (`hotline-core` `session/jobs.rs`), and those are not what the
+/// call knows as running. A note, not a
+/// stop call and its answer: on the voice bench, a stop call the model was
+/// shown as its own, answered "nothing was stopped", was still spoken as
+/// "I've stopped everything." on five of six calls; this note, 0 of 60 in a
+/// replay of the same context.
+pub const NOTHING_RUNNING: &str =
+    "[There's nothing running on this call to stop. Say so in a few words.]";
+
+/// Said, as the teammate, after the desk stopped work on a bare stop and the
+/// model gave nothing; and when there was nothing to stop, or the stop was
+/// refused.
+const STOPPED: &str = "I've stopped.";
+const NOTHING_TO_STOP: &str = "There's nothing running on this call to stop.";
+const NOT_STOPPED: &str = "I couldn't stop that.";
 
 /// The read-only lookups a local front may hold, each with the short
 /// description its prompt budget allows. A desk tool not listed here is not
@@ -361,7 +381,75 @@ pub(crate) struct Written {
     named: Option<&'static str>,
 }
 
+/// Single words a promise may open after: "Sure, I'll draft it."
+const PROMISE_OPENERS: [&str; 16] = [
+    "okay",
+    "ok",
+    "sure",
+    "alright",
+    "right",
+    "great",
+    "yes",
+    "yeah",
+    "yep",
+    "absolutely",
+    "certainly",
+    "perfect",
+    "fine",
+    "then",
+    "so",
+    "now",
+];
+
+/// Whether a reply's first sentence opens with a promise to act: "I'll",
+/// "I will" or "I'm going to", after at most one of [`PROMISE_OPENERS`].
+/// On the voice bench every such reply with no tool call behind it was a
+/// promise nothing kept ("I'll book that car for nine thirty.").
+pub(crate) fn opens_with_a_promise(said: &str) -> bool {
+    let Some(first) = crate::spoken::sentences(said).into_iter().next() else {
+        return false;
+    };
+    let words: Vec<String> = first
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\''))
+                .to_string()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let from = usize::from(
+        words
+            .first()
+            .is_some_and(|word| PROMISE_OPENERS.contains(&word.as_str())),
+    );
+    match &words[from.min(words.len())..] {
+        [first, ..] if first == "i'll" => true,
+        [first, second, ..] if first == "i" && second == "will" => true,
+        [first, second, third, ..] if first == "i'm" && second == "going" && third == "to" => true,
+        _ => false,
+    }
+}
+
 impl Written {
+    /// A reply that promised work ([`opens_with_a_promise`]) and called no
+    /// tool, nor named one: it is taken as a call to `work_on_it`, so the
+    /// desk hands the person's words over and the promise is kept. Its line
+    /// is already said; a hand-off that is refused or queued is answered to
+    /// the model, which says so.
+    pub(crate) fn promise_as_work(&mut self) -> bool {
+        if !self.calls.is_empty()
+            || self.named.is_some()
+            || !opens_with_a_promise(&self.spoken.join(" "))
+        {
+            return false;
+        }
+        self.calls
+            .push(json!({"function": {"name": WORK_ON_IT, "arguments": {}}}));
+        true
+    }
+
     /// The reply as the model's own message: its calls, including one it
     /// only named, and, when it named one, only the words that were said.
     fn message(&mut self) -> Value {
@@ -508,6 +596,71 @@ fn handed_action(arguments: &Value, heard: &str) -> &'static str {
     }
 }
 
+/// A bare stop the desk handled before the model saw the turn. With work
+/// running, the turn's draft carries the stop as the model's own call and
+/// its answer, so the model speaks from what was done; with none, a note
+/// that nothing was running ([`NOTHING_RUNNING`]). Any call the model makes
+/// for work on this turn is answered the same.
+pub(crate) struct DeskStop {
+    messages: Vec<Value>,
+    answer: String,
+    running: bool,
+    /// The desk stopped work: something was running and it ended.
+    stopped: bool,
+}
+
+impl DeskStop {
+    /// A stop of the person's words `heard`, sent by the desk with work
+    /// running, and `answer`, what came of it.
+    pub(crate) fn sent(heard: &str, answer: String, stopped: bool) -> Self {
+        let arguments = json!({"words": heard, "action": "stop"});
+        Self {
+            messages: vec![
+                context::assistant(
+                    "",
+                    &[json!({"function": {"name": WORK_ON_IT, "arguments": arguments}})],
+                ),
+                context::tool(WORK_ON_IT, &answer),
+            ],
+            answer,
+            running: true,
+            stopped,
+        }
+    }
+
+    /// A bare stop with nothing running: nothing is sent.
+    pub(crate) fn nothing_running() -> Self {
+        Self {
+            messages: vec![context::user(NOTHING_RUNNING)],
+            answer: NOTHING_RUNNING.trim_matches(['[', ']']).into(),
+            running: false,
+            stopped: false,
+        }
+    }
+
+    pub(crate) fn messages(&self) -> &[Value] {
+        &self.messages
+    }
+
+    /// The turn's route in the log.
+    fn route(&self) -> &'static str {
+        match (self.running, self.stopped) {
+            (false, _) => "stop_none",
+            (true, true) => "stop",
+            (true, false) => "stop_refused",
+        }
+    }
+
+    /// What the call says when the model gives nothing.
+    fn fallback(&self) -> &'static str {
+        match (self.running, self.stopped) {
+            (false, _) => NOTHING_TO_STOP,
+            (true, true) => STOPPED,
+            (true, false) => NOT_STOPPED,
+        }
+    }
+}
+
 /// A lookup's arguments as the desk passes them: the list tools take none,
 /// and a search only its query, whatever else the model wrote.
 fn lookup_arguments(name: &str, arguments: &Value) -> Result<Value, String> {
@@ -524,13 +677,21 @@ impl Calls {
     /// Turn `seq` on a call with a local front: the person's words, `text`,
     /// answered by the local model, which may have started on them already
     /// (`speculated`). `None` when the call has no local front ready, for
-    /// the caller to hand the words over as before.
+    /// the caller to hand the words over as before. On [`Route::Stop`] the
+    /// desk sends the stop itself before the model sees the turn
+    /// ([`Self::desk_stop`]), and what it adds to the turn makes any reply
+    /// started early a miss.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one turn's call, words, early start, route and stops"
+    )]
     pub(super) async fn local_turn(
         self: &Arc<Self>,
         id: &str,
         seq: u32,
         text: &str,
         speculated: Speculated,
+        route: Route,
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Option<Result<(), String>> {
@@ -554,6 +715,10 @@ impl Calls {
             );
             return None;
         };
+        let desk = match route {
+            Route::Stop { running } => Some(self.desk_stop(&ready, id, text, running).await),
+            Route::Front | Route::Core => None,
+        };
         match self
             .local_reply(
                 &local,
@@ -562,12 +727,21 @@ impl Calls {
                 seq,
                 text,
                 speculated,
+                desk.as_ref(),
                 interrupted,
                 ended,
             )
             .await
         {
             Turn::Done(result) => Some(result),
+            // The stop is done and the words are on the call: they are not
+            // handed to the teammate as a turn, the call says what was done.
+            Turn::Without(why) if let Some(desk) = &desk => {
+                eprintln!(
+                    "[voice] call {id}: utterance {seq}: no words after the desk's stop: {why}"
+                );
+                Some(self.say(id, desk.fallback(), interrupted, ended).await)
+            }
             Turn::Without(why) => {
                 eprintln!(
                     "{}",
@@ -580,7 +754,7 @@ impl Calls {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "one turn's call, front, words and stops"
+        reason = "one turn's call, front, words, the desk's stop and stops"
     )]
     async fn local_reply(
         self: &Arc<Self>,
@@ -590,6 +764,7 @@ impl Calls {
         seq: u32,
         text: &str,
         speculated: Speculated,
+        desk: Option<&DeskStop>,
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Turn {
@@ -602,6 +777,9 @@ impl Calls {
             bridge.at_turn(seq);
         }
         let mut draft = self.local_words(ready, id, text);
+        if let Some(desk) = desk {
+            draft.extend(desk.messages().iter().cloned());
+        }
         // A turn started at the provisional mark on these words, with this
         // very request, is kept; any other is dropped and the turn starts now.
         let mut held = match speculated {
@@ -624,7 +802,10 @@ impl Calls {
         let (units, mut said) = mpsc::channel(8);
         let reply = Mutex::new(Reply::default());
         let started = Instant::now();
-        let mut log = TurnLog::default();
+        let mut log = TurnLog {
+            desk: desk.map(DeskStop::route),
+            ..TurnLog::default()
+        };
         let marks = |mark: Mark| {
             self.mark(id, |timing| match mark {
                 Mark::FirstToken => timing.mark_llm_spoken(),
@@ -636,7 +817,8 @@ impl Calls {
             // model's side ends.
             let units = units;
             let mut spoke = false;
-            let mut handed = false;
+            // A stop the desk handled is this turn's one hand-off.
+            let mut handed = desk.is_some();
             let mut refused: Option<String> = None;
             // Whether the model chose silence, and whether it was asked for
             // the words a lookup left it without.
@@ -673,7 +855,7 @@ impl Calls {
                 // Otherwise the person's words are on the call before
                 // anything is done with them, so work handed over reads
                 // them in the call so far.
-                if at == 0 {
+                if at == 0 && desk.is_none() {
                     self.front_heard(id, text);
                 }
                 let mut written = match written {
@@ -690,6 +872,11 @@ impl Calls {
                     Some(Ok(written)) => written,
                 };
                 spoke |= !written.spoken.is_empty();
+                // A promise of work with no tool behind it is made true: the
+                // desk hands the person's words over as work, as if called.
+                if desk.is_none() && log.tools.is_empty() && written.promise_as_work() {
+                    log.promised = true;
+                }
                 draft.push(written.message());
                 let mut again = false;
                 for call in &written.calls {
@@ -699,7 +886,8 @@ impl Calls {
                     // Only work the call took is handed over: a hand-off
                     // that was refused may be asked again, and is said.
                     let (output, more) = if name == WORK_ON_IT && handed {
-                        (HANDED_ALREADY.to_string(), false)
+                        let again = desk.map_or(HANDED_ALREADY, |desk| desk.answer.as_str());
+                        (again.to_string(), false)
                     } else {
                         let (output, more, handoff) = self
                             .local_tool(ready, name, arguments, text, spoke, ended)
@@ -770,6 +958,9 @@ impl Calls {
         let route = match &thought {
             Thought::Failed(_) => "failed",
             Thought::Refused(_) => "refused",
+            _ if let Some(desk) = log.desk => desk,
+            _ if log.promised && log.handed => "promise",
+            _ if log.promised => "promise_refused",
             _ if log.handed => "handoff",
             _ if log.looked => "lookup",
             _ if said => "answer",
@@ -825,6 +1016,25 @@ impl Calls {
         let own = lock(&ready.own).clone();
         let others = std::mem::take(&mut *lock(&ready.others));
         turn_messages(&own, others, self.take_interruption(id), text)
+    }
+
+    /// A bare stop, sent by the desk before the model sees the turn: with
+    /// work running, through the call's own `work_on_it` as the model would
+    /// send it; with none, nothing is sent and the model is told so. The
+    /// person's words go on the call first, so the stop follows them there.
+    async fn desk_stop(&self, ready: &Ready, id: &str, text: &str, running: bool) -> DeskStop {
+        self.front_heard(id, text);
+        if !running {
+            return DeskStop::nothing_running();
+        }
+        let handed = json!({"words": text, "action": "stop"}).to_string();
+        let (answer, _, handoff) = ready
+            .bridge
+            .lock()
+            .await
+            .answer_tool(WORK_ON_IT, &handed)
+            .await;
+        DeskStop::sent(text, answer, handoff == Handoff::Took)
     }
 
     /// Runs one tool the model called, after its reply has ended, and says
@@ -948,12 +1158,19 @@ enum Thought {
 /// say whether each has been marked.
 #[derive(Default)]
 pub(crate) struct TurnLog {
+    /// The desk's own route for the turn, a bare stop: `stop` when it
+    /// stopped work, `stop_none` when there was none to stop, `stop_refused`
+    /// when the call refused it.
+    desk: Option<&'static str>,
     first_token: Option<u128>,
     first_unit: Option<u128>,
     rounds: usize,
     tools: Vec<String>,
     handed: bool,
     looked: bool,
+    /// The reply promised work and called no tool, so the desk handed the
+    /// person's words over ([`Written::promise_as_work`]).
+    promised: bool,
     /// What each round cost, as Ollama reported it.
     costs: Vec<ollama::Cost>,
 }
@@ -1065,6 +1282,84 @@ mod tests {
             assert_eq!(handed_action(&stop, heard), "work", "{heard}");
         }
         assert_eq!(handed_action(&json!({"words": "x"}), "Stop."), "work");
+    }
+
+    #[test]
+    fn a_promise_is_a_first_sentence_that_opens_with_ill() {
+        for said in [
+            "I'll book that car for nine thirty.",
+            "Sure, I'll get that done for you.",
+            "Okay I will send it now.",
+            "I'm going to draft that.",
+            "I\u{2019}ll start some calm music for you.",
+            "I'll check that for you. It may take a moment.",
+        ] {
+            assert!(opens_with_a_promise(said), "{said}");
+        }
+        for said in [
+            "If you're ready, I'll get started on that.",
+            "That sounds great. I'll get started.",
+            "I can't play music.",
+            "Tomorrow I'll be in Berlin.",
+            "Let me check.",
+            "",
+        ] {
+            assert!(!opens_with_a_promise(said), "{said}");
+        }
+    }
+
+    /// A promise with no tool behind it becomes a call to hand the words
+    /// over; one with a tool, or a tool it named, is left as it is.
+    #[test]
+    fn a_promise_with_no_tool_is_taken_as_work() {
+        let (_, mut written) = read(&["I'll book that car. "]);
+        assert!(written.promise_as_work());
+        let message = written.message();
+        assert_eq!(
+            message["content"].as_str().map(str::trim),
+            Some("I'll book that car.")
+        );
+        assert_eq!(message["tool_calls"][0]["function"]["name"], WORK_ON_IT);
+        let (_, mut named) = read(&["I'll do it. ", "work_on_it"]);
+        assert!(!named.promise_as_work());
+        let (_, mut called) = read(&["I'll look. "]);
+        called
+            .calls
+            .push(json!({"function": {"name": "search_thread", "arguments": {}}}));
+        assert!(!called.promise_as_work());
+        let (_, mut plain) = read(&["I can't do that."]);
+        assert!(!plain.promise_as_work());
+    }
+
+    /// The desk's stop is the model's own call and its answer only when it
+    /// sent one; with nothing running the model is told so in a note.
+    #[test]
+    fn a_desk_stop_is_shown_to_the_model_as_what_it_did() {
+        let sent = DeskStop::sent("Stop.", "Stopped work on the note.".into(), true);
+        assert_eq!(
+            sent.messages()[0]["tool_calls"][0]["function"]["arguments"]["action"],
+            "stop"
+        );
+        assert_eq!(sent.messages()[1]["content"], "Stopped work on the note.");
+        assert_eq!((sent.route(), sent.fallback()), ("stop", STOPPED));
+        let refused = DeskStop::sent(
+            "Stop.",
+            "Work could not start: Resume the call first.".into(),
+            false,
+        );
+        assert_eq!(
+            (refused.route(), refused.fallback()),
+            ("stop_refused", NOT_STOPPED)
+        );
+        let none = DeskStop::nothing_running();
+        assert_eq!(none.messages().len(), 1);
+        assert_eq!(none.messages()[0]["role"], "user");
+        assert_eq!(none.messages()[0]["content"], NOTHING_RUNNING);
+        assert!(!none.stopped);
+        assert_eq!(
+            (none.route(), none.fallback()),
+            ("stop_none", NOTHING_TO_STOP)
+        );
     }
 
     #[test]

@@ -1134,6 +1134,13 @@ fn voice_bench() {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("report.tsv"), &text).unwrap();
         std::fs::copy(&log_path, out.join("serve.log")).unwrap();
+        // The call's own thread: what was said and what the teammate wrote,
+        // which the report shows only as said.
+        if let Ok(calls) = std::fs::read_dir(root.join("calls")) {
+            for call in calls.flatten() {
+                let _ = std::fs::copy(call.path(), out.join(call.file_name()));
+            }
+        }
         println!("kept in {}", out.display());
     }
     server.stop();

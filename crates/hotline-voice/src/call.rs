@@ -276,6 +276,8 @@ impl Calls {
                 caller_speaking: false,
                 voiced: Voiced::Silent,
                 listener: listener.take(),
+                last_line: None,
+                teammate_asked: None,
             });
             if let Some(wake) = calls
                 .iter()

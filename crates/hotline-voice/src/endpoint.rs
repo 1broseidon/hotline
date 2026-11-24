@@ -454,6 +454,15 @@ const DANGLING: &[&str] = &[
     "uhh", "um", "umm", "with", "your",
 ];
 
+/// The words of [`DANGLING`] that are prepositions, which a question that
+/// opens with one of [`QUESTION_WORDS`] may end on.
+const PREPOSITIONS: &[&str] = &[
+    "about", "at", "by", "for", "from", "in", "into", "like", "of", "on", "to", "with",
+];
+
+/// The words a question that strands its preposition opens with.
+const QUESTION_WORDS: &[&str] = &["what", "who", "whom", "whose", "which", "where", "how"];
+
 /// Words that are a whole turn on their own. Openers that usually lead into
 /// more ("okay", "yeah", "what", "so", "well", "wait") are not here.
 const COMPLETE_SINGLE: &[&str] = &[
@@ -509,7 +518,8 @@ const SHORT_UTTERANCE_WORDS: usize = 4;
 /// leading into more, a single word only if it is a whole answer. Either
 /// way, a sentence whose last words are "to" and a verb ("Remind me to
 /// call") is waiting for its object, and one ending on an article,
-/// conjunction, preposition or filler is unfinished whatever follows it.
+/// conjunction, preposition or filler is unfinished whatever follows it,
+/// a question mark included.
 pub fn looks_complete(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.ends_with("...") || trimmed.ends_with('…') {
@@ -529,11 +539,21 @@ pub fn looks_complete(text: &str) -> bool {
         return false;
     };
     let to_verb = words.len() >= 2 && words[words.len() - 2] == "to";
-    if trimmed.ends_with('?') || trimmed.ends_with('!') {
+    // A question that strands its preposition ("What is it for?", "Who is
+    // it from?") ends on it.
+    if trimmed.ends_with('?')
+        && QUESTION_WORDS.contains(&words[0].as_str())
+        && PREPOSITIONS.contains(&last.as_str())
+    {
         return true;
     }
+    // Before the question mark: a recognizer punctuates a hesitant draft as
+    // readily with `?` as with `.` ("can you look at the?").
     if DANGLING.contains(&last.as_str()) || to_verb {
         return false;
+    }
+    if trimmed.ends_with('?') || trimmed.ends_with('!') {
+        return true;
     }
     if trimmed.ends_with('.') {
         return true;

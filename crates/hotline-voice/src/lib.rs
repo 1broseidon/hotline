@@ -33,6 +33,7 @@ mod progress;
 pub mod realtime;
 mod record;
 mod replies;
+mod routing;
 pub mod speech;
 mod synthesis;
 mod turn;
@@ -73,6 +74,9 @@ const RETRY_LINE: &str = "Sorry, say that again.";
 /// latest words ends having said nothing aloud, as a failed or silent turn
 /// does: the call never just goes back to listening.
 pub const NOTHING_SAID: &str = "No answer came back. Check the chat.";
+/// Said for a teammate's reply on a call when all of it was left out as
+/// not speech (code, a table, key and value lines, markup, a link alone).
+const IN_THE_CHAT: &str = "The result is in the chat.";
 const ERROR_LINE: &str = "Voice keeps failing. Please continue by text.";
 const MAX_FAILURES: u8 = 3;
 const MAX_AUDIO: usize = 2 * 1024 * 1024;
@@ -589,6 +593,12 @@ pub struct Call {
     /// On a Turn by turn call that asked the desk to end its turns, where
     /// the person's turn stands ([`listen`]).
     listener: Option<listen::Listener>,
+    /// The line said last on the call, by anyone, as clients know it.
+    last_line: Option<String>,
+    /// The teammate's last reply said on the call, when it ended in a
+    /// question: with [`Call::last_line`], whether the person is answering
+    /// the teammate ([`routing`]).
+    teammate_asked: Option<String>,
 }
 
 /// What became of the sentences one step of a call sent its voice to say,
@@ -645,6 +655,24 @@ impl Call {
             && self.answering.is_some()
             && !self.utterance_pending
             && self.input.is_none()
+    }
+
+    /// What the desk routes a turn on a call with a local front by
+    /// ([`routing::route`]). Work is running when the call waits on a turn
+    /// of the teammate's ([`Call::answering`], which `work_on_it` and its
+    /// steering set) or has work queued behind another call: what
+    /// [`Calls::stop_work`] ends. `card` is read by the caller before the
+    /// person's words could settle it.
+    fn route_facts(&self, card: bool) -> routing::Facts {
+        routing::Facts {
+            working: self.answering.is_some()
+                || self
+                    .waiting_for_call
+                    .as_ref()
+                    .is_some_and(|wait| !wait.done.is_cancelled()),
+            card,
+            asked: self.teammate_asked.is_some() && self.teammate_asked == self.last_line,
+        }
     }
 
     /// A live call's work has been handed turn `seq`. It may steer the turn

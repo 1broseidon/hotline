@@ -55,6 +55,22 @@ async fn turn_by_turn_speaks_its_own_untagged_opening() {
     .await;
 }
 
+/// A line of a reply left out as not speech, a key a program wrote, is in
+/// the chat, and the call points to it there as it does for code.
+#[tokio::test]
+async fn turn_by_turn_points_to_a_line_it_left_unsaid() {
+    const KEYED: &str = "The reminder is set for four.\noutcome: type: done";
+    direct_call_uses_its_thread(
+        true,
+        KEYED,
+        "The reminder is set for four. You can review the result in our chat.",
+        KEYED,
+        Some("The reminder is set for four. You can review the result in our chat."),
+        "untagged",
+    )
+    .await;
+}
+
 /// Turn by turn uses the thread agent, gives it the speech contract and keeps
 /// both versions in that thread. Speech and text input share this path, and
 /// the turn is metered as the teammate's Chat work.

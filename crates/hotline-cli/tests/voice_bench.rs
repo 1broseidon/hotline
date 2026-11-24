@@ -900,6 +900,10 @@ fn voice_bench() {
         setting("HOTLINE_VOICE_BENCH_OLLAMA").unwrap_or_else(|| "http://127.0.0.1:11434".into());
     let acknowledge = setting("HOTLINE_VOICE_BENCH_ACK").as_deref() != Some("off");
     let speculate = setting("HOTLINE_VOICE_BENCH_SPEC").as_deref() != Some("off");
+    // Each run's teammate is new to Ollama, as a first call to a teammate
+    // is: the local front's prompt names its goal, and the same prompt run
+    // after run would be read from Ollama's cache before the call began.
+    let goal = format!("Answer on calls. (Bench run {}.)", uuid::Uuid::new_v4());
     let pause = Duration::from_millis(
         setting("HOTLINE_VOICE_BENCH_PAUSE").map_or(WINDOW_PAUSE_MS, |ms| ms.parse().unwrap()),
     );
@@ -967,7 +971,7 @@ fn voice_bench() {
         let created = door
             .call(
                 "persona.create",
-                json!({"draft": {"name": "Bench", "goal": "Answer on calls.", "cwd": root.join("workspace"), "backendId": "hotline", "modelId": format!("ollama/{model}"), "backgroundWork": false}}),
+                json!({"draft": {"name": "Bench", "goal": goal, "cwd": root.join("workspace"), "backendId": "hotline", "modelId": format!("ollama/{model}"), "backgroundWork": false}}),
             )
             .await;
         assert!(

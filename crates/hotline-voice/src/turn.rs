@@ -808,14 +808,19 @@ impl Calls {
                 let _ = sentences.send(IN_THE_CHAT.to_string()).await;
                 return;
             }
+            // A line left out as not speech is in the chat: pointed to as
+            // code and tables are.
+            let unsaid = spoken.withheld();
             let versions = spoken::versions(&whole);
             let written = versions.written;
             let written = self
                 .change(id, |call| Ok(call.conversation.result_text(&written)))
                 .unwrap_or(written);
-            if !speech.is_cancelled() && versions.spoken.as_deref() != Some(written.as_str()) {
+            if !speech.is_cancelled()
+                && (unsaid || versions.spoken.as_deref() != Some(written.as_str()))
+            {
                 let instruction = self.change(id, |call| {
-                    Ok(call.conversation.pointer(&written).then(|| {
+                    Ok(call.conversation.pointer_unsaid(&written, unsaid).then(|| {
                         format!("{} Only supply the brief contextual pointer now; the answer has already been spoken. Do not repeat it.", call.conversation.instruction(true))
                     }))
                 }).ok().flatten();

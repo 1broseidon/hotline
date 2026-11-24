@@ -698,12 +698,14 @@ pub fn without_control_tokens(sentence: &str) -> String {
 }
 
 /// Whether a sentence of a reply is not speech, and is left out when the
-/// reply is said on a call (the chat keeps it). A fixed rule, never a model,
-/// and it only removes: a key and value ("outcome: type: done", "Status:
-/// green"), markup alone, a link alone, or code (an inline code span alone,
-/// a shell line, an object of keys and values). A label before a sentence
-/// ("Note: the build passed.") is speech. Control tokens are taken out
-/// first ([`without_control_tokens`]).
+/// reply is said on a call (the chat keeps it, and the call points to it).
+/// A fixed rule, never a model, and it only removes: a key a program wrote
+/// and its value ("outcome: type: done", "tool_name: schedule"), markup
+/// alone, a link alone, or code (an inline code span alone, a shell line, an
+/// object of keys and values). A label a person writes is speech, with its
+/// value or a sentence after it ("Status: green", "Note: the build
+/// passed."). Control tokens are taken out first
+/// ([`without_control_tokens`]).
 pub fn not_speech(sentence: &str) -> bool {
     fn rule(pattern: &str) -> Regex {
         Regex::new(pattern).expect("fixed speech rule")
@@ -736,18 +738,10 @@ pub fn not_speech(sentence: &str) -> bool {
     let Some(found) = KEY_VALUE.captures(text) else {
         return false;
     };
+    // A key as a program writes one: one word, in lower case, snake case
+    // or camel case ("outcome", "tool_name", "requestId").
     let key = &found[1];
-    let value = found.get(2).map_or("", |value| value.as_str().trim());
-    // A key as a program writes one: a single word in lower case, or with
-    // `_` or an inner capital ("outcome", "tool_name", "requestId").
-    let identifier = !key.contains(' ')
-        && (key.chars().all(|c| !c.is_uppercase())
-            || key.contains('_')
-            || key.chars().skip(1).any(char::is_uppercase));
-    identifier
-        || (!value.is_empty()
-            && value.split_whitespace().count() <= 4
-            && !value.ends_with(['.', '!', '?']))
+    !key.contains(' ') && (key.starts_with(|c: char| c.is_ascii_lowercase()) || key.contains('_'))
 }
 
 /// What is sent to speech for a sentence: the words a person would say for
@@ -986,9 +980,7 @@ mod tests {
             "type: done",
             "tool_name: schedule",
             "requestId: 4f2a",
-            "Status: green",
-            "- Tests: 42 passed",
-            "**Status:** green",
+            "- state: failed",
             "</outcome>",
             "<channel|>",
             "<br/>",
@@ -1013,9 +1005,25 @@ mod tests {
             "Yes.",
             "3. Then we ship it.",
             "Two things:",
+            "Status: green",
+            "- Tests: 42 passed",
+            "Total: 42 dollars",
+            "**Status:** green",
         ] {
             assert!(!not_speech(speech), "{speech}");
         }
+        // A person's terse answer is said whole, facts and all.
+        assert_eq!(
+            said(&[
+                "<spoken>Here's where it stands.\nStatus: green\nTests: 42 passed\nTotal: 42 dollars</spoken>"
+            ]),
+            [
+                "Here's where it stands.",
+                "Status: green",
+                "Tests: 42 passed",
+                "Total: 42 dollars"
+            ]
+        );
         assert_eq!(
             said(&["Okay, I've set a reminder to call the dentist at four. outcome: type: done"]),
             ["Okay, I've set a reminder to call the dentist at four."]
@@ -1045,6 +1053,13 @@ mod tests {
         assert!(
             spoken.withheld(),
             "nothing was left, so the call says it is in the chat"
+        );
+        let mut terse = Spoken::streaming();
+        terse.push("Here's where it stands.\nStatus: green\n");
+        terse.finish();
+        assert!(
+            !terse.withheld(),
+            "nothing was left out, so nothing is pointed to"
         );
         let mut plain = Spoken::streaming();
         plain.push("It's done.");

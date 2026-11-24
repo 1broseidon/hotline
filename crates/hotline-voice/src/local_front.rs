@@ -566,10 +566,6 @@ impl DeskStop {
         &self.messages
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        self.stopped
-    }
-
     /// The turn's route in the log.
     fn route(&self) -> &'static str {
         match (self.running, self.stopped) {
@@ -1181,7 +1177,7 @@ mod tests {
         assert_eq!(none.messages().len(), 1);
         assert_eq!(none.messages()[0]["role"], "user");
         assert_eq!(none.messages()[0]["content"], NOTHING_RUNNING);
-        assert!(!none.stopped());
+        assert!(!none.stopped);
         assert_eq!(
             (none.route(), none.fallback()),
             ("stop_none", NOTHING_TO_STOP)

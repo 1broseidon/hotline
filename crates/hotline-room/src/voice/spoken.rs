@@ -374,7 +374,8 @@ impl Spoken {
     /// ([`not_speech`]) is neither.
     fn gate(&mut self, sentences: Vec<String>, out: &mut Vec<String>) {
         for sentence in sentences {
-            if not_speech(&sentence) {
+            let sentence = without_control_tokens(&sentence);
+            if sentence.is_empty() || not_speech(&sentence) {
                 self.dropped = true;
                 continue;
             }
@@ -686,12 +687,23 @@ fn common_in_order(a: &[String], b: &[String]) -> usize {
     row[b.len()]
 }
 
+/// A sentence less the control tokens a model leaks into its text
+/// (`<channel|>`, `<|"|>`): markup, removed before the sentence is judged
+/// or said ("No invoices were found.<channel|>" is said without it).
+pub fn without_control_tokens(sentence: &str) -> String {
+    static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"<\|[^<>\n]{0,40}\|>|<[A-Za-z_]{1,30}\|>").expect("fixed control token")
+    });
+    CONTROL.replace_all(sentence, "").trim().to_string()
+}
+
 /// Whether a sentence of a reply is not speech, and is left out when the
 /// reply is said on a call (the chat keeps it). A fixed rule, never a model,
 /// and it only removes: a key and value ("outcome: type: done", "Status:
-/// green"), markup alone or a model's control token (`<channel|>`), a link
-/// alone, or code alone (an inline code span, a JSON object, a shell line).
-/// A label before a sentence ("Note: the build passed.") is speech.
+/// green"), markup alone, a link alone, or code (an inline code span alone,
+/// a shell line, an object of keys and values). A label before a sentence
+/// ("Note: the build passed.") is speech. Control tokens are taken out
+/// first ([`without_control_tokens`]).
 pub fn not_speech(sentence: &str) -> bool {
     fn rule(pattern: &str) -> Regex {
         Regex::new(pattern).expect("fixed speech rule")
@@ -703,13 +715,11 @@ pub fn not_speech(sentence: &str) -> bool {
         )
     });
     static TAG: LazyLock<Regex> = LazyLock::new(|| rule(r"<[^<>\n]{1,80}>"));
-    static CONTROL: LazyLock<Regex> =
-        LazyLock::new(|| rule(r"<\|[^<>\n]{0,40}>|<[A-Za-z_]{1,30}\|>"));
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         rule(r"(?i)^[<(\[]?(?:https?://|www\.)\S+?[>)\]]?[.,;:]?$|^\[[^\]\n]*\]\([^)\s]+\)[.,;:]?$")
     });
     static CODE: LazyLock<Regex> = LazyLock::new(|| {
-        rule(r#"^`[^`]+`[.,;:]?$|^\{.*[:"].*\}[.,;]?$|^\[\s*[\[{"].*\][.,;]?$|^\$\s+\S"#)
+        rule(r#"^`[^`]+`[.,;:]?$|\{[^{}\n]*[:=][^{}\n]*\}|^\[\s*[\[{"].*\][.,;]?$|^\$\s+\S"#)
     });
     let text = sentence.trim();
     let text = ITEM.replace(text, "");
@@ -717,7 +727,7 @@ pub fn not_speech(sentence: &str) -> bool {
     if text.is_empty() {
         return false;
     }
-    if CONTROL.is_match(text) || LINK.is_match(text) || CODE.is_match(text) {
+    if LINK.is_match(text) || CODE.is_match(text) {
         return true;
     }
     if TAG.is_match(text) && !TAG.replace_all(text, "").chars().any(char::is_alphanumeric) {
@@ -979,16 +989,15 @@ mod tests {
             "Status: green",
             "- Tests: 42 passed",
             "**Status:** green",
-            "<channel|>",
-            "(Waiting state established in previous turn.)<channel|>",
-            "<|end|>",
             "</outcome>",
+            "<channel|>",
             "<br/>",
             "https://example.com/pr/12",
             "<https://example.com/pr/12>",
             "[the PR](https://example.com/pr/12)",
             "`cargo test -p hotline-voice`",
             r#"{"type": "done"}"#,
+            "outcome{type:call,message:Failed to send the note.,state:failed}",
             "$ make check",
         ] {
             assert!(not_speech(junk), "{junk}");
@@ -1015,8 +1024,20 @@ mod tests {
             said(&["<spoken>It's done.\nstatus: ok\nhttps://example.com/x</spoken>"]),
             ["It's done."]
         );
+        // A model's control token is markup: taken out, and the words kept
+        // (the voice bench dropped "No invoices were found..." whole once).
+        assert_eq!(
+            said(&["No invoices were found in your inbox.<channel|>"]),
+            ["No invoices were found in your inbox."]
+        );
+        assert_eq!(
+            said(&[
+                "I found that Dana is not a teammate in this room.\noutcome{type:<|\"|>call<|\"|>,message:<|\"|>Failed to send the note.<|\"|>,state:<|\"|>failed<|\"|>}"
+            ]),
+            ["I found that Dana is not a teammate in this room."]
+        );
         let mut spoken = Spoken::streaming();
-        let mut out = spoken.push("outcome:\n  type: done\n");
+        let mut out = spoken.push("outcome:\n  type: done\n<channel|>\n");
         match spoken.finish() {
             Ending::Spoken(rest) | Ending::Untagged(rest) => out.extend(rest),
         }

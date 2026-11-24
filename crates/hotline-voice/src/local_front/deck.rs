@@ -344,7 +344,7 @@ async fn deck(model: &str) -> Tally {
             let mut chose = Vec::new();
             if let Some(desk) = &desk {
                 draft.extend(desk.messages().iter().cloned());
-                if desk.stopped() {
+                if desk.stopped {
                     chose.push(Stop);
                 }
             }

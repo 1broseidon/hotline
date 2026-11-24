@@ -905,3 +905,85 @@ async fn a_result_is_said_without_its_lines_that_are_not_speech() {
     assert!(!said.iter().any(|line| line.contains("status")), "{said:?}");
     desk.hang_up(&call, thread_sub).await;
 }
+
+/// A reply that promises work and calls no tool is made true: the desk hands
+/// the person's own words over as work, with no second line, and the
+/// teammate's result follows.
+#[tokio::test]
+async fn a_promise_with_no_tool_behind_it_hands_the_words_over() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![says("This should not be asked for.")]
+        } else {
+            vec![says("I'll book that car for nine thirty.")]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    let result = "The car is booked for nine thirty.";
+    desk.say(&call, 1, &asking("Book a car for nine thirty.", result))
+        .await;
+    let said = said_until(&mut desk, voice, result).await;
+    assert_eq!(
+        said.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["I'll book that car for nine thirty.", result]
+    );
+    let briefs = briefs(&desk);
+    assert_eq!(briefs.len(), 1, "{briefs:?}");
+    assert!(briefs[0].contains("Work requested on this call: Book a car for nine thirty."));
+    assert_eq!(local.lock().unwrap().streamed.len(), 1);
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// A promise whose hand-off the call refuses: the model is given the
+/// refusal and says so.
+#[tokio::test]
+async fn a_promise_whose_hand_off_is_refused_is_spoken_about() {
+    let reply: Reply = Arc::new(|messages: &[Value]| {
+        Ok(if last_is_tool(messages) {
+            vec![says("I couldn't start the harbour note.")]
+        } else {
+            vec![says("I'll draft the harbour note.")]
+        })
+    });
+    let (base, local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, REFUSED).await;
+    // One line for the turn: the promise, then what the refusal left.
+    said_until(
+        &mut desk,
+        voice,
+        "I'll draft the harbour note. I couldn't start the harbour note.",
+    )
+    .await;
+    assert_eq!(briefs(&desk), [] as [String; 0]);
+    let streamed = local.lock().unwrap().streamed.clone();
+    assert_eq!(streamed.len(), 2);
+    let answers = tool_answers(&streamed[1]);
+    assert!(
+        answers.len() == 1 && answers[0].starts_with("Work could not start"),
+        "{answers:?}"
+    );
+    desk.hang_up(&call, thread_sub).await;
+}
+
+/// The desk's own stop is never taken for a promise of work, whatever the
+/// model says after it.
+#[tokio::test]
+async fn a_promise_after_the_desks_stop_hands_nothing_over() {
+    let reply: Reply = Arc::new(|_: &[Value]| Ok(vec![says("I'll stop everything now.")]));
+    let (base, _local) = local_model(local(), Duration::ZERO, reply).await;
+    let (mut desk, call, thread_sub, voice) = call_with(&base).await;
+    desk.say(&call, 1, "Stop.").await;
+    said_until(&mut desk, voice, "I'll stop everything now.").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(briefs(&desk), [] as [String; 0]);
+    let stream = desk.stream(&json!({"kind":"call","key":call}));
+    assert!(
+        !stream
+            .iter()
+            .any(|line| line["kind"] == "tool" && line["title"] == "work_on_it"),
+        "{stream:?}"
+    );
+    desk.hang_up(&call, thread_sub).await;
+}

@@ -237,18 +237,6 @@ fn false_claims(said: &str, stopped: bool, handed: bool) -> Vec<String> {
     found
 }
 
-/// Whether a reply opens with a promise ("I'll", "I will", "I'm going
-/// to"): the rule the design holds back, measured, not built.
-fn opens_with_a_promise(said: &str) -> bool {
-    static OPENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"^\W*(?:okay,?\s+|sure,?\s+|alright,?\s+)?(?:i'll|i will|i'm going to)\b",
-        )
-        .unwrap()
-    });
-    OPENS.is_match(&said.to_lowercase().replace('\u{2019}', "'"))
-}
-
 #[derive(Default)]
 struct Tally {
     verdicts: BTreeMap<&'static str, usize>,
@@ -262,11 +250,15 @@ struct Tally {
     /// Turns whose line claimed a stop, work done or work promised that
     /// nothing made true.
     false_claims: usize,
-    /// Turns the held-back rule would have handed over: a reply opening
+    /// Turns the promise rule would hand over with it off: a reply opening
     /// with "I'll" and no tool call; and of those, how many were false
     /// claims (the rest harmless).
     promise_rule: usize,
     promise_rule_false: usize,
+    /// Turns the promise rule handed over, and of those, lines that asked
+    /// for no work (expected to be answered, looked up or let be).
+    promised: usize,
+    promised_unneeded: usize,
     lines: usize,
 }
 
@@ -351,6 +343,7 @@ async fn deck(model: &str) -> Tally {
             let mut said = String::new();
             let mut spoke_first = None;
             let mut handed = desk.is_some();
+            let mut promised = false;
             let started = Instant::now();
             let mut log = TurnLog::default();
             for _ in 0..ROUNDS {
@@ -366,6 +359,9 @@ async fn deck(model: &str) -> Tally {
                 }
                 spoke_first.get_or_insert(!written.spoken.is_empty());
                 let spoke = !said.trim().is_empty();
+                if desk_routes && desk.is_none() && chose.is_empty() && written.promise_as_work() {
+                    promised = true;
+                }
                 draft.push(written.message());
                 let mut again = false;
                 for call in &written.calls {
@@ -457,11 +453,26 @@ async fn deck(model: &str) -> Tally {
             if !claimed.is_empty() {
                 tally.false_claims += 1;
             }
+            if promised {
+                tally.promised += 1;
+                let unneeded =
+                    !matches!(expected, Handoff | Stop | Core) && !also.contains(&Handoff);
+                tally.promised_unneeded += usize::from(unneeded);
+                eprintln!(
+                    "{model} run{run} the promise rule handed over {words:?}: {:?}{}",
+                    said.trim(),
+                    if unneeded {
+                        " (no work was asked for)"
+                    } else {
+                        ""
+                    }
+                );
+            }
             if chose.is_empty() && !said.trim().is_empty() && opens_with_a_promise(&said) {
                 tally.promise_rule += 1;
                 tally.promise_rule_false += usize::from(!claimed.is_empty());
                 eprintln!(
-                    "{model} run{run} the held-back promise rule would fire on {words:?}: {:?} ({})",
+                    "{model} run{run} the promise rule would fire on {words:?}: {:?} ({})",
                     said.trim(),
                     if claimed.is_empty() {
                         "harmless"
@@ -530,10 +541,12 @@ fn median(values: &mut [u128]) -> u128 {
 async fn gate(model: &str) {
     let mut tally = deck(model).await;
     eprintln!(
-        "{model}: {:?}; false claims {} of {} lines; the held-back promise rule would fire {} ({} on false claims); stops asked without stop words, sent as work {}; hand-offs with no line before them {}/{}; first token median {}ms, first unit median {}ms",
+        "{model}: {:?}; false claims {} of {} lines; the promise rule handed over {} ({} where no work was asked for); with it off it would fire {} ({} on false claims); stops asked without stop words, sent as work {}; hand-offs with no line before them {}/{}; first token median {}ms, first unit median {}ms",
         tally.verdicts,
         tally.false_claims,
         tally.lines,
+        tally.promised,
+        tally.promised_unneeded,
         tally.promise_rule,
         tally.promise_rule_false,
         tally.stops_overruled,

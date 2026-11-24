@@ -376,7 +376,75 @@ pub(crate) struct Written {
     named: Option<&'static str>,
 }
 
+/// Single words a promise may open after: "Sure, I'll draft it."
+const PROMISE_OPENERS: [&str; 16] = [
+    "okay",
+    "ok",
+    "sure",
+    "alright",
+    "right",
+    "great",
+    "yes",
+    "yeah",
+    "yep",
+    "absolutely",
+    "certainly",
+    "perfect",
+    "fine",
+    "then",
+    "so",
+    "now",
+];
+
+/// Whether a reply's first sentence opens with a promise to act: "I'll",
+/// "I will" or "I'm going to", after at most one of [`PROMISE_OPENERS`].
+/// On the voice bench every such reply with no tool call behind it was a
+/// promise nothing kept ("I'll book that car for nine thirty.").
+pub(crate) fn opens_with_a_promise(said: &str) -> bool {
+    let Some(first) = crate::spoken::sentences(said).into_iter().next() else {
+        return false;
+    };
+    let words: Vec<String> = first
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '\''))
+                .to_string()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let from = usize::from(
+        words
+            .first()
+            .is_some_and(|word| PROMISE_OPENERS.contains(&word.as_str())),
+    );
+    match &words[from.min(words.len())..] {
+        [first, ..] if first == "i'll" => true,
+        [first, second, ..] if first == "i" && second == "will" => true,
+        [first, second, third, ..] if first == "i'm" && second == "going" && third == "to" => true,
+        _ => false,
+    }
+}
+
 impl Written {
+    /// A reply that promised work ([`opens_with_a_promise`]) and called no
+    /// tool, nor named one: it is taken as a call to `work_on_it`, so the
+    /// desk hands the person's words over and the promise is kept. Its line
+    /// is already said; a hand-off that is refused or queued is answered to
+    /// the model, which says so.
+    pub(crate) fn promise_as_work(&mut self) -> bool {
+        if !self.calls.is_empty()
+            || self.named.is_some()
+            || !opens_with_a_promise(&self.spoken.join(" "))
+        {
+            return false;
+        }
+        self.calls
+            .push(json!({"function": {"name": WORK_ON_IT, "arguments": {}}}));
+        true
+    }
+
     /// The reply as the model's own message: its calls, including one it
     /// only named, and, when it named one, only the words that were said.
     fn message(&mut self) -> Value {
@@ -761,6 +829,11 @@ impl Calls {
                     Some(Ok(written)) => written,
                 };
                 spoke |= !written.spoken.is_empty();
+                // A promise of work with no tool behind it is made true: the
+                // desk hands the person's words over as work, as if called.
+                if desk.is_none() && log.tools.is_empty() && written.promise_as_work() {
+                    log.promised = true;
+                }
                 draft.push(written.message());
                 let mut again = false;
                 for call in &written.calls {
@@ -845,6 +918,8 @@ impl Calls {
             Thought::Failed(_) => "failed",
             Thought::Refused(_) => "refused",
             _ if let Some(desk) = log.desk => desk,
+            _ if log.promised && log.handed => "promise",
+            _ if log.promised => "promise_refused",
             _ if log.handed => "handoff",
             _ if log.looked => "lookup",
             _ if said => "answer",
@@ -1043,6 +1118,9 @@ pub(crate) struct TurnLog {
     tools: Vec<String>,
     handed: bool,
     looked: bool,
+    /// The reply promised work and called no tool, so the desk handed the
+    /// person's words over ([`Written::promise_as_work`]).
+    promised: bool,
     /// What each round cost, as Ollama reported it.
     costs: Vec<ollama::Cost>,
 }
@@ -1154,6 +1232,53 @@ mod tests {
             assert_eq!(handed_action(&stop, heard), "work", "{heard}");
         }
         assert_eq!(handed_action(&json!({"words": "x"}), "Stop."), "work");
+    }
+
+    #[test]
+    fn a_promise_is_a_first_sentence_that_opens_with_ill() {
+        for said in [
+            "I'll book that car for nine thirty.",
+            "Sure, I'll get that done for you.",
+            "Okay I will send it now.",
+            "I'm going to draft that.",
+            "I\u{2019}ll start some calm music for you.",
+            "I'll check that for you. It may take a moment.",
+        ] {
+            assert!(opens_with_a_promise(said), "{said}");
+        }
+        for said in [
+            "If you're ready, I'll get started on that.",
+            "That sounds great. I'll get started.",
+            "I can't play music.",
+            "Tomorrow I'll be in Berlin.",
+            "Let me check.",
+            "",
+        ] {
+            assert!(!opens_with_a_promise(said), "{said}");
+        }
+    }
+
+    /// A promise with no tool behind it becomes a call to hand the words
+    /// over; one with a tool, or a tool it named, is left as it is.
+    #[test]
+    fn a_promise_with_no_tool_is_taken_as_work() {
+        let (_, mut written) = read(&["I'll book that car. "]);
+        assert!(written.promise_as_work());
+        let message = written.message();
+        assert_eq!(
+            message["content"].as_str().map(str::trim),
+            Some("I'll book that car.")
+        );
+        assert_eq!(message["tool_calls"][0]["function"]["name"], WORK_ON_IT);
+        let (_, mut named) = read(&["I'll do it. ", "work_on_it"]);
+        assert!(!named.promise_as_work());
+        let (_, mut called) = read(&["I'll look. "]);
+        called
+            .calls
+            .push(json!({"function": {"name": "search_thread", "arguments": {}}}));
+        assert!(!called.promise_as_work());
+        let (_, mut plain) = read(&["I can't do that."]);
+        assert!(!plain.promise_as_work());
     }
 
     /// The desk's stop is the model's own call and its answer only when it

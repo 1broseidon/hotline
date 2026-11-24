@@ -664,9 +664,9 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
 async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so() {
     let reply: Reply = Arc::new(|messages: &[Value]| {
         let last = text_of(messages.last().unwrap());
-        Ok(if last.contains("Nothing is running") {
+        Ok(if last.starts_with("[There's nothing running") {
             vec![says("Nothing's running right now.")]
-        } else if last.starts_with("Nothing was running") {
+        } else if last.starts_with("There's nothing running") {
             vec![says("There was nothing to stop.")]
         } else if last.contains("cancel dad") {
             vec![calls(
@@ -703,7 +703,7 @@ async fn a_bare_stop_with_nothing_running_sends_nothing_and_the_model_is_told_so
     assert!(
         answers
             .last()
-            .is_some_and(|answer| answer.starts_with("Nothing was running")),
+            .is_some_and(|answer| answer.starts_with("There's nothing running")),
         "{answers:?}"
     );
     assert_eq!(briefs(&desk), [] as [String; 0]);

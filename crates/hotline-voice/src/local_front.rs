@@ -71,19 +71,22 @@ const HANDED_ALREADY: &str =
 const NOT_STARTED: &str = "I couldn't start that. Ask me again in a moment.";
 
 /// The note the model is given after the person's words when they were a
-/// bare stop and nothing was running: the desk sent nothing. A note, not a
+/// bare stop and nothing was running: the desk sent nothing. "On this call",
+/// because a teammate's own jobs and subagents can outlive the turn the call
+/// waited on (`hotline-core` `session/jobs.rs`), and those are not what the
+/// call knows as running. A note, not a
 /// stop call and its answer: on the voice bench, a stop call the model was
 /// shown as its own, answered "nothing was stopped", was still spoken as
 /// "I've stopped everything." on five of six calls; this note, 0 of 60 in a
 /// replay of the same context.
 pub const NOTHING_RUNNING: &str =
-    "[Nothing is running on this call, so there is nothing to stop. Say so in a few words.]";
+    "[There's nothing running on this call to stop. Say so in a few words.]";
 
 /// Said, as the teammate, after the desk stopped work on a bare stop and the
 /// model gave nothing; and when there was nothing to stop, or the stop was
 /// refused.
 const STOPPED: &str = "I've stopped.";
-const NOTHING_TO_STOP: &str = "Nothing is running right now.";
+const NOTHING_TO_STOP: &str = "There's nothing running on this call to stop.";
 const NOT_STOPPED: &str = "I couldn't stop that.";
 
 /// The read-only lookups a local front may hold, each with the short

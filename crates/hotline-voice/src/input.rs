@@ -19,8 +19,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// What a stop answers when nothing was running on the call.
-pub(crate) const NOTHING_STOPPED: &str =
-    "Nothing was running, so nothing was stopped. Tell the person there was nothing to stop.";
+pub(crate) const NOTHING_STOPPED: &str = "There's nothing running on this call to stop, so nothing was stopped. Tell the person there was nothing to stop.";
 
 impl Calls {
     pub fn input_state(&self, id: &str, speaking: bool) -> Result<(), String> {

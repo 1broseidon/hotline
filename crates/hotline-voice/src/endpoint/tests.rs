@@ -406,9 +406,7 @@ fn a_draft_is_finished_when_it_ends_a_sentence_or_is_four_words_that_do_not_lead
 
 /// The whole-call bench cut "can you look at the?" at 550 ms: a draft that
 /// ends on a word no sentence ends on, or on "to" and a verb, is unfinished
-/// with a question mark or an exclamation mark too. The price, by the same
-/// rule: a question that ends on its preposition ("What is it for?") waits
-/// the long pause.
+/// with a question mark or an exclamation mark too.
 #[test]
 fn a_question_mark_does_not_finish_a_draft_that_ends_where_no_sentence_ends() {
     for incomplete in [
@@ -417,7 +415,8 @@ fn a_question_mark_does_not_finish_a_draft_that_ends_where_no_sentence_ends() {
         "Check my calendar and?",
         "Remind me to call?",
         "Open the!",
-        "What is it for?",
+        "Can you look at?",
+        "What about the?",
     ] {
         assert!(!looks_complete(incomplete), "{incomplete}");
     }
@@ -428,5 +427,24 @@ fn a_question_mark_does_not_finish_a_draft_that_ends_where_no_sentence_ends() {
         "Stop!",
     ] {
         assert!(looks_complete(complete), "{complete}");
+    }
+}
+
+/// A question that opens with what, who, whom, whose, which, where or how
+/// may end on its preposition: it is finished at its question mark.
+#[test]
+fn a_question_that_strands_its_preposition_is_finished() {
+    for complete in [
+        "What is it for?",
+        "Who is it from?",
+        "What are you looking at?",
+        "Which branch is it on?",
+        "Where did that come from?",
+        "How many are in?",
+    ] {
+        assert!(looks_complete(complete), "{complete}");
+    }
+    for incomplete in ["What is it for", "What is it for.", "Who is it from"] {
+        assert!(!looks_complete(incomplete), "{incomplete}");
     }
 }

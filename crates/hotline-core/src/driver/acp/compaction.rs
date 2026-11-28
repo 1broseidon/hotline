@@ -32,6 +32,12 @@ use std::time::Instant;
 /// goes ahead as it did before there was a wait.
 pub(super) const COMPACTION_CEILING: Duration = Duration::from_mins(3);
 
+/// The longest a line waits on one compaction, however often it says it
+/// still runs: an agent that kept saying `in_progress` would otherwise hold
+/// a steered line until Stop or the turn's end. Five times the longest
+/// compaction seen (see [`COMPACTION_CEILING`]).
+pub(super) const COMPACTION_CAP: Duration = Duration::from_mins(10);
+
 /// What the row of a compaction said through `compaction_update` is called:
 /// the title and kind both adapters give the tool call that reports one, so
 /// the desk and the phone draw either the same.
@@ -185,6 +191,8 @@ enum Past {
 /// The one compaction running.
 struct Running {
     id: String,
+    /// When it began, for the cap on what waits on it.
+    first: Instant,
     /// When it last said anything.
     last: Instant,
 }
@@ -194,6 +202,9 @@ pub(super) struct Compactions {
     /// How long one may go without a word before nothing waits on it
     /// ([`COMPACTION_CEILING`] on the desk; a harness shortens it).
     pub(super) ceiling: Duration,
+    /// How long from its start one may hold a line at most
+    /// ([`COMPACTION_CAP`] on the desk; a harness shortens it).
+    pub(super) cap: Duration,
     running: Option<Running>,
     /// The last few that are no longer running, and how each stopped, so a
     /// repeated end counts once and a completion after the desk closed one
@@ -208,6 +219,7 @@ impl Default for Compactions {
     fn default() -> Self {
         Self {
             ceiling: COMPACTION_CEILING,
+            cap: COMPACTION_CAP,
             running: None,
             past: VecDeque::new(),
             aside: None,
@@ -302,6 +314,7 @@ impl Compactions {
                         began = true;
                         self.running = Some(Running {
                             id: id.to_string(),
+                            first: now,
                             last: now,
                         });
                     }
@@ -347,12 +360,17 @@ impl Compactions {
     }
 
     /// The compaction running now that has said something within the
-    /// ceiling, by its id.
+    /// ceiling and began within the cap, by its id, with how long it may
+    /// still hold what waits on it.
     fn current(&self, now: Instant) -> Option<(&str, Duration)> {
         let running = self.running.as_ref()?;
-        let left = self
+        let quiet = self
             .ceiling
             .checked_sub(now.saturating_duration_since(running.last))?;
+        let capped = self
+            .cap
+            .checked_sub(now.saturating_duration_since(running.first))?;
+        let left = quiet.min(capped);
         (!left.is_zero()).then_some((running.id.as_str(), left))
     }
 
@@ -497,6 +515,7 @@ impl Live {
             let mut state = lock(&self.compaction);
             *state = Compactions {
                 ceiling: state.ceiling,
+                cap: state.cap,
                 ..Compactions::default()
             };
         }
@@ -882,6 +901,15 @@ mod tests {
             Route::Aside
         );
         assert!(state.current(now + COMPACTION_CEILING).is_none());
+        // However often it says it runs, nothing waits on it past the cap.
+        let mut said = now;
+        while said < now + COMPACTION_CAP {
+            assert_eq!(state.current(said).map(|(id, _)| id), Some("b"));
+            said += COMPACTION_CEILING / 2;
+            state.hear(&at("b", Phase::Running), true, said);
+        }
+        assert!(state.current(said).is_none(), "held past the cap");
+        assert_eq!(state.quiet_left("b", said), Some(COMPACTION_CEILING));
         let ended = state.hear(&at("b", Phase::Ended), true, now);
         assert_eq!(
             ended,

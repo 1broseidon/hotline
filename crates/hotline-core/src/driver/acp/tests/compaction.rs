@@ -806,3 +806,54 @@ async fn a_compaction_quiet_past_the_ceiling_ends_its_row_and_still_counts_if_it
         assert_eq!(desk.say("after").await, ["after"], "{adapter}");
     }
 }
+
+/// A compaction that keeps saying it runs holds a steered line no longer
+/// than the cap from its start; the line then goes in while it still
+/// runs, and the row ends as the agent says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_waits_on_a_compaction_no_longer_than_the_cap() {
+    let cap = Duration::from_millis(1200);
+    let bounds = Bounds {
+        compaction: Duration::from_millis(400),
+        compaction_cap: cap,
+        ..Bounds::default()
+    };
+    let (start, rest) = at_start(captured(IDLE, "completed"));
+    let desk = open_desk("compaction-cap", bounds, Vec::new()).await;
+    let mut turn = desk
+        .driver
+        .prompt("hold on".to_string(), Vec::new(), Reach::Workspace)
+        .await;
+    until("the prompt is out", || {
+        lock(&desk.asked.prompted).len() == 1
+    })
+    .await;
+    let began = std::time::Instant::now();
+    desk.agent.say(start.clone());
+    until("the compaction is seen", || desk.driver.live.compacting()).await;
+    assert!(desk.driver.steer("are you there?".into(), Vec::new()));
+    // Still running, well inside the ceiling each time.
+    while desk.steered().is_empty() {
+        assert!(began.elapsed() < cap * 3, "the line never went in");
+        desk.agent.say(start.clone());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let waited = began.elapsed();
+    assert!(
+        waited >= cap.saturating_sub(Duration::from_millis(100)),
+        "went in after {waited:?}"
+    );
+    assert_eq!(desk.steered(), ["are you there?"]);
+    assert!(!desk.driver.live.compacting());
+    desk.agent.say(rest);
+    desk.agent.answer.add_permits(1);
+    let mut rows = Vec::new();
+    loop {
+        match next(&mut turn).await {
+            Update::Turn { .. } => break,
+            update @ (Update::ToolCall { .. } | Update::ToolResult { .. }) => rows.push(update),
+            _ => {}
+        }
+    }
+    one_row(&rows, true);
+}

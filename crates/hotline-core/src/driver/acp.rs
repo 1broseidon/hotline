@@ -137,6 +137,9 @@ pub struct Bounds {
     /// How long the conversation's compaction may go without a word before
     /// a line waiting to be steered in goes ahead (`compaction`).
     pub compaction: Duration,
+    /// How long from its start one compaction may hold such a line, however
+    /// often it says it still runs (`compaction`).
+    pub compaction_cap: Duration,
 }
 
 impl Default for Bounds {
@@ -146,6 +149,7 @@ impl Default for Bounds {
             first: Duration::from_mins(5),
             permission: Duration::from_mins(10),
             compaction: compaction::COMPACTION_CEILING,
+            compaction_cap: compaction::COMPACTION_CAP,
         }
     }
 }
@@ -436,7 +440,11 @@ impl ChildAgent {
     }
 
     pub(crate) fn with_bounds(mut self, bounds: Bounds) -> Self {
-        lock(&self.live.compaction).ceiling = bounds.compaction;
+        {
+            let mut compactions = lock(&self.live.compaction);
+            compactions.ceiling = bounds.compaction;
+            compactions.cap = bounds.compaction_cap;
+        }
         self.bounds = bounds;
         self
     }

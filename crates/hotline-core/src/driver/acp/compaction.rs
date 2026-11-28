@@ -150,6 +150,25 @@ pub(super) enum Route {
     Drop,
 }
 
+/// How many compactions no longer running are remembered, for what they
+/// may still say.
+const REMEMBERED: usize = 8;
+
+/// What became of a compaction no longer running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Past {
+    /// The agent said it ended: a repeated end, or a word after it, goes
+    /// nowhere.
+    Ended,
+    /// The desk stopped it before the agent said it ended. Its row is
+    /// closed and nothing waits on it, but the agent may finish it anyway
+    /// (the completion raced the cancel, or the adapter does not abort a
+    /// compaction on `session/cancel`), and a compaction that completed
+    /// summarised the briefing away: its completion still counts, once,
+    /// though the row stays closed.
+    Stopped,
+}
+
 /// What the desk holds of the conversation's compactions.
 pub(super) struct Compactions {
     /// How long one may go without a word before nothing waits on it
@@ -157,8 +176,9 @@ pub(super) struct Compactions {
     pub(super) ceiling: Duration,
     /// The one running now, and when it last said anything.
     running: Option<(String, Instant)>,
-    /// The last one that ended, so a repeated end counts once.
-    ended: Option<String>,
+    /// The last few that are no longer running, and how each stopped, so a
+    /// repeated end counts once and a completion after Stop still counts.
+    past: VecDeque<(String, Past)>,
     /// The last one that began with no turn open, whose rows are written
     /// aside to their end.
     aside: Option<String>,
@@ -169,7 +189,7 @@ impl Default for Compactions {
         Self {
             ceiling: COMPACTION_CEILING,
             running: None,
-            ended: None,
+            past: VecDeque::new(),
             aside: None,
         }
     }
@@ -188,11 +208,34 @@ impl Compactions {
     /// turn or an activity of the agent's own has somewhere to write it.
     pub(super) fn hear(&mut self, signal: &Signal, turn_open: bool, now: Instant) -> Heard {
         let id = signal.id.as_str();
-        if self.ended.as_deref() == Some(id) {
-            return Heard {
-                route: Route::Drop,
-                ended: None,
-            };
+        match self.past(id) {
+            Some(Past::Ended) => {
+                return Heard {
+                    route: Route::Drop,
+                    ended: None,
+                };
+            }
+            // Stopped, it holds nothing and its row is closed, so nothing it
+            // says opens either again; but it completing is the agent's word
+            // that the briefing is gone.
+            Some(Past::Stopped) => {
+                let ended = match signal.phase {
+                    Phase::Completed => Some(true),
+                    Phase::Ended => None,
+                    Phase::Running | Phase::Said => {
+                        return Heard {
+                            route: Route::Drop,
+                            ended: None,
+                        };
+                    }
+                };
+                self.remember(id, Past::Ended);
+                return Heard {
+                    route: Route::Drop,
+                    ended,
+                };
+            }
+            None => {}
         }
         let running = self.running.as_ref().is_some_and(|(known, _)| known == id);
         if !running && signal.phase != Phase::Said {
@@ -220,11 +263,27 @@ impl Compactions {
                 if running {
                     self.running = None;
                 }
-                self.ended = Some(id.to_string());
+                self.remember(id, Past::Ended);
                 Some(signal.phase == Phase::Completed)
             }
         };
         Heard { route, ended }
+    }
+
+    /// What became of `id`, if it ran and no longer does.
+    fn past(&self, id: &str) -> Option<Past> {
+        self.past
+            .iter()
+            .find(|(known, _)| known == id)
+            .map(|(_, past)| *past)
+    }
+
+    fn remember(&mut self, id: &str, past: Past) {
+        self.past.retain(|(known, _)| known != id);
+        if self.past.len() == REMEMBERED {
+            self.past.pop_front();
+        }
+        self.past.push_back((id.to_string(), past));
     }
 
     /// The compaction running now that has said something within the
@@ -238,10 +297,11 @@ impl Compactions {
     }
 
     /// Ends the running one where the desk stopped it, and says which, with
-    /// whether its row was written aside.
+    /// whether its row was written aside. A completion the agent sends for
+    /// it after this still counts (see [`Past::Stopped`]).
     fn stop(&mut self) -> Option<(String, bool)> {
         let (id, _) = self.running.take()?;
-        self.ended = Some(id.clone());
+        self.remember(&id, Past::Stopped);
         let aside = self.aside.as_deref() == Some(id.as_str());
         Some((id, aside))
     }

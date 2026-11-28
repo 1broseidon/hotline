@@ -590,3 +590,36 @@ async fn stop_ends_a_compaction_and_what_waited_on_it() {
     assert_eq!(desk.steered(), [] as [String; 0]);
     assert_eq!(desk.driver.take_unconsumed(), [] as [Line; 0]);
 }
+
+/// A compaction the desk stopped that the agent finishes anyway (the
+/// completion raced the cancel, or the adapter does not abort a compaction
+/// on `session/cancel`) summarised the briefing away all the same: its
+/// completion has the next prompt carry the briefing, once, and opens
+/// neither its row nor a wait again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_completed_after_stop_still_takes_the_briefing_once() {
+    for (adapter, jsonl) in [
+        ("claude-agent-acp 0.113.0", IDLE),
+        ("claude-agent-acp 0.113.0, tool call", CLAUDE_0113_CALL),
+    ] {
+        let (start, rest) = at_start(captured(jsonl, "completed"));
+        let mut desk = open_desk("compaction-stop-completed", Bounds::default(), Vec::new()).await;
+        desk.say("hello").await;
+        desk.agent.say(start);
+        until("the compaction is seen", || desk.driver.live.compacting()).await;
+        desk.driver.cancel();
+        one_row(&desk.asides().await, false);
+        desk.agent.say(rest.clone());
+        until("the completion is heard", || {
+            desk.driver.live.compacted.load(Ordering::SeqCst)
+        })
+        .await;
+        assert!(!desk.driver.live.compacting(), "{adapter}");
+        assert_eq!(desk.asides().await, [] as [Update; 0], "{adapter}");
+        assert_eq!(desk.say("next").await, ["standing", "next"], "{adapter}");
+        // The same completion again is no second compaction.
+        desk.agent.say(rest);
+        assert_eq!(desk.asides().await, [] as [Update; 0], "{adapter}");
+        assert_eq!(desk.say("after").await, ["after"], "{adapter}");
+    }
+}

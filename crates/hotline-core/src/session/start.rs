@@ -213,14 +213,15 @@ impl Room {
         let driver = agent.driver.clone();
         let has_computer = agent.computer;
         let reported = agent.started.clone();
-        let (info_updates, unprompted, subagents, wakes) = match agent.watches.take() {
+        let (info_updates, unprompted, asides, subagents, wakes) = match agent.watches.take() {
             Some(watches) => (
                 watches.info,
                 watches.unprompted,
+                watches.asides,
                 watches.subagents,
                 watches.wakes,
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         };
         let mut info = idle_info(&persona.id);
         info.state = if driver.startup_failure().is_some() {
@@ -302,6 +303,9 @@ impl Room {
         }
         if let Some(unprompted) = unprompted {
             self.watch_unprompted(&session, unprompted);
+        }
+        if let Some(asides) = asides {
+            self.watch_asides(&session, asides);
         }
         if let Some(subagents) = subagents {
             self.watch_subagents(persona.id.clone(), ThreadId::dm(&persona.id), subagents);

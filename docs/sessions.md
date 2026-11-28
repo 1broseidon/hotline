@@ -535,6 +535,25 @@ A turn said on a call, and one answering a colleague's question, is never
 made quiet: the person is on the line, or the reply is the colleague's. The
 inbox's hourly limit counts only the inbox's own quiet turns.
 
+An agent compacting its own context between turns is not such work either.
+Claude's adapter compacts an idle session by itself shortly before its
+prompt cache expires, and taken as work it opened a quiet turn whose note
+went in through the steering extension, which the adapter answers by
+aborting what runs: the compaction failed, the note became a model turn,
+and the idle timer armed again, about once an hour for as long as the desk
+was left alone. Hotline asks for ACP's compaction signal in `initialize`
+(`clientCapabilities.session.compaction`) and still reads the tool call an
+agent that does not know it sends instead (`driver/acp/compaction.rs`). A
+compaction that begins with no prompt out opens no turn: its one row,
+"Compact conversation", is written onto the tape aside (`Driver::subscribe_asides`),
+with no wake, no working state and nothing unread. While any compaction of
+the conversation runs, nothing is steered into it: the quiet-return note is
+not sent, and a line steered into a turn waits for the compaction's end, or
+three minutes of silence from it, before it goes in, and is handed back to
+be said as a prompt if the turn ends first. A prompt is sent as it always
+is, because the adapter queues it behind the compaction rather than cutting
+it short. Stop ends a compaction with the rest of what the agent runs.
+
 When the harness starts work by itself, Hotline offers the quiet-return note
 once at the first available non-interrupting step. An ACP harness must
 advertise active-input support; an idle, unsupported, late or refused note is
@@ -1219,8 +1238,15 @@ the child gave it.
 - **What kind of room this is** — the preamble (identity, standing, the
   house style, the wake block) — rides as a content block ahead of the first
   prompt on this connection. It is not written to the tape: Hotline explaining
-  itself to an agent is machinery, not conversation. A restarted backend
-  hears it again; a second prompt on the same connection does not.
+  itself to an agent is machinery, not conversation. A second prompt on the
+  same connection does not hear it. A restarted backend hears it again,
+  unless it reopened a session that already holds this briefing and is a
+  backend whose compaction Hotline sees (`driver/acp/briefing.rs`): Claude
+  Code and Codex, and any agent seen sending ACP's `compaction_update` in
+  this process. A compaction summarises the briefing away, so one that
+  completes, said by either signal (`driver/acp/compaction.rs`), has the
+  next prompt carry the briefing's standing part again; one that fails or is
+  cancelled dropped nothing.
 
 ### Starting an ACP child
 

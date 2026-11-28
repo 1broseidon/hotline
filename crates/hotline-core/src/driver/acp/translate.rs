@@ -14,17 +14,27 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         return;
     }
     let sender = Sender::of(live, &notification.session_id);
-    // Only the conversation's own compaction takes its briefing: a
+    // Only the conversation's own compaction is the conversation's: a
     // subagent that compacts its context compacts its own. One replayed by
     // `session/load` (Codex's replays it) was answered when it happened, and
     // returned above.
-    if matches!(sender, Sender::Own) && super::briefing::completed_compaction(&notification.update)
-    {
-        live.compacted();
-    }
+    let compaction = matches!(sender, Sender::Own)
+        .then(|| super::compaction::signal(&notification.update))
+        .flatten()
+        .map(|signal| live.hear_compaction(&signal));
     let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) else {
         return;
     };
+    // What a compaction says is no work the agent took up, so it opens no
+    // activity of its own: it goes where it began.
+    match compaction {
+        Some(super::compaction::Route::Turn) => return translate(live, update).await,
+        Some(super::compaction::Route::Aside) => {
+            return translate_in(&live.aside_pen(), update).await;
+        }
+        Some(super::compaction::Route::Drop) => return,
+        None => {}
+    }
     match sender {
         Sender::Child(scribe) => {
             translate_in(&Pen::child(live, &notification.session_id, &scribe), update).await;
@@ -386,6 +396,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         // Only the window just reported is published, as of now: the room
         // keeps the account's whole reading and merges this into it, and a
         // window kept here from an earlier reply would read as new.
+        SessionUpdate::CompactionUpdate(update) => super::compaction::row(pen, update).await,
         SessionUpdate::UsageUpdate(usage) => {
             if let Some(window) = super::plan::reported_window(usage.meta.as_ref()) {
                 let mut session = lock(&live.session);
@@ -776,7 +787,8 @@ pub(super) fn usage_of(usage: &acp::Usage) -> TokenUsage {
 /// the line belongs to the next one. The steering extension asks an idle
 /// agent to refuse (`promptRequired`) rather than start a turn nobody is
 /// listening to; one that starts it anyway (`startedNewTurn`) has that turn
-/// cancelled, because the line is said again as a prompt of its own.
+/// cancelled, because the line is said again as a prompt of its own. While
+/// the conversation compacts, the next line waits for it to end.
 pub(super) async fn steer_lane(
     live: Arc<Live>,
     connection: ConnectionTo<Agent>,
@@ -788,6 +800,19 @@ pub(super) async fn steer_lane(
     let mut refused = Vec::new();
     while let Some((text, attachments)) = lines.recv().await {
         if !refused.is_empty() || over.is_cancelled() || stop.is_cancelled() {
+            refused.push((text, attachments));
+            continue;
+        }
+        // A steer pre-empts what the agent runs, a compaction included, so
+        // the line waits for the compaction to end. A turn answered meanwhile
+        // hands it back, to be said as a prompt of its own.
+        let settled = tokio::select! {
+            biased;
+            () = stop.cancelled() => break,
+            () = over.cancelled() => false,
+            () = live.compaction_settled() => true,
+        };
+        if !settled {
             refused.push((text, attachments));
             continue;
         }

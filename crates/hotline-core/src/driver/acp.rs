@@ -30,6 +30,7 @@
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
+mod compaction;
 mod install;
 mod live;
 pub mod models;
@@ -64,7 +65,7 @@ use agent_client_protocol::v1::schema::{
     WriteTextFileResponse,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
-use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcNotification, JsonRpcRequest};
+use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcNotification};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
@@ -403,6 +404,7 @@ impl ChildAgent {
     ) -> Self {
         Self {
             root,
+            live: Arc::new(Live::for_backend(&backend_id)),
             backend_id,
             child: Mutex::new(None),
             persona: Mutex::new(None),
@@ -417,7 +419,6 @@ impl ChildAgent {
             mcp_vault: None,
             oauth_proxies: Mutex::new(HashMap::new()),
             oauth_refused: Mutex::new(HashMap::new()),
-            live: Arc::new(Live::default()),
             launch: Mutex::new(None),
             bounds: Bounds::default(),
             operation_gate: tokio::sync::Mutex::new(()),
@@ -498,6 +499,7 @@ impl ChildAgent {
         self.live.briefed.store(false, Ordering::SeqCst);
         self.live.compacted.store(false, Ordering::SeqCst);
         lock(&self.live.record).take();
+        self.live.forget_compactions();
         lock(&self.live.open).take();
         lock(&self.live.tools).clear();
         self.live.forget_subagents();
@@ -887,11 +889,14 @@ impl Driver for ChildAgent {
         self.steer(text, Vec::new())
     }
 
+    /// Nothing goes in while the conversation compacts: a steer would cut the
+    /// compaction short, and the note is only a hint about a quiet turn.
     async fn note_unprompted(&self, text: String) {
         if self.check_capability().is_err()
             || !self.live.steerable.load(Ordering::SeqCst)
             || self.live.cancelled.load(Ordering::SeqCst)
             || lock(&self.live.unprompted_open).is_none()
+            || self.live.compacting()
         {
             return;
         }
@@ -919,6 +924,8 @@ impl Driver for ChildAgent {
             lane.stop();
         }
         self.live.settle_permissions();
+        // The cancel below interrupts a compaction as well.
+        self.live.stop_compaction();
         // Work the agent took up by itself has no prompt to answer the
         // cancel, so it is ended here. What it had said is kept, as a
         // stopped turn's is: dropped, its words would stay drawn with no
@@ -1027,6 +1034,9 @@ impl Driver for ChildAgent {
 
     fn subscribe_unprompted(&self) -> Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>> {
         Some(self.live.subscribe_unprompted())
+    }
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        Some(self.live.subscribe_asides())
     }
     fn subscribe_subagents(&self) -> Option<mpsc::UnboundedReceiver<SubagentReport>> {
         Some(self.live.subscribe_subagents())

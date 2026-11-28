@@ -7,7 +7,7 @@ mod turns;
 mod unprompted;
 
 use super::oauth_proxy::{OAuthProxyState, ProxyCredential, oauth_proxy_request};
-use super::session::{Disposition, RawInitialize};
+use super::session::Disposition;
 use super::translate::{SUBAGENT_LAUNCH, finished, tool_kind, translate};
 use super::*;
 use crate::contract::SkillPolicy;
@@ -21,6 +21,14 @@ use agent_client_protocol::v1::schema::{
 };
 use rmcp::ServiceExt;
 use std::sync::atomic::AtomicUsize;
+
+/// `initialize` as the agent got it, so a scripted agent reads exactly what
+/// it was asked, including what its SDK has no field for.
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
+)]
+#[request(method = "initialize", response = acp::InitializeResponse)]
+pub(super) struct RawInitialize(pub(super) Value);
 
 /// A desk with no provider key: nothing in these tests reaches a model.
 struct NoKeys;

@@ -101,6 +101,7 @@ pub(super) struct ThreadAgent {
 pub(super) struct Watches {
     pub info: Option<watch::Receiver<DriverInfo>>,
     pub unprompted: Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>>,
+    pub asides: Option<mpsc::UnboundedReceiver<Update>>,
     pub subagents: Option<mpsc::UnboundedReceiver<SubagentReport>>,
     pub wakes: Option<mpsc::UnboundedReceiver<crate::session::jobs::ProcessReturn>>,
 }
@@ -447,6 +448,7 @@ impl Room {
         let watches = main.then(|| Watches {
             info: driver.subscribe_info(),
             unprompted: driver.subscribe_unprompted(),
+            asides: driver.subscribe_asides(),
             subagents: driver.subscribe_subagents(),
             wakes: driver.subscribe_wakes(),
         });

@@ -818,11 +818,6 @@ pub(super) struct RawSessionUpdate {
     pub(super) update: Value,
 }
 
-/// `initialize`, with the capabilities the SDK has no field for yet.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, JsonRpcRequest)]
-#[request(method = "initialize", response = acp::InitializeResponse)]
-pub(super) struct RawInitialize(pub(super) Value);
-
 /// A subagent's comings and goings, as the agent announces them on the
 /// session that started it.
 #[derive(Debug, PartialEq)]
@@ -969,8 +964,8 @@ pub(super) fn client_meta() -> acp::Meta {
     meta
 }
 
-fn initialize_request() -> RawInitialize {
-    let request = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+pub(super) fn initialize_request() -> InitializeRequest {
+    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
         // Hotline answers file reads and writes on the agent's behalf
         // so an agent that expects an editor to own the files gets
         // one. Login's PTY is desktop-owned, not an agent terminal tool.
@@ -979,19 +974,19 @@ fn initialize_request() -> RawInitialize {
                 .read_text_file(true)
                 .write_text_file(true))
             .auth(acp::AuthCapabilities::new().terminal(cfg!(unix)))
+            // Subagents shown as sessions of their own, which each become a
+            // run with its own transcript. An agent that does not know the
+            // field keeps showing them as tool calls.
+            .subagents(acp::SubagentCapabilities::new())
+            // ACP's own compaction signal, which says a compaction the agent
+            // runs by itself between turns for what it is (see `compaction`).
+            // An agent that does not know it reports one as a tool call.
+            .session(
+                acp::ClientSessionCapabilities::new()
+                    .compaction(acp::CompactionCapabilities::new()),
+            )
             .meta(client_meta()),
-    );
-    let mut request = serde_json::to_value(request).unwrap_or_default();
-    // Subagents shown as sessions of their own, which each become a run with
-    // its own transcript. An agent that does not know the field keeps
-    // showing them as tool calls.
-    if let Some(capabilities) = request
-        .get_mut("clientCapabilities")
-        .and_then(Value::as_object_mut)
-    {
-        capabilities.insert("subagents".into(), serde_json::json!({}));
-    }
-    RawInitialize(request)
+    )
 }
 
 /// The teammate's granted folders as ACP `additionalDirectories`: absolute

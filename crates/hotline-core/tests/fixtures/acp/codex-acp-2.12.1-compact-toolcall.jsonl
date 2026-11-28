@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241d-0262-7be2-99af-6acb15d91963","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":"active","activeFlags":[]}}}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241d-0262-7be2-99af-6acb15d91963","update":{"sessionUpdate":"tool_call","toolCallId":"01a2241d-10a3-7ae3-aec2-f180074d8ea4","kind":"think","title":"Compact conversation","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241d-0262-7be2-99af-6acb15d91963","update":{"sessionUpdate":"usage_update","used":24829,"size":475000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241d-0262-7be2-99af-6acb15d91963","update":{"sessionUpdate":"tool_call_update","toolCallId":"01a2241d-10a3-7ae3-aec2-f180074d8ea4","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241d-0262-7be2-99af-6acb15d91963","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":"idle"}}}}}}

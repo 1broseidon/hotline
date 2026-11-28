@@ -546,13 +546,23 @@ was left alone. Hotline asks for ACP's compaction signal in `initialize`
 agent that does not know it sends instead (`driver/acp/compaction.rs`). A
 compaction that begins with no prompt out opens no turn: its one row,
 "Compact conversation", is written onto the tape aside (`Driver::subscribe_asides`),
-with no wake, no working state and nothing unread. While any compaction of
-the conversation runs, nothing is steered into it: the quiet-return note is
-not sent, and a line steered into a turn waits for the compaction's end, or
-three minutes of silence from it, before it goes in, and is handed back to
-be said as a prompt if the turn ends first. A prompt is sent as it always
-is, because the adapter queues it behind the compaction rather than cutting
-it short. Stop ends a compaction with the rest of what the agent runs.
+with no wake, no working state and nothing unread. Written aside, the row is
+the same fixed one whichever signal said it: its title and kind are
+Hotline's, and of the agent's update only the status is taken, with the
+words of a failure ("Compaction failed: …"); the title, output, images or
+terminal of a tool call the agent reports it with never reach the tape that
+way. A compaction inside a prompted turn writes into that turn as any tool
+call does. A compaction reported on a session the desk does not count, by
+either signal, is that session's own and opens nothing in the conversation.
+While any compaction of the conversation runs, nothing is steered into it:
+the quiet-return note is not sent, and a line steered into a turn waits for
+the compaction's end, three minutes of silence from it, or ten minutes from
+its start however often it says it still runs, before it goes in, and is
+handed back to be said as a prompt if the turn ends first. A prompt is sent
+as it always is, because the adapter queues it behind the compaction rather
+than cutting it short. Stop ends a compaction with the rest of what the
+agent runs. A row written aside is never left running: Stop, three minutes
+of silence, or a newer compaction beginning closes it failed.
 
 When the harness starts work by itself, Hotline offers the quiet-return note
 once at the first available non-interrupting step. An ACP harness must
@@ -1246,7 +1256,17 @@ the child gave it.
   this process. A compaction summarises the briefing away, so one that
   completes, said by either signal (`driver/acp/compaction.rs`), has the
   next prompt carry the briefing's standing part again; one that fails or is
-  cancelled dropped nothing.
+  cancelled dropped nothing. The rule is that a compacted agent may get one
+  extra briefing, never a missing one. So a completion still counts, once,
+  after the desk stopped waiting on the compaction (Stop, the silence that
+  closes its row, a newer compaction); a status ACP does not name yet that
+  reads as success ("succeeded", "done", "finished") counts as completed;
+  and a prompt sent while a compaction runs, which the adapter queues behind
+  it and so is the first thing the compacted context hears, carries the
+  standing part itself, and that compaction's completion then asks for
+  nothing more. If that compaction fails instead, the agent heard the
+  briefing twice. Stop cancels such a prompt, so a compaction completed
+  after Stop briefs the next prompt again.
 
 ### Starting an ACP child
 

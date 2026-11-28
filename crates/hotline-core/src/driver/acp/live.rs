@@ -411,6 +411,12 @@ impl Live {
         }
     }
 
+    /// How many calls written aside are still open.
+    #[cfg(test)]
+    pub(super) fn aside_calls(&self) -> usize {
+        lock(&self.aside.tools).len()
+    }
+
     pub(super) fn subscribe_asides(&self) -> mpsc::UnboundedReceiver<Update> {
         let (sender, receiver) = mpsc::unbounded_channel();
         *lock(&self.asides) = Some(sender);

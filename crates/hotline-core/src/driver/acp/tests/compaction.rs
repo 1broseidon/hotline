@@ -274,6 +274,19 @@ impl Desk {
         written
     }
 
+    /// The next `count` rows written aside, five seconds at most for each.
+    async fn rows(&mut self, count: usize) -> Vec<Update> {
+        let mut written = Vec::new();
+        while written.len() < count {
+            let update = tokio::time::timeout(Duration::from_secs(5), self.asides.recv())
+                .await
+                .unwrap_or_else(|_| panic!("only {written:?} written aside"))
+                .unwrap();
+            written.push(update);
+        }
+        written
+    }
+
     async fn no_activity(&mut self) -> bool {
         tokio::time::timeout(Duration::from_millis(300), self.activities.recv())
             .await
@@ -701,4 +714,95 @@ async fn a_compaction_call_written_aside_is_the_fixed_row_and_nothing_else() {
     ]);
     assert_eq!(desk.asides().await, row("ended-call", true, ""));
     assert!(desk.no_activity().await);
+}
+
+/// A compaction's start said again under a new id: Claude's 0.113 signals,
+/// as a new compaction.
+fn renamed(updates: &[Value], id: &str) -> Vec<Value> {
+    updates
+        .iter()
+        .map(|update| {
+            let mut update = update.clone();
+            for key in ["compactionId", "toolCallId"] {
+                if update.get(key).is_some() {
+                    update[key] = Value::String(id.to_string());
+                }
+            }
+            update
+        })
+        .collect()
+}
+
+/// A new compaction that begins while one still runs replaces it: the old
+/// row written aside ends failed and its call is forgotten, rather than
+/// left running on the tape, and the new one is a row of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_replaced_by_a_newer_one_ends_its_row_failed() {
+    for (adapter, jsonl) in [
+        ("claude-agent-acp 0.113.0", IDLE),
+        ("claude-agent-acp 0.113.0, tool call", CLAUDE_0113_CALL),
+    ] {
+        let (start, rest) = at_start(captured(jsonl, "completed"));
+        let mut desk = open_desk("compaction-replaced", Bounds::default(), Vec::new()).await;
+        desk.say("hello").await;
+        desk.agent.say(renamed(&start, "old"));
+        let announced = desk.rows(1).await;
+        desk.agent.say(renamed(&start, "new"));
+        let replaced = desk.rows(2).await;
+        assert!(desk.driver.live.compacting(), "{adapter}");
+        desk.agent.say(renamed(&rest, "new"));
+        let ended = desk.rows(1).await;
+        assert_eq!(desk.asides().await, [] as [Update; 0], "{adapter}");
+        let old: Vec<Update> = announced
+            .into_iter()
+            .chain(replaced[..1].to_vec())
+            .collect();
+        one_row(&old, false);
+        assert!(matches!(&old[0], Update::ToolCall { call_id, .. } if call_id == "old"));
+        let new: Vec<Update> = replaced[1..].iter().cloned().chain(ended).collect();
+        one_row(&new, true);
+        assert!(matches!(&new[0], Update::ToolCall { call_id, .. } if call_id == "new"));
+        assert_eq!(desk.driver.live.aside_calls(), 0, "{adapter}");
+        assert!(!desk.driver.live.compacting(), "{adapter}");
+        assert_eq!(desk.say("next").await, ["standing", "next"], "{adapter}");
+    }
+}
+
+/// A compaction quiet past the ceiling is taken to be over and its row
+/// ends failed, not left running; if it completes after all, that still
+/// takes the briefing, and its row is written again, completed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_quiet_past_the_ceiling_ends_its_row_and_still_counts_if_it_completes() {
+    let ceiling = Duration::from_millis(400);
+    let bounds = Bounds {
+        compaction: ceiling,
+        ..Bounds::default()
+    };
+    for (adapter, jsonl) in [
+        ("claude-agent-acp 0.113.0", IDLE),
+        ("claude-agent-acp 0.113.0, tool call", CLAUDE_0113_CALL),
+    ] {
+        let (start, rest) = at_start(captured(jsonl, "completed"));
+        let mut desk = open_desk("compaction-lapsed", bounds, Vec::new()).await;
+        desk.say("hello").await;
+        let began = std::time::Instant::now();
+        desk.agent.say(start);
+        one_row(&desk.rows(2).await, false);
+        assert!(
+            began.elapsed() >= ceiling,
+            "{adapter}: closed before the ceiling"
+        );
+        assert!(!desk.driver.live.compacting(), "{adapter}");
+        assert_eq!(desk.driver.live.aside_calls(), 0, "{adapter}");
+        // Nothing marked it compacted yet: a lapse is no completion.
+        assert!(
+            !desk.driver.live.compacted.load(Ordering::SeqCst),
+            "{adapter}"
+        );
+        desk.agent.say(rest);
+        one_row(&desk.rows(2).await, true);
+        assert_eq!(desk.asides().await, [] as [Update; 0], "{adapter}");
+        assert_eq!(desk.say("next").await, ["standing", "next"], "{adapter}");
+        assert_eq!(desk.say("after").await, ["after"], "{adapter}");
+    }
 }

@@ -169,13 +169,24 @@ enum Past {
     /// The agent said it ended: a repeated end, or a word after it, goes
     /// nowhere.
     Ended,
-    /// The desk stopped it before the agent said it ended. Its row is
-    /// closed and nothing waits on it, but the agent may finish it anyway
-    /// (the completion raced the cancel, or the adapter does not abort a
-    /// compaction on `session/cancel`), and a compaction that completed
-    /// summarised the briefing away: its completion still counts, once,
-    /// though the row stays closed.
-    Stopped,
+    /// The desk closed it before the agent said it ended: the person
+    /// stopped the agent (`stopped`), it went quiet past the ceiling, or a
+    /// newer one began. Nothing waits on it, and a row it wrote aside
+    /// (`aside`) is closed failed. The agent may finish it all the same (a
+    /// completion that raced the cancel, an adapter that does not abort a
+    /// compaction on `session/cancel`, one slower than the ceiling), and a
+    /// compaction that completed summarised the briefing away: its
+    /// completion still counts, once. One the desk stopped stays closed;
+    /// one that lapsed or was replaced has its row written again,
+    /// completed.
+    Closed { stopped: bool, aside: bool },
+}
+
+/// The one compaction running.
+struct Running {
+    id: String,
+    /// When it last said anything.
+    last: Instant,
 }
 
 /// What the desk holds of the conversation's compactions.
@@ -183,10 +194,10 @@ pub(super) struct Compactions {
     /// How long one may go without a word before nothing waits on it
     /// ([`COMPACTION_CEILING`] on the desk; a harness shortens it).
     pub(super) ceiling: Duration,
-    /// The one running now, and when it last said anything.
-    running: Option<(String, Instant)>,
+    running: Option<Running>,
     /// The last few that are no longer running, and how each stopped, so a
-    /// repeated end counts once and a completion after Stop still counts.
+    /// repeated end counts once and a completion after the desk closed one
+    /// still counts.
     past: VecDeque<(String, Past)>,
     /// The last one that began with no turn open, whose rows are written
     /// aside to their end.
@@ -210,6 +221,22 @@ pub(super) struct Heard {
     pub(super) route: Route,
     /// It ended a compaction here: `Some(true)` when that one completed.
     pub(super) ended: Option<bool>,
+    /// A compaction it began, which is watched for going quiet.
+    pub(super) began: bool,
+    /// The row written aside of a compaction it replaced, to be closed
+    /// failed.
+    pub(super) close: Option<String>,
+}
+
+impl Heard {
+    fn routed(route: Route) -> Self {
+        Self {
+            route,
+            ended: None,
+            began: false,
+            close: None,
+        }
+    }
 }
 
 impl Compactions {
@@ -218,38 +245,47 @@ impl Compactions {
     pub(super) fn hear(&mut self, signal: &Signal, turn_open: bool, now: Instant) -> Heard {
         let id = signal.id.as_str();
         match self.past(id) {
-            Some(Past::Ended) => {
-                return Heard {
-                    route: Route::Drop,
-                    ended: None,
-                };
-            }
-            // Stopped, it holds nothing and its row is closed, so nothing it
-            // says opens either again; but it completing is the agent's word
-            // that the briefing is gone.
-            Some(Past::Stopped) => {
-                let ended = match signal.phase {
-                    Phase::Completed => Some(true),
-                    Phase::Ended => None,
+            Some(Past::Ended) => return Heard::routed(Route::Drop),
+            Some(Past::Closed { stopped, aside }) => {
+                // Nothing it says holds anything up again. A row the desk
+                // closed is not opened again by a word, but one that lapsed
+                // or was replaced is written again when it completed; one
+                // in a turn goes on writing there, as before it was closed.
+                let quiet = stopped || aside;
+                let (route, ended) = match signal.phase {
+                    Phase::Completed if stopped => (Route::Drop, Some(true)),
+                    Phase::Completed if aside => (Route::Aside, Some(true)),
+                    Phase::Completed => (Route::Turn, Some(true)),
+                    Phase::Ended => (if quiet { Route::Drop } else { Route::Turn }, None),
                     Phase::Running | Phase::Said => {
-                        return Heard {
-                            route: Route::Drop,
-                            ended: None,
-                        };
+                        return Heard::routed(if quiet { Route::Drop } else { Route::Turn });
                     }
                 };
                 self.remember(id, Past::Ended);
                 return Heard {
-                    route: Route::Drop,
                     ended,
+                    ..Heard::routed(route)
                 };
             }
             None => {}
         }
-        let running = self.running.as_ref().is_some_and(|(known, _)| known == id);
+        let running = self.running.as_ref().is_some_and(|known| known.id == id);
+        let mut close = None;
         if !running && signal.phase != Phase::Said {
             // A new one, or one whose beginning was not seen (a replay, or an
-            // agent that reports only its end).
+            // agent that reports only its end). The one running before it is
+            // over, though it never said so.
+            if let Some(old) = self.running.take() {
+                let aside = self.aside.as_deref() == Some(old.id.as_str());
+                self.remember(
+                    &old.id,
+                    Past::Closed {
+                        stopped: false,
+                        aside,
+                    },
+                );
+                close = aside.then_some(old.id);
+            }
             self.aside = (!turn_open).then(|| id.to_string());
         }
         let route = if self.aside.as_deref() == Some(id) {
@@ -257,14 +293,24 @@ impl Compactions {
         } else {
             Route::Turn
         };
+        let mut began = false;
         let ended = match signal.phase {
             Phase::Running => {
-                self.running = Some((id.to_string(), now));
+                match self.running.as_mut() {
+                    Some(known) if running => known.last = now,
+                    _ => {
+                        began = true;
+                        self.running = Some(Running {
+                            id: id.to_string(),
+                            last: now,
+                        });
+                    }
+                }
                 None
             }
             Phase::Said => {
-                if let Some((_, last)) = self.running.as_mut().filter(|_| running) {
-                    *last = now;
+                if let Some(known) = self.running.as_mut().filter(|_| running) {
+                    known.last = now;
                 }
                 None
             }
@@ -276,7 +322,12 @@ impl Compactions {
                 Some(signal.phase == Phase::Completed)
             }
         };
-        Heard { route, ended }
+        Heard {
+            route,
+            ended,
+            began,
+            close,
+        }
     }
 
     /// What became of `id`, if it ran and no longer does.
@@ -298,20 +349,53 @@ impl Compactions {
     /// The compaction running now that has said something within the
     /// ceiling, by its id.
     fn current(&self, now: Instant) -> Option<(&str, Duration)> {
-        let (id, last) = self.running.as_ref()?;
+        let running = self.running.as_ref()?;
         let left = self
             .ceiling
-            .checked_sub(now.saturating_duration_since(*last))?;
-        (!left.is_zero()).then_some((id.as_str(), left))
+            .checked_sub(now.saturating_duration_since(running.last))?;
+        (!left.is_zero()).then_some((running.id.as_str(), left))
+    }
+
+    /// How long `id`, if it still runs, has before it lapses.
+    fn quiet_left(&self, id: &str, now: Instant) -> Option<Duration> {
+        let running = self.running.as_ref().filter(|known| known.id == id)?;
+        Some(
+            self.ceiling
+                .saturating_sub(now.saturating_duration_since(running.last)),
+        )
+    }
+
+    /// Closes `id` if it still runs and has said nothing within the
+    /// ceiling: whether it did, with whether its row was written aside.
+    fn lapse(&mut self, id: &str, now: Instant) -> Option<bool> {
+        if !self.quiet_left(id, now)?.is_zero() {
+            return None;
+        }
+        self.running = None;
+        let aside = self.aside.as_deref() == Some(id);
+        self.remember(
+            id,
+            Past::Closed {
+                stopped: false,
+                aside,
+            },
+        );
+        Some(aside)
     }
 
     /// Ends the running one where the desk stopped it, and says which, with
     /// whether its row was written aside. A completion the agent sends for
-    /// it after this still counts (see [`Past::Stopped`]).
+    /// it after this still counts (see [`Past::Closed`]).
     fn stop(&mut self) -> Option<(String, bool)> {
-        let (id, _) = self.running.take()?;
-        self.remember(&id, Past::Stopped);
+        let Running { id, .. } = self.running.take()?;
         let aside = self.aside.as_deref() == Some(id.as_str());
+        self.remember(
+            &id,
+            Past::Closed {
+                stopped: true,
+                aside,
+            },
+        );
         Some((id, aside))
     }
 }
@@ -319,12 +403,19 @@ impl Compactions {
 impl Live {
     /// One signal of the conversation's own compaction: where its update
     /// goes. One that completed takes the briefing with it, once.
-    pub(super) fn hear_compaction(&self, signal: &Signal) -> Route {
+    pub(super) fn hear_compaction(self: &Arc<Self>, signal: &Signal) -> Route {
         if signal.protocol {
             super::briefing::signalled(&self.backend_id);
         }
         let turn_open = lock(&self.updates).is_some();
         let heard = lock(&self.compaction).hear(signal, turn_open, Instant::now());
+        if let Some(replaced) = heard.close {
+            self.compaction_over.notify_waiters();
+            self.close_aside(replaced);
+        }
+        if heard.began {
+            watch(Arc::downgrade(self), signal.id.clone());
+        }
         if let Some(completed) = heard.ended {
             self.compaction_over.notify_waiters();
             if completed {
@@ -370,13 +461,34 @@ impl Live {
         };
         self.compaction_over.notify_waiters();
         if aside {
-            self.write_aside(Update::ToolResult {
-                call_id: id,
-                ok: false,
-                output: String::new(),
-                images: Vec::new(),
-            });
+            self.close_aside(id);
         }
+    }
+
+    /// `id` went quiet past the ceiling: it is taken to be over, and its
+    /// row written aside is closed rather than left running.
+    fn lapse_compaction(&self, id: &str) {
+        let lapsed = lock(&self.compaction).lapse(id, Instant::now());
+        let Some(aside) = lapsed else {
+            return;
+        };
+        self.compaction_over.notify_waiters();
+        if aside {
+            self.close_aside(id.to_string());
+        }
+    }
+
+    /// Ends the row a compaction wrote aside as failed, and forgets the
+    /// call, so the session's record of it ends too and a completion that
+    /// comes after can write it again.
+    fn close_aside(&self, call_id: String) {
+        lock(self.aside_pen().tools).remove(&call_id);
+        self.write_aside(Update::ToolResult {
+            call_id,
+            ok: false,
+            output: String::new(),
+            images: Vec::new(),
+        });
     }
 
     /// Forgets every compaction: the connection they belonged to is gone.
@@ -390,6 +502,27 @@ impl Live {
         }
         self.compaction_over.notify_waiters();
     }
+}
+
+/// Watches the compaction `id` for going quiet past the ceiling, until it
+/// ends or the connection goes.
+fn watch(live: std::sync::Weak<Live>, id: String) {
+    tokio::spawn(async move {
+        loop {
+            let left = {
+                let Some(live) = live.upgrade() else { return };
+                let Some(left) = lock(&live.compaction).quiet_left(&id, Instant::now()) else {
+                    return;
+                };
+                if left.is_zero() {
+                    live.lapse_compaction(&id);
+                    return;
+                }
+                left
+            };
+            tokio::time::sleep(left).await;
+        }
+    });
 }
 
 /// The row of a compaction said through `compaction_update`, as a tool call
@@ -474,6 +607,7 @@ async fn fixed_row(pen: &Pen<'_>, call_id: String, end: Option<(bool, String)>) 
     let Some((ok, output)) = end else {
         return;
     };
+    lock(pen.tools).remove(&call_id);
     pen.emit(Update::ToolResult {
         call_id,
         ok,
@@ -650,6 +784,77 @@ mod tests {
         assert_eq!(signal(&ordinary), None);
     }
 
+    /// A compaction a newer one replaced, or one quiet past the ceiling, is
+    /// over: nothing waits on it and its row written aside is closed. Its
+    /// completion, if the agent sends one after all, still takes the
+    /// briefing once and writes its row again; a word that is no end goes
+    /// nowhere.
+    #[test]
+    fn a_replaced_or_lapsed_compaction_is_closed_and_still_counts_if_it_completes() {
+        let at = |id: &str, phase| Signal {
+            id: id.to_string(),
+            phase,
+            protocol: true,
+        };
+        let now = Instant::now();
+        let mut state = Compactions::default();
+        let began = state.hear(&at("a", Phase::Running), false, now);
+        assert!(began.began);
+        let replaced = state.hear(&at("b", Phase::Running), false, now);
+        assert_eq!(replaced.close.as_deref(), Some("a"));
+        assert!(replaced.began);
+        assert_eq!(state.current(now).map(|(id, _)| id), Some("b"));
+        assert_eq!(
+            state.hear(&at("a", Phase::Said), false, now),
+            Heard::routed(Route::Drop)
+        );
+        assert_eq!(
+            state.hear(&at("a", Phase::Completed), false, now),
+            Heard {
+                ended: Some(true),
+                ..Heard::routed(Route::Aside)
+            }
+        );
+        assert_eq!(
+            state.hear(&at("a", Phase::Completed), false, now),
+            Heard::routed(Route::Drop)
+        );
+        // B is still the one running.
+        assert_eq!(state.current(now).map(|(id, _)| id), Some("b"));
+
+        // Lapsed: not before the ceiling, then closed once.
+        let later = now + COMPACTION_CEILING;
+        assert_eq!(state.lapse("b", now), None);
+        assert_eq!(state.lapse("b", later), Some(true));
+        assert_eq!(state.lapse("b", later), None);
+        assert!(state.current(later).is_none());
+        assert_eq!(
+            state.hear(&at("b", Phase::Running), false, later),
+            Heard::routed(Route::Drop)
+        );
+        assert!(state.current(later).is_none(), "a word reopened the wait");
+        assert_eq!(
+            state.hear(&at("b", Phase::Completed), false, later),
+            Heard {
+                ended: Some(true),
+                ..Heard::routed(Route::Aside)
+            }
+        );
+
+        // One that began in a turn and was replaced closes nothing aside,
+        // and goes on writing into the turn.
+        state.hear(&at("c", Phase::Running), true, later);
+        let replaced = state.hear(&at("d", Phase::Running), false, later);
+        assert_eq!(replaced.close, None);
+        assert_eq!(
+            state.hear(&at("c", Phase::Completed), true, later),
+            Heard {
+                ended: Some(true),
+                ..Heard::routed(Route::Turn)
+            }
+        );
+    }
+
     /// A compaction that began in a turn writes into that turn to its end;
     /// one that began with nothing open writes aside to its end, whatever
     /// opened meanwhile. Quiet past the ceiling, it holds nothing up.
@@ -681,8 +886,8 @@ mod tests {
         assert_eq!(
             ended,
             Heard {
-                route: Route::Aside,
-                ended: Some(false)
+                ended: Some(false),
+                ..Heard::routed(Route::Aside)
             }
         );
         assert!(state.current(now).is_none());

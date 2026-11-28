@@ -42,8 +42,9 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         // A session that is neither the conversation nor a subagent it still
         // counts: Claude's adapter sends a subagent its own model picker, one
         // entry long, after a load or once the subagent has ended. Its
-        // pickers are its own, and never become the teammate's.
-        Sender::Other if sets_pickers(&update) => {}
+        // pickers are its own, and never become the teammate's, and so is a
+        // compaction it reports.
+        Sender::Other if sets_pickers(&update) || compacts(&update) => {}
         Sender::Own | Sender::Other => between_turns(live, update).await,
     }
 }
@@ -69,6 +70,14 @@ impl Sender {
             _ => Self::Own,
         }
     }
+}
+
+/// An update of ACP's compaction signal.
+fn compacts(update: &SessionUpdate) -> bool {
+    matches!(
+        update,
+        SessionUpdate::CompactionUpdate(_) | SessionUpdate::CompactionSummaryChunk(_)
+    )
 }
 
 /// An update that sets the conversation's model, mode or settings.
@@ -391,12 +400,12 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             drop(session);
             live.publish_info();
         }
+        SessionUpdate::CompactionUpdate(update) => super::compaction::row(pen, update).await,
         // The account's plan, when the agent says how much of it is used: the
         // account's, so a subagent's report counts as much as the conversation's.
         // Only the window just reported is published, as of now: the room
         // keeps the account's whole reading and merges this into it, and a
         // window kept here from an earlier reply would read as new.
-        SessionUpdate::CompactionUpdate(update) => super::compaction::row(pen, update).await,
         SessionUpdate::UsageUpdate(usage) => {
             if let Some(window) = super::plan::reported_window(usage.meta.as_ref()) {
                 let mut session = lock(&live.session);

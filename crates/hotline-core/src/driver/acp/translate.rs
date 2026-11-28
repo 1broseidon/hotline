@@ -18,9 +18,15 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
     // subagent that compacts its context compacts its own. One replayed by
     // `session/load` (Codex's replays it) was answered when it happened, and
     // returned above.
-    let compaction = matches!(sender, Sender::Own)
-        .then(|| super::compaction::signal(&notification.update))
-        .flatten()
+    let signal = super::compaction::signal(&notification.update);
+    // A session that is neither the conversation nor a subagent it still
+    // counts compacts its own context too, by either signal, and writes
+    // nothing into the conversation.
+    if signal.is_some() && matches!(sender, Sender::Other) {
+        return;
+    }
+    let compaction = signal
+        .filter(|_| matches!(sender, Sender::Own))
         .map(|signal| {
             let route = live.hear_compaction(&signal);
             (signal, route)
@@ -50,8 +56,8 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         // counts: Claude's adapter sends a subagent its own model picker, one
         // entry long, after a load or once the subagent has ended. Its
         // pickers are its own, and never become the teammate's, and so is a
-        // compaction it reports.
-        Sender::Other if sets_pickers(&update) || compacts(&update) => {}
+        // compaction it reports (returned above).
+        Sender::Other if sets_pickers(&update) => {}
         Sender::Own | Sender::Other => between_turns(live, update).await,
     }
 }
@@ -77,14 +83,6 @@ impl Sender {
             _ => Self::Own,
         }
     }
-}
-
-/// An update of ACP's compaction signal.
-fn compacts(update: &SessionUpdate) -> bool {
-    matches!(
-        update,
-        SessionUpdate::CompactionUpdate(_) | SessionUpdate::CompactionSummaryChunk(_)
-    )
 }
 
 /// An update that sets the conversation's model, mode or settings.

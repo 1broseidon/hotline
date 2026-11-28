@@ -59,13 +59,18 @@ struct Asked {
 /// The agent's end of a test: what it says on its session when told, with
 /// or without a prompt out, and the permits that answer a held prompt.
 struct Script {
-    say: mpsc::UnboundedSender<Vec<Value>>,
+    say: mpsc::UnboundedSender<(String, Vec<Value>)>,
     answer: Arc<Semaphore>,
 }
 
 impl Script {
     fn say(&self, updates: Vec<Value>) {
-        self.say.send(updates).unwrap();
+        self.say_on(SESSION, updates);
+    }
+
+    /// Says `updates` on `session`, which need not be the conversation's.
+    fn say_on(&self, session: &str, updates: Vec<Value>) {
+        self.say.send((session.to_string(), updates)).unwrap();
     }
 }
 
@@ -81,7 +86,7 @@ fn compacting_agent(
     replay: Vec<Value>,
 ) -> (Script, impl std::future::Future<Output = ()>) {
     let transport = agent_pipes();
-    let (say, mut said) = mpsc::unbounded_channel::<Vec<Value>>();
+    let (say, mut said) = mpsc::unbounded_channel::<(String, Vec<Value>)>();
     let answer = Arc::new(Semaphore::new(0));
     let agent = Script {
         say,
@@ -184,9 +189,9 @@ fn compacting_agent(
                 agent_client_protocol::on_receive_request!(),
             )
             .connect_with(transport, async move |cx: ConnectionTo<Client>| {
-                while let Some(updates) = said.recv().await {
+                while let Some((session, updates)) = said.recv().await {
                     for update in updates {
-                        cx.send_notification(notification(SESSION, update))?;
+                        cx.send_notification(notification(&session, update))?;
                     }
                 }
                 Ok(())
@@ -856,4 +861,32 @@ async fn a_line_waits_on_a_compaction_no_longer_than_the_cap() {
         }
     }
     one_row(&rows, true);
+}
+
+/// A session the desk does not count (a subagent no longer counted, or one
+/// never seen) that compacts, by either signal, compacts its own context:
+/// it opens no activity, writes no row, holds nothing and takes no
+/// briefing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_on_another_session_is_that_sessions_own() {
+    for (adapter, jsonl) in [
+        ("claude-agent-acp 0.113.0", IDLE),
+        ("claude-agent-acp 0.113.0, tool call", CLAUDE_0113_CALL),
+        ("codex-acp 1.12.0, tool call", CODEX_112),
+    ] {
+        let (start, rest) = at_start(captured(jsonl, "completed"));
+        let mut desk = open_desk("compaction-other-session", Bounds::default(), Vec::new()).await;
+        desk.say("hello").await;
+        desk.agent.say_on("someone-elses-session", start);
+        assert!(desk.no_activity().await, "{adapter}: an activity opened");
+        assert!(!desk.driver.live.compacting(), "{adapter}");
+        desk.agent.say_on("someone-elses-session", rest);
+        assert!(desk.no_activity().await, "{adapter}: an activity opened");
+        assert_eq!(desk.asides().await, [] as [Update; 0], "{adapter}");
+        assert!(
+            !desk.driver.live.compacted.load(Ordering::SeqCst),
+            "{adapter}"
+        );
+        assert_eq!(desk.say("next").await, ["next"], "{adapter}");
+    }
 }

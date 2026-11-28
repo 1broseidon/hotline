@@ -855,6 +855,10 @@ impl Driver for ChildAgent {
             }
             match answered {
                 Ok(response) => {
+                    // An agent that answers before its compaction ends did
+                    // not queue the prompt behind it, so that compaction's
+                    // completion takes the briefing as any other does.
+                    live.answered_while_compacting();
                     // The agent took the briefing, unless it compacted
                     // during the turn, which took the briefing with it.
                     if let Some((record, digest)) = &briefs

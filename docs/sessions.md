@@ -1265,7 +1265,9 @@ the child gave it.
   it and so is the first thing the compacted context hears, carries the
   standing part itself, and that compaction's completion then asks for
   nothing more. If that compaction fails instead, the agent heard the
-  briefing twice. Stop cancels such a prompt, so a compaction completed
+  briefing twice. An agent that answers such a prompt while its compaction
+  still runs did not queue it, so the completion asks for the standing part
+  again as any other does. Stop cancels such a prompt, so a compaction completed
   after Stop briefs the next prompt again.
 
 ### Starting an ACP child

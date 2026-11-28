@@ -442,6 +442,15 @@ impl Compactions {
         }
     }
 
+    /// A prompt was answered while the compaction still runs: the agent did
+    /// not queue it behind the compaction, so the briefing it carried is
+    /// summarised away with the rest and the completion asks for it again.
+    fn answered_before_the_end(&mut self) {
+        if let Some(running) = self.running.as_mut() {
+            running.briefed = false;
+        }
+    }
+
     /// Ends the running one where the desk stopped it, and says which, with
     /// whether its row was written aside. A completion the agent sends for
     /// it after this still counts (see [`Past::Closed`]).
@@ -509,6 +518,12 @@ impl Live {
     /// compaction, whose completion then does not ask for it again.
     pub(super) fn briefed_through_compaction(&self) {
         lock(&self.compaction).briefed_through();
+    }
+
+    /// A prompt's answer came while a compaction still runs (see
+    /// [`Compactions::answered_before_the_end`]).
+    pub(super) fn answered_while_compacting(&self) {
+        lock(&self.compaction).answered_before_the_end();
     }
 
     /// Whether the conversation is compacting: nothing may be steered into

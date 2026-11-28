@@ -957,22 +957,27 @@ async fn a_prompt_sent_while_compacting_carries_the_briefing_once() {
     }
 }
 
-/// A second prompt while the same compaction runs is not briefed again.
+/// An agent that answers a prompt while its compaction still runs did not
+/// queue the prompt behind it, so the briefing that prompt carried is
+/// summarised away with the rest: the next prompt during the compaction
+/// carries it again, and so does the first one after it completes (an extra
+/// briefing at most, never a missing one).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_prompt_while_the_same_compaction_runs_is_not_briefed_again() {
+async fn a_prompt_answered_before_its_compaction_ends_does_not_count_as_the_briefing() {
     let (start, rest) = at_start(captured(IDLE, "completed"));
-    let desk = open_desk("compaction-prompt-twice", Bounds::default(), Vec::new()).await;
+    let desk = open_desk("compaction-prompt-early", Bounds::default(), Vec::new()).await;
     desk.say("hello").await;
     desk.agent.say(start);
     until("the compaction is seen", || desk.driver.live.compacting()).await;
     assert_eq!(desk.say("one").await, ["standing", "one"]);
-    assert_eq!(desk.say("two").await, ["two"]);
+    assert_eq!(desk.say("two").await, ["standing", "two"]);
     desk.agent.say(rest);
     until("the compaction ends", || {
         !desk.driver.live.compaction_runs_for_test()
     })
     .await;
-    assert_eq!(desk.say("three").await, ["three"]);
+    assert_eq!(desk.say("three").await, ["standing", "three"]);
+    assert_eq!(desk.say("four").await, ["four"]);
 }
 
 /// Stop cancels the prompt that carried the briefing past a compaction, so

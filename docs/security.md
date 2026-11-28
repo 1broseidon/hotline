@@ -115,10 +115,44 @@ decision for George, not a bug fix.
   every tool and the desk's own writers open it again by its path:
   - **Recorded identity.** When the person sets `cwd` or grants a folder,
     the desk records which directory it is (`cwdIdentity`, and `identity`
-    on each grant: Unix `dev:ino` from fstat; Windows the volume serial
-    number and file index from `GetFileInformationByHandle` on the open
-    handle). A client never sets either. Choosing the same folder again
-    reads it anew.
+    on each grant), read from the open handle as `<volume>:<inode>`
+    (`hotline-tools/src/identity.rs`). The volume part outlives a restart
+    where the system keeps a name for the volume: macOS `uuid:` and the
+    volume UUID from `fgetattrlist` (`snapshot:` for a volume mounted from
+    a snapshot, which answers its source's UUID), or for a volume with
+    none (devfs, a FAT disk whose serial is 0, some network shares)
+    `mount:` and the file system and what it was mounted from (`fstatfs`);
+    Linux `fsid:` and `f_fsid` on ext4, which folds its UUID into it,
+    otherwise `dev:` and `st_dev` (btrfs mixes the device number into its
+    `f_fsid`, and xfs derives it from that); Windows the volume serial
+    number and file index from `GetFileInformationByHandle`. A client
+    never sets either. Choosing the same folder again reads it anew.
+  - **Across a restart.** `st_dev` is not kept across one: macOS numbers
+    volumes as it mounts them, and Linux does for loop and device-mapper
+    minors and every btrfs subvolume's anonymous device. The 0.50 betas
+    recorded `dev:ino`, so a restart made every holder refuse the
+    person's folder.
+    A record in a form that does not outlive a restart (`dev:ino`, `dev:`,
+    `mount:`) is rebound by a session start, and written as a new choice
+    is, only when the directory there has the recorded inode and a
+    confined teammate cannot have put it there: no confined teammate could
+    replace it or a folder leading to it (the rule an unbound record is
+    first bound by), or else it is on the volume of the nearest folder
+    above it none could replace, so no link a teammate made led to another
+    volume, and that volume never reuses an inode number (APFS) or the
+    record's device still matches. Until then every other holder compares
+    such a record as before, by the handle's device and inode, and a
+    computer start on one whose inode still matches says to start the
+    teammate first rather than to choose the folder again. A record
+    that outlives a restart is never rebound. The confined shell's own
+    check compares `dev:ino` from `stat` with the handle opened in the
+    same boot, not the record. What this does not tell apart: two
+    volumes with the same UUID or `f_fsid` mounted at once (a cloned
+    disk), and two volumes without a UUID mounted from the same device
+    node at different times; neither can be set up by a confined teammate,
+    which can mount nothing. A volume that gives a removed directory's
+    inode number to a new one (ext4, FAT; never APFS) leaves the weakness
+    `dev:ino` always had there, and a rebind on one adds nothing to it.
   - **Checked on the handle.** Under workspace reach each holder compares
     the directory it actually opened, read from its own handle, with the
     record, and refuses another before it acts: the file tools
@@ -1077,7 +1111,18 @@ capture, scope, tie and revoke a lease but never forge or revive one.
   before the reattach, which takes each teammate's start gate: the one lock
   order is `start_gate -> policy_update_lock`. `Room::reattach_held` takes
   the policy lock again under the gate for its own invalidate and
-  activation, so it waits out an update still being written.
+  activation, so it waits out an update still being written. The wire
+  answers a teammate's change once the invalidate and the append are done,
+  and the reattach goes on after the answer (`Room::reattach_soon`), so the
+  person is told a change is saved only when every handle Hotline gave out
+  on the old record is already revoked (the session's, its threads', its
+  helpers' and its peers' grants), and never waits on a computer being made
+  to be told. That is Hotline's side alone: the change does not stop the
+  computer's container, which keeps the folders, secrets and browser profile
+  it was made with until it is next made, and cookies lent into a computer
+  that was turned off are taken back after the answer, behind the start
+  gate. A process the teammate left running in there can use them until
+  then.
 - **Stop.** Advances the generation and the authority and leaves the epoch
   open: old handles, lasting ones included, are permanently dead, a later
   explicit start uses the current policy. A stop also invalidates a
@@ -1972,6 +2017,7 @@ extend; when a change adds a boundary, it adds a row.
 | Linux: the host's abstract Unix sockets are refused from Linux 6.12 and reported reachable before it; a path socket outside the workspace, `/run`, the host's `/tmp` and the desktop session's variables are not in the shell; TCP and the sockets a command binds itself still work | `hotline-tools/src/shell/linux.rs` `host_unix_sockets_and_the_desktop_session_are_out_of_reach`, `the_shell_keeps_tcp_and_the_sockets_it_makes_itself` | Linux with bubblewrap; the abstract check needs 6.12 and says so when skipped |
 | Linux runtime exceptions expose executables, not neighbours, credentials or a redirected project | `hotline-tools/src/shell/linux.rs` `arbitrary_path_directories_do_not_grant_read_access`, `a_path_program_does_not_expose_its_neighbors_or_symlink_target_directory`, `home_toolchains_are_read_only_and_do_not_expose_credentials`, `redirected_installations_do_not_expose_other_projects` | Linux |
 | macOS: availability requires real enforcement; aliases, symlinks and children cannot reach host data; no host environment or signals; hostile setup symlinks; helper services and control sockets denied; runtime exceptions exclude credentials and neighbours | `hotline-tools/src/shell/macos.rs` `availability_requires_real_enforcement`, `aliases_symlinks_and_children_cannot_access_host_data`, `host_process_environment_and_signals_are_not_available`, `private_scratch_and_hostile_setup_symlinks`, `host_helper_services_and_unix_control_sockets_are_denied`, `home_runtime_exceptions_do_not_include_credentials_or_neighbors`, `redirected_installations_never_grant_the_target` | a real Mac; these fail, not skip, without Seatbelt |
+| A recorded workspace or granted folder survives a restart that renumbers volumes and still names only its directory: the identity of one directory is the same on every open, names a macOS volume by its UUID, and a volume without one by what it was mounted from, never the bare device number; a 0.50 beta's `dev:ino` record still opens what it opened and, with its device changed but its inode the same, is rebound by a start and rewritten for the record and the session, workspace and grant alike, and until then a computer start asks for that start; another directory at the recorded path is refused in either form and the record left as it was; where a teammate may write a folder above it, a link to another volume holding the recorded inode is refused | `hotline-tools/src/identity.rs` `one_directory_has_the_same_identity_on_every_open`, `a_record_in_the_older_form_is_compared_as_before`, `a_volume_without_a_uuid_is_named_by_what_it_was_mounted_from`; `hotline-support/src/file_identity_macos.rs` `a_directory_answers_its_volumes_uuid_and_devfs_none`; `hotline-support/src/file_identity_linux.rs` `the_same_directory_answers_the_same_id_and_procfs_none`; `hotline-tools/src/workspace/tests.rs` `a_record_in_the_older_form_opens_what_it_always_opened`; `session/agent.rs` `a_record_from_before_a_restart_opens_and_is_rewritten`, `another_directory_at_a_recorded_path_is_refused_in_either_form`, `a_record_inside_a_teammates_folder_is_rebound_only_on_its_own_volume`; `session/workspace_root.rs` `a_computer_waits_for_a_start_to_rebind_a_record_from_before_a_restart` | no test restarts a machine: the restart is planted as a device number one off; a FAT disk with serial 0 was checked by hand with `hdiutil` |
 | A workspace stays the directory the person chose: on macOS the confined shell cannot remove, rename or replace its workspace, a writable folder or a folder above one, while everything inside stays changeable; under workspace reach a working directory that has become a link, or another directory than the recorded one (renamed away and remade, or reached through a folder above it renamed and replaced), is refused by the file tools, the shell, the skills writer and readers, ACP callbacks and `AGENTS.md`, a session start and a computer start before any of them acts, and a granted folder remade at its path is left out; a folder above it that is a link is followed; the person's choice records which directory it is and a client cannot set that; a workspace or grant not bound yet is bound and recorded at its first start, under the policy lock and before the session goes on, only when no confined teammate could replace it or a folder leading to it, and a newer choice made meanwhile wins; a bound workspace that is gone is not made again; an older grant that is now a link refuses the start; a computer is not made while its workspace or a folder sits inside a folder a confined teammate may change | `hotline-tools/src/shell/macos.rs` `writable_roots_cannot_be_removed_renamed_or_replaced`, `granted_folders_are_in_the_profile_with_their_modes`; `hotline-tools/src/shell/tests.rs` `the_shell_runs_nothing_in_a_root_changed_after_it_was_opened`, `a_directory_the_shell_cannot_check_refuses_the_launch`; `hotline-tools/src/workspace/tests.rs` `a_working_directory_replaced_by_a_link_is_not_opened_as_the_wall`, `a_changed_root_or_folder_is_refused_before_any_tool_acts`; `session/agent.rs` `a_teammate_whose_workspace_became_a_link_does_not_start_through_it`, `a_teammate_starts_only_in_the_directory_its_record_names`, `a_start_waits_for_a_grant_change_and_the_newer_choice_wins`, `a_start_does_not_go_on_with_access_taken_away_while_it_waited`, `a_threads_own_narrower_access_survives_the_binding`; `skills.rs` `skills_are_written_only_into_the_recorded_workspace`, `skills_are_read_only_from_the_recorded_workspace`; `driver/acp/tests/session_new.rs` `callbacks_and_agents_md_act_only_in_the_recorded_workspace`, `callbacks_and_agents_md_refuse_a_linked_root_unless_the_whole_machine_is_granted`; `computer/tests.rs` `a_computer_is_not_made_on_a_changed_workspace_or_folder`; `session/workspace_root.rs` `a_computer_is_not_started_on_a_changed_workspace`, `a_computer_is_not_made_inside_a_folder_a_teammate_can_change`, `unknown_ancestry_is_never_read_as_safe`; `wire/tests/personas.rs` `a_chosen_working_directory_that_is_a_link_is_kept_as_its_folder` | the Seatbelt test: a real Mac; the shell test: a Mac, or Linux with bubblewrap |
 | macOS network stays available and package downloads land in private caches | `hotline-tools/src/shell/macos.rs` `ip_networking_still_works`, `public_dns_and_https_remain_available`, `package_downloads_use_private_caches` | a Mac and public registries; `--ignored` |
 | Cancellation reaches the sandbox and everything it started; a deadline takes the whole tree; cancelling during sleep cannot run the next statement (50 repetitions) | `hotline-tools/src/shell/tests.rs` `cancellation_reaches_a_started_sandbox_and_its_children`, `a_deadline_takes_the_command_and_everything_it_started`, `cancellation_during_sleep_never_runs_the_next_statement`; `tests/steering.rs` `an_operator_cancels_a_running_shell_before_its_ninety_second_wait_finishes` | macOS and Linux; sandbox test on Linux needs bubblewrap |
@@ -1991,6 +2037,7 @@ extend; when a change adds a boundary, it adds a row.
 | A stdio server's children die with the connection | `tests/mcp.rs` `a_stdio_servers_own_children_die_with_the_connection` | Unix |
 | A reach update reattaches the session and a name patch does not; an MCP settings update reattaches every live session; an unfinished policy update refuses work; stop cannot revive the old generation | `wire/tests/personas.rs` `persona_update_of_reach_reattaches_and_a_name_patch_does_not`; `wire/tests/settings.rs` `settings_update_of_mcp_servers_reattaches_every_live_session`; `session/tests/chapters.rs` `an_unfinished_policy_update_refuses_work_until_reattached`, `stop_revokes_a_replacement_before_its_startup_begins`, `stop_during_policy_quarantine_cannot_revive_the_old_generation`, `reattach_during_a_turn_cancels_the_old_queue_before_rebuilding` | — |
 | `persona.update`, `settings.update` and `mcp.auth_sign_out` let go of the policy lock before the reattach that waits on a start gate, so a message closing a quiet chapter (start gate, then policy lock) and a policy update or an MCP sign-in never wait on each other | `wire/tests/lock_order.rs` `a_persona_update_lets_go_of_the_policy_lock_before_its_reattach`, `a_settings_update_lets_go_of_the_policy_lock_before_its_reattach`, `an_mcp_sign_out_lets_go_of_the_policy_lock_before_its_reattach`; `session/tests/chapters.rs` `a_sign_in_and_a_message_closing_a_quiet_chapter_both_finish`, `a_policy_update_and_a_message_closing_a_quiet_chapter_both_finish` | — |
+| A teammate's change that restarts it is answered once it is saved, before the restart: at the answer the old session's lease is already dead and the record durable, a start asked for after it waits for the restart and is not refused, a restart that fails says why on the teammate's session, a second change during a restart brings the teammate back on both, and a stop during one is not undone | `wire/tests/update_restarts.rs` `a_computer_turned_on_or_off_is_answered_saved_before_the_teammate_is_back`, `a_restart_that_fails_after_the_answer_says_why_on_the_teammate`, `a_second_change_during_a_restart_brings_the_teammate_back_on_both`, `a_stop_during_a_restart_is_not_undone_by_the_next_change` | — |
 | A lasting lease outlives a session replacement and not a stop or a policy update; a request outlives either teammate's chapter turning over, and Stop exchange, a stop, a policy change or a room-wide invalidation still end it | `hotline-tools/src/capability.rs` `a_lasting_lease_outlives_a_session_replacement_but_not_a_stop_or_a_policy_update`, `replacing_a_session_during_quarantine_does_not_reopen_it`; `session/exchanges/tests/lasting.rs` `a_handoff_outlives_either_teammates_chapter_turning_over`, `each_explicit_end_still_ends_a_request_a_chapter_left_standing` | — |
 | A computer joining once downloaded, a computer made again between turns and an MCP sign-in completing rebuild the running main session the way a chapter's swap does (`Room::rebuild`), ending none of the teammate's threads or requests, so a handoff at work goes on to its result; the sign-in's rebuild waits for the turn in flight; a job's stale agent is rebuilt for its next line | `session/exchanges/tests/lasting.rs` `a_request_outlives_its_recipients_session_rebuilt_for_a_computer_or_a_sign_in`, `an_mcp_sign_in_rebuilds_a_main_conversation_only_once_its_turn_is_over`; `session/tests/scheduled.rs` `a_stale_job_agent_is_rebuilt_for_the_next_line_whatever_waits_behind_it` | the computer's own runtime path: Unix (`session/tests/computer.rs`) |
 | Standing collaboration consent is cleared only by the recipient's access growing or its moving to another agent, each widening named and nothing else (goal, model, narrowing) counting; clearing takes the caller off `allowedSenders` too, counts at once and after compaction, and the next request that needs the card asks again; it survives reattaches, a room-wide reattach and a restart with the room stream compacted | `session/consent/tests.rs` `each_widening_of_the_recipients_access_is_named`, `nothing_that_leaves_the_recipient_reaching_as_far_clears_consent`, `a_cleared_consent_counts_at_once_and_after_compaction`, `always_asks_no_more_until_the_receivers_access_grows_and_then_asks_again`, `an_always_grant_survives_reattaches_a_sign_out_and_a_restart`; `wire/tests/consent.rs` `a_persona_update_clears_always_only_when_the_recipients_access_grows`, `a_server_added_to_the_desk_clears_always_for_a_teammate_granted_all`; `wire/tests/models.rs` `session_set_backend_takes_away_always_for_the_agent_it_left`; `session/peers/tests.rs` `always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another` | — |
@@ -2860,7 +2907,8 @@ seat reaches it, only the main window's own commands.
   for a harness teammate and a mode for a Hotline Agent teammate, and an
   empty change. Reach and background work go through `apply_persona_update`
   under the policy gate, so a live session is invalidated and reattached and
-  its tool handles are revoked exactly as from the desk. A mode is checked
+  its tool handles are revoked exactly as from the desk, before the answer;
+  the restart follows it. A mode named beside them is set first. A mode is checked
   against the modes a running teammate advertises and switched live; a
   resting teammate's choice is kept and offered to the harness at its next
   start, which refuses one it does not have.

@@ -27,7 +27,7 @@ fn gated_agent(
     async move {
         let count = Arc::new(AtomicUsize::new(0));
         let _ = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("gated")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {

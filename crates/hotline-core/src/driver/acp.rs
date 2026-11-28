@@ -55,7 +55,7 @@ use crate::session::ledger::ToolLedger;
 use crate::tools::Workspace;
 use crate::vault::Vault;
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     self as acp, CancelNotification, ClientCapabilities, ContentBlock, FileSystemCapabilities,
     InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest, ReadTextFileRequest,
     ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
@@ -63,9 +63,8 @@ use agent_client_protocol::schema::v1::{
     SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, WriteTextFileRequest,
     WriteTextFileResponse,
 };
-use agent_client_protocol::{
-    Agent, ByteStreams, Client, ConnectionTo, JsonRpcNotification, JsonRpcRequest, Responder,
-};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcNotification, JsonRpcRequest};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;

@@ -741,7 +741,7 @@ async fn connect(
     let task_live = live.clone();
     let task = tokio::spawn(async move {
         let running = Client
-            .builder()
+            .v1()
             .name("Hotline")
             .on_receive_notification(
                 move |notification: RawSessionUpdate, _cx| {
@@ -806,9 +806,10 @@ async fn connect(
 }
 
 /// `session/update` as it comes off the wire, before it is read as one of the
-/// updates the SDK knows. Subagents arrive as ACP's draft subagent updates
-/// (agent-client-protocol#1992), which the SDK does not carry yet, and as
-/// ordinary updates on sessions of their own.
+/// updates the SDK knows. Subagents arrive as ACP's subagent updates
+/// (agent-client-protocol#1992), and from older adapters and Codex's as that
+/// RFD's earlier draft, which the SDK has no type for, and as ordinary
+/// updates on sessions of their own.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
 #[notification(method = "session/update")]
 #[serde(rename_all = "camelCase")]

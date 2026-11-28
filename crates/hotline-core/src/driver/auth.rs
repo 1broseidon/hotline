@@ -106,7 +106,7 @@ impl Attempt {
 pub(crate) async fn terminal(
     launch: super::acp::registry::Launch,
     cwd: String,
-    method: agent_client_protocol::schema::v1::AuthMethodTerminal,
+    method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     attempt: Arc<Attempt>,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || terminal_blocking(launch, cwd, method, attempt))
@@ -118,7 +118,7 @@ pub(crate) async fn terminal(
 fn terminal_blocking(
     launch: super::acp::registry::Launch,
     cwd: String,
-    method: agent_client_protocol::schema::v1::AuthMethodTerminal,
+    method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     attempt: Arc<Attempt>,
 ) -> Result<(), String> {
     use portable_pty::{CommandBuilder, PtySize};
@@ -264,7 +264,7 @@ fn terminal_blocking(
 fn terminal_blocking(
     _launch: super::acp::registry::Launch,
     _cwd: String,
-    _method: agent_client_protocol::schema::v1::AuthMethodTerminal,
+    _method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     _attempt: Arc<Attempt>,
 ) -> Result<(), String> {
     Err("Terminal sign-in is not supported on this platform.".into())
@@ -292,7 +292,7 @@ mod tests {
     #[tokio::test]
     async fn auth_terminal_fixture_succeeds_fails_and_cancels_its_process_group() {
         use super::super::acp::registry::Launch;
-        use agent_client_protocol::schema::v1::AuthMethodTerminal;
+        use agent_client_protocol::v1::schema::AuthMethodTerminal;
         use std::time::Duration;
         for outcome in ["success", "fail", "cancel", "disconnect"] {
             let attempt = Attempt::new(CancellationToken::new());
@@ -362,7 +362,7 @@ mod tests {
     #[tokio::test]
     async fn auth_terminal_cancel_and_disconnect_do_not_wait_for_another_process_groups_slave() {
         use super::super::acp::registry::Launch;
-        use agent_client_protocol::schema::v1::AuthMethodTerminal;
+        use agent_client_protocol::v1::schema::AuthMethodTerminal;
         use std::time::Duration;
 
         // Always kill the exact descendant reported by our fixture, including on

@@ -183,7 +183,7 @@ fn agent_that_lists_hotlines_tools_during_session_new(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("eager")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -303,7 +303,7 @@ fn agent_that_uses_hotlines_endpoint(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("using")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {

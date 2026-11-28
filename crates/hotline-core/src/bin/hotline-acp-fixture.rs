@@ -19,14 +19,15 @@
 //! `CALL wait_for {"path": "..."}` holds the calls after it until that file
 //! exists, as a WAIT_FOR line holds the end of the turn.
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, Content, ContentBlock, ContentChunk, InitializeRequest, InitializeResponse,
     McpServer, NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind,
     PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, SessionId,
     SessionNotification, SessionUpdate, StopReason, TextContent, ToolCall, ToolCallContent,
     ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo, Responder};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, ByteStreams, Client};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -55,7 +56,7 @@ async fn main() {
         tokio::io::stdin().compat(),
     );
     let running = Agent
-        .builder()
+        .v1()
         .name("hotline-acp-fixture")
         .on_receive_request(
             async |request: InitializeRequest, responder, _cx| {
@@ -376,7 +377,7 @@ async fn write_file(
     tool: &str,
     arguments: &Value,
 ) -> String {
-    use agent_client_protocol::schema::v1::{ReadTextFileRequest, WriteTextFileRequest};
+    use agent_client_protocol::v1::schema::{ReadTextFileRequest, WriteTextFileRequest};
     let path = std::path::PathBuf::from(arguments["path"].as_str().expect("fixture path"));
     let before = connection
         .send_request(ReadTextFileRequest::new(session.clone(), path.clone()))
@@ -403,7 +404,7 @@ async fn write_file(
             session.clone(),
             SessionUpdate::ToolCall(
                 ToolCall::new(id.clone(), tool)
-                    .kind(agent_client_protocol::schema::v1::ToolKind::Edit)
+                    .kind(agent_client_protocol::v1::schema::ToolKind::Edit)
                     .status(ToolCallStatus::InProgress)
                     .content(vec![content]),
             ),

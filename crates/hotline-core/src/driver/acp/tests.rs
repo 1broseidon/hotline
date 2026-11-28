@@ -12,8 +12,8 @@ use super::translate::{SUBAGENT_LAUNCH, finished, tool_kind, translate};
 use super::*;
 use crate::contract::SkillPolicy;
 use crate::contract::{McpPolicy, PolicyMode, SessionCheckpoint};
-use agent_client_protocol::schema::v1::SessionNotification;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::SessionNotification;
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, ContentChunk, Implementation, InitializeResponse, LoadSessionResponse,
     NewSessionResponse, PermissionOptionKind, PromptResponse, SessionMode, SessionModeState,
     StopReason, TextContent, ToolCall, ToolCallId, ToolCallStatus, ToolCallUpdate,
@@ -142,7 +142,7 @@ fn scripted_agent(
         let directories = heard.directories.clone();
         let takes_directories = heard.takes_directories;
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("scripted")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {

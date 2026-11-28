@@ -156,7 +156,7 @@ fn recovery_agent(
     let transport = agent_pipes();
     async move {
         let _ = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("recovery-fixture")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {
@@ -470,7 +470,7 @@ async fn an_acp_quota_refusal_streams_a_whole_agent_message_without_usage() {
     let transport = agent_pipes();
     let agent = tokio::spawn(async move {
         agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("quota-refusal")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {
@@ -554,7 +554,7 @@ fn subagent_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("subagents")
             .on_receive_request(
                 async move |request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -771,7 +771,7 @@ fn holding_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("holding")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -1079,7 +1079,7 @@ fn agent_that_ends_the_turn_still_asking(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("still-asking")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -1367,7 +1367,7 @@ fn background_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("background")
             .on_receive_request(
                 async move |request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -1735,7 +1735,7 @@ fn real_starts_agent() -> impl std::future::Future<Output = ()> + Send + 'static
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("real-starts")
             .on_receive_request(
                 async move |_request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -2017,7 +2017,7 @@ mod briefing {
         let transport = agent_pipes();
         async move {
             let running = agent_client_protocol::Agent
-                .builder()
+                .v1()
                 .name("compacting")
                 .on_receive_request(
                     async |request: InitializeRequest, responder, _cx| {

@@ -6,7 +6,7 @@ use acp::{
     AuthenticateRequest, AuthenticateResponse, InitializeResponse, NewSessionResponse,
     PromptResponse, StopReason,
 };
-use agent_client_protocol::schema::v1::SessionNotification;
+use agent_client_protocol::v1::schema::SessionNotification;
 use std::sync::atomic::AtomicUsize;
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +18,7 @@ fn fixture(
     let transport = agent_pipes();
     async move {
         let auth = signed.clone();
-        let _ = Agent.builder()
+        let _ = Agent.v1()
             .on_receive_request(async |request: InitializeRequest, responder: Responder<InitializeResponse>, _cx| {
                 assert_eq!(request.client_capabilities.auth.terminal, cfg!(unix));
                 let methods = vec![

@@ -390,7 +390,7 @@ fn agent_that_records_settings(
         let mode_asked = asked.clone();
         let prompt_asked = asked;
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("recording")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {

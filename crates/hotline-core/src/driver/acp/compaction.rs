@@ -71,10 +71,13 @@ pub(super) fn signal(update: &Value) -> Option<Signal> {
             match text("status") {
                 Some("in_progress") => Phase::Running,
                 Some("completed") => Phase::Completed,
-                Some(status) if ends(status) => Phase::Ended,
                 // A status the protocol adds later that does not read as an
                 // end is one more word from a compaction still running.
-                Some(_) => Phase::Running,
+                Some(status) => match outcome(status) {
+                    Some(true) => Phase::Completed,
+                    Some(false) => Phase::Ended,
+                    None => Phase::Running,
+                },
                 None => Phase::Said,
             },
         ),
@@ -113,16 +116,20 @@ fn is_compaction_call(update: &Value) -> bool {
         || meta.pointer("/claudeCode/toolName").and_then(Value::as_str) == Some("compact")
 }
 
-/// Whether a compaction status ACP does not name yet reads as an end. The
-/// set is open (`_`-prefixed values are an agent's own), and a status that
-/// says it stopped must not keep a line waiting out the ceiling.
-fn ends(status: &str) -> bool {
+/// What a compaction status ACP does not name yet says of its end:
+/// `Some(true)` that it completed, `Some(false)` that it stopped some other
+/// way, `None` that it still runs. The set is open (`_`-prefixed values are
+/// an agent's own), and a status that says it stopped must not keep a line
+/// waiting out the ceiling. One that reads as success is taken as completed
+/// whatever else it says, failure words included: a compaction wrongly
+/// taken as completed costs one extra briefing, one wrongly taken as failed
+/// leaves the agent without it.
+fn outcome(status: &str) -> Option<bool> {
     let status = status.to_ascii_lowercase();
-    [
-        "complete",
-        "succe",
-        "done",
-        "finish",
+    let says = |words: &[&str]| words.iter().any(|word| status.contains(word));
+    if says(&["complete", "succe", "done", "finish"]) {
+        Some(true)
+    } else if says(&[
         "fail",
         "error",
         "cancel",
@@ -133,9 +140,11 @@ fn ends(status: &str) -> bool {
         "timed_out",
         "expire",
         "reject",
-    ]
-    .iter()
-    .any(|word| status.contains(word))
+    ]) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Where an update of a compaction goes.
@@ -410,7 +419,10 @@ pub(super) async fn row(pen: &Pen<'_>, update: acp::CompactionUpdate) {
     let ok = match &update.status {
         acp::CompactionStatus::InProgress => return,
         acp::CompactionStatus::Completed => true,
-        acp::CompactionStatus::Other(status) if !ends(status) => return,
+        acp::CompactionStatus::Other(status) => match outcome(status) {
+            Some(ok) => ok,
+            None => return,
+        },
         _ => false,
     };
     let output = match update.error {
@@ -527,6 +539,40 @@ mod tests {
         let codex = &calls(CODEX_2121_CALL)[0];
         assert!(codex.get("_meta").is_none());
         assert_eq!(heard(CODEX_2121_CALL), (Vec::new(), Vec::new()));
+    }
+
+    /// A status ACP does not name yet that reads as success completed the
+    /// compaction, so the briefing goes with it; one that reads as failure
+    /// ended it with the briefing kept; one that reads as neither is a word
+    /// from a compaction still running.
+    #[test]
+    fn an_unknown_status_that_reads_as_success_completes() {
+        let update = |status: &str| {
+            serde_json::json!({
+                "sessionUpdate": "compaction_update", "compactionId": "k", "status": status,
+            })
+        };
+        for (status, phase) in [
+            ("_succeeded", Phase::Completed),
+            ("success", Phase::Completed),
+            ("Done", Phase::Completed),
+            ("_finished", Phase::Completed),
+            ("compacted_complete", Phase::Completed),
+            ("completed_with_errors", Phase::Completed),
+            ("_errored", Phase::Ended),
+            ("rejected", Phase::Ended),
+            ("_summarising", Phase::Running),
+            ("queued", Phase::Running),
+        ] {
+            assert_eq!(signal(&update(status)).unwrap().phase, phase, "{status}");
+        }
+        // Heard, the success completes it: the briefing goes.
+        let mut state = Compactions::default();
+        let now = Instant::now();
+        let running = signal(&update("in_progress")).unwrap();
+        assert_eq!(state.hear(&running, false, now).ended, None);
+        let done = signal(&update("_succeeded")).unwrap();
+        assert_eq!(state.hear(&done, false, now).ended, Some(true));
     }
 
     #[test]

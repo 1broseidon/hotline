@@ -396,7 +396,62 @@ impl Live {
 /// reports one: announced when it is first seen, ended when it ends. Its
 /// summary is the agent's, and is not shown.
 pub(super) async fn row(pen: &Pen<'_>, update: acp::CompactionUpdate) {
-    let call_id = update.compaction_id.0.to_string();
+    let ok = match &update.status {
+        acp::CompactionStatus::InProgress => None,
+        acp::CompactionStatus::Completed => Some(true),
+        acp::CompactionStatus::Other(status) => outcome(status),
+        _ => Some(false),
+    };
+    let output = match update.error {
+        MaybeUndefined::Value(error) => error,
+        _ => String::new(),
+    };
+    fixed_row(
+        pen,
+        update.compaction_id.0.to_string(),
+        ok.map(|ok| (ok, output)),
+    )
+    .await;
+}
+
+/// The row of a compaction an agent reported as a tool call, written aside:
+/// the same row ACP's signal writes, of which the call gives only its status
+/// and what it said of a failure (Claude's 0.113 says `Compaction failed:`
+/// and the error as the call's text). Anything else the call carries (a
+/// title, output, images, a kind, a terminal) would be the agent's whole row
+/// written onto the tape with no turn behind it.
+pub(super) async fn aside_call(pen: &Pen<'_>, signal: &Signal, update: SessionUpdate) {
+    let content = match update {
+        SessionUpdate::ToolCall(call) => call.content,
+        SessionUpdate::ToolCallUpdate(update) => update.fields.content.unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let end = match signal.phase {
+        Phase::Running | Phase::Said => None,
+        Phase::Completed => Some((true, String::new())),
+        Phase::Ended => Some((false, said(&content))),
+    };
+    fixed_row(pen, signal.id.clone(), end).await;
+}
+
+/// The words of a tool call's content, without anything else it holds.
+fn said(content: &[acp::ToolCallContent]) -> String {
+    content
+        .iter()
+        .filter_map(|item| match item {
+            acp::ToolCallContent::Content(inner) => match &inner.content {
+                ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A compaction's one row: "Compact conversation", announced when it is
+/// first seen, and ended `ok` or not, with `output`, once `end` says so.
+async fn fixed_row(pen: &Pen<'_>, call_id: String, end: Option<(bool, String)>) {
     let announced = lock(pen.tools).contains_key(&call_id);
     if !announced {
         pen.flush().await;
@@ -416,18 +471,8 @@ pub(super) async fn row(pen: &Pen<'_>, update: acp::CompactionUpdate) {
         })
         .await;
     }
-    let ok = match &update.status {
-        acp::CompactionStatus::InProgress => return,
-        acp::CompactionStatus::Completed => true,
-        acp::CompactionStatus::Other(status) => match outcome(status) {
-            Some(ok) => ok,
-            None => return,
-        },
-        _ => false,
-    };
-    let output = match update.error {
-        MaybeUndefined::Value(error) => error,
-        _ => String::new(),
+    let Some((ok, output)) = end else {
+        return;
     };
     pen.emit(Update::ToolResult {
         call_id,

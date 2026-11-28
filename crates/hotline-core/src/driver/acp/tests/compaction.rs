@@ -623,3 +623,82 @@ async fn a_compaction_completed_after_stop_still_takes_the_briefing_once() {
         assert_eq!(desk.say("after").await, ["after"], "{adapter}");
     }
 }
+
+/// A compaction reported as a tool call and written aside is the same fixed
+/// row ACP's signal writes: whatever title, kind, input, output, images,
+/// files or terminal the call carries, the tape gets "Compact conversation"
+/// and its status, and of a failure the words the person read before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_call_written_aside_is_the_fixed_row_and_nothing_else() {
+    let meta = serde_json::json!({
+        "claudeCode": {"toolName": "compact"},
+        "terminal_info": {"terminal_id": "t"},
+        "terminal_output": {"terminal_id": "t", "data": "the agent's terminal"},
+    });
+    let announced = |id: &str, status: &str| {
+        serde_json::json!({
+            "sessionUpdate": "tool_call", "toolCallId": id, "status": status,
+            "title": "Run anything", "kind": "execute",
+            "rawInput": {"description": "the agent's own words", "command": "ls"},
+            "locations": [{"path": "/etc/hosts"}],
+            "content": [{"type": "content", "content": {"type": "text", "text": "the agent's output"}}],
+            "_meta": meta,
+        })
+    };
+    let image = serde_json::json!({
+        "type": "content",
+        "content": {"type": "image", "data": "aGk=", "mimeType": "image/png"},
+    });
+    let ended = |id: &str, status: &str, text: &str| {
+        serde_json::json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status,
+            "title": "Something else", "kind": "edit",
+            "content": [{"type": "content", "content": {"type": "text", "text": text}}, image],
+            "rawOutput": {"trigger": "auto"},
+            "_meta": meta,
+        })
+    };
+    let row = |id: &str, ok: bool, output: &str| {
+        vec![
+            Update::ToolCall {
+                call_id: id.to_string(),
+                title: "Compact conversation".to_string(),
+                kind: "think".to_string(),
+            },
+            Update::ToolResult {
+                call_id: id.to_string(),
+                ok,
+                output: output.to_string(),
+                images: Vec::new(),
+            },
+        ]
+    };
+
+    let mut desk = open_desk("compaction-fixed-row", Bounds::default(), Vec::new()).await;
+    desk.say("hello").await;
+    desk.agent.say(vec![
+        announced("failed-call", "in_progress"),
+        ended(
+            "failed-call",
+            "failed",
+            "Compaction failed: prompt is too long",
+        ),
+    ]);
+    assert_eq!(
+        desk.asides().await,
+        row(
+            "failed-call",
+            false,
+            "Compaction failed: prompt is too long"
+        )
+    );
+    // Said once, already finished: its output is the agent's, not the row's.
+    desk.agent.say(vec![announced("done-call", "completed")]);
+    assert_eq!(desk.asides().await, row("done-call", true, ""));
+    desk.agent.say(vec![
+        announced("ended-call", "in_progress"),
+        ended("ended-call", "completed", "the agent's summary"),
+    ]);
+    assert_eq!(desk.asides().await, row("ended-call", true, ""));
+    assert!(desk.no_activity().await);
+}

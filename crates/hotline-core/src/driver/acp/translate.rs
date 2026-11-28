@@ -21,18 +21,25 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
     let compaction = matches!(sender, Sender::Own)
         .then(|| super::compaction::signal(&notification.update))
         .flatten()
-        .map(|signal| live.hear_compaction(&signal));
+        .map(|signal| {
+            let route = live.hear_compaction(&signal);
+            (signal, route)
+        });
     let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) else {
         return;
     };
     // What a compaction says is no work the agent took up, so it opens no
-    // activity of its own: it goes where it began.
+    // activity of its own: it goes where it began. Written aside, it is the
+    // one fixed row whichever signal said it.
     match compaction {
-        Some(super::compaction::Route::Turn) => return translate(live, update).await,
-        Some(super::compaction::Route::Aside) => {
+        Some((_, super::compaction::Route::Turn)) => return translate(live, update).await,
+        Some((signal, super::compaction::Route::Aside)) if !signal.protocol => {
+            return super::compaction::aside_call(&live.aside_pen(), &signal, update).await;
+        }
+        Some((_, super::compaction::Route::Aside)) => {
             return translate_in(&live.aside_pen(), update).await;
         }
-        Some(super::compaction::Route::Drop) => return,
+        Some((_, super::compaction::Route::Drop)) => return,
         None => {}
     }
     match sender {

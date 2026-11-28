@@ -480,12 +480,13 @@ async fn a_line_said_while_compacting_goes_in_after_the_end_or_the_ceiling() {
     assert!(said.elapsed() >= ceiling / 2, "went in before the ceiling");
     desk.agent.answer.add_permits(1);
 
-    // A person's message while it compacts idle is sent at once.
+    // A person's message while it compacts idle is sent at once, with the
+    // briefing the compacted context will need.
     let mut desk = open_desk("compaction-prompt", bounds, Vec::new()).await;
     desk.say("hello").await;
     desk.agent.say(start);
     until("the compaction is seen", || desk.driver.live.compacting()).await;
-    assert_eq!(desk.say("hi").await, ["hi"]);
+    assert_eq!(desk.say("hi").await, ["standing", "hi"]);
     assert!(desk.no_activity().await);
 }
 
@@ -889,4 +890,112 @@ async fn a_compaction_on_another_session_is_that_sessions_own() {
         );
         assert_eq!(desk.say("next").await, ["next"], "{adapter}");
     }
+}
+
+/// Whether the session's record says it holds the standing briefing.
+fn holds_briefing(desk: &Desk) -> bool {
+    let record = lock(&desk.driver.live.record).clone();
+    assert!(record.is_some(), "Claude's backend keeps a record");
+    crate::driver::acp::briefing::holds(record.as_deref(), "standing")
+}
+
+/// Says `text` as a prompt the agent answers only once the test lets it,
+/// as Claude's adapter answers a prompt queued behind its compaction: what
+/// the agent was sent, and the turn.
+async fn held(desk: &Desk, text: &str) -> (Vec<String>, mpsc::Receiver<Update>) {
+    let count = lock(&desk.asked.prompted).len();
+    let turn = desk
+        .driver
+        .prompt(text.to_string(), Vec::new(), Reach::Workspace)
+        .await;
+    until("the prompt is out", || {
+        lock(&desk.asked.prompted).len() == count + 1
+    })
+    .await;
+    let sent = lock(&desk.asked.prompted).last().cloned().unwrap();
+    (sent, turn)
+}
+
+/// A prompt sent while the conversation compacts is queued behind the
+/// compaction and is the first thing the compacted context hears: it
+/// carries the briefing, and the compaction completing, or failing, does
+/// not ask for it again. The record says the session holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_sent_while_compacting_carries_the_briefing_once() {
+    for (adapter, jsonl, ended) in [
+        ("claude-agent-acp 0.113.0", IDLE, "completed"),
+        (
+            "claude-agent-acp 0.113.0, tool call",
+            CLAUDE_0113_CALL,
+            "completed",
+        ),
+        ("claude-agent-acp 0.113.0, failed", IDLE, "failed"),
+        (
+            "claude-agent-acp 0.113.0, tool call failed",
+            CLAUDE_0113_CALL,
+            "failed",
+        ),
+    ] {
+        let (start, rest) = at_start(captured(jsonl, ended));
+        let mut desk = open_desk("compaction-prompt-briefed", Bounds::default(), Vec::new()).await;
+        assert_eq!(desk.say("hello").await, ["briefing", "hello"]);
+        assert!(holds_briefing(&desk), "{adapter}");
+        desk.agent.say(start);
+        until("the compaction is seen", || desk.driver.live.compacting()).await;
+        let (sent, mut turn) = held(&desk, "hold on").await;
+        assert_eq!(sent, ["standing", "hold on"], "{adapter}");
+        desk.agent.say(rest);
+        until("the compaction ends", || {
+            !desk.driver.live.compaction_runs_for_test()
+        })
+        .await;
+        desk.agent.answer.add_permits(1);
+        assert_eq!(turn_end(&mut turn).await, "end_turn");
+        assert!(holds_briefing(&desk), "{adapter}: the record forgot it");
+        assert_eq!(desk.say("next").await, ["next"], "{adapter}");
+        let _ = desk.asides().await;
+    }
+}
+
+/// A second prompt while the same compaction runs is not briefed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_prompt_while_the_same_compaction_runs_is_not_briefed_again() {
+    let (start, rest) = at_start(captured(IDLE, "completed"));
+    let desk = open_desk("compaction-prompt-twice", Bounds::default(), Vec::new()).await;
+    desk.say("hello").await;
+    desk.agent.say(start);
+    until("the compaction is seen", || desk.driver.live.compacting()).await;
+    assert_eq!(desk.say("one").await, ["standing", "one"]);
+    assert_eq!(desk.say("two").await, ["two"]);
+    desk.agent.say(rest);
+    until("the compaction ends", || {
+        !desk.driver.live.compaction_runs_for_test()
+    })
+    .await;
+    assert_eq!(desk.say("three").await, ["three"]);
+}
+
+/// Stop cancels the prompt that carried the briefing past a compaction, so
+/// what the agent kept of it is not known: the compaction completing after
+/// Stop briefs the next prompt again (an extra briefing at most).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_briefed_prompt_stopped_with_its_compaction_is_briefed_again_on_a_late_completion() {
+    let (start, rest) = at_start(captured(IDLE, "completed"));
+    let mut desk = open_desk("compaction-prompt-stopped", Bounds::default(), Vec::new()).await;
+    desk.say("hello").await;
+    desk.agent.say(start);
+    until("the compaction is seen", || desk.driver.live.compacting()).await;
+    let (sent, mut turn) = held(&desk, "hold on").await;
+    assert_eq!(sent, ["standing", "hold on"]);
+    desk.driver.cancel();
+    desk.agent.answer.add_permits(1);
+    turn_end(&mut turn).await;
+    desk.agent.say(rest);
+    until("the completion is heard", || {
+        desk.driver.live.compacted.load(Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(desk.say("next").await, ["standing", "next"]);
+    assert_eq!(desk.say("after").await, ["after"]);
+    let _ = desk.asides().await;
 }

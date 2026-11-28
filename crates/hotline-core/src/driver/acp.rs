@@ -726,6 +726,18 @@ impl Driver for ChildAgent {
         // briefing it holds is this one. One that compacted it away is told
         // its standing part again: the wake block and the seeded transcript
         // describe a moment that has passed.
+        //
+        // A prompt sent while the conversation compacts is queued behind the
+        // compaction, and is the first thing the compacted context hears, so
+        // it carries the briefing then and that compaction's completion does
+        // not ask for it again. One that then fails had the agent told it
+        // twice, which costs a few lines; the other way the agent would
+        // answer this prompt without it.
+        let compacting = self.live.compacting_unbriefed();
+        if compacting && self.live.briefed.load(Ordering::SeqCst) {
+            self.live.briefed.store(false, Ordering::SeqCst);
+            self.live.compacted.store(true, Ordering::SeqCst);
+        }
         let mut blocks = Vec::new();
         // What this prompt briefs with, remembered once the agent takes it.
         let mut briefs = None;
@@ -737,7 +749,8 @@ impl Driver for ChildAgent {
                 standing_only = true;
                 blocks.push(text_block(&self.standing));
                 briefs = record;
-            } else if restored && briefing::holds(record.as_deref(), &self.standing) {
+            } else if restored && !compacting && briefing::holds(record.as_deref(), &self.standing)
+            {
                 // The reopened session holds this briefing.
             } else {
                 blocks.push(text_block(&self.preamble));
@@ -749,6 +762,9 @@ impl Driver for ChildAgent {
                     }
                 }
             }
+        }
+        if compacting && !blocks.is_empty() {
+            self.live.briefed_through_compaction();
         }
         let briefs = briefs.map(|record| (record, briefing::digest(&self.standing)));
         blocks.extend(operator_blocks(&text, &attachments));

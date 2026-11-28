@@ -184,8 +184,14 @@ enum Past {
     /// compaction that completed summarised the briefing away: its
     /// completion still counts, once. One the desk stopped stays closed;
     /// one that lapsed or was replaced has its row written again,
-    /// completed.
-    Closed { stopped: bool, aside: bool },
+    /// completed. `briefed` is [`Running::briefed`], which Stop clears: the
+    /// prompt that carried the briefing is the one Stop cancels, and what
+    /// the agent kept of it is not known.
+    Closed {
+        stopped: bool,
+        aside: bool,
+        briefed: bool,
+    },
 }
 
 /// The one compaction running.
@@ -195,6 +201,11 @@ struct Running {
     first: Instant,
     /// When it last said anything.
     last: Instant,
+    /// A prompt that carried the briefing went out while it ran. The
+    /// adapter queues a prompt behind its compaction, so that prompt is the
+    /// first thing the compacted context hears: this compaction completing
+    /// does not ask for the briefing again.
+    briefed: bool,
 }
 
 /// What the desk holds of the conversation's compactions.
@@ -238,6 +249,9 @@ pub(super) struct Heard {
     /// The row written aside of a compaction it replaced, to be closed
     /// failed.
     pub(super) close: Option<String>,
+    /// The compaction that completed had a prompt carry the briefing past
+    /// it, so the agent holds the briefing once that prompt is taken.
+    pub(super) kept: bool,
 }
 
 impl Heard {
@@ -247,6 +261,7 @@ impl Heard {
             ended: None,
             began: false,
             close: None,
+            kept: false,
         }
     }
 }
@@ -258,7 +273,11 @@ impl Compactions {
         let id = signal.id.as_str();
         match self.past(id) {
             Some(Past::Ended) => return Heard::routed(Route::Drop),
-            Some(Past::Closed { stopped, aside }) => {
+            Some(Past::Closed {
+                stopped,
+                aside,
+                briefed,
+            }) => {
                 // Nothing it says holds anything up again. A row the desk
                 // closed is not opened again by a word, but one that lapsed
                 // or was replaced is written again when it completed; one
@@ -276,6 +295,7 @@ impl Compactions {
                 self.remember(id, Past::Ended);
                 return Heard {
                     ended,
+                    kept: briefed && ended == Some(true),
                     ..Heard::routed(route)
                 };
             }
@@ -294,6 +314,7 @@ impl Compactions {
                     Past::Closed {
                         stopped: false,
                         aside,
+                        briefed: old.briefed,
                     },
                 );
                 close = aside.then_some(old.id);
@@ -306,6 +327,7 @@ impl Compactions {
             Route::Turn
         };
         let mut began = false;
+        let mut kept = false;
         let ended = match signal.phase {
             Phase::Running => {
                 match self.running.as_mut() {
@@ -316,6 +338,7 @@ impl Compactions {
                             id: id.to_string(),
                             first: now,
                             last: now,
+                            briefed: false,
                         });
                     }
                 }
@@ -328,8 +351,8 @@ impl Compactions {
                 None
             }
             Phase::Completed | Phase::Ended => {
-                if running {
-                    self.running = None;
+                if running && let Some(known) = self.running.take() {
+                    kept = known.briefed && signal.phase == Phase::Completed;
                 }
                 self.remember(id, Past::Ended);
                 Some(signal.phase == Phase::Completed)
@@ -340,6 +363,7 @@ impl Compactions {
             ended,
             began,
             close,
+            kept,
         }
     }
 
@@ -389,16 +413,33 @@ impl Compactions {
         if !self.quiet_left(id, now)?.is_zero() {
             return None;
         }
-        self.running = None;
+        let briefed = self.running.take().is_some_and(|known| known.briefed);
         let aside = self.aside.as_deref() == Some(id);
         self.remember(
             id,
             Past::Closed {
                 stopped: false,
                 aside,
+                briefed,
             },
         );
         Some(aside)
+    }
+
+    /// Whether a compaction runs, quiet or not, that a prompt queued behind
+    /// it has not yet carried the briefing past.
+    fn unbriefed(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| !running.briefed)
+    }
+
+    /// A prompt that carries the briefing goes out while the running
+    /// compaction runs (see [`Running::briefed`]).
+    fn briefed_through(&mut self) {
+        if let Some(running) = self.running.as_mut() {
+            running.briefed = true;
+        }
     }
 
     /// Ends the running one where the desk stopped it, and says which, with
@@ -412,6 +453,7 @@ impl Compactions {
             Past::Closed {
                 stopped: true,
                 aside,
+                briefed: false,
             },
         );
         Some((id, aside))
@@ -436,11 +478,37 @@ impl Live {
         }
         if let Some(completed) = heard.ended {
             self.compaction_over.notify_waiters();
-            if completed {
+            if heard.kept {
+                // The briefing is gone from what the agent held, and back
+                // with the prompt queued behind the compaction, whose end
+                // writes the record again.
+                if let Some(record) = lock(&self.record).as_deref() {
+                    super::briefing::forget(record);
+                }
+            } else if completed {
                 self.compacted();
             }
         }
         heard.route
+    }
+
+    /// Whether a compaction of the conversation runs, which a prompt sent
+    /// now is queued behind and is the first thing after, and no prompt
+    /// already carried the briefing past it.
+    pub(super) fn compacting_unbriefed(&self) -> bool {
+        lock(&self.compaction).unbriefed()
+    }
+
+    /// Whether any compaction still runs, quiet or not.
+    #[cfg(test)]
+    pub(super) fn compaction_runs_for_test(&self) -> bool {
+        lock(&self.compaction).running.is_some()
+    }
+
+    /// The prompt going out carries the briefing past the running
+    /// compaction, whose completion then does not ask for it again.
+    pub(super) fn briefed_through_compaction(&self) {
+        lock(&self.compaction).briefed_through();
     }
 
     /// Whether the conversation is compacting: nothing may be steered into

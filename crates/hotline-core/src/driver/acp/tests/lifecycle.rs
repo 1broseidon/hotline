@@ -123,16 +123,6 @@ async fn said(updates: &mut mpsc::Receiver<Update>) -> String {
     }
 }
 
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..500 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("{what}");
-}
-
 /// A `session/load` that outlasts the start bound is dropped mid-replay. The
 /// replay it began must end with it, or the restart that follows hears
 /// nothing the agent says.

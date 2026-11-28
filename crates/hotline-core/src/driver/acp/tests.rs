@@ -1,3 +1,4 @@
+mod compaction;
 mod config;
 mod lifecycle;
 mod oauth_proxy;
@@ -332,4 +333,15 @@ async fn turn_end(updates: &mut mpsc::Receiver<Update>) -> String {
             return stop_reason;
         }
     }
+}
+
+/// Waits for `done`, five seconds at most, saying `what` did not happen.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}");
 }

@@ -382,3 +382,71 @@ async fn a_colleagues_return_hides_activity_until_the_person_writes() {
     gate.add_permits(4);
     until_state(&room, "ada", SessionState::Ready).await;
 }
+
+/// A compaction the agent runs by itself between turns is no turn (the ACP
+/// driver writes its row aside, `driver/acp/compaction.rs`): the row lands
+/// on the tape as it comes, running and then done, and nothing follows from
+/// it. No turn line, no wake, no prompt or note to the agent, no push, and
+/// the teammate is never shown working.
+#[tokio::test]
+async fn a_row_written_aside_lands_on_the_tape_and_nothing_follows_from_it() {
+    let (scripted, asides) = Scripted::new(Vec::new()).with_asides();
+    let notes = scripted.notes.clone();
+    let prompts = scripted.prompts.clone();
+    let room = room("aside-row", Fake::new(scripted));
+    pair_a_phone(&room);
+    room.start("ada").await.unwrap();
+    let mut changes = room.subscribe_info();
+    let status = |room: &Room| {
+        tape(room, "ada")
+            .into_iter()
+            .rfind(|event| event["id"] == "tool:compact-1")
+            .map(|row| row["status"].clone())
+    };
+
+    asides
+        .send(Update::ToolCall {
+            call_id: "compact-1".to_string(),
+            title: "Compact conversation".to_string(),
+            kind: "think".to_string(),
+        })
+        .unwrap();
+    until("the row is written running", || {
+        status(&room) == Some(Value::from("in_progress"))
+    })
+    .await;
+    asides
+        .send(Update::ToolResult {
+            call_id: "compact-1".to_string(),
+            ok: true,
+            output: String::new(),
+            images: Vec::new(),
+        })
+        .unwrap();
+    until("the row is written done", || {
+        status(&room) == Some(Value::from("completed"))
+    })
+    .await;
+
+    let row = tape(&room, "ada")
+        .into_iter()
+        .rfind(|event| event["id"] == "tool:compact-1")
+        .unwrap();
+    assert_eq!(row["title"], "Compact conversation", "{row}");
+    assert_eq!(row["toolKind"], "think", "{row}");
+    assert!(row["endedTs"].is_i64(), "{row}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !tape(&room, "ada")
+            .iter()
+            .any(|event| event["kind"] == "turn"),
+        "a turn was written"
+    );
+    assert_eq!(room.info("ada").state, SessionState::Ready);
+    while let Ok(info) = changes.try_recv() {
+        assert_ne!(info.state, SessionState::Thinking, "shown working");
+    }
+    assert!(lock(&room.push.sent).is_empty(), "something was pushed");
+    assert!(lock(&notes).is_empty());
+    assert!(lock(&prompts).is_empty());
+}

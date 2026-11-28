@@ -134,6 +134,9 @@ pub struct Bounds {
     /// where it stands, and an answer that comes later is refused (see
     /// `translate::ask_permission`).
     pub permission: Duration,
+    /// How long the conversation's compaction may go without a word before
+    /// a line waiting to be steered in goes ahead (`compaction`).
+    pub compaction: Duration,
 }
 
 impl Default for Bounds {
@@ -142,6 +145,7 @@ impl Default for Bounds {
             known: Duration::from_secs(60),
             first: Duration::from_mins(5),
             permission: Duration::from_mins(10),
+            compaction: compaction::COMPACTION_CEILING,
         }
     }
 }
@@ -432,6 +436,7 @@ impl ChildAgent {
     }
 
     pub(crate) fn with_bounds(mut self, bounds: Bounds) -> Self {
+        lock(&self.live.compaction).ceiling = bounds.compaction;
         self.bounds = bounds;
         self
     }

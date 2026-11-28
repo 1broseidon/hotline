@@ -151,8 +151,10 @@ pub(super) enum Route {
 }
 
 /// What the desk holds of the conversation's compactions.
-#[derive(Default)]
 pub(super) struct Compactions {
+    /// How long one may go without a word before nothing waits on it
+    /// ([`COMPACTION_CEILING`] on the desk; a harness shortens it).
+    pub(super) ceiling: Duration,
     /// The one running now, and when it last said anything.
     running: Option<(String, Instant)>,
     /// The last one that ended, so a repeated end counts once.
@@ -160,6 +162,17 @@ pub(super) struct Compactions {
     /// The last one that began with no turn open, whose rows are written
     /// aside to their end.
     aside: Option<String>,
+}
+
+impl Default for Compactions {
+    fn default() -> Self {
+        Self {
+            ceiling: COMPACTION_CEILING,
+            running: None,
+            ended: None,
+            aside: None,
+        }
+    }
 }
 
 /// What hearing one signal did.
@@ -218,7 +231,9 @@ impl Compactions {
     /// ceiling, by its id.
     fn current(&self, now: Instant) -> Option<(&str, Duration)> {
         let (id, last) = self.running.as_ref()?;
-        let left = COMPACTION_CEILING.checked_sub(now.saturating_duration_since(*last))?;
+        let left = self
+            .ceiling
+            .checked_sub(now.saturating_duration_since(*last))?;
         (!left.is_zero()).then_some((id.as_str(), left))
     }
 
@@ -297,7 +312,13 @@ impl Live {
 
     /// Forgets every compaction: the connection they belonged to is gone.
     pub(super) fn forget_compactions(&self) {
-        *lock(&self.compaction) = Compactions::default();
+        {
+            let mut state = lock(&self.compaction);
+            *state = Compactions {
+                ceiling: state.ceiling,
+                ..Compactions::default()
+            };
+        }
         self.compaction_over.notify_waiters();
     }
 }

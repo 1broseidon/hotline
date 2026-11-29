@@ -886,6 +886,7 @@ impl Room {
             return;
         }
         self.write(persona_id, &opened(backend_id, new_id(), now_ms()));
+        super::send_trace::step("marker");
     }
 
     /// Closes the open chapter and writes the note the next one wakes on.
@@ -1196,6 +1197,7 @@ impl Room {
             let Ok(_held) = gate.try_lock() else {
                 continue;
             };
+            super::send_trace::holding(&persona.id, "idle sweep");
             if !self.went_quiet(&persona.id, now) {
                 continue;
             }

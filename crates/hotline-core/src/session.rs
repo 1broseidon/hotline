@@ -97,6 +97,7 @@ pub(crate) mod runner;
 pub(crate) mod schedule;
 mod secret_uses;
 mod secrets;
+mod send_trace;
 mod sides;
 mod start;
 pub(crate) use sides::{newest_line, preview_line};

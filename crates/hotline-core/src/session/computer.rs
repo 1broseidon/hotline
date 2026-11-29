@@ -153,6 +153,7 @@ impl Room {
             };
             let gate = room.start_gate(&persona_id);
             let _held = gate.lock().await;
+            send_trace::holding(&persona_id, "computer joining");
             let Some(session) = lock(&room.sessions).get(&persona_id).cloned() else {
                 room.computer_links.end_start(&persona_id);
                 return;
@@ -546,6 +547,7 @@ impl Room {
             // already, or waits and lands on the session this brings up.
             let gate = room.start_gate(&persona_id);
             let held = gate.lock().await;
+            send_trace::holding(&persona_id, "computer swap");
             // The session as it is under the gate, not as it was before it.
             let session = lock(&room.sessions).get(&persona_id).cloned();
             if session

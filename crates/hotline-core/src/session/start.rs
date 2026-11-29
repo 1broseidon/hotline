@@ -37,6 +37,7 @@ impl Room {
         let capability = self.capability_lease(persona_id);
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "start");
         capability.check()?;
         if lock(&self.sessions).contains_key(persona_id) {
             self.session(persona_id)?;
@@ -169,7 +170,16 @@ impl Room {
             room: self.clone(),
             persona_id: persona_id.to_string(),
         };
-        let started = self.start_now_inner(persona_id, capability).await;
+        // Traced on the heap, so the start's future is no larger untraced.
+        let started = if send_trace::on() {
+            Box::pin(send_trace::start(
+                persona_id,
+                self.start_now_inner(persona_id, capability),
+            ))
+            .await
+        } else {
+            self.start_now_inner(persona_id, capability).await
+        };
         if let Err(error) = &started {
             self.end_starting(persona_id, Some(error.clone()));
         }
@@ -334,6 +344,7 @@ impl Room {
                 },
             );
         }
+        send_trace::step("started");
         Ok(info)
     }
 
@@ -547,6 +558,7 @@ impl Room {
         let _working = self.working()?;
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "reattach");
         self.reattach_held(persona_id).await
     }
 
@@ -595,6 +607,7 @@ impl Room {
                 std::future::poll_fn(|cx| std::task::Poll::Ready(queued.as_mut().poll(cx))).await;
             let (_held, opened) = match at_once {
                 std::task::Poll::Ready(held) => {
+                    send_trace::holding(&persona_id, "restart after a change");
                     let opened = room.reattach_open(&persona_id).await;
                     let _ = placed.send(());
                     (held, opened)
@@ -602,6 +615,7 @@ impl Room {
                 std::task::Poll::Pending => {
                     let _ = placed.send(());
                     let held = queued.await;
+                    send_trace::holding(&persona_id, "restart after a change");
                     (held, room.reattach_open(&persona_id).await)
                 }
             };
@@ -752,6 +766,7 @@ impl Room {
         let _working = self.working()?;
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "rebuild");
         self.rebuild_held(persona_id).await
     }
 
@@ -843,6 +858,7 @@ impl Room {
         let room = self;
         let gate = room.start_gate(&session.persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(&session.persona_id, "rebuild for a sign-in");
         if !session.rebuild_for_sign_in.load(SeqCst) || lock(&session.turns).running {
             return;
         }

@@ -137,9 +137,8 @@ export function RunPane({
 
 	return (
 		<section className="dock-page run-pane" aria-label={`Helper of ${teammate.name}: ${title}`}>
-			<ThreadBand kind={threadFamily("run")} state={state} onBack={onBack} />
+			<ThreadBand title={title} kind={threadFamily("run")} state={state} onBack={onBack} />
 			<PaneHead
-				title={title}
 				line={<StateLine word={state === "Working" ? "Working now" : state} detail={`${steps} ${steps === 1 ? "step" : "steps"}`} time={took === undefined ? undefined : stopwatch(took)} />}
 				facts={[
 					["Sent by", teammate.name],

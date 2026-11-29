@@ -282,9 +282,12 @@ describe("the key and the pane", () => {
 			);
 		await draw(slot);
 		await settle();
-		const back = container.querySelector<HTMLButtonElement>(".band .menu-back")!;
-		expect(back.textContent).toBe("Conversation");
+		const back = container.querySelector<HTMLButtonElement>(".band .lifted-key")!;
 		expect(back.getAttribute("aria-label")).toBe("Back to the conversation");
+		// The pill says the thread's title, and its kind and standing under it, with the teammate's face.
+		expect(container.querySelector(".band .name-pill-title")?.textContent).toBe("Draft the renewal reminders");
+		expect(container.querySelector(".band .name-pill-line")?.textContent).toBe("Work thread · Open");
+		expect(container.querySelector(".band .name-pill .avatar")).not.toBeNull();
 		expect(container.querySelector(".band .the-key")).not.toBeNull();
 		expect(slot.querySelector('button[title="End this thread"]')?.hasAttribute("data-danger")).toBe(true);
 		expect(container.querySelector('.band button[title="End this thread"]')).toBeNull();
@@ -292,7 +295,7 @@ describe("the key and the pane", () => {
 		await draw(null);
 		expect(container.querySelector('.band button[title="End this thread"]')).not.toBeNull();
 		await act(async () => back.isConnected && back.click());
-		await act(async () => container.querySelector<HTMLButtonElement>(".band .menu-back")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".band .lifted-key")!.click());
 		expect(backs.length).toBeGreaterThan(0);
 		slot.remove();
 	});

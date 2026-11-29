@@ -304,7 +304,7 @@ describe("the head of a handed-over thread", () => {
 			const facts = [...container.querySelectorAll(".spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
 			expect(facts).toEqual(["From: Lead", "To: Exec", "Answers: go back to Lead"]);
 			// The band says the kind and the head the title, as on every thread's pane.
-			expect(container.querySelector(".spine-head .spine-title")?.textContent).not.toBe("");
+			expect(container.querySelector(".band .name-pill-title")?.textContent).not.toBe("");
 		});
 	}
 });

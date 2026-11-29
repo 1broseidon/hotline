@@ -4402,6 +4402,154 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
+	/* --------------------------------------------------- the header's keys
+	 * The conversation's header keys float over what scrolls under them, in
+	 * the phone's shape (owner, 2026-11-29: "a pill to match, so cross OS
+	 * and mobile it all looks alike"): the name pill, the menu's key and a
+	 * thread's back key. Each is the raised surface, opaque, so nothing that
+	 * passes under reads through it, on every platform's engine alike: the
+	 * phone's solid pill (its raised fill and hairline), with the window's
+	 * light along the top and a soft lift off what is under it. */
+	.lifted {
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line),
+			0 2px 10px oklch(0% 0 0 / 0.28);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.lifted:hover {
+		background: var(--pop);
+	}
+	.lifted:active,
+	.lifted[aria-expanded="true"] {
+		background: var(--pressed);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.lifted {
+			transition: none;
+		}
+	}
+	/* The phone's round keys (44pt) at a pointer's 40px. */
+	.lifted-key {
+		display: grid;
+		width: 40px;
+		height: 40px;
+		flex: none;
+		place-items: center;
+		border-radius: 20px;
+		color: var(--ink);
+	}
+	/* The name pill: the face, the name or a thread's title, and what must
+	 * not be missed under it, centred over the column (NamePill.tsx). The
+	 * phone's pill (44pt high, a 32pt face, 17pt name, 12pt line, 6 and 16pt
+	 * in from its ends, 9pt between) at a pointer's scale: 40px high, a 28px
+	 * face, the 15px name and the 12px line of the desk's type scale. */
+	.name-pill {
+		display: flex;
+		min-width: 0;
+		max-width: 100%;
+		height: 40px;
+		align-items: center;
+		gap: 8px;
+		padding: 0 15px 0 6px;
+		border-radius: 20px;
+		color: var(--ink);
+		text-align: left;
+	}
+	.name-pill:not(:has(.name-pill-face)) {
+		padding-left: 15px;
+	}
+	.name-pill-face {
+		position: relative;
+		display: flex;
+		flex: none;
+	}
+	.name-pill-beat {
+		position: absolute;
+		right: -2px;
+		bottom: -1px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--raised);
+	}
+	.name-pill-words {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+	}
+	.name-pill-title,
+	.name-pill-line {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.name-pill-title {
+		font-size: var(--text-lg);
+		line-height: 18px;
+		font-weight: 600;
+	}
+	.name-pill-line {
+		font-size: var(--text-sm);
+		line-height: 15px;
+		color: var(--ink-3);
+	}
+	.name-pill-line[data-tone="needs"] {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.name-pill-line[data-tone="danger"] {
+		color: var(--danger);
+	}
+	/* A floating band (Band floating): no bar behind it, taller for the
+	 * pill and its keys, and its row three places, the pill centred between two sides
+	 * that keep the same room, the window's own controls' included, so it
+	 * stays centred and shortens before it reaches a key. The sides drag the
+	 * window; only what stands in them takes a press. */
+	.band-float {
+		height: 56px;
+	}
+	/* A floating band's keys: as tall as the pill. */
+	.band-float .band-row {
+		--side: calc(max(var(--lead-room, 0px), var(--controls-room, 0px)) + 44px);
+		display: grid;
+		grid-template-columns: minmax(var(--side), 1fr) minmax(0, max-content) minmax(var(--side), 1fr);
+		gap: 8px;
+		padding: 0 10px;
+	}
+	.band .band-row > .band-zone {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 6px;
+		pointer-events: none;
+	}
+	.band-zone > :not(.sr-only) {
+		pointer-events: auto;
+	}
+	.band-zone-left {
+		padding-left: var(--lead-room, 0px);
+	}
+	.band-zone-pill {
+		justify-content: center;
+	}
+	.band-zone-right {
+		justify-content: flex-end;
+		padding-right: var(--controls-room, 0px);
+	}
+	/* The conversation's band floats over it: the conversation runs under
+	 * the band's keys to the window's top, and a refusal hangs under the band. */
+	.float-head {
+		position: absolute;
+		inset: 0 0 auto;
+		z-index: 3;
+		pointer-events: none;
+	}
+	.float-head > * {
+		pointer-events: auto;
+	}
 	/* A page of the menu: a screen's header with Back and the page's title, then the page. */
 	.menu-page {
 		display: flex;
@@ -4613,20 +4761,18 @@
 		font-size: var(--text-sm);
 		color: var(--ink-3);
 	}
-	/* The count key at the band's right: the running threads, the menu's
-	 * mark, and an amber mark on its corner while a thread waits on the person. */
+	/* The count key at the band's right, in the pill's shape: the running
+	 * threads, the menu's mark, and an amber mark on its corner while a
+	 * thread waits on the person. */
 	.menu-key {
 		position: relative;
-		gap: 6px;
-		padding: 0 8px;
-		color: var(--ink-2);
-	}
-	.menu-key:hover {
-		background: var(--fill-hover);
+		height: 40px;
+		gap: 7px;
+		padding: 0 14px;
+		border-radius: 20px;
 		color: var(--ink);
 	}
 	.menu-key[aria-expanded="true"] {
-		background: var(--fill-active);
 		color: var(--ink);
 	}
 	.menu-key-count {
@@ -4636,8 +4782,8 @@
 	}
 	.menu-key-mark {
 		position: absolute;
-		top: 3px;
-		right: 4px;
+		top: 4px;
+		right: 7px;
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
@@ -5840,6 +5986,17 @@
 .menu-verbs > .control {
 	padding: 0 8px 0 36px;
 	font-size: var(--text-read);
+}
+/* The conversation's first line starts under the floating band, and what
+ * scrolls past thins out under its keys rather than at a hard edge. */
+.conversation .tape-column {
+	padding-top: 72px;
+}
+.conversation .scroller::before {
+	height: 64px;
+	margin-bottom: -64px;
+	/* Solid where the window's own controls stand, thinning across the keys' row, as the phone's fade does under its status bar. */
+	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 22px, color-mix(in oklab, var(--canvas) 55%, transparent) 44px, transparent);
 }
 .thread-place .tape-column {
 	justify-content: flex-start;

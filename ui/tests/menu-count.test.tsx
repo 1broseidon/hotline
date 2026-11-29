@@ -377,4 +377,28 @@ describe("task-437 in the conversation", () => {
 		await press(key());
 		expect(treeRows().some((row) => row.textContent?.includes("Lou"))).toBe(false);
 	});
+
+	test("the band's pill names who this is and opens the menu; in a thread it names the thread and opens the teammate's Settings page", async () => {
+		await openNell();
+		const pill = () => container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
+		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Nell");
+		// The band says the name once, in the pill.
+		expect([...container.querySelectorAll(".conversation .band *")].filter((one) => one.children.length === 0 && one.textContent === "Nell")).toHaveLength(1);
+		expect(pill().title).toBe("Show menu");
+		await press(pill());
+		expect(container.querySelector("#conversation-menu")).not.toBeNull();
+		expect(pill().getAttribute("aria-expanded")).toBe("true");
+		await press(pill());
+		expect(container.querySelector("#conversation-menu")).toBeNull();
+		await press(key());
+		await press(treeRows()[0]);
+		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Check the installer");
+		expect(pill().querySelector(".name-pill-line")?.textContent).toBe("Handoff · Working");
+		expect(pill().title).toBe("Teammate settings");
+		await press(pill());
+		expect(container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label")).toBe("Nell's settings");
+		// The round key at the left brings the conversation back.
+		await press(container.querySelector(".thread-place .band .lifted-key"));
+		expect(container.querySelector(".conversation")).not.toBeNull();
+	});
 });

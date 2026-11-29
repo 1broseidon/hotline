@@ -213,10 +213,9 @@ export function PairPane({
 	const said = lines.filter((line) => line.kind === "said").length;
 	return (
 		<section className="dock-page" aria-label={conversationWith(other.name)}>
-			<ThreadBand kind={threadFamily("pair")} state="earlier" onBack={onBack} />
+			{/* The pill says Conversation under whom it was with. */}
+			<ThreadBand title={other.name} kind={threadFamily("pair")} state="earlier" onBack={onBack} />
 			<PaneHead
-				// The band says Conversation: the title is whom it was with.
-				title={other.name}
 				line={<StateLine word="Earlier" detail="read only" time={row !== undefined ? clockWords(row.updatedAt) : undefined} />}
 				facts={[
 					["Handed off by", handoff?.name],

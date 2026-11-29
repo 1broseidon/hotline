@@ -81,7 +81,7 @@ describe("a call's pane", () => {
 	test("says Call alone in its band; its state line says it is on now, the voice model and how long; End call while live", async () => {
 		await draw();
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Call");
-		expect(container.querySelector(".spine-title")?.textContent).toBe("Live call on device-code login test");
+		expect(container.querySelector(".name-pill-title")?.textContent).toBe("Live call on device-code login test");
 		expect(container.querySelector(".band h2")?.getAttribute("aria-label")).toBe("Call, live");
 		expect(container.querySelector(".band .instrument")).toBeNull();
 		expect(container.querySelector(".spine-state")?.textContent).toBe("On the call now· GPT-Live12:48");
@@ -101,7 +101,7 @@ describe("a call's pane", () => {
 	test("a call with no name yet is headed by who it is with, not by a second Call under the band's", async () => {
 		await draw({ title: "Call", from: "the desktop" });
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Call");
-		expect(container.querySelector(".spine-title")?.textContent).toBe("Pork Chop");
+		expect(container.querySelector(".name-pill-title")?.textContent).toBe("Pork Chop");
 		expect(facts().map((fact) => fact.split(":")[0])).toEqual(["From", "Started"]);
 	});
 

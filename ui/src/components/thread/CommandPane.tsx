@@ -108,9 +108,8 @@ export function CommandPane({
 	};
 	return (
 		<section className="dock-page" aria-label={`Command: ${command}`}>
-			<ThreadBand kind={threadFamily("run", undefined, "shell")} state={state.toLowerCase()} onBack={onBack} />
+			<ThreadBand title={command} kind={threadFamily("run", undefined, "shell")} state={state.toLowerCase()} onBack={onBack} />
 			<PaneHead
-				title={command}
 				line={<StateLine word={running ? "Running now" : state} time={took === undefined ? undefined : clockOf(took)} />}
 				facts={[
 					["In", dir],

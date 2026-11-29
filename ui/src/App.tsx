@@ -21,6 +21,7 @@ import { UpdateFloat } from "./components/UpdateFloat";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
+import { conversationLine, NamePill } from "./components/NamePill";
 import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
@@ -726,7 +727,14 @@ export function App() {
 							onProviders={openProviders}
 						/>
 				) : selected !== null && thread !== null ? (
-					<ThreadPlace.Provider value={{ menuKey: menuKey(selected), verbs: menuShown && page === null ? verbsSlot : null }}>
+					<ThreadPlace.Provider
+						value={{
+							menuKey: menuKey(selected),
+							verbs: menuShown && page === null ? verbsSlot : null,
+							// In a thread the pill opens the teammate's own page, as the phone's does.
+							onPill: () => openPage({ kind: "settings" }),
+						}}
+					>
 						<ThreadPage
 							key={`${selected.persona.id} ${thread.thread.kind}:${thread.thread.key}`}
 							open={thread}
@@ -754,9 +762,8 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						// Faces only, the rail no longer names who this is: the band does.
-						railOpen={railShown && !faces}
 						menuKey={menuKey(selected)}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint={menuShown ? "Hide menu" : "Show menu"} expanded={menuShown} onPress={toggleMenu} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (

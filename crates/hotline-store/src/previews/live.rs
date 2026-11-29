@@ -258,7 +258,12 @@ pub struct Live {
 
 impl Live {
     pub fn new(log: &Log, stream: StreamId) -> Self {
-        let (state, events) = log.snapshot_with(&stream, |seed| {
+        // A state folded from the whole stream reads only its cards and its
+        // last message a preview reads: every card kind [`State::apply`]
+        // counts is one the log keeps, so a glance seeds the same state
+        // without the rest of a tape, which a teammate at work grows by
+        // megabytes. The turn is read from the tail below.
+        let (state, events) = log.snapshot_glance(&stream, |seed| {
             let mut state = State::default();
             for event in seed {
                 state.apply(&event);
@@ -504,5 +509,54 @@ mod tests {
         let next = json!({"kind":"user", "id":"next", "ts":2, "text":"next"});
         log.append(&stream, &next).unwrap();
         assert_eq!(events.try_recv().unwrap(), next);
+    }
+
+    /// A roster row is seeded from a glance at its tape, which a tape over
+    /// the fold budget answers from its activity: the same preview, the
+    /// same cards waiting, and no parse of the tape once it has been read,
+    /// whatever was rewritten on the way (a card answered, the last message
+    /// marked read, a silent line after it).
+    #[test]
+    fn a_long_tapes_roster_seed_is_its_whole_folds_without_a_parse() {
+        let root = tempfile::tempdir().unwrap();
+        let tape = StreamId::Tape("ada".into());
+        let log = Log::open(root.path()).with_fold_budget(0);
+        let lines = [
+            json!({"kind":"user", "id":"u1", "ts":1, "text":"first"}),
+            json!({"kind":"permission", "id":"perm:1", "ts":2, "requestId":"1", "toolCallId":"t", "title":"Run", "options":[]}),
+            json!({"kind":"agent", "id":"a1", "ts":3, "text":"asked"}),
+            json!({"kind":"credential_ask", "id":"cred:1", "ts":4, "actionId":"1", "status":"pending"}),
+            json!({"kind":"human_action", "id":"human:1", "ts":5, "actionId":"1", "reason":"r", "status":"pending"}),
+            json!({"kind":"tool", "id":"t1", "ts":6, "toolCallId":"t1", "title":"t", "status":"completed"}),
+            json!({"kind":"human_action", "id":"human:1", "ts":5, "actionId":"1", "reason":"r", "status":"done"}),
+            json!({"kind":"agent", "id":"a1", "ts":3, "text":"asked", "receipt":"read"}),
+            json!({"kind":"user", "id":"quiet", "ts":7, "text":"x", "silent":true}),
+        ];
+        let seen = |state: State| {
+            let waiting = (state.waiting(), state.thread_waiting());
+            (state.preview, waiting, state.cards, state.thread_cards)
+        };
+        let whole = |log: &Log| {
+            let mut state = State::default();
+            for event in log.load(&tape) {
+                state.apply(&event);
+            }
+            seen(state)
+        };
+        let seeded = |log: &Log| {
+            let state = Live::new(log, tape.clone()).state;
+            seen(state)
+        };
+        for line in &lines {
+            log.append(&tape, line).unwrap();
+            let expected = whole(&log);
+            log.take_parse_counts();
+            assert_eq!(seeded(&log), expected, "after {line}");
+            assert_eq!(log.take_parse_counts().get(&tape), None, "after {line}");
+        }
+        assert!(
+            seeded(&log).1.0,
+            "the permission and the credential still wait"
+        );
     }
 }

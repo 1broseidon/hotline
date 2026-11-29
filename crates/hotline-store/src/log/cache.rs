@@ -3,7 +3,7 @@
 //! Two kinds of it. A [`Fold`] is a whole stream folded, kept while the
 //! streams held stay inside [`MAX_BYTES`] of heap. A tape's [`Activity`] is
 //! what a message asks of its tape (the chapter markers, the last thing said,
-//! the cards still live) and where each id sits in the fold, which is a few
+//! the cards still live, the exchange pauses still pending) and where each id sits in the fold, which is a few
 //! bytes an event rather than the event: it is kept whether or not the
 //! tape's fold fits, so a teammate whose tape has outgrown the fold cache is
 //! not parsed whole on every line said to it.
@@ -84,6 +84,15 @@ impl Fold {
             .collect()
     }
 
+    /// The exchange pause cards still pending, in fold order.
+    pub fn pending_pauses(&self) -> Vec<Value> {
+        self.events
+            .iter()
+            .filter(|event| super::pending_pause(event))
+            .cloned()
+            .collect()
+    }
+
     pub fn chapter_activity(&self) -> (Option<Value>, Option<i64>) {
         let Some(index) = self.chapter else {
             return (None, None);
@@ -135,7 +144,7 @@ pub(super) type At = (u64, u64);
 /// A tape's chapter facts and fold positions, without its events. Kept up
 /// line by line as [`Fold`] is, so it answers what a fold would:
 /// [`Fold::chapter_activity`], [`Fold::chapters`], [`Fold::live_cards`],
-/// and, with one read of the file from the marker's first line on,
+/// [`Fold::pending_pauses`], and, with one read of the file from the marker's first line on,
 /// [`Fold::since_chapter`].
 pub(super) struct Activity {
     /// Each id's place in the fold, by a 64-bit hash of the id: an id is
@@ -147,6 +156,8 @@ pub(super) struct Activity {
     message: Option<(u32, Option<i64>)>,
     /// The cards still live, by place, as last written.
     cards: BTreeMap<u32, Value>,
+    /// The exchange pause cards still pending, by place, as last written.
+    pauses: BTreeMap<u32, Value>,
     used: u64,
 }
 
@@ -172,6 +183,7 @@ impl Activity {
             markers: Vec::new(),
             message: None,
             cards: BTreeMap::new(),
+            pauses: BTreeMap::new(),
             used: 0,
         }
     }
@@ -218,6 +230,11 @@ impl Activity {
         } else {
             self.cards.remove(&index);
         }
+        if super::pending_pause(event) {
+            self.pauses.insert(index, event.clone());
+        } else {
+            self.pauses.remove(&index);
+        }
         true
     }
 
@@ -255,6 +272,10 @@ impl Activity {
 
     pub fn live_cards(&self) -> Vec<Value> {
         self.cards.values().cloned().collect()
+    }
+
+    pub fn pending_pauses(&self) -> Vec<Value> {
+        self.pauses.values().cloned().collect()
     }
 
     /// Where the chapter `id` starts in the fold and on disk. `Some(None)`

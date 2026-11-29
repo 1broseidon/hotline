@@ -300,8 +300,15 @@ fn thread_links_follow_revisions_compaction_and_restart() {
 }
 
 /// A tape's chapter answers: the open marker and its activity, the markers,
-/// the live cards, and the fold from each marker on.
-type Answers = (Value, Vec<Value>, Vec<Value>, Vec<Option<Vec<Value>>>);
+/// the live cards, the fold from each marker on, and the exchange pauses
+/// still pending.
+type Answers = (
+    Value,
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Option<Vec<Value>>>,
+    Vec<Value>,
+);
 
 /// What a fold of `written` answers, the way the activity must answer it.
 fn expected_answers(written: &[Value]) -> Answers {
@@ -344,6 +351,11 @@ fn expected_answers(written: &[Value]) -> Answers {
             })
             .collect(),
         tails,
+        folded
+            .iter()
+            .filter(|e| e["kind"] == "exchange_paused" && e["status"] == "pending")
+            .cloned()
+            .collect(),
     )
 }
 
@@ -359,6 +371,7 @@ fn answers(log: &Log, stream: &StreamId) -> Answers {
         chapters,
         log.live_cards(stream),
         tails,
+        log.pending_pauses(stream),
     )
 }
 
@@ -366,8 +379,8 @@ fn answers(log: &Log, stream: &StreamId) -> Answers {
 /// still answers its chapter questions as the fold would, with no parse
 /// after the first: across a chapter's close, its marker rewritten by id
 /// (the note), a reopen of an older marker, a line rewriting something from
-/// before the open marker, cards opened and settled, a second segment, a
-/// restart and a compaction.
+/// before the open marker, cards and exchange pauses opened and settled, a
+/// second segment, a restart and a compaction.
 #[test]
 fn an_over_budget_tape_answers_chapter_questions_from_its_activity_without_a_parse() {
     let root = tempfile::tempdir().unwrap();
@@ -388,6 +401,9 @@ fn an_over_budget_tape_answers_chapter_questions_from_its_activity_without_a_par
         json!({"id":"a1", "kind":"agent", "ts":10, "receipt":"read"}),
         json!({"id":"t1", "kind":"tool", "ts":11, "status":"completed"}),
         json!({"id":"h1", "kind":"human_action", "ts":12, "status":"pending"}),
+        json!({"id":"x1", "kind":"exchange_paused", "ts":12, "status":"pending"}),
+        json!({"id":"x2", "kind":"exchange_paused", "ts":12, "status":"pending"}),
+        json!({"id":"x1", "kind":"exchange_paused", "ts":12, "status":"resumed"}),
         // The note lands on the closed marker after the next one opened.
         json!({"id":"c1", "kind":"chapter", "ts":2, "endedAt":8, "title":"Noted", "note":"n"}),
         json!({"id":"u2", "kind":"user", "ts":13}),

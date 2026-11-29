@@ -271,6 +271,16 @@ impl Log {
         })
     }
 
+    /// The exchange pause cards still pending on the stream, as last written,
+    /// in fold order, without the rest of it. A person's every line settles
+    /// these, so a tape over the fold budget answers from its activity rather
+    /// than being parsed whole for a card it almost never has.
+    pub fn pending_pauses(&self, stream: &StreamId) -> Vec<Value> {
+        self.with_activity(stream, cache::Fold::pending_pauses, |activity, _| {
+            Some(activity.pending_pauses())
+        })
+    }
+
     /// The stream folded from the chapter marker `id` on, the marker first:
     /// that chapter, the ones after it, and everything said in them. `None`
     /// when no chapter has that id.
@@ -1020,6 +1030,14 @@ fn orphanable(event: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// An exchange pause card still waiting on the person: Keep going or Stop
+/// settles it, and so does their next line to one of the two
+/// ([`Log::pending_pauses`]).
+fn pending_pause(event: &Value) -> bool {
+    event.get("kind").and_then(Value::as_str) == Some("exchange_paused")
+        && event.get("status").and_then(Value::as_str) == Some("pending")
 }
 
 #[cfg(test)]

@@ -4265,7 +4265,6 @@
 		width: 100%;
 		height: 36px;
 		justify-content: flex-start;
-		padding: 0 8px 0 36px;
 		font-size: var(--text-read);
 		font-weight: 500;
 		color: var(--ink);
@@ -5836,6 +5835,12 @@
  * moves a column shorter than its scroller: a long one fills it either way,
  * and following the latest line is the scroller's, not the column's. Out of
  * the layers, as the utilities it overrides are in one. */
+/* A thread's verbs under the menu's tree start on its rows' text edge. Out
+ * of the layers, as the band's padding utilities they override are in one. */
+.menu-verbs > .control {
+	padding: 0 8px 0 36px;
+	font-size: var(--text-read);
+}
 .thread-place .tape-column {
 	justify-content: flex-start;
 	padding-top: 4px;

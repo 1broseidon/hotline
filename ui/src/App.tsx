@@ -19,6 +19,8 @@ import { UpdateFloat } from "./components/UpdateFloat";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
 import { Teammate } from "./components/Teammate";
+import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
+import { loadMenuOpen, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
@@ -147,6 +149,14 @@ export function App() {
 	// The pane's own width is the other half of the sum.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the measure reads the width through dockWidthRef; this re-runs it.
 	useLayoutEffect(() => measured.current(), [dockWidth]);
+	/* The conversation's menu, the one right-hand pane. On a wide window it
+	 * stays open beside the conversation until it is closed, and the window
+	 * remembers; where it would leave the conversation too narrow it lies over
+	 * it for a moment instead, and that is never remembered (A5). */
+	const [menuOpen, setMenuOpen] = useState(loadMenuOpen);
+	useEffect(() => saveMenuOpen(menuOpen), [menuOpen]);
+	const [slimOpen, setSlimOpen] = useState(false);
+	const slim = useSlimWindow();
 	/* The rail: how wide you dragged it, whether it is down to faces, and whether you closed it. */
 	const [railSize, setRailSize] = useRailSize();
 	const toggleRail = useCallback(() => setRailSize((was) => ({ ...was, open: !was.open })), [setRailSize]);
@@ -515,6 +525,30 @@ export function App() {
 	/* The right-hand pane lies over the conversation once it would leave it
 	 * too narrow to read beside it. */
 	const dockOverlay = dock !== null && pane !== "settings" && paneOverlays;
+	/* The menu lies over the conversation in a window too narrow for both. */
+	const menuOverlays = slim || paneOverlays;
+	const menuShown = selected !== null && pane === null && dock === null && !inspector && (menuOverlays ? slimOpen : menuOpen);
+	/* The count key opens the menu, and closes whatever stands in the right-hand pane. */
+	const toggleMenu = () => {
+		if (dock !== null || inspector || menuShown) {
+			setDock(null);
+			setInspector(false);
+			if (menuOverlays) setSlimOpen(false);
+			else setMenuOpen(false);
+			return;
+		}
+		if (menuOverlays) setSlimOpen(true);
+		else setMenuOpen(true);
+		// Opened from the key, focus goes to the menu's first row once it is drawn.
+		requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${MENU_ID} .menu-row`)?.focus());
+	};
+	const menuKey = (entry: RosterEntry) => (
+		<MenuKey entry={entry} roster={roster} current={threadKey(dock?.open)} open={menuShown || dock !== null || inspector} onToggle={toggleMenu} />
+	);
+	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
+	const pickedFromMenu = () => {
+		if (menuOverlays) setSlimOpen(false);
+	};
 
 
 	/* A command's card shows only on its own teammate's conversation: not over
@@ -713,6 +747,7 @@ export function App() {
 							{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
 							// Faces only, the rail no longer names who this is: the band does.
 							railOpen={railShown && !faces}
+							menuKey={menuKey(selected)}
 							{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 						/>
 						{inspector && (
@@ -745,6 +780,27 @@ export function App() {
 						</div>
 					</div>
 				)}
+					{menuShown && selected !== null && (
+						<MenuPane
+							entry={selected}
+							roster={roster}
+							current={null}
+							width={dockWidth}
+							onWidth={setDockWidth}
+							overlay={menuOverlays}
+							menuKey={menuKey(selected)}
+							onConversation={pickedFromMenu}
+							onThread={(row) => {
+								if (row.open !== undefined) openThread(row.open);
+							}}
+							onProcess={(processId) => {
+								pickedFromMenu();
+								openWork({ personaId: selected.persona.id, blockId: null, processId });
+							}}
+							onAllThreads={openThreadList}
+							onSettings={() => toggleInspector()}
+						/>
+					)}
 					{dock !== null && pane !== "settings" && (
 						<Dock
 							state={dock}
@@ -765,7 +821,7 @@ export function App() {
 					<div
 						className="float-stack"
 						style={
-							dock !== null && !dockOverlay
+							(dock !== null && !dockOverlay) || (menuShown && !menuOverlays)
 								? { right: dockWidth + 24 }
 								: inspector && selected !== null && pane === null
 									? { right: INSPECTOR_WIDTH + 24 }

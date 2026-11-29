@@ -4316,6 +4316,8 @@
 	.conversation .band {
 		z-index: 2;
 	}
+	/* The conversation's menu stands in the same light (MenuPane.tsx). */
+	:root:not([data-theme="light"]) .menu-pane[data-glow]::before,
 	:root:not([data-theme="light"]) .conversation[data-glow]::before {
 		content: "";
 		position: absolute;
@@ -4551,6 +4553,244 @@
 	}
 	.dock {
 		flex: 1;
+	}
+	/* --------------------------------------------------------------- the menu
+	 * The conversation's menu (MenuPane.tsx), the one right-hand pane: in the
+	 * teammate's light, its head the teammate, its threads a quiet tree under
+	 * the conversation, its rows under a hairline, the plan's bar at its foot.
+	 * Lying over a narrow window's conversation it keeps its own width,
+	 * against the window's right edge (A5). */
+	.menu-slot[data-overlay] {
+		left: auto;
+		width: min(var(--dock-width), 100%);
+	}
+	.menu-pane {
+		position: relative;
+		isolation: isolate;
+	}
+	.menu-pane > * {
+		position: relative;
+		z-index: 2;
+	}
+	.menu-pane > .band {
+		height: 56px;
+	}
+	.menu-head {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		align-items: center;
+		gap: 10px;
+		padding-left: 6px;
+	}
+	.menu-head-name {
+		min-width: 0;
+		overflow: hidden;
+		font-size: 17px;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu-head-beat {
+		width: 6px;
+		height: 6px;
+		flex: none;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.menu-scroll {
+		min-height: 0;
+		flex: 1;
+	}
+	/* The light falls through the menu's top: what scrolls fades only above the plan. */
+	.menu-scroll .scroller::before {
+		display: none;
+	}
+	.menu-body {
+		display: flex;
+		flex-direction: column;
+		padding: 0 8px 16px;
+	}
+	.menu-label {
+		padding: 10px 8px 6px;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-3);
+	}
+	.menu-row {
+		position: relative;
+		display: flex;
+		width: 100%;
+		min-height: 40px;
+		align-items: center;
+		gap: 12px;
+		padding: 6px 8px;
+		border-radius: var(--radius-control);
+		text-align: left;
+		color: var(--ink);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	button.menu-row:hover {
+		background: var(--fill-hover);
+	}
+	button.menu-row:active {
+		background: var(--fill-active);
+	}
+	.menu-row[aria-current="page"] {
+		background: var(--fill-selected);
+	}
+	.menu-row-icon {
+		display: flex;
+		width: 16px;
+		flex: none;
+		justify-content: center;
+		color: var(--ink-2);
+	}
+	.menu-row-words {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		flex-direction: column;
+	}
+	.menu-row-title,
+	.menu-row-under {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu-row-title {
+		font-size: var(--text-read);
+		line-height: 20px;
+		font-weight: 600;
+	}
+	.menu-row-under {
+		font-size: var(--text-md);
+		line-height: 18px;
+		color: var(--ink-3);
+	}
+	.menu-row-under[data-tone="needs"] {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.menu-row-under[data-tone="lit"] {
+		color: var(--accent-ink);
+	}
+	/* A thread hangs off the conversation by a line that turns into its row:
+	 * a step quieter than the rows around it, with no icon of its own. */
+	.menu-row[data-kid] {
+		padding-left: 36px;
+	}
+	.menu-row[data-kid]::before {
+		content: "";
+		position: absolute;
+		top: -10px;
+		left: 15px;
+		width: 12px;
+		height: 30px;
+		border-left: 1.5px solid var(--line-strong);
+		border-bottom: 1.5px solid var(--line-strong);
+		border-bottom-left-radius: 7px;
+		pointer-events: none;
+	}
+	.menu-row[data-kid] .menu-row-title {
+		font-weight: 500;
+	}
+	.menu-row[data-quiet] .menu-row-title {
+		color: var(--ink-2);
+	}
+	.menu-row-live {
+		width: 7px;
+		height: 7px;
+		flex: none;
+		margin-right: 4px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.menu-rule {
+		margin: 8px;
+		border: 0;
+		border-top: var(--hairline) solid var(--line);
+	}
+	.menu-verbs:empty {
+		display: none;
+	}
+	.menu-foot {
+		flex-shrink: 0;
+		padding: 8px 10px 12px;
+	}
+	.menu-foot:empty {
+		display: none;
+	}
+	.plan-bar-key {
+		width: 100%;
+		height: 32px;
+		justify-content: flex-start;
+		gap: 12px;
+		padding: 0 8px;
+	}
+	.plan-bar-key:hover,
+	.plan-bar-key[aria-expanded="true"] {
+		background: var(--fill-hover);
+	}
+	.plan-bar-word {
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.plan-bar-track {
+		position: relative;
+		height: 4px;
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		border-radius: 2px;
+		background: var(--fill-active);
+	}
+	.plan-bar-fill {
+		position: absolute;
+		inset: 0 auto 0 0;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+	.plan-bar-key[data-near="true"] .plan-bar-fill {
+		background: var(--warn);
+	}
+	.plan-bar-share {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* The count key at the band's right: the running threads, the menu's
+	 * mark, and an amber mark on its corner while a thread waits on the person. */
+	.menu-key {
+		position: relative;
+		gap: 6px;
+		padding: 0 8px;
+		color: var(--ink-2);
+	}
+	.menu-key:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.menu-key[aria-expanded="true"] {
+		background: var(--fill-active);
+		color: var(--ink);
+	}
+	.menu-key-count {
+		font-weight: 600;
+		color: var(--ink);
+		font-variant-numeric: tabular-nums;
+	}
+	.menu-key-mark {
+		position: absolute;
+		top: 3px;
+		right: 4px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--warn);
 	}
 	.dock-edge {
 		position: absolute;

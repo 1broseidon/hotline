@@ -100,7 +100,10 @@ export function Conversation({
 	onHangUp,
 	callBar,
 	onProviders,
+	menuKey,
 }: {
+	/** The count key that opens the conversation's menu, at the band's right. */
+	menuKey?: ReactNode;
 	entry: RosterEntry;
 	/** The room's models, for the model picker in the band. */
 	models: ConfigChoice[];
@@ -373,7 +376,7 @@ export function Conversation({
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
 			<ConversationBand {...{ entry, roster, jobs, models, onSaid, inspectorOpen, onToggleInspector,
 				onOpenSchedules, onDelete, onOpenThreadList, onOpenInbox, callBar,
-				pulling, openScreen, setRefused, onProviders, railOpen }} />
+				pulling, openScreen, setRefused, onProviders, railOpen, menuKey }} />
 
 			{notice !== null && (
 				<p
@@ -485,10 +488,10 @@ export function Conversation({
 const ConversationBand = memo(function ConversationBand({
 	entry, roster, jobs, models, onSaid, inspectorOpen, onToggleInspector,
 	onOpenSchedules, onDelete, onOpenThreadList, onOpenInbox, callBar,
-	pulling, openScreen, setRefused, onProviders, railOpen,
+	pulling, openScreen, setRefused, onProviders, railOpen, menuKey,
 }: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "jobs" | "models" | "onSaid" | "inspectorOpen"
 	| "onToggleInspector" | "onOpenSchedules" | "onDelete" | "onOpenThreadList" | "onOpenInbox"
-	| "callBar" | "onProviders" | "railOpen"> & {
+	| "callBar" | "onProviders" | "railOpen" | "menuKey"> & {
 	pulling: { done: number; total: number } | null;
 	openScreen: (() => void) | undefined;
 	setRefused(message: string | null): void;
@@ -637,6 +640,7 @@ const ConversationBand = memo(function ConversationBand({
 						teammate={teammate}
 						compact={narrow}
 					/>
+					{menuKey}
 				</Band>
 				{callBar}
 			</div>

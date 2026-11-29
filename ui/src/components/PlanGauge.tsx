@@ -24,7 +24,10 @@ export function PlanGauge({
 	agent,
 	mark,
 	onOpen,
+	face = "rings",
 }: {
+	/** The rings in a band, or one bar at the foot of the conversation's menu: the most used window, as the phone's menu draws it. */
+	face?: "rings" | "bar";
 	plan: PlanUsage | undefined;
 	/** The agent the plan is for, as the card's head names it. */
 	agent: string;
@@ -94,7 +97,7 @@ export function PlanGauge({
 			<button
 				ref={button}
 				type="button"
-				className="control btn-icon plan-gauge"
+				className={face === "bar" ? "control plan-bar-key" : "control btn-icon plan-gauge"}
 				data-near={near ? "true" : undefined}
 				aria-label={gaugeLabel(rings, now)}
 				aria-expanded={open}
@@ -117,7 +120,7 @@ export function PlanGauge({
 					else setPinned(true);
 				}}
 			>
-				<Gauge rings={rings} />
+				{face === "bar" ? <PlanBar rings={rings} /> : <Gauge rings={rings} />}
 			</button>
 			{open && button.current && (
 				<PlanCard
@@ -130,6 +133,20 @@ export function PlanGauge({
 					onHover={hover}
 				/>
 			)}
+		</>
+	);
+}
+
+/** The menu's foot: "Plan", one bar as full as the most used window, and its share. */
+function PlanBar({ rings }: { rings: PlanWindow[] }) {
+	const share = Math.round(Math.min(100, Math.max(0, ...rings.map(usedShare))));
+	return (
+		<>
+			<span className="plan-bar-word">Plan</span>
+			<span className="plan-bar-track" aria-hidden="true">
+				<span className="plan-bar-fill" style={{ width: `${share}%` }} />
+			</span>
+			<span className="plan-bar-share">{share}%</span>
 		</>
 	);
 }
@@ -187,7 +204,9 @@ function PlanCard({
 		const at = anchor.getBoundingClientRect();
 		const width = el.offsetWidth;
 		const left = Math.min(Math.max(8, at.right - width), window.innerWidth - width - 8);
-		setStyle({ top: at.bottom + 6, left });
+		// At the foot of the menu there is no room under the key: the card stands over it.
+		const below = at.bottom + 6 + el.offsetHeight <= window.innerHeight - 8;
+		setStyle(below ? { top: at.bottom + 6, left } : { top: Math.max(8, at.top - 6 - el.offsetHeight), left });
 	}, [anchor, ref]);
 	const kind = planAccount(plan);
 	return createPortal(

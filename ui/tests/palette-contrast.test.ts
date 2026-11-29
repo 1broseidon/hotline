@@ -207,8 +207,13 @@ describe("the teammate's light", () => {
 		for (const name of glows) expect(css).toContain(`[data-glow="${name}"] {\n\t--glow: var(--glow-${name});\n}`);
 	});
 
-	test("is drawn only where the theme is not light", () => {
-		expect(sheet.match(/^.*\[data-glow\].*\{$/gm)).toEqual(['\t:root:not([data-theme="light"]) .conversation[data-glow]::before {']);
+	test("is drawn only where the theme is not light: the conversation, the menu and a thread in its place, and a pinned teammate on the rail", () => {
+		expect(sheet.match(/^.*\[data-glow\].*[{,]$/gm)).toEqual([
+			'\t:root:not([data-theme="light"]) .rail-pin[data-glow]::before {',
+			'\t:root:not([data-theme="light"]) .menu-pane[data-glow]::before,',
+			'\t:root:not([data-theme="light"]) .thread-place[data-glow]::before,',
+			'\t:root:not([data-theme="light"]) .conversation[data-glow]::before {',
+		]);
 	});
 
 	test("leaves the small grey times at 4.5:1 at its peak and its mid strength, in every colour", () => {

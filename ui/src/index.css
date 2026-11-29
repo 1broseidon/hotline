@@ -3866,34 +3866,53 @@
 	.rail-pin[data-offline] {
 		opacity: 0.55;
 	}
-	/* Pinned teammates: up to three larger faces over the list, names under
-	 * them. Always three columns, so a face does not change size as the
-	 * second and third are pinned. Faces only, they stack and a hairline
-	 * closes them off from the list. */
+	/* Pinned teammates over the list, names under them, laid out as the
+	 * phone's list lays them (Rail.tsx pinsSize): one alone, larger and
+	 * centred; two or three in a row; four or more in rows of three, the last
+	 * row centred. Each stands in its own light, the one its conversation
+	 * has. Faces only, they stack and a hairline closes them off from the
+	 * list. */
 	.rail-pins {
-		display: grid;
+		display: flex;
 		min-width: 0;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 2px;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 4px;
 		margin-bottom: 6px;
 		padding-bottom: 6px;
 		border-bottom: var(--hairline) solid var(--line);
 	}
-	.rail-pins-stacked {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.rail-pin {
+		position: relative;
+		isolation: isolate;
 		display: flex;
+		width: calc((100% - 8px) / 3);
 		min-width: 0;
 		flex-direction: column;
 		align-items: center;
 		gap: 4px;
-		padding: 8px 2px 6px;
+		padding: 10px 2px 8px;
+		overflow: clip;
 		border-radius: var(--radius-control);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.rail-pins-stacked .rail-pin {
+	.rail-pins[data-count="one"] .rail-pin {
+		width: 50%;
+		padding: 12px 2px 10px;
+	}
+	.rail-pins-stacked .rail-pin,
+	.rail-pins-stacked[data-count="one"] .rail-pin {
+		width: 100%;
 		padding: 6px 0;
+	}
+	/* The light stands behind the face, under the tile's own fills. */
+	:root:not([data-theme="light"]) .rail-pin[data-glow]::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: radial-gradient(closest-side at 50% 42%, color-mix(in oklab, var(--glow) 42%, transparent), color-mix(in oklab, var(--glow) 14%, transparent) 62%, transparent);
+		pointer-events: none;
 	}
 	.rail-pin:hover {
 		background: var(--fill-hover);

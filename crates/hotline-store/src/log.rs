@@ -168,6 +168,15 @@ impl Log {
         self
     }
 
+    /// The same log keeping at most `heads` threads' links
+    /// ([`cache::Head`]), so a test can go past the limit.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_head_budget(self, heads: usize) -> Self {
+        self.lock_cache().set_head_budget(heads);
+        self
+    }
+
     /// Drain how many times each stream was read and parsed whole.
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_parse_counts(&self) -> HashMap<StreamId, usize> {

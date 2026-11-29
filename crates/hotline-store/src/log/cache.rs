@@ -21,9 +21,11 @@ use std::mem::size_of;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STREAMS: usize = 64;
-/// How many threads' heads are kept before they are all let go: each is one
-/// link line, and a desk can hold thousands of runs.
-const MAX_HEADS: usize = 4096;
+/// How many threads' heads are kept: each is one link line (a few hundred
+/// bytes), and a desk can hold thousands of runs, every one of which a
+/// listing of its teammate's threads reads. Past this the least recently
+/// read is let go, so a listing smaller than this stays warm.
+const MAX_HEADS: usize = 16_384;
 /// Every this many places in the fold, where the place's id first appears
 /// on disk: what a read of the fold's last lines starts from.
 pub(super) const STRIDE: u32 = 64;
@@ -32,6 +34,8 @@ pub(super) struct Cache {
     entries: HashMap<StreamId, Fold>,
     activities: HashMap<StreamId, Activity>,
     heads: HashMap<StreamId, Head>,
+    /// [`MAX_HEADS`], except in a test of what happens past it.
+    head_budget: usize,
     clock: u64,
     /// [`MAX_BYTES`], except in a test that needs a tape over it without
     /// writing 20 MB to disk.
@@ -423,6 +427,7 @@ pub(super) struct Head {
     /// The link's id and line as last written, or none on a stream that has
     /// no link of its thread.
     line: Option<(String, Value)>,
+    used: u64,
 }
 
 impl Head {
@@ -472,6 +477,7 @@ impl Cache {
             entries: HashMap::new(),
             activities: HashMap::new(),
             heads: HashMap::new(),
+            head_budget: MAX_HEADS,
             clock: 0,
             budget,
         }
@@ -541,8 +547,10 @@ impl Cache {
 
     /// The link at the head of a thread's stream, when it is known: `Some(None)`
     /// for a stream known to hold none.
-    pub fn head(&self, stream: &StreamId) -> Option<Option<Link>> {
-        let head = self.heads.get(stream)?;
+    pub fn head(&mut self, stream: &StreamId) -> Option<Option<Link>> {
+        self.clock += 1;
+        let head = self.heads.get_mut(stream)?;
+        head.used = self.clock;
         Some(head.line.as_ref().and_then(|(_, line)| Link::read(line)))
     }
 
@@ -552,10 +560,27 @@ impl Cache {
             let id = line.get("id")?.as_str()?.to_string();
             Some((id, line))
         });
-        if self.heads.len() >= MAX_HEADS {
-            self.heads.clear();
+        while self.heads.len() >= self.head_budget.max(1) {
+            let oldest = self
+                .heads
+                .iter()
+                .min_by_key(|(_, head)| head.used)
+                .map(|(id, _)| id.clone());
+            match oldest {
+                Some(oldest) => self.heads.remove(&oldest),
+                None => break,
+            };
         }
-        self.heads.insert(stream.clone(), Head { thread, line });
+        self.clock += 1;
+        let used = self.clock;
+        self.heads
+            .insert(stream.clone(), Head { thread, line, used });
+    }
+
+    /// A smaller [`MAX_HEADS`], for a test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_head_budget(&mut self, heads: usize) {
+        self.head_budget = heads;
     }
 
     pub fn remove(&mut self, stream: &StreamId) {

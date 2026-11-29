@@ -820,3 +820,60 @@ fn a_message_rewritten_as_a_card_and_back_is_kept_as_the_fold_has_it() {
         assert_eq!(opened.take_parse_counts().get(&stream), Some(&1));
     }
 }
+
+/// Past the number of threads' links it keeps, the log lets go of the one
+/// read longest ago, not of every one: the newest stay warm, and reading the
+/// threads again reads only the ones let go.
+#[test]
+fn past_its_limit_the_log_lets_go_of_the_oldest_threads_links_only() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path()).with_head_budget(4);
+    let runs: Vec<String> = (0..6).map(|n| format!("r{n}")).collect();
+    for run in &runs {
+        log.append(
+            &StreamId::Run(run.clone()),
+            &json!({"id":format!("link:run:{run}"), "kind":"link", "ts":1, "thread":run,
+                "threadKind":"run", "title":"Work", "state":"live"}),
+        )
+        .unwrap();
+    }
+    // Every fold of a run is let go too, so a head is all that is warm.
+    let log = Log::open(root.path())
+        .with_fold_budget(0)
+        .with_head_budget(4);
+    let read = |run: &str| {
+        let link = log.thread_link(&hotline_contract::ThreadId::run(run));
+        assert_eq!(link.map(|link| link.thread.key), Some(run.to_string()));
+    };
+    let parsed = |log: &Log| {
+        let mut runs: Vec<String> = log
+            .take_parse_counts()
+            .into_keys()
+            .map(|stream| match stream {
+                StreamId::Run(run) => run,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        runs.sort();
+        runs
+    };
+    for run in &runs {
+        read(run);
+    }
+    assert_eq!(parsed(&log).len(), 6, "each read once");
+    // The four read last are kept.
+    for run in &runs[2..] {
+        read(run);
+    }
+    assert_eq!(parsed(&log), [] as [String; 0], "the newest four stay warm");
+    // The two let go are read again, and only they.
+    for run in &runs[..2] {
+        read(run);
+    }
+    assert_eq!(parsed(&log), ["r0", "r1"]);
+    // Which let go of the two read longest ago, r2 and r3, and kept r4, r5.
+    for run in &runs[4..] {
+        read(run);
+    }
+    assert_eq!(parsed(&log), [] as [String; 0]);
+}

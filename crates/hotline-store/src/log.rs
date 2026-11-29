@@ -58,7 +58,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::broadcast;
@@ -129,6 +129,8 @@ pub struct Log {
     root: PathBuf,
     #[cfg(feature = "test-support")]
     loads: Arc<Mutex<HashMap<StreamId, usize>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    parses: Arc<Mutex<HashMap<StreamId, usize>>>,
     subscribers: Arc<Mutex<HashMap<StreamId, broadcast::Sender<Value>>>>,
     /// The one writer. Held for the whole of an append and the whole of a
     /// compaction, because both are read-then-write: an append measures the
@@ -149,9 +151,32 @@ impl Log {
             root: root.as_ref().to_path_buf(),
             #[cfg(feature = "test-support")]
             loads: Arc::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            parses: Arc::default(),
             subscribers: Arc::new(Mutex::new(HashMap::new())),
             writer: Arc::new(Mutex::new(cache::Cache::default())),
         }
+    }
+
+    /// The same log with a fold budget of `bytes` instead of 64 MiB, so a
+    /// test can have a tape outgrow the fold cache without writing tens of
+    /// megabytes. Before the log is cloned: a clone keeps the cache it had.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_fold_budget(mut self, bytes: usize) -> Self {
+        self.writer = Arc::new(Mutex::new(cache::Cache::with_budget(bytes)));
+        self
+    }
+
+    /// Drain how many times each stream was read and parsed whole.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_parse_counts(&self) -> HashMap<StreamId, usize> {
+        std::mem::take(
+            &mut *self
+                .parses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     fn lock_cache(&self) -> MutexGuard<'_, cache::Cache> {
@@ -220,8 +245,108 @@ impl Log {
 
     /// The open marker and last message timestamp within it, without copying
     /// the tape. Revisions retain their original position, including activity.
+    ///
+    /// A tape too long for the fold cache still answers this without a parse,
+    /// from its [`cache::Activity`], once it has been read once since the
+    /// desk opened or the file was last rewritten.
     pub fn chapter_activity(&self, stream: &StreamId) -> (Option<Value>, Option<i64>) {
-        self.with_fold(stream, false, cache::Fold::chapter_activity)
+        self.with_activity(stream, cache::Fold::chapter_activity, |activity, _| {
+            Some(activity.chapter_activity())
+        })
+    }
+
+    /// Every chapter marker on the stream as last written, oldest first,
+    /// without the events between them.
+    pub fn chapters(&self, stream: &StreamId) -> Vec<Value> {
+        self.with_activity(stream, cache::Fold::chapters, |activity, _| {
+            Some(activity.chapters())
+        })
+    }
+
+    /// The cards a stop would expire ([`expire_orphaned_permissions`]), in
+    /// the order the stream folds them, without the rest of it.
+    pub fn live_cards(&self, stream: &StreamId) -> Vec<Value> {
+        self.with_activity(stream, cache::Fold::live_cards, |activity, _| {
+            Some(activity.live_cards())
+        })
+    }
+
+    /// The stream folded from the chapter marker `id` on, the marker first:
+    /// that chapter, the ones after it, and everything said in them. `None`
+    /// when no chapter has that id.
+    ///
+    /// A tape too long for the fold cache is read from the marker's first
+    /// line on, not from the start, and placed by the positions its
+    /// [`cache::Activity`] keeps: a line further down that rewrites
+    /// something from before the marker is left where the fold leaves it.
+    pub fn since_chapter(&self, stream: &StreamId, id: &str) -> Option<Vec<Value>> {
+        self.with_activity(
+            stream,
+            |fold| fold.since_chapter(id),
+            |activity, files| match activity.marker(id) {
+                None => Some(None),
+                Some((index, Some(at))) => Self::read_from(activity, files, index, at).map(Some),
+                Some((_, None)) => None,
+            },
+        )
+    }
+
+    /// The fold from place `start` on, read from where it starts on disk.
+    /// `None` when the files do not hold what the positions say they do,
+    /// which is a file changed behind the log's back.
+    fn read_from(
+        activity: &cache::Activity,
+        files: &[(u64, PathBuf)],
+        start: u32,
+        (epoch, offset): cache::At,
+    ) -> Option<Vec<Value>> {
+        let mut placed: Vec<Option<Value>> =
+            vec![None; (activity.len().checked_sub(start)?) as usize];
+        for (segment, file) in files.iter().filter(|(segment, _)| *segment >= epoch) {
+            let text = if *segment == epoch {
+                let mut opened = fs::File::open(file).ok()?;
+                opened.seek(io::SeekFrom::Start(offset)).ok()?;
+                io::read_to_string(opened).ok()?
+            } else {
+                fs::read_to_string(file).ok()?
+            };
+            for (_, event) in parse_at(&text) {
+                let Some(id) = event.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let index = activity.position(id)?;
+                if let Some(slot) = index.checked_sub(start) {
+                    *placed.get_mut(slot as usize)? = Some(event);
+                }
+            }
+        }
+        placed.into_iter().collect()
+    }
+
+    /// A read answered by the stream's fold when it is cached, by its
+    /// activity when that is, and by reading the stream whole (which caches
+    /// both) when neither is or the activity cannot answer. The activity is
+    /// handed the stream's files, oldest first, for a read that needs them.
+    fn with_activity<T>(
+        &self,
+        stream: &StreamId,
+        from_fold: impl FnOnce(&cache::Fold) -> T,
+        from_activity: impl FnOnce(&cache::Activity, &[(u64, PathBuf)]) -> Option<T>,
+    ) -> T {
+        let mut cache = self.lock_cache();
+        if let Some(fold) = cache.get(stream) {
+            return from_fold(fold);
+        }
+        if let Some(activity) = cache.activity(stream) {
+            let files = self.readable_segments(stream);
+            if let Some(answer) = from_activity(activity, &files) {
+                return answer;
+            }
+            // Rebuilt from the whole stream below, so nothing stale is
+            // left behind if that read cannot be cached.
+            cache.remove(stream);
+        }
+        self.with_fold_in(&mut cache, stream, false, from_fold)
             .expect("a tolerant load skips unreadable files")
     }
 
@@ -253,22 +378,42 @@ impl Log {
         }
         let mut events = Vec::new();
         let mut cacheable = true;
-        for file in self.readable_files(stream) {
+        // Only a tape is long enough to outgrow the fold cache.
+        let mut activity = matches!(stream, StreamId::Tape(_)).then(cache::Activity::new);
+        for (epoch, file) in self.readable_segments(stream) {
             match fs::read_to_string(&file) {
                 Ok(text) => {
                     // Appending to an unterminated line can change its parse.
                     // Leave such recovery files cold until a rewrite repairs them.
                     cacheable &= text.is_empty() || text.ends_with('\n');
-                    events.extend(parse_lines(&text));
+                    for (offset, event) in parse_at(&text) {
+                        if let Some(activity) = activity.as_mut() {
+                            activity.append(&event, (epoch, offset));
+                        }
+                        events.push(event);
+                    }
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) if fail_on_io => return Err(error),
                 Err(_) => cacheable = false,
             }
         }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *self
+                .parses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(stream.clone())
+                .or_default() += 1;
+        }
         let fold = cache::Fold::new(events);
         let result = read(&fold);
         if cacheable {
+            if let Some(mut activity) = activity {
+                activity.settle(&fold);
+                cache.insert_activity(stream, activity);
+            }
             cache.insert(stream, fold);
         }
         Ok(result)
@@ -323,7 +468,7 @@ impl Log {
             cache.remove(stream);
             return Err(error);
         }
-        cache.append(stream, event);
+        cache.append(stream, event, (epoch, offset));
         self.publish(stream, event);
         Ok(Appended {
             epoch,
@@ -709,6 +854,20 @@ impl Log {
         }
     }
 
+    /// Every file the stream is spread over, oldest first, with the epoch
+    /// each is. Only a tape has more than one; every other stream's file is
+    /// epoch 1, as [`Appended`] says.
+    fn readable_segments(&self, stream: &StreamId) -> Vec<(u64, PathBuf)> {
+        match stream {
+            StreamId::Tape(persona_id) => tape::segments_of(&self.root, persona_id),
+            _ => self
+                .readable_files(stream)
+                .into_iter()
+                .map(|file| (1, file))
+                .collect(),
+        }
+    }
+
     /// Every file the stream is spread over, oldest first. Reading makes
     /// nothing and moves nothing: a tape's legacy flat file stays where it is
     /// until somebody writes.
@@ -788,6 +947,18 @@ pub fn parse_lines(text: &str) -> impl Iterator<Item = Value> + '_ {
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// [`parse_lines`], with the byte offset each line starts at in `text`.
+fn parse_at(text: &str) -> impl Iterator<Item = (u64, Value)> + '_ {
+    text.split_inclusive('\n')
+        .scan(0u64, |offset, line| {
+            let at = *offset;
+            *offset += line.len() as u64;
+            Some((at, line.trim()))
+        })
+        .filter(|(_, line)| !line.is_empty())
+        .filter_map(|(at, line)| Some((at, serde_json::from_str(line).ok()?)))
+}
+
 /// Later lines win by `id`, and each id keeps the place it first appeared.
 pub fn fold(events: impl Iterator<Item = Value>) -> Vec<Value> {
     let mut order: Vec<String> = Vec::new();
@@ -823,25 +994,32 @@ pub fn fold(events: impl Iterator<Item = Value>) -> Vec<Value> {
 pub fn expire_orphaned_permissions(events: &[Value], ts: i64) -> Vec<Value> {
     events
         .iter()
-        .filter_map(|event| match event.get("kind").and_then(Value::as_str) {
-            Some("permission") if event.get("decision").is_none() => {
-                let mut expired = event.as_object()?.clone();
-                expired.insert("ts".into(), Value::from(ts));
-                expired.insert("decision".into(), Value::from("expired"));
-                Some(Value::Object(expired))
-            }
-            Some("human_action")
-                if event.get("status").and_then(Value::as_str) == Some("pending")
-                    && event.get("delivers").and_then(Value::as_bool) != Some(true) =>
-            {
-                let mut expired = event.as_object()?.clone();
-                expired.insert("ts".into(), Value::from(ts));
-                expired.insert("status".into(), Value::from("expired"));
-                Some(Value::Object(expired))
-            }
-            _ => None,
+        .filter(|event| orphanable(event))
+        .filter_map(|event| {
+            let mut expired = event.as_object()?.clone();
+            expired.insert("ts".into(), Value::from(ts));
+            let field = if event["kind"] == "permission" {
+                "decision"
+            } else {
+                "status"
+            };
+            expired.insert(field.into(), Value::from("expired"));
+            Some(Value::Object(expired))
         })
         .collect()
+}
+
+/// A card [`expire_orphaned_permissions`] expires: a permission nobody
+/// decided, or a pending human action whose answer goes to a resolver.
+fn orphanable(event: &Value) -> bool {
+    match event.get("kind").and_then(Value::as_str) {
+        Some("permission") => event.get("decision").is_none(),
+        Some("human_action") => {
+            event.get("status").and_then(Value::as_str) == Some("pending")
+                && event.get("delivers").and_then(Value::as_bool) != Some(true)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -727,7 +727,7 @@ impl Room {
     ) -> Result<ChapterSummary, String> {
         let _working = self.working()?;
         let persona = self.persona(persona_id)?;
-        let events = self.tape(persona_id);
+        let events = self.recent_chapters(persona_id);
         let previous = chapter_view::previous_chapter(&events)
             .cloned()
             .ok_or_else(|| "There is no previous chapter to reopen.".to_string())?;
@@ -826,6 +826,55 @@ impl Room {
             .ok_or_else(|| "The reopened chapter could not be read back.".to_string())
     }
 
+    /// The tape from the earliest chapter a fresh context is told about:
+    /// the open one, the closed one before it, which the wake block quotes,
+    /// and the one a resumed chapter reopened, whose slice it is seeded with.
+    /// [`chapters::wake_block`] and [`super::prompt::said`] read the same from
+    /// this as from the whole tape, and a tape a year long is read from last
+    /// week. A tape with no markers at all is one implicit chapter, read
+    /// whole.
+    pub(super) fn recent_chapters(&self, persona_id: &str) -> Vec<Value> {
+        let stream = StreamId::Tape(persona_id.to_string());
+        let markers = self.log.chapters(&stream);
+        let Some(last) = markers.last() else {
+            return self.tape(persona_id);
+        };
+        let mut from = markers.len() - 1;
+        if last.get("endedAt").is_none() {
+            from = from.saturating_sub(1);
+            if let Some(origin) = last.get("resumedFrom").and_then(Value::as_str)
+                && let Some(at) = markers
+                    .iter()
+                    .position(|marker| marker.get("id").and_then(Value::as_str) == Some(origin))
+            {
+                from = from.min(at);
+            }
+        }
+        markers[from]
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| self.log.since_chapter(&stream, id))
+            .unwrap_or_else(|| self.tape(persona_id))
+    }
+
+    /// The event `id` on the teammate's tape, looked for in the last
+    /// chapter first: what a person answers is nearly always in it, and the
+    /// tape before it is read only when it is not.
+    pub(super) fn on_tape(&self, persona_id: &str, id: &str) -> Option<Value> {
+        let stream = StreamId::Tape(persona_id.to_string());
+        let recent = self
+            .log
+            .chapters(&stream)
+            .last()
+            .and_then(|last| last.get("id").and_then(Value::as_str).map(str::to_string))
+            .and_then(|last| self.log.since_chapter(&stream, &last));
+        let found = |events: Vec<Value>| events.into_iter().find(|event| event["id"] == id);
+        match recent.and_then(found) {
+            Some(event) => Some(event),
+            None => found(self.tape(persona_id)),
+        }
+    }
+
     /// Opens a chapter, unless one is already open.
     pub(super) fn begin_chapter(&self, persona_id: &str, backend_id: &str) {
         if self
@@ -852,8 +901,16 @@ impl Room {
         by: ChapterClose,
     ) -> Option<ChapterSummary> {
         let _working = self.working().ok()?;
-        let events = self.tape(persona_id);
-        let open = chapter_view::open_chapter(&events)?.clone();
+        // The open chapter's own slice, read from its marker on: the tape
+        // before it is not this close's business.
+        let open = self
+            .log
+            .chapter_activity(&StreamId::Tape(persona_id.to_string()))
+            .0?;
+        let events = self.log.since_chapter(
+            &StreamId::Tape(persona_id.to_string()),
+            open["id"].as_str()?,
+        )?;
         // A chapter replacement is a session boundary for collaboration
         // authority even when the existing driver remains alive until the
         // next user line reaches it. Temporary grants are dropped with the
@@ -938,9 +995,9 @@ impl Room {
             return;
         };
         let id = open.get("id");
-        let still_closed = self.tape(persona_id).iter().any(|event| {
-            event.get("kind").and_then(Value::as_str) == Some("chapter")
-                && event.get("id") == id
+        let markers = self.log.chapters(&StreamId::Tape(persona_id.to_string()));
+        let still_closed = markers.iter().any(|event| {
+            event.get("id") == id
                 && event.get("endedAt").is_some_and(|ended| !ended.is_null())
                 && event.get("note").is_none_or(Value::is_null)
         });
@@ -984,7 +1041,10 @@ impl Room {
     /// just written to.
     fn chapter_summary(&self, persona_id: &str, chapter: &Value) -> Option<ChapterSummary> {
         let id = chapter.get("id")?;
-        chapter_view::summarize(&self.tape(persona_id))
+        let from = self
+            .log
+            .since_chapter(&StreamId::Tape(persona_id.to_string()), id.as_str()?)?;
+        chapter_view::summarize(&from)
             .into_iter()
             .find(|summary| summary.get("id") == Some(id))
             .and_then(|summary| serde_json::from_value(summary).ok())

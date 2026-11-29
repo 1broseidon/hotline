@@ -828,3 +828,100 @@ async fn a_refused_start_nobody_asked_for_writes_nothing_on_the_tape() {
         format!("Ada did not start: {refused}").as_str()
     );
 }
+
+/// A teammate whose tape has outgrown the fold cache is not read whole for a
+/// line said to it: not on an open chapter, not on the close the agent
+/// asked for, and not on the closed chapter's swap, whose fresh start is
+/// still told how the chapter before it went. The fold budget is zero here,
+/// so every tape is over it, as a real one is past about 19 MB.
+#[tokio::test]
+async fn a_line_on_a_tape_over_the_fold_budget_parses_none_of_it() {
+    let log = scratch("over-budget").with_fold_budget(0);
+    enrol(&log, &persona("ada"));
+    let stream = StreamId::Tape("ada".into());
+    let now = now_ms();
+    for event in [
+        json!({"kind": "chapter", "id": "c0", "ts": now - 9_000, "backendId": "hotline",
+               "endedAt": now - 5_000, "title": "Crane jam", "note": "Goal: oil the winch"}),
+        json!({"kind": "user", "id": "u0", "ts": now - 8_000, "text": "the crane jammed"}),
+        json!({"kind": "agent", "id": "a0", "ts": now - 7_000, "text": "Oiled the winch."}),
+    ] {
+        log.append(&stream, &event).unwrap();
+    }
+    let agents = Fake::new(Scripted::turns(vec![spoken_turn(); 4]));
+    let room = Room::with_agents_and_computers(
+        log,
+        Arc::new(DeskKeys),
+        agents.clone(),
+        crate::computer::Computer::with_path(std::env::temp_dir().join("no-runtime")),
+    );
+    let parses = |room: &Room| room.log.take_parse_counts().remove(&stream).unwrap_or(0);
+    room.start("ada").await.unwrap();
+    assert!(
+        lock(&agents.preambles)[0].contains("Oiled the winch."),
+        "the first chapter's start is told how the one before went"
+    );
+
+    parses(&room);
+    room.prompt("ada", "on the open chapter", None, None)
+        .await
+        .unwrap();
+    assert_eq!(parses(&room), 0, "a line on an open chapter");
+    // The turn reads the tape on its own account once the line is down
+    // (its cookie news, the thread index, the read receipts): not counted.
+    until("the turn ends", || {
+        room.log
+            .load(&stream)
+            .iter()
+            .any(|event| event["kind"] == "turn")
+    })
+    .await;
+    until_state(&room, "ada", SessionState::Ready).await;
+
+    parses(&room);
+    let closed = room
+        .close_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    assert_eq!(closed.messages, 2);
+    assert_eq!(parses(&room), 0, "the agent's close");
+
+    room.prompt("ada", "on a closed chapter", None, None)
+        .await
+        .unwrap();
+    assert_eq!(parses(&room), 0, "a line on a closed chapter, and its swap");
+    let briefed = lock(&agents.preambles).last().cloned().unwrap();
+    assert!(
+        briefed.contains("on the open chapter"),
+        "the swap's start is told the chapter it closed: {briefed}"
+    );
+    let open = room.log.chapter_activity(&stream).0.unwrap();
+    assert_ne!(open["id"], closed.id);
+    let opened = room
+        .log
+        .since_chapter(&stream, open["id"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(opened[1]["text"], "on a closed chapter");
+
+    until("the second turn ends", || {
+        let events = room.log.load(&stream);
+        events
+            .iter()
+            .filter(|event| event["kind"] == "turn")
+            .count()
+            >= 2
+    })
+    .await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    parses(&room);
+    let answered = opened[1]["id"].as_str().unwrap().to_string();
+    room.prompt("ada", "a reply to that", Some(answered), None)
+        .await
+        .unwrap();
+    assert_eq!(parses(&room), 0, "a reply to a line in the chapter");
+    assert_eq!(
+        room.log.load(&stream),
+        Log::open(room.log.root()).load(&stream),
+        "nothing the activity answered was written anywhere but the tape"
+    );
+}

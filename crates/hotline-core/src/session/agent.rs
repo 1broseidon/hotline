@@ -352,7 +352,7 @@ impl Room {
         // chapter it is joining, and the wake block tells it about the one that
         // closed before it, which is the whole of what a fresh context knows of
         // a conversation that has been going on for months.
-        let tape = policy.seed.chapters.then(|| self.tape(&view.id));
+        let tape = policy.seed.chapters.then(|| self.recent_chapters(&view.id));
         let note = tape.as_ref().and_then(|events| {
             with_note(computer_note.take(), chapters::wake_block(events, now_ms()))
         });

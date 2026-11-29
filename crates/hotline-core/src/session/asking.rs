@@ -505,9 +505,12 @@ impl Room {
         });
     }
 
+    /// Only the cards still live are read, never the whole tape: this runs
+    /// on every stop, and a chapter's swap is a stop under a waiting line.
     fn expire_open_cards(&self, persona_id: &str, expiring: impl Fn(&Value) -> bool) {
         let home_cards: Vec<_> = self
-            .tape(persona_id)
+            .log
+            .live_cards(&StreamId::Tape(persona_id.to_string()))
             .into_iter()
             .filter(|event| event["from"]["kind"] != "call" && expiring(event))
             .collect();

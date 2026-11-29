@@ -112,14 +112,9 @@ impl Room {
         };
         if told.is_none()
             && let Some(answered) = &reply_to
-            && let Some(from) = self
-                .tape(persona_id)
-                .iter()
-                .find(|event| event["id"] == *answered)
-                .and_then(|event| {
-                    serde_json::from_value::<crate::contract::DeliveryFrom>(event["from"].clone())
-                        .ok()
-                })
+            && let Some(from) = self.on_tape(persona_id, answered).and_then(|event| {
+                serde_json::from_value::<crate::contract::DeliveryFrom>(event["from"].clone()).ok()
+            })
             && matches!(
                 from.kind,
                 crate::contract::ThreadKind::Call | crate::contract::ThreadKind::Side

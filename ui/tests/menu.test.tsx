@@ -57,19 +57,14 @@ describe("a dropdown's tooltip", () => {
 });
 
 describe("the conversation's band", () => {
-	test("one pill is the model and the teammate's menu, with its face; the name stands in the band only with the rail closed", async () => {
+	test("the band is the name where the rail does not say it, and the count key; the model pill and its menu are gone", async () => {
 		const source = await Bun.file(new URL("../src/components/Conversation.tsx", import.meta.url)).text();
-		// No face of its own any more: the pill carries it and the teammate's actions.
-		expect(source).not.toContain("band-face");
-		expect(source).toMatch(/<SessionPickers[^>]*teammate=\{teammate\}/s);
-		expect(source).toMatch(/working: isWorking\(session\)/);
-		expect(source).not.toContain("<MoreIcon");
-		// Every action the face menu had, its shortcut and Remove under a rule.
-		for (const id of ['id: "teammate"', 'id: "chapter"', 'id: "side-list"', 'id: "delete"']) expect(source).toContain(id);
-		expect(source).toContain('shortcut: chordGlyph("teammate")');
+		expect(source).not.toContain("SessionPickers");
+		expect(source).not.toContain("PlanGauge");
+		expect(source).not.toContain("teammateActions");
+		expect(source).toMatch(/<span className="min-w-0 flex-1" \/>\n\t*\{menuKey\}\n\t*<\/Band>/);
 		// The name leaves the band's left while the rail names it.
 		expect(source).toMatch(/\{!railOpen && ourCall === null && \(/);
-		expect(source).not.toMatch(/title=\{`Teammate \(\$\{chordKeys/);
 	});
 
 	test("a heading with a detail draws as a card: the name over the goal", async () => {

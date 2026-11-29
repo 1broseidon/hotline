@@ -90,6 +90,29 @@ export const SearchIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/* The conversation's menu: three lines, the last shorter, as the phone's key draws it. */
+export const MenuIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M2.75 4.25h10.5M2.75 8h10.5M2.75 11.75h6.5" />
+	</Icon>
+);
+
+/* The model a teammate runs on: a spark, and a smaller one beside it. */
+export const SparkleIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M6.5 2.75l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1z" />
+		<path d="M11.75 9.75l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5z" />
+	</Icon>
+);
+
+/* A teammate's own settings: a person, as a contact card heads with one. */
+export const PersonIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<circle cx="8" cy="5.25" r="2.5" />
+		<path d="M3.25 13.5c0-2.6 2.1-4.5 4.75-4.5s4.75 1.9 4.75 4.5" />
+	</Icon>
+);
+
 /* Settings as two sliders: a cog's rays round a circle read as a sun, a light-mode switch. */
 export const SettingsIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

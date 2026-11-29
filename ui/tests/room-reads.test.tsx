@@ -4,7 +4,7 @@ import type { RosterEntry } from "../src/wire";
 import { installDom } from "./dom";
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
-const { SessionPickers } = await import("../src/components/Pickers");
+const { ModelOf } = await import("./model-page");
 const { Teammate } = await import("../src/components/Teammate");
 const { useRoomSettings } = await import("../src/room");
 const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
@@ -102,9 +102,9 @@ function Pane({ row }: { row: RosterEntry }) {
 	useRoomSettings();
 	useLayoutEffect(() => { layouts.push(container.textContent ?? ""); });
 	return <>
-		<SessionPickers key={`picker-${row.persona.id}`} entry={row} models={[{ id: "model", name: "Model" }, { id: "other", name: "Other" }]} onSaid={noop} />
+		<ModelOf key={`picker-${row.persona.id}`} entry={row} models={[{ id: "model", name: "Model" }, { id: "other", name: "Other" }]} onSaid={noop} />
 		<Teammate key={row.persona.id} persona={row.persona} session={row.session} jobs={[]} roster={[row]}
-			focusSchedules={false} onClose={noop} onDeleted={noop} />
+			focusSchedules={false} onOpenInbox={() => {}} onDeleted={noop} />
 	</>;
 }
 async function show(row: RosterEntry, desk = "local") {
@@ -195,14 +195,11 @@ test("a reconnect snapshot discards cached reads and a refused read retries on r
 test("a Hotline Agent teammate with no account left keeps the picker, so it can still move to an installed agent", async () => {
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<SessionPickers key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} />);
+		root.render(<ModelOf key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	const button = container.querySelector<HTMLButtonElement>("button.model-pill");
-	expect(button).not.toBeNull();
-	await act(async () => button!.click());
-	await act(async () => document.querySelector<HTMLButtonElement>(".model-change")!.click());
-	expect(document.querySelector('[role="menu"][aria-label="Change agent"]')?.textContent).toContain("Agents");
+	await act(async () => container.querySelector<HTMLButtonElement>(".model-change")!.click());
+	expect(container.querySelector('.model-page[aria-label="Change agent"]')?.textContent).toContain("Agents");
 });
 
 test("a resting harness teammate's strip keeps the pretty name and effort its last live session named, never the model id", async () => {
@@ -216,28 +213,34 @@ test("a resting harness teammate's strip keeps the pretty name and effort its la
 	};
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<SessionPickers key="live" entry={live} models={[]} onSaid={noop} />);
+		root.render(<ModelOf key="live" entry={live} models={[]} onSaid={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	expect(container.querySelector("button.model-pill")?.textContent).toContain("Sonnet 5.5 · High");
+	expect(container.querySelector(".model-line")?.textContent).toContain("Sonnet 5.5 · High");
 
-	await act(async () => { root.render(<SessionPickers key="resting" entry={entry("resting", "harness", "claude-sonnet-5-5")} models={[]} onSaid={noop} />); });
+	await act(async () => { root.render(<ModelOf key="resting" entry={entry("resting", "harness", "claude-sonnet-5-5")} models={[]} onSaid={noop} />); });
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	const resting = container.textContent ?? "";
+	const resting = container.querySelector(".model-line")?.textContent ?? "";
 	expect(resting).toContain("Sonnet 5.5 · High");
 	expect(resting).not.toContain("claude-sonnet-5-5");
 });
 
-test("opening the model picker asks the core to read the teammate's plan again", async () => {
+test("opening the Model page asks the core to read the teammate's plan again", async () => {
+	const { MenuPageView } = await import("../src/components/MenuPages");
 	const live = entry("planned", "harness", "claude-sonnet-5-5");
 	live.session = { ...live.session, state: "ready", currentModelId: "claude-sonnet-5-5", models: [{ id: "claude-sonnet-5-5", name: "Sonnet 5.5" }] };
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<SessionPickers key="planned" entry={live} models={[]} onSaid={noop} />);
+		root.render(<ModelOf key="planned" entry={live} models={[]} onSaid={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	expect(core().count("plan.refresh")).toBe(0);
-	await act(async () => container.querySelector<HTMLButtonElement>("button.model-pill")!.click());
+	await act(async () => {
+		root.render(
+			<MenuPageView page={{ kind: "model" }} entry={live} roster={[live]} jobs={[]} models={[]} menuKey={null} onPage={noop} onBack={noop} onSaid={noop} onProviders={noop}
+				onOpenThread={noop} onOpenTeammateThread={noop} onFollowUp={noop} onGoToCard={noop} onAskLoop={noop} onDeleted={noop} />,
+		);
+	});
 	const asked = core().sent.filter((frame) => frame["cmd"] === "plan.refresh");
 	expect(asked.map((frame) => frame["params"])).toEqual([{ personaId: "planned" }]);
 });
@@ -257,29 +260,27 @@ test("a resting harness teammate's menu lists the models and effort its agent la
 	});
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<SessionPickers key="rested" entry={offered("high")} models={[]} onSaid={noop} />);
+		root.render(<ModelOf key="rested" entry={offered("high")} models={[]} onSaid={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	const pill = () => container.querySelector<HTMLButtonElement>("button.model-pill")!;
-	expect(pill().textContent).toContain("Sonnet 5.5 · High");
+	const line = () => container.querySelector(".model-line")?.textContent;
+	expect(line()).toContain("Sonnet 5.5 · High");
 
-	await act(async () => pill().click());
-	const main = document.querySelector<HTMLElement>(".model-menu-main")!;
-	const rows = [...main.querySelectorAll<HTMLElement>('.model-row[role="menuitemradio"]')];
+	const main = container.querySelector<HTMLElement>(".model-page")!;
+	const rows = [...main.querySelectorAll<HTMLElement>('.model-page-row[role="radio"]')];
 	expect(rows.map((row) => [row.textContent, row.getAttribute("aria-checked")])).toEqual([
 		["Opus 5.5", "false"],
 		["Sonnet 5.5", "true"],
 	]);
-	const tabs = () => [...main.querySelectorAll<HTMLElement>('[aria-label="Effort"] [role="menuitemradio"]')];
-	expect(tabs().map((one) => one.textContent)).toEqual(["Low", "Med", "High"]);
-	await act(async () => tabs()[0]!.click());
+	const stops = () => [...main.querySelectorAll<HTMLElement>(".effort-stops button")];
+	expect(stops().map((one) => one.textContent)).toEqual(["Low", "Medium", "High"]);
+	await act(async () => stops()[0]!.click());
 	const asked = core().sent.filter((frame) => frame["cmd"] === "session.set_config");
 	expect(asked.map((frame) => frame["params"])).toEqual([{ personaId: "rested", configId: "reasoning", value: "low" }]);
-	expect(document.querySelector(".model-menu-main")).not.toBeNull();
 
 	// The core answers by drawing the row again with the choice current.
-	await act(async () => { root.render(<SessionPickers key="rested" entry={offered("low")} models={[]} onSaid={noop} />); });
-	expect(pill().textContent).toContain("Sonnet 5.5 · Low");
+	await act(async () => { root.render(<ModelOf key="rested" entry={offered("low")} models={[]} onSaid={noop} />); });
+	expect(line()).toContain("Sonnet 5.5 · Low");
 });
 
 test("a resting teammate on an agent never run here shows the models and levels the desk read out of band, and a model switch shows the new model's tabs at the effort the core landed on", async () => {
@@ -298,26 +299,23 @@ test("a resting teammate on an agent never run here shows the models and levels 
 	};
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<SessionPickers key="fresh" entry={resting} models={[]} onSaid={noop} />);
+		root.render(<ModelOf key="fresh" entry={resting} models={[]} onSaid={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	const pill = container.querySelector<HTMLButtonElement>("button.model-pill")!;
-	expect(pill.textContent).toContain("6.1 Sol · Low");
+	expect(container.querySelector(".model-line")?.textContent).toContain("6.1 Sol · Low");
 
-	await act(async () => pill.click());
-	const main = document.querySelector<HTMLElement>(".model-menu-main")!;
-	const tabs = () => [...main.querySelectorAll<HTMLElement>('[aria-label="Effort"] [role="menuitemradio"]')];
-	expect(tabs().map((one) => one.textContent)).toEqual(["Low", "Med", "Xhigh"]);
-	const rows = [...main.querySelectorAll<HTMLElement>('.model-row[role="menuitemradio"]')];
-	expect(rows.map((row) => row.getAttribute("aria-haspopup"))).toEqual([null, null]);
+	const main = container.querySelector<HTMLElement>(".model-page")!;
+	const tabs = () => [...main.querySelectorAll<HTMLElement>(".effort-stops button")];
+	expect(tabs().map((one) => one.textContent)).toEqual(["Low", "Medium", "Xhigh"]);
+	const rows = [...main.querySelectorAll<HTMLElement>('.model-page-row[role="radio"]')];
+	expect(rows).toHaveLength(2);
 	await act(async () => rows[1]!.click());
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	// The core chooses the effort: one command, and the menu shows Luna's tabs at its answer.
+	// The core chooses the effort: one command, and the page shows Luna's levels at its answer.
 	const asked = core().sent.filter((frame) => frame["cmd"] === "session.set_model" || frame["cmd"] === "session.set_config");
 	expect(asked.map((frame) => [frame["cmd"], frame["params"]])).toEqual([["session.set_model", { personaId: "fresh", modelId: "gpt-6-luna" }]]);
-	expect(document.querySelector(".model-menu-main")).not.toBeNull();
-	expect(tabs().map((one) => [one.textContent, one.getAttribute("aria-checked")])).toEqual([
-		["Med", "true"],
-		["Max", "false"],
+	expect(tabs().map((one) => [one.textContent, one.hasAttribute("data-on")])).toEqual([
+		["Medium", true],
+		["Max", false],
 	]);
 });

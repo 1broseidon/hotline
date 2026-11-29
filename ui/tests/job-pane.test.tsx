@@ -80,7 +80,6 @@ async function draw(props: Props = {}) {
 				onEnd={() => pressed.push("end")}
 				onRemove={() => pressed.push("remove")}
 				onBack={() => {}}
-				onClose={() => {}}
 				composer={<textarea aria-label="Message" />}
 				{...props}
 			/>,

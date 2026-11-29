@@ -1,53 +1,44 @@
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { plainModel } from "../accounts";
 import type { ConfigChoice, SessionConfig } from "../generated/contract";
 import { landsOn } from "../effortLanding";
 import { lastKnown, rememberKnown } from "../lastKnown";
-import { refreshRoomRead, useRoomRead } from "../roomReads";
+import { useRoomRead } from "../roomReads";
 import { useRawSetting, useRoomSettings } from "../room";
 import { Picker } from "../ui/Menu";
-import { type Fast, type MenuTeammate, ModelPicker, type Speed } from "./ModelPicker";
+import type { Fast, ModelChoices, Speed } from "./ModelPicker";
 import { wire, type RosterEntry } from "../wire";
 
 /** Hotline Agent's stored backend id. Any other id is an ACP harness. */
 const HOTLINE_AGENT = "hotline";
 
 /**
- * The open teammate's model and effort, on the window's top strip, in the
- * pill that is the teammate's menu too. They name what a turn would run on
- * whether or not a session is up, and offer the same choices: a harness
- * teammate at rest has what its agent last offered on this desk, filled in
- * by the core, with its own choices current, so nothing goes missing
- * because the agent is not running. Each model carries its own levels, so
- * a switch shows the new model's effort tabs at once, at the effort the
- * core lands it on. Only an
- * agent that has never reported here, and whose models the desk has not
- * read out of band, is sparse: the pill names the harness. Mode is not
- * here: it is the teammate's own and lives in the inspector.
+ * The open teammate's model and effort, for the menu's Model row and its
+ * page. They name what a turn would run on whether or not a session is up,
+ * and offer the same choices: a harness teammate at rest has what its agent
+ * last offered on this desk, filled in by the core, with its own choices
+ * current, so nothing goes missing because the agent is not running. Each
+ * model carries its own levels, so a switch shows the new model's levels at
+ * once, at the effort the core lands it on. Only an agent that has never
+ * reported here, and whose models the desk has not read out of band, is
+ * sparse: the page names the harness. Mode is not here: it is the
+ * teammate's own and lives on its Settings page.
  *
- * A refusal from the core is handed up, not shown: the strip has no room
- * for a sentence, and the conversation says it under its band. Keyed by
- * teammate above, so one teammate's harness name never stands in for
- * another's model.
+ * A refusal from the core is handed up, not shown: the conversation says it
+ * under its band.
  */
-export function SessionPickers({
+export function useModelChoices({
 	entry,
 	models,
 	onSaid,
 	onAddAccount,
-	teammate,
-	compact = false,
 }: {
 	entry: RosterEntry;
 	models: ConfigChoice[];
 	onSaid(said: string | null): void;
 	/** Settings › Providers, where accounts are added. */
 	onAddAccount?: (() => void) | undefined;
-	/** The teammate whose menu the pill is too: face, name, goal and actions. */
-	teammate?: MenuTeammate | undefined;
-	/** A narrow band: the pill is the model's mark and the face. */
-	compact?: boolean;
-}) {
+}): { choices: ModelChoices; extra: ReactNode } {
 	const { persona, session } = entry;
 	const personaId = persona.id;
 	const { defaultModelId, lastModelId } = useRoomSettings();
@@ -198,50 +189,41 @@ export function SessionPickers({
 	// So is the context the model may hold, where the agent offers a choice (Cursor's 300K or 1M).
 	const contextConfig = configs.find((config) => config.category === "context");
 	const others = configs.filter((config) => config.category === undefined || config.category === null);
-	return (
-		<>
-			{others.map((config) => (
-				<Picker
-					key={config.id}
-					value={config.currentId ?? ""}
-					choices={config.options}
-					placeholder={config.name}
-					label={config.name}
-					onChange={(value) => void setConfig(config.id, value)}
-				/>
-			))}
-			<ModelPicker
-				choices={hotline ? modelChoices : models}
-				modelId={currentModel}
-				backendId={persona.backendId}
-				agents={agents}
-				onAgent={setBackend}
-				onOpen={() => {
-					refreshRoomRead("backends.list");
-					// The plan named beside the agent is the account's reading;
-					// the core reads it again only when it is a few minutes old.
-					void wire.command("plan.refresh", { personaId }).catch(() => {});
-				}}
-				{...(!hotline && currentModel === "" && harnessName !== null ? { fallbackName: harnessName } : {})}
-				{...(known !== null ? { knownName: known.name } : {})}
-				effort={shownEffort}
-				label={session.modelLabel ?? "Model"}
-				plan={session.planUsage}
-				onModel={setModel}
-				onEffort={(value) => setConfig(effort?.id ?? "effort", value)}
-				fast={fast}
-				onFast={(on) => setConfig(fastConfig?.id ?? "fast", on ? fastOn : fastOff)}
-				speed={speed}
-				onSpeed={(value) => setConfig(fastConfig?.id ?? "fast", value)}
-				context={contextConfig === undefined ? null : { value: contextConfig.currentId ?? "", choices: contextConfig.options }}
-				onContext={(value) => setConfig(contextConfig?.id ?? "context", value)}
-				landsOn={predict}
-				onAddAccount={onAddAccount}
-				teammate={teammate}
-				compact={compact}
-			/>
-		</>
-	);
+	const choices: ModelChoices = {
+		choices: hotline ? modelChoices : models,
+		modelId: currentModel,
+		backendId: persona.backendId,
+		agents,
+		onAgent: setBackend,
+		...(!hotline && currentModel === "" && harnessName !== null ? { fallbackName: harnessName } : {}),
+		...(known !== null ? { knownName: known.name } : {}),
+		effort: shownEffort,
+		plan: session.planUsage,
+		onModel: setModel,
+		onEffort: (value) => setConfig(effort?.id ?? "effort", value),
+		fast,
+		onFast: (on) => setConfig(fastConfig?.id ?? "fast", on ? fastOn : fastOff),
+		speed,
+		onSpeed: (value) => setConfig(fastConfig?.id ?? "fast", value),
+		context: contextConfig === undefined ? null : { value: contextConfig.currentId ?? "", choices: contextConfig.options },
+		onContext: (value) => setConfig(contextConfig?.id ?? "context", value),
+		landsOn: predict,
+		onAddAccount,
+	};
+	// The agent's other choices, each a picker of its own under the models.
+	const extra =
+		others.length === 0 ? null : (
+			<div className="model-page-extra">
+				{others.map((config) => (
+					<div key={config.id} className="model-page-row">
+						<span className="model-page-check" />
+						<span className="model-page-name">{config.name}</span>
+						<Picker value={config.currentId ?? ""} choices={config.options} placeholder={config.name} label={config.name} onChange={(value) => void setConfig(config.id, value)} />
+					</div>
+				))}
+			</div>
+		);
+	return { choices, extra };
 }
 
 /**

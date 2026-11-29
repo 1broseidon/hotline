@@ -13,7 +13,8 @@ const { HandoffPane } = await import("../src/components/thread/HandoffPane");
 const { PairPane, pairLines } = await import("../src/components/thread/PairPane");
 const { CommandPane } = await import("../src/components/thread/CommandPane");
 const { LinkRow } = await import("../src/components/transcript/LinkRow");
-const { liveThreads } = await import("../src/liveThreads");
+const { menuThreads } = await import("../src/menu");
+const { listItems } = await import("../src/threadList");
 const { Transcript } = await import("../src/components/Transcript");
 const { wire } = await import("../src/wire");
 
@@ -141,7 +142,7 @@ describe("task-395 a pair's pane", () => {
 		state, startedAt: 1, updatedAt: 2, working: state === "live", waiting: false,
 	});
 	const pane = (state: ThreadSummary["state"]) => (
-		<PairPane threadKey={key} self={poe} other={lou} row={row(state)} events={events} people={new Map()} onBack={() => {}} onClose={() => {}} />
+		<PairPane threadKey={key} self={poe} other={lou} row={row(state)} events={events} people={new Map()} onBack={() => {}} />
 	);
 
 	test('says Conversation alone in its band, "read only" in its state line, titled by the other teammate, a linked-desk teammate by its desk name', async () => {
@@ -187,7 +188,7 @@ describe("task-395 a pair's pane", () => {
 			["resumed", "Paused after 12 messages, then kept going"],
 			["stopped", "Paused after 12 messages, then stopped"],
 		] as const) {
-			await act(async () => root.render(<PairPane threadKey={key} self={poe} other={lou} row={row("parked")} events={[...events, { ...paused, status }]} people={new Map()} onBack={() => {}} onClose={() => {}} />));
+			await act(async () => root.render(<PairPane threadKey={key} self={poe} other={lou} row={row("parked")} events={[...events, { ...paused, status }]} people={new Map()} onBack={() => {}} />));
 			expect(container.querySelector(".pane-stream .rule-line")?.textContent).toBe(words);
 			expect(container.querySelector(".pane-stream button, .card")).toBeNull();
 			expect(container.textContent).not.toContain("Keep going");
@@ -205,7 +206,7 @@ describe("task-395 a pair's pane", () => {
 			expect(container.querySelector(".spine-rule[data-status]")?.getAttribute("data-status")).toBe("stopped");
 			expect(container.querySelector("textarea, input, [contenteditable]")).toBeNull();
 			const keys = [...container.querySelectorAll<HTMLButtonElement>(".band button")].map((one) => one.getAttribute("title"));
-			expect(keys.map((key) => key?.split(" ")[0])).toEqual(["Back", "Close"]);
+			expect(keys.map((key) => key?.split(" ")[0])).toEqual(["Back"]);
 		}
 		expect(sent).toEqual([]);
 	});
@@ -242,7 +243,6 @@ describe("task-396 a command left running", () => {
 			events={events}
 			onStop={async () => void stops.push(1)}
 			onBack={() => {}}
-			onClose={() => {}}
 		/>
 	);
 
@@ -301,15 +301,14 @@ describe("task-396 a command left running", () => {
 		expect(text(".pane-terminal")).toBe("$make precheck\nprecheck: all 8 legs pass in 95s\n");
 	});
 
-	test("it has no line in the conversation, and its row at the composer says Command, not Helper", async () => {
+	test("it has no line in the conversation, and its row in the menu says Command, not Helper", async () => {
 		await render(<Transcript personaId="poe" name="Poe" events={[link("live"), link("closed")]} streaming={[]} live={false} focus={null} />);
 		expect(container.querySelector(".link-row")).toBeNull();
 		expect(container.textContent).not.toContain("make precheck");
-		// Its row in the composer's threads panel (task-437), where the chip was.
-		const poe = { persona: { id: "poe" }, subagents: [run] } as unknown as Parameters<typeof liveThreads>[0]["entry"];
+		// Its row in the menu's tree, where the composer's chip was.
 		const listedRun: ThreadSummary = { thread: { kind: "run", key: runId }, personaId: "poe", title: "make precheck", state: "live", startedAt: run.startedAt, updatedAt: run.startedAt, working: false, waiting: false, runKind: "shell" };
-		const [row] = liveThreads({ listed: [listedRun], roster: [], entry: poe, jobs: [], nameOf: () => undefined, now: Date.now() });
-		expect(row?.kind).toBe("command");
-		expect(row?.line).toBe("Command · make precheck");
+		const items = listItems({ rows: [listedRun], runs: [run], jobs: [], asides: [], listedFor: "poe", nameOf: () => undefined, personName: "", now: Date.now() });
+		const [row] = menuThreads({ items, rows: [listedRun], current: null, now: Date.now() }).rows;
+		expect(row?.under).toBe("Command · Working");
 	});
 });

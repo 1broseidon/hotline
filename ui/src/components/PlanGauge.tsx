@@ -4,14 +4,10 @@ import type { PlanUsage, PlanWindow } from "../generated/contract";
 import { gaugeLabel, gaugeWindows, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, rolledOver, shortName, shownWindows, usedShare, windowName, windowNote } from "../plan";
 import { Mark } from "../ui/Mark";
 
-/** The ring radii: the outer (weekly) and the inner (5-hour), on an 18px face. */
-const RINGS = [7, 3.75];
-
 /**
- * The plan's gauge in the band, beside the teammate's computer: a small
- * round dial, the outer ring the weekly window and the inner the 5-hour,
- * each an arc from twelve o'clock as far round as it is used, over a faint
- * track. Amber, both arcs, once any window is near its limit. Hovered or
+ * The plan at the foot of the conversation's menu, as the phone's menu has
+ * it: "Plan", one bar as full as the most used window, and its share, the
+ * bar amber once any window is near its limit. Hovered or
  * focused it shows the plan as a card: the agent and the plan's name, then
  * a line per window with its bar, pace tick, use and reset, and under each
  * when it resets and its runway. A click pins the card; a click elsewhere or Escape lets it go.
@@ -94,7 +90,7 @@ export function PlanGauge({
 			<button
 				ref={button}
 				type="button"
-				className="control btn-icon plan-gauge"
+				className="control plan-bar-key"
 				data-near={near ? "true" : undefined}
 				aria-label={gaugeLabel(rings, now)}
 				aria-expanded={open}
@@ -117,7 +113,7 @@ export function PlanGauge({
 					else setPinned(true);
 				}}
 			>
-				<Gauge rings={rings} />
+				<PlanBar rings={rings} />
 			</button>
 			{open && button.current && (
 				<PlanCard
@@ -134,31 +130,17 @@ export function PlanGauge({
 	);
 }
 
-/** The dial: a track and an arc per ring, the outer first. */
-function Gauge({ rings }: { rings: PlanWindow[] }) {
+/** The menu's foot: "Plan", one bar as full as the most used window, and its share. */
+function PlanBar({ rings }: { rings: PlanWindow[] }) {
+	const share = Math.round(Math.min(100, Math.max(0, ...rings.map(usedShare))));
 	return (
-		<svg className="plan-gauge-face" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-			{rings.map((window, at) => {
-				const radius = RINGS[at]!;
-				const around = 2 * Math.PI * radius;
-				const used = usedShare(window) / 100;
-				return (
-					<g key={window.kind} data-ring={at === 0 ? "outer" : "inner"} data-used={Math.round(used * 100)}>
-						<circle className="plan-gauge-track" cx="9" cy="9" r={radius} />
-						{used > 0 && (
-							<circle
-								className="plan-gauge-arc"
-								cx="9"
-								cy="9"
-								r={radius}
-								strokeDasharray={`${around * used} ${around}`}
-								transform="rotate(-90 9 9)"
-							/>
-						)}
-					</g>
-				);
-			})}
-		</svg>
+		<>
+			<span className="plan-bar-word">Plan</span>
+			<span className="plan-bar-track" aria-hidden="true">
+				<span className="plan-bar-fill" style={{ width: `${share}%` }} />
+			</span>
+			<span className="plan-bar-share">{share}%</span>
+		</>
 	);
 }
 
@@ -187,7 +169,9 @@ function PlanCard({
 		const at = anchor.getBoundingClientRect();
 		const width = el.offsetWidth;
 		const left = Math.min(Math.max(8, at.right - width), window.innerWidth - width - 8);
-		setStyle({ top: at.bottom + 6, left });
+		// At the foot of the menu there is no room under the key: the card stands over it.
+		const below = at.bottom + 6 + el.offsetHeight <= window.innerHeight - 8;
+		setStyle(below ? { top: at.bottom + 6, left } : { top: Math.max(8, at.top - 6 - el.offsetHeight), left });
 	}, [anchor, ref]);
 	const kind = planAccount(plan);
 	return createPortal(

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { Aside, Persona, RosterEntry, RunningSubagent, ScheduleEntry, SessionInfo, ThreadSummary, TranscriptEvent } from "../src/generated/contract";
-import type { DockState } from "../src/components/Dock";
+type DockState = { open: import("../src/components/Transcript").ThreadRef };
 import type { Wire } from "../src/wire";
 import { installDom } from "./dom";
 
@@ -9,7 +9,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { MenuPageView } = await import("../src/components/MenuPages");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { rememberFilter } = await import("../src/threadList");
 
@@ -140,15 +140,23 @@ async function settle() {
 async function dock(roster: RosterEntry[], states: DockState[] = []) {
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: null }}
-				onState={(next) => states.push(next)}
-				onClose={() => {}}
-				entry={roster[0] ?? null}
+			<MenuPageView
+				page={{ kind: "threads" }}
+				entry={roster[0]!}
 				roster={roster}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				jobs={[]}
+				models={[]}
+				menuKey={null}
+				onPage={() => {}}
+				onBack={() => {}}
+				onSaid={() => {}}
+				onProviders={() => {}}
+				onOpenThread={(open) => states.push({ open })}
+				onOpenTeammateThread={() => {}}
+				onFollowUp={() => {}}
+				onGoToCard={() => {}}
+				onAskLoop={() => {}}
+				onDeleted={() => {}}
 			/>,
 		);
 	});
@@ -236,8 +244,8 @@ const sections = () => {
 describe("task-400 one row shape", () => {
 	test("The pane titled Threads lists work threads, handoffs, subagents, commands, pairs, calls, jobs and notes (asides) as rows of one shape: kind mark, title, one line (state, latest step, or result), time; a live row shows its latest step and a beating dot", async () => {
 		await dock(everyKind());
-		expect(container.querySelector(".dock")?.getAttribute("aria-label")).toBe("Threads");
-		expect(container.querySelector(".band h2")?.textContent).toBe("Threads");
+		expect(container.querySelector(".menu-page")?.getAttribute("aria-label")).toBe("Pork Chop's threads");
+		expect(container.querySelector(".band .menu-back-title")?.textContent).toBe("All threads");
 		// The teammate's own conversation is the window beside the list, not a row.
 		expect(row("dm:pork")).toBeNull();
 		const marks = Object.fromEntries(
@@ -311,14 +319,7 @@ describe("task-400 one row shape", () => {
 		expect(row("run:r-map")).not.toBeNull();
 		expect(row("side:s2")).not.toBeNull();
 
-		// The teammate menu has one way in, Threads, counting the new asides; no Noted or Asides item.
-		const { teammateActions } = await import("../src/components/Conversation");
-		const actions = teammateActions({
-			inspectorOpen: false, chapterBusy: false, unseen: 3,
-			onToggleInspector: () => {}, onStartChapter: () => {}, onOpenThreadList: () => {}, onDelete: () => {},
-		});
-		expect(actions.find((one) => one.kind === "item" && one.id === "side-list")).toMatchObject({ text: "Threads", detail: "3 new" });
-		expect(actions.some((one) => one.kind === "item" && (one.text === "Noted" || one.text === "Asides"))).toBe(false);
+		// The menu's way in is its All threads row, counting the new asides (conversation-menu.test.tsx).
 		await act(async () => rememberFilter("pork", "teammates"));
 		expect(chip("From teammates")?.getAttribute("aria-pressed")).toBe("true");
 		// What other teammates sent: the asides they left and the work they handed over.

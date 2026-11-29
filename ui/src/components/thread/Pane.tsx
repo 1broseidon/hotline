@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
+import { createPortal } from "react-dom";
 import type { PaneKind } from "../../threadKinds";
 import { Avatar } from "../../ui/Avatar";
+import { Band } from "../../ui/Band";
+import { PageBack } from "../../ui/PaneClose";
 import { FollowWindow } from "../FollowWindow";
 import { Markdown } from "../Markdown";
 import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
@@ -12,6 +15,31 @@ import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
  * happens, and what came of it. Each kind's pane is these parts in its own
  * order; none of them knows the kind.
  */
+
+/**
+ * Where a thread stands when it is open in the conversation's place (owner's
+ * answer 3, 2026-11-29): the count key for its band's right, and the menu's
+ * place for its verbs (End thread, Loop in…, Stop), under the menu's tree
+ * while the menu is open. With the menu closed the verbs stay in the band.
+ */
+export const ThreadPlace = createContext<{ menuKey: ReactNode; verbs: HTMLElement | null }>({ menuKey: null, verbs: null });
+
+/**
+ * A thread's band in the conversation's place: Back to the conversation,
+ * the kind's word, its verbs (`children`) wherever the menu keeps them, and
+ * the count key.
+ */
+export function ThreadBand({ kind, state, onBack, children }: { kind: PaneKind; state: string; onBack(): void; children?: ReactNode }) {
+	const place = useContext(ThreadPlace);
+	return (
+		<Band>
+			<PageBack onBack={onBack} to="Conversation" />
+			<BandKind kind={kind} state={state} />
+			{place.verbs === null ? children : createPortal(children, place.verbs)}
+			{place.menuKey}
+		</Band>
+	);
+}
 
 /**
  * The band's heading on a pane of its own: the kind's word alone, starting

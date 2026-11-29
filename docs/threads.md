@@ -644,7 +644,7 @@ has one hook and one view.
   `session.prompt` and `session.start`, not `thread.prompt`: it starts a session
   that is down and shows the line before the core writes it, and `thread.prompt`
   on a DM is that same command.
-- **One view.** `Dock.tsx`'s `ThreadView` renders every kind with `Transcript`
+- **One view.** `ThreadPage.tsx`'s `ThreadView`, in the conversation's place, renders every kind with `Transcript`
   and `Composer`; `powersOf(kind, state)` (in `dock.ts`) is the one place that
   says what a kind allows: a work thread has the composer, Loop in…, End thread
   (Archive, before epic-28's phase 6) and Continue, a pair, a run and a call are
@@ -654,8 +654,8 @@ has one hook and one view.
   (sessions.md, "Stop and Interrupt"). A work thread a teammate handed over has
   the same: Stop there ends the handoff for good, Interrupt leaves it to the
   person's next line, and End thread there ends the handoff too:
-  one press on it, from the Threads list, the composer's count, the rail or a
-  link in the chat, opens the thread itself: the brief at the top, said whole
+  one press on it, from All threads, the menu's tree, the rail or a
+  link in the chat, opens the thread itself in the conversation's place: the brief at the top, said whole
   in the opener's voice, then the teammate's steps, words and cards as they
   happen (`HandoffPane`), never a row that leads to the thread (George,
   2026-11-21). Work taken from an inbox item reads the same, the brief under
@@ -691,7 +691,7 @@ has one hook and one view.
   dot, the title, what it is doing or what came of it, and no kind word, which
   stays where the person goes for detail: the opened thread's header and the
   Threads list; `linkLine`, kind and all, is its accessible name) with an Open
-  that opens the thread in the dock; the
+  that opens the thread in the conversation's place; the
   `side`, `subagent` and `call` cases draw nothing, since a `threads2` socket is
   sent a link even for one written long ago. A run's link (a subagent, which
   the window calls a helper, or a command a harness left running) has no row
@@ -701,20 +701,19 @@ has one hook and one view.
   `helpers` entry, "Started 4 helpers", each command a `command` entry, and
   a completed tool step said in the `subagent` or `command` group is dropped
   when the turn has a helper's or a command's entry to stand for it), and the
-  pane opens it from there with Back to the path (`DockState` holds the
-  thread open over the turn's `work`). One written while the DM had no turn
+  path, a page of the conversation's menu, opens it from there in the
+  conversation's place while the path stays in the menu. One written while the DM had no turn
   open, by a work thread's turn, stays a line of its own that nothing draws,
   reached from the Threads list. A failed one marks the line under the
   reply (`failedRuns`). A search hit on a run's link, like one on a step or
   an outcome, lands on its turn's line under the reply. The tape and the
   wire are unchanged: the phone still reads each link. A `peer` marker and a delivery still
-  open the pair they name, in the dock. The rows of the composer's threads
-  panel (its "2 threads ›" count is the Threads list's Live group, read from
-  the same `thread.list` rows and roster by the same `listItems` and `filtered`
-  rule: `liveThreads.ts`, `threadRows.ts`; its All threads row opens the
-  list; a pair, a conversation two teammates had before the inbox, is never
-  live), the More menu's Threads entry and its Start a side thread all open
-  the dock. The band's side-thread chips and the rail's nested subagent rows
+  open the pair they name, in the conversation's place. The menu key's count
+  is the Threads list's Live group, read from the same `thread.list` rows and
+  roster by the same `listItems` rule (`menu.ts` `menuThreads`,
+  `threadRows.ts`), and the menu's tree is what is going now (a pair, a
+  conversation two teammates had before the inbox, is never live); its All
+  threads row opens the list as a page of the menu. The band's side-thread chips and the rail's nested subagent rows
   are gone (desk-threads mockup, 2026-11-12): an idle work thread is reached
   from its link row or the list. That
   last is `thread.open` with no text: the thread opens untitled and idle, and

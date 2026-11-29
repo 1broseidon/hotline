@@ -6,6 +6,7 @@ import { ChevronDownIcon, ComputerIcon, LeadIcon, PersonPlusIcon } from "../icon
 import { openChatWindow } from "../chatWindow";
 import { platform, popupTeammateMenu } from "../native";
 import { faceBlinks, shownState } from "../activity";
+import { glowOf } from "../bubbles";
 import type { SessionState } from "../generated/contract";
 import type { Connection, RosterEntry } from "../wire";
 import { Avatar, faceOf, initialOf } from "../ui/Avatar";
@@ -138,7 +139,7 @@ export function Rail({
 				) : (
 					<>
 						{pinned.length > 0 && (
-							<fieldset className={compact ? "rail-pins rail-pins-stacked" : "rail-pins"} aria-label="Pinned">
+							<fieldset className={compact ? "rail-pins rail-pins-stacked" : "rail-pins"} data-count={pinsSize(pinned.length)} aria-label="Pinned">
 								{pinned.map((row, index) => {
 									const { entry } = row;
 									// A pin's slot is on its own desk's row of pins.
@@ -157,6 +158,7 @@ export function Rail({
 											unread={unread(row)}
 											drag={dragOf(row.deskId, entry.persona.id, true, slot, (to) => onPin(entry.persona.id, to, elsewhereId(row)))}
 											compact={compact}
+											size={compact ? FACE : PIN_FACE[pinsSize(pinned.length)]}
 											onSelect={() => onSelect(entry.persona.id, elsewhereId(row))}
 											onEdit={() => onEdit(entry.persona.id, elsewhereId(row))}
 											onWindow={() => void openChatWindow(row.deskId, entry.persona.id, entry.persona.name)}
@@ -408,10 +410,23 @@ function lineOf(entry: RosterEntry): string {
 }
 
 /**
+ * How the pins are laid out, as the phone's list lays them (hotline-mobile
+ * 7897ec9, cc43fbc; owner, 2026-11-29): one alone, larger and centred; two
+ * or three in a row; four or more in rows of three, the last row centred.
+ * Every desk's pins are one group.
+ */
+export function pinsSize(count: number): "one" | "row" | "rows" {
+	return count <= 1 ? "one" : count <= 3 ? "row" : "rows";
+}
+/** The pinned face's size for each layout. */
+const PIN_FACE = { one: 72, row: 56, rows: 44 } as const;
+
+/**
  * A pinned teammate: a larger face with the name under it, carrying what its
- * row did — the vital, the unread dot, the busy ring. In the faces-only rail
- * the tiles stack and the name waits on the hover card. Dragged along the
- * row to reorder; the menu's Move left / right does the same for the keyboard.
+ * row did — the vital, the unread dot, the busy ring — standing in its own
+ * light, the one its conversation has. In the faces-only rail the tiles
+ * stack and the name waits on the hover card. Dragged along the row to
+ * reorder; the menu's Move left / right does the same for the keyboard.
  */
 function PinTile({
 	entry,
@@ -424,6 +439,7 @@ function PinTile({
 	unread,
 	drag,
 	compact,
+	size,
 	onSelect,
 	onEdit,
 	onWindow,
@@ -444,6 +460,8 @@ function PinTile({
 	unread: boolean;
 	drag: DragProps;
 	compact: boolean;
+	/** The face's size, by how many are pinned. */
+	size: number;
 	onSelect(): void;
 	onEdit(): void;
 	/** Opens its chat in a window of its own. */
@@ -465,7 +483,7 @@ function PinTile({
 	const lead = entry.lead === true;
 	const face = (
 		<span className="relative flex">
-			<Avatar id={persona.id} name={persona.name} size={compact ? FACE : 52} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
+			<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
 			{unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{vital.color !== null && (
@@ -484,6 +502,7 @@ function PinTile({
 			type="button"
 			data-teammate-row
 			data-pin={slot}
+			data-glow={glowOf(persona.bubble, persona.id)}
 			data-offline={offline || undefined}
 			{...drag}
 			aria-current={active ? "true" : undefined}

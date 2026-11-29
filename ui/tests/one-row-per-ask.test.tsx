@@ -203,7 +203,7 @@ describe("task-505 rule 3 in the pane: the answer's time opens a path that lists
 		tape = [ended("e0"), ...answerTurn];
 		const opened: string[] = [];
 		await act(async () =>
-			root!.render(<WorkPage personaId="goldie-pane" blockId={null} name="Goldie" live={false} resting={false} people={people} onOpenThread={() => {}} onOpenItem={(id) => opened.push(id)} onClose={() => {}} />),
+			root!.render(<WorkPage personaId="goldie-pane" blockId={null} name="Goldie" live={false} resting={false} people={people} onOpenThread={() => {}} onOpenItem={(id) => opened.push(id)} onBack={() => {}} />),
 		);
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 0));

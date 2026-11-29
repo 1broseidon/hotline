@@ -8,7 +8,6 @@ Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } }
 const { processLabel, shownState } = await import("../src/activity");
 
 const server: SessionProcess = { id: "call_serve", title: "cd site && python3 -m http.server 8770", startedAt: 1, state: "running" };
-const watcher: SessionProcess = { id: "call_watch", title: "bun run dev", startedAt: 2, state: "running" };
 
 describe("a running process's label", () => {
 	test("is the command past its cd and its interpreter", () => {
@@ -41,36 +40,4 @@ beforeEach(async () => {
 afterEach(async () => {
 	await act(async () => root.unmount());
 	await teardown();
-});
-
-describe("the processes at the composer's corner", () => {
-	test("name one by its short command and open its card", async () => {
-		const { ProcessChips } = await import("../src/components/Conversation");
-		const opened: string[] = [];
-		await act(async () => {
-			root.render(<ProcessChips processes={[server]} opened={(id) => id === "call_serve"} onOpen={(id) => opened.push(id)} />);
-		});
-		const chip = container.querySelector<HTMLButtonElement>(`[aria-label="Running process: ${server.title}"]`);
-		expect(chip?.textContent).toBe("http.server 8770");
-		expect(chip?.getAttribute("title")).toBe("Running process");
-		expect(chip?.getAttribute("aria-pressed")).toBe("true");
-		await act(async () => chip!.click());
-		expect(opened).toEqual(["call_serve"]);
-	});
-
-	test("count several, with a menu that opens any of them", async () => {
-		const { ProcessChips } = await import("../src/components/Conversation");
-		const opened: string[] = [];
-		await act(async () => {
-			root.render(<ProcessChips processes={[server, watcher]} opened={() => false} onOpen={(id) => opened.push(id)} />);
-		});
-		const chip = container.querySelector<HTMLButtonElement>('[aria-label="2 processes running"]');
-		expect(chip?.textContent).toBe("2 processes");
-		expect(chip?.getAttribute("title")).toBe("Running processes");
-		await act(async () => chip!.click());
-		const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-		expect(items.length).toBe(2);
-		await act(async () => items[1]!.click());
-		expect(opened).toEqual(["call_watch"]);
-	});
 });

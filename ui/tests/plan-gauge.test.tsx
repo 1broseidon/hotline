@@ -39,11 +39,12 @@ async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 	await act(async () => {
 		root.render(<PlanGauge plan={reading} agent="Claude Code" mark={null} onOpen={onOpen} />);
 	});
-	return container.querySelector<HTMLButtonElement>("button.plan-gauge");
+	return container.querySelector<HTMLButtonElement>("button.plan-bar-key");
 }
 
 const card = () => document.querySelector<HTMLElement>('[role="tooltip"].plan-card');
-const rings = (button: HTMLElement) => [...button.querySelectorAll<SVGGElement>("g[data-ring]")].map((ring) => [ring.dataset["ring"], ring.dataset["used"]]);
+/** What the menu's foot says: its share, and how full its bar is. */
+const bar = (button: HTMLElement) => [button.querySelector(".plan-bar-share")?.textContent, button.querySelector<HTMLElement>(".plan-bar-fill")?.style.width];
 
 test("the gauge is there only while the login has a plan reading", async () => {
 	expect(await gauge(undefined)).toBeNull();
@@ -51,19 +52,15 @@ test("the gauge is there only while the login has a plan reading", async () => {
 	expect(await gauge(plan(9, 39))).not.toBeNull();
 });
 
-test("weekly is the outer ring and the 5-hour the inner, each as far round as it is used; one window is one ring", async () => {
+test("at the menu's foot it is Plan and one bar, as full as the most used window, its share beside it", async () => {
 	const button = (await gauge(plan(9, 39)))!;
-	expect(rings(button)).toEqual([
-		["outer", "39"],
-		["inner", "9"],
-	]);
+	expect(button.querySelector(".plan-bar-word")?.textContent).toBe("Plan");
+	expect(bar(button)).toEqual(["39%", "39%"]);
 	expect(button.getAttribute("aria-label")).toBe("Plan usage: 5h 9%, weekly 39%");
 	expect(button.dataset["near"]).toBeUndefined();
+	expect(bar((await gauge(plan(60, 39)))!)).toEqual(["60%", "60%"]);
 	const one = (await gauge({ at: 1, windows: [{ kind: "five_hour", usedPercent: 0, status: "allowed" }] }))!;
-	expect(rings(one)).toEqual([["outer", "0"]]);
-	// Nothing used has a track and no arc.
-	expect(one.querySelectorAll(".plan-gauge-arc").length).toBe(0);
-	expect(one.querySelectorAll(".plan-gauge-track").length).toBe(1);
+	expect(bar(one)).toEqual(["0%", "0%"]);
 });
 
 test("the gauge turns amber when any window is 80% used or warned", async () => {
@@ -156,10 +153,7 @@ test("a window whose reset has passed since it was read keeps its line with no f
 	const reading = plan(100, 39);
 	reading.windows[0] = { ...reading.windows[0]!, status: "limited", resetsAt: Date.now() - hour };
 	const button = (await gauge(reading))!;
-	expect(rings(button)).toEqual([
-		["outer", "39"],
-		["inner", "0"],
-	]);
+	expect(bar(button)).toEqual(["39%", "39%"]);
 	expect(button.getAttribute("aria-label")).toBe("Plan usage: 5h reset, weekly 39%");
 	expect(button.dataset["near"]).toBeUndefined();
 	await act(async () => button.click());
@@ -172,12 +166,12 @@ test("a window whose reset has passed since it was read keeps its line with no f
 });
 
 test("the gauge draws again when a window's reset passes", async () => {
-	const reading = plan(9, 39);
+	const reading = plan(60, 39);
 	reading.windows[0] = { ...reading.windows[0]!, resetsAt: Date.now() + 50 };
 	const button = (await gauge(reading))!;
-	expect(rings(button)[1]).toEqual(["inner", "9"]);
+	expect(bar(button)[0]).toBe("60%");
 	await act(async () => new Promise((resolve) => setTimeout(resolve, 1_200)));
-	expect(rings(button)[1]).toEqual(["inner", "0"]);
+	expect(bar(button)[0]).toBe("39%");
 });
 
 test("a line's name never wraps onto its neighbours, and the card grows with its lines rather than scrolling the last under its edge", () => {

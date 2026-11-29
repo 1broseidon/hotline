@@ -27,6 +27,7 @@
 //! tape, and block the agent until somebody answers. Whether the agent asks at
 //! all is its own configuration and not Hotline's — see [`containment_notice`].
 
+pub(crate) mod antigravity;
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;

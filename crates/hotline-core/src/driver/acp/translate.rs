@@ -197,7 +197,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 })
                 .await;
             }
-            let finished = finished(call.status, &call.content);
+            let finished = finished(call.status, &call.content)
+                .map(|done| with_raw_output(live, done, call.raw_output.as_ref()));
             let files = line.files.clone();
             lock(pen.tools).insert(call.tool_call_id.0.to_string(), line);
             if let Some((ok, output, images)) = finished {
@@ -328,6 +329,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         Some(said) if output.trim().is_empty() => said,
                         _ => output,
                     };
+                    let (ok, output, images) =
+                        with_raw_output(live, (ok, output, images), fields.raw_output.as_ref());
                     // Its result came, and its terminal stays open: the
                     // command was sent to the background and runs on, as a
                     // run of its own started by this call. The call is
@@ -595,6 +598,29 @@ pub(super) fn finished(
     };
     let (output, images) = result_of(content);
     Some((ok, output, images))
+}
+
+/// A finished call's result, from its `rawOutput` when its `content` said
+/// nothing: where Antigravity puts every result but an MCP tool's, a web
+/// search's and an image's ([`super::antigravity`]). Read for Antigravity
+/// alone, so what every other agent's calls say is as it was. The output is
+/// shaped and kept as one from `content` is.
+fn with_raw_output(
+    live: &Live,
+    done: (bool, String, Vec<ToolImage>),
+    raw: Option<&Value>,
+) -> (bool, String, Vec<ToolImage>) {
+    let (ok, output, images) = done;
+    if live.backend_id != super::antigravity::ANTIGRAVITY
+        || !output.trim().is_empty()
+        || !images.is_empty()
+    {
+        return (ok, output, images);
+    }
+    match super::antigravity::raw_output_text(raw) {
+        Some(text) => (ok, text, images),
+        None => (ok, output, images),
+    }
 }
 
 /// What a tool call's `_meta` says of its command's terminal, under the

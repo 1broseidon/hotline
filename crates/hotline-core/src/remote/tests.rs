@@ -83,6 +83,8 @@ impl Harness {
                     pending_stop: std::sync::Mutex::new(None),
                     start_gate: std::sync::Mutex::new(None),
                     starts: std::sync::atomic::AtomicUsize::new(0),
+                    send_gate: std::sync::Mutex::new(None),
+                    sent: std::sync::atomic::AtomicUsize::new(0),
                     infos: broadcast::channel(16).0,
                     deltas: broadcast::channel(16).0,
                     browser: FakeBrowser::default(),
@@ -255,6 +257,11 @@ struct Computered {
     /// While set, `start` announces itself on `.0` and waits for `.1`.
     start_gate: std::sync::Mutex<Option<(CancellationToken, CancellationToken)>>,
     starts: std::sync::atomic::AtomicUsize,
+    /// While set, a phone's message is handed over with no teammate behind
+    /// it: `start` answers at once, and `prompt` announces itself on `.0`
+    /// and waits for `.1` before it counts the line in `sent` as taken.
+    send_gate: std::sync::Mutex<Option<(CancellationToken, CancellationToken)>>,
+    sent: std::sync::atomic::AtomicUsize,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     browser: FakeBrowser,
@@ -299,6 +306,9 @@ impl RoomHandle for Computered {
     async fn start(&self, persona_id: &str) -> Result<SessionInfo, String> {
         self.starts
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.send_gate.lock().unwrap().is_some() {
+            return Ok(self.desk.info(persona_id));
+        }
         let gate = self.start_gate.lock().unwrap().clone();
         if let Some((entered, release)) = gate {
             entered.cancel();
@@ -332,6 +342,13 @@ impl RoomHandle for Computered {
         reply_to: Option<String>,
         attachments: Option<Vec<crate::contract::Attachment>>,
     ) -> Result<(), String> {
+        let gate = self.send_gate.lock().unwrap().clone();
+        if let Some((entered, release)) = gate {
+            entered.cancel();
+            release.cancelled().await;
+            self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Ok(());
+        }
         self.desk
             .prompt(persona_id, text, reply_to, attachments)
             .await

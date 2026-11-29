@@ -360,3 +360,167 @@ async fn each_workspace_refusal_at_a_phone_message_is_said_in_the_conversation()
     }
     h.remote.configure(false, network::ALL).await.unwrap();
 }
+
+/// The phone's own retry of a message the desk is still sending: the same
+/// operation, while the first call has handed the line over and is waiting
+/// on it (its receipt says so, unsettled), or the gate below holds it.
+fn sending(phone: &Phone, operation: &str) -> tokio::task::JoinHandle<Result<Value, String>> {
+    let (phone, operation) = (phone.clone(), operation.to_string());
+    tokio::spawn(async move {
+        phone
+            .prompt(&operation, "persona", "hello", &[], None, None, None)
+            .await
+    })
+}
+
+/// A first try slower than the phone waits is retried with the same
+/// operation, and that retry is told what the first got, never "unknown",
+/// which the phone stops trying on: the message landed, and is taken once.
+#[tokio::test]
+async fn a_retry_while_the_first_try_is_still_sending_is_answered_accepted() {
+    let (h, room) = Harness::with_computer().await;
+    let grant = h.pair().await;
+    let phone = h.remote.authenticate_v2(&grant.public).unwrap();
+    let (entered, release) = (CancellationToken::new(), CancellationToken::new());
+    *room.send_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let operation = Uuid::new_v4().to_string();
+    let first = sending(&phone, &operation);
+    tokio::time::timeout(ANSWER, entered.cancelled())
+        .await
+        .unwrap();
+    // Handed over and not settled: the receipt is there, with no result.
+    let retry = sending(&phone, &operation);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!retry.is_finished(), "the retry did not wait for the first");
+    release.cancel();
+    let retried = tokio::time::timeout(PROMPTLY, retry)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.unwrap()["state"], "accepted");
+    assert_eq!(first.await.unwrap().unwrap()["state"], "accepted");
+    assert_eq!(room.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}
+
+/// A first try still going when the retry has waited as long as it may is
+/// answered with an error the phone keeps checking on, never "unknown".
+#[tokio::test]
+async fn a_retry_that_outwaits_its_bound_is_told_the_desk_is_still_sending() {
+    let (h, room) = Harness::with_computer().await;
+    let grant = h.pair().await;
+    let phone = h.remote.authenticate_v2(&grant.public).unwrap();
+    let (entered, release) = (CancellationToken::new(), CancellationToken::new());
+    *room.send_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let operation = Uuid::new_v4().to_string();
+    let first = sending(&phone, &operation);
+    tokio::time::timeout(ANSWER, entered.cancelled())
+        .await
+        .unwrap();
+    let retried = tokio::time::timeout(IN_FLIGHT_WAIT + PROMPTLY, sending(&phone, &operation))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.unwrap_err(), STILL_SENDING);
+    // The same words again while it is still going are still the same
+    // operation; other words under its id are refused.
+    let reused = phone
+        .prompt(&operation, "persona", "changed", &[], None, None, None)
+        .await
+        .unwrap_err();
+    assert!(reused.contains("another message"), "{reused}");
+    release.cancel();
+    assert_eq!(first.await.unwrap().unwrap()["state"], "accepted");
+    let again = phone
+        .prompt(&operation, "persona", "hello", &[], None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(again["state"], "accepted");
+    assert_eq!(room.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}
+
+/// The phone put away while its message is being handed over drops the
+/// call that was sending it, as a closed wire drops every call on it. The
+/// line is the desk's by then: it still lands, its receipt says so, and
+/// the retry from the phone back on the desk is answered "accepted".
+#[tokio::test]
+async fn a_first_try_dropped_after_the_hand_over_still_lands_and_is_recorded() {
+    let (h, room) = Harness::with_computer().await;
+    let grant = h.pair().await;
+    let phone = h.remote.authenticate_v2(&grant.public).unwrap();
+    let (entered, release) = (CancellationToken::new(), CancellationToken::new());
+    *room.send_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let operation = Uuid::new_v4().to_string();
+    let first = sending(&phone, &operation);
+    tokio::time::timeout(ANSWER, entered.cancelled())
+        .await
+        .unwrap();
+    first.abort();
+    let _ = first.await;
+    release.cancel();
+    let receipt = h
+        .root
+        .path()
+        .join("remote-receipts")
+        .join(&phone.id)
+        .join(format!("{operation}.json"));
+    let settled = async {
+        loop {
+            let read: Receipt = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+            if read.result.is_some() {
+                return read.result;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let result = tokio::time::timeout(PROMPTLY, settled).await.unwrap();
+    assert_eq!(result, Some(Ok(())));
+    assert_eq!(room.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let retried = phone
+        .prompt(&operation, "persona", "hello", &[], None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(retried["state"], "accepted");
+    assert_eq!(room.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}
+
+/// The same through the phone's own wire: the app is put away while its
+/// message is being handed over, which closes the wire and drops every call
+/// on it; back on the desk, the retry on a new wire is answered "accepted".
+#[tokio::test]
+async fn a_message_whose_wire_closes_mid_send_is_accepted_on_the_next_wire() {
+    let (h, room) = Harness::with_computer().await;
+    let grant = h.pair().await;
+    let (entered, release) = (CancellationToken::new(), CancellationToken::new());
+    *room.send_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let operation = Uuid::new_v4();
+    let prompt = json!({"cmd":"mobile.prompt","params":{"operationId":operation,"personaId":"persona","text":"hello","attachmentIds":[]}});
+    let mut first = h.socket(&grant.private).await.unwrap();
+    read(&mut first).await;
+    let mut frame = prompt.clone();
+    frame["id"] = json!(1);
+    send(&mut first, frame).await;
+    tokio::time::timeout(ANSWER, entered.cancelled())
+        .await
+        .unwrap();
+    drop(first);
+    // The desk notices the wire is gone before the line is through.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    release.cancel();
+    let mut second = h.socket(&grant.private).await.unwrap();
+    read(&mut second).await;
+    let mut frame = prompt;
+    frame["id"] = json!(2);
+    send(&mut second, frame).await;
+    let answer = loop {
+        let frame = read(&mut second).await;
+        if frame["id"] == 2 {
+            break frame;
+        }
+    };
+    assert_eq!(answer["result"]["state"], "accepted", "{answer}");
+    assert_eq!(room.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}

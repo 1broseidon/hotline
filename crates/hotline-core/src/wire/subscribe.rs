@@ -1,6 +1,6 @@
 //! Subscriptions: a stream's snapshot, its events and its live deltas.
 
-use super::phone::{PHONE_WINDOW, link_as_sent, phone_event, snapshot_shaped};
+use super::phone::{PHONE_WINDOW, link_as_sent, opening_start, phone_event, snapshot_shaped};
 use super::seat::Seat;
 use super::socket::{FORBIDDEN, Outbox, Refused, UNKNOWN_TEAMMATE, UNREADABLE, reply};
 use super::{Agents, RoomHandle, roster, schedules, send};
@@ -276,7 +276,16 @@ async fn stream_events(
     room: Arc<dyn RoomHandle>,
     sender: Outbox,
 ) {
-    let (initial, mut events) = log.snapshot(&stream);
+    let phone = || seat == Seat::Phone || sender.lean();
+    // Off the async workers: a window is a short read, but a stream nothing
+    // has read since the desk opened is read whole the first time.
+    let open = |window| {
+        let (log, stream, phone) = (log.clone(), stream.clone(), phone());
+        tokio::task::spawn_blocking(move || opening(&log, &stream, phone, window))
+    };
+    let Ok((initial, mut events)) = open(window).await else {
+        return;
+    };
     let mut deltas = match &stream {
         StreamId::Tape(_) | StreamId::Side(_) | StreamId::Run(_) | StreamId::Job(_) => {
             Some(room.subscribe_deltas())
@@ -284,7 +293,6 @@ async fn stream_events(
         _ => None,
     };
     let scope = delta_scope(&stream);
-    let phone = || seat == Seat::Phone || sender.lean();
     let snapshot = |events, window| {
         let window = if phone() { window } else { None };
         snapshot_shaped(events, &stream, phone(), window, sender.threads2())
@@ -322,7 +330,9 @@ async fn stream_events(
                 // the current window instead. A phone replaces its snapshot,
                 // so recover its full window, not a small background seed.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let (current, following) = log.snapshot(&stream);
+                    let Ok((current, following)) = open(None).await else {
+                        return;
+                    };
                     events = following;
                     if !send(&sender, json!({ "sub": id, "snapshot": snapshot(current, None) })) {
                         return;
@@ -349,6 +359,22 @@ async fn stream_events(
                 Err(broadcast::error::RecvError::Closed) => deltas = None,
             },
         }
+    }
+}
+
+/// The lines a seat opens a stream with, and the events after them. The log
+/// is asked for those lines alone, not the whole stream: a long tape's window
+/// costs the window, and appends do not wait behind a read of everything
+/// before it.
+fn opening(
+    log: &Log,
+    stream: &StreamId,
+    phone: bool,
+    window: Option<usize>,
+) -> (Vec<Value>, broadcast::Receiver<Value>) {
+    match opening_start(stream, phone, window) {
+        Some(start) => log.snapshot_tail(stream, start),
+        None => log.snapshot(stream),
     }
 }
 

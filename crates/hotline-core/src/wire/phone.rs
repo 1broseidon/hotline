@@ -131,17 +131,53 @@ const DESK_TAPE_WINDOW: usize = 400;
 /// long time is tool calls and thoughts alone, and a window with no message
 /// in it draws a blank chat until the turn ends.
 fn window_start(events: &[Value], len: usize) -> usize {
-    let start = events.len().saturating_sub(len);
-    let said = |event: &Value| {
+    let said = events.iter().rposition(|event| {
         matches!(
             event.get("kind").and_then(Value::as_str),
             Some("user" | "agent")
         )
+    });
+    tape_window_start(events.len(), said, len)
+}
+
+/// [`window_start`] from the fold's length and the place of its last
+/// message alone, which is all it reads: `len` lines from the end, or the
+/// last thing said when that is further back.
+fn tape_window_start(lines: usize, said: Option<usize>, len: usize) -> usize {
+    let start = lines.saturating_sub(len);
+    said.map_or(start, |said| said.min(start))
+}
+
+/// Where the lines a seat opens a stream with start, from the fold's length
+/// and the place of its last message: the cut [`snapshot_shaped`] makes, so
+/// the log can hand over those lines alone and not the whole stream. `None`
+/// when the seat is sent the whole stream (the desk's room and threads, and
+/// a phone's room, which carries every live setting however old). A link
+/// is sent as another link kind and never as a message, so the place of the
+/// last message is the same before and after [`public_snapshot`].
+pub(super) fn opening_start(
+    stream: &StreamId,
+    phone: bool,
+    window: Option<usize>,
+) -> Option<impl Fn(usize, Option<usize>) -> usize + use<>> {
+    let tape = matches!(stream, StreamId::Tape(_));
+    let window = if phone {
+        if *stream == StreamId::Room {
+            return None;
+        }
+        window.unwrap_or(PHONE_WINDOW).min(PHONE_WINDOW)
+    } else if tape {
+        DESK_TAPE_WINDOW
+    } else {
+        return None;
     };
-    if events[start..].iter().any(said) {
-        return start;
-    }
-    events[..start].iter().rposition(said).unwrap_or(start)
+    Some(move |lines: usize, said: Option<usize>| {
+        if tape {
+            tape_window_start(lines, said, window)
+        } else {
+            lines.saturating_sub(window)
+        }
+    })
 }
 
 /// How many lines a phone's window opens with, and the most it may ask for.

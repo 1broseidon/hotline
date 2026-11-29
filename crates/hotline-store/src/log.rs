@@ -219,12 +219,60 @@ impl Log {
     }
 
     /// Read just a thread's own link from the shared fold, without cloning its history.
+    ///
+    /// Once a stream has been read whole, its link is kept as a thread's
+    /// [`cache::Head`], so a listing of a teammate's threads (every run it
+    /// started, every side thread) reads none of their streams again while
+    /// they stay as they are, whether or not their folds fit the cache.
     pub fn thread_link(&self, thread: &hotline_contract::ThreadId) -> Option<crate::link::Link> {
         let stream = StreamId::of_thread(thread)?;
-        self.with_fold(&stream, false, |fold| {
-            crate::link::Link::find(&fold.events, thread)
-        })
-        .expect("a tolerant load skips unreadable files")
+        let mut cache = self.lock_cache();
+        if let Some(head) = cache.head(&stream) {
+            return head;
+        }
+        let (line, cacheable) = self
+            .fold_in(&mut cache, &stream, false, |fold| {
+                fold.events
+                    .iter()
+                    .find(|event| {
+                        crate::link::Link::read(event).is_some_and(|link| link.thread == *thread)
+                    })
+                    .cloned()
+            })
+            .expect("a tolerant load skips unreadable files");
+        let link = line.as_ref().and_then(crate::link::Link::read);
+        if cacheable {
+            cache.insert_head(&stream, thread.clone(), line);
+        }
+        link
+    }
+
+    /// A read of the whole stream, folded, without copying it: `read` is
+    /// handed the events in place. It runs under the log's lock, so it must
+    /// be quick and must not use the log. The room's fold is always cached,
+    /// so a question about the roster or a setting costs a pass over it and
+    /// not a copy of every line the room holds.
+    pub fn read<T>(&self, stream: &StreamId, read: impl FnOnce(&[Value]) -> T) -> T {
+        self.with_fold(stream, false, |fold| read(&fold.events))
+            .expect("a tolerant load skips unreadable files")
+    }
+
+    /// The events of these kinds on the stream, as last written, in fold
+    /// order. A tape over the fold budget answers from its activity when
+    /// every kind asked for is one of [`KEPT_KINDS`].
+    pub fn of_kinds(&self, stream: &StreamId, kinds: &[&str]) -> Vec<Value> {
+        let mut cache = self.lock_cache();
+        if let Some(fold) = cache.get(stream) {
+            return fold.of_kinds(kinds);
+        }
+        if let Some(answer) = cache
+            .activity(stream)
+            .and_then(|activity| activity.of_kinds(kinds))
+        {
+            return answer;
+        }
+        self.with_fold_in(&mut cache, stream, false, |fold| fold.of_kinds(kinds))
+            .expect("a tolerant load skips unreadable files")
     }
 
     /// Drain whole-history copy counts for an isolated handler measurement.
@@ -379,12 +427,25 @@ impl Log {
         fail_on_io: bool,
         read: impl FnOnce(&cache::Fold) -> T,
     ) -> io::Result<T> {
+        self.fold_in(cache, stream, fail_on_io, read)
+            .map(|(answer, _)| answer)
+    }
+
+    /// `with_fold_in`, saying too whether what `read` was handed is what the
+    /// files durably say: a cached fold, or a whole read that could be cached.
+    fn fold_in<T>(
+        &self,
+        cache: &mut cache::Cache,
+        stream: &StreamId,
+        fail_on_io: bool,
+        read: impl FnOnce(&cache::Fold) -> T,
+    ) -> io::Result<(T, bool)> {
         // Failure-sensitive readers deliberately recheck disk; a cached fold
         // cannot certify that the durable record is still readable.
         if fail_on_io {
             cache.remove(stream);
         } else if let Some(fold) = cache.get(stream) {
-            return Ok(read(fold));
+            return Ok((read(fold), true));
         }
         let mut events = Vec::new();
         let mut cacheable = true;
@@ -426,7 +487,7 @@ impl Log {
             }
             cache.insert(stream, fold);
         }
-        Ok(result)
+        Ok((result, cacheable))
     }
 
     pub fn try_load_strict(&self, stream: &StreamId) -> io::Result<Vec<Value>> {
@@ -646,18 +707,58 @@ impl Log {
         if events.is_empty() {
             return Ok(None);
         }
-        let after = events
+        let lines = events
             .iter()
             .map(ToString::to_string)
-            .collect::<Vec<String>>()
-            .join("\n")
-            + "\n";
+            .collect::<Vec<String>>();
+        let lengths: Vec<u64> = lines.iter().map(|line| line.len() as u64 + 1).collect();
+        let after = lines.join("\n") + "\n";
         if after == before {
+            self.seed(&mut cache, stream, (&file, epoch), events, &lengths);
             return Ok(None);
         }
         cache.remove(stream);
-        fs::write(&file, after)?;
+        fs::write(&file, &after)?;
+        self.seed(&mut cache, stream, (&file, epoch), events, &lengths);
         Ok(Some(epoch))
+    }
+
+    /// After a compaction has read the stream's one file and holds its fold
+    /// as written, the fold and (for a tape) its activity are cached from
+    /// that, so the first window, roster row or message after the desk opens
+    /// does not read the stream whole again. A tape with older segments is
+    /// left to its next read: those segments were not read here.
+    /// `lengths` are the bytes each event's line takes in the file, newline
+    /// included.
+    fn seed(
+        &self,
+        cache: &mut cache::Cache,
+        stream: &StreamId,
+        (file, epoch): (&Path, u64),
+        events: Vec<Value>,
+        lengths: &[u64],
+    ) {
+        if cache.get(stream).is_some() {
+            return;
+        }
+        let segments = self.readable_segments(stream);
+        if !matches!(segments.as_slice(), [(only, path)] if *only == epoch && path == file) {
+            return;
+        }
+        let mut activity = matches!(stream, StreamId::Tape(_)).then(cache::Activity::new);
+        if let Some(activity) = activity.as_mut() {
+            let mut offset = 0u64;
+            for (event, length) in events.iter().zip(lengths) {
+                activity.append(event, (epoch, offset));
+                offset += length;
+            }
+        }
+        let fold = cache::Fold::new(events);
+        if let Some(mut activity) = activity {
+            activity.settle(&fold);
+            cache.insert_activity(stream, activity);
+        }
+        cache.insert(stream, fold);
     }
 
     /// Rewrites the file this stream is written to with each id's latest
@@ -734,6 +835,85 @@ impl Log {
     /// Derived views use this boundary both on opening and after lag.
     pub fn snapshot(&self, stream: &StreamId) -> (Vec<Value>, broadcast::Receiver<Value>) {
         self.snapshot_with(stream, |events| events)
+    }
+
+    /// The fold's last lines and the events strictly after them, with no
+    /// write between: the fold from place `start(len, last_message)` on,
+    /// where `len` is how many ids the fold holds and `last_message` the
+    /// place of its last `user` or `agent` line.
+    ///
+    /// A tape over the fold budget answers from its activity: the lines from
+    /// the nearest known place before the start are read off disk and placed
+    /// by the activity's positions, so the cost is the window's, not the
+    /// tape's, and the lock appends wait on is held for that long only.
+    pub fn snapshot_tail(
+        &self,
+        stream: &StreamId,
+        start: impl Fn(usize, Option<usize>) -> usize,
+    ) -> (Vec<Value>, broadcast::Receiver<Value>) {
+        let mut cache = self.lock_cache();
+        let events = self.tail_in(&mut cache, stream, &start);
+        let receiver = self.subscribe(stream);
+        drop(cache);
+        (events, receiver)
+    }
+
+    fn tail_in(
+        &self,
+        cache: &mut cache::Cache,
+        stream: &StreamId,
+        start: &dyn Fn(usize, Option<usize>) -> usize,
+    ) -> Vec<Value> {
+        if let Some(fold) = cache.get(stream) {
+            return fold.tail(start);
+        }
+        if let Some(activity) = cache.activity(stream) {
+            let len = activity.len();
+            let from = u32::try_from(start(len as usize, activity.last_message()))
+                .unwrap_or(u32::MAX)
+                .min(len);
+            if from == len {
+                return Vec::new();
+            }
+            let files = self.readable_segments(stream);
+            let read = activity.start_of(from).and_then(|(base, at)| {
+                let mut events = Self::read_from(activity, &files, base, at)?;
+                Some(events.split_off((from - base) as usize))
+            });
+            if let Some(events) = read {
+                return events;
+            }
+            // Rebuilt from the whole stream below.
+            cache.remove(stream);
+        }
+        self.with_fold_in(cache, stream, false, |fold| fold.tail(start))
+            .expect("a tolerant load skips unreadable files")
+    }
+
+    /// What a glance at a stream needs, and the events strictly after it,
+    /// with no write between: every line of a kind in [`KEPT_KINDS`] (its
+    /// cards, its threads' links) and its last message not marked `silent`,
+    /// as last written and in fold order. `project` is handed those alone,
+    /// so a reader that folds them gets what folding the whole stream would
+    /// give it for those kinds and that preview. A tape over the fold budget
+    /// answers from its activity, without a parse.
+    pub fn snapshot_glance<T>(
+        &self,
+        stream: &StreamId,
+        project: impl FnOnce(Vec<Value>) -> T,
+    ) -> (T, broadcast::Receiver<Value>) {
+        let mut cache = self.lock_cache();
+        let lines = if let Some(fold) = cache.get(stream) {
+            fold.glance()
+        } else if let Some(activity) = cache.activity(stream) {
+            activity.glance()
+        } else {
+            self.with_fold_in(&mut cache, stream, false, cache::Fold::glance)
+                .expect("a tolerant load skips unreadable files")
+        };
+        let receiver = self.subscribe(stream);
+        drop(cache);
+        (project(lines), receiver)
     }
 
     /// Seed a derived view while writes are excluded. Some projections also
@@ -1030,6 +1210,41 @@ fn orphanable(event: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// The kinds a tape's activity keeps every line of, as last written: the
+/// cards a person answers, the threads' links and the cookie offers. Few on
+/// any tape, and what the roster, a teammate's threads and the room's sweeps
+/// ask of it.
+pub const KEPT_KINDS: &[&str] = &[
+    "permission",
+    "human_action",
+    "credential_ask",
+    "passkey_ask",
+    "secret_use_ask",
+    "cookie_ask",
+    "cookie_offer",
+    "exchange_paused",
+    "quiet_paused",
+    crate::link::KIND,
+    "side",
+    "subagent",
+];
+
+fn kind_in(event: &Value, kinds: &[&str]) -> bool {
+    event
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kinds.contains(&kind))
+}
+
+fn kept(event: &Value) -> bool {
+    kind_in(event, KEPT_KINDS)
+}
+
+/// A message a preview reads: one either side said, not marked `silent`.
+fn previewed(event: &Value) -> bool {
+    crate::chapters::is_message(event) && event["silent"] != true
 }
 
 /// An exchange pause card still waiting on the person: Keep going or Stop

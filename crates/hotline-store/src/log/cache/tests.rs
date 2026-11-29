@@ -437,7 +437,7 @@ fn an_over_budget_tape_answers_chapter_questions_from_its_activity_without_a_par
     assert_eq!(restarted.take_parse_counts().get(&stream), Some(&1));
 
     // A compaction rewrites the file the offsets point into: the activity
-    // goes with it and is built again on the next read.
+    // is built again from what it wrote, with no read of the file after.
     assert!(restarted.compact(&stream).unwrap().is_some());
     assert_eq!(answers(&restarted, &stream), expected);
     restarted
@@ -445,7 +445,7 @@ fn an_over_budget_tape_answers_chapter_questions_from_its_activity_without_a_par
         .unwrap();
     written.push(json!({"id":"u4", "kind":"user", "ts":18}));
     assert_eq!(answers(&restarted, &stream), expected_answers(&written));
-    assert_eq!(restarted.take_parse_counts().get(&stream), Some(&1));
+    assert_eq!(restarted.take_parse_counts().get(&stream), None);
 
     // A later segment: the tail read crosses from one file into the next.
     let segments = root.path().join("transcripts/ada");
@@ -489,4 +489,263 @@ fn a_tail_that_does_not_match_the_activity_is_read_whole_instead() {
         fold(parse_lines(&fs::read_to_string(&file).unwrap()))
     );
     assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
+}
+
+/// A tape written the way a long one is: messages, runs of steps rewritten
+/// as they finish, cards and links, a message marked `silent`, and lines
+/// that rewrite something far up the tape, across several [`STRIDE`]s.
+fn long_tape() -> Vec<Value> {
+    let mut written = Vec::new();
+    for n in 0..300u32 {
+        let ts = i64::from(n);
+        match n % 10 {
+            0 => written.push(json!({"id":format!("u{n}"), "kind":"user", "ts":ts, "text":"hi"})),
+            1 => written.push(json!({"id":format!("a{n}"), "kind":"agent", "ts":ts, "text":"yes"})),
+            7 => written.push(json!({"id":format!("perm:{n}"), "kind":"permission", "ts":ts})),
+            8 => written.push(
+                json!({"id":format!("link:run:r{n}"), "kind":"link", "ts":ts,
+                "thread":format!("r{n}"), "threadKind":"run", "title":"T", "state":"live"}),
+            ),
+            _ => {
+                written.push(
+                    json!({"id":format!("t{n}"), "kind":"tool", "ts":ts, "status":"pending"}),
+                );
+                written.push(
+                    json!({"id":format!("t{n}"), "kind":"tool", "ts":ts, "status":"completed"}),
+                );
+            }
+        }
+        if n % 37 == 0 && n > 0 {
+            // A receipt on a line long ago, and a card settled late.
+            written.push(json!({"id":"u0", "kind":"user", "ts":0, "text":"hi", "receipt":"read"}));
+            written.push(json!({"id":format!("perm:{}", n / 37 * 10 + 7), "kind":"permission", "ts":ts, "decision":"allow"}));
+        }
+    }
+    // A long turn of steps alone, and a silent line before it.
+    written.push(json!({"id":"quiet", "kind":"user", "ts":400, "text":"x", "silent":true}));
+    for n in 0..150u32 {
+        written
+            .push(json!({"id":format!("long{n}"), "kind":"tool", "ts":500, "status":"completed"}));
+    }
+    written
+}
+
+/// What the log must answer, computed from the fold of `written` alone.
+fn expected_tail(written: &[Value], start: &dyn Fn(usize, Option<usize>) -> usize) -> Vec<Value> {
+    let folded = fold(written.iter().cloned());
+    let said = folded.iter().rposition(crate::chapters::is_message);
+    folded[start(folded.len(), said).min(folded.len())..].to_vec()
+}
+
+fn expected_glance(written: &[Value]) -> Vec<Value> {
+    let folded = fold(written.iter().cloned());
+    let preview = folded
+        .iter()
+        .rposition(|e| crate::chapters::is_message(e) && e["silent"] != true);
+    folded
+        .iter()
+        .enumerate()
+        .filter(|(at, e)| {
+            Some(*at) == preview
+                || crate::log::KEPT_KINDS.contains(&e["kind"].as_str().unwrap_or(""))
+        })
+        .map(|(_, e)| e.clone())
+        .collect()
+}
+
+/// Where a read of a fold's last lines starts, from its length and its last message.
+type Start = Box<dyn Fn(usize, Option<usize>) -> usize>;
+
+/// The windows a phone and the desk open a tape on, and some at the edges.
+fn windows() -> Vec<Start> {
+    let mut starts: Vec<Start> = Vec::new();
+    for window in [0usize, 1, 5, 63, 64, 65, 129, 200, 400, 10_000] {
+        starts.push(Box::new(move |len, _| len.saturating_sub(window)));
+        starts.push(Box::new(move |len, said: Option<usize>| {
+            let start = len.saturating_sub(window);
+            said.map_or(start, |said| said.min(start))
+        }));
+    }
+    starts
+}
+
+/// A window of a tape over the fold budget comes from its activity, read off
+/// disk from the place it starts, and is exactly the fold's last lines: across
+/// rewrites of lines far above the window, a window that reaches back to the
+/// last thing said, a second segment, a restart and a compaction. Nothing is
+/// parsed whole after the first read; the glance and the kinds asked for agree
+/// with the fold too.
+#[test]
+fn an_over_budget_tape_hands_over_its_last_lines_without_a_parse() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let check = |log: &Log, written: &[Value]| {
+        for start in windows() {
+            let (tail, _) = log.snapshot_tail(&stream, &start);
+            assert_eq!(tail, expected_tail(written, &start));
+        }
+        assert_eq!(
+            log.snapshot_glance(&stream, |lines| lines).0,
+            expected_glance(written)
+        );
+        let kinds = ["link", "permission"];
+        assert_eq!(
+            log.of_kinds(&stream, &kinds),
+            fold(written.iter().cloned())
+                .into_iter()
+                .filter(|e| kinds.contains(&e["kind"].as_str().unwrap()))
+                .collect::<Vec<_>>()
+        );
+    };
+    let mut written = Vec::new();
+    for event in long_tape() {
+        log.append(&stream, &event).unwrap();
+        written.push(event);
+        if written.len() % 97 == 0 {
+            check(&log, &written);
+        }
+    }
+    check(&log, &written);
+    assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
+    assert!(log.writer.lock().unwrap().get(&stream).is_none());
+
+    // A restart reads it once; a compaction seeds the activity from what it
+    // wrote, so it is not read again.
+    let restarted = Log::open(root.path()).with_fold_budget(0);
+    check(&restarted, &written);
+    assert!(restarted.compact(&stream).unwrap().is_some());
+    check(&restarted, &written);
+    for n in 0..80 {
+        let event = json!({"id":format!("after{n}"), "kind":"tool", "ts":600});
+        restarted.append(&stream, &event).unwrap();
+        written.push(event);
+    }
+    check(&restarted, &written);
+    assert_eq!(restarted.take_parse_counts().get(&stream), Some(&1));
+
+    // A second segment: a window crosses from one file into the next.
+    let more = json!({"id":"seg2", "kind":"agent", "ts":700, "text":"next"});
+    fs::write(
+        root.path().join("transcripts/ada/2.jsonl"),
+        format!("{more}\n"),
+    )
+    .unwrap();
+    written.push(more);
+    let crossing = Log::open(root.path()).with_fold_budget(0);
+    for n in 0..70 {
+        let event = json!({"id":format!("t2-{n}"), "kind":"tool", "ts":800});
+        crossing.append(&stream, &event).unwrap();
+        written.push(event);
+    }
+    check(&crossing, &written);
+    assert_eq!(crossing.take_parse_counts().get(&stream), Some(&1));
+}
+
+/// A window read off disk that finds a line its activity has no place for
+/// (the file changed behind the log's back) is not trusted: the tape is read
+/// whole, and the window is the new fold's.
+#[test]
+fn a_window_that_does_not_match_the_activity_is_read_whole_instead() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let mut written = long_tape();
+    for event in &written {
+        log.append(&stream, event).unwrap();
+    }
+    let last = |len: usize, _| len.saturating_sub(10);
+    assert_eq!(
+        log.snapshot_tail(&stream, last).0,
+        expected_tail(&written, &last)
+    );
+    let file = root.path().join("transcripts/ada/1.jsonl");
+    let behind = json!({"id":"behind", "kind":"user", "ts":9});
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&file).unwrap(),
+        "{behind}"
+    )
+    .unwrap();
+    written.push(behind);
+    log.take_parse_counts();
+    assert_eq!(
+        log.snapshot_tail(&stream, last).0,
+        expected_tail(&written, &last)
+    );
+    assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
+}
+
+/// A desk that has just opened compacts each stream; the compaction leaves the
+/// fold and the activity it wrote behind, so the first read after it parses
+/// nothing. A tape with older segments is left to be read.
+#[test]
+fn a_compaction_leaves_the_stream_warm() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let written = long_tape();
+    {
+        let log = Log::open(root.path());
+        for event in &written {
+            log.append(&stream, event).unwrap();
+        }
+    }
+    for budget in [0, usize::MAX / 2] {
+        let log = Log::open(root.path()).with_fold_budget(budget);
+        log.compact(&stream).unwrap();
+        assert_eq!(log.load(&stream).len(), fold(written.iter().cloned()).len());
+        let (open, _) = log.chapter_activity(&stream);
+        assert!(open.is_none());
+        let parses = log.take_parse_counts().get(&stream).copied();
+        // Over the budget the load parses (no fold is kept); the activity
+        // answered the rest. Inside it, the fold answered everything.
+        assert_eq!(parses, (budget == 0).then_some(1));
+        assert_eq!(
+            log.snapshot_glance(&stream, |l| l).0,
+            expected_glance(&written)
+        );
+        assert_eq!(log.take_parse_counts().get(&stream), None);
+    }
+}
+
+/// A thread's link is read once from its stream and then kept as its head,
+/// across the link rewritten, other lines, and a stream with no link yet;
+/// a second link of the same thread under another id, or the head rewritten
+/// as something else, sends the next read back to the stream.
+#[test]
+fn a_threads_link_is_kept_as_its_head_and_follows_its_rewrites() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let thread = hotline_contract::ThreadId::run("r1");
+    let stream = StreamId::Run("r1".into());
+    let link = |id: &str, state: &str| json!({"id":id, "kind":"link", "ts":1, "thread":"r1", "threadKind":"run", "title":"Work", "state":state});
+    let expected = |log: &Log| crate::link::Link::find(&log.load(&stream), &thread);
+    let steps = [
+        json!({"id":"task", "kind":"user", "ts":0, "text":"go"}),
+        link("link:run:r1", "live"),
+        json!({"id":"t1", "kind":"tool", "ts":2}),
+        link("link:run:r1", "parked"),
+        // Another thread's link on this stream is not this one's head.
+        json!({"id":"other", "kind":"link", "ts":3, "thread":"r2", "threadKind":"run", "title":"x", "state":"live"}),
+        link("link:run:r1", "live"),
+    ];
+    assert_eq!(log.thread_link(&thread), None);
+    assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
+    for event in &steps {
+        log.append(&stream, event).unwrap();
+        let answer = log.thread_link(&thread);
+        let parses = log.take_parse_counts().get(&stream).copied();
+        assert_eq!(answer, expected(&log), "after {event}");
+        log.take_parse_counts();
+        assert_eq!(parses, None, "no read of the stream after {event}");
+    }
+    for event in [
+        link("second", "closed"),
+        json!({"id":"link:run:r1", "kind":"notice", "ts":4}),
+    ] {
+        log.append(&stream, &event).unwrap();
+        assert_eq!(log.thread_link(&thread), expected(&log), "after {event}");
+        log.take_parse_counts();
+    }
+    log.compact(&stream).unwrap();
+    assert_eq!(log.thread_link(&thread), expected(&log));
 }

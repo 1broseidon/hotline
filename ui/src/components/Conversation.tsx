@@ -18,6 +18,7 @@ import { wire, type RosterEntry } from "../wire";
 import { BrowserPip } from "./BrowserPip";
 import { CallStatus } from "./Call";
 import { Composer, isDown } from "./Composer";
+import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
 import { AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
 import { collaborationAsk } from "./transcript/Asks";
@@ -73,7 +74,6 @@ export function Conversation({
 	onOpenInboxItem,
 	onOpenWork,
 	workOpen,
-	railOpen = true,
 	dock,
 	fromPane,
 	onCall,
@@ -81,9 +81,12 @@ export function Conversation({
 	callBar,
 	onProviders,
 	menuKey,
+	pill,
 }: {
 	/** The count key that opens the conversation's menu, at the band's right. */
 	menuKey?: ReactNode;
+	/** The pill centred in the band: the teammate's face and name (`NamePill`). */
+	pill?: ReactNode;
 	entry: RosterEntry;
 	/** Rings this teammate, where the desk can put a call through to them. */
 	onCall?: (() => void) | undefined;
@@ -107,8 +110,6 @@ export function Conversation({
 	onOpenWork(blockId: string | null): void;
 	/** Which turn's path is open in the menu, if any. */
 	workOpen: string | null | undefined;
-	/** The rail is out with names and names the teammate in its selected row; closed or faces only, the band names it. */
-	railOpen?: boolean;
 	/** The peek: a turn of work as a glance, standing up out of the composer over the conversation. */
 	dock?: ReactNode;
 	/** What the inbox pane beside it last asked: a follow-up quoted in the message box, or a card opened. */
@@ -324,17 +325,16 @@ export function Conversation({
 	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice);
 	return (
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
-			<ConversationBand {...{ entry, roster, callBar, railOpen, menuKey }} />
-
-			{notice !== null && (
-				<p
-					role="status"
-					className="flex shrink-0 items-center gap-2 bg-danger-soft px-4 py-1.5 text-sm text-ink"
-				>
-					<WarningIcon className="shrink-0 text-danger" />
-					<span className="min-w-0 flex-1 selectable">{notice}</span>
-				</p>
-			)}
+			{/* The band floats over the conversation, which scrolls under its keys, and a refusal hangs under it. */}
+			<div className={callBar === undefined ? "float-head" : "contents"}>
+				<ConversationBand {...{ entry, roster, callBar, menuKey, pill }} />
+				{notice !== null && (
+					<p role="status" className="flex shrink-0 items-center gap-2 bg-danger-soft px-4 py-1.5 text-sm text-ink">
+						<WarningIcon className="shrink-0 text-danger" />
+						<span className="min-w-0 flex-1 selectable">{notice}</span>
+					</p>
+				)}
+			</div>
 
 			<div className="relative flex min-h-0 flex-1 flex-col">
 				<Transcript
@@ -422,32 +422,32 @@ export function Conversation({
 }
 
 /**
- * The conversation's band: who this is where the rail does not say it, the
- * call to this teammate while there is one, and at the right the count key
- * that opens the conversation's menu, where the model, the computer, the
- * plan, the threads and the teammate's settings are (owner's answers,
- * 2026-11-29). It follows room state, independently of streamed body changes.
+ * The conversation's band, floating over it (owner, 2026-11-29): the pill
+ * centred over the column, the teammate's face and name and what must not be
+ * missed, and the count key that opens the conversation's menu at the right,
+ * both in the phone's shape. On a call to this teammate the call's card stands there in their
+ * place, its face leading it, and the band under it keeps the menu's key. It
+ * follows room state, independently of streamed body changes.
  */
 const ConversationBand = memo(function ConversationBand({
-	entry, roster, callBar, railOpen, menuKey,
-}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "railOpen" | "menuKey">) {
+	entry, roster, callBar, menuKey, pill,
+}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "menuKey" | "pill">) {
 	const { persona } = entry;
 	// The call on the line, when it is to this teammate: its face then leads the call card.
 	const liveCall = useCall();
 	const ourCall = callBar !== undefined && liveCall !== null && liveCall.target?.personaId === persona.id ? liveCall : null;
-
+	if (ourCall === null && callBar === undefined)
+		return (
+			<Band floating>
+				<PillRow pill={pill} right={menuKey} />
+			</Band>
+		);
 	return (
-			<div className={callBar === undefined ? "contents" : "call-head"} data-face={ourCall !== null ? "" : undefined}>
+			<div className="call-head" data-face={ourCall !== null ? "" : undefined}>
 				{/* On a call to this teammate its face grows to the card's full height, ringed. */}
 				{ourCall !== null && <CallFace call={ourCall} persona={persona} />}
 				<Band>
-					{/* The rail's selected row names who this is; the band's left is the
-					 * window's to drag. With the rail closed or down to faces, the name
-					 * comes back here. */}
-					{!railOpen && ourCall === null && (
-						<span className="min-w-0 shrink truncate pl-1 text-lg font-semibold text-ink">{persona.name}</span>
-					)}
-					{ourCall !== null && <CallStatus call={ourCall} roster={roster} />}
+					{ourCall !== null ? <CallStatus call={ourCall} roster={roster} /> : pill}
 					<span className="min-w-0 flex-1" />
 					{menuKey}
 				</Band>

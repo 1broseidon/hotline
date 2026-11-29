@@ -26,7 +26,7 @@ import { workingState } from "../activity";
 import { Composer } from "./Composer";
 import { Transcript, type ThreadRef } from "./Transcript";
 import { LoopIn } from "./LoopIn";
-import { PaneHead, ThreadBand } from "./thread/Pane";
+import { PaneHead, ThreadBand, ThreadNamed } from "./thread/Pane";
 import { SectionRule, StateLine, type Status, waitsOnPerson } from "./thread/Spine";
 import { RunPane } from "./thread/RunPane";
 import { HandoffPane } from "./thread/HandoffPane";
@@ -81,8 +81,10 @@ export function ThreadPage({
 	const inboxWork = useInboxWork(listedFor);
 	const working = turnRunning(owner, open.thread, row);
 	const key = `${open.thread.kind}:${open.thread.key}`;
+	const named = useMemo(() => ({ entry }), [entry]);
 
 	return (
+		<ThreadNamed.Provider value={named}>
 		<div className="thread-place dock" data-glow={glowOf(entry.persona.bubble, entry.persona.id)}>
 			{open.thread.kind === "call" ? (
 				<CallPane key={key} open={open} row={row} teammate={teammate} working={working} onChanged={reload} onOpen={onOpen} onBack={onBack} />
@@ -106,6 +108,7 @@ export function ThreadPage({
 				/>
 			)}
 		</div>
+		</ThreadNamed.Provider>
 	);
 }
 
@@ -275,7 +278,7 @@ function ThreadView({
 
 	return (
 		<section ref={root} className="dock-page" aria-label={`Thread with ${self.name}: ${title}`}>
-			<ThreadBand kind={kind} state={turning ? "working" : state} onBack={onBack}>
+			<ThreadBand title={title} kind={kind} state={turning ? "working" : state} standing={turning ? "Working" : closed ? "Ended" : row?.waiting === true ? "Needs you" : parked ? "Parked" : "Open"} onBack={onBack}>
 				{powers.resume && (
 					<button type="button" className="control btn-quiet px-2 text-sm" data-autofocus title="Resume this thread" onClick={resumeIt}>
 						Continue
@@ -294,7 +297,6 @@ function ThreadView({
 				)}
 			</ThreadBand>
 			<PaneHead
-				title={title}
 				line={
 					<StateLine
 						word={turning ? "Working now" : closed ? "Ended" : parked ? "Parked" : row?.waiting === true ? "Needs you" : "Open"}

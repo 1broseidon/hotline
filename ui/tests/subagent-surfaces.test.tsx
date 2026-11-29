@@ -135,9 +135,9 @@ describe("a work thread's pane", () => {
 	test("A work thread's pane shows \"Work thread\"; nothing else about it changes", async () => {
 		listed = [summary({ thread: { kind: "side", key: "s1" }, title: "Release notes for 0.49" })];
 		await dock({ thread: { kind: "side", key: "s1" }, title: "Release notes for 0.49" }, [entry(pork)]);
-		// The band says the kind and the head the title, as on every thread's pane.
+		// The band says the kind, for a reader, and its pill the title, as on every thread's pane.
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Work thread");
-		expect(container.querySelector(".spine-head .spine-title")?.textContent).toBe("Release notes for 0.49");
+		expect(container.querySelector(".band .name-pill-title")?.textContent).toBe("Release notes for 0.49");
 		// Still the conversation it was: its composer, End thread, and not a run's pane.
 		expect(container.querySelector("textarea")).not.toBeNull();
 		expect(container.querySelector('button[title="End this thread"]')).not.toBeNull();

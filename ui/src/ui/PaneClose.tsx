@@ -15,16 +15,15 @@ export function PaneClose({ onClose }: { onClose(): void }) {
 }
 
 /**
- * The way back from a page, at the head of its band: from a page of the
- * conversation's menu to the menu, from a thread in the conversation's place
- * to the conversation (`to`, said beside the arrow, as the phone's header
- * says where Back goes).
+ * The way back from a page of the conversation's menu to the menu, at the
+ * head of its band, with the page's title beside the arrow as a screen's
+ * header has it.
  */
-export function PageBack({ onBack, to, title }: { onBack(): void; to?: string; title?: string }) {
+export function PageBack({ onBack, title }: { onBack(): void; title?: string }) {
 	return (
-		<button type="button" className="control menu-back" title="Back" aria-label={`Back to ${to === undefined ? "the menu" : `the ${to.toLowerCase()}`}`} onClick={onBack}>
+		<button type="button" className="control menu-back" title="Back" aria-label="Back to the menu" onClick={onBack}>
 			<ArrowLeftIcon />
-			{(to ?? title) !== undefined && <span className="menu-back-title">{to ?? title}</span>}
+			{title !== undefined && <span className="menu-back-title">{title}</span>}
 		</button>
 	);
 }

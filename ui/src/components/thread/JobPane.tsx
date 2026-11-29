@@ -121,7 +121,7 @@ export function JobPage({
 	const waitingOn = !ended && !working && job?.awaiting !== undefined ? job.awaiting.join(", ") : undefined;
 	return (
 		<section className="dock-page" aria-label={`Job of ${name}: ${title}`}>
-			<ThreadBand kind={threadFamily("job")} state={ended ? "ended" : working ? "running" : "scheduled"} onBack={onBack}>
+			<ThreadBand title={title} kind={threadFamily("job")} state={ended ? "ended" : working ? "running" : "scheduled"} onBack={onBack}>
 				{working && (
 					<button type="button" className="control btn-quiet px-2 text-sm" title="Stop this run" onClick={onStop}>
 						Stop
@@ -139,7 +139,6 @@ export function JobPage({
 				)}
 			</ThreadBand>
 			<PaneHead
-				title={title}
 				line={<StateLine word={ended ? "Ended" : working ? "Running now" : waitingOn !== undefined ? `Waiting on ${waitingOn}` : "Scheduled"} time={working && runs[0] !== undefined ? timeOfDay(runs[0].ts) : undefined} />}
 				facts={[
 					// When it runs and what it posts, in one fact: a fourth row would be one too many.

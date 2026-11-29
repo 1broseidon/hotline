@@ -83,10 +83,19 @@ One family, **Workbench**, for every screen:
   stays and watches it — on the line — and when it lands the line reels
   back into the handset, which hangs up and winks before the mark goes. A
   press on the mark opens the turn's path as a page of the conversation's
-  menu. The band says who this is only where the rail does not, and at its
-  right holds the one key that opens the conversation's menu, where the
-  model, the computer, the plan and everything else about a teammate — its
-  mode included — live.
+  menu. The band floats over the conversation in the phone's shape, the
+  same on every platform (owner, 2026-11-29): a pill centred over the
+  column with the teammate's face and name, and under the name only what
+  must not be missed (the wire not up, a teammate starting or failed),
+  and at its right the round-ended key that opens the conversation's menu,
+  where the model, the computer, the plan and everything else about a
+  teammate — its mode included — live. The pill opens the menu too. In a
+  thread the pill is the thread's title over its kind and standing, a
+  round back key stands at the left, and the pill opens the teammate's
+  Settings page. Both are the raised surface, opaque, with a hairline and
+  the light along the top; the conversation runs under them to the
+  window's top, solid under the window's own controls and thinning across
+  the keys' row.
 - What a teammate has running is counted on the band's **menu key** ("3 ≡",
   with an amber mark while a thread waits on the person), and the menu
   lists each thread going now, its helpers (a subagent is a **helper**

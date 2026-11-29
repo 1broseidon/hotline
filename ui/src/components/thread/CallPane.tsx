@@ -198,7 +198,7 @@ export function CallPage({
 	const blocks = useMemo(() => withStreaming(written, streaming), [written, streaming]);
 	return (
 		<section className="dock-page" aria-label={`Call with ${name}: ${title}`}>
-			<ThreadBand kind={threadFamily("call")} state={live ? "live" : "ended"} onBack={onBack}>
+			<ThreadBand title={unnamed ? name : title} kind={threadFamily("call")} state={live ? "live" : "ended"} onBack={onBack}>
 				{onCall !== undefined && (
 					<button type="button" className="control btn-quiet px-2 text-sm" title="Take this call here" onClick={onCall}>
 						Call
@@ -212,7 +212,6 @@ export function CallPage({
 			</ThreadBand>
 			{/* A call not yet named is headed by who it is with: the band above already says Call. */}
 			<PaneHead
-				title={unnamed ? name : title}
 				line={<StateLine word={live ? "On the call now" : "Ended"} detail={model} time={length} />}
 				facts={[
 					["With", unnamed ? undefined : name],

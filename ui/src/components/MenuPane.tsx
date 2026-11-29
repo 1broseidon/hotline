@@ -45,7 +45,7 @@ export function MenuKey({
 	return (
 		<button
 			type="button"
-			className="control menu-key"
+			className="control lifted menu-key"
 			aria-label={label}
 			aria-expanded={open}
 			aria-controls={open ? MENU_ID : undefined}

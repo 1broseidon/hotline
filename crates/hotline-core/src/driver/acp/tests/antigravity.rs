@@ -164,3 +164,89 @@ async fn another_agents_raw_output_is_not_its_result() {
         "{results:?}"
     );
 }
+
+/// The recorded helper's step is its run's, not the turn's: the helper is
+/// announced under its launch's words as its first step comes, its command
+/// and output go to it, and the turn's end ends it with no word of how. The
+/// launch is the desk's own kind, so the path says it started a helper.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_helper_is_a_run_its_turn_ends() {
+    let (turn, reported, driver) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        recorded(),
+        StopReason::EndTurn,
+    )
+    .await;
+    let helper = "87f1074a2b69ed68c4e454c0b7e2fb99";
+    let step = format!("{helper}:1");
+    let calls: Vec<(&str, &str)> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } => Some((call_id.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        calls.iter().all(|(call, _)| !call.starts_with(helper)),
+        "none of the helper's steps in the turn: {calls:?}"
+    );
+    let launch = format!("{SESSION}:2");
+    assert!(
+        calls.contains(&(launch.as_str(), super::super::translate::SUBAGENT_LAUNCH)),
+        "{calls:?}"
+    );
+    assert_eq!(
+        reported,
+        [
+            SubagentReport::Started {
+                child: helper.to_string(),
+                kind: crate::contract::RunKind::Subagent,
+                title: "Launch directory listing subagent".to_string(),
+                task: String::new(),
+            },
+            SubagentReport::Update {
+                child: helper.to_string(),
+                update: Update::ToolCall {
+                    call_id: step.clone(),
+                    title: "ls -la".to_string(),
+                    kind: "execute".to_string(),
+                },
+            },
+            SubagentReport::Update {
+                child: helper.to_string(),
+                update: Update::ToolResult {
+                    call_id: step,
+                    ok: true,
+                    output: LISTING.to_string(),
+                    images: Vec::new(),
+                },
+            },
+            SubagentReport::Unsaid {
+                child: helper.to_string(),
+            },
+        ]
+    );
+    assert!(driver.live.children.lock().unwrap().is_empty());
+}
+
+/// Before any launch, a step under another trajectory is the conversation's,
+/// as it always was: no helper is made up.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_helper_is_made_up_without_a_launch() {
+    let launch = format!("{SESSION}:2");
+    let updates: Vec<Value> = recorded()
+        .into_iter()
+        .filter(|update| update["toolCallId"] != launch.as_str())
+        .collect();
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates,
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(reported, []);
+    assert!(turn.iter().any(|update| matches!(
+        update,
+        Update::ToolCall { call_id, .. } if call_id.starts_with("87f1074a2b69ed68c4e454c0b7e2fb99")
+    )));
+}

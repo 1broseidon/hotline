@@ -13,6 +13,18 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         live.subagent(announced).await;
         return;
     }
+    // A step of an Antigravity helper, which comes on the conversation's own
+    // session and names its helper only in its id: the helper's run.
+    if live.backend_id == super::antigravity::ANTIGRAVITY {
+        let helper = lock(&live.helpers).step_of(&notification.session_id, &notification.update);
+        if let Some(child) = helper {
+            let scribe = live.helper(&child).await;
+            if let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) {
+                translate_in(&Pen::child(live, &child, &scribe), update).await;
+            }
+            return;
+        }
+    }
     let sender = Sender::of(live, &notification.session_id);
     // Only the conversation's own compaction is the conversation's: a
     // subagent that compacts its context compacts its own. One replayed by
@@ -197,6 +209,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 })
                 .await;
             }
+            launched(pen, &line.kind, call.raw_output.as_ref());
             let finished = finished(call.status, &call.content)
                 .map(|done| with_raw_output(live, done, call.raw_output.as_ref()));
             let files = line.files.clone();
@@ -321,6 +334,14 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 .await;
             }
             let content = fields.content.unwrap_or_default();
+            if fields
+                .status
+                .is_some_and(|status| status == acp::ToolCallStatus::Completed)
+            {
+                launched(pen, &line.kind, fields.raw_output.as_ref());
+            } else {
+                launched(pen, &line.kind, None);
+            }
             match fields.status.and_then(|status| finished(status, &content)) {
                 Some((ok, output, images)) => {
                     // Under the terminal extension a command's output rides
@@ -600,6 +621,23 @@ pub(super) fn finished(
     Some((ok, output, images))
 }
 
+/// An Antigravity launch of helpers on the conversation: from now on a step
+/// of a trajectory not the conversation's is a helper's, and a finished
+/// launch's `rawOutput`, its few words, names the helpers it started.
+fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
+    if kind != SUBAGENT_LAUNCH
+        || pen.child.is_some()
+        || pen.live.backend_id != super::antigravity::ANTIGRAVITY
+    {
+        return;
+    }
+    let mut helpers = lock(&pen.live.helpers);
+    helpers.launched();
+    if let Some(Value::String(words)) = finished_with {
+        helpers.titled(words);
+    }
+}
+
 /// A finished call's result, from its `rawOutput` when its `content` said
 /// nothing: where Antigravity puts every result but an MCP tool's, a web
 /// search's and an image's ([`super::antigravity`]). Read for Antigravity
@@ -766,6 +804,11 @@ pub(super) fn own_tool(
         Some("Agent" | "Task") => return launch(),
         Some(name) if name.starts_with(HOTLINE_TOOL_PREFIX) => return Some(name.to_string()),
         _ => {}
+    }
+    // Antigravity titles every call that is not a command or an MCP tool
+    // with its tool's own name, and sends a launch's input empty.
+    if title.trim() == super::antigravity::LAUNCH_TITLE {
+        return launch();
     }
     let collaboration = text(
         meta.and_then(|meta| meta.get("codex"))

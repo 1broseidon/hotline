@@ -50,6 +50,9 @@ pub(super) struct Live {
     /// The last title each subagent was announced under, by its session:
     /// one resumed later is announced again, often with no title.
     titles: Mutex<HashMap<String, String>>,
+    /// The helpers Antigravity's steps say its session started, which it
+    /// never announces ([`super::antigravity`]).
+    pub(super) helpers: Mutex<super::antigravity::Helpers>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// `session/load` replays the whole history, and `session/resume` may
@@ -506,6 +509,7 @@ impl Live {
             .map(|(child, _)| child)
             .collect();
         children.extend(lock(&self.tasks).drain());
+        *lock(&self.helpers) = super::antigravity::Helpers::default();
         for child in children {
             self.report(SubagentReport::Ended {
                 child,
@@ -559,6 +563,40 @@ impl Live {
                     self.report(SubagentReport::Told { child, text });
                 }
             }
+        }
+    }
+
+    /// The run of the Antigravity helper a step is from, announced as it
+    /// first appears, under the words of the launch that started it.
+    /// Antigravity names a helper nowhere but in its steps' ids.
+    pub(super) async fn helper(&self, child: &str) -> Arc<Scribe> {
+        if let Some(scribe) = lock(&self.children).get(child).cloned() {
+            return scribe;
+        }
+        let title = lock(&self.helpers)
+            .title()
+            .map_or_else(|| "Helper".to_string(), |words| clip(&words, TITLE_CHARS));
+        self.subagent(Announced::Spawned {
+            child: child.to_string(),
+            title,
+            task: String::new(),
+        })
+        .await;
+        lock(&self.helpers).opened(child);
+        lock(&self.children).get(child).cloned().unwrap_or_default()
+    }
+
+    /// The turn that launched them is over, and nothing will say how the
+    /// Antigravity helpers still open ended: they are ended now, with no word
+    /// of how. A step one of them sends later starts its run again.
+    pub(super) async fn end_helpers(&self) {
+        let open = lock(&self.helpers).take_open();
+        for child in open {
+            let Some(scribe) = lock(&self.children).remove(&child) else {
+                continue;
+            };
+            Pen::child(self, &child, &scribe).flush().await;
+            self.report(SubagentReport::Unsaid { child });
         }
     }
 

@@ -68,7 +68,8 @@ export const dockOverlays = (mainWidth: number, dockWidth: number): boolean => m
 
 /** What came of an ended run, in a line: how it ended, what it reported (a command, what it printed), and how long it took. */
 export function endedWords(row: ThreadSummary, command = false): string {
-	const how = row.end === "failed" ? "Failed" : row.end === "cancelled" || row.end === "stopped" ? "Stopped" : command ? "Done" : "Reported";
+	// Idle: its harness stopped saying anything of it and never said how it ended (Antigravity's helpers), so the line claims no more than that.
+	const how = row.end === "failed" ? "Failed" : row.end === "cancelled" || row.end === "stopped" ? "Stopped" : row.end === "idle" ? "Ended" : command ? "Done" : "Reported";
 	const said = row.outcome ?? row.preview ?? "";
 	return [how, said, stopwatch(row.updatedAt - row.startedAt)].filter((part) => part !== "").join(" · ");
 }

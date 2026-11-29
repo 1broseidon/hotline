@@ -22,9 +22,15 @@
 //!   `refusal` (recorded on a desk's tape on 2026-11-20).
 
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// The backend id of Google Antigravity in the ACP registry.
 pub(crate) const ANTIGRAVITY: &str = "antigravity-acp";
+
+/// The title of a call that launches helpers: the server's `Running ` before
+/// the tool's own name, `invoke_subagent`, which it writes for every tool that
+/// is not a command or an MCP tool.
+pub(super) const LAUNCH_TITLE: &str = "Running invoke_subagent";
 
 /// What a tool's `rawOutput` says, when its `content` said nothing: the text
 /// itself, or a command's output. Anything else (a shape another agent uses
@@ -37,6 +43,80 @@ pub(super) fn raw_output_text(raw: Option<&Value>) -> Option<String> {
     };
     let text = text.replace("\r\n", "\n");
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// The helpers this connection's session has started, as far as the steps it
+/// sends say.
+#[derive(Debug, Default)]
+pub(super) struct Helpers {
+    /// The session has launched a helper, so a step of a trajectory that is
+    /// not the conversation's is a helper's.
+    launched: bool,
+    /// The last launch in its own few words, which names the helpers that
+    /// launch started.
+    title: Option<String>,
+    /// Helpers announced and not yet ended, by their trajectory.
+    open: HashSet<String>,
+}
+
+impl Helpers {
+    /// A launch was announced.
+    pub(super) fn launched(&mut self) {
+        self.launched = true;
+    }
+
+    /// A launch finished, saying what it launched in a few words.
+    pub(super) fn titled(&mut self, words: &str) {
+        let words = words.trim();
+        if !words.is_empty() {
+            self.title = Some(words.to_string());
+        }
+    }
+
+    pub(super) fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
+    /// The helper an update is a step of: a tool call on `session` whose id
+    /// names a trajectory other than the session's, once a launch was seen.
+    pub(super) fn step_of(&self, session: &str, update: &Value) -> Option<String> {
+        if !self.launched {
+            return None;
+        }
+        let kind = update.get("sessionUpdate")?.as_str()?;
+        if kind != "tool_call" && kind != "tool_call_update" {
+            return None;
+        }
+        let trajectory = trajectory_of(update.get("toolCallId")?.as_str()?)?;
+        (trajectory != session).then(|| trajectory.to_string())
+    }
+
+    /// A helper announced now.
+    pub(super) fn opened(&mut self, child: &str) {
+        self.open.insert(child.to_string());
+    }
+
+    /// Every helper still open, which are ended now.
+    pub(super) fn take_open(&mut self) -> Vec<String> {
+        let mut open: Vec<String> = self.open.drain().collect();
+        open.sort();
+        open
+    }
+}
+
+/// A helper's trajectory in a step's id `<trajectory>:<step>`: 32 lowercase
+/// hex digits, which the conversation's own (its session id, with dashes) and
+/// the harness's named ones (`guardian_assessment`) are not.
+fn trajectory_of(call_id: &str) -> Option<&str> {
+    let (trajectory, step) = call_id.rsplit_once(':')?;
+    let digits = |text: &str, hex: bool| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (hex && (b'a'..=b'f').contains(&byte)))
+    };
+    (trajectory.len() == 32 && digits(trajectory, true) && digits(step, false))
+        .then_some(trajectory)
 }
 
 #[cfg(test)]
@@ -68,5 +148,36 @@ mod tests {
         );
         assert_eq!(raw_output_text(Some(&json!(["a"]))), None);
         assert_eq!(raw_output_text(None), None);
+    }
+
+    #[test]
+    fn a_step_is_a_helpers_when_its_trajectory_is_not_the_conversations() {
+        let session = "a1cec1b8-e146-437d-8afc-0866eca9980a";
+        let call = |id: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id});
+        let mut helpers = Helpers::default();
+        let helper = call("87f1074a2b69ed68c4e454c0b7e2fb99:1");
+        // Nothing is a helper's before a launch.
+        assert_eq!(helpers.step_of(session, &helper), None);
+        helpers.launched();
+        assert_eq!(
+            helpers.step_of(session, &helper).as_deref(),
+            Some("87f1074a2b69ed68c4e454c0b7e2fb99")
+        );
+        for own in [
+            format!("{session}:1"),
+            "guardian_assessment:3".to_string(),
+            "87F1074A2B69ED68C4E454C0B7E2FB99:1".to_string(),
+            "87f1074a2b69ed68c4e454c0b7e2fb9:1".to_string(),
+            "87f1074a2b69ed68c4e454c0b7e2fb99:x".to_string(),
+            "toolu_01ABC".to_string(),
+            "call_01a1579a03fd71a28195318a06a98f20".to_string(),
+        ] {
+            assert_eq!(helpers.step_of(session, &call(&own)), None, "{own}");
+        }
+        // Words and other updates are never a helper's step.
+        assert_eq!(
+            helpers.step_of(session, &json!({"sessionUpdate": "agent_message_chunk", "toolCallId": "87f1074a2b69ed68c4e454c0b7e2fb99:1"})),
+            None
+        );
     }
 }

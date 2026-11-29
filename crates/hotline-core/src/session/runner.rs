@@ -621,58 +621,81 @@ impl Room {
                 }
             }
             SubagentReport::Ended { child, status } => {
-                let Some(mut run) = runs.remove(&child) else {
-                    return;
+                let end = match status {
+                    SubagentStatus::Done => End::Done,
+                    SubagentStatus::Failed => End::Failed,
+                    SubagentStatus::Running | SubagentStatus::Cancelled => End::Cancelled,
                 };
-                let run_id = run.running.run_id.clone();
-                // A command's last output stays with its run once it ends,
-                // as the one step the run made.
-                if let Some(ended) = self.shell_output(persona_id, &run_id)
-                    && !ended.tail.trim().is_empty()
-                {
-                    let ran = [
-                        Update::ToolCall {
-                            call_id: child.clone(),
-                            title: ended.command,
-                            kind: "execute".to_string(),
-                        },
-                        Update::ToolResult {
-                            call_id: child.clone(),
-                            ok: status != SubagentStatus::Failed,
-                            output: ended.tail,
-                            images: Vec::new(),
-                        },
-                    ];
-                    let mut flight = HashMap::new();
-                    let last = ran
-                        .into_iter()
-                        .flat_map(|update| event_of(update, &mut flight, false, false))
-                        .last();
-                    if let Some(event) = last {
-                        self.threads()
-                            .write(&ThreadId::run(&run_id), persona_id, &event);
-                    }
-                }
-                for update in run.voice.finish() {
-                    for event in event_of(update, &mut run.in_flight, false, false) {
-                        self.threads()
-                            .write(&ThreadId::run(&run_id), persona_id, &event);
-                    }
-                }
-                for (call_id, pending) in run.in_flight.drain() {
-                    self.threads().write(
-                        &ThreadId::run(&run_id),
-                        persona_id,
-                        &pending.event(&call_id, ToolStatus::Failed, None),
-                    );
-                }
-                run.running.settle(match status {
-                    SubagentStatus::Done => RunEnd::Done,
-                    SubagentStatus::Failed => RunEnd::Failed,
-                    SubagentStatus::Running | SubagentStatus::Cancelled => RunEnd::Cancelled,
-                });
+                self.end_harness_run(persona_id, runs, &child, end);
+            }
+            // Over, with no word of how: idle, which no run of Hotline's own
+            // ends as, so every surface can say it ended and claim no more.
+            SubagentReport::Unsaid { child } => {
+                self.end_harness_run(persona_id, runs, &child, End::Idle);
             }
         }
+    }
+
+    /// A harness's run, ended as `end`: what it still had in hand written to
+    /// its stream, and its link closed.
+    fn end_harness_run(
+        self: &Arc<Self>,
+        persona_id: &str,
+        runs: &mut HashMap<String, HarnessRun>,
+        child: &str,
+        end: End,
+    ) {
+        let Some(mut run) = runs.remove(child) else {
+            return;
+        };
+        let run_id = run.running.run_id.clone();
+        // A command's last output stays with its run once it ends,
+        // as the one step the run made.
+        if let Some(ended) = self.shell_output(persona_id, &run_id)
+            && !ended.tail.trim().is_empty()
+        {
+            let ran = [
+                Update::ToolCall {
+                    call_id: child.to_string(),
+                    title: ended.command,
+                    kind: "execute".to_string(),
+                },
+                Update::ToolResult {
+                    call_id: child.to_string(),
+                    ok: end != End::Failed,
+                    output: ended.tail,
+                    images: Vec::new(),
+                },
+            ];
+            let mut flight = HashMap::new();
+            let last = ran
+                .into_iter()
+                .flat_map(|update| event_of(update, &mut flight, false, false))
+                .last();
+            if let Some(event) = last {
+                self.threads()
+                    .write(&ThreadId::run(&run_id), persona_id, &event);
+            }
+        }
+        for update in run.voice.finish() {
+            for event in event_of(update, &mut run.in_flight, false, false) {
+                self.threads()
+                    .write(&ThreadId::run(&run_id), persona_id, &event);
+            }
+        }
+        // A step left running failed with its run, unless nothing said how the
+        // run ended: then nothing says that step failed either.
+        for (call_id, pending) in run.in_flight.drain() {
+            if end == End::Idle {
+                continue;
+            }
+            self.threads().write(
+                &ThreadId::run(&run_id),
+                persona_id,
+                &pending.event(&call_id, ToolStatus::Failed, None),
+            );
+        }
+        run.running.close(end);
     }
 }
 
@@ -816,6 +839,17 @@ impl Running {
 
     /// Stops what is left of the run and writes how it ended.
     fn settle(&mut self, end: RunEnd) {
+        self.close(match end {
+            RunEnd::Done => End::Done,
+            RunEnd::Failed => End::Failed,
+            RunEnd::Cancelled => End::Cancelled,
+        });
+    }
+
+    /// Settles the run with its link closed as `end`, which may be one no
+    /// run of Hotline's own ends as: a harness's run its harness never said
+    /// the end of is closed idle.
+    fn close(&mut self, end: End) {
         if self.settled {
             return;
         }
@@ -826,11 +860,6 @@ impl Running {
         if let Some(lease) = &self.lease {
             lease.revoke();
         }
-        let end = match end {
-            RunEnd::Done => End::Done,
-            RunEnd::Failed => End::Failed,
-            RunEnd::Cancelled => End::Cancelled,
-        };
         self.mark(ThreadState::Closed(end), Some(now_ms() - self.started));
     }
 }

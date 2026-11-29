@@ -234,5 +234,7 @@ describe("the thread list", () => {
 		expect(container.querySelector('[data-thread="run:r-crawl"] .list-line')?.textContent).toBe("python3 crawl.py");
 		expect(endedWords(summary({ thread: { kind: "run", key: "x" }, state: "closed", end: "cancelled", updatedAt: 7_000, startedAt: 1_000 }))).toBe("Stopped · 0:06");
 		expect(endedWords(summary({ thread: { kind: "run", key: "x" }, state: "closed", end: "done", updatedAt: 7_000, startedAt: 1_000 }), true)).toBe("Done · 0:06");
+		// Ended with no word of how (an Antigravity helper): it ended, and nothing more is claimed.
+		expect(endedWords(summary({ thread: { kind: "run", key: "x" }, state: "closed", end: "idle", updatedAt: 7_000, startedAt: 1_000 }))).toBe("Ended · 0:06");
 	});
 });

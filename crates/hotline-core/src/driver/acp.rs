@@ -841,6 +841,9 @@ impl Driver for ChildAgent {
             // `cancel` settles first for the same reason.
             live.settle_permissions();
             live.flush().await;
+            // Antigravity holds the prompt open while its helpers work and
+            // never says one ended: those still open end with the turn.
+            live.end_helpers().await;
             // Anything the agent sends after answering belongs to no turn of
             // Hotline's; it is work the agent took up by itself (see
             // `between_turns`). A line still on its way in is either taken into

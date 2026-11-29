@@ -53,6 +53,8 @@ pub(super) struct Live {
     /// The helpers Antigravity's steps say its session started, which it
     /// never announces ([`super::antigravity`]).
     pub(super) helpers: Mutex<super::antigravity::Helpers>,
+    /// What the running turn has said, while the agent is Antigravity.
+    pub(super) said: Mutex<super::antigravity::Said>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// `session/load` replays the whole history, and `session/resume` may
@@ -600,6 +602,26 @@ impl Live {
         }
     }
 
+    /// A turn the agent refused: when what it said last is Antigravity's
+    /// message that the plan's quota is used up, the plan's limit is
+    /// published as reached until the reset the message says, the way
+    /// Claude's refusal is. Anything else is the agent's own refusal, said in
+    /// its own words, and changes nothing here.
+    pub(super) fn refused(&self) {
+        let (said, at) = lock(&self.said).take();
+        let Some(resets_at) = super::antigravity::quota_reset(&said, at) else {
+            return;
+        };
+        let mut session = lock(&self.session);
+        session.info.plan_usage = Some(super::plan::with_window(
+            None,
+            super::antigravity::used_up(resets_at),
+            crate::session::now_ms(),
+        ));
+        drop(session);
+        self.publish_info();
+    }
+
     /// The agent closed a cycle while the prompt stays open for subagents it
     /// started. Claude's adapter holds `session/prompt` until its background
     /// subagents finish, and marks the end of each cycle with the usage report
@@ -717,6 +739,15 @@ impl<'a> Pen<'a> {
         self.close(closing).await;
         let id = {
             let mut open = lock(self.open);
+            // What the conversation's own turn says, kept for its end: an
+            // Antigravity turn refused for its quota says so in its words.
+            if kind == MessageKind::Agent
+                && self.child.is_none()
+                && !self.aside
+                && self.live.backend_id == super::antigravity::ANTIGRAVITY
+            {
+                lock(&self.live.said).add(text, open.is_none(), crate::session::now_ms());
+            }
             let message = open.get_or_insert_with(|| OpenMessage {
                 id: new_id(),
                 kind,

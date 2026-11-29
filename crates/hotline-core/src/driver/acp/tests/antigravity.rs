@@ -250,3 +250,86 @@ async fn no_helper_is_made_up_without_a_launch() {
         Update::ToolCall { call_id, .. } if call_id.starts_with("87f1074a2b69ed68c4e454c0b7e2fb99")
     )));
 }
+
+/// The words Antigravity's server ended a turn with on a desk's tape on
+/// 2026-11-20, before `refusal`, as message chunks of the size it streams.
+fn quota_said(text: &str) -> Vec<Value> {
+    text.as_bytes()
+        .chunks(40)
+        .map(|piece| {
+            serde_json::json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": String::from_utf8(piece.to_vec()).unwrap()},
+            })
+        })
+        .collect()
+}
+
+const QUOTA: &str = "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 3 hours, 53 minutes.";
+
+/// A turn refused after the server's quota message publishes the plan's
+/// limit as reached, until 3 hours 53 minutes after the message came, the
+/// way Claude's refusal is published; the message itself stays the agent's
+/// words in the turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn antigravitys_quota_message_and_refusal_say_the_limit_is_reached_until_its_reset() {
+    let before = crate::session::now_ms();
+    let (turn, _, driver) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        quota_said(QUOTA),
+        StopReason::Refusal,
+    )
+    .await;
+    let after = crate::session::now_ms();
+    assert!(
+        turn.iter().any(|update| matches!(
+            update,
+            Update::Message { kind: MessageKind::Agent, text, .. } if text == QUOTA
+        )),
+        "the harness's own words: {turn:?}"
+    );
+    let plan = driver.live.session.lock().unwrap().info.plan_usage.clone();
+    let window = plan
+        .as_ref()
+        .and_then(|plan| plan.windows.first())
+        .cloned()
+        .unwrap_or_else(|| panic!("no window: {plan:?}"));
+    assert_eq!(window.status, crate::contract::PlanStatus::Limited);
+    assert_eq!(window.kind, super::super::antigravity::QUOTA_WINDOW);
+    assert_eq!(window.window_minutes, None, "its length is not known");
+    let delay = (3 * 3600 + 53 * 60) * 1000;
+    let resets = window.resets_at.unwrap();
+    assert!(
+        (before + delay..=after + delay).contains(&resets),
+        "{resets} from {before}..{after}"
+    );
+}
+
+/// Anything short of the whole message, or the message without a refusal,
+/// is the agent's own words and leaves the plan alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_without_the_whole_quota_message_leaves_the_plan_alone() {
+    for (said, stop) in [
+        (
+            "Usage Limit Reached\n\nYou have reached your current quota for this period.",
+            StopReason::Refusal,
+        ),
+        ("I can't help with that.", StopReason::Refusal),
+        (QUOTA, StopReason::EndTurn),
+    ] {
+        let (_, _, driver) = played(
+            super::super::antigravity::ANTIGRAVITY,
+            quota_said(said),
+            stop,
+        )
+        .await;
+        assert_eq!(
+            driver.live.session.lock().unwrap().info.plan_usage,
+            None,
+            "{said:?} {stop:?}"
+        );
+    }
+    // Another agent's words are never read for it.
+    let (_, _, driver) = played("claude-acp", quota_said(QUOTA), StopReason::Refusal).await;
+    assert_eq!(driver.live.session.lock().unwrap().info.plan_usage, None);
+}

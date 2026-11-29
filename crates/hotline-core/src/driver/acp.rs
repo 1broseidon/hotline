@@ -805,6 +805,7 @@ impl Driver for ChildAgent {
                 live.release_updates(&sender);
                 return;
             }
+            lock(&live.said).take();
             let request = connection.send_request(PromptRequest::new(session_id.clone(), blocks));
             // Opened only once the prompt is on the wire, so no line reaches
             // the agent ahead of the turn it was sent into.
@@ -859,6 +860,9 @@ impl Driver for ChildAgent {
             }
             match answered {
                 Ok(response) => {
+                    if response.stop_reason == acp::StopReason::Refusal {
+                        live.refused();
+                    }
                     // An agent that answers before its compaction ends did
                     // not queue the prompt behind it, so that compaction's
                     // completion takes the briefing as any other does.

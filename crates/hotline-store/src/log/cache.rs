@@ -235,9 +235,12 @@ impl Activity {
     }
 
     /// One line, as [`Fold`]'s own append takes it. False when this can no
-    /// longer answer as the fold would (the last message was rewritten as
-    /// something else, so the one before it is the last now, and that is not
-    /// kept): the caller drops it and the next read builds it again.
+    /// longer answer as the fold would (the last message, or the one a
+    /// preview reads, was rewritten as something else, so the one before it
+    /// is the last now, and that is not kept): a line appended live drops
+    /// the activity and the next read builds it again; a build from the
+    /// whole file goes on and [`Self::settle`] puts the two right. Every other
+    /// fact, the kept lines among them, has taken the line either way.
     pub fn append(&mut self, event: &Value, at: At) -> bool {
         let Some(id) = event.get("id").and_then(Value::as_str) else {
             return true;
@@ -266,13 +269,23 @@ impl Activity {
         } else if let Ok(found) = marker {
             self.markers.remove(found);
         }
+        // Every line is taken in whole before anything says it could not
+        // be: a build from the file goes on past a `false` and only the last
+        // message and the preview are repaired by [`Self::settle`], so the
+        // kept lines (the cards a person answers) must never be skipped.
+        if super::kept(event) {
+            self.kept.insert(index, event.clone());
+        } else {
+            self.kept.remove(&index);
+        }
+        let mut exact = true;
         if crate::chapters::is_message(event) {
             let ts = event.get("ts").and_then(Value::as_i64);
             if self.message.is_none_or(|(last, _)| index >= last) {
                 self.message = Some((index, ts));
             }
         } else if self.message.is_some_and(|(last, _)| last == index) {
-            return false;
+            exact = false;
         }
         if super::previewed(event) {
             if self.preview.as_ref().is_none_or(|(last, _)| index >= *last) {
@@ -284,14 +297,9 @@ impl Activity {
             .is_some_and(|(last, _)| *last == index)
         {
             // The one before it is the preview now, and that is not kept.
-            return false;
+            exact = false;
         }
-        if super::kept(event) {
-            self.kept.insert(index, event.clone());
-        } else {
-            self.kept.remove(&index);
-        }
-        true
+        exact
     }
 
     /// After a build from the whole file, the last message is the fold's,

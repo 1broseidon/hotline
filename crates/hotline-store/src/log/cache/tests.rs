@@ -749,3 +749,74 @@ fn a_threads_link_is_kept_as_its_head_and_follows_its_rewrites() {
     log.compact(&stream).unwrap();
     assert_eq!(log.thread_link(&thread), expected(&log));
 }
+
+/// A message rewritten as a card, and a card rewritten as a message: a tape
+/// built from its file, where those lines are read past without the activity
+/// being dropped, keeps every card the fold has, and answers its cards, its
+/// glance and its window as the fold does; so does a tape the lines are
+/// appended to live.
+#[test]
+fn a_message_rewritten_as_a_card_and_back_is_kept_as_the_fold_has_it() {
+    let lines = [
+        json!({"id":"u1", "kind":"user", "ts":1, "text":"hi"}),
+        json!({"id":"perm:1", "kind":"permission", "ts":2}),
+        json!({"id":"a1", "kind":"agent", "ts":3, "text":"asking"}),
+        // The last message, and the one a preview reads, becomes a card.
+        json!({"id":"a1", "kind":"human_action", "ts":3, "status":"pending", "actionId":"1"}),
+        // A card becomes a message.
+        json!({"id":"perm:1", "kind":"agent", "ts":4, "text":"no card after all"}),
+        json!({"id":"u2", "kind":"user", "ts":5, "text":"well"}),
+        // The newest message becomes a cookie card, and then a credential one.
+        json!({"id":"u2", "kind":"cookie_ask", "ts":5, "status":"pending"}),
+        json!({"id":"u2", "kind":"credential_ask", "ts":5, "status":"pending", "actionId":"2"}),
+    ];
+    let stream = StreamId::Tape("ada".into());
+    let cards = ["human_action", "permission", "cookie_ask", "credential_ask"];
+    let check = |log: &Log, written: &[Value]| {
+        let folded = fold(written.iter().cloned());
+        assert_eq!(
+            log.of_kinds(&stream, &cards),
+            folded
+                .iter()
+                .filter(|e| cards.contains(&e["kind"].as_str().unwrap()))
+                .cloned()
+                .collect::<Vec<_>>(),
+            "after {}",
+            written.last().unwrap()
+        );
+        assert_eq!(
+            log.snapshot_glance(&stream, |l| l).0,
+            expected_glance(written)
+        );
+        let last = |len: usize, said: Option<usize>| said.map_or(len, |said| said.min(len));
+        assert_eq!(
+            log.snapshot_tail(&stream, last).0,
+            expected_tail(written, &last)
+        );
+    };
+
+    // Live: each line appended, the activity answering after every one.
+    let root = tempfile::tempdir().unwrap();
+    let live = Log::open(root.path()).with_fold_budget(0);
+    let mut written = Vec::new();
+    for line in &lines {
+        live.append(&stream, line).unwrap();
+        written.push(line.clone());
+        check(&live, &written);
+    }
+
+    // Built: every prefix of the lines written to a file, then read by a
+    // desk that has just opened.
+    for upto in 1..=lines.len() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("transcripts/ada");
+        fs::create_dir_all(&dir).unwrap();
+        let text: String = lines[..upto].iter().map(|l| format!("{l}\n")).collect();
+        fs::write(dir.join("1.jsonl"), text).unwrap();
+        let opened = Log::open(root.path()).with_fold_budget(0);
+        // Build the activity from the file with a chapter question first.
+        opened.chapter_activity(&stream);
+        check(&opened, &lines[..upto]);
+        assert_eq!(opened.take_parse_counts().get(&stream), Some(&1));
+    }
+}

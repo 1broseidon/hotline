@@ -207,8 +207,10 @@ pub struct Remote {
     lifecycle: AsyncMutex<()>,
     /// Serialises receipt reads and attachment chunks; never held across a room call.
     prompts: AsyncMutex<()>,
-    /// Operations a phone's prompt is working on now, so a duplicate does not send twice.
-    sending: Mutex<std::collections::HashSet<String>>,
+    /// Operations a phone's prompt is working on now, by phone and operation,
+    /// with the message's digest and where the call working on it answers,
+    /// so a duplicate neither sends twice nor goes unanswered.
+    sending: Mutex<HashMap<String, InFlight>>,
     /// The desk behind this Remote's wire, computer and link: absent on a
     /// server that runs only a relay (ADR 0006), whose room is never opened.
     agents: Option<Agents>,
@@ -216,14 +218,77 @@ pub struct Remote {
     /// its live screen now (`browser_screen`).
     browser_drivers: Mutex<std::collections::HashMap<String, usize>>,
 }
-/// Marks an operation as being sent until the call ends, however it ends.
-struct Sending<'a> {
-    remote: &'a Remote,
-    key: String,
+/// What a phone's prompt answers: `{"state":"accepted"}`, `{"state":"unknown"}`
+/// or why it was refused.
+type Answer = Result<Value, String>;
+/// An operation a call is sending now: the digest of its message, and where
+/// that call's answer is published once it has one.
+#[derive(Clone)]
+struct InFlight {
+    digest: String,
+    answer: tokio::sync::watch::Receiver<Option<Answer>>,
 }
-impl Drop for Sending<'_> {
+/// How long a retry of an operation another call is still sending waits for
+/// that call's answer: comfortably inside the twenty seconds a phone waits
+/// for any answer, so the retry is answered before the phone gives up on it.
+/// Tests wait less, so the one about the bound does not take twelve seconds.
+const IN_FLIGHT_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(12)
+};
+/// What a retry is told when the call sending its operation is still going
+/// at that bound. An error, not "unknown": the phone keeps an operation it
+/// was refused while checking and checks again, but stops trying on
+/// "unknown", which is kept for a desk that lost track of the operation.
+pub(crate) const STILL_SENDING: &str = "Your desktop is still sending this message.";
+/// Marks an operation as being sent until the call sending it ends, however
+/// it ends, and publishes its answer to any retry waiting on it. Ended with
+/// no answer (the phone's wire closed before the line was handed over), a
+/// waiting retry sends the operation itself.
+struct Sending {
+    remote: Arc<Remote>,
+    key: String,
+    answer: tokio::sync::watch::Sender<Option<Answer>>,
+}
+impl Sending {
+    /// Records what became of the operation on its receipt and answers it,
+    /// to this call and to any retry waiting on it.
+    fn finish(
+        self,
+        dir: &Path,
+        path: &Path,
+        mut receipt: Receipt,
+        result: Result<(), String>,
+    ) -> Answer {
+        receipt.result = Some(result.clone());
+        let answer = match commit(dir, path, &receipt) {
+            Ok(()) => result.map(|()| json!({"state":"accepted"})),
+            // The command may already have reached the core. A refusal would
+            // wrongly tell the composer it is safe to issue a new operation.
+            Err(_) => Ok(json!({"state":"unknown"})),
+        };
+        self.answer.send_replace(Some(answer.clone()));
+        answer
+    }
+}
+/// Writes a phone's receipt for one operation.
+fn commit(dir: &Path, path: &Path, receipt: &Receipt) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(message)?;
+    atomic_write(path, &serde_json::to_vec(receipt).map_err(message)?).map_err(message)
+}
+impl Drop for Sending {
     fn drop(&mut self) {
         lock(&self.remote.sending).remove(&self.key);
+    }
+}
+/// The answer of the call sending this operation, once it has one. `None`
+/// when that call ended without one, and the operation is free to send.
+async fn joined(mut in_flight: InFlight) -> Option<Answer> {
+    match tokio::time::timeout(IN_FLIGHT_WAIT, in_flight.answer.wait_for(Option::is_some)).await {
+        Ok(Ok(answer)) => answer.clone(),
+        Ok(Err(_)) => None,
+        Err(_) => Some(Err(STILL_SENDING.into())),
     }
 }
 /// Why a relay-only server answers nothing that needs the room.
@@ -319,11 +384,7 @@ impl Phone {
         {
             return Err("Supply a message and a valid operation id (maximum 32 KiB).".into());
         }
-        let room = &self.remote.agents()?.room;
-        let held = self.remote.prompts.lock().await;
-        if self.cancel.is_cancelled() {
-            return Err("This phone has been disconnected.".into());
-        }
+        let room = self.remote.agents()?.room.clone();
         let dir = self.remote.root.join("remote-receipts").join(&self.id);
         let path = dir.join(format!(
             "{}.json",
@@ -347,74 +408,126 @@ impl Phone {
             }
             .to_string(),
         );
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let receipt: Receipt = serde_json::from_slice(&bytes).map_err(message)?;
-                if receipt.digest != digest {
-                    return Err("This operation id already belongs to another message.".into());
-                }
-                return match receipt.result {
-                    Some(Ok(())) => Ok(json!({"state":"accepted"})),
-                    Some(Err(e)) => Err(e),
-                    None => Ok(json!({"state":"unknown"})),
-                };
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err("Could not read message acceptance.".into()),
-        }
-        let attachments = attachments::resolve(&self.remote.root, &self.id, attachment_ids)?;
-        // Another call for this very operation is sending it now; it answers.
         let key = format!("{}/{operation}", self.id);
-        if !lock(&self.remote.sending).insert(key.clone()) {
-            return Ok(json!({"state":"unknown"}));
-        }
-        let _sending = Sending {
-            remote: &self.remote,
-            key,
+        // A retry of an operation another call is sending waits for that
+        // call's answer and gives it, so a first try slower than the phone's
+        // patience is not answered "unknown" to the phone's own retry. A
+        // call that ends without handing the line over leaves the operation
+        // to the next one round this loop.
+        let (sending, attachments) = loop {
+            let held = self.remote.prompts.lock().await;
+            if self.cancel.is_cancelled() {
+                return Err("This phone has been disconnected.".into());
+            }
+            let in_flight = lock(&self.remote.sending).get(&key).cloned();
+            if in_flight
+                .as_ref()
+                .is_some_and(|in_flight| in_flight.digest != digest)
+            {
+                return Err("This operation id already belongs to another message.".into());
+            }
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    let receipt: Receipt = serde_json::from_slice(&bytes).map_err(message)?;
+                    if receipt.digest != digest {
+                        return Err("This operation id already belongs to another message.".into());
+                    }
+                    match receipt.result {
+                        Some(Ok(())) => return Ok(json!({"state":"accepted"})),
+                        Some(Err(e)) => return Err(e),
+                        // Handed over and never settled, by no call this desk
+                        // is running: it restarted, or lost track, mid-send.
+                        None if in_flight.is_none() => return Ok(json!({"state":"unknown"})),
+                        None => {}
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err("Could not read message acceptance.".into()),
+            }
+            if let Some(in_flight) = in_flight {
+                drop(held);
+                match joined(in_flight).await {
+                    Some(answer) => return answer,
+                    None => continue,
+                }
+            }
+            let attachments = attachments::resolve(&self.remote.root, &self.id, attachment_ids)?;
+            let (answer, answered) = tokio::sync::watch::channel(None);
+            lock(&self.remote.sending).insert(
+                key.clone(),
+                InFlight {
+                    digest: digest.clone(),
+                    answer: answered,
+                },
+            );
+            break (
+                Sending {
+                    remote: self.remote.clone(),
+                    key: key.clone(),
+                    answer,
+                },
+                attachments,
+            );
         };
-        drop(held);
         // The desktop opens a session when its conversation pane mounts. A
         // phone may be the first client to speak to a teammate after restart.
         // A receipt exists only from the moment the line is handed over, so a
         // drop before that leaves the operation unsent and retryable.
-        let mut receipt = Receipt {
+        let receipt = Receipt {
             digest,
             result: None,
         };
-        let commit = |receipt: &Receipt| -> Result<(), String> {
-            fs::create_dir_all(&dir).map_err(message)?;
-            atomic_write(&path, &serde_json::to_vec(receipt).map_err(message)?).map_err(message)
-        };
-        let result = async {
-            if let Some(side) = side {
-                // A work thread brings its own agent up; the main session is not started for it.
-                commit(&receipt)?;
-                return room
-                    .side_prompt(side, text, reply_to.map(str::to_owned), Some(attachments))
-                    .await;
+        if side.is_none() {
+            if let Err(error) = room.start(persona).await {
+                return sending.finish(&dir, &path, receipt, Err(error));
             }
-            room.start(persona).await?;
             if self.cancel.is_cancelled() {
                 return Err("This phone has been disconnected.".into());
             }
-            commit(&receipt)?;
-            room.prompt_about(
-                persona,
-                text,
-                reply_to.map(str::to_owned),
-                about_item.map(str::to_owned),
-                Some(attachments),
-            )
-            .await
         }
-        .await;
-        receipt.result = Some(result.clone());
-        if commit(&receipt).is_err() {
-            // The command may already have reached the core. A refusal would
-            // wrongly tell the composer it is safe to issue a new operation.
-            return Ok(json!({"state":"unknown"}));
-        }
-        result.map(|()| json!({"state":"accepted"}))
+        // From the receipt on, the send is the desk's to finish: it runs on
+        // a task of its own, so the phone's wire closing (the app put away)
+        // neither drops the line half-sent nor leaves its receipt unsettled,
+        // and the phone's retry finds what became of it.
+        let (persona, text, side) = (persona.to_owned(), text.to_owned(), side.map(str::to_owned));
+        let (reply_to, about_item) = (reply_to.map(str::to_owned), about_item.map(str::to_owned));
+        // The pairing, not the wire: a phone unpaired (or Remote turned off)
+        // still leaves no work of its running.
+        let paired = self.pairing_cancel();
+        let send = async move {
+            if let Err(error) = commit(&dir, &path, &receipt) {
+                return sending.finish(&dir, &path, receipt, Err(error));
+            }
+            let said = async {
+                match side {
+                    // A work thread brings its own agent up; the main session is not started for it.
+                    Some(side) => {
+                        room.side_prompt(&side, &text, reply_to, Some(attachments))
+                            .await
+                    }
+                    None => {
+                        room.prompt_about(&persona, &text, reply_to, about_item, Some(attachments))
+                            .await
+                    }
+                }
+            };
+            let sent = tokio::select! {
+                biased;
+                () = paired.cancelled() => Err("This phone is no longer paired.".to_string()),
+                sent = said => sent,
+            };
+            sending.finish(&dir, &path, receipt, sent)
+        };
+        // The line is written as said from where it came, as it would be
+        // were it sent here and not on a task of its own.
+        let threads2 = crate::wire::commands::threads2();
+        let send = crate::wire::commands::THREADS2.scope(threads2, send);
+        let sent = match crate::wire::commands::prompt_client() {
+            Some(client) => tokio::spawn(crate::wire::commands::PROMPT_CLIENT.scope(client, send)),
+            None => tokio::spawn(send),
+        };
+        sent.await
+            .unwrap_or_else(|_| Ok(json!({"state":"unknown"})))
     }
 
     /// Remembers where to notify this phone. An Expo push token, which is

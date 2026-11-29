@@ -323,6 +323,16 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// Rows the agent writes into the conversation with no turn open, which
+    /// the session writes onto the tape as they come and nothing more: no
+    /// turn, no wake, no working state. An ACP agent's compaction between
+    /// turns is the one: taken as a turn, its note cut the compaction short
+    /// and the agent took the note up as a request (`driver/acp/compaction.rs`).
+    /// A driver whose agent writes nothing outside a turn answers `None`.
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        None
+    }
+
     /// Lines the agent is to be woken with between turns: a command a turn
     /// of its left running ended on its own. The session takes each as a
     /// turn of its own, queued behind any in flight. Subscribing is what lets

@@ -535,6 +535,35 @@ A turn said on a call, and one answering a colleague's question, is never
 made quiet: the person is on the line, or the reply is the colleague's. The
 inbox's hourly limit counts only the inbox's own quiet turns.
 
+An agent compacting its own context between turns is not such work either.
+Claude's adapter compacts an idle session by itself shortly before its
+prompt cache expires, and taken as work it opened a quiet turn whose note
+went in through the steering extension, which the adapter answers by
+aborting what runs: the compaction failed, the note became a model turn,
+and the idle timer armed again, about once an hour for as long as the desk
+was left alone. Hotline asks for ACP's compaction signal in `initialize`
+(`clientCapabilities.session.compaction`) and still reads the tool call an
+agent that does not know it sends instead (`driver/acp/compaction.rs`). A
+compaction that begins with no prompt out opens no turn: its one row,
+"Compact conversation", is written onto the tape aside (`Driver::subscribe_asides`),
+with no wake, no working state and nothing unread. Written aside, the row is
+the same fixed one whichever signal said it: its title and kind are
+Hotline's, and of the agent's update only the status is taken, with the
+words of a failure ("Compaction failed: …"); the title, output, images or
+terminal of a tool call the agent reports it with never reach the tape that
+way. A compaction inside a prompted turn writes into that turn as any tool
+call does. A compaction reported on a session the desk does not count, by
+either signal, is that session's own and opens nothing in the conversation.
+While any compaction of the conversation runs, nothing is steered into it:
+the quiet-return note is not sent, and a line steered into a turn waits for
+the compaction's end, three minutes of silence from it, or ten minutes from
+its start however often it says it still runs, before it goes in, and is
+handed back to be said as a prompt if the turn ends first. A prompt is sent
+as it always is, because the adapter queues it behind the compaction rather
+than cutting it short. Stop ends a compaction with the rest of what the
+agent runs. A row written aside is never left running: Stop, three minutes
+of silence, or a newer compaction beginning closes it failed.
+
 When the harness starts work by itself, Hotline offers the quiet-return note
 once at the first available non-interrupting step. An ACP harness must
 advertise active-input support; an idle, unsupported, late or refused note is
@@ -1219,8 +1248,27 @@ the child gave it.
 - **What kind of room this is** — the preamble (identity, standing, the
   house style, the wake block) — rides as a content block ahead of the first
   prompt on this connection. It is not written to the tape: Hotline explaining
-  itself to an agent is machinery, not conversation. A restarted backend
-  hears it again; a second prompt on the same connection does not.
+  itself to an agent is machinery, not conversation. A second prompt on the
+  same connection does not hear it. A restarted backend hears it again,
+  unless it reopened a session that already holds this briefing and is a
+  backend whose compaction Hotline sees (`driver/acp/briefing.rs`): Claude
+  Code and Codex, and any agent seen sending ACP's `compaction_update` in
+  this process. A compaction summarises the briefing away, so one that
+  completes, said by either signal (`driver/acp/compaction.rs`), has the
+  next prompt carry the briefing's standing part again; one that fails or is
+  cancelled dropped nothing. The rule is that a compacted agent may get one
+  extra briefing, never a missing one. So a completion still counts, once,
+  after the desk stopped waiting on the compaction (Stop, the silence that
+  closes its row, a newer compaction); a status ACP does not name yet that
+  reads as success ("succeeded", "done", "finished") counts as completed;
+  and a prompt sent while a compaction runs, which the adapter queues behind
+  it and so is the first thing the compacted context hears, carries the
+  standing part itself, and that compaction's completion then asks for
+  nothing more. If that compaction fails instead, the agent heard the
+  briefing twice. An agent that answers such a prompt while its compaction
+  still runs did not queue it, so the completion asks for the standing part
+  again as any other does. Stop cancels such a prompt, so a compaction completed
+  after Stop briefs the next prompt again.
 
 ### Starting an ACP child
 
@@ -1426,7 +1474,10 @@ something else.
 Idle uses the room's existing sweep, not a second clock. When a session
 stops, last activity is stamped; thirty minutes later (`COMPUTER_IDLE_STOP`)
 the container is `stop`ped (the rw layer survives). Seven days
-(`COMPUTER_HIBERNATE`) and the sweep `rm`s it.
+(`COMPUTER_HIBERNATE`) and the sweep `rm`s it. A teammate whose computer is
+off is never in use, however its session runs: the sweep stops its container
+at once, a backstop for the stop the change itself makes before it is
+answered (see Reattaching).
 
 ## Permissions
 
@@ -2688,7 +2739,13 @@ New starts cannot acquire usable authority during that interval.
 The wire answers the change before the restart is done
 (`Room::reattach_soon`): the revocation and the durable append are what the
 person is told about, and a computer turned on is made inside the restart,
-which can outlast a phone's patience. The restart runs on a task of its own
+which can outlast a phone's patience. A change that took something from the
+computer stops its container before the answer
+(`Room::computer_taken_away`, at most twelve seconds; one still going then
+goes on and the change is answered as saved): the stop is queued on the container's lock before the restart is
+placed, and every start of a computer reads the record under that lock
+(`Computer::ensure_current`), so neither the restart nor anything that read
+the teammate before the change starts the old one again. The restart runs on a task of its own
 in two halves, both behind the start gate: `reattach_open` (the policy lock,
 the invalidate again, the old session out, the epoch activated) and
 `reattach_finish` (the desk browser and shared cookies follow the computer,

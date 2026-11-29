@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241c-e268-7091-bc6c-45d2f7968025","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":"active","activeFlags":[]}}}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241c-e268-7091-bc6c-45d2f7968025","update":{"sessionUpdate":"compaction_update","compactionId":"01a2241c-f0a4-7483-83cf-87f50cc63e5c","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241c-e268-7091-bc6c-45d2f7968025","update":{"sessionUpdate":"usage_update","used":24830,"size":475000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241c-e268-7091-bc6c-45d2f7968025","update":{"sessionUpdate":"compaction_update","compactionId":"01a2241c-f0a4-7483-83cf-87f50cc63e5c","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"01a2241c-e268-7091-bc6c-45d2f7968025","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":"idle"}}}}}}

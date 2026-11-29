@@ -83,6 +83,8 @@ pub(crate) struct Scripted {
     room_models: Option<Arc<Mutex<Vec<ConfigChoice>>>>,
     /// Work this agent starts by itself, for the room to take once.
     unprompted: Arc<Mutex<Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>>>>,
+    /// Rows this agent writes with no turn open, for the room to take once.
+    asides: Arc<Mutex<Option<mpsc::UnboundedReceiver<Update>>>>,
     wakes: Mutex<Option<mpsc::UnboundedReceiver<super::jobs::ProcessReturn>>>,
     /// Where each agent built on this script reports its subagents, in the
     /// order they subscribed, when the script stands in for a harness that
@@ -153,6 +155,7 @@ impl Scripted {
             info_changes: None,
             room_models: None,
             unprompted: Arc::new(Mutex::new(None)),
+            asides: Arc::default(),
             wakes: Mutex::new(None),
             reporters: None,
             unconsumed: None,
@@ -199,6 +202,14 @@ impl Scripted {
     pub(super) fn with_unprompted(self) -> (Self, mpsc::UnboundedSender<mpsc::Receiver<Update>>) {
         let (sender, receiver) = mpsc::unbounded_channel();
         *lock(&self.unprompted) = Some(receiver);
+        (self, sender)
+    }
+
+    /// An agent that writes rows with no turn open, as the ACP driver hands
+    /// over a compaction its harness runs by itself between turns.
+    pub(super) fn with_asides(self) -> (Self, mpsc::UnboundedSender<Update>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&self.asides) = Some(receiver);
         (self, sender)
     }
 
@@ -423,6 +434,10 @@ impl Driver for Scripted {
 
     fn subscribe_unprompted(&self) -> Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>> {
         lock(&self.unprompted).take()
+    }
+
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        lock(&self.asides).take()
     }
 
     fn subscribe_subagents(
@@ -976,8 +991,8 @@ async fn until_state(room: &Room, persona_id: &str, want: SessionState) {
 pub(crate) struct ComputerRoom {
     pub(crate) room: Arc<Room>,
     pub(crate) agents: Arc<Fake>,
-    root: std::path::PathBuf,
-    cwd: std::path::PathBuf,
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) cwd: std::path::PathBuf,
     /// How often the releases endpoint was asked.
     asked: Arc<std::sync::atomic::AtomicUsize>,
     /// Every set of secrets the fake computer was handed, in order.

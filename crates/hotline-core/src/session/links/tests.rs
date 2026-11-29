@@ -345,3 +345,73 @@ fn an_answer_is_cut_to_fit_one_of_the_links_frames_however_it_escapes() {
         assert!(fits(&worst.repeat(REPLY_MAX)), "{worst:?}");
     }
 }
+
+/// The roster a linked desk is sent every few seconds is made again each
+/// time a working teammate's tape grows, and reads that tape whole at most
+/// once for it, however long it is: the open chapter's title comes from the
+/// tape's activity and the last turn's time from the tail the row reads.
+/// What the other desk is shown is unchanged: the open chapter's title, the
+/// goal once it closes, and when the teammate last said anything.
+#[tokio::test]
+async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_once() {
+    let log = scratch("roster-growing-tape").with_fold_budget(0);
+    let mut lou = persona("lou");
+    lou.goal = "Keep the runners green".into();
+    enrol(&log, &lou);
+    let room = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
+    let stream = StreamId::Tape("lou".into());
+    let working_on = |room: &Room| {
+        room.federation_roster_entries()
+            .into_iter()
+            .find(|row| row.persona_id == "lou")
+            .unwrap()
+            .working_on
+    };
+    let at = |ts: i64| {
+        chrono::DateTime::from_timestamp_millis(ts)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    let marker = json!({"kind": "chapter", "id": "c1", "ts": 1_000, "backendId": "hotline",
+                        "title": "Runner triage"});
+    room.log.append(&stream, &marker).unwrap();
+    let first = working_on(&room);
+    assert_eq!(first.title, "Runner triage");
+    assert_eq!(first.last_turn_at, None);
+
+    room.log.take_parse_counts();
+    for i in 0..5 {
+        let ts = 2_000 + i * 1_000;
+        let kind = if i % 2 == 0 { "user" } else { "agent" };
+        room.log
+            .append(
+                &stream,
+                &json!({"kind": kind, "id": format!("m{i}"), "ts": ts, "text": "runner"}),
+            )
+            .unwrap();
+        room.log
+            .append(
+                &stream,
+                &json!({"kind": "tool", "id": format!("t{i}"), "ts": ts + 1,
+                                     "status": "in_progress", "title": "Run tests"}),
+            )
+            .unwrap();
+        let now = working_on(&room);
+        assert_eq!(now.title, "Runner triage");
+        assert_eq!(now.last_turn_at, Some(at(ts)));
+    }
+    let mut closed = marker;
+    closed["endedAt"] = json!(9_000);
+    room.log.append(&stream, &closed).unwrap();
+    let after = working_on(&room);
+    assert_eq!(
+        after.title, "Keep the runners green",
+        "a closed chapter is not current"
+    );
+    assert_eq!(after.last_turn_at, Some(at(6_000)));
+    let parsed = room.log.take_parse_counts().remove(&stream).unwrap_or(0);
+    assert_eq!(
+        parsed, 0,
+        "the growing tape was parsed whole {parsed} times"
+    );
+}

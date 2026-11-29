@@ -65,9 +65,10 @@ futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 uuid = { version = "1.26.0", features = ["v4", "serde"] }
 # Pinned: these features are the SDK's own "unstable", and a minor release
-# may change them. They expose turn token counts, session fork capability,
-# and v1 authentication methods (still feature-gated despite protocol stability).
-agent-client-protocol = { version = "=2.0.0", features = ["unstable_end_turn_token_usage", "unstable_session_fork", "unstable_auth_methods"] }
+# may change them. They expose turn token counts and the session fork
+# capability. Authentication methods are stable in the schema this pins and
+# need no feature.
+agent-client-protocol = { version = "=5.6.1", features = ["unstable_end_turn_token_usage", "unstable_session_fork"] }
 # `compat` bridges ACP futures-io; `io` streams staged computer uploads.
 tokio-util = { version = "0.7", features = ["compat", "io"] }
 # Keep TLS explicit rather than inheriting it from Rig. Computer file uploads

@@ -168,3 +168,101 @@ async fn a_persons_line_leaves_a_pause_and_keep_going_settles_legacy_cards_witho
     assert!(!pair.paused);
     assert_eq!(pair.exchanges, 0);
 }
+
+/// The pair `a~b` as saved, with nothing of its own waiting.
+fn quiet_pair(room: &Room, a: &str, b: &str, exchanges: i64, paused: bool, stopped: bool) {
+    room.save_pair(&Pair {
+        id: format!("{a}~{b}"),
+        a: a.into(),
+        b: b.into(),
+        exchanges,
+        paused,
+        stopped,
+        requests: Vec::new(),
+        newer: Newer::default(),
+    })
+    .unwrap();
+}
+
+fn pending_card(room: &Room, whose: &str, other: &str, id: &str) {
+    room.write_value(
+        whose,
+        &json!({
+            "kind":"exchange_paused", "id":id, "ts":1, "withPersonaId":other,
+            "withName":other, "exchanges":12, "status":"pending"
+        }),
+    );
+}
+
+/// A person's line to a teammate in several pairs reads none of their
+/// tapes whole, however long, and saves no pair it has nothing to reset;
+/// a cold desk reads each tape at most once for it. What is real is still
+/// settled: a stopped pair may talk again, a card left pending on a pair
+/// that is no longer paused is settled, and a paused pair keeps its card.
+#[tokio::test]
+async fn a_persons_line_reads_no_tape_whole_for_quiet_pairs_and_still_settles_what_is_open() {
+    let log = crate::session::tests::scratch("quiet-pairs").with_fold_budget(0);
+    let root = log.root().to_path_buf();
+    for id in ["ada", "bob", "cara", "dan", "eve"] {
+        enrol(&log, &persona(id));
+    }
+    let room = Room::with_agents(log, Arc::new(DeskKeys), answering());
+    quiet_pair(&room, "ada", "bob", 0, false, false);
+    quiet_pair(&room, "ada", "cara", 0, false, false);
+    quiet_pair(&room, "ada", "dan", 0, false, true);
+    quiet_pair(&room, "ada", "eve", 12, true, false);
+    // Keep going saved, and the desk stopped before its cards were settled.
+    pending_card(&room, "ada", "bob", "exchange-paused:outlived-ada");
+    pending_card(&room, "bob", "ada", "exchange-paused:outlived-bob");
+    pending_card(&room, "ada", "eve", "exchange-paused:open-ada");
+    pending_card(&room, "eve", "ada", "exchange-paused:open-eve");
+    room.start("ada").await.unwrap();
+
+    room.prompt("ada", "hello", None, None).await.unwrap();
+    let status = |whose: &str, id: &str| {
+        cards(&room, whose)
+            .into_iter()
+            .find(|card| card["id"] == id)
+            .unwrap()["status"]
+            .clone()
+    };
+    assert_eq!(status("ada", "exchange-paused:outlived-ada"), "resumed");
+    assert_eq!(status("bob", "exchange-paused:outlived-bob"), "resumed");
+    assert_eq!(status("ada", "exchange-paused:open-ada"), "pending");
+    assert_eq!(status("eve", "exchange-paused:open-eve"), "pending");
+    assert!(!room.exchange_pair("ada~dan").unwrap().stopped);
+    assert!(room.exchange_pair("ada~eve").unwrap().paused);
+
+    // The next line: every tape is over the fold budget, as a real one past
+    // about 19 MB is, and none is parsed, nor any pair saved.
+    let mut room_stream = room.log.subscribe(&StreamId::Room);
+    room.log.take_parse_counts();
+    room.heard_from_person("ada");
+    let parsed: Vec<_> = room
+        .log
+        .take_parse_counts()
+        .into_iter()
+        .filter(|(stream, _)| matches!(stream, StreamId::Tape(_)))
+        .collect();
+    assert!(parsed.is_empty(), "tapes parsed whole: {parsed:?}");
+    let mut saved = Vec::new();
+    while let Ok(event) = room_stream.try_recv() {
+        saved.push(event);
+    }
+    assert!(
+        saved.is_empty(),
+        "nothing to reset, nothing saved: {saved:?}"
+    );
+
+    // A desk opened cold on the same files reads each tape once at most.
+    let cold = Room::with_agents(
+        crate::log::Log::open(&root).with_fold_budget(0),
+        Arc::new(DeskKeys),
+        answering(),
+    );
+    cold.log.take_parse_counts();
+    cold.heard_from_person("ada");
+    for (stream, count) in cold.log.take_parse_counts() {
+        assert!(count <= 1, "{stream:?} parsed {count} times");
+    }
+}

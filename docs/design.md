@@ -167,9 +167,17 @@ this tree becomes the `hotline` repository when it does.
 The log owns a shared in-memory fold under its writer lock. The room stays
 resident; other streams share a least-recently-read cache of at most 64 streams
 and 64 MiB of estimated retained memory, including JSON and id-index overhead.
-An oversized stream is read cold. Appends replace an id in its original slot
-and update the latest chapter and message positions before publishing. Prompt
-and idle checks read that chapter state without copying the tape. Compaction
+An oversized stream is not folded in memory. A tape also keeps a small
+activity record whether or not its fold fits: each id's fold position (by a
+64-bit hash), its chapter markers with where each starts on disk, the last
+message, and the cards still live, about 20 bytes an event (1 MB for a 52 MB
+tape). Appends replace an id in its original slot and update the latest
+chapter and message positions, in the fold and in the activity, before
+publishing. Prompt and idle checks, a stop's settling of cards, and a chapter's
+close read that state without parsing or copying the tape; a close and a fresh
+start's wake block read the tape from the marker they need on, placed by those
+positions, rather than the whole file. A tail that does not match the
+positions (a file changed behind the log) is read whole instead. Compaction
 and migrations invalidate affected folds; restart rebuilds them from disk.
 Unterminated files and partial reads are not retained. Failure-sensitive and
 strict reads still inspect disk, so caching cannot turn a storage error into

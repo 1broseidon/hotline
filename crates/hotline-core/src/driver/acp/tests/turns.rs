@@ -156,7 +156,7 @@ fn recovery_agent(
     let transport = agent_pipes();
     async move {
         let _ = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("recovery-fixture")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {
@@ -470,7 +470,7 @@ async fn an_acp_quota_refusal_streams_a_whole_agent_message_without_usage() {
     let transport = agent_pipes();
     let agent = tokio::spawn(async move {
         agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("quota-refusal")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {
@@ -554,7 +554,7 @@ fn subagent_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("subagents")
             .on_receive_request(
                 async move |request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -771,7 +771,7 @@ fn holding_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("holding")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -1079,7 +1079,7 @@ fn agent_that_ends_the_turn_still_asking(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("still-asking")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -1367,7 +1367,7 @@ fn background_agent(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("background")
             .on_receive_request(
                 async move |request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -1735,7 +1735,7 @@ fn real_starts_agent() -> impl std::future::Future<Output = ()> + Send + 'static
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("real-starts")
             .on_receive_request(
                 async move |_request: RawInitialize, responder: Responder<InitializeResponse>, _cx| {
@@ -1989,6 +1989,14 @@ mod briefing {
         include_str!("../../../../tests/fixtures/acp/claude-acp-0.78.0-compact.jsonl");
     const CODEX_COMPACT: &str =
         include_str!("../../../../tests/fixtures/acp/codex-acp-1.12.0-compact.jsonl");
+    /// Claude's 0.113 with ACP's compaction signal and without it, and
+    /// Codex's 2.12 with it, captured on 2026-11-28.
+    const CLAUDE_0113_COMPACT: &str =
+        include_str!("../../../../tests/fixtures/acp/claude-acp-0.113.0-compact.jsonl");
+    const CLAUDE_0113_CALL: &str =
+        include_str!("../../../../tests/fixtures/acp/claude-acp-0.113.0-compact-toolcall.jsonl");
+    const CODEX_2121_COMPACT: &str =
+        include_str!("../../../../tests/fixtures/acp/codex-acp-2.12.1-compact.jsonl");
 
     /// The updates of a captured compaction, sent on `session`. `failed`
     /// ends it the way the adapters end one that did not finish.
@@ -2017,7 +2025,7 @@ mod briefing {
         let transport = agent_pipes();
         async move {
             let running = agent_client_protocol::Agent
-                .builder()
+                .v1()
                 .name("compacting")
                 .on_receive_request(
                     async |request: InitializeRequest, responder, _cx| {
@@ -2196,7 +2204,13 @@ mod briefing {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_completed_compaction_sends_the_standing_briefing_once_on_the_next_prompt() {
-        for (backend, captured) in [("claude-acp", CLAUDE_COMPACT), ("codex-acp", CODEX_COMPACT)] {
+        for (backend, captured) in [
+            ("claude-acp", CLAUDE_COMPACT),
+            ("codex-acp", CODEX_COMPACT),
+            ("claude-acp", CLAUDE_0113_COMPACT),
+            ("claude-acp", CLAUDE_0113_CALL),
+            ("codex-acp", CODEX_2121_COMPACT),
+        ] {
             let root = scratch("briefing-compacted");
             let agent = start(&root, backend, STANDING, false, captured).await;
             assert_eq!(agent.say("hello").await, [agent.preamble.as_str(), "hello"]);
@@ -2214,15 +2228,17 @@ mod briefing {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_compaction_does_not_resend_the_briefing() {
-        let root = scratch("briefing-failed");
-        let agent = start(&root, "claude-acp", STANDING, false, CLAUDE_COMPACT).await;
-        agent.say("hello").await;
-        assert_eq!(agent.say("/compact fails").await, ["/compact fails"]);
-        assert_eq!(agent.say("next").await, ["next"]);
-        drop(agent);
+        for captured in [CLAUDE_COMPACT, CLAUDE_0113_COMPACT, CLAUDE_0113_CALL] {
+            let root = scratch("briefing-failed");
+            let agent = start(&root, "claude-acp", STANDING, false, captured).await;
+            agent.say("hello").await;
+            assert_eq!(agent.say("/compact fails").await, ["/compact fails"]);
+            assert_eq!(agent.say("next").await, ["next"]);
+            drop(agent);
 
-        let again = start(&root, "claude-acp", STANDING, true, CLAUDE_COMPACT).await;
-        assert_eq!(again.say("carry on").await, ["carry on"]);
+            let again = start(&root, "claude-acp", STANDING, true, captured).await;
+            assert_eq!(again.say("carry on").await, ["carry on"]);
+        }
     }
 
     /// The record goes with the compaction, not with the next prompt, so a

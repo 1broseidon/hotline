@@ -14,17 +14,40 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         return;
     }
     let sender = Sender::of(live, &notification.session_id);
-    // Only the conversation's own compaction takes its briefing: a
+    // Only the conversation's own compaction is the conversation's: a
     // subagent that compacts its context compacts its own. One replayed by
     // `session/load` (Codex's replays it) was answered when it happened, and
     // returned above.
-    if matches!(sender, Sender::Own) && super::briefing::completed_compaction(&notification.update)
-    {
-        live.compacted();
+    let signal = super::compaction::signal(&notification.update);
+    // A session that is neither the conversation nor a subagent it still
+    // counts compacts its own context too, by either signal, and writes
+    // nothing into the conversation.
+    if signal.is_some() && matches!(sender, Sender::Other) {
+        return;
     }
+    let compaction = signal
+        .filter(|_| matches!(sender, Sender::Own))
+        .map(|signal| {
+            let route = live.hear_compaction(&signal);
+            (signal, route)
+        });
     let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) else {
         return;
     };
+    // What a compaction says is no work the agent took up, so it opens no
+    // activity of its own: it goes where it began. Written aside, it is the
+    // one fixed row whichever signal said it.
+    match compaction {
+        Some((_, super::compaction::Route::Turn)) => return translate(live, update).await,
+        Some((signal, super::compaction::Route::Aside)) if !signal.protocol => {
+            return super::compaction::aside_call(&live.aside_pen(), &signal, update).await;
+        }
+        Some((_, super::compaction::Route::Aside)) => {
+            return translate_in(&live.aside_pen(), update).await;
+        }
+        Some((_, super::compaction::Route::Drop)) => return,
+        None => {}
+    }
     match sender {
         Sender::Child(scribe) => {
             translate_in(&Pen::child(live, &notification.session_id, &scribe), update).await;
@@ -32,7 +55,8 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
         // A session that is neither the conversation nor a subagent it still
         // counts: Claude's adapter sends a subagent its own model picker, one
         // entry long, after a load or once the subagent has ended. Its
-        // pickers are its own, and never become the teammate's.
+        // pickers are its own, and never become the teammate's, and so is a
+        // compaction it reports (returned above).
         Sender::Other if sets_pickers(&update) => {}
         Sender::Own | Sender::Other => between_turns(live, update).await,
     }
@@ -381,6 +405,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             drop(session);
             live.publish_info();
         }
+        SessionUpdate::CompactionUpdate(update) => super::compaction::row(pen, update).await,
         // The account's plan, when the agent says how much of it is used: the
         // account's, so a subagent's report counts as much as the conversation's.
         // Only the window just reported is published, as of now: the room
@@ -776,7 +801,8 @@ pub(super) fn usage_of(usage: &acp::Usage) -> TokenUsage {
 /// the line belongs to the next one. The steering extension asks an idle
 /// agent to refuse (`promptRequired`) rather than start a turn nobody is
 /// listening to; one that starts it anyway (`startedNewTurn`) has that turn
-/// cancelled, because the line is said again as a prompt of its own.
+/// cancelled, because the line is said again as a prompt of its own. While
+/// the conversation compacts, the next line waits for it to end.
 pub(super) async fn steer_lane(
     live: Arc<Live>,
     connection: ConnectionTo<Agent>,
@@ -788,6 +814,19 @@ pub(super) async fn steer_lane(
     let mut refused = Vec::new();
     while let Some((text, attachments)) = lines.recv().await {
         if !refused.is_empty() || over.is_cancelled() || stop.is_cancelled() {
+            refused.push((text, attachments));
+            continue;
+        }
+        // A steer pre-empts what the agent runs, a compaction included, so
+        // the line waits for the compaction to end. A turn answered meanwhile
+        // hands it back, to be said as a prompt of its own.
+        let settled = tokio::select! {
+            biased;
+            () = stop.cancelled() => break,
+            () = over.cancelled() => false,
+            () = live.compaction_settled() => true,
+        };
+        if !settled {
             refused.push((text, attachments));
             continue;
         }

@@ -3,6 +3,8 @@
 
 mod common;
 
+#[path = "acp_compaction.rs"]
+mod acp_compaction;
 #[path = "acp_startup.rs"]
 mod acp_startup;
 #[path = "activity_line.rs"]

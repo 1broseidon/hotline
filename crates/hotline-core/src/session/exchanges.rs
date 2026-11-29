@@ -878,45 +878,70 @@ impl Room {
     /// the cap is left as it is: its card is the person's answer, and a line
     /// about something else is not it. The teammate's own hourly limit on
     /// quiet turns is the same (`inbox/limit.rs`).
+    ///
+    /// This runs before the person's line is written, on every line, so it
+    /// reads no tape whole: a pair with nothing counted is not saved again,
+    /// and the open cards are found from each tape's pending pauses
+    /// ([`crate::log::Log::pending_pauses`]). Those are still settled on a
+    /// pair that is not paused, as they always were: one can outlive its
+    /// pause when the desk stopped between Keep going's save and its card,
+    /// or a tape write failed, or an older version left it.
     pub(super) fn heard_from_person(&self, persona: &str) {
         self.quiet_heard_from_person(persona);
         let _guard = lock(&self.exchange_lock);
-        for mut pair in self.exchange_pairs() {
-            if (pair.a != persona && pair.b != persona) || pair.paused {
+        let mut pairs = self.exchange_pairs();
+        pairs.retain(|pair| (pair.a == persona || pair.b == persona) && !pair.paused);
+        for pair in &mut pairs {
+            if pair.exchanges == 0 && !pair.stopped {
                 continue;
             }
             pair.exchanges = 0;
             pair.stopped = false;
-            if let Err(error) = self.save_pair(&pair) {
+            if let Err(error) = self.save_pair(pair) {
                 eprintln!("reset exchange: {error}");
             }
-            self.exchange_card(&pair, ExchangePauseStatus::Resumed);
+        }
+        self.settle_pauses(&pairs, ExchangePauseStatus::Resumed);
+    }
+    /// Settles the open pause cards of `pairs` as `status`, including the
+    /// pair-wide ids older versions wrote, reading each tape's pending
+    /// pauses once however many of the pairs it is in. Keeps the pause's
+    /// time and count, not the reset counter, and publishes the settlement to
+    /// both tapes.
+    fn settle_pauses(&self, pairs: &[Pair], status: ExchangePauseStatus) {
+        let mut tapes: Vec<(&str, Vec<&str>)> = Vec::new();
+        for pair in pairs {
+            for (whose, other) in [(&pair.a, &pair.b), (&pair.b, &pair.a)] {
+                match tapes.iter_mut().find(|(tape, _)| *tape == whose.as_str()) {
+                    Some((_, others)) => others.push(other),
+                    None => tapes.push((whose, vec![other])),
+                }
+            }
+        }
+        for (whose, others) in tapes {
+            for mut event in self
+                .log
+                .pending_pauses(&StreamId::Tape(whose.to_string()))
+                .into_iter()
+                .filter(|event| others.iter().any(|other| event["withPersonaId"] == *other))
+            {
+                event["status"] = json!(status);
+                self.write_value(whose, &event);
+            }
         }
     }
     fn exchange_card(&self, pair: &Pair, status: ExchangePauseStatus) {
-        if status == ExchangePauseStatus::Pending {
-            self.note_brake(json!({
-                "brake": "pair",
-                "teammates": [pair.a, pair.b],
-                "count": pair.exchanges,
-                "limit": EXCHANGE_CAP,
-            }));
+        if status != ExchangePauseStatus::Pending {
+            self.settle_pauses(std::slice::from_ref(pair), status);
+            return;
         }
+        self.note_brake(json!({
+            "brake": "pair",
+            "teammates": [pair.a, pair.b],
+            "count": pair.exchanges,
+            "limit": EXCHANGE_CAP,
+        }));
         for (whose, other) in [(&pair.a, &pair.b), (&pair.b, &pair.a)] {
-            if status != ExchangePauseStatus::Pending {
-                // Settle the actual open cards, including the pair-wide ids
-                // older versions wrote. Keep the pause's time and count, not
-                // the reset counter, and publish the settlement to both tapes.
-                for mut event in self.tape(whose).into_iter().filter(|event| {
-                    event["kind"] == "exchange_paused"
-                        && event["withPersonaId"] == *other
-                        && event["status"] == "pending"
-                }) {
-                    event["status"] = json!(status);
-                    self.write_value(whose, &event);
-                }
-                continue;
-            }
             self.write(
                 whose,
                 &TranscriptEvent::ExchangePaused {

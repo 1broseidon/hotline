@@ -18,23 +18,39 @@
 //! briefing not sent; a file that cannot be written costs one extra briefing,
 //! never a missing one.
 
+use super::lock;
 use crate::paths;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The backends whose compaction Hotline sees, each confirmed on the wire on
-/// 2026-11-21 (`tests/fixtures/acp/`): a reopened session of one of these
-/// is not briefed again when it holds the same briefing, because a
-/// compaction that drops it will be seen and answered. Any other backend is
-/// briefed on every new process as before, since that is the only thing that
-/// ever gives a compacted agent its briefing back.
+/// 2026-11-21 and again on 2026-11-28 (`tests/fixtures/acp/`): a reopened
+/// session of one of these is not briefed again when it holds the same
+/// briefing, because a compaction that drops it will be seen and answered.
+/// Any other backend is briefed on every new process as before, since that
+/// is the only thing that ever gives a compacted agent its briefing back,
+/// until it is seen sending ACP's `compaction_update` (see [`signalled`]).
 const SIGNALS_COMPACTION: &[&str] = &["claude-acp", "codex-acp"];
+
+/// The backends that sent a `compaction_update` in this process. An agent
+/// that sends the protocol's signal once sends it for every compaction,
+/// since Hotline asks for it at every `initialize`; one that never has is
+/// not trusted to, because a compaction nobody sees loses the briefing for
+/// good.
+static SIGNALLED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// `backend_id` sent ACP's compaction signal.
+pub(super) fn signalled(backend_id: &str) {
+    lock(&SIGNALLED).insert(backend_id.to_string());
+}
 
 /// Where whether `session_id` on `backend_id` holds its briefing is kept, for
 /// a backend whose compaction Hotline sees; `None` for any other.
 pub(super) fn record(root: &Path, backend_id: &str, session_id: &str) -> Option<PathBuf> {
-    SIGNALS_COMPACTION.contains(&backend_id).then(|| {
+    let seen = SIGNALS_COMPACTION.contains(&backend_id) || lock(&SIGNALLED).contains(backend_id);
+    seen.then(|| {
         // Provider session ids are the provider's own strings: hashed, so
         // none of them can name a path.
         let name = hex::encode(Sha256::digest(format!("{backend_id}\n{session_id}")));
@@ -78,80 +94,9 @@ pub(super) fn forget(record: &Path) {
     }
 }
 
-/// Whether a raw `session/update` says the agent finished compacting its
-/// context. Both adapters say it as a tool call tagged
-/// `_meta.contextCompaction`, ended `completed` or `failed`; Claude's then
-/// sends one more update, with no status, carrying the token counts. Only a
-/// completed one dropped anything.
-pub(super) fn completed_compaction(update: &Value) -> bool {
-    matches!(
-        update.get("sessionUpdate").and_then(Value::as_str),
-        Some("tool_call" | "tool_call_update")
-    ) && update
-        .pointer("/_meta/contextCompaction")
-        .is_some_and(Value::is_object)
-        && update.get("status").and_then(Value::as_str) == Some("completed")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The updates of one captured compaction, as the adapter sent them.
-    fn captured(jsonl: &str) -> Vec<Value> {
-        jsonl
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
-            .collect()
-    }
-
-    /// The real shapes, captured on this desk from `/compact`: Claude's
-    /// opening call, its completion, and the trailing token report; Codex's
-    /// opening call and completion. Exactly one update in each says the
-    /// compaction completed.
-    #[test]
-    fn a_captured_compaction_completes_once() {
-        for (adapter, jsonl, at) in [
-            (
-                "claude-agent-acp 0.78.0",
-                include_str!("../../../tests/fixtures/acp/claude-acp-0.78.0-compact.jsonl"),
-                1,
-            ),
-            (
-                "codex-acp 1.12.0",
-                include_str!("../../../tests/fixtures/acp/codex-acp-1.12.0-compact.jsonl"),
-                1,
-            ),
-        ] {
-            let completed: Vec<usize> = captured(jsonl)
-                .iter()
-                .enumerate()
-                .filter(|(_, update)| completed_compaction(update))
-                .map(|(index, _)| index)
-                .collect();
-            assert_eq!(completed, [at], "{adapter}");
-        }
-    }
-
-    /// A failed compaction dropped nothing, and an ordinary tool call that
-    /// completes is not a compaction.
-    #[test]
-    fn only_a_completed_compaction_counts() {
-        let failed = serde_json::json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": "c",
-            "status": "failed",
-            "_meta": {"contextCompaction": {"version": 1}},
-        });
-        let ordinary = serde_json::json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": "c",
-            "status": "completed",
-            "_meta": {"claudeCode": {"toolName": "Bash"}},
-        });
-        assert!(!completed_compaction(&failed));
-        assert!(!completed_compaction(&ordinary));
-    }
 
     #[test]
     fn only_a_backend_whose_compaction_is_seen_keeps_a_record() {
@@ -165,5 +110,15 @@ mod tests {
         );
         let path = record(root, "claude-acp", "../../etc/passwd").unwrap();
         assert_eq!(path.parent(), Some(paths::acp_briefed_dir(root).as_path()));
+    }
+
+    /// A backend not listed keeps a record once it has sent ACP's own
+    /// compaction signal in this process.
+    #[test]
+    fn a_backend_seen_sending_the_protocols_signal_keeps_a_record() {
+        let root = Path::new("/data");
+        assert!(record(root, "briefing-test-agent", "s").is_none());
+        signalled("briefing-test-agent");
+        assert!(record(root, "briefing-test-agent", "s").is_some());
     }
 }

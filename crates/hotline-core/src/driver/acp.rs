@@ -30,6 +30,7 @@
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
+mod compaction;
 mod install;
 mod live;
 pub mod models;
@@ -55,7 +56,7 @@ use crate::session::ledger::ToolLedger;
 use crate::tools::Workspace;
 use crate::vault::Vault;
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     self as acp, CancelNotification, ClientCapabilities, ContentBlock, FileSystemCapabilities,
     InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest, ReadTextFileRequest,
     ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
@@ -63,9 +64,8 @@ use agent_client_protocol::schema::v1::{
     SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, WriteTextFileRequest,
     WriteTextFileResponse,
 };
-use agent_client_protocol::{
-    Agent, ByteStreams, Client, ConnectionTo, JsonRpcNotification, JsonRpcRequest, Responder,
-};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, ByteStreams, Client, JsonRpcNotification};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
@@ -134,6 +134,12 @@ pub struct Bounds {
     /// where it stands, and an answer that comes later is refused (see
     /// `translate::ask_permission`).
     pub permission: Duration,
+    /// How long the conversation's compaction may go without a word before
+    /// a line waiting to be steered in goes ahead (`compaction`).
+    pub compaction: Duration,
+    /// How long from its start one compaction may hold such a line, however
+    /// often it says it still runs (`compaction`).
+    pub compaction_cap: Duration,
 }
 
 impl Default for Bounds {
@@ -142,6 +148,8 @@ impl Default for Bounds {
             known: Duration::from_secs(60),
             first: Duration::from_mins(5),
             permission: Duration::from_mins(10),
+            compaction: compaction::COMPACTION_CEILING,
+            compaction_cap: compaction::COMPACTION_CAP,
         }
     }
 }
@@ -404,6 +412,7 @@ impl ChildAgent {
     ) -> Self {
         Self {
             root,
+            live: Arc::new(Live::for_backend(&backend_id)),
             backend_id,
             child: Mutex::new(None),
             persona: Mutex::new(None),
@@ -418,7 +427,6 @@ impl ChildAgent {
             mcp_vault: None,
             oauth_proxies: Mutex::new(HashMap::new()),
             oauth_refused: Mutex::new(HashMap::new()),
-            live: Arc::new(Live::default()),
             launch: Mutex::new(None),
             bounds: Bounds::default(),
             operation_gate: tokio::sync::Mutex::new(()),
@@ -432,6 +440,11 @@ impl ChildAgent {
     }
 
     pub(crate) fn with_bounds(mut self, bounds: Bounds) -> Self {
+        {
+            let mut compactions = lock(&self.live.compaction);
+            compactions.ceiling = bounds.compaction;
+            compactions.cap = bounds.compaction_cap;
+        }
         self.bounds = bounds;
         self
     }
@@ -499,6 +512,7 @@ impl ChildAgent {
         self.live.briefed.store(false, Ordering::SeqCst);
         self.live.compacted.store(false, Ordering::SeqCst);
         lock(&self.live.record).take();
+        self.live.forget_compactions();
         lock(&self.live.open).take();
         lock(&self.live.tools).clear();
         self.live.forget_subagents();
@@ -712,6 +726,18 @@ impl Driver for ChildAgent {
         // briefing it holds is this one. One that compacted it away is told
         // its standing part again: the wake block and the seeded transcript
         // describe a moment that has passed.
+        //
+        // A prompt sent while the conversation compacts is queued behind the
+        // compaction, and is the first thing the compacted context hears, so
+        // it carries the briefing then and that compaction's completion does
+        // not ask for it again. One that then fails had the agent told it
+        // twice, which costs a few lines; the other way the agent would
+        // answer this prompt without it.
+        let compacting = self.live.compacting_unbriefed();
+        if compacting && self.live.briefed.load(Ordering::SeqCst) {
+            self.live.briefed.store(false, Ordering::SeqCst);
+            self.live.compacted.store(true, Ordering::SeqCst);
+        }
         let mut blocks = Vec::new();
         // What this prompt briefs with, remembered once the agent takes it.
         let mut briefs = None;
@@ -723,7 +749,8 @@ impl Driver for ChildAgent {
                 standing_only = true;
                 blocks.push(text_block(&self.standing));
                 briefs = record;
-            } else if restored && briefing::holds(record.as_deref(), &self.standing) {
+            } else if restored && !compacting && briefing::holds(record.as_deref(), &self.standing)
+            {
                 // The reopened session holds this briefing.
             } else {
                 blocks.push(text_block(&self.preamble));
@@ -735,6 +762,9 @@ impl Driver for ChildAgent {
                     }
                 }
             }
+        }
+        if compacting && !blocks.is_empty() {
+            self.live.briefed_through_compaction();
         }
         let briefs = briefs.map(|record| (record, briefing::digest(&self.standing)));
         blocks.extend(operator_blocks(&text, &attachments));
@@ -825,6 +855,10 @@ impl Driver for ChildAgent {
             }
             match answered {
                 Ok(response) => {
+                    // An agent that answers before its compaction ends did
+                    // not queue the prompt behind it, so that compaction's
+                    // completion takes the briefing as any other does.
+                    live.answered_while_compacting();
                     // The agent took the briefing, unless it compacted
                     // during the turn, which took the briefing with it.
                     if let Some((record, digest)) = &briefs
@@ -888,11 +922,14 @@ impl Driver for ChildAgent {
         self.steer(text, Vec::new())
     }
 
+    /// Nothing goes in while the conversation compacts: a steer would cut the
+    /// compaction short, and the note is only a hint about a quiet turn.
     async fn note_unprompted(&self, text: String) {
         if self.check_capability().is_err()
             || !self.live.steerable.load(Ordering::SeqCst)
             || self.live.cancelled.load(Ordering::SeqCst)
             || lock(&self.live.unprompted_open).is_none()
+            || self.live.compacting()
         {
             return;
         }
@@ -920,6 +957,8 @@ impl Driver for ChildAgent {
             lane.stop();
         }
         self.live.settle_permissions();
+        // The cancel below interrupts a compaction as well.
+        self.live.stop_compaction();
         // Work the agent took up by itself has no prompt to answer the
         // cancel, so it is ended here. What it had said is kept, as a
         // stopped turn's is: dropped, its words would stay drawn with no
@@ -1028,6 +1067,9 @@ impl Driver for ChildAgent {
 
     fn subscribe_unprompted(&self) -> Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>> {
         Some(self.live.subscribe_unprompted())
+    }
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        Some(self.live.subscribe_asides())
     }
     fn subscribe_subagents(&self) -> Option<mpsc::UnboundedReceiver<SubagentReport>> {
         Some(self.live.subscribe_subagents())

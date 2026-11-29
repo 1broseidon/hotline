@@ -69,6 +69,17 @@ pub(super) struct Live {
     /// Where whether the open session holds its briefing is kept, for a
     /// backend whose compaction Hotline sees (see `briefing::record`).
     pub(super) record: Mutex<Option<PathBuf>>,
+    /// The backend this connection runs, for the compaction it signals.
+    pub(super) backend_id: String,
+    /// The conversation's own compactions (see `compaction`).
+    pub(super) compaction: Mutex<super::compaction::Compactions>,
+    /// Told when a compaction ends, for whatever waits to be steered in.
+    pub(super) compaction_over: tokio::sync::Notify,
+    /// Where the session writes a row the agent sends with no turn open (see
+    /// [`Driver::subscribe_asides`]).
+    asides: Mutex<Option<mpsc::UnboundedSender<Update>>>,
+    /// The message and tool calls of what is written aside.
+    aside: Scribe,
     /// Where this connection is in its life; see [`Lifecycle`].
     pub(super) state: Mutex<Lifecycle>,
     pub(super) cancelled: AtomicBool,
@@ -183,9 +194,18 @@ pub(super) struct Pen<'a> {
     pub(super) open: &'a Mutex<Option<OpenMessage>>,
     pub(super) tools: &'a Mutex<HashMap<String, ToolLine>>,
     pub(super) child: Option<&'a str>,
+    /// Writes onto the tape outside any turn (see [`Live::write_aside`]).
+    aside: bool,
 }
 
 impl Live {
+    pub(super) fn for_backend(backend_id: &str) -> Self {
+        Self {
+            backend_id: backend_id.to_string(),
+            ..Self::default()
+        }
+    }
+
     /// The message still being said, closed as it stands, for an activity
     /// ended where it cannot be flushed through `emit`: its words are already
     /// on screen, so its line is written as a stopped turn's is.
@@ -376,6 +396,40 @@ impl Live {
             open: &self.open,
             tools: &self.tools,
             child: None,
+            aside: false,
+        }
+    }
+
+    /// The pen for the conversation's rows that belong to no turn.
+    pub(super) fn aside_pen(&self) -> Pen<'_> {
+        Pen {
+            live: self,
+            open: &self.aside.open,
+            tools: &self.aside.tools,
+            child: None,
+            aside: true,
+        }
+    }
+
+    /// How many calls written aside are still open.
+    #[cfg(test)]
+    pub(super) fn aside_calls(&self) -> usize {
+        lock(&self.aside.tools).len()
+    }
+
+    pub(super) fn subscribe_asides(&self) -> mpsc::UnboundedReceiver<Update> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&self.asides) = Some(sender);
+        receiver
+    }
+
+    /// Hands one row to the session to write onto the tape as it is, with no
+    /// turn behind it: no turn opens, no wake, and the teammate is not shown
+    /// working. Only a compaction the agent runs by itself between turns
+    /// writes this way (see `compaction`).
+    pub(super) fn write_aside(&self, update: Update) {
+        if let Some(asides) = lock(&self.asides).as_ref() {
+            let _ = asides.send(update);
         }
     }
 
@@ -578,12 +632,19 @@ impl<'a> Pen<'a> {
             open: &scribe.open,
             tools: &scribe.tools,
             child: Some(child),
+            aside: false,
         }
     }
 
-    /// Hands one update to where this pen writes. A subagent's run keeps only
-    /// whole messages, so its deltas go nowhere.
+    /// Hands one update to where this pen writes. A subagent's run, and what
+    /// is written aside, keep only whole messages, so their deltas go nowhere.
     pub(super) async fn emit(&self, update: Update) {
+        if self.aside {
+            if !matches!(update, Update::Delta { .. }) {
+                self.live.write_aside(update);
+            }
+            return;
+        }
         match self.child {
             None => self.live.emit(update).await,
             Some(_) if matches!(update, Update::Delta { .. }) => {}

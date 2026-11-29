@@ -35,12 +35,14 @@ impl Room {
         persona_id: &str,
     ) -> Result<(Arc<Session>, tokio::sync::OwnedMutexGuard<()>), String> {
         let held = self.start_gate(persona_id).lock_owned().await;
+        send_trace::gate_held(persona_id);
         // A message after a long quiet starts the next chapter: the stale one
         // closes before the line is written, so the line lands in the chapter
         // it begins rather than in the one the idle sweep would otherwise close
         // under it, taking the agent's memory of the reply along.
         if self.went_quiet(persona_id, now_ms()) && !self.mid_turn(persona_id) {
             self.close_chapter(persona_id, ChapterClose::Idle).await;
+            send_trace::step("close");
         }
         let session = self.session(persona_id)?;
         // Hotline Agent that came up with no provider said so on its tape. A
@@ -52,6 +54,7 @@ impl Room {
                 return Err(crate::driver::failure::NO_PROVIDER.to_string());
             }
             let capability = self.stop_with_capability(persona_id);
+            send_trace::step("stop");
             self.start_now(persona_id, capability, false)
                 .await
                 .map_err(|error| self.say_refused_start(persona_id, error))?;
@@ -68,6 +71,7 @@ impl Room {
         // A message is waiting on this start, so a refusal is said where
         // whoever sent it reads.
         let capability = self.stop_with_capability(persona_id);
+        send_trace::step("stop");
         self.start_now(persona_id, capability, false)
             .await
             .map_err(|error| self.say_refused_start(persona_id, error))?;
@@ -105,6 +109,27 @@ impl Room {
         about_item: Option<String>,
         attachments: Option<Vec<Attachment>>,
     ) -> Result<(), String> {
+        // Traced on the heap, so the message's future is no larger untraced.
+        if send_trace::on() {
+            Box::pin(send_trace::message(
+                persona_id,
+                self.say_from_person(persona_id, text, reply_to, about_item, attachments),
+            ))
+            .await
+        } else {
+            self.say_from_person(persona_id, text, reply_to, about_item, attachments)
+                .await
+        }
+    }
+
+    async fn say_from_person(
+        self: &Arc<Self>,
+        persona_id: &str,
+        text: &str,
+        reply_to: Option<String>,
+        about_item: Option<String>,
+        attachments: Option<Vec<Attachment>>,
+    ) -> Result<(), String> {
         let _working = self.working()?;
         let told = match &about_item {
             None => None,
@@ -112,14 +137,9 @@ impl Room {
         };
         if told.is_none()
             && let Some(answered) = &reply_to
-            && let Some(from) = self
-                .tape(persona_id)
-                .iter()
-                .find(|event| event["id"] == *answered)
-                .and_then(|event| {
-                    serde_json::from_value::<crate::contract::DeliveryFrom>(event["from"].clone())
-                        .ok()
-                })
+            && let Some(from) = self.on_tape(persona_id, answered).and_then(|event| {
+                serde_json::from_value::<crate::contract::DeliveryFrom>(event["from"].clone()).ok()
+            })
             && matches!(
                 from.kind,
                 crate::contract::ThreadKind::Call | crate::contract::ThreadKind::Side
@@ -134,6 +154,9 @@ impl Room {
                     .prompt_side_replying(&thread.key, text, None, attachments)
                     .await;
             }
+        }
+        if told.is_none() && reply_to.is_some() {
+            send_trace::step("reply");
         }
         let (session, _held) = self.in_this_chapter(persona_id).await?;
         self.heard_from_person(persona_id);
@@ -376,6 +399,7 @@ impl Room {
                 client,
             },
         );
+        send_trace::step("line");
         let mut wire = sending.wire;
         let posts = std::mem::take(&mut *lock(&session.pending_posts));
         if !posts.is_empty() {

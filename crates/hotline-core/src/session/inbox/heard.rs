@@ -244,6 +244,7 @@ impl Room {
         } else {
             gate.lock().await
         };
+        super::super::send_trace::holding(persona_id, "inbox start");
         let capability = self.capability_lease(persona_id);
         if !dm.is_current() || lock(&self.sessions).contains_key(persona_id) {
             return false;

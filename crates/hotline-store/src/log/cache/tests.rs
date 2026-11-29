@@ -224,7 +224,11 @@ fn a_poisoned_writer_discards_derived_state() {
     log.load(&StreamId::Room);
     let _ = std::panic::catch_unwind(|| {
         let mut cache = log.writer.lock().unwrap();
-        cache.append(&StreamId::Room, &json!({"id":"unsaved", "kind":"setting"}));
+        cache.append(
+            &StreamId::Room,
+            &json!({"id":"unsaved", "kind":"setting"}),
+            (1, 0),
+        );
         panic!("interrupted cache update");
     });
     assert_eq!(log.load(&StreamId::Room), vec![event]);
@@ -293,4 +297,196 @@ fn thread_links_follow_revisions_compaction_and_restart() {
     let expected = crate::link::Link::find(&log.load(&stream), &thread);
     assert_eq!(log.thread_link(&thread), expected);
     assert_eq!(Log::open(root.path()).thread_link(&thread), expected);
+}
+
+/// A tape's chapter answers: the open marker and its activity, the markers,
+/// the live cards, the fold from each marker on, and the exchange pauses
+/// still pending.
+type Answers = (
+    Value,
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Option<Vec<Value>>>,
+    Vec<Value>,
+);
+
+/// What a fold of `written` answers, the way the activity must answer it.
+fn expected_answers(written: &[Value]) -> Answers {
+    let folded = fold(written.iter().cloned());
+    let open = crate::chapters::open_chapter(&folded);
+    let activity = open.and_then(|chapter| {
+        // The fold's own rule: the last message placed after the marker.
+        let at = folded
+            .iter()
+            .position(|e| e["id"] == chapter["id"])
+            .unwrap();
+        folded[at + 1..]
+            .iter()
+            .rev()
+            .find(|e| crate::chapters::is_message(e))
+            .and_then(|e| e["ts"].as_i64())
+    });
+    let chapters: Vec<Value> = crate::chapters::chapters_of(&folded)
+        .into_iter()
+        .cloned()
+        .collect();
+    let tails = chapters
+        .iter()
+        .map(|chapter| {
+            let at = folded.iter().position(|e| e["id"] == chapter["id"])?;
+            Some(folded[at..].to_vec())
+        })
+        .collect();
+    (
+        json!([open, activity]),
+        chapters,
+        crate::log::expire_orphaned_permissions(&folded, 0)
+            .iter()
+            .map(|expired| {
+                folded
+                    .iter()
+                    .find(|e| e["id"] == expired["id"])
+                    .unwrap()
+                    .clone()
+            })
+            .collect(),
+        tails,
+        folded
+            .iter()
+            .filter(|e| e["kind"] == "exchange_paused" && e["status"] == "pending")
+            .cloned()
+            .collect(),
+    )
+}
+
+fn answers(log: &Log, stream: &StreamId) -> Answers {
+    let (open, activity) = log.chapter_activity(stream);
+    let chapters = log.chapters(stream);
+    let tails = chapters
+        .iter()
+        .map(|chapter| log.since_chapter(stream, chapter["id"].as_str().unwrap()))
+        .collect();
+    (
+        json!([open, activity]),
+        chapters,
+        log.live_cards(stream),
+        tails,
+        log.pending_pauses(stream),
+    )
+}
+
+/// A tape over the fold budget is never folded whole in the cache, and
+/// still answers its chapter questions as the fold would, with no parse
+/// after the first: across a chapter's close, its marker rewritten by id
+/// (the note), a reopen of an older marker, a line rewriting something from
+/// before the open marker, cards and exchange pauses opened and settled, a
+/// second segment, a restart and a compaction.
+#[test]
+fn an_over_budget_tape_answers_chapter_questions_from_its_activity_without_a_parse() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let steps = [
+        json!({"id":"u0", "kind":"user", "ts":1, "text":"before"}),
+        json!({"id":"c1", "kind":"chapter", "ts":2}),
+        json!({"id":"u1", "kind":"user", "ts":3}),
+        json!({"id":"perm:1", "kind":"permission", "ts":4, "requestId":"1"}),
+        json!({"id":"a1", "kind":"agent", "ts":5}),
+        json!({"id":"t1", "kind":"tool", "ts":6, "status":"pending"}),
+        json!({"id":"perm:1", "kind":"permission", "ts":7, "requestId":"1", "decision":"allow"}),
+        json!({"id":"u1", "kind":"user", "ts":3, "receipt":"read"}),
+        json!({"id":"c1", "kind":"chapter", "ts":2, "endedAt":8, "title":"First"}),
+        json!({"id":"c2", "kind":"chapter", "ts":9}),
+        // The receipt of a line from the chapter before: it stays there.
+        json!({"id":"a1", "kind":"agent", "ts":10, "receipt":"read"}),
+        json!({"id":"t1", "kind":"tool", "ts":11, "status":"completed"}),
+        json!({"id":"h1", "kind":"human_action", "ts":12, "status":"pending"}),
+        json!({"id":"x1", "kind":"exchange_paused", "ts":12, "status":"pending"}),
+        json!({"id":"x2", "kind":"exchange_paused", "ts":12, "status":"pending"}),
+        json!({"id":"x1", "kind":"exchange_paused", "ts":12, "status":"resumed"}),
+        // The note lands on the closed marker after the next one opened.
+        json!({"id":"c1", "kind":"chapter", "ts":2, "endedAt":8, "title":"Noted", "note":"n"}),
+        json!({"id":"u2", "kind":"user", "ts":13}),
+        json!({"id":"c2", "kind":"chapter", "ts":9, "sessionId":"s"}),
+        json!({"id":"c2", "kind":"chapter", "ts":9, "sessionId":"s", "endedAt":14}),
+        json!({"id":"c3", "kind":"chapter", "ts":15, "resumedFrom":"c1"}),
+        json!({"id":"h1", "kind":"human_action", "ts":16, "status":"done"}),
+        json!({"id":"a3", "kind":"agent", "ts":17}),
+    ];
+    let mut written = Vec::new();
+    for event in &steps {
+        log.append(&stream, event).unwrap();
+        written.push(event.clone());
+        let expected = expected_answers(&written);
+        assert_eq!(answers(&log, &stream), expected, "after {event}");
+        // A desk opened on the same files answers the same, from scratch.
+        assert_eq!(
+            answers(&Log::open(root.path()).with_fold_budget(0), &stream),
+            expected
+        );
+    }
+    // One parse built the activity; every answer since came from it.
+    assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
+    assert!(log.writer.lock().unwrap().get(&stream).is_none());
+
+    // A restart reads the tape once, then not again.
+    let restarted = Log::open(root.path()).with_fold_budget(0);
+    let expected = expected_answers(&written);
+    assert_eq!(answers(&restarted, &stream), expected);
+    assert_eq!(answers(&restarted, &stream), expected);
+    assert_eq!(restarted.take_parse_counts().get(&stream), Some(&1));
+
+    // A compaction rewrites the file the offsets point into: the activity
+    // goes with it and is built again on the next read.
+    assert!(restarted.compact(&stream).unwrap().is_some());
+    assert_eq!(answers(&restarted, &stream), expected);
+    restarted
+        .append(&stream, &json!({"id":"u4", "kind":"user", "ts":18}))
+        .unwrap();
+    written.push(json!({"id":"u4", "kind":"user", "ts":18}));
+    assert_eq!(answers(&restarted, &stream), expected_answers(&written));
+    assert_eq!(restarted.take_parse_counts().get(&stream), Some(&1));
+
+    // A later segment: the tail read crosses from one file into the next.
+    let segments = root.path().join("transcripts/ada");
+    let more = [
+        json!({"id":"c3", "kind":"chapter", "ts":15, "resumedFrom":"c1", "endedAt":19}),
+        json!({"id":"c4", "kind":"chapter", "ts":20}),
+        json!({"id":"u5", "kind":"user", "ts":21}),
+    ];
+    fs::write(segments.join("2.jsonl"), format!("{}\n", more[0])).unwrap();
+    written.push(more[0].clone());
+    let crossing = Log::open(root.path()).with_fold_budget(0);
+    for event in &more[1..] {
+        crossing.append(&stream, event).unwrap();
+        written.push(event.clone());
+    }
+    assert_eq!(answers(&crossing, &stream), expected_answers(&written));
+    assert_eq!(crossing.take_parse_counts().get(&stream), Some(&1));
+}
+
+/// A file changed behind the log's back is not answered from the activity:
+/// the tail read finds lines it has no place for, and the tape is read whole.
+#[test]
+fn a_tail_that_does_not_match_the_activity_is_read_whole_instead() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let log = Log::open(root.path()).with_fold_budget(0);
+    for event in [
+        json!({"id":"c1", "kind":"chapter", "ts":1}),
+        json!({"id":"u1", "kind":"user", "ts":2}),
+    ] {
+        log.append(&stream, &event).unwrap();
+    }
+    assert_eq!(log.since_chapter(&stream, "c1").unwrap().len(), 2);
+    let file = root.path().join("transcripts/ada/1.jsonl");
+    let mut handle = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    writeln!(handle, "{}", json!({"id":"u2", "kind":"user", "ts":3})).unwrap();
+    drop(handle);
+    log.take_parse_counts();
+    assert_eq!(
+        log.since_chapter(&stream, "c1").unwrap(),
+        fold(parse_lines(&fs::read_to_string(&file).unwrap()))
+    );
+    assert_eq!(log.take_parse_counts().get(&stream), Some(&1));
 }

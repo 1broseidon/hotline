@@ -199,6 +199,13 @@ the code. `make check` already runs those unit tests as part of
 `cargo test --workspace`. The tests that talk to a real agent are skipped
 unless you set the env they name — see [The harness](#the-harness).
 
+`HOTLINE_TRACE_SENDS=1` on a desk run from a terminal writes one stderr line
+per person's line said to a teammate, with millisecond stamps from its arrival
+for the start gate (and who held it), a chapter's close and stop, the fresh
+start's parts, the marker and the line itself, and one line for each start no
+message is waiting in. `crates/hotline-core/src/session/send_trace.rs` says
+what each step is. Off, it costs nothing but a flag read.
+
 Two more variables are for development only. `HOTLINE_EXTRA_DESKS` adds
 desks to the window's list by endpoint: a JSON list of `{ "id", "name",
 "origin", "token" }`, for example a second `hotline serve` on this machine.

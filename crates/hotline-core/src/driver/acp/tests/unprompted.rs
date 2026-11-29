@@ -13,7 +13,7 @@ fn autonomous_agent(
         let prompts = Arc::new(AtomicUsize::new(0));
         let advertised = steering.is_some();
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("autonomous")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -246,7 +246,7 @@ fn resuming_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("resuming")
             .on_receive_request(
                 async |request: InitializeRequest, responder, _cx| {

@@ -101,6 +101,7 @@ pub(super) struct ThreadAgent {
 pub(super) struct Watches {
     pub info: Option<watch::Receiver<DriverInfo>>,
     pub unprompted: Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>>,
+    pub asides: Option<mpsc::UnboundedReceiver<Update>>,
     pub subagents: Option<mpsc::UnboundedReceiver<SubagentReport>>,
     pub wakes: Option<mpsc::UnboundedReceiver<crate::session::jobs::ProcessReturn>>,
 }
@@ -282,6 +283,7 @@ impl Room {
                 |error| format!("{}'s AGENTS.md could not be written: {error}", view.name),
             )?;
         }
+        super::send_trace::step("workspace");
         // The computer is the teammate's, shared through a lease. A thread that
         // cannot be given it goes on without, and the DM, which is told so,
         // does not wait for a download. It is made with the person's folders
@@ -326,6 +328,7 @@ impl Room {
             },
         };
         let has_computer = !extra_mcp.is_empty();
+        super::send_trace::step("computer");
         lease.check()?;
 
         // Reach is Hotline Agent's one policy, and only Hotline Agent's: a
@@ -351,7 +354,7 @@ impl Room {
         // chapter it is joining, and the wake block tells it about the one that
         // closed before it, which is the whole of what a fresh context knows of
         // a conversation that has been going on for months.
-        let tape = policy.seed.chapters.then(|| self.tape(&view.id));
+        let tape = policy.seed.chapters.then(|| self.recent_chapters(&view.id));
         let note = tape.as_ref().and_then(|events| {
             with_note(computer_note.take(), chapters::wake_block(events, now_ms()))
         });
@@ -442,16 +445,19 @@ impl Room {
             &checkpointed,
             (has_history && reopening.is_none()).then(transcript),
         )?;
+        super::send_trace::step("briefing");
         // Subscribe before startup: the receiver keeps what the driver
         // publishes between its handshake and the moment this joins the room.
         let watches = main.then(|| Watches {
             info: driver.subscribe_info(),
             unprompted: driver.subscribe_unprompted(),
+            asides: driver.subscribe_asides(),
             subagents: driver.subscribe_subagents(),
             wakes: driver.subscribe_wakes(),
         });
         let mut starting = Starting(Some(driver.clone()));
         let mut info = driver.start(&checkpointed).await?;
+        super::send_trace::step("agent");
         lease.check()?;
         // Hotline Agent with no provider comes up for the main conversation,
         // to say so on its tape before anything is sent. Another thread would
@@ -470,6 +476,7 @@ impl Room {
             driver = build(&view, Some(transcript()))?;
             starting.0 = Some(driver.clone());
             info = driver.start(&view).await?;
+            super::send_trace::step("agent again");
             lease.check()?;
         }
         starting.0 = None;

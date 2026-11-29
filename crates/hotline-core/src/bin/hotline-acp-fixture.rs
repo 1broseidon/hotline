@@ -18,15 +18,22 @@
 //! and reports the command as run or failed by the answer it gets.
 //! `CALL wait_for {"path": "..."}` holds the calls after it until that file
 //! exists, as a WAIT_FOR line holds the end of the turn.
+//! A `COMPACT_LATER` line has the agent compact its context by itself a
+//! second after the turn is answered, with no prompt out, as Claude's adapter
+//! compacts an idle session: reported as its 0.113 reports one to a client
+//! without ACP's compaction signal, a tool call named `compact`, or with
+//! `COMPACT_LATER protocol` as ACP's `compaction_update`.
 
-use agent_client_protocol::schema::v1::{
-    AgentCapabilities, Content, ContentBlock, ContentChunk, InitializeRequest, InitializeResponse,
-    McpServer, NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind,
-    PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, SessionId,
-    SessionNotification, SessionUpdate, StopReason, TextContent, ToolCall, ToolCallContent,
-    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+use agent_client_protocol::v1::schema::{
+    AgentCapabilities, CompactionStatus, CompactionUpdate, Content, ContentBlock, ContentChunk,
+    InitializeRequest, InitializeResponse, McpServer, NewSessionRequest, NewSessionResponse,
+    PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, SessionId, SessionNotification,
+    SessionUpdate, StopReason, TextContent, ToolCall, ToolCallContent, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo, Responder};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, ByteStreams, Client};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -55,7 +62,7 @@ async fn main() {
         tokio::io::stdin().compat(),
     );
     let running = Agent
-        .builder()
+        .v1()
         .name("hotline-acp-fixture")
         .on_receive_request(
             async |request: InitializeRequest, responder, _cx| {
@@ -131,12 +138,19 @@ async fn main() {
                             }
                         };
                         replying.send_notification(SessionNotification::new(
-                            session,
+                            session.clone(),
                             SessionUpdate::AgentMessageChunk(ContentChunk::new(
                                 ContentBlock::Text(TextContent::new(reply)),
                             )),
                         ))?;
-                        responder.respond(PromptResponse::new(StopReason::EndTurn))
+                        responder.respond(PromptResponse::new(StopReason::EndTurn))?;
+                        if let Some(how) = said
+                            .lines()
+                            .find_map(|line| line.trim().strip_prefix("COMPACT_LATER"))
+                        {
+                            compact_later(&replying, &session, how.trim() == "protocol").await?;
+                        }
+                        Ok(())
                     })?;
                     Ok(())
                 }
@@ -148,6 +162,56 @@ async fn main() {
     if let Err(error) = running {
         eprintln!("hotline-acp-fixture ended: {error}");
     }
+}
+
+/// A compaction the agent runs by itself with no prompt out: running, and
+/// a moment later completed, with what Claude's adapter says after the end
+/// (its completion again, or the tool call's token counts).
+async fn compact_later(
+    connection: &ConnectionTo<Client>,
+    session: &SessionId,
+    protocol: bool,
+) -> Result<(), agent_client_protocol::Error> {
+    let id = "idle-compaction";
+    let say =
+        |update| connection.send_notification(SessionNotification::new(session.clone(), update));
+    let call = |status: Option<ToolCallStatus>| {
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "claudeCode".into(),
+            serde_json::json!({"toolName": "compact"}),
+        );
+        let mut fields = ToolCallUpdateFields::new();
+        if let Some(status) = status {
+            fields = fields.status(status);
+        } else {
+            fields =
+                fields.raw_output(serde_json::json!({"trigger": "idle", "preTokens": 210_171}));
+        }
+        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, fields).meta(meta))
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    if protocol {
+        let status = |status| SessionUpdate::CompactionUpdate(CompactionUpdate::new(id, status));
+        say(status(CompactionStatus::InProgress))?;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        say(status(CompactionStatus::Completed))?;
+        return say(status(CompactionStatus::Completed));
+    }
+    let mut meta = serde_json::Map::new();
+    meta.insert(
+        "claudeCode".into(),
+        serde_json::json!({"toolName": "compact"}),
+    );
+    say(SessionUpdate::ToolCall(
+        ToolCall::new(id, "Compact conversation")
+            .kind(ToolKind::Think)
+            .status(ToolCallStatus::InProgress)
+            .meta(meta),
+    ))?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    say(call(Some(ToolCallStatus::Completed)))?;
+    say(call(None))
 }
 
 /// The server Hotline named for itself in `session/new`.
@@ -376,7 +440,7 @@ async fn write_file(
     tool: &str,
     arguments: &Value,
 ) -> String {
-    use agent_client_protocol::schema::v1::{ReadTextFileRequest, WriteTextFileRequest};
+    use agent_client_protocol::v1::schema::{ReadTextFileRequest, WriteTextFileRequest};
     let path = std::path::PathBuf::from(arguments["path"].as_str().expect("fixture path"));
     let before = connection
         .send_request(ReadTextFileRequest::new(session.clone(), path.clone()))
@@ -403,7 +467,7 @@ async fn write_file(
             session.clone(),
             SessionUpdate::ToolCall(
                 ToolCall::new(id.clone(), tool)
-                    .kind(agent_client_protocol::schema::v1::ToolKind::Edit)
+                    .kind(agent_client_protocol::v1::schema::ToolKind::Edit)
                     .status(ToolCallStatus::InProgress)
                     .content(vec![content]),
             ),

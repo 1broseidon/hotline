@@ -1929,7 +1929,7 @@ pub(crate) fn roster_row(
         activity: wire::activity_on(&tail, &session, &room.subagents(&persona.id)),
         working_on: WorkingOn {
             title: chapter_title(room, &persona),
-            last_turn_at: last_turn_at(room, &persona.id),
+            last_turn_at: last_turn_at(&tail),
         },
         persona_id: persona.id,
         name: persona.name,
@@ -2040,11 +2040,16 @@ fn roster_state(session: &SessionInfo, waiting: bool) -> &'static str {
 /// the open chapter's title once a resume has given it one, or the goal it
 /// was made for until then. Never the closed chapters' titles or notes —
 /// this is what is happening now, not the tape's history.
+///
+/// The open marker is the log's [`crate::log::Log::chapter_activity`], which a
+/// tape over the fold budget answers from its activity: a linked desk is sent
+/// this row every few seconds while the teammate works, and its tape grows
+/// with every step, so the row must not read the tape whole.
 fn chapter_title(room: &Room, persona: &crate::contract::Persona) -> String {
-    let open_title = store::chapters::list(room.log(), &persona.id)
-        .into_iter()
-        .next()
-        .filter(|chapter| chapter.get("endedAt").is_none())
+    let open_title = room
+        .log()
+        .chapter_activity(&crate::log::StreamId::Tape(persona.id.clone()))
+        .0
         .and_then(|chapter| {
             chapter
                 .get("title")
@@ -2059,11 +2064,10 @@ fn chapter_title(room: &Room, persona: &crate::contract::Persona) -> String {
 
 /// When this teammate last said or did anything, as the one spelling no
 /// model has to guess the timezone of. `None` for a teammate that has never
-/// spoken — its tape has no turn to date.
-fn last_turn_at(room: &Room, persona_id: &str) -> Option<String> {
-    let at = previews::preview(room.log().root(), persona_id)?
-        .get("at")?
-        .as_i64()?;
+/// spoken — its tape has no turn to date. Read from the tail the row already
+/// read, which is what [`previews::preview`] would read again.
+fn last_turn_at(tail: &[Value]) -> Option<String> {
+    let at = previews::preview_from_tail(tail)?.get("at")?.as_i64()?;
     Some(
         DateTime::from_timestamp_millis(at)
             .unwrap_or_else(Utc::now)

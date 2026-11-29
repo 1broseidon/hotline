@@ -1,3 +1,4 @@
+mod compaction;
 mod config;
 mod lifecycle;
 mod oauth_proxy;
@@ -7,13 +8,13 @@ mod turns;
 mod unprompted;
 
 use super::oauth_proxy::{OAuthProxyState, ProxyCredential, oauth_proxy_request};
-use super::session::{Disposition, RawInitialize};
+use super::session::Disposition;
 use super::translate::{SUBAGENT_LAUNCH, finished, tool_kind, translate};
 use super::*;
 use crate::contract::SkillPolicy;
 use crate::contract::{McpPolicy, PolicyMode, SessionCheckpoint};
-use agent_client_protocol::schema::v1::SessionNotification;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::SessionNotification;
+use agent_client_protocol::v1::schema::{
     AgentCapabilities, ContentChunk, Implementation, InitializeResponse, LoadSessionResponse,
     NewSessionResponse, PermissionOptionKind, PromptResponse, SessionMode, SessionModeState,
     StopReason, TextContent, ToolCall, ToolCallId, ToolCallStatus, ToolCallUpdate,
@@ -21,6 +22,14 @@ use agent_client_protocol::schema::v1::{
 };
 use rmcp::ServiceExt;
 use std::sync::atomic::AtomicUsize;
+
+/// `initialize` as the agent got it, so a scripted agent reads exactly what
+/// it was asked, including what its SDK has no field for.
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcRequest,
+)]
+#[request(method = "initialize", response = acp::InitializeResponse)]
+pub(super) struct RawInitialize(pub(super) Value);
 
 /// A desk with no provider key: nothing in these tests reaches a model.
 struct NoKeys;
@@ -142,7 +151,7 @@ fn scripted_agent(
         let directories = heard.directories.clone();
         let takes_directories = heard.takes_directories;
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("scripted")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -324,4 +333,15 @@ async fn turn_end(updates: &mut mpsc::Receiver<Update>) -> String {
             return stop_reason;
         }
     }
+}
+
+/// Waits for `done`, five seconds at most, saying `what` did not happen.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}");
 }

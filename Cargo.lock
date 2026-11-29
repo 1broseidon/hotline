@@ -56,33 +56,27 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol"
-version = "2.0.0"
+version = "5.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d87bc7769eba641753ba5dc52f73ec3765d51022c6753bf040967125ddc86a8"
+checksum = "e2889673b9bc92e57857cb780f5431b684840c78a95a8edaa4afc00293d10dda"
 dependencies = [
  "agent-client-protocol-derive",
  "agent-client-protocol-schema",
- "async-io",
- "async-process",
- "blocking",
+ "anyhow",
  "futures",
  "futures-concurrency",
  "rustc-hash",
- "rustix",
- "schemars 1.2.2",
  "serde",
  "serde_json",
- "shell-words",
  "tracing",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "agent-client-protocol-derive"
-version = "2.0.0"
+version = "5.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3abd4080f51e4f24f5042beb7fb7a66ede29a2dc1c2582c329532e1c27264ddc"
+checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
 dependencies = [
  "quote",
  "syn 3.0.4",
@@ -90,18 +84,17 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-schema"
-version = "1.5.0"
+version = "1.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5c231915b4ab578c722eca2d1bd7df4d300bfd6cac3b8e9f0d1e3ddc95b187c"
+checksum = "650e76dae0c8d3e772acb35184e6dd4defa0e15e130c96bf4c4586597f1f2d91"
 dependencies = [
  "anyhow",
  "derive_more",
- "schemars 1.2.2",
+ "indexmap 2.14.1",
  "serde",
  "serde_json",
  "serde_with",
  "strum 0.28.0",
- "tracing",
 ]
 
 [[package]]
@@ -4406,7 +4399,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-app"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4452,7 +4445,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-browser"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "cairo-rs",
@@ -4474,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-browser-core"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4491,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-cli"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4516,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-contract"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4527,7 +4520,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-core"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -4600,7 +4593,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-mcp"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "chrono",
  "hotline-contract",
@@ -4621,7 +4614,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-room"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4641,7 +4634,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-store"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4660,7 +4653,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-support"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
@@ -4678,7 +4671,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-tools"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "cap-std",
  "dunce",
@@ -4699,7 +4692,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-voice"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "axum",
@@ -4738,7 +4731,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-websearch"
-version = "0.50.0-beta.2"
+version = "0.50.0-beta.4"
 dependencies = [
  "async-trait",
  "axum",

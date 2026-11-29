@@ -375,8 +375,11 @@ pub fn room_event(kind: &str, body: Value) -> Value {
 /// its own teammate and not the whole roster. A record whose `id` is empty is
 /// one of those: an id with no characters in it cannot name the files that
 /// hold a tape, so a teammate that has one could never be opened at all.
+/// Read in place: the room's fold is cached, and the watches that ask this
+/// every few seconds for every teammate would otherwise copy every line the
+/// room holds each time.
 pub fn roster(log: &Log) -> Vec<Persona> {
-    personas(&log.load(&StreamId::Room))
+    log.read(&StreamId::Room, personas)
 }
 
 pub fn personas(events: &[Value]) -> Vec<Persona> {
@@ -631,18 +634,20 @@ fn without_of(value: &Value) -> Vec<hotline_contract::Ability> {
 /// since the stream folds by teammate and a line carrying one import would
 /// leave the fold holding one import. Nothing recorded is an empty list.
 pub fn cookie_imports(log: &Log, persona_id: &str) -> Vec<hotline_contract::CookieImport> {
-    log.load(&StreamId::Room)
-        .into_iter()
-        .filter(|event| is_kind(event, "cookie-imports"))
-        .filter(|event| event.get("personaId").and_then(Value::as_str) == Some(persona_id))
-        .filter_map(|event| {
-            serde_json::from_value::<Vec<hotline_contract::CookieImport>>(
-                event.get("imports").cloned().unwrap_or(Value::Null),
-            )
-            .ok()
-        })
-        .next_back()
-        .unwrap_or_default()
+    log.read(&StreamId::Room, |events| {
+        events
+            .iter()
+            .filter(|event| is_kind(event, "cookie-imports"))
+            .filter(|event| event.get("personaId").and_then(Value::as_str) == Some(persona_id))
+            .filter_map(|event| {
+                serde_json::from_value::<Vec<hotline_contract::CookieImport>>(
+                    event.get("imports").cloned().unwrap_or(Value::Null),
+                )
+                .ok()
+            })
+            .next_back()
+    })
+    .unwrap_or_default()
 }
 
 /// Folds one import into the record: the same browser and profile again

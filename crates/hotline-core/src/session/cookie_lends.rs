@@ -232,12 +232,13 @@ impl Room {
 
     /// Every share the room records, removed ones too.
     fn lend_records(&self) -> Vec<Lend> {
-        self.log
-            .load(&StreamId::Room)
-            .into_iter()
-            .filter(|event| event["kind"] == "cookie_lend")
-            .filter_map(|event| serde_json::from_value(event["lend"].clone()).ok())
-            .collect()
+        self.log.read(&StreamId::Room, |events| {
+            events
+                .iter()
+                .filter(|event| event["kind"] == "cookie_lend")
+                .filter_map(|event| serde_json::from_value(event["lend"].clone()).ok())
+                .collect()
+        })
     }
 
     fn write_lend(&self, lend: &Lend) -> Result<(), String> {

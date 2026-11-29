@@ -25,7 +25,7 @@
 	 * are further from you are darker; the well is the floor. */
 	--well: oklch(12% 0.006 250); /* the window's ground: behind the rail, in the gaps */
 	--edge: oklch(30% 0.024 252); /* the window's own outline where the shell draws no frame */
-	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the inspector */
+	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the menu */
 	--raised: oklch(20% 0.007 250); /* a card, a step's output, a grouped list */
 	--pop: oklch(24% 0.008 250); /* what sits on top: a menu, the composer, a key you press */
 	--pressed: oklch(28% 0.008 250); /* a pop surface under the pointer or the finger */

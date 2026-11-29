@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePeople } from "../avatars";
 import { useCommitOnLeave } from "../commitOnLeave";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
-import { PaneClose } from "../ui/PaneClose";
-import { CloseIcon, FolderIcon, PlusIcon, RevealIcon, TrashIcon } from "../icons";
+import { ChevronRightIcon, CloseIcon, FolderIcon, PlusIcon, RevealIcon, TrashIcon } from "../icons";
 import { confirmRemove, confirmRemovePicture } from "../native";
 import { chooseFolder, revealLabel, showPath } from "../serverFiles";
 import { useRoomRead } from "../roomReads";
@@ -13,7 +12,6 @@ import { Swatches } from "../ui/Swatches";
 import { MAX_PINS } from "../pins";
 import { voiceLabel } from "../useFor";
 import { Avatar } from "../ui/Avatar";
-import { Band } from "../ui/Band";
 import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
@@ -31,7 +29,8 @@ import { ToolLedger } from "./teammate/ToolLedger";
 export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
 
 /**
- * One teammate, beside their conversation, in a column 320px wide.
+ * One teammate's settings, a page of the conversation's menu (owner's
+ * answer 7, 2026-11-29), at the menu's width.
  *
  * The name is the band's heading and edits in place; the goal is the one
  * field. The working directory is a row — the folder's name and three
@@ -56,7 +55,7 @@ export function Teammate({
 	focusSchedules,
 	onOpenInboxItem,
 	onAskLoop,
-	onClose,
+	onOpenInbox,
 	onDeleted,
 }: {
 	persona: Persona;
@@ -68,7 +67,8 @@ export function Teammate({
 	onOpenInboxItem?: ((itemId: string) => void) | undefined;
 	/** Prefills the conversation composer to ask about an open loop. */
 	onAskLoop?: ((text: string) => void) | undefined;
-	onClose(): void;
+	/** Opens the teammate's inbox, a page of the menu. */
+	onOpenInbox(): void;
 	onDeleted(): void;
 }) {
 	const servers = useRoomSettings().mcpServers;
@@ -178,6 +178,18 @@ export function Teammate({
 		}
 	};
 
+	/* A fresh chapter: the marker is superseded in place and the title lands
+	 * on its line in the conversation; only a refusal needs a sentence here. */
+	const [chapterBusy, setChapterBusy] = useState(false);
+	const startChapter = () => {
+		setRefusal(null);
+		setChapterBusy(true);
+		void wire
+			.command("chapter.start_fresh", { personaId: persona.id })
+			.catch((error: Error) => setRefusal(error.message))
+			.finally(() => setChapterBusy(false));
+	};
+
 	const remove = async () => {
 		if (busy) return;
 		if (!(await confirmRemove(persona.name))) return;
@@ -193,13 +205,8 @@ export function Teammate({
 	};
 
 	return (
-		<aside className="inspector" aria-label={`${persona.name}'s settings`}>
-			<Band>
-				<h2 className="eyebrow min-w-0 flex-1 truncate pl-1">Teammate</h2>
-				<PaneClose onClose={onClose} />
-			</Band>
-			<Scroll>
-				<div className="flex flex-col gap-5 px-4 pb-4 pt-2">
+		<Scroll className="menu-scroll">
+				<div className="flex flex-col gap-5 px-3 pb-4 pt-2">
 					{/* Who they are, the way a contact card opens: the face beside the
 					    name and what they are for, each edited where it stands, and
 					    the voice they answer a call in when the desk can speak. */}
@@ -421,6 +428,19 @@ export function Teammate({
 						onOpenInboxItem={onOpenInboxItem}
 					/>
 
+					{/* What the band's teammate menu held besides Settings: the inbox, and a fresh chapter. */}
+					<section>
+						<div className="grouped">
+							<button type="button" className="group-row group-row-choice w-full text-left" onClick={onOpenInbox}>
+								<RowText title="Inbox" />
+								<ChevronRightIcon className="shrink-0 text-ink-3" />
+							</button>
+							<button type="button" className="group-row group-row-choice w-full text-left" disabled={busy || chapterBusy} onClick={startChapter}>
+								<RowText title="New chapter" />
+							</button>
+						</div>
+					</section>
+
 					<div className="flex items-center gap-1 border-t border-line pt-3">
 						<button type="button" className="control btn-danger -ml-2.5" disabled={busy} onClick={() => void remove()}>
 							Remove teammate…
@@ -443,7 +463,6 @@ export function Teammate({
 					)}
 				</div>
 			</Scroll>
-		</aside>
 	);
 }
 

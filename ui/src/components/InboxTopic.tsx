@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { InboxItem, InboxView, ThreadId } from "../generated/contract";
 import type { Person } from "../avatars";
-import { ArrowLeftIcon, ChevronRightIcon } from "../icons";
+import { ChevronRightIcon } from "../icons";
 import { bubbleText, isShort, lanes, movedAt, receiptRows, stateWord, type Topic, topic, topicOf, topicWord, useInboxItem } from "../inbox";
 import { Band } from "../ui/Band";
-import { PaneClose } from "../ui/PaneClose";
+import { PageBack } from "../ui/PaneClose";
 import { Scroll } from "../ui/Scroll";
 import { BandKind, PaneHead } from "./thread/Pane";
 import { Clamped, Mark, SectionRule, type Status, StateLine } from "./thread/Spine";
@@ -58,7 +58,6 @@ export function InboxTopicPane({
 	people,
 	working,
 	onBack,
-	onClose,
 	onOpenThread,
 	onFollowUp,
 	onGoToCard,
@@ -69,7 +68,6 @@ export function InboxTopicPane({
 	people: ReadonlyMap<string, Person>;
 	working: ReadonlySet<string>;
 	onBack(): void;
-	onClose(): void;
 	/** Opens the work thread taking an item started, which is its receiver's. */
 	onOpenThread(owner: string, thread: ThreadId, title: string): void;
 	/** Fills the person's message box with the topic quoted. */
@@ -81,9 +79,9 @@ export function InboxTopicPane({
 	const owner = view?.personaId;
 	const inView = found === undefined || owner === undefined ? undefined : topic(owner, topicOf(found), [...view!.open, ...view!.closed, ...view!.sent].filter((item) => topicOf(item) === topicOf(found)), working);
 	return inView !== undefined ? (
-		<TopicPage key={inView.key} topic={inView} focus={itemId} people={people} working={working} onBack={onBack} onClose={onClose} onOpenThread={onOpenThread} onFollowUp={onFollowUp} onGoToCard={onGoToCard} />
+		<TopicPage key={inView.key} topic={inView} focus={itemId} people={people} working={working} onBack={onBack} onOpenThread={onOpenThread} onFollowUp={onFollowUp} onGoToCard={onGoToCard} />
 	) : (
-		<Detached itemId={itemId} owner={owner} people={people} working={working} onBack={onBack} onClose={onClose} onOpenThread={onOpenThread} onFollowUp={onFollowUp} onGoToCard={onGoToCard} />
+		<Detached itemId={itemId} owner={owner} people={people} working={working} onBack={onBack} onOpenThread={onOpenThread} onFollowUp={onFollowUp} onGoToCard={onGoToCard} />
 	);
 }
 
@@ -94,11 +92,8 @@ function Detached({ itemId, owner, ...rest }: Omit<Parameters<typeof InboxTopicP
 		return (
 			<section className="dock-page" aria-label="Message">
 				<Band>
-					<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={rest.onBack}>
-						<ArrowLeftIcon />
-					</button>
+					<PageBack onBack={rest.onBack} />
 					<BandKind kind={INBOX_KIND} state="loading" />
-					<PaneClose onClose={rest.onClose} />
 				</Band>
 				{error !== null && <p className="dock-note selectable" style={{ color: "var(--warn)" }}>{error}</p>}
 			</section>
@@ -114,7 +109,6 @@ function TopicPage({
 	people,
 	working,
 	onBack,
-	onClose,
 	onOpenThread,
 	onFollowUp,
 	onGoToCard,
@@ -124,7 +118,6 @@ function TopicPage({
 	people: ReadonlyMap<string, Person>;
 	working: ReadonlySet<string>;
 	onBack(): void;
-	onClose(): void;
 	onOpenThread(owner: string, thread: ThreadId, title: string): void;
 	onFollowUp(followUp: FollowUp): void;
 	onGoToCard(to: string): void;
@@ -220,11 +213,8 @@ function TopicPage({
 	return (
 		<section ref={page} className="dock-page inbox-topic" aria-label={`Messages: ${one.title}`}>
 			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
+				<PageBack onBack={onBack} />
 				<BandKind kind={INBOX_KIND} state={word} />
-				<PaneClose onClose={onClose} />
 			</Band>
 			<Scroll>
 				<PaneHead title={one.title} line={<StateLine word={word} detail={detail} time={timeOf(one.moved)} you={!group && one.held} />} />

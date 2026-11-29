@@ -2,15 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Aside, DeliveryCause, ThreadId, ThreadSummary, TranscriptEvent } from "../../generated/contract";
 import type { Person } from "../../avatars";
 import { conversationWith, type LinkEvent } from "../../dock";
-import { ArrowLeftIcon } from "../../icons";
 import { clockWords, threadFamily } from "../../threadKinds";
 import { useThread } from "../../tape";
 import { toBlocks, withStreaming } from "../../transcriptFolds";
 import { Avatar } from "../../ui/Avatar";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import { Markdown } from "../Markdown";
-import { BandKind, LiveStream, PaneHead } from "./Pane";
+import { ThreadBand, LiveStream, PaneHead } from "./Pane";
 import { Clamped, SectionRule, StateLine } from "./Spine";
 import { WorkBlocks } from "./WorkStream";
 
@@ -189,7 +186,6 @@ export function PairPane({
 	people,
 	handoff,
 	onBack,
-	onClose,
 }: {
 	threadKey: string;
 	/** The teammate whose pane it is open in. */
@@ -207,7 +203,6 @@ export function PairPane({
 	/** The handoff it was opened from, whose request it carries. */
 	handoff?: Extract<DeliveryCause, { kind: "handoff" }> | undefined;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const lines = useMemo(() => pairLines(threadKey, events, self, other, asides), [threadKey, events, self, other, asides]);
 	// A handoff's work grows under its line without the pair's own lines moving.
@@ -218,13 +213,7 @@ export function PairPane({
 	const said = lines.filter((line) => line.kind === "said").length;
 	return (
 		<section className="dock-page" aria-label={conversationWith(other.name)}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("pair")} state="earlier" />
-				<PaneClose onClose={onClose} />
-			</Band>
+			<ThreadBand kind={threadFamily("pair")} state="earlier" onBack={onBack} />
 			<PaneHead
 				// The band says Conversation: the title is whom it was with.
 				title={other.name}

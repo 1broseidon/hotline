@@ -1,19 +1,17 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { ScheduleEntry, ThreadSummary, TranscriptEvent } from "../../generated/contract";
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "../../icons";
+import { ChevronDownIcon, ChevronRightIcon } from "../../icons";
 import { type JobRun, countdown, jobRuns, postingWords, scheduleWords, timeOfDay } from "../../jobRuns";
 import { firstLine } from "../../room";
 import { useThread } from "../../tape";
 import { wire } from "../../wire";
 import { threadFamily } from "../../threadKinds";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import { powersOf, withoutWords } from "../../dock";
 import { ErrorCard } from "../ErrorCard";
 import { Markdown } from "../Markdown";
 import type { ThreadRef } from "../Transcript";
 import { TrailSteps, useHot } from "../transcript/Trail";
-import { BandKind, PaneHead } from "./Pane";
+import { ThreadBand, PaneHead } from "./Pane";
 import { ThreadComposer } from "./ThreadComposer";
 import { Mark, type MarkKind, SectionRule, StateLine, waitsOnPerson } from "./Spine";
 
@@ -36,7 +34,6 @@ export function JobPane({
 	working,
 	onChanged,
 	onBack,
-	onClose,
 }: {
 	open: ThreadRef;
 	row: ThreadSummary | undefined;
@@ -47,7 +44,6 @@ export function JobPane({
 	working: boolean;
 	onChanged(): void;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const id = open.thread;
 	const { events, more, earlier, prompt, cancel, interrupt, close } = useThread(id);
@@ -72,7 +68,6 @@ export function JobPane({
 			onEnd={() => act(close)}
 			onRemove={() => act(() => wire.command("schedule.cancel", { id: id.key }).then(onBack))}
 			onBack={onBack}
-			onClose={onClose}
 			refused={refused}
 			composer={!powersOf("job", ended ? "closed" : "live").say ? null : <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} />}
 		/>
@@ -93,7 +88,6 @@ export function JobPage({
 	onEnd,
 	onRemove,
 	onBack,
-	onClose,
 	refused = null,
 	composer = null,
 	now: fixedNow,
@@ -113,7 +107,6 @@ export function JobPage({
 	/** Takes an ended job off the list; its thread goes with it. */
 	onRemove?(): void;
 	onBack(): void;
-	onClose(): void;
 	refused?: string | null;
 	composer?: ReactNode;
 	/** The time to count down from, for a test; the clock otherwise. */
@@ -128,11 +121,7 @@ export function JobPage({
 	const waitingOn = !ended && !working && job?.awaiting !== undefined ? job.awaiting.join(", ") : undefined;
 	return (
 		<section className="dock-page" aria-label={`Job of ${name}: ${title}`}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("job")} state={ended ? "ended" : working ? "running" : "scheduled"} />
+			<ThreadBand kind={threadFamily("job")} state={ended ? "ended" : working ? "running" : "scheduled"} onBack={onBack}>
 				{working && (
 					<button type="button" className="control btn-quiet px-2 text-sm" title="Stop this run" onClick={onStop}>
 						Stop
@@ -148,8 +137,7 @@ export function JobPage({
 						Remove
 					</button>
 				)}
-				<PaneClose onClose={onClose} />
-			</Band>
+			</ThreadBand>
 			<PaneHead
 				title={title}
 				line={<StateLine word={ended ? "Ended" : working ? "Running now" : waitingOn !== undefined ? `Waiting on ${waitingOn}` : "Scheduled"} time={working && runs[0] !== undefined ? timeOfDay(runs[0].ts) : undefined} />}

@@ -82,7 +82,7 @@ const row: ThreadSummary = { thread: { kind: "pair", key }, personaId: poe.id, w
 
 async function show(events: TranscriptEvent[], workingSides: string[] = [], asides: Aside[] = []) {
 	await act(async () => {
-		root.render(<PairPane threadKey={key} self={poe} other={mack} row={row} events={events} asides={asides} workingSides={workingSides} people={new Map()} onBack={() => {}} onClose={() => {}} />);
+		root.render(<PairPane threadKey={key} self={poe} other={mack} row={row} events={events} asides={asides} workingSides={workingSides} people={new Map()} onBack={() => {}} />);
 	});
 	await act(async () => {
 		await new Promise((done) => setTimeout(done, 0));

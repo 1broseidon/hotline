@@ -8,7 +8,7 @@ import { CAPACITY_FAILURE, quietFailure } from "./failure-notice";
 // task-393: a subagent's pane shows its task, its steps and words live, and its result.
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { runStream, runStateOf, stepCount } = await import("../src/components/thread/RunPane");
 const { stopwatch } = await import("../src/dock");
@@ -128,15 +128,13 @@ async function show(run: RunningSubagent | undefined) {
 	const entry: RosterEntry = { persona: pork, waiting: false, drawing: false, session, ...(run !== undefined ? { subagents: [run] } : {}) };
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: { thread: { kind: "run", key }, title: "Audit side-pane thread rows" } }}
-				onState={() => {}}
-				onClose={() => {}}
+			<ThreadPage
+				open={{ thread: { kind: "run", key }, title: "Audit side-pane thread rows" }}
 				entry={entry}
 				roster={[entry]}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				onOpen={() => {}}
+				onBack={() => {}}
+				onOpenInboxItem={() => {}}
 			/>,
 		);
 	});

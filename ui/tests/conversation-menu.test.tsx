@@ -106,9 +106,10 @@ describe("the key and the pane", () => {
 	let teardown: () => Promise<void>;
 	let restores: (() => void)[];
 	let threads: ThreadSummary[];
+	let sentCommands: string[];
 	const goldie = persona("goldie-menu", "Goldie");
 	const entry = (processes: SessionProcess[] = []): RosterEntry => ({
-		persona: goldie, session: session("goldie-menu", processes), waiting: false, drawing: false,
+		persona: { ...goldie, backendId: "gemini", modelId: "gemini-9" }, session: session("goldie-menu", processes), waiting: false, drawing: false,
 		sides: [{ sideId: "s-remind", title: "Draft the renewal reminders", startedAt: 1, working: true }],
 		subagents: [{ runId: "r-boiler", title: "Compare three boiler services", startedAt: 1 }],
 	});
@@ -130,11 +131,14 @@ describe("the key and the pane", () => {
 			return () => {};
 		}) as Wire["subscribe"]);
 		restores.push(() => subscription.mockRestore());
+		sentCommands = [];
 		const command = spyOn(connection, "command").mockImplementation((async (cmd: string) => {
+			sentCommands.push(cmd);
 			if (cmd === "thread.list") return threads;
 			if (cmd === "inbox.list") return { items: [] };
 			if (cmd === "backends.list") return [];
-			return null;
+			if (cmd === "chapter.start_fresh") return null;
+			throw new Error(`Not in this test: ${cmd}`);
 		}) as Wire["command"]);
 		restores.push(() => command.mockRestore());
 		act = (await import("react")).act;
@@ -198,7 +202,10 @@ describe("the key and the pane", () => {
 					onThread={(thread) => picked.push(thread.key)}
 					onProcess={(id) => picked.push(`process ${id}`)}
 					onAllThreads={() => picked.push("all")}
+					onModel={() => picked.push("model")}
 					onSettings={() => picked.push("settings")}
+					models={[]}
+					onSaid={() => {}}
 				/>,
 			),
 		);
@@ -208,7 +215,7 @@ describe("the key and the pane", () => {
 		expect(pane.querySelector(".menu-head-name")?.textContent).toBe("Goldie");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
-		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Settings"]);
+		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Model", "Settings"]);
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
 		expect(rows[0]?.querySelector(".menu-row-under")?.textContent).toBe("Renewals and the boiler");
 		expect(rows[0]?.getAttribute("aria-current")).toBe("page");
@@ -217,6 +224,97 @@ describe("the key and the pane", () => {
 		expect(rows[1]?.querySelector(".menu-row-live")).not.toBeNull();
 		expect(rows[2]?.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
 		for (const one of rows) await act(async () => one.click());
-		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "settings"]);
+		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "model", "settings"]);
+		// What runs the teammate is said once, on the Model row.
+		expect(rows[6]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
+	});
+
+	test("All threads counts what the teammate was told that the person has not read", async () => {
+		const { MenuPane } = await import("../src/components/MenuPane");
+		const row = { ...entry(), asidesNew: 3 };
+		await act(async () =>
+			root.render(
+				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false} menuKey={null}
+					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+			),
+		);
+		await settle();
+		const all = [...container.querySelectorAll<HTMLButtonElement>("button.menu-row")].find((one) => one.textContent?.startsWith("All threads"))!;
+		expect(all.querySelector(".menu-row-under")?.textContent).toBe("3 new");
+		expect(all.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("lit");
+	});
+
+	test("lying over a narrow window's conversation, the pane carries the count key in its corner to close it", async () => {
+		const { MenuPane } = await import("../src/components/MenuPane");
+		const row = entry();
+		const key = <button type="button" className="menu-key">≡</button>;
+		const draw = (overlay: boolean) =>
+			act(async () =>
+				root.render(
+					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay} menuKey={key}
+						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+				),
+			);
+		await draw(true);
+		expect(container.querySelector(".menu-slot")?.hasAttribute("data-overlay")).toBe(true);
+		expect(container.querySelector("#conversation-menu .menu-key")).not.toBeNull();
+		expect(container.querySelector(".dock-edge")).toBeNull();
+		await draw(false);
+		expect(container.querySelector("#conversation-menu .menu-key")).toBeNull();
+		expect(container.querySelector(".dock-edge")).not.toBeNull();
+	});
+
+	test("a thread in the conversation's place has Back to the conversation, and its verbs stand under the menu's tree while the menu is open", async () => {
+		const { ThreadPage } = await import("../src/components/ThreadPage");
+		const { ThreadPlace } = await import("../src/components/thread/Pane");
+		threads = [{ ...reminders, working: false }];
+		const row = entry();
+		const slot = document.createElement("div");
+		document.body.append(slot);
+		const backs: number[] = [];
+		const draw = (verbs: HTMLElement | null) =>
+			act(async () =>
+				root.render(
+					<ThreadPlace.Provider value={{ menuKey: <span className="the-key" />, verbs }}>
+						<ThreadPage open={{ thread: { kind: "side", key: "s-remind" }, title: "Draft the renewal reminders" }} entry={row} roster={[row]} onOpen={() => {}} onBack={() => backs.push(1)} onOpenInboxItem={() => {}} />
+					</ThreadPlace.Provider>,
+				),
+			);
+		await draw(slot);
+		await settle();
+		const back = container.querySelector<HTMLButtonElement>(".band .menu-back")!;
+		expect(back.textContent).toBe("Conversation");
+		expect(back.getAttribute("aria-label")).toBe("Back to the conversation");
+		expect(container.querySelector(".band .the-key")).not.toBeNull();
+		expect(slot.querySelector('button[title="End this thread"]')?.hasAttribute("data-danger")).toBe(true);
+		expect(container.querySelector('.band button[title="End this thread"]')).toBeNull();
+		// The menu closed, they stay reachable in the band.
+		await draw(null);
+		expect(container.querySelector('.band button[title="End this thread"]')).not.toBeNull();
+		await act(async () => back.isConnected && back.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".band .menu-back")!.click());
+		expect(backs.length).toBeGreaterThan(0);
+		slot.remove();
+	});
+
+	test("the Settings page holds the teammate's Inbox and New chapter, as the band's teammate menu did", async () => {
+		const { MenuPageView } = await import("../src/components/MenuPages");
+		const row = entry();
+		const pages: unknown[] = [];
+		await act(async () =>
+			root.render(
+				<MenuPageView page={{ kind: "settings" }} entry={row} roster={[row]} jobs={[]} models={[]} menuKey={null} onPage={(page) => pages.push(page)} onBack={() => {}} onSaid={() => {}} onProviders={() => {}}
+					onOpenThread={() => {}} onOpenTeammateThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} onAskLoop={() => {}} onDeleted={() => {}} />,
+			),
+		);
+		await settle();
+		expect(container.querySelector(".menu-page")?.getAttribute("aria-label")).toBe("Goldie's settings");
+		expect(container.querySelector(".band .menu-back")?.textContent).toBe("Settings");
+		const rowNamed = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("button.group-row")].find((one) => one.textContent === name)!;
+		await act(async () => rowNamed("Inbox").click());
+		expect(pages).toEqual([{ kind: "inbox", from: { kind: "settings" } }]);
+		await act(async () => rowNamed("New chapter").click());
+		expect(sentCommands).toContain("chapter.start_fresh");
+		expect(container.textContent).toContain("Remove teammate…");
 	});
 });

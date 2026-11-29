@@ -83,14 +83,6 @@ export function chordKeys(id: string): string {
 	return chord === undefined ? "" : withCurrentKeys(chord).keys;
 }
 
-/** The compact mark the overflow menu uses: ⌘I on a Mac, ⌃I elsewhere, not Ctrl+I. */
-export function chordGlyph(id: string): string {
-	const keys = chordKeys(id);
-	const prefix = `${MOD}+`;
-	if (!keys.startsWith(prefix)) return keys;
-	return `${MAC ? "\u2318" : "\u2303"}${keys.slice(prefix.length)}`;
-}
-
 /**
  * Which row this key is, or null. Digit seats return `teammate-1`…`teammate-9`
  * so the handler can pick a rail slot without a second table.

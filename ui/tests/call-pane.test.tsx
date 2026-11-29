@@ -65,7 +65,6 @@ async function draw(props: Props = {}) {
 				onEnd={() => (ended += 1)}
 				onOpenThread={(open) => opened.push(open)}
 				onBack={() => {}}
-				onClose={() => {}}
 				composer={<textarea aria-label="Message" />}
 				{...props}
 			/>,

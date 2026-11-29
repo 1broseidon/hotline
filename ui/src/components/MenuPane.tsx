@@ -11,7 +11,10 @@ import { Scroll } from "../ui/Scroll";
 import { faceBlinks, isWorking } from "../activity";
 import { useRoomRead } from "../roomReads";
 import { wire, type RosterEntry } from "../wire";
+import type { ConfigChoice } from "../generated/contract";
+import { modelWords } from "./ModelPicker";
 import { PaneEdge } from "./PaneEdge";
+import { useModelChoices } from "./Pickers";
 import { PlanGauge } from "./PlanGauge";
 
 /** The menu pane's id: the count key says it controls it. */
@@ -84,7 +87,8 @@ export function MenuPane({
 	onAllThreads,
 	onModel,
 	onSettings,
-	modelLine,
+	models,
+	onSaid,
 }: {
 	entry: RosterEntry;
 	roster: readonly RosterEntry[];
@@ -103,11 +107,12 @@ export function MenuPane({
 	onThread(row: MenuThread): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
-	/** Opens the Model page; the row is left out without it. */
-	onModel?: (() => void) | undefined;
+	onModel(): void;
 	onSettings(): void;
-	/** What runs the teammate, said once on the Model row: "Opus 5.5 · High". */
-	modelLine?: string | undefined;
+	/** The room's models, for what the Model row says runs the teammate. */
+	models: ConfigChoice[];
+	/** Where a refusal from the desk goes, for the conversation to say. */
+	onSaid(said: string | null): void;
 }) {
 	const { persona, session } = entry;
 	return (
@@ -127,7 +132,8 @@ export function MenuPane({
 						onAllThreads={onAllThreads}
 						onModel={onModel}
 						onSettings={onSettings}
-						modelLine={modelLine}
+						models={models}
+						onSaid={onSaid}
 						working={isWorking(session)}
 					/>
 				)}
@@ -148,7 +154,8 @@ function MenuRoot({
 	onAllThreads,
 	onModel,
 	onSettings,
-	modelLine,
+	models,
+	onSaid,
 	working,
 }: {
 	entry: RosterEntry;
@@ -160,9 +167,10 @@ function MenuRoot({
 	onThread(row: MenuThread): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
-	onModel?: (() => void) | undefined;
+	onModel(): void;
 	onSettings(): void;
-	modelLine?: string | undefined;
+	models: ConfigChoice[];
+	onSaid(said: string | null): void;
 	working: boolean;
 }) {
 	const { persona, session } = entry;
@@ -178,6 +186,8 @@ function MenuRoot({
 	// The computer is looked for again when a turn moves or its setup ends, not only at the slow tick.
 	const screen = useComputerViewer(persona.id, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
 	const blinking = faceBlinks(entry);
+	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
+	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
 	const fresh = entry.asidesNew ?? 0;
 	// The plan's card names the agent the login is for; opening it asks for a fresh reading, which the core takes only when it is old.
 	const backends = useRoomRead("backends.list", "", true);
@@ -234,11 +244,9 @@ function MenuRoot({
 								</li>
 							)
 						)}
-						{onModel !== undefined && (
-							<li>
-								<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
-							</li>
-						)}
+						<li>
+							<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
+						</li>
 						<li>
 							<MenuRow icon={<PersonIcon />} title="Settings" onPress={onSettings} />
 						</li>
@@ -247,7 +255,6 @@ function MenuRoot({
 			</Scroll>
 			<div className="menu-foot">
 				<PlanGauge
-					face="bar"
 					plan={session.planUsage}
 					agent={agentName}
 					mark={harnessMark(persona.backendId)}

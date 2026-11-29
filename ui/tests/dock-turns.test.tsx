@@ -6,7 +6,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { BURST_MS } = await import("../src/tape");
 
@@ -134,15 +134,13 @@ async function show(pane: Persona, working: boolean | null) {
 	const all = roster(working);
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: { thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" } }}
-				onState={() => {}}
-				onClose={() => {}}
-				entry={all.find((one) => one.persona.id === pane.id) ?? null}
+			<ThreadPage
+				open={{ thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" }}
+				entry={all.find((one) => one.persona.id === pane.id)!}
 				roster={all}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				onOpen={() => {}}
+				onBack={() => {}}
+				onOpenInboxItem={() => {}}
 			/>,
 		);
 	});

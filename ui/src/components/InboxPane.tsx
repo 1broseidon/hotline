@@ -5,7 +5,7 @@ import type { Person } from "../avatars";
 import { type InboxSent, itemsOf, newerIn, sortedFacts, stateWord, TOPIC_GROUPS, type Topic, topicLine, topicMark, topicMatches, topicsOf, toWords, type TurnInboxRow, useInbox } from "../inbox";
 import { onTablistKey } from "../ui/Menu";
 import { Band } from "../ui/Band";
-import { PaneClose } from "../ui/PaneClose";
+import { PageBack } from "../ui/PaneClose";
 import { Scroll } from "../ui/Scroll";
 import { SectionRule, SpineHead } from "./thread/Spine";
 
@@ -43,7 +43,7 @@ export function InboxList({
 	onTab,
 	onQuery,
 	onOpenItem,
-	onClose,
+	onBack,
 }: {
 	/** Whose inbox: the teammate open beside it. */
 	name: string;
@@ -57,7 +57,8 @@ export function InboxList({
 	onQuery(query: string): void;
 	/** Opens the topic this item is in, at that item: a row opens its topic at the top. */
 	onOpenItem(itemId: string): void;
-	onClose(): void;
+	/** Back to the menu, or the page the inbox was opened from. */
+	onBack(): void;
 }) {
 	// Times of day and days, never a running count: a minute is fine enough.
 	const now = useNow(60_000);
@@ -120,8 +121,7 @@ export function InboxList({
 	return (
 		<section className="dock-page" aria-label={`${name}'s inbox`}>
 			<Band>
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Inbox</h2>
-				<PaneClose onClose={onClose} />
+				<PageBack onBack={onBack} title="Inbox" />
 			</Band>
 			<SpineHead className="spine-head-list">
 				<div className="list-search">

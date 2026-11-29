@@ -1,15 +1,13 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { ThreadId, ThreadSummary, TranscriptEvent } from "../../generated/contract";
 import { glance } from "../../glance";
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon } from "../../icons";
+import { ChevronDownIcon, ChevronRightIcon } from "../../icons";
 import { powersOf } from "../../dock";
 import { useRoomRead } from "../../roomReads";
 import type { Block, Step } from "../../scheduledRuns";
 import { type Streaming, useThread } from "../../tape";
 import { clockWords, threadFamily } from "../../threadKinds";
 import { heardOnce, toBlocks, withStreaming } from "../../transcriptFolds";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import { liveName } from "../../useFor";
 import { startCall, useCall, useCallSnapshot } from "../../voice/call";
 import { wire } from "../../wire";
@@ -18,7 +16,7 @@ import { Markdown } from "../Markdown";
 import { SentFiles } from "../SentFile";
 import type { ThreadRef } from "../Transcript";
 import { TrailSteps, useHot } from "../transcript/Trail";
-import { BandKind, LiveStream, PaneHead } from "./Pane";
+import { ThreadBand, LiveStream, PaneHead } from "./Pane";
 import { ThreadComposer } from "./ThreadComposer";
 import { Mark, SectionRule, StateLine } from "./Spine";
 
@@ -56,7 +54,6 @@ export function CallPane({
 	onChanged,
 	onOpen,
 	onBack,
-	onClose,
 }: {
 	open: ThreadRef;
 	row: ThreadSummary | undefined;
@@ -66,7 +63,6 @@ export function CallPane({
 	onChanged(): void;
 	onOpen(open: ThreadRef): void;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const id = open.thread;
 	const { events, streaming, more, earlier, prompt, interrupt } = useThread(id);
@@ -117,7 +113,6 @@ export function CallPane({
 			{...(live && !here ? { onCall: () => void startCall(undefined, { personaId: teammate.id, name: teammate.name, thread: id }).catch(refuse) } : {})}
 			onOpenThread={onOpen}
 			onBack={onBack}
-			onClose={onClose}
 			refused={refused}
 			open={powersOf("call", state).say}
 			composer={powersOf("call", state).say ? <ThreadComposer thread={id} name={teammate.name} working={working} prompt={prompt} interrupt={interrupt} /> : null}
@@ -161,7 +156,6 @@ export function CallPage({
 	onCall,
 	onOpenThread,
 	onBack,
-	onClose,
 	refused = null,
 	composer = null,
 	now: fixedNow,
@@ -191,7 +185,6 @@ export function CallPage({
 	onCall?(): void;
 	onOpenThread?(open: ThreadRef): void;
 	onBack(): void;
-	onClose(): void;
 	refused?: string | null;
 	composer?: ReactNode;
 	/** The time to count from, for a test; the clock otherwise. */
@@ -205,11 +198,7 @@ export function CallPage({
 	const blocks = useMemo(() => withStreaming(written, streaming), [written, streaming]);
 	return (
 		<section className="dock-page" aria-label={`Call with ${name}: ${title}`}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("call")} state={live ? "live" : "ended"} />
+			<ThreadBand kind={threadFamily("call")} state={live ? "live" : "ended"} onBack={onBack}>
 				{onCall !== undefined && (
 					<button type="button" className="control btn-quiet px-2 text-sm" title="Take this call here" onClick={onCall}>
 						Call
@@ -220,8 +209,7 @@ export function CallPage({
 						End call
 					</button>
 				)}
-				<PaneClose onClose={onClose} />
-			</Band>
+			</ThreadBand>
 			{/* A call not yet named is headed by who it is with: the band above already says Call. */}
 			<PaneHead
 				title={unnamed ? name : title}

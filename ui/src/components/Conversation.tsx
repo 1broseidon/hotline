@@ -1,32 +1,23 @@
 import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, ConfigChoice, Persona, ScheduledJob, SessionProcess, ThreadId, TranscriptEvent } from "../generated/contract";
-import { type Activity, awaitingSubagents, faceBlinks, isWorking, processLabel, shownState } from "../activity";
-import { liveThreads } from "../liveThreads";
-import { nameIn, useJobs, useThreadRows } from "../threadRows";
-import { chordGlyph } from "../chords";
+import type { Attachment, Persona, TranscriptEvent } from "../generated/contract";
+import { type Activity, awaitingSubagents, isWorking, shownState } from "../activity";
+import { nameIn } from "../threadRows";
 import { openComputer, useComputerViewer } from "../computer";
-import { ClockIcon, ComputerIcon, ProgressRing, WarningIcon } from "../icons";
+import { WarningIcon } from "../icons";
 import { type Call as CallSession, useCall, useCallSnapshot } from "../voice/call";
 import { carry } from "../serverFiles";
 import { sends, unlanded, useReturned, useSends } from "../sends";
-import { scheduleSummary } from "../room";
-import { dmOf, sameThread, useThread } from "../tape";
+import { dmOf, useThread } from "../tape";
 import { useAsides, withAsides } from "../asides";
-import { inboxWork, itemsOf, useInbox, useInboxWork } from "../inbox";
+import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { usePeople } from "../avatars";
 import { glowOf } from "../bubbles";
 import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
-import { harnessMark } from "../ui/Mark";
-import { MenuButton, type MenuEntry } from "../ui/Menu";
-import { useNarrow } from "../narrow";
-import { useRoomRead } from "../roomReads";
 import { wire, type RosterEntry } from "../wire";
 import { BrowserPip } from "./BrowserPip";
 import { CallStatus } from "./Call";
 import { Composer, isDown } from "./Composer";
-import { SessionPickers } from "./Pickers";
-import { PlanGauge } from "./PlanGauge";
 import { Starters, untouched } from "./Starters";
 import { AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
 import { collaborationAsk } from "./transcript/Asks";
@@ -34,10 +25,10 @@ import { InboxRows } from "./transcript/InboxLines";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
 /**
- * One teammate's conversation: the band naming them, with their model and
- * effort, the transcript, the composer, and the search over it. The name
- * opens their pane beside it. A picker's refusal comes back up as `said`
- * for the band to say. Keyed by teammate above, so switching
+ * One teammate's conversation: the band, with the count key that opens the
+ * conversation's menu, the transcript and the composer. A refusal from the
+ * menu's Model page comes back up as `said` for the conversation to say.
+ * Keyed by teammate above, so switching
  * tears the tape subscription down and puts up another rather than folding
  * two conversations into one column.
  *
@@ -75,27 +66,16 @@ export type FromPane = { at: number } & ({ kind: "follow"; aboutItem: string; qu
 export function Conversation({
 	entry,
 	roster,
-	jobs,
 	said,
-	inspectorOpen,
 	focus,
-	onToggleInspector,
-	onOpenSchedules,
-	onDelete,
 	onOpenThread,
 	onOpenThreadList,
-	onOpenInbox,
 	onOpenInboxItem,
 	onOpenWork,
 	workOpen,
-	onOpenProcess,
-	processOpen,
-	threadOpen,
 	railOpen = true,
 	dock,
 	fromPane,
-	models,
-	onSaid,
 	onCall,
 	onHangUp,
 	callBar,
@@ -105,10 +85,6 @@ export function Conversation({
 	/** The count key that opens the conversation's menu, at the band's right. */
 	menuKey?: ReactNode;
 	entry: RosterEntry;
-	/** The room's models, for the model picker in the band. */
-	models: ConfigChoice[];
-	/** Where the band's model or effort picker hands a refusal. */
-	onSaid(said: string | null): void;
 	/** Rings this teammate, where the desk can put a call through to them. */
 	onCall?: (() => void) | undefined;
 	/** Ends the call, while one with this teammate is live. */
@@ -118,32 +94,19 @@ export function Conversation({
 	/** Opens Settings › Providers, where a teammate with no provider is fixed. */
 	onProviders(): void;
 	roster: RosterEntry[];
-	jobs: ScheduledJob[];
 	/** What the band's model or effort picker was refused with, or nothing. */
 	said: string | null;
-	inspectorOpen: boolean;
 	focus: { eventId: string; at: number } | null;
-	onToggleInspector(): void;
-	onOpenSchedules(): void;
-	onDelete(): void;
-	/** Opens a thread, of any kind, in the right-hand pane. */
+	/** Opens a thread, of any kind, in the conversation's place. */
 	onOpenThread(thread: ThreadRef): void;
-	/** Opens the right-hand pane on this teammate's list of threads. */
+	/** Opens the menu's All threads page. */
 	onOpenThreadList(): void;
-	/** Opens the right-hand pane on this teammate's inbox. */
-	onOpenInbox(): void;
-	/** Opens one inbox item in the right-hand pane. */
+	/** Opens one inbox item on the menu's inbox page. */
 	onOpenInboxItem(itemId: string): void;
-	/** Opens a turn's work beside the conversation; see Transcript's `onOpenWork`. */
+	/** Opens a turn's path and steps, a page of the menu; see Transcript's `onOpenWork`. */
 	onOpenWork(blockId: string | null): void;
-	/** Which turn's work is open beside it, if any. */
+	/** Which turn's path is open in the menu, if any. */
 	workOpen: string | null | undefined;
-	/** Opens a running process's card where a turn's work opens. */
-	onOpenProcess(processId: string): void;
-	/** Which process's card is open, if any. */
-	processOpen: string | undefined;
-	/** Which thread is open in the right-hand pane, if any. */
-	threadOpen: ThreadId | undefined;
 	/** The rail is out with names and names the teammate in its selected row; closed or faces only, the band names it. */
 	railOpen?: boolean;
 	/** The peek: a turn of work as a glance, standing up out of the composer over the conversation. */
@@ -155,10 +118,6 @@ export function Conversation({
 	/* A turn open only for its subagents reads as done; see `shownState`. */
 	const state = shownState(session);
 	const people = usePeople(roster);
-	const opened = (thread: ThreadId) => threadOpen !== undefined && sameThread(threadOpen, thread);
-	/* Beside the state, never part of it: idle with a server up reads idle. */
-	const processes = session.processes ?? [];
-	const cornered = processes.length > 0;
 	const personaId = persona.id;
 	const { events, streaming, loaded, pulling, more: olderOnDesk, earlier } = useThread(dmOf(personaId));
 	const [replying, setReplyingTo] = useState<ReplyTarget | null>(null);
@@ -243,15 +202,6 @@ export function Conversation({
 	 * at their times; the core never writes them into this conversation. */
 	const asides = useAsides(personaId, entry);
 	const told = useMemo(() => withAsides(events, asides ?? [], olderOnDesk), [events, asides, olderOnDesk]);
-	/* Work taking an inbox item started: a work thread wherever it is listed, never a handoff. */
-	const work = useInboxWork(personaId);
-	/* What runs in the session, which the composer counts and lists: the Threads list's Live group, from the rows it reads. */
-	const { rows: listed } = useThreadRows(entry);
-	const scheduled = useJobs(personaId);
-	const live = useMemo(
-		() => liveThreads({ listed, roster, entry, jobs: scheduled, nameOf: (id) => nameIn(roster, listed, id), now: Date.now(), inboxWork: work }),
-		[listed, roster, entry, scheduled, work],
-	);
 	/* What the card in the composer names when a colleague's message prompted it. */
 	const inbox = useInbox(personaId);
 	const askRows = useMemo(() => {
@@ -374,9 +324,7 @@ export function Conversation({
 	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice);
 	return (
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
-			<ConversationBand {...{ entry, roster, jobs, models, onSaid, inspectorOpen, onToggleInspector,
-				onOpenSchedules, onDelete, onOpenThreadList, onOpenInbox, callBar,
-				pulling, openScreen, setRefused, onProviders, railOpen, menuKey }} />
+			<ConversationBand {...{ entry, roster, callBar, railOpen, menuKey }} />
 
 			{notice !== null && (
 				<p
@@ -402,7 +350,6 @@ export function Conversation({
 					onMark={setMark}
 					workingCalls={entry.workingCalls}
 					workingSides={workingSides}
-					cornered={cornered}
 					focus={focus}
 					onReply={setReplying}
 					onReact={react}
@@ -468,97 +415,23 @@ export function Conversation({
 						setReplying(null);
 						setFollowing(null);
 					}}
-					threads={{
-						rows: live,
-						fresh: entry.asidesNew,
-						isOpen: (thread) => opened(thread.open.thread),
-						onOpen: (thread) => onOpenThread(thread.open),
-						onAll: onOpenThreadList,
-					}}
-					{...(cornered
-						? { corner: <ProcessChips processes={processes} opened={(processId) => processId === processOpen} onOpen={onOpenProcess} /> }
-						: {})}
 				/>
 			</div>
 		</section>
 	);
 }
 
-/** The header follows room state and controls, independently of streamed body changes. */
+/**
+ * The conversation's band: who this is where the rail does not say it, the
+ * call to this teammate while there is one, and at the right the count key
+ * that opens the conversation's menu, where the model, the computer, the
+ * plan, the threads and the teammate's settings are (owner's answers,
+ * 2026-11-29). It follows room state, independently of streamed body changes.
+ */
 const ConversationBand = memo(function ConversationBand({
-	entry, roster, jobs, models, onSaid, inspectorOpen, onToggleInspector,
-	onOpenSchedules, onDelete, onOpenThreadList, onOpenInbox, callBar,
-	pulling, openScreen, setRefused, onProviders, railOpen, menuKey,
-}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "jobs" | "models" | "onSaid" | "inspectorOpen"
-	| "onToggleInspector" | "onOpenSchedules" | "onDelete" | "onOpenThreadList" | "onOpenInbox"
-	| "callBar" | "onProviders" | "railOpen" | "menuKey"> & {
-	pulling: { done: number; total: number } | null;
-	openScreen: (() => void) | undefined;
-	setRefused(message: string | null): void;
-}) {
-	const { persona, session } = entry;
-	const personaId = persona.id;
-	const [chapterBusy, setChapterBusy] = useState(false);
-
-	/* Success is the tape: the marker is superseded in place and the title
-	 * lands on its line. Only a refusal needs a sentence here. */
-	const startChapter = useCallback(() => {
-		setRefused(null);
-		setChapterBusy(true);
-		void wire
-			.command("chapter.start_fresh", { personaId })
-			.catch((error: Error) => setRefused(error.message))
-			.finally(() => setChapterBusy(false));
-	}, [personaId, setRefused]);
-	const scheduleDetail = scheduleSummary(jobs, persona.backgroundWork === true, (id) => roster.find((one) => one.persona.id === id)?.persona.name ?? id);
-
-	// The plan gauge's card names the agent the login is for; opening it
-	// asks for a fresh reading, which the core takes only when it is old.
-	const backends = useRoomRead("backends.list", "", true);
-	const agentName = backends?.find((one) => one.id === persona.backendId)?.name ?? (persona.backendId === "hotline" ? "Hotline Agent" : persona.backendId);
-	const refreshPlan = useCallback(() => {
-		void wire.command("plan.refresh", { personaId }).catch(() => {});
-	}, [personaId]);
-
-	/* A narrow band keeps the name and its keys; the schedule line folds into
-	 * the More menu, one press further away, rather than a band that clips it. */
-	const narrow = useNarrow();
-	const folded: MenuEntry[] = [];
-	if (narrow && jobs.length > 0) {
-		folded.push({
-			kind: "item",
-			id: "schedules",
-			text: jobs.length === 1 ? "1 scheduled" : `${jobs.length} scheduled`,
-			detail: scheduleDetail,
-			onSelect: onOpenSchedules,
-		});
-	}
-
-	const actions = [
-		...folded,
-		...teammateActions({
-			inspectorOpen,
-			chapterBusy,
-			unseen: entry.asidesNew ?? 0,
-			onToggleInspector,
-			onStartChapter: startChapter,
-			onOpenThreadList,
-			onOpenInbox,
-					onDelete,
-		}),
-	];
-	// The face at the top of the conversation blinks by the rail's rule; the
-	// mark beside the composer moves as it always has.
-	const blinking = faceBlinks(entry);
-	const teammate = {
-		name: persona.name,
-		goal: persona.goal,
-		face: (size: number) => <Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} />,
-		working: isWorking(session),
-		blinking,
-		actions,
-	};
-
+	entry, roster, callBar, railOpen, menuKey,
+}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "railOpen" | "menuKey">) {
+	const { persona } = entry;
 	// The call on the line, when it is to this teammate: its face then leads the call card.
 	const liveCall = useCall();
 	const ourCall = callBar !== undefined && liveCall !== null && liveCall.target?.personaId === persona.id ? liveCall : null;
@@ -575,71 +448,7 @@ const ConversationBand = memo(function ConversationBand({
 						<span className="min-w-0 shrink truncate pl-1 text-lg font-semibold text-ink">{persona.name}</span>
 					)}
 					{ourCall !== null && <CallStatus call={ourCall} roster={roster} />}
-	
 					<span className="min-w-0 flex-1" />
-	
-
-					{jobs.length > 0 && !narrow && (
-						<button
-							type="button"
-							className="control btn-quiet gap-1.5 px-2 text-sm"
-							title="Schedules"
-							aria-label={`${jobs.length} scheduled, ${scheduleDetail}`}
-							onClick={onOpenSchedules}
-						>
-							<ClockIcon className="text-ink-3" />
-							{jobs.length === 1 ? "1 scheduled" : `${jobs.length} scheduled`}
-							<span className="text-ink-3">{scheduleDetail}</span>
-						</button>
-					)}
-	
-					{/* The plan's gauge, while the teammate's login has a reading:
-					 * weekly outside, 5-hour inside, its card the plan's lines. */}
-					<PlanGauge
-						plan={session.planUsage}
-						agent={agentName}
-						mark={harnessMark(persona.backendId)}
-						onOpen={refreshPlan}
-					/>
-					{/* A computer on its way fills in where its button will be; the
-					 * conversation carries on around it. */}
-					{pulling !== null ? (
-						<span
-							role="progressbar"
-							className="control btn-icon text-ink-3"
-							title={pulling.total > 0 ? `Computer setup · ${Math.round((pulling.done / pulling.total) * 100)}%` : "Computer setup"}
-							aria-label="Setting up the teammate's computer"
-							aria-valuemin={0}
-							aria-valuemax={100}
-							{...(pulling.total > 0 ? { "aria-valuenow": Math.round((pulling.done / pulling.total) * 100) } : {})}
-						>
-							<ProgressRing value={pulling.total > 0 ? pulling.done / pulling.total : null} />
-						</span>
-					) : openScreen !== undefined && (
-						<button
-							type="button"
-							className="control btn-icon"
-							title="Open the teammate's computer"
-							aria-label="Open the teammate's computer"
-							onClick={openScreen}
-						>
-							<ComputerIcon />
-						</button>
-					)}
-					{/* One pill in the corner: the model, its effort and the teammate's
-					 * face, which blinks while it works (a face with no eyes-shut
-					 * picture has a beating dot instead). Its menu is who the teammate
-					 * is, what it runs on, and its actions: Settings, New chapter,
-					 * Threads, Remove. */}
-					<SessionPickers
-						key={persona.id}
-						entry={entry}
-						models={models}
-						onSaid={onSaid}
-						onAddAccount={onProviders}
-						teammate={teammate}
-						compact={narrow}
-					/>
 					{menuKey}
 				</Band>
 				{callBar}
@@ -647,99 +456,6 @@ const ConversationBand = memo(function ConversationBand({
 	);
 });
 
-/**
- * The teammate's own actions, under who it is and what it runs on in the
- * pill's menu: Settings, New chapter, Threads with how many asides the
- * person has not seen, and Remove under a rule. Four words, as the board's
- * label rule asks (decision ui.tooltip-length): the rest lives where it is
- * used, not in this menu.
- */
-export function teammateActions({
-	inspectorOpen,
-	chapterBusy,
-	unseen,
-	onToggleInspector,
-	onStartChapter,
-	onOpenThreadList,
-	onOpenInbox,
-	onDelete,
-}: {
-	inspectorOpen: boolean;
-	chapterBusy: boolean;
-	unseen: number;
-	onToggleInspector(): void;
-	onStartChapter(): void;
-	onOpenThreadList(): void;
-	/** The teammate's inbox in the pane; left out where there is no pane for it. */
-	onOpenInbox?: (() => void) | undefined;
-	onDelete(): void;
-}): MenuEntry[] {
-	return [
-		{ kind: "item", id: "teammate", text: "Settings", checked: inspectorOpen, shortcut: chordGlyph("teammate"), onSelect: onToggleInspector },
-		{ kind: "item", id: "chapter", text: "New chapter", disabled: chapterBusy, onSelect: onStartChapter },
-		// Asides are rows of the list, so its new ones are counted here.
-		{ kind: "item", id: "side-list", text: "Threads", ...(unseen > 0 ? { detail: `${unseen} new` } : {}), onSelect: onOpenThreadList },
-		// The inbox beside it, with no count: what a teammate has not read is its work, not the person's mail.
-		...(onOpenInbox !== undefined ? [{ kind: "item" as const, id: "inbox", text: "Inbox", onSelect: onOpenInbox }] : []),
-		{ kind: "rule" },
-		{ kind: "item", id: "delete", text: "Remove", danger: true, onSelect: onDelete },
-	];
-}
-
-/**
- * Commands the teammate left running past its turns — a server, a watcher —
- * at the composer's corner. One is named by its short
- * command, several are counted with a menu, and each opens a card with its
- * output and Stop. They are only what the session lists, and go when the
- * process does.
- */
-export function ProcessChips({
-	processes,
-	opened,
-	onOpen,
-}: {
-	processes: SessionProcess[];
-	/** Whether a process's card is the one open. */
-	opened(processId: string): boolean;
-	onOpen(processId: string): void;
-}) {
-	if (processes.length === 1) {
-		const process = processes[0]!;
-		return (
-			<button
-				type="button"
-				className="control btn btn-sm min-w-0 shrink gap-1.5"
-				title="Running process"
-				aria-label={`Running process: ${process.title}`}
-				aria-pressed={opened(process.id)}
-				onClick={() => onOpen(process.id)}
-			>
-				<span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-				<span className="truncate">{processLabel(process.title)}</span>
-			</button>
-		);
-	}
-	return (
-		<MenuButton
-			className="control btn btn-sm shrink-0 gap-1.5"
-			label={`${processes.length} processes running`}
-			title="Running processes"
-			entries={processes.map((process) => ({
-				kind: "item",
-				id: process.id,
-				text: processLabel(process.title),
-				detail: process.title,
-				checked: opened(process.id),
-				onSelect: () => onOpen(process.id),
-			}))}
-		>
-			<span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-			{`${processes.length} processes`}
-		</MenuButton>
-	);
-}
-
-/** The model Hotline Agent starts on: see `model_for` in the core. */
 /**
  * On a call to this teammate its face fills the call card's height beside
  * the name and the call's row, ringed green while the line is live and

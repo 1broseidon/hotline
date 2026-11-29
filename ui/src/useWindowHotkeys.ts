@@ -3,7 +3,8 @@ import { chatWindow } from "./chatWindow";
 import { matchChord } from "./chords";
 import type { OpenWork } from "./components/Work";
 import { activeDeskId, allDesks, deskFilter } from "./desks";
-import { dockBack } from "./dock";
+import { type MenuPage, pageBack } from "./menu";
+import type { ThreadRef } from "./components/Transcript";
 import { hotkeyRegistrar, onHotkey, useHotkeys, useRecording, type HotkeyId, type KeyState } from "./hotkeys";
 import { listenMenu, openLink, showWindow } from "./native";
 import { shownTeam, teamOrder } from "./pins";
@@ -25,18 +26,19 @@ export function useWindowHotkeys({
 	selected,
 	pane,
 	setPane,
-	dock,
-	setDock,
-	closeDock,
-	inspector,
-	setInspector,
+	thread,
+	backToConversation,
+	page,
+	setPage,
+	menuShown,
+	closeMenu,
 	workOf,
 	closeWork,
 	select,
 	closePane,
 	togglePane,
 	newTeammate,
-	toggleInspector,
+	toggleSettings,
 	toggleRail,
 	setSearchAsk,
 	setSettingsSection,
@@ -47,15 +49,22 @@ export function useWindowHotkeys({
 	callTeammate,
 }: Pick<
 	Navigation,
-	"selectedId" | "pane" | "setPane" | "dock" | "setDock" | "inspector" | "setInspector" | "select" | "closePane" | "togglePane" | "newTeammate" | "setSettingsSection"
+	"selectedId" | "pane" | "setPane" | "select" | "closePane" | "togglePane" | "newTeammate" | "setSettingsSection"
 > & {
 	roster: RosterEntry[];
 	elsewhere: Record<string, RosterEntry[]>;
 	selected: RosterEntry | null;
-	closeDock(): void;
+	/** The thread in the conversation's place, and the way back from it. */
+	thread: ThreadRef | null;
+	backToConversation(): void;
+	/** The menu's page, and whether the menu shows. */
+	page: MenuPage | null;
+	setPage(page: MenuPage | null): void;
+	menuShown: boolean;
+	closeMenu(): void;
 	workOf: OpenWork | undefined;
 	closeWork(personaId: string): void;
-	toggleInspector(schedules?: boolean): void;
+	toggleSettings(schedules?: boolean): void;
 	toggleRail(): void;
 	setSearchAsk: Dispatch<SetStateAction<number>>;
 	calling: boolean;
@@ -72,7 +81,7 @@ export function useWindowHotkeys({
 
 	// Chords live in chords.ts so Help cannot list a key the window does
 	// not hear. Escape closes whatever is on top: the search, then a pane,
-	// then the inspector.
+	// then the menu's page and the menu, then a thread in the conversation's place.
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			const chord = matchChord(event);
@@ -82,22 +91,28 @@ export function useWindowHotkeys({
 					closePane();
 					return;
 				}
-				if (dock !== null && !(event.target as HTMLElement | null)?.closest("textarea, input")) {
-					// One step back, then out: an object to what was open, a thread to the list, the list to the window.
+				const typing = (event.target as HTMLElement | null)?.closest("textarea, input") != null;
+				if (typing) return;
+				// One step at a time: a page of the menu back to the menu, then the menu away, then the
+				// thread in the conversation's place back to the conversation, then the command's card.
+				if (menuShown && page !== null) {
 					event.preventDefault();
-					const back = dockBack(dock);
-					if (back !== null) setDock(back);
-					else closeDock();
+					setPage(pageBack(page));
 					return;
 				}
-				if (selectedId !== null && workOf !== undefined && !(event.target as HTMLElement | null)?.closest("textarea, input")) {
+				if (menuShown) {
+					event.preventDefault();
+					closeMenu();
+					return;
+				}
+				if (thread !== null) {
+					event.preventDefault();
+					backToConversation();
+					return;
+				}
+				if (selectedId !== null && workOf !== undefined) {
 					event.preventDefault();
 					closeWork(selectedId);
-					return;
-				}
-				if (inspector && !(event.target as HTMLElement | null)?.closest("textarea, input")) {
-					event.preventDefault();
-					setInspector(false);
 					return;
 				}
 				return;
@@ -118,7 +133,7 @@ export function useWindowHotkeys({
 			if (chord === "teammate") {
 				if (selectedId === null) return;
 				event.preventDefault();
-				if (takeChord()) toggleInspector();
+				if (takeChord()) toggleSettings();
 				return;
 			}
 			if (chord === "search") {
@@ -140,7 +155,7 @@ export function useWindowHotkeys({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [selectedId, pane, dock, inspector, workOf, closeWork, select, seatOf, closePane, setDock, closeDock, setInspector, togglePane, newTeammate, toggleInspector, toggleRail, setSearchAsk]);
+	}, [selectedId, pane, thread, backToConversation, page, setPage, menuShown, closeMenu, workOf, closeWork, select, seatOf, closePane, togglePane, newTeammate, toggleSettings, toggleRail, setSearchAsk]);
 
 	useEffect(() => {
 		// The menu bar acts on the main window, never a chat beside it.
@@ -159,7 +174,7 @@ export function useWindowHotkeys({
 				return;
 			}
 			if (id === "teammate") {
-				if (takeChord()) toggleInspector();
+				if (takeChord()) toggleSettings();
 				return;
 			}
 			if (id === "search") {
@@ -181,7 +196,7 @@ export function useWindowHotkeys({
 				if (row) select(row.entry.persona.id, row.deskId);
 			}
 		});
-	}, [select, seatOf, togglePane, newTeammate, toggleInspector, toggleRail, setSearchAsk, setSettingsSection, setPane]);
+	}, [select, seatOf, togglePane, newTeammate, toggleSettings, toggleRail, setSearchAsk, setSettingsSection, setPane]);
 
 	/* The shortcuts heard anywhere on this computer (hotkeys.ts). Dictate
 	 * brings the window forward and hands its press and release to the open

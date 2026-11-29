@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScheduleEntry, SessionProcess, ThreadSummary } from "./generated/contract";
+import type { InboxTab } from "./components/InboxPane";
 import type { ThreadRef } from "./components/Transcript";
 import { processLabel } from "./activity";
 import { withTurns } from "./dock";
@@ -16,6 +17,23 @@ import type { RosterEntry } from "./wire";
  * the conversation as a quiet tree, then the rows (Computer, Model,
  * Settings), and the plan at its foot. Its rows open pages inside it.
  */
+
+/**
+ * A page of the menu, in the menu's place at its width, with a screen's
+ * header and Back to the menu (owner's answers 4, 5 and 7): the Model
+ * picker, the teammate's Settings, a turn's path and steps, All threads,
+ * and the teammate's inbox or one item in it (`from`: the page Back goes
+ * to, when it is not the menu).
+ */
+export type MenuPage =
+	| { kind: "model" }
+	| { kind: "settings"; schedules?: boolean }
+	| { kind: "path"; personaId: string; blockId: string | null; stepId?: string }
+	| { kind: "threads" }
+	| { kind: "inbox"; item?: string; tab?: InboxTab; query?: string; from?: MenuPage };
+
+/** Escape or Back on a page: the page it came from, else the menu (null). */
+export const pageBack = (page: MenuPage): MenuPage | null => (page.kind === "inbox" && page.from !== undefined ? page.from : page.kind === "inbox" && page.item !== undefined ? { kind: "inbox" } : null);
 
 /** How many threads stand under the conversation before "All threads" takes the rest. */
 export const MENU_THREADS = 5;

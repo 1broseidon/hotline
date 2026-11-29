@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
-import type { DockState } from "./components/Dock";
+import type { ThreadRef } from "./components/Transcript";
+import type { MenuPage } from "./menu";
 import type { SettingsSection } from "./components/Settings";
 import { chatWindow } from "./chatWindow";
 import { activeDeskId, allDesks, deskFilter, deskKey, LOCAL_DESK, setActiveDesk } from "./desks";
@@ -9,10 +10,10 @@ export type Pane = "settings" | "new-teammate" | "add-desk" | null;
 
 /**
  * What the window opens on when it next shows a desk: the pane, and whether
- * the teammate's own pane is open beside it. Set by `openOnDesk` just
+ * the teammate's Settings page is open in its menu. Set by `openOnDesk` just
  * before the window remounts on another desk, and spent by that mount.
  */
-let arriving: { pane: Pane; inspector: boolean; section?: SettingsSection } = { pane: null, inspector: false };
+let arriving: { pane: Pane; settings: boolean; section?: SettingsSection } = { pane: null, settings: false };
 
 /**
  * Opens something on another desk: a teammate picked in the rail, its pane,
@@ -20,7 +21,7 @@ let arriving: { pane: Pane; inspector: boolean; section?: SettingsSection } = { 
  * (BRO-178), and the screen follows the teammate: its desk becomes the one
  * the window talks to, and nothing needs switching by hand.
  */
-export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pane; inspector?: boolean; section?: SettingsSection }) {
+export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pane; settings?: boolean; section?: SettingsSection }) {
 	if (open.personaId !== undefined && chatWindow !== null) chatSelected = open.personaId;
 	else if (open.personaId !== undefined) {
 		try {
@@ -29,7 +30,7 @@ export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pa
 			// Private mode: the desk opens on whoever it had open.
 		}
 	}
-	arriving = { pane: open.pane ?? null, inspector: open.inspector ?? false, ...(open.section === undefined ? {} : { section: open.section }) };
+	arriving = { pane: open.pane ?? null, settings: open.settings ?? false, ...(open.section === undefined ? {} : { section: open.section }) };
 	setActiveDesk(deskId);
 }
 
@@ -40,13 +41,13 @@ export function openOnDesk(deskId: string, open: { personaId?: string; pane?: Pa
  */
 export function useNavigation() {
 	const [selectedId, setSelectedId] = useState<string | null>(loadSelected);
-	/* What each teammate's screen has open beside the conversation: its
-	 * threads pane and the thread in it, or its own pane. Like the work card
-	 * below it belongs to them, so leaving a teammate and coming back finds
-	 * their screen as it was, and another teammate's as theirs was. */
+	/* What each teammate's screen has open: a thread, and the page open in
+	 * its menu. Like the work card below it belongs to them, so leaving a
+	 * teammate and coming back finds their screen as it was, and another
+	 * teammate's as theirs was. */
 	const [spaces, setSpaces] = useState<Record<string, Space>>(() => {
 		const id = loadSelected();
-		return arriving.inspector && id !== null ? { [id]: { ...NO_SPACE, inspector: true } } : {};
+		return arriving.settings && id !== null ? { [id]: { ...NO_SPACE, page: { kind: "settings" } } } : {};
 	});
 	const selectedRef = useRef(selectedId);
 	selectedRef.current = selectedId;
@@ -59,19 +60,19 @@ export function useNavigation() {
 		});
 	}, []);
 	const space = (selectedId !== null ? spaces[selectedId] : undefined) ?? NO_SPACE;
-	const dock = space.dock;
-	const inspector = space.inspector;
-	const setDock = useCallback(
-		(next: SetStateAction<DockState | null>) => shapeSpace((was) => ({ dock: typeof next === "function" ? next(was.dock) : next })),
+	const thread = space.thread;
+	const page = space.page;
+	const setThread = useCallback(
+		(next: SetStateAction<ThreadRef | null>) => shapeSpace((was) => ({ thread: typeof next === "function" ? next(was.thread) : next })),
 		[shapeSpace],
 	);
-	const setInspector = useCallback(
-		(next: SetStateAction<boolean>) => shapeSpace((was) => ({ inspector: typeof next === "function" ? next(was.inspector) : next })),
+	const setPage = useCallback(
+		(next: SetStateAction<MenuPage | null>) => shapeSpace((was) => ({ page: typeof next === "function" ? next(was.page) : next })),
 		[shapeSpace],
 	);
 	const [pane, setPane] = useState<Pane>(() => arriving.pane);
 	useEffect(() => {
-		arriving = { pane: null, inspector: false };
+		arriving = { pane: null, settings: false };
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => arriving.section ?? "general");
 
@@ -119,10 +120,10 @@ export function useNavigation() {
 		selectedId,
 		setSelectedId,
 		setSpaces,
-		dock,
-		setDock,
-		inspector,
-		setInspector,
+		thread,
+		setThread,
+		page,
+		setPage,
 		pane,
 		setPane,
 		settingsSection,
@@ -164,6 +165,6 @@ function saveSelected(id: string | null): void {
 	}
 }
 
-/** What a teammate's screen has open beside its conversation. */
-type Space = { dock: DockState | null; inspector: boolean };
-const NO_SPACE: Space = { dock: null, inspector: false };
+/** What a teammate's screen has open: a thread, and the page open in its menu. */
+type Space = { thread: ThreadRef | null; page: MenuPage | null };
+const NO_SPACE: Space = { thread: null, page: null };

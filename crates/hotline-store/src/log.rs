@@ -266,6 +266,72 @@ impl Log {
             .expect("a tolerant load skips unreadable files")
     }
 
+    /// A page of the stream's lines before the line `before`, oldest first:
+    /// the `limit` lines above it, or back to `context` lines above `through`
+    /// when that line is further up; and whether any are left above the
+    /// page. `None` when the stream has no line `before`.
+    ///
+    /// A tape over the fold budget is read from where the page starts to its
+    /// end (a later line may rewrite one in the page), placed by its
+    /// activity: a page near the end costs a page, one near the top close to
+    /// the whole tape.
+    pub fn page(
+        &self,
+        stream: &StreamId,
+        before: &str,
+        limit: usize,
+        through: Option<&str>,
+        context: usize,
+    ) -> Option<(Vec<Value>, bool)> {
+        let mut cache = self.lock_cache();
+        let whole = |fold: &cache::Fold| {
+            let end = fold.place(before)?;
+            let reach = through
+                .and_then(|through| fold.place(through))
+                .filter(|at| *at < end)
+                .map(|at| at.saturating_sub(context));
+            let start = reach.unwrap_or_else(|| end.saturating_sub(limit));
+            Some((fold.events[start..end].to_vec(), start > 0))
+        };
+        if let Some(fold) = cache.get(stream) {
+            return whole(fold);
+        }
+        if let Some(activity) = cache.activity(stream) {
+            let end = activity.position(before)?;
+            let through_at = through
+                .and_then(|through| Some((through, activity.position(through)?)))
+                .filter(|(_, at)| *at < end);
+            let start = through_at.map_or_else(
+                || end.saturating_sub(u32::try_from(limit).unwrap_or(u32::MAX)),
+                |(_, at)| at.saturating_sub(u32::try_from(context).unwrap_or(u32::MAX)),
+            );
+            let files = self.readable_segments(stream);
+            let read = activity.start_of(start).and_then(|(base, at)| {
+                let events = Self::read_from(activity, &files, base, at)?;
+                let line = |place: u32| events.get((place - base) as usize);
+                // The places are by a hash of the id: the lines found there
+                // must be the ones asked for.
+                let found = line(end).is_some_and(|line| line["id"] == before)
+                    && through_at.is_none_or(|(through, at)| {
+                        line(at).is_some_and(|line| line["id"] == through)
+                    });
+                found.then(|| {
+                    (
+                        events[(start - base) as usize..(end - base) as usize].to_vec(),
+                        start > 0,
+                    )
+                })
+            });
+            if read.is_some() {
+                return read;
+            }
+            // Rebuilt from the whole stream below.
+            cache.remove(stream);
+        }
+        self.with_fold_in(&mut cache, stream, false, whole)
+            .expect("a tolerant load skips unreadable files")
+    }
+
     /// What the latest line of `id` on the stream is, for a reader that
     /// hands out a file on its word: a message (with its `attachments`, or
     /// null when it has none), some other line, or nothing.

@@ -877,3 +877,53 @@ fn past_its_limit_the_log_lets_go_of_the_oldest_threads_links_only() {
     }
     assert_eq!(parsed(&log), [] as [String; 0]);
 }
+
+/// A page of older lines of a tape over the fold budget is read from where
+/// it starts, placed by the activity, and is the fold's: before a line near
+/// the end, in the middle and at the top, reaching back to a line further
+/// up, with rewrites below the page, and nothing parsed whole once warm. A
+/// line the tape does not have is no page.
+#[test]
+fn a_page_of_older_lines_is_the_folds_without_a_parse() {
+    let root = tempfile::tempdir().unwrap();
+    let stream = StreamId::Tape("ada".into());
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let written = long_tape();
+    for event in &written {
+        log.append(&stream, event).unwrap();
+    }
+    let folded = fold(written.iter().cloned());
+    let expected = |before: &str, limit: usize, through: Option<&str>| {
+        let end = folded.iter().position(|e| e["id"] == before)?;
+        let reach = through
+            .and_then(|t| folded[..end].iter().position(|e| e["id"] == t))
+            .map(|at| at.saturating_sub(40));
+        let start = reach.unwrap_or_else(|| end.saturating_sub(limit));
+        Some((folded[start..end].to_vec(), start > 0))
+    };
+    log.chapter_activity(&stream);
+    log.take_parse_counts();
+    let id = |at: usize| folded[at]["id"].as_str().unwrap().to_string();
+    let last = folded.len() - 1;
+    for before in [
+        id(last),
+        id(last - 70),
+        id(200),
+        id(65),
+        id(64),
+        id(1),
+        id(0),
+    ] {
+        for limit in [1, 10, 63, 64, 400] {
+            for through in [None, Some(id(3)), Some(id(130)), Some(id(last))] {
+                assert_eq!(
+                    log.page(&stream, &before, limit, through.as_deref(), 40),
+                    expected(&before, limit, through.as_deref()),
+                    "before {before}, {limit}, through {through:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(log.page(&stream, "nobody", 10, None, 40), None);
+    assert_eq!(log.take_parse_counts().get(&stream), None);
+}

@@ -516,3 +516,28 @@ async fn a_tape_opened_while_it_is_written_to_loses_and_repeats_no_line() {
         serving.abort();
     }
 }
+
+/// Scrolling up a long tape reads the page and the lines below it, not the
+/// whole tape: with the tape's activity warm, a page near the end parses
+/// nothing whole, and is the page the whole fold gives.
+#[test]
+fn a_page_of_a_long_tape_reads_no_whole_tape_when_the_cache_is_warm() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path()).with_fold_budget(0);
+    let tape = StreamId::Tape("ada".into());
+    long_tape(&log, &tape, 1500);
+    log.chapter_activity(&tape);
+    log.take_parse_counts();
+    let page =
+        super::super::subscribe::thread_page(&log, &tape, "u1494", Some(100), Some("u1404"), false);
+    assert_eq!(log.take_parse_counts().get(&tape), None);
+    let all = log.load(&tape);
+    let end = all.iter().position(|e| e["id"] == "u1494").unwrap();
+    let start = all.iter().position(|e| e["id"] == "u1404").unwrap() - 40;
+    let sent: Vec<Value> = all[start..end]
+        .iter()
+        .cloned()
+        .map(|line| super::super::phone::link_as_sent(line, false))
+        .collect();
+    assert_eq!(page, json!({"events": sent, "more": true}));
+}

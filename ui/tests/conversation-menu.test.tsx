@@ -79,6 +79,26 @@ describe("the menu's tree", () => {
 		expect(tree([reminders, dentist, boiler, parked])).toMatchObject({ running: 2, waiting: true });
 		expect(tree([parked, ended])).toMatchObject({ running: 0, waiting: false });
 	});
+
+	test("counts the commands left running as the tree shows them, so the key's number is the menu's live rows (owner, 2026-11-30)", () => {
+		const server: SessionProcess = { id: "p1", title: "npm run dev", startedAt: NOW - 60_000, state: "running" };
+		const live = (menu: ReturnType<typeof tree>) => menu.rows.filter((row) => row.live).length;
+		// One command and no thread: 1.
+		const alone = tree([parked], null, [server]);
+		expect(alone.running).toBe(1);
+		expect(alone.running).toBe(live(alone));
+		// One thread and one command: 2.
+		const both = tree([reminders, parked], null, [server]);
+		expect(both.running).toBe(2);
+		expect(both.running).toBe(live(both));
+		// A command stopping counts only as its row says it is live.
+		const stopping: SessionProcess = { ...server, id: "p2", state: "stopping" };
+		const winding = tree([reminders], null, [server, stopping]);
+		const row = winding.rows.find((one) => one.processId === "p2");
+		expect(row).toBeDefined();
+		expect(winding.running).toBe(1 + 1 + (row?.live ? 1 : 0));
+		expect(winding.running).toBe(live(winding));
+	});
 });
 
 describe("whether the menu stays open", () => {
@@ -181,6 +201,26 @@ describe("the key and the pane", () => {
 		expect(container.querySelector(".menu-key-count")).toBeNull();
 		expect(container.querySelector(".menu-key-mark")).toBeNull();
 		expect(container.querySelector("button.menu-key")?.getAttribute("aria-label")).toBe("Menu");
+	});
+
+	test("the key counts a command left running, alone and beside a thread, as the menu's tree lists it", async () => {
+		const { MenuKey } = await import("../src/components/MenuPane");
+		const server: SessionProcess = { id: "p1", title: "npm run dev", startedAt: 1, state: "running" };
+		// A command and no thread running: 1.
+		threads = [parked];
+		const alone = { ...entry([server]), sides: [], subagents: [] };
+		await act(async () => root.render(<MenuKey entry={alone} roster={[alone]} current={null} open={false} onToggle={() => {}} />));
+		await settle();
+		const key = () => container.querySelector<HTMLButtonElement>("button.menu-key")!;
+		expect(key().querySelector(".menu-key-count")?.textContent).toBe("1");
+		expect(key().getAttribute("aria-label")).toBe("Menu, 1 thread running");
+		// A thread and a command running: 2.
+		threads = [reminders, parked];
+		const both = { ...entry([server]), subagents: [] };
+		await act(async () => root.render(<MenuKey entry={both} roster={[both]} current={null} open={false} onToggle={() => {}} />));
+		await settle();
+		expect(key().querySelector(".menu-key-count")?.textContent).toBe("2");
+		expect(key().getAttribute("aria-label")).toBe("Menu, 2 threads running");
 	});
 
 	test("closing the menu puts focus back on what had it before it opened, as the old pane did", async () => {

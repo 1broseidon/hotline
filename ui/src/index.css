@@ -4662,6 +4662,20 @@
 		min-height: 0;
 		flex: 1;
 	}
+	/* The menu's Search: the team search's lines, on the page's edge. */
+	.team-results-list.menu-search-results {
+		overflow: visible;
+		padding: 0 calc(var(--px) - 8px) 24px calc(var(--px) + var(--gutter) - 8px);
+	}
+	.menu-search-results > .spine-empty {
+		padding-left: 8px;
+	}
+	/* Files and links reads only what the window holds; this reads further back. */
+	.list-row.list-more {
+		justify-content: center;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
 	/* The light falls through the menu's top: what scrolls fades only above the plan. */
 	.menu-scroll .scroller::before {
 		display: none;

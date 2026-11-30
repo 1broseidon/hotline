@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ScheduleEntry, SessionProcess, ThreadSummary } from "./generated/contract";
+import type { BrowserView, ScheduleEntry, SessionProcess, ThreadSummary } from "./generated/contract";
 import type { InboxTab } from "./components/InboxPane";
 import type { ThreadRef } from "./components/Transcript";
 import { processLabel } from "./activity";
@@ -14,19 +14,24 @@ import type { RosterEntry } from "./wire";
  * The conversation's menu, as the phone has it (hotline-mobile
  * conversation-menu.ts, 157cf7d): the conversation's one right-hand pane,
  * opened by the count key in its band. It lists the threads going now under
- * the conversation as a quiet tree, then the rows (Computer, Model,
- * Settings), and the plan at its foot. Its rows open pages inside it.
+ * the conversation as a quiet tree, then the rows (Computer or Browser,
+ * Search, Files and links, Model, Settings), and the plan at its foot. Its
+ * rows open pages inside it. A row whose feature this teammate does not have
+ * is left out, never drawn dead.
  */
 
 /**
  * A page of the menu, in the menu's place at its width, with a screen's
  * header and Back to the menu (owner's answers 4, 5 and 7): the Model
  * picker, the teammate's Settings, a turn's path and steps, All threads,
- * and the teammate's inbox or one item in it (`from`: the page Back goes
- * to, when it is not the menu).
+ * the teammate's inbox or one item in it (`from`: the page Back goes to,
+ * when it is not the menu), Search in the conversation, and its Files and
+ * links.
  */
 export type MenuPage =
 	| { kind: "model" }
+	| { kind: "search"; query?: string }
+	| { kind: "files"; tab?: "files" | "links" }
 	| { kind: "settings"; schedules?: boolean }
 	| { kind: "path"; personaId: string; blockId: string | null; stepId?: string }
 	| { kind: "threads" }
@@ -148,6 +153,38 @@ export function useMenuThreads(entry: RosterEntry, roster: readonly RosterEntry[
 		const items = listItems({ rows, runs: entry.subagents ?? [], jobs: jobs as ScheduleEntry[], asides: [], listedFor: personaId, nameOf, personName: "", now: Date.now(), inboxWork: work });
 		return menuThreads({ items, rows, processes: entry.session.processes, current, now: Date.now() });
 	}, [listed, roster, entry, jobs, work, current]);
+}
+
+/** How long after the teammate's last move its browser reads as in use, as the PIP lingers. */
+export const BROWSER_LINGER_MS = 45_000;
+
+/**
+ * The Browser row's line, for a teammate with its desk browser and no
+ * computer, as the phone's menu says it (hotline-mobile menuActions and
+ * browserKeyState): "Needs you" in amber, with what for, while the browser
+ * waits on the person; "In use" in the accent while the teammate is using it
+ * or the person has it; nothing otherwise. Null while it has no browser this
+ * run: no row.
+ */
+export function browserLine(view: BrowserView | undefined, now: number): { under?: string; tone?: "needs" | "lit" } | null {
+	if (view === undefined) return null;
+	if (view.needs !== undefined) return { under: view.needs !== "" ? `Needs you · ${view.needs}` : "Needs you", tone: "needs" };
+	if (view.phase === "person" || now - view.activeAt < BROWSER_LINGER_MS) return { under: "In use", tone: "lit" };
+	return {};
+}
+
+/** The Browser row's line as of now: an "In use" goes quiet by itself once the teammate's last move has lingered. */
+export function useBrowserLine(view: BrowserView | undefined): ReturnType<typeof browserLine> {
+	const [, tick] = useState(0);
+	const until = view === undefined || view.needs !== undefined || view.phase === "person" ? null : view.activeAt + BROWSER_LINGER_MS;
+	useEffect(() => {
+		if (until === null) return;
+		const left = until - Date.now();
+		if (left <= 0) return;
+		const timer = setTimeout(() => tick((n) => n + 1), left + 50);
+		return () => clearTimeout(timer);
+	}, [until]);
+	return browserLine(view, Date.now());
 }
 
 /** A thread's key as the Threads list keys its row. */

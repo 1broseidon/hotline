@@ -1,8 +1,9 @@
 import { type CSSProperties, type ReactNode, type Ref, useLayoutEffect, useMemo, useRef } from "react";
 import { glowOf } from "../bubbles";
 import { openComputer, useComputerViewer } from "../computer";
-import { ComputerIcon, MenuIcon, PersonIcon, ProgressRing, SparkleIcon, TranscriptIcon } from "../icons";
-import { type MenuThread, useFocusReturn, useMenuThreads } from "../menu";
+import { useActiveDesk } from "../desks";
+import { ComputerIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing, SearchIcon, SparkleIcon, TranscriptIcon } from "../icons";
+import { type MenuThread, useBrowserLine, useFocusReturn, useMenuThreads } from "../menu";
 import { dmOf, useThread } from "../tape";
 import { Band } from "../ui/Band";
 import { harnessMark } from "../ui/Mark";
@@ -14,6 +15,7 @@ import { modelWords } from "./ModelPicker";
 import { PaneEdge } from "./PaneEdge";
 import { useModelChoices } from "./Pickers";
 import { PlanGauge } from "./PlanGauge";
+import { openTeammateBrowser } from "./RemoteBrowser";
 
 /** The menu pane's id: the count key says it controls it. */
 export const MENU_ID = "conversation-menu";
@@ -107,7 +109,10 @@ export function MenuKey({
  * the teammate, and its band is room to drag under the key. Under THREADS the
  * conversation and the threads going now as a quiet tree, a line and a dot
  * each and no icons, then All threads; then its rows, and the plan's bar at
- * its foot. A row opens its page in the pane (`page`), which has its own
+ * its foot. The rows are the phone's: its Computer, or its desk Browser for
+ * one without a computer, then Search, Files and links, Model and Settings;
+ * a row whose feature the teammate does not have is left out, never drawn
+ * dead. A row opens its page in the pane (`page`), which has its own
  * header and Back. Where the window is too narrow to keep it beside the
  * conversation it lies over it (`overlay`). Either way the count key stands
  * in its top-right corner to close it (A5), drawn over it, not in it
@@ -126,6 +131,8 @@ export function MenuPane({
 	onThread,
 	onProcess,
 	onAllThreads,
+	onSearch,
+	onFiles,
 	onModel,
 	onSettings,
 	models,
@@ -146,6 +153,8 @@ export function MenuPane({
 	onThread(row: MenuThread): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
+	onSearch(): void;
+	onFiles(): void;
 	onModel(): void;
 	onSettings(): void;
 	/** The room's models, for what the Model row says runs the teammate. */
@@ -169,6 +178,8 @@ export function MenuPane({
 						onThread={onThread}
 						onProcess={onProcess}
 						onAllThreads={onAllThreads}
+						onSearch={onSearch}
+						onFiles={onFiles}
 						onModel={onModel}
 						onSettings={onSettings}
 						models={models}
@@ -189,6 +200,8 @@ function MenuRoot({
 	onThread,
 	onProcess,
 	onAllThreads,
+	onSearch,
+	onFiles,
 	onModel,
 	onSettings,
 	models,
@@ -202,6 +215,8 @@ function MenuRoot({
 	onThread(row: MenuThread): void;
 	onProcess(processId: string): void;
 	onAllThreads(): void;
+	onSearch(): void;
+	onFiles(): void;
 	onModel(): void;
 	onSettings(): void;
 	models: ConfigChoice[];
@@ -219,6 +234,9 @@ function MenuRoot({
 	}, [events]);
 	// The computer is looked for again when a turn moves or its setup ends, not only at the slow tick.
 	const screen = useComputerViewer(persona.id, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
+	// A teammate with a computer has its Computer row; one without, its desk browser's, while it has one this run (the phone's rule).
+	const browser = useBrowserLine(persona.computer?.enabled === true ? undefined : session.browser);
+	const remote = useActiveDesk()?.kind === "remote";
 	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
 	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
 	const fresh = entry.asidesNew ?? 0;
@@ -273,6 +291,26 @@ function MenuRoot({
 								</li>
 							)
 						)}
+						{browser !== null && (
+							<li>
+								<MenuRow
+									icon={<GlobeIcon />}
+									title="Browser"
+									under={browser.under}
+									tone={browser.tone}
+									onPress={() => {
+										onSaid(null);
+										openTeammateBrowser(persona.id, persona.name, remote).catch((reason: unknown) => onSaid(String(reason)));
+									}}
+								/>
+							</li>
+						)}
+						<li>
+							<MenuRow icon={<SearchIcon />} title="Search" onPress={onSearch} />
+						</li>
+						<li>
+							<MenuRow icon={<FolderIcon />} title="Files and links" onPress={onFiles} />
+						</li>
 						<li>
 							<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
 						</li>

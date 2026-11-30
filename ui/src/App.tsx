@@ -804,6 +804,8 @@ export function App() {
 								openWork({ personaId: selected.persona.id, blockId: null, processId });
 							}}
 							onAllThreads={openThreadList}
+							onSearch={() => openPage({ kind: "search" })}
+							onFiles={() => openPage({ kind: "files" })}
 							onModel={() => openPage({ kind: "model" })}
 							onSettings={() => openPage({ kind: "settings" })}
 							page={

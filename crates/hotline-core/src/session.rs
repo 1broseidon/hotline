@@ -552,7 +552,8 @@ struct Session {
     rebuild_for_sign_in: std::sync::atomic::AtomicBool,
     /// Set while a turn runs on after this session's chapter moved on: the
     /// chapter's swap is owed once the turn is over, and what the session it
-    /// brings up is to hear waits here (`session/prompt.rs`).
+    /// brings up is to hear waits here (`session/prompt.rs`). Lines held here
+    /// when the session is then revoked go with it unanswered, as its queue does.
     next_chapter: Mutex<Option<NextChapter>>,
     /// The person's Stop or Interrupt of the turn in flight, which decides
     /// what becomes of a colleague's question it was answering.

@@ -106,11 +106,13 @@ impl Room {
             // Looked at again with its turns locked: a turn that ended since
             // the swap's look is swapped now, on the next pass.
             let running = lock(&self.sessions).get(persona_id).cloned();
-            if let Some(running) = running
-                && running.owe_next_chapter(&mut owed)
-            {
-                send_trace::step("owed");
-                return Ok(running);
+            if let Some(running) = running {
+                // Revoked while its turn finishes: refused, as a start on it would be.
+                running.capability.check()?;
+                if running.owe_next_chapter(&mut owed) {
+                    send_trace::step("owed");
+                    return Ok(running);
+                }
             }
         };
         send_trace::step("stop");

@@ -692,6 +692,31 @@ async fn an_owed_swap_after_the_teammate_was_stopped_starts_nothing() {
     assert_eq!(room.info("ada").state, SessionState::Stopped);
 }
 
+/// A session whose authority was revoked while its turn finishes is owed
+/// nothing: a line that reaches the chapter's swap then is refused, as a
+/// start on it would be, rather than left waiting on it unanswered.
+#[tokio::test]
+async fn a_swap_owed_to_a_revoked_session_is_refused_not_kept() {
+    let agents = Fake::new(Scripted::new(saying("one", "Done.")));
+    let room = room("owed-swap-revoked", agents.clone());
+    room.start("ada").await.unwrap();
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    let session = lock(&room.sessions).get("ada").cloned().unwrap();
+    lock(&session.turns).running = true;
+    room.invalidate("ada").unwrap();
+
+    let gate = room.start_gate("ada");
+    let _held = gate.lock().await;
+    let swapped = room.swap_chapter("ada", NextChapter::default()).await;
+    assert!(
+        swapped.is_err(),
+        "a line was kept for a revoked session's next chapter"
+    );
+    assert!(lock(&session.next_chapter).is_none());
+}
+
 /// A full context inside a turn is the driver's to carry on from: the
 /// chapter the person is in stays open, with no note written and no new
 /// marker, and the driver continues without a wake of its own (BRO-150).

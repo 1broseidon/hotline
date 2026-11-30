@@ -222,7 +222,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             }
             launched(pen, &line.kind, call.raw_output.as_ref());
             let finished = finished(call.status, &call.content)
-                .map(|done| with_raw_output(live, done, call.raw_output.as_ref()));
+                .map(|done| with_raw_output(live, done, call.raw_output.as_ref()))
+                .map(|done| with_desk_answer(live, &line.kind, done));
             let files = line.files.clone();
             lock(pen.tools).insert(call.tool_call_id.0.to_string(), line);
             if let Some((ok, output, images)) = finished {
@@ -364,6 +365,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                     };
                     let (ok, output, images) =
                         with_raw_output(live, (ok, output, images), fields.raw_output.as_ref());
+                    let (ok, output, images) =
+                        with_desk_answer(live, &line.kind, (ok, output, images));
                     // Its result came, and its terminal stays open: the
                     // command was sent to the background and runs on, as a
                     // run of its own started by this call. The call is
@@ -487,7 +490,7 @@ pub(super) async fn ask_permission(
     }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
-    let options: Vec<CardOption> = request
+    let mut options: Vec<CardOption> = request
         .options
         .iter()
         .map(|option| CardOption {
@@ -498,6 +501,10 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
+    // Antigravity lists its risky standing approval first; the card leads with the single one.
+    if live.backend_id == super::antigravity::ANTIGRAVITY {
+        options.sort_by_key(|option| super::antigravity::option_place(option.kind.as_deref()));
+    }
 
     let (answer, mut answered) = oneshot::channel();
     lock(&live.pending).insert(request_id.clone(), answer);
@@ -559,20 +566,30 @@ fn own_words(input: Option<&Value>) -> Option<String> {
 /// kind. "The agent is asking for permission" is not a question anyone can
 /// answer, so this recovers the detail: the command if there is one, otherwise
 /// the announced title, otherwise at least the kind of thing being attempted.
+/// Antigravity's are read in its own shapes ([`super::antigravity`]) and said
+/// as Claude's are: `Run <command>`, `Fetch <address>`, `Write <file>` or
+/// `Edit <file>`, never its own `Run <tool>?`.
 fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
     let tools = lock(&live.tools);
     let known = tools.get(call.tool_call_id.0.as_ref());
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    let input = |key: &str| {
+        call.fields
+            .raw_input
+            .as_ref()
+            .and_then(|input| input.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
 
-    if let Some(command) = call
-        .fields
-        .raw_input
-        .as_ref()
-        .and_then(|input| input.get("command"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
+    if let Some(command) =
+        input("command").or_else(|| input(super::antigravity::COMMAND_LINE).filter(|_| antigravity))
     {
         return format!("Run {}", clip(command, TITLE_CHARS));
+    }
+    if let Some(address) = input(super::antigravity::URL).filter(|_| antigravity) {
+        return format!("Fetch {}", clip(address, TITLE_CHARS));
     }
 
     // Agents title an edit "Editing files" and leave which file to the
@@ -587,13 +604,25 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
         Some(file) if !what.contains(file.as_str()) => format!("{what} — {file}"),
         _ => what,
     };
+    let edits = call.fields.kind == Some(acp::ToolKind::Edit)
+        || known.is_some_and(|line| line.kind == kind_of(acp::ToolKind::Edit));
+    if antigravity
+        && edits
+        && let Some(file) = &where_
+    {
+        let creates = call.fields.content.iter().flatten().any(
+            |item| matches!(item, acp::ToolCallContent::Diff(diff) if diff.old_text.is_none()),
+        );
+        return format!("{} {file}", if creates { "Write" } else { "Edit" });
+    }
 
     let title = call
         .fields
         .title
         .clone()
         .or_else(|| known.map(|line| line.title.clone()))
-        .filter(|title| !title.is_empty());
+        .filter(|title| !title.is_empty())
+        .filter(|title| !(antigravity && super::antigravity::asks_in_its_own_words(title)));
     if let Some(title) = title {
         return named(clip(&title, TITLE_CHARS));
     }
@@ -666,21 +695,48 @@ fn searched_web(live: &Live, title: &str, input: Option<&Value>) -> Option<(Stri
 /// nothing: where Antigravity puts every result but an MCP tool's, a web
 /// search's and an image's ([`super::antigravity`]). Read for Antigravity
 /// alone, so what every other agent's calls say is as it was. The output is
-/// shaped and kept as one from `content` is.
+/// shaped and kept as one from `content` is, and a command `rawOutput` says
+/// exited non-zero is a failed step, whatever status the server gave it.
 fn with_raw_output(
     live: &Live,
     done: (bool, String, Vec<ToolImage>),
     raw: Option<&Value>,
 ) -> (bool, String, Vec<ToolImage>) {
     let (ok, output, images) = done;
-    if live.backend_id != super::antigravity::ANTIGRAVITY
-        || !output.trim().is_empty()
-        || !images.is_empty()
-    {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return (ok, output, images);
+    }
+    let ok = ok && !super::antigravity::exited_badly(raw);
+    if !output.trim().is_empty() || !images.is_empty() {
         return (ok, output, images);
     }
     match super::antigravity::raw_output_text(raw) {
         Some(text) => (ok, text, images),
+        None => (ok, output, images),
+    }
+}
+
+/// An Antigravity step of one of the desk's own tools, ended: its output is
+/// what the desk's endpoint answered the call, as Claude's and Codex's steps
+/// show it, in place of the few words Antigravity writes there, when the
+/// answer is known to be its own ([`super::antigravity::DeskAnswers`]).
+fn with_desk_answer(
+    live: &Live,
+    kind: &str,
+    done: (bool, String, Vec<ToolImage>),
+) -> (bool, String, Vec<ToolImage>) {
+    let Some(tool) = kind
+        .strip_prefix(HOTLINE_TOOL_PREFIX)
+        .filter(|_| live.backend_id == super::antigravity::ANTIGRAVITY)
+    else {
+        return done;
+    };
+    let Some(used) = lock(&live.hotline_use).clone() else {
+        return done;
+    };
+    let (ok, output, images) = done;
+    match lock(&used.answers).take(tool, ok) {
+        Some((text, images)) => (ok, with_image_placeholders(&text, &images), images),
         None => (ok, output, images),
     }
 }
@@ -812,6 +868,9 @@ fn is_own_kind(kind: &str) -> bool {
 ///   call's title with the collaboration input (`senderThreadId`,
 ///   `receiverThreadIds`) and no such `_meta` (2.x). A launch that became a
 ///   subagent session is not shown.
+/// - Antigravity marks an MCP tool's call `_meta.is_mcp_tool_call` as Codex
+///   does, but names it in `_meta.mcp` (`{ tool, server }`), its input only
+///   the tool's arguments (`antigravity-acp-1.5.2-mcp.jsonl`).
 pub(super) fn own_tool(
     backend_id: &str,
     meta: Option<&acp::Meta>,
@@ -857,11 +916,17 @@ pub(super) fn own_tool(
         .and_then(|meta| meta.get("is_mcp_tool_call"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // Antigravity marks the call as Codex does but names it in `_meta.mcp`.
+    let named = if backend_id == super::antigravity::ANTIGRAVITY {
+        meta.and_then(|meta| meta.get("mcp"))
+    } else {
+        input
+    };
     if mcp
-        && text(input.and_then(|input| input.get("server")))
+        && text(named.and_then(|named| named.get("server")))
             == Some(crate::mcp::server::SERVER_NAME)
     {
-        return text(input.and_then(|input| input.get("tool")))
+        return text(named.and_then(|named| named.get("tool")))
             .filter(|tool| !tool.is_empty())
             .map(|tool| format!("{HOTLINE_TOOL_PREFIX}{tool}"));
     }
@@ -1066,40 +1131,121 @@ fn changed_files(
 mod raw_output_tests {
     use super::*;
 
-    /// The results `backend`'s connection writes for a call that arrives
-    /// already completed, its `content` empty and its output in `rawOutput`.
-    async fn arrived_completed(backend: &str) -> Vec<String> {
+    /// The results, whether ok and what output, `backend`'s connection writes
+    /// for `updates`.
+    async fn results(backend: &str, updates: Vec<Value>) -> Vec<(bool, String)> {
         let live = Live::for_backend(backend);
         let (sender, mut receiver) = mpsc::channel(16);
         *lock(&live.updates) = Some(sender);
-        let call = serde_json::from_value::<SessionUpdate>(serde_json::json!({
+        for update in updates {
+            translate(&live, serde_json::from_value(update).unwrap()).await;
+        }
+        lock(&live.updates).take();
+        let mut results = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let Update::ToolResult { ok, output, .. } = update {
+                results.push((ok, output));
+            }
+        }
+        results
+    }
+
+    /// A command that arrives already completed, its `content` empty and
+    /// `raw` as its `rawOutput`.
+    fn arrived_completed(raw: Value) -> Vec<Value> {
+        vec![serde_json::json!({
             "sessionUpdate": "tool_call",
             "toolCallId": "call-1",
             "title": "ls -la",
             "kind": "execute",
             "status": "completed",
             "content": [],
-            "rawOutput": {"exitCode": 0, "combinedOutput": "total 0\r\n"},
-        }))
-        .unwrap();
-        translate(&live, call).await;
-        lock(&live.updates).take();
-        let mut results = Vec::new();
-        while let Ok(update) = receiver.try_recv() {
-            if let Update::ToolResult { output, .. } = update {
-                results.push(output);
-            }
-        }
-        results
+            "rawOutput": raw,
+        })]
+    }
+
+    /// The same command announced, then completed by an update.
+    fn completed_later(raw: Value) -> Vec<Value> {
+        vec![
+            serde_json::json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-1",
+                "title": "ls -la",
+                "kind": "execute",
+                "status": "in_progress",
+            }),
+            serde_json::json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "rawOutput": raw,
+            }),
+        ]
     }
 
     #[tokio::test]
     async fn another_agents_raw_output_is_not_the_result_of_a_call_that_arrives_completed() {
-        assert_eq!(arrived_completed("claude-acp").await, [String::new()]);
+        let listed = serde_json::json!({"exitCode": 0, "combinedOutput": "total 0\r\n"});
         assert_eq!(
-            arrived_completed(super::super::antigravity::ANTIGRAVITY).await,
-            ["total 0\n".to_string()]
+            results("claude-acp", arrived_completed(listed.clone())).await,
+            [(true, String::new())]
         );
+        assert_eq!(
+            results(
+                super::super::antigravity::ANTIGRAVITY,
+                arrived_completed(listed)
+            )
+            .await,
+            [(true, "total 0\n".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_antigravity_command_completed_with_a_non_zero_exit_code_is_a_failed_step_with_its_output()
+     {
+        let failed = serde_json::json!({"exitCode": 1, "exit_code": 1, "combinedOutput": "this-went-to-stderr\r\n"});
+        let snake = serde_json::json!({"exit_code": 2, "combinedOutput": "no such file\r\n"});
+        for updates in [arrived_completed(failed.clone()), completed_later(failed)] {
+            assert_eq!(
+                results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                [(false, "this-went-to-stderr\n".to_string())]
+            );
+        }
+        for updates in [arrived_completed(snake.clone()), completed_later(snake)] {
+            assert_eq!(
+                results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                [(false, "no such file\n".to_string())]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_antigravity_command_with_exit_code_0_or_none_is_not_a_failure() {
+        for raw in [
+            serde_json::json!({"exitCode": 0, "exit_code": 0, "combinedOutput": "ok\r\n"}),
+            serde_json::json!({"combinedOutput": "ok\r\n"}),
+            serde_json::json!("ok\n"),
+        ] {
+            for updates in [arrived_completed(raw.clone()), completed_later(raw.clone())] {
+                assert_eq!(
+                    results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                    [(true, "ok\n".to_string())],
+                    "{raw}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn another_agents_completed_call_with_an_exit_code_in_raw_output_is_untouched() {
+        let failed =
+            serde_json::json!({"exitCode": 1, "combinedOutput": "this-went-to-stderr\r\n"});
+        for updates in [arrived_completed(failed.clone()), completed_later(failed)] {
+            assert_eq!(
+                results("claude-acp", updates).await,
+                [(true, String::new())]
+            );
+        }
     }
 }
 

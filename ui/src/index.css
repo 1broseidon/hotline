@@ -4265,7 +4265,7 @@
 	}
 	.menu-verbs > .control {
 		width: 100%;
-		height: 36px;
+		height: 40px;
 		justify-content: flex-start;
 		font-size: var(--text-read);
 		font-weight: 500;
@@ -4284,8 +4284,13 @@
 		flex-direction: column;
 		padding: 4px 8px 16px;
 	}
+	/* The agent's mark in the rows' icon column, its name on their words' edge. */
 	.model-page-body > .model-head {
 		padding: 6px 8px 4px;
+	}
+	.model-page-body > .model-head .mark {
+		margin-left: 1px;
+		margin-right: 7px;
 	}
 	.model-page-row {
 		display: flex;
@@ -4293,7 +4298,7 @@
 		min-width: 0;
 		min-height: 36px;
 		align-items: center;
-		gap: 10px;
+		gap: 12px;
 		margin: 0;
 		padding: 0 8px;
 		border: 0;
@@ -4640,16 +4645,17 @@
 	.menu-page > .dock-page {
 		flex: 1;
 	}
+	/* Back stands on the menu's own edges: its shape on the rows' 8px, its
+	 * arrow in their 16px icon column, its title on their words' edge. As
+	 * tall as the top line's other keys. */
 	.menu-back {
-		gap: 8px;
-		padding: 0 8px 0 6px;
+		height: 28px;
+		gap: 12px;
+		padding: 0 10px 0 8px;
 		color: var(--ink-2);
 	}
-	/* A page's header stands on its cards' edge (the page's px-3): Back's
-	 * shape, when it shows, lines up with the cards under it, where the
-	 * dock's step gutter had set it 20px further in. */
 	.menu-page > .band .band-row {
-		padding-left: 0.75rem;
+		padding-left: 8px;
 	}
 	.menu-back:hover {
 		background: var(--fill-hover);

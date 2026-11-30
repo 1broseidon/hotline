@@ -2705,8 +2705,12 @@ but the first of a chapter.
 `chapter.start_fresh` closes the open chapter now and answers with what it
 became. The session keeps running until there is something to say to it —
 an agent that asks for a fresh chapter is mid-turn when it asks, and its
-own turn is the one that has to finish answering. From the window the close
-is `user`; from `new_chapter` it is `agent`.
+own turn is the one that has to finish answering. A line said before that
+turn ends neither cuts it nor joins it: the session is owed the swap
+(`Room::swap_chapter`), made once the turn is over, and the session it
+brings up answers the line, in the order said, after whatever was queued
+behind the turn before the close. From the window the close is `user`;
+from `new_chapter` it is `agent`.
 
 `chapter.resume` / `resume_chapter` reopens the chapter immediately before
 the open one. A context from further back is not offered. The current

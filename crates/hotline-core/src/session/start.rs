@@ -278,6 +278,7 @@ impl Room {
             info: Mutex::new(info.clone()),
             turns: Mutex::new(Turns::default()),
             rebuild_for_sign_in: std::sync::atomic::AtomicBool::new(false),
+            next_chapter: Mutex::new(None),
             cut: Mutex::new(None),
             pick_up: Mutex::default(),
             input_ready: Notify::new(),
@@ -474,19 +475,16 @@ impl Room {
     /// stopping the old session, so a later stop also cancels a replacement
     /// that has not reached its first await yet.
     pub(super) fn stop_with_capability(&self, persona_id: &str) -> CapabilityLease {
-        self.swap_out(persona_id).0
-    }
-
-    /// [`Self::stop_with_capability`], and whether a session was running.
-    fn swap_out(&self, persona_id: &str) -> (CapabilityLease, bool) {
         self.swap_out_unless_claimed(persona_id, false, false)
             .expect("a swap that waits for no one is made")
+            .0
     }
 
-    /// [`Self::swap_out`], and with `unless_claimed`, refused (`None`, nothing
-    /// touched) while a message has claimed the session's turn. The claim is
-    /// looked at where the session is taken out of the map, with its turns
-    /// locked, so none can be claimed between the look and the swap.
+    /// [`Self::stop_with_capability`], and the session taken out, if one was
+    /// running. With `unless_claimed`, refused (`None`, nothing touched)
+    /// while a message has claimed the session's turn. The claim is looked at
+    /// where the session is taken out of the map, with its turns locked, so
+    /// none can be claimed between the look and the swap.
     ///
     /// With `stopped`, the person's stop: a restart a change owed the
     /// teammate ([`Self::reattach_open`]) is called off in the same critical
@@ -496,12 +494,12 @@ impl Room {
     /// finds no session and no mark. Cleared anywhere else, a stop landing
     /// between its two steps would leave a mark behind, and the next
     /// unrelated change would start a teammate the person stopped.
-    fn swap_out_unless_claimed(
+    pub(super) fn swap_out_unless_claimed(
         &self,
         persona_id: &str,
         unless_claimed: bool,
         stopped: bool,
-    ) -> Option<(CapabilityLease, bool)> {
+    ) -> Option<(CapabilityLease, Option<Arc<Session>>)> {
         let (session, capability) = {
             let _lifecycle = lock(&self.lifecycle);
             let mut sessions = lock(&self.sessions);
@@ -533,7 +531,7 @@ impl Room {
             if starting && !lock(&self.sessions).contains_key(persona_id) {
                 self.rest_as(persona_id, SessionState::Stopped, None, false);
             }
-            return Some((capability, false));
+            return Some((capability, None));
         };
         lock(&session.turns).waiting.clear();
         session.driver.invalidate();
@@ -544,7 +542,7 @@ impl Room {
         if !lock(&self.sessions).contains_key(persona_id) {
             self.rest_as(persona_id, SessionState::Stopped, None, false);
         }
-        Some((capability, true))
+        Some((capability, Some(session)))
     }
 
     /// Rebuilds a live session from the teammate's current record, so a change
@@ -786,14 +784,17 @@ impl Room {
         self: &Arc<Self>,
         persona_id: &str,
     ) -> Result<Rebuilt, String> {
-        let Some((capability, was_running)) = self.swap_out_unless_claimed(persona_id, true, false)
+        let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false)
         else {
             return Ok(Rebuilt::Claimed);
         };
-        if !was_running {
+        let Some(taken) = taken else {
             return Ok(Rebuilt::Absent);
-        }
-        self.start_again(persona_id, capability).await?;
+        };
+        // A rebuild that comes first makes the chapter swap the session was owed.
+        let next = lock(&taken.next_chapter).take().unwrap_or_default();
+        self.start_in_next_chapter(persona_id, capability, next)
+            .await?;
         Ok(Rebuilt::Done)
     }
 
@@ -846,6 +847,38 @@ impl Room {
         let room = self.clone();
         let session = session.clone();
         tokio::spawn(async move { room.rebuild_for_sign_in_now(&session).await });
+    }
+
+    /// Makes the chapter swap a session was owed while its turn ran, now that
+    /// it is between turns (see [`Room::swap_chapter`]). Behind the start gate
+    /// like every swap; a session stopped, revoked or replaced meanwhile is
+    /// left alone, and one claimed again keeps the mark for its next rest.
+    pub(super) fn next_chapter_when_idle(self: &Arc<Self>, session: &Arc<Session>) {
+        if lock(&session.turns).running || lock(&session.next_chapter).is_none() {
+            return;
+        }
+        let Ok(working) = self.working() else {
+            return;
+        };
+        let room = self.clone();
+        let session = session.clone();
+        tokio::spawn(async move {
+            let _working = working;
+            let persona_id = session.persona_id.as_str();
+            let gate = room.start_gate(persona_id);
+            let _held = gate.lock().await;
+            send_trace::holding(persona_id, "chapter swap after a turn");
+            if lock(&session.next_chapter).is_none()
+                || !session.capability.is_current()
+                || !room.current_session(&session)
+            {
+                return;
+            }
+            // Lines are waiting on this start, so a refusal is said where they were said.
+            if let Err(error) = room.swap_chapter(persona_id).await {
+                room.say_refused_start(persona_id, error);
+            }
+        });
     }
 
     /// The mark is spent only once the rebuild is done, or the session is one

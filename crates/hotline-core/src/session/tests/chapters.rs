@@ -214,6 +214,167 @@ async fn a_prompt_after_an_asked_close_starts_a_fresh_session_in_a_new_chapter()
     assert_eq!(seeds[1], Vec::<Said>::new());
 }
 
+/// What the agent said on the tape, in order.
+fn replies(room: &Room, persona_id: &str) -> Vec<String> {
+    tape(room, persona_id)
+        .into_iter()
+        .filter(|event| event["kind"] == "agent")
+        .map(|event| event["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A chapter closed while its turn is still answering, by the agent's
+/// `new_chapter` or the person's button, is left to that turn: a line said
+/// meanwhile neither cuts it nor joins it, and is answered after it by the
+/// session the next chapter opens.
+#[tokio::test]
+async fn a_line_said_while_the_turn_that_asked_for_a_fresh_chapter_runs_is_heard_after_it() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "Wrapped up."),
+            saying("two", "Fresh start."),
+        ])
+        .gated(gate.clone()),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-mid-turn", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "wrap this up", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    assert_eq!(
+        agents.cancel_count(),
+        0,
+        "the line said after the close cut the turn that was still answering"
+    );
+
+    gate.add_permits(64);
+    settled(&room, "ada", 6).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(replies(&room, "ada"), ["Wrapped up.", "Fresh start."]);
+    assert_eq!(agents.prompts(), ["wrap this up", "and now?"]);
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "user", "agent", "turn", "chapter", "agent", "turn"
+        ],
+        "the turn ends in its own chapter and the line is answered in the next"
+    );
+    let seeds = lock(&agents.seeds).clone();
+    assert_eq!(seeds.len(), 2, "the line went to a fresh session");
+    assert_eq!(seeds[1], Vec::<Said>::new());
+}
+
+/// What was queued behind that turn before the close is its chapter's and is
+/// answered there; the lines said after the close follow into the next
+/// chapter, in the order they were said.
+#[tokio::test]
+async fn two_lines_said_after_a_close_mid_turn_are_answered_in_order_after_what_was_queued_before_it()
+ {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "Wrapped up."),
+            saying("two", "Noted."),
+            saying("three", "Fresh start."),
+            saying("four", "Then that."),
+        ])
+        .gated(gate.clone()),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-mid-turn-order", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "wrap this up", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    room.prompt("ada", "one more thing", None, None)
+        .await
+        .unwrap();
+    let old = lock(&room.sessions).get("ada").cloned().unwrap();
+
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    room.prompt("ada", "then this", None, None).await.unwrap();
+    assert_eq!(
+        lock(&old.turns).waiting.len(),
+        1,
+        "the line queued behind the running turn was dropped"
+    );
+    assert_eq!(
+        agents.cancel_count(),
+        0,
+        "the lines said after the close cut the turn that was still answering"
+    );
+
+    gate.add_permits(256);
+    settled(&room, "ada", 12).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(
+        replies(&room, "ada"),
+        ["Wrapped up.", "Noted.", "Fresh start.", "Then that."]
+    );
+    assert_eq!(
+        agents.prompts(),
+        ["wrap this up", "one more thing", "and now?", "then this"]
+    );
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "user", "user", "user", "agent", "turn", "agent", "turn", "chapter",
+            "agent", "turn", "agent", "turn"
+        ],
+        "the queued line is answered in the closed chapter, the later two in the next"
+    );
+    assert_eq!(lock(&agents.seeds).len(), 2, "one swap, after the queue");
+}
+
+/// A close made between turns is swapped at the next line at once, as it
+/// always was: the fresh session is up and its marker written before that
+/// line goes down, with no turn to wait for.
+#[tokio::test]
+async fn a_line_after_a_close_made_between_turns_reaches_a_fresh_session_at_once() {
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "It jammed."),
+            saying("two", "All clear."),
+        ]),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-idle", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "did it jam?", None, None).await.unwrap();
+    settled(&room, "ada", 3).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    room.start_fresh_chapter("ada", ChapterClose::User)
+        .await
+        .unwrap();
+    let old = lock(&room.sessions).get("ada").cloned().unwrap();
+
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    assert!(
+        !room.current_session(&old),
+        "the line did not replace the idle session as it was said"
+    );
+    assert_eq!(lock(&agents.seeds).len(), 2);
+    settled(&room, "ada", 6).await;
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "agent", "turn", "chapter", "user", "agent", "turn"
+        ]
+    );
+}
+
 /// A full context inside a turn is the driver's to carry on from: the
 /// chapter the person is in stays open, with no note written and no new
 /// marker, and the driver continues without a wake of its own (BRO-150).

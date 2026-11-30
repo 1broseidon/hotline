@@ -63,7 +63,9 @@ pub(crate) struct Scripted {
     gate: Option<Arc<Semaphore>>,
     /// What a cancel produces, in place of the rest of the script.
     on_cancel: Vec<Update>,
-    cancelled: Arc<Notify>,
+    /// The turn in flight's stop, made new by each prompt as a real driver's
+    /// is: a cancel with no turn running is not carried into the next one.
+    cancelled: Mutex<Arc<Notify>>,
     prompts: Arc<Mutex<Vec<String>>>,
     attachments: Arc<Mutex<Vec<Vec<Attachment>>>>,
     reaches: Arc<Mutex<Vec<Reach>>>,
@@ -144,7 +146,7 @@ impl Scripted {
             asked: Arc::new(Mutex::new(0)),
             gate: None,
             on_cancel: Vec::new(),
-            cancelled: Arc::new(Notify::new()),
+            cancelled: Mutex::new(Arc::new(Notify::new())),
             prompts: Arc::new(Mutex::new(Vec::new())),
             attachments: Arc::new(Mutex::new(Vec::new())),
             reaches: Arc::new(Mutex::new(Vec::new())),
@@ -356,7 +358,8 @@ impl Driver for Scripted {
         let script = self.next_script();
         let on_cancel = self.on_cancel.clone();
         let gate = self.gate.clone();
-        let cancelled = self.cancelled.clone();
+        let cancelled = Arc::new(Notify::new());
+        *lock(&self.cancelled) = cancelled.clone();
         tokio::spawn(async move {
             for update in script {
                 if let Some(gate) = &gate {
@@ -412,7 +415,7 @@ impl Driver for Scripted {
         // A permit, not a wake: the test cancels between updates, and a wake
         // nobody is waiting for yet is a wake that never happened.
         *lock(&self.cancels) += 1;
-        self.cancelled.notify_one();
+        lock(&self.cancelled).notify_one();
     }
 
     async fn set_model(&self, model_id: &str) -> Result<DriverInfo, String> {

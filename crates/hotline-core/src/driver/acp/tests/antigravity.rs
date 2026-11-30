@@ -276,13 +276,26 @@ async fn a_turn_opens_no_more_than_32_helpers() {
     .await;
     let started = reported
         .iter()
-        .filter(|report| matches!(report, SubagentReport::Started { .. }))
+        .filter(|report| {
+            matches!(
+                report,
+                SubagentReport::Started {
+                    kind: crate::contract::RunKind::Subagent,
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(started, 32);
     let kept: Vec<String> = turn
         .iter()
         .filter_map(|update| match update {
-            Update::ToolCall { call_id, .. } if call_id.ends_with(":1") => Some(call_id.clone()),
+            // As announced: one left open at the turn's end is written again as a run's start.
+            Update::ToolCall { call_id, kind, .. }
+                if call_id.ends_with(":1") && kind == "execute" =>
+            {
+                Some(call_id.clone())
+            }
             _ => None,
         })
         .filter(|call_id| !call_id.starts_with(SESSION))
@@ -507,4 +520,235 @@ async fn a_refusal_without_the_whole_quota_message_leaves_the_plan_alone() {
     // Another agent's words are never read for it.
     let (_, _, driver) = played("claude-acp", quota_said(QUOTA), StopReason::Refusal).await;
     assert_eq!(driver.live.session.lock().unwrap().info.plan_usage, None);
+}
+
+/// Two commands in Antigravity's default mode, allowed at once: `sleep 20;
+/// echo done`, which the server moved to the background and closed inside
+/// the turn, and `cat`, which the agent stopped itself and the server never
+/// closed; then two file reads closed in the same millisecond, and the reply.
+const LEFT_OPEN: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-command-left-open.jsonl");
+
+fn left_open() -> Vec<Value> {
+    LEFT_OPEN
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+const SLEEP: &str = "9b0d9dd1d57a497e9c478775372679f9";
+const CAT: &str = "9fb5c6b85188436391aa5ef2bfd6b565";
+const READ: &str = "272a7545-638c-4b05-821f-7925e540df59:8";
+
+/// What a turn wrote of one call, in order: each line's kind, and each
+/// result as whether it was ok and its output.
+fn written(turn: &[Update], call: &str) -> Vec<String> {
+    turn.iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } if call_id == call => Some(kind.clone()),
+            Update::ToolResult {
+                call_id,
+                ok,
+                output,
+                ..
+            } if call_id == call => Some(format!("{ok} {output:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The recorded `cat` still open as the turn ends is the start of a command
+/// run, which its step says, and not a step failed with nothing in it; the
+/// run is its command line and ends with no word of how, as the server never
+/// says. The `sleep` the server closed inside its turn stays a command.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_command_open_at_its_turns_end_is_a_background_run_and_not_a_failed_step() {
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        left_open(),
+        StopReason::EndTurn,
+    )
+    .await;
+    let background = super::super::translate::BACKGROUND_COMMAND;
+    assert_eq!(
+        written(&turn, CAT),
+        ["execute", "execute", background, "true \"\""]
+    );
+    assert_eq!(
+        crate::glance::step_said("cat", background, None).one,
+        "Started a command"
+    );
+    assert_eq!(
+        written(&turn, SLEEP),
+        ["execute", "execute", "true \"done\\n\""]
+    );
+    assert!(matches!(turn.last(), Some(Update::Turn { .. })));
+    assert_eq!(
+        reported,
+        [
+            SubagentReport::Started {
+                child: CAT.to_string(),
+                kind: crate::contract::RunKind::Shell,
+                title: "cat".to_string(),
+                task: "cat".to_string(),
+            },
+            SubagentReport::Unsaid {
+                child: CAT.to_string(),
+            },
+        ]
+    );
+}
+
+/// The same recording from Claude's adapter leaves the open call as it
+/// always did, for the turn's end to fail: no run, no result.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_call_open_at_its_turns_end_still_fails_as_before() {
+    let (turn, reported, _) = played("claude-acp", left_open(), StopReason::EndTurn).await;
+    assert_eq!(written(&turn, CAT), ["execute", "execute"]);
+    assert_eq!(reported, []);
+}
+
+/// An Antigravity file read still open as its turn ends is left as it was,
+/// for the turn's end to fail: only a command becomes a run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_file_read_open_at_its_turns_end_is_unchanged() {
+    let updates: Vec<Value> = left_open()
+        .into_iter()
+        .filter(|update| !(update["toolCallId"] == READ && update["status"] == "completed"))
+        .collect();
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates,
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(written(&turn, READ), ["read"]);
+    assert!(
+        reported.iter().all(|report| match report {
+            SubagentReport::Started { child, .. } | SubagentReport::Unsaid { child } =>
+                child == CAT,
+            _ => false,
+        }),
+        "{reported:?}"
+    );
+}
+
+/// An agent that plays `updates`, holds the prompt until it is told to stop,
+/// then closes `CAT` as failed with nothing in it and answers `cancelled`, as
+/// the server did when it was stopped mid command (`session/cancel`).
+fn stopped_agent(updates: Vec<Value>) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let transport = agent_pipes();
+    async move {
+        let stop = Arc::new(tokio::sync::Notify::new());
+        let stopping = stop.clone();
+        let running = agent_client_protocol::Agent
+            .v1()
+            .name("antigravity")
+            .on_receive_request(
+                async move |request: InitializeRequest, responder, _cx| {
+                    responder.respond(InitializeResponse::new(request.protocol_version))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |_request: NewSessionRequest,
+                            responder: Responder<NewSessionResponse>,
+                            _cx| {
+                    responder.respond(NewSessionResponse::new(SessionId::new(SESSION)))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                move |_request: PromptRequest,
+                      responder: Responder<PromptResponse>,
+                      cx: ConnectionTo<Client>| {
+                    let updates = updates.clone();
+                    let stop = stop.clone();
+                    async move {
+                        for update in updates {
+                            cx.send_notification(RawSessionUpdate {
+                                session_id: SESSION.to_string(),
+                                update,
+                            })?;
+                        }
+                        let said = cx.clone();
+                        cx.spawn(async move {
+                            stop.notified().await;
+                            said.send_notification(RawSessionUpdate {
+                                session_id: SESSION.to_string(),
+                                update: serde_json::json!({
+                                    "sessionUpdate": "tool_call_update",
+                                    "toolCallId": CAT,
+                                    "status": "failed",
+                                }),
+                            })?;
+                            responder.respond(PromptResponse::new(StopReason::Cancelled))
+                        })?;
+                        Ok(())
+                    }
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_notification(
+                move |_notification: CancelNotification, _cx| {
+                    let stopping = stopping.clone();
+                    async move {
+                        stopping.notify_one();
+                        Ok(())
+                    }
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .connect_to(transport)
+            .await;
+        if let Err(error) = running {
+            eprintln!("the stopped agent ended: {error}");
+        }
+    }
+}
+
+/// Stopped while `cat` runs, an Antigravity turn ends its open command as it
+/// always has: failed as the server closes it, and no run.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_an_antigravity_turns_open_command_as_it_always_has() {
+    let held = room("antigravity-stopped");
+    let ada = persona(&scratch_cwd(), Vec::new());
+    let driver = ChildAgent::new(
+        scratch("antigravity-stopped"),
+        super::super::antigravity::ANTIGRAVITY.to_string(),
+        String::new(),
+        TeammateTools::new(&held, "ada"),
+    );
+    let running: Vec<Value> = left_open()
+        .into_iter()
+        .take_while(|update| update["toolCallId"] != READ)
+        .collect();
+    tokio::spawn(stopped_agent(running));
+    let mut reports = Driver::subscribe_subagents(&driver).unwrap();
+    driver.handshake(&ada, client_transport()).await.unwrap();
+    let mut updates = driver
+        .prompt("run them".to_string(), Vec::new(), Reach::Workspace)
+        .await;
+    let mut turn = Vec::new();
+    let mut stopped = false;
+    loop {
+        let update = next(&mut updates).await;
+        let done = matches!(update, Update::Turn { .. });
+        let cat = matches!(&update, Update::ToolCall { call_id, .. } if call_id == CAT);
+        turn.push(update);
+        if done {
+            break;
+        }
+        if cat && !stopped {
+            stopped = true;
+            driver.cancel();
+        }
+    }
+    assert!(stopped);
+    assert_eq!(written(&turn, CAT), ["execute", "execute", "false \"\""]);
+    assert!(matches!(
+        turn.last(),
+        Some(Update::Turn { stop_reason, .. }) if stop_reason == "cancelled"
+    ));
+    assert_eq!(reports.try_recv().ok(), None);
 }

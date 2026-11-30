@@ -1197,8 +1197,11 @@ impl Room {
     /// chapter handoff is running. Dropping the lease resumes the room after
     /// a failed installation; scheduled jobs remain on disk throughout.
     pub fn prepare_restart(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
-        let held = self.activity.clone().try_write_owned()
-            .map_err(|_| "Teammates are still working. Wait for them to finish or stop their turns, then try again.".to_string())?;
+        let held = self
+            .activity
+            .clone()
+            .try_write_owned()
+            .map_err(|_| crate::desk::TEAMMATES_WORKING.to_string())?;
         self.log
             .sync(&StreamId::Room)
             .map_err(|error| error.to_string())?;

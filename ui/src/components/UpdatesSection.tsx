@@ -1,9 +1,19 @@
 import { useEffect, useState } from "react";
-import type { HarnessUpdate, HarnessUpdates } from "../generated/contract";
-import { appVersion, cancelUpdate, checkUpdate, installUpdate, openLink, setUpdateTrack, updateStatus, watchUpdates, type UpdateStatus, type UpdateTrack } from "../native";
+import { activeDeskId } from "../desks";
+import type { HarnessUpdate } from "../generated/contract";
+import { appVersion, cancelUpdate, checkUpdate, installUpdate, openLink, restartUpdate, setUpdateTrack, updateStatus, watchUpdates, type UpdateStatus, type UpdateTrack } from "../native";
 import { Chips } from "../ui/Chips";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import { wire } from "../wire";
+import {
+	cancelHarnessWait,
+	checkHarnesses,
+	readHarnesses,
+	requestHarnessUpdate,
+	useHarnesses,
+	usersOf,
+	whenIdle,
+	workingNames,
+} from "../updates";
 import { Markdown } from "./Markdown";
 
 const RELEASES = "https://github.com/1Broseidon/hotline/releases/latest";
@@ -57,6 +67,9 @@ export function UpdatesSection() {
 	const available = status?.available;
 	const downloading = phase === "downloading";
 	const installing = phase === "installing" || phase === "restarting";
+	// Downloaded from the rail and held for Restart, or a restart waiting on teammates.
+	const ready = phase === "ready";
+	const waiting = phase === "waiting";
 	const problem = error ?? status?.error;
 
 	const checked = status?.checkedAt ? new Date(status.checkedAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
@@ -85,11 +98,18 @@ export function UpdatesSection() {
 							<p className="text-sm text-ink-2" role="status">Downloading {mb(status?.downloaded ?? 0)}{status?.total ? ` of ${mb(status.total)}` : ""}…</p>
 						</div>}
 						{installing && <p className="text-sm text-ink-2" role="status">{phase === "restarting" ? "Restarting Hotline…" : "Installing… Complete any system permission prompt to continue."}</p>}
+						{waiting && <p className="text-sm text-ink-2" role="status">Restarts when teammates are idle.</p>}
 						<div className="flex items-center gap-3">
-							<button type="button" className="control btn btn-primary nt-submit" disabled={busy || !!status?.disabledReason} onClick={() => void run("Update failed", () => installUpdate(available.version))}>
-								{installing ? "Updating…" : downloading ? "Downloading…" : "Update and restart"}
-							</button>
-							{downloading && <button type="button" className="control btn-quiet" onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel download", error)))}>Cancel</button>}
+							{ready ? (
+								<button type="button" className="control btn btn-primary nt-submit" disabled={pending || !!status?.disabledReason} onClick={() => void run("Update failed", restartUpdate)}>
+									Restart
+								</button>
+							) : (
+								<button type="button" className="control btn btn-primary nt-submit" disabled={busy || !!status?.disabledReason} onClick={() => void run("Update failed", () => installUpdate(available.version))}>
+									{installing || waiting ? "Updating…" : downloading ? "Downloading…" : "Update and restart"}
+								</button>
+							)}
+							{(downloading || waiting) && <button type="button" className="control btn-quiet" onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel", error)))}>Cancel</button>}
 							<span className="min-w-0 flex-1 text-sm text-ink-3">Waits for teammates to finish. Nothing is lost.</span>
 						</div>
 					</div>
@@ -148,25 +168,27 @@ export function harnessValue(harness: HarnessUpdate): string {
 	}
 }
 
-/**
- * Where the list stands. Each harness's own state is the desk's
- * (`HarnessUpdate.state`); this is only whether the list has arrived.
- */
-type Listing = { k: "loading" } | { k: "ready"; updates: HarnessUpdates } | { k: "refused"; refusal: Refused };
+/** Where the list stands: whether it has arrived. Each harness's own state is the desk's (`HarnessUpdate.state`). */
+type Listing = { k: "loading" } | { k: "ready" } | { k: "refused"; refusal: Refused };
 
 /**
  * The agent harnesses this desk runs, one row each, whether the CLI, the
- * adapter that speaks ACP for it, or both are what is behind. Update runs on
- * the desk; a teammate on the harness gets it at its next start.
+ * adapter that speaks ACP for it, or both are what is behind, and which
+ * teammates use it. Update runs on the desk once those teammates are idle;
+ * a teammate on the harness gets it at its next start. The rows are the
+ * rail's too (updates.ts), so an update started there shows here.
  */
 export function HarnessSection() {
+	const deskId = activeDeskId() ?? "";
+	const { updates, waiting, roster } = useHarnesses(deskId);
 	const [listing, setListing] = useState<Listing>({ k: "loading" });
 	const [checking, setChecking] = useState(false);
 
 	const check = async () => {
 		setChecking(true);
 		try {
-			setListing({ k: "ready", updates: await wire.command("harness.updates.check", {}) });
+			await checkHarnesses(deskId);
+			setListing({ k: "ready" });
 		} catch (error) {
 			setListing({ k: "refused", refusal: refused(HARNESSES_UNREAD, error) });
 		} finally {
@@ -177,13 +199,12 @@ export function HarnessSection() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: read once, when the screen opens.
 	useEffect(() => {
 		let gone = false;
-		void wire
-			.command("harness.updates", {})
-			.then((updates) => {
+		void readHarnesses(deskId)
+			.then((read) => {
 				if (gone) return;
-				setListing({ k: "ready", updates });
+				setListing({ k: "ready" });
 				// Never looked at yet: look now rather than show an empty list.
-				if (updates.checkedAt === undefined) void check();
+				if (read.checkedAt === undefined) void check();
 			})
 			.catch((error) => !gone && setListing({ k: "refused", refusal: refused(HARNESSES_UNREAD, error) }));
 		return () => {
@@ -191,55 +212,53 @@ export function HarnessSection() {
 		};
 	}, []);
 
-	const put = (row: HarnessUpdate) =>
-		setListing((was) => (was.k === "ready" ? { k: "ready", updates: { ...was.updates, harnesses: was.updates.harnesses.map((one) => (one.backendId === row.backendId ? row : one)) } } : was));
-
-	const update = async (harness: HarnessUpdate) => {
-		const { detail: _detail, ...rest } = harness;
-		put({ ...rest, state: "updating", canUpdate: false });
-		try {
-			put(await wire.command("harness.update", { backendId: harness.backendId }));
-		} catch (error) {
-			put({ ...harness, state: "failed", detail: error instanceof Error ? error.message : String(error) });
-		}
-	};
-
-	const updates = listing.k === "ready" ? listing.updates : null;
-	const busy = checking || updates?.harnesses.some((one) => one.state === "updating" || one.state === "checking") === true;
+	const shown = listing.k === "ready" ? updates : null;
+	const busy = checking || shown?.harnesses.some((one) => one.state === "updating" || one.state === "checking") === true;
 	return (
 		<section className="grouped mt-4" aria-label="Agent harness updates">
 			<div className="nt-fold-row">
 				<span className="nt-fold-title">Agent harnesses</span>
 				<span className="nt-fold-value">
-					{checking || listing.k === "loading" ? "Checking…" : updates?.checkedAt !== undefined ? `Checked ${at(updates.checkedAt)}` : ""}
+					{checking || listing.k === "loading" ? "Checking…" : shown?.checkedAt !== undefined ? `Checked ${at(shown.checkedAt)}` : ""}
 				</span>
 				<button type="button" className="nt-fold-action" disabled={busy || listing.k === "loading"} onClick={() => void check()}>
 					{checking ? "Checking…" : "Check now"}
 				</button>
 			</div>
-			{updates?.harnesses.map((harness) => (
-				<section key={harness.backendId} className="flex flex-col" aria-label={harness.name}>
-					<div className="nt-fold-row">
-						<span className="nt-fold-title">
-							{harness.name}
-							{harness.version ? ` ${harness.version}` : ""}
-						</span>
-						<span className="nt-fold-value">{harnessValue(harness)}</span>
-						{harness.canUpdate && (
-							<button type="button" className="nt-fold-action" disabled={busy} onClick={() => void update(harness)}>
-								Update
-							</button>
+			{shown?.harnesses.map((harness) => {
+				const on = usersOf(roster, harness.backendId);
+				const held = waiting.includes(harness.backendId);
+				return (
+					<section key={harness.backendId} className="flex flex-col" aria-label={harness.name}>
+						<div className="nt-fold-row">
+							<span className="nt-fold-title">
+								{harness.name}
+								{harness.version ? ` ${harness.version}` : ""}
+								{on.length > 0 && <span className="block text-sm text-ink-3">Used by {on.map((entry) => entry.persona.name).join(", ")}</span>}
+							</span>
+							<span className="nt-fold-value">{held ? whenIdle("Updates", workingNames(on)) : harnessValue(harness)}</span>
+							{held ? (
+								<button type="button" className="nt-fold-action" onClick={() => cancelHarnessWait(deskId, harness.backendId)}>
+									Cancel
+								</button>
+							) : (
+								harness.canUpdate && (
+									<button type="button" className="nt-fold-action" disabled={busy} onClick={() => requestHarnessUpdate(deskId, harness)}>
+										Update
+									</button>
+								)
+							)}
+						</div>
+						{harness.state === "failed" && harness.detail && <Refusal message="Update failed" detail={harness.detail} />}
+						{harness.state === "updated" && harness.detail && (
+							<p className="px-3 pb-2 text-sm text-ink-3" role="status">
+								{harness.detail}
+							</p>
 						)}
-					</div>
-					{harness.state === "failed" && harness.detail && <Refusal message="Update failed" detail={harness.detail} />}
-					{harness.state === "updated" && harness.detail && (
-						<p className="px-3 pb-2 text-sm text-ink-3" role="status">
-							{harness.detail}
-						</p>
-					)}
-				</section>
-			))}
-			{updates !== null && updates.harnesses.length === 0 && updates.checkedAt !== undefined && (
+					</section>
+				);
+			})}
+			{shown !== null && shown.harnesses.length === 0 && shown.checkedAt !== undefined && (
 				<p className="px-3 py-2 text-sm text-ink-3">No agent harnesses are installed on this desk.</p>
 			)}
 			{listing.k === "refused" && <Refusal {...listing.refusal} />}

@@ -42,6 +42,8 @@ fn main() {
         "get_update_status",
         "check_update",
         "install_update",
+        "download_update",
+        "restart_update",
         "cancel_update",
         "set_update_track",
         "speech_capability",

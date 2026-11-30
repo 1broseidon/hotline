@@ -7,6 +7,7 @@ import { installDom } from "./dom";
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
 const { HarnessSection, harnessValue } = await import("../src/components/UpdatesSection");
 const { replaceDesks, wireFor } = await import("../src/desks");
+const { forgetHarnesses, noteHarnessRoster } = await import("../src/updates");
 
 let act: typeof import("react").act;
 let root: Root;
@@ -23,6 +24,7 @@ const codex: HarnessUpdate = { backendId: "codex-acp", name: "Codex", state: "up
 beforeEach(async () => {
 	({ teardown } = installDom());
 	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "", token: "" }]);
+	forgetHarnesses();
 	sent = [];
 	listed = { harnesses: [claude, codex], checkedAt: 1_793_000_000_000 };
 	answer = async () => ({ ...claude, state: "updated", version: "2.1.5", canUpdate: false, detail: "Claude Code is 2.1.5. A teammate on it gets it at its next start." });
@@ -105,4 +107,20 @@ test("every state reads as a few words", () => {
 	expect(words("unknown")).toBe("Can't tell if it's current");
 	expect(words("checking")).toBe("Checking…");
 	expect(words("failed")).toBe("Update failed");
+});
+
+test("each row says which teammates use the agent, and its Update waits for them to be idle", async () => {
+	const teammate = (name: string, backendId: string, state: string) =>
+		({ persona: { id: name.toLowerCase(), name, goal: "", backendId }, session: { personaId: name.toLowerCase(), state }, waiting: false, drawing: false }) as never;
+	noteHarnessRoster("local", [teammate("Goldie", "claude-acp", "thinking"), teammate("Huck", "claude-acp", "idle"), teammate("Quill", "codex-acp", "idle")]);
+	await mount();
+	expect(row("Claude Code").textContent).toContain("Used by Goldie, Huck");
+	expect(row("Codex").textContent).toContain("Used by Quill");
+	await act(async () => buttonIn(row("Claude Code"), "Update")!.click());
+	expect(row("Claude Code").textContent).toContain("Updates when Goldie is idle");
+	expect(sent.some((one) => one.cmd === "harness.update")).toBe(false);
+	await act(async () => noteHarnessRoster("local", [teammate("Goldie", "claude-acp", "idle"), teammate("Huck", "claude-acp", "idle")]));
+	await act(async () => {});
+	expect(sent.at(-1)).toEqual({ cmd: "harness.update", params: { backendId: "claude-acp" } });
+	expect(row("Claude Code").textContent).toContain("gets it at its next start");
 });

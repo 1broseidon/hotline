@@ -1,6 +1,12 @@
 //! Signed updates use the same Tauri plugin and GitHub manifest as Prism.
 //! The desktop owns installation; the room only provides an idle restart lease.
 //!
+//! An update is two steps the person takes apart: Update downloads and
+//! verifies the package and holds it; Restart installs it and restarts, at
+//! once if no teammate is working, else as soon as none is (the room's
+//! lease, tried again each second, until the person cancels). Settings'
+//! "Update and restart" is the two in a row.
+//!
 //! A desk is on one of two tracks. Stable reads the manifest of the newest
 //! final release and is offered final releases only. Beta reads a second
 //! manifest, which holds the newest release of either kind, and is offered
@@ -95,8 +101,21 @@ enum Phase {
     Idle,
     Checking,
     Downloading,
+    /// Downloaded and verified, held until the person restarts.
+    Ready,
+    /// Restart was pressed while teammates work: it installs when they stop.
+    Waiting,
     Installing,
     Restarting,
+}
+
+/// How often a restart waiting on the room tries its lease again.
+const WAIT_STEP: Duration = Duration::from_secs(1);
+
+/// A verified package held for Restart.
+struct Downloaded {
+    update: Update,
+    bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -167,6 +186,8 @@ struct Inner {
 pub struct Updates {
     inner: Mutex<Inner>,
     operation: tokio::sync::Mutex<()>,
+    /// The package Update downloaded, until Restart installs it.
+    downloaded: Mutex<Option<Downloaded>>,
     cache: PathBuf,
     track_file: PathBuf,
     beta_manifest: String,
@@ -300,6 +321,7 @@ impl Updates {
                 cancel: CancellationToken::new(),
             }),
             operation: tokio::sync::Mutex::new(()),
+            downloaded: Mutex::new(None),
             cache,
             track_file,
             beta_manifest: BETA_MANIFEST.into(),
@@ -337,6 +359,26 @@ impl Updates {
             status.error = None;
         });
         Ok(())
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<Downloaded>> {
+        self.downloaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The version a package is held for, if one is.
+    fn held_version(&self) -> Option<String> {
+        self.held().as_ref().map(|held| held.update.version.clone())
+    }
+
+    /// Where an operation leaves the updater: holding a package, or at rest.
+    fn rest(&self) -> Phase {
+        if self.held().is_some() {
+            Phase::Ready
+        } else {
+            Phase::Idle
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -438,8 +480,17 @@ async fn check<R: Runtime>(app: &AppHandle<R>, state: &Updates) -> Result<Option
         Ok(found)
     }
     .await;
+    // A package held for an older offer than the one now found is dropped.
+    if let Ok(found) = &result
+        && state
+            .held_version()
+            .is_some_and(|held| found.as_ref().is_none_or(|update| update.version != held))
+    {
+        *state.held() = None;
+    }
+    let rest = state.rest();
     state.change(app, |status| {
-        status.phase = Phase::Idle;
+        status.phase = rest;
         status.checked_at = Some(now());
         match &result {
             Ok(found) => {
@@ -530,13 +581,62 @@ pub fn cancel_update(
 ) -> Result<(), String> {
     main_window(&window)?;
     let inner = state.lock();
-    if inner.status.phase != Phase::Downloading {
-        return Err("Only a download can be cancelled.".into());
+    if !matches!(inner.status.phase, Phase::Downloading | Phase::Waiting) {
+        return Err("Only a download or a waiting restart can be cancelled.".into());
     }
     inner.cancel.cancel();
     Ok(())
 }
 
+/// Downloads and verifies `version` and holds it for Restart. Nothing is
+/// installed and no teammate is stopped.
+#[tauri::command]
+pub async fn download_update(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    version: String,
+) -> Result<(), Problem> {
+    main_window(&window)?;
+    let state = app.state::<Updates>();
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "An update operation is already running.")?;
+    state.enabled()?;
+    let result = download(&app, &state, &version).await;
+    settle(&app, &state, &result);
+    result
+}
+
+/// Installs the held package and restarts: at once if no teammate is
+/// working, else when none is. Cancelling the wait keeps the package.
+#[tauri::command]
+pub async fn restart_update(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), Problem> {
+    main_window(&window)?;
+    let state = app.state::<Updates>();
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "An update operation is already running.")?;
+    state.enabled()?;
+    let result = restart(&app, &state).await;
+    settle(&app, &state, &result);
+    result
+}
+
+/// After an operation that failed, the updater is at rest again and says why.
+fn settle(app: &AppHandle, state: &Updates, result: &Result<(), Problem>) {
+    if let Err(error) = result {
+        let rest = state.rest();
+        state.change(app, |status| {
+            status.phase = rest;
+            status.error = Some(error.clone());
+        });
+    }
+}
+
+/// Settings' "Update and restart": the download, then the restart, which
+/// waits for teammates to finish.
 #[tauri::command]
 pub async fn install_update(
     window: tauri::WebviewWindow,
@@ -550,17 +650,20 @@ pub async fn install_update(
         .try_lock()
         .map_err(|_| "An update operation is already running.")?;
     state.enabled()?;
-    let result = install(&app, &state, &version).await;
-    if let Err(error) = &result {
-        state.change(&app, |status| {
-            status.phase = Phase::Idle;
-            status.error = Some(error.clone());
-        });
+    let mut result = download(&app, &state, &version).await;
+    if result.is_ok() {
+        result = restart(&app, &state).await;
     }
+    settle(&app, &state, &result);
     result
 }
 
-async fn install(app: &AppHandle, state: &Updates, version: &str) -> Result<(), Problem> {
+/// The caller holds the operation lock. A package already held for this
+/// version is kept rather than fetched again.
+async fn download(app: &AppHandle, state: &Updates, version: &str) -> Result<(), Problem> {
+    if state.held_version().as_deref() == Some(version) {
+        return Ok(());
+    }
     // Cached metadata is display-only. Recheck through the trusted endpoint,
     // and require the version the person actually reviewed.
     let update = check(app, state)
@@ -569,7 +672,6 @@ async fn install(app: &AppHandle, state: &Updates, version: &str) -> Result<(), 
     if update.version != version {
         return Err("The release changed. Review the new release notes before installing.".into());
     }
-    let held = app.state::<Arc<Desk>>().prepare_restart()?;
     let cancel = CancellationToken::new();
     state.lock().cancel = cancel.clone();
     state.change(app, |status| {
@@ -587,15 +689,65 @@ async fn install(app: &AppHandle, state: &Updates, version: &str) -> Result<(), 
         });
     })
     .await?;
+    // A Cancel that landed as the last bytes arrived still wins.
+    if cancel.is_cancelled() {
+        return Err(DOWNLOAD_CANCELLED.into());
+    }
+    *state.held() = Some(Downloaded { update, bytes });
+    state.change(app, |status| status.phase = Phase::Ready);
+    Ok(())
+}
+
+const DOWNLOAD_CANCELLED: &str = "Download cancelled. Hotline has not been changed.";
+
+/// The caller holds the operation lock. Takes the room's restart lease,
+/// trying again each second while teammates work, then installs the held
+/// package and restarts. A cancelled wait answers Ok with the package still
+/// held; a failed installation drops it.
+async fn restart(app: &AppHandle, state: &Updates) -> Result<(), Problem> {
+    if state.held().is_none() {
+        return Err("Download the update first.".into());
+    }
+    let cancel = CancellationToken::new();
+    state.lock().cancel = cancel.clone();
+    let desk = app.state::<Arc<Desk>>().inner().clone();
+    let held = loop {
+        match desk.prepare_restart() {
+            Ok(held) => break held,
+            Err(busy) if busy == hotline_core::desk::TEAMMATES_WORKING => {}
+            Err(error) => return Err(Problem::failed(INSTALL_FAILED, error)),
+        }
+        if state.status().phase != Phase::Waiting {
+            state.change(app, |status| {
+                status.phase = Phase::Waiting;
+                status.error = None;
+            });
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                state.change(app, |status| status.phase = Phase::Ready);
+                return Ok(());
+            }
+            () = tokio::time::sleep(WAIT_STEP) => {}
+        }
+    };
     // Cancellation and crossing into installation are one decision under the
     // same lock; Cancel never reports success after the installer has begun.
-    {
+    let Downloaded { update, bytes } = {
         let mut inner = state.lock();
         if cancel.is_cancelled() {
-            return Err("Download cancelled. Hotline has not been changed.".into());
+            drop(inner);
+            state.change(app, |status| status.phase = Phase::Ready);
+            return Ok(());
         }
+        let Some(downloaded) = state.held().take() else {
+            return Err("Download the update first.".into());
+        };
         inner.status.phase = Phase::Installing;
-    }
+        inner.status.error = None;
+        downloaded
+    };
     state.change(app, |_| {});
     app.save_window_state(super::window_state_flags())
         .map_err(|error| Problem::failed(INSTALL_FAILED, error))?;
@@ -636,7 +788,7 @@ async fn download_verified(
 ) -> Result<Vec<u8>, Problem> {
     tokio::select! {
         biased;
-        () = cancel.cancelled() => Err("Download cancelled. Hotline has not been changed.".into()),
+        () = cancel.cancelled() => Err(DOWNLOAD_CANCELLED.into()),
         result = update.download(progress, || {}) => result.map_err(|error| Problem::failed("Download failed", error)),
     }
 }
@@ -656,7 +808,10 @@ pub fn start(app: AppHandle) {
                 tokio::time::sleep(wait).await;
                 continue;
             }
-            if let Ok(_operation) = state.operation.try_lock() {
+            // A package held for Restart is not rechecked under the person.
+            if let Ok(_operation) = state.operation.try_lock()
+                && state.held().is_none()
+            {
                 let _ = check(&app, &state).await;
             }
             tokio::time::sleep(Duration::from_secs(FIRST_CHECK)).await;
@@ -1098,6 +1253,26 @@ mod tests {
             assert!(error.detail.is_some());
             assert_eq!(state.status().phase, Phase::Idle);
         }
+    }
+
+    #[tokio::test]
+    async fn a_held_package_outlives_a_check_for_its_version_and_not_a_newer_one() {
+        let root = tempfile::tempdir().unwrap();
+        let state = state(root.path());
+        let first = app(&serve(release("0.2.0", "linux-x86_64-deb"), 200));
+        let update = check(first.handle(), &state).await.unwrap().unwrap();
+        *state.held() = Some(Downloaded {
+            update,
+            bytes: PAYLOAD.to_vec(),
+        });
+        let same = app(&serve(release("0.2.0", "linux-x86_64-deb"), 200));
+        check(same.handle(), &state).await.unwrap();
+        assert_eq!(state.status().phase, Phase::Ready);
+        assert_eq!(state.held_version().as_deref(), Some("0.2.0"));
+        let newer = app(&serve(release("0.3.0", "linux-x86_64-deb"), 200));
+        check(newer.handle(), &state).await.unwrap();
+        assert_eq!(state.status().phase, Phase::Idle);
+        assert!(state.held().is_none());
     }
 
     #[tokio::test]

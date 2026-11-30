@@ -342,6 +342,11 @@ async fn the_desktop_restart_lease_refuses_new_wire_work_and_keeps_saved_data() 
     let id = made["result"]["id"].as_str().unwrap();
     let saved = desk.log.load(&hotline_core::log::StreamId::Room);
     let held = desk.prepare_restart().unwrap();
+    // Held, the lease is refused as busy, which the window's updater waits out.
+    assert_eq!(
+        desk.prepare_restart().unwrap_err(),
+        hotline_core::desk::TEAMMATES_WORKING
+    );
     let start = client.call("session.start", json!({"personaId":id})).await;
     assert_eq!(start["ok"], false, "{start}");
     assert!(start.to_string().contains("restart"), "{start}");

@@ -283,7 +283,7 @@ async fn an_antigravity_turn_that_ran_lets_its_logins_limit_go_and_another_login
 
     room.lift_limit_after_turn(&gus, Some("end_turn"));
     let lifted = room.plan_of(ANTIGRAVITY).unwrap();
-    assert_eq!(lifted.windows, [week.clone()]);
+    assert_eq!(lifted.windows, std::slice::from_ref(&week));
     assert_eq!(lifted.plan.as_deref(), Some("Google AI Pro"));
     assert_eq!(room.info("gus").plan_usage, Some(lifted));
     assert_eq!(room.plan_of("claude-acp"), Some(claude.clone()));

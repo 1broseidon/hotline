@@ -76,7 +76,12 @@ impl Room {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
         let mut kept = Vec::new();
         for session in &sessions {
-            let waiting: Vec<Wired> = lock(&session.turns).waiting.drain(..).collect();
+            let waiting: Vec<Wired> = {
+                let mut turns = lock(&session.turns);
+                let mut waiting: Vec<Wired> = turns.waiting.drain(..).collect();
+                waiting.extend(session.take_next_chapter_lines());
+                waiting
+            };
             kept.extend(self.pending_of(&session.persona_id, waiting));
         }
         for side in self.sides.all() {
@@ -290,7 +295,7 @@ impl Room {
         let _working = self.working().map_err(Some)?;
         self.start(&line.persona_id).await.map_err(Some)?;
         let (session, _held) = self.in_this_chapter(&line.persona_id).await.map_err(Some)?;
-        self.dispatch(
+        self.dispatch_in_chapter(
             session,
             Wired {
                 text: line.text.clone(),

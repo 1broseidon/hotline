@@ -362,6 +362,10 @@ impl ChildAgent {
     async fn open_hotline_endpoint(&self) -> Result<(), String> {
         match mcp::server::serve(self.teammate.clone()).await {
             Ok(served) => {
+                // Only an Antigravity step takes what the endpoint answered, so no other's keeps it.
+                if self.backend_id == super::antigravity::ANTIGRAVITY {
+                    lock(&served.used().answers).keep();
+                }
                 *lock(&self.live.hotline_use) = Some(served.used());
                 *lock(&self.live.served) = Some(served);
                 Ok(())

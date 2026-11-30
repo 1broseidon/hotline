@@ -118,8 +118,8 @@ pub(super) fn option_place(kind: Option<&str>) -> u8 {
 /// by, which no other agent sends.
 pub(crate) const MCP_CONVERSATION: &str = "antigravity.google/conversation_id";
 
-/// How many answers the desk keeps that no step has taken; past it, none is
-/// given out again on that endpoint.
+/// How many answers the desk keeps in a turn that no step has taken; past
+/// it, none is given out again until the next turn.
 const MOST_KEPT: usize = 32;
 
 /// What the desk's own endpoint answered Antigravity's calls, kept until each
@@ -131,9 +131,13 @@ const MOST_KEPT: usize = 32;
 /// call of its tool only when exactly one is kept. That one is its own: its
 /// call was answered, and kept, before Antigravity could end the step, and
 /// another step takes an answer only on the same terms. Two kept for one tool
-/// are given to neither, and the step keeps Antigravity's words.
+/// are given to neither, and the step keeps Antigravity's words. What a turn
+/// kept is forgotten as the next starts and as it settles, so no step of
+/// another turn takes it.
 #[derive(Debug, Default)]
 pub(crate) struct DeskAnswers {
+    /// The endpoint's teammate runs on Antigravity: nothing else takes these.
+    keeping: bool,
     kept: Vec<DeskAnswer>,
     full: bool,
 }
@@ -147,9 +151,20 @@ struct DeskAnswer {
 }
 
 impl DeskAnswers {
+    /// The endpoint is an Antigravity teammate's, whose steps take its answers.
+    pub(crate) fn keep(&mut self) {
+        self.keeping = true;
+    }
+
+    /// A turn starts or settles: nothing kept is any step's of another turn.
+    pub(crate) fn forget(&mut self) {
+        self.kept.clear();
+        self.full = false;
+    }
+
     /// The endpoint answered a call of `tool`: `ok`, or refused with `text`.
     pub(crate) fn answered(&mut self, tool: &str, ok: bool, text: String, images: Vec<ToolImage>) {
-        if self.full {
+        if !self.keeping || self.full {
             return;
         }
         // Dropping one could leave its step another's, so past the cap none is given out.
@@ -803,9 +818,16 @@ mod tests {
         Some((text.to_string(), Vec::new()))
     }
 
+    /// An Antigravity teammate's endpoint's answers.
+    fn keeping() -> DeskAnswers {
+        let mut answers = DeskAnswers::default();
+        answers.keep();
+        answers
+    }
+
     #[test]
     fn a_desk_tools_step_takes_the_one_answer_kept_for_its_tool_and_never_another_tools() {
-        let mut answers = DeskAnswers::default();
+        let mut answers = keeping();
         answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
         answers.answered("read_inbox", true, "The inbox is empty.".into(), Vec::new());
         assert_eq!(answers.take("send", true), None);
@@ -820,7 +842,7 @@ mod tests {
 
     #[test]
     fn two_answers_kept_for_one_tool_are_given_to_neither_step() {
-        let mut answers = DeskAnswers::default();
+        let mut answers = keeping();
         answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
         answers.answered("activity", true, "One command runs.".into(), Vec::new());
         assert_eq!(answers.take("activity", true), None);
@@ -829,7 +851,7 @@ mod tests {
 
     #[test]
     fn a_refused_call_shows_nothing_new_and_a_failed_step_takes_only_a_refusal() {
-        let mut answers = DeskAnswers::default();
+        let mut answers = keeping();
         answers.answered("send", false, "No such teammate.".into(), Vec::new());
         // Antigravity already quotes a refusal in the failed step.
         assert_eq!(answers.take("send", false), None);
@@ -851,8 +873,8 @@ mod tests {
     }
 
     #[test]
-    fn past_the_most_kept_no_answer_is_given_out_again() {
-        let mut answers = DeskAnswers::default();
+    fn past_the_most_kept_no_answer_is_given_out_again_until_the_next_turn() {
+        let mut answers = keeping();
         for at in 0..MOST_KEPT {
             answers.answered(&format!("tool{at}"), true, "kept".into(), Vec::new());
         }
@@ -860,5 +882,28 @@ mod tests {
         answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
         assert_eq!(answers.take("tool0", true), None);
         assert_eq!(answers.take("activity", true), None);
+        answers.forget();
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        assert_eq!(answers.take("activity", true), said("Nothing is running."));
+    }
+
+    #[test]
+    fn an_answer_kept_before_a_turn_starts_or_settles_is_no_step_of_the_next() {
+        let mut answers = keeping();
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        // A failed step leaves a success, which no later turn's step takes.
+        assert_eq!(answers.take("activity", false), None);
+        answers.forget();
+        assert_eq!(answers.take("activity", true), None);
+        answers.answered("activity", true, "One command runs.".into(), Vec::new());
+        assert_eq!(answers.take("activity", true), said("One command runs."));
+    }
+
+    #[test]
+    fn an_endpoint_whose_teammate_is_not_on_antigravity_keeps_nothing() {
+        let mut answers = DeskAnswers::default();
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        assert_eq!(answers.take("activity", true), None);
+        assert!(answers.kept.is_empty());
     }
 }

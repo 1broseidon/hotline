@@ -806,6 +806,7 @@ impl Driver for ChildAgent {
                 return;
             }
             lock(&live.said).take();
+            live.forget_desk_answers();
             let request = connection.send_request(PromptRequest::new(session_id.clone(), blocks));
             // Opened only once the prompt is on the wire, so no line reaches
             // the agent ahead of the turn it was sent into.
@@ -849,6 +850,8 @@ impl Driver for ChildAgent {
             if !live.cancelled.load(Ordering::SeqCst) {
                 live.end_commands().await;
             }
+            // No step of a finished turn takes what its endpoint answered.
+            live.forget_desk_answers();
             // Anything the agent sends after answering belongs to no turn of
             // Hotline's; it is work the agent took up by itself (see
             // `between_turns`). A line still on its way in is either taken into

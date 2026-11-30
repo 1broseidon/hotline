@@ -658,6 +658,14 @@ impl Live {
         }
     }
 
+    /// A turn starts or settles: what the desk's endpoint answered before it
+    /// is no step's of the turn after (see [`super::antigravity::DeskAnswers`]).
+    pub(super) fn forget_desk_answers(&self) {
+        if let Some(used) = lock(&self.hotline_use).clone() {
+            lock(&used.answers).forget();
+        }
+    }
+
     /// A turn the agent refused: when what it said last is Antigravity's
     /// message that the plan's quota is used up, the plan's limit is
     /// published as reached until the reset the message says, the way

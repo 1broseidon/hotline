@@ -1041,6 +1041,47 @@ fn changed_files(
 }
 
 #[cfg(test)]
+mod raw_output_tests {
+    use super::*;
+
+    /// The results `backend`'s connection writes for a call that arrives
+    /// already completed, its `content` empty and its output in `rawOutput`.
+    async fn arrived_completed(backend: &str) -> Vec<String> {
+        let live = Live::for_backend(backend);
+        let (sender, mut receiver) = mpsc::channel(16);
+        *lock(&live.updates) = Some(sender);
+        let call = serde_json::from_value::<SessionUpdate>(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call-1",
+            "title": "ls -la",
+            "kind": "execute",
+            "status": "completed",
+            "content": [],
+            "rawOutput": {"exitCode": 0, "combinedOutput": "total 0\r\n"},
+        }))
+        .unwrap();
+        translate(&live, call).await;
+        lock(&live.updates).take();
+        let mut results = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let Update::ToolResult { output, .. } = update {
+                results.push(output);
+            }
+        }
+        results
+    }
+
+    #[tokio::test]
+    async fn another_agents_raw_output_is_not_the_result_of_a_call_that_arrives_completed() {
+        assert_eq!(arrived_completed("claude-acp").await, [String::new()]);
+        assert_eq!(
+            arrived_completed(super::super::antigravity::ANTIGRAVITY).await,
+            ["total 0\n".to_string()]
+        );
+    }
+}
+
+#[cfg(test)]
 mod own_words_tests {
     use super::own_words;
     use serde_json::json;

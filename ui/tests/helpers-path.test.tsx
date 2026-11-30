@@ -296,7 +296,7 @@ describe("the path in the pane", () => {
 
 		expect(pathLines()[0]).toEqual(["Started 3 helpers", "1 failed"]);
 		// Back is the conversation; the path is where it was, on the same turn.
-		await press(container.querySelector('.thread-place .run-pane button[aria-label="Back to the conversation"]'));
+		await press(container.querySelector('.thread-place .run-pane button[aria-label="Back to conversation"]'));
 		await until(() => container.querySelector(".conversation") !== null, "the conversation again");
 		expect(pathLines()[0]).toEqual(["Started 3 helpers", "1 failed"]);
 

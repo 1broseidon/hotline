@@ -313,6 +313,11 @@ export function App() {
 		},
 		[selectedId, page, setPage, openPage],
 	);
+	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is. */
+	const openSettingsPage = useCallback(() => {
+		if (page?.kind !== "settings") openPage({ kind: "settings" });
+		else showMenu(true);
+	}, [page, openPage, showMenu]);
 	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
 	const pickedFromMenu = useCallback(() => {
 		if (menuOverlays) setSlimOpen(false);
@@ -734,8 +739,6 @@ export function App() {
 					<ThreadPlace.Provider
 						value={{
 							verbs: menuShown && page === null ? verbsSlot : null,
-							// In a thread the pill opens the teammate's own page, as the phone's does.
-							onPill: () => openPage({ kind: "settings" }),
 						}}
 					>
 						<ThreadPage
@@ -765,7 +768,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint={menuShown ? "Hide menu" : "Show menu"} expanded={menuShown} onPress={toggleMenu} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (

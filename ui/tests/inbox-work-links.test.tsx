@@ -209,7 +209,7 @@ describe("task-501 a taken message and its work thread", () => {
 		await press(container.querySelector('.band button[title="Back"]'));
 		expect(states.at(-1)).toEqual("back");
 		await show(thread);
-		await press(container.querySelector('.band button[title="Back"]'));
+		await press(container.querySelector('.band button[title="Back to conversation"]'));
 		expect(states.at(-1)).toEqual("conversation");
 	});
 });

@@ -288,7 +288,10 @@ describe("the key and the pane", () => {
 		await settle();
 		const pane = container.querySelector<HTMLElement>("#conversation-menu")!;
 		expect(pane.getAttribute("aria-label")).toBe("Goldie's menu");
-		expect(pane.querySelector(".menu-head-name")?.textContent).toBe("Goldie");
+		// No head of its own: the band's pill names the teammate, and the menu's band is room to drag under its key.
+		expect(pane.querySelector(".band")?.textContent).toBe("");
+		expect(pane.querySelector(".band .avatar, .band h2")).toBeNull();
+		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
 		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Model", "Settings"]);
@@ -339,7 +342,7 @@ describe("the key and the pane", () => {
 		expect(container.querySelector(".dock-edge")).not.toBeNull();
 	});
 
-	test("a thread in the conversation's place has Back to the conversation, and its verbs stand under the menu's tree while the menu is open", async () => {
+	test("a thread in the conversation's place has a crumb whose teammate goes back to the conversation, and its verbs stand under the menu's tree while the menu is open", async () => {
 		const { ThreadPage } = await import("../src/components/ThreadPage");
 		const { ThreadPlace } = await import("../src/components/thread/Pane");
 		threads = [{ ...reminders, working: false }];
@@ -357,19 +360,26 @@ describe("the key and the pane", () => {
 			);
 		await draw(slot);
 		await settle();
-		const back = container.querySelector<HTMLButtonElement>(".band .lifted-key")!;
-		expect(back.getAttribute("aria-label")).toBe("Back to the conversation");
-		// The pill says the thread's title, and its kind and standing under it, with the teammate's face.
-		expect(container.querySelector(".band .name-pill-title")?.textContent).toBe("Draft the renewal reminders");
-		expect(container.querySelector(".band .name-pill-line")?.textContent).toBe("Work thread · Open");
-		expect(container.querySelector(".band .name-pill .avatar")).not.toBeNull();
+		// No round key at the left: the pill is a crumb, the teammate the way back, then the thread and where it stands.
+		expect(container.querySelector(".band .band-zone-left button")).toBeNull();
+		const back = container.querySelector<HTMLButtonElement>(".band .name-crumb button.name-crumb-back")!;
+		expect(back.getAttribute("aria-label")).toBe("Back to conversation");
+		expect(back.title).toBe("Back to conversation");
+		expect(back.querySelector(".avatar")).not.toBeNull();
+		expect(back.querySelector(".name-crumb-name")?.textContent).toBe("Goldie");
+		expect(container.querySelectorAll(".band .name-crumb button")).toHaveLength(1);
+		expect(container.querySelector(".band .name-crumb-title")?.textContent).toBe("Draft the renewal reminders");
+		expect(container.querySelector(".band .name-crumb-standing")?.textContent).toBe("Open");
+		// It is the band's first key, where the round one stood, and a key the keyboard reaches.
+		expect(container.querySelector(".band button")).toBe(back);
+		expect(back.tabIndex).toBe(0);
 		expect(slot.querySelector('button[title="End this thread"]')?.hasAttribute("data-danger")).toBe(true);
 		expect(container.querySelector('.band button[title="End this thread"]')).toBeNull();
 		// The menu closed, they stay reachable in the band.
 		await draw(null);
 		expect(container.querySelector('.band button[title="End this thread"]')).not.toBeNull();
 		await act(async () => back.isConnected && back.click());
-		await act(async () => container.querySelector<HTMLButtonElement>(".band .lifted-key")!.click());
+		await act(async () => container.querySelector<HTMLButtonElement>(".band .name-crumb-back")!.click());
 		expect(backs.length).toBeGreaterThan(0);
 		slot.remove();
 	});

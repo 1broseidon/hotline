@@ -62,25 +62,41 @@ describe("the pill", () => {
 
 	test("is a key with the face, the name and the line, named for a reader, its tooltip what a press does", async () => {
 		const pressed: number[] = [];
-		await act(async () => root.render(<NamePill entry={entry("thinking")} title="Goldie" line={{ text: "Starting…" }} hint="Show menu" expanded={false} onPress={() => pressed.push(1)} />));
+		await act(async () => root.render(<NamePill entry={entry("thinking")} title="Goldie" line={{ text: "Starting…" }} hint="Settings" onPress={() => pressed.push(1)} />));
 		const pill = container.querySelector<HTMLButtonElement>("button.name-pill")!;
 		expect(pill.querySelector(".avatar")).not.toBeNull();
 		expect(pill.querySelector(".name-pill-title")?.textContent).toBe("Goldie");
 		expect(pill.querySelector(".name-pill-line")?.textContent).toBe("Starting…");
 		expect(pill.getAttribute("aria-label")).toBe("Goldie, working, Starting…");
-		expect(pill.title).toBe("Show menu");
-		expect(pill.getAttribute("aria-expanded")).toBe("false");
+		expect(pill.title).toBe("Settings");
 		await act(async () => pill.click());
 		expect(pressed).toEqual([1]);
 		// All well: the name alone, no empty line under it.
-		await act(async () => root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Show menu" onPress={() => {}} />));
+		await act(async () => root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Settings" onPress={() => {}} />));
 		expect(container.querySelector(".name-pill-line")).toBeNull();
 		expect(container.querySelector("button.name-pill")?.getAttribute("aria-label")).toBe("Goldie");
 	});
 
 	test("says what waits on the person in amber and a failure in red", async () => {
-		await act(async () => root.render(<NamePill entry={entry()} title="Reschedule the dentist" line={{ text: "Work thread · Needs you", tone: "needs" }} hint="Teammate settings" onPress={() => {}} />));
-		expect(container.querySelector(".name-pill-line")?.getAttribute("data-tone")).toBe("needs");
+		await act(async () => root.render(<NamePill entry={entry()} title="Goldie" line={{ text: "Error", tone: "danger" }} hint="Settings" onPress={() => {}} />));
+		expect(container.querySelector(".name-pill-line")?.getAttribute("data-tone")).toBe("danger");
+	});
+
+	test("in a thread it is a crumb: the teammate a key back to the conversation, the thread's title and standing words on one line", async () => {
+		const { ThreadCrumb } = await import("../src/components/NamePill");
+		const backs: number[] = [];
+		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={{ text: "Needs you", tone: "needs" }} onBack={() => backs.push(1)} />));
+		const crumb = container.querySelector<HTMLElement>(".name-pill.name-crumb")!;
+		expect(crumb.tagName).toBe("DIV");
+		const back = crumb.querySelector<HTMLButtonElement>("button.name-crumb-back")!;
+		expect(back.getAttribute("aria-label")).toBe("Back to conversation");
+		expect(back.title).toBe("Back to conversation");
+		expect(back.querySelector(".avatar")).not.toBeNull();
+		expect(crumb.querySelectorAll("button")).toHaveLength(1);
+		expect(crumb.querySelector(".name-crumb-title")?.textContent).toBe("Reschedule the dentist");
+		expect(crumb.querySelector(".name-crumb-standing")?.getAttribute("data-tone")).toBe("needs");
+		await act(async () => back.click());
+		expect(backs).toEqual([1]);
 	});
 });
 
@@ -90,7 +106,9 @@ describe("the floating band", () => {
 
 	test("centres the pill between two sides that keep the same room, the window's own controls' included, so it shortens before it reaches a key", () => {
 		const row = rule(".band-float .band-row");
-		expect(row).toContain("grid-template-columns: minmax(var(--side), 1fr) minmax(0, max-content) minmax(var(--side), 1fr);");
+		expect(row).toContain("grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) minmax(min-content, 1fr);");
+		// Each side keeps the same room at least, and its keys' when they need more: the pill shortens before it reaches them.
+		expect(rule(".band-float .band-row > .band-zone:not(.band-zone-pill)")).toContain("min-width: var(--side);");
 		expect(row).toContain("--side: calc(max(var(--lead-room, 0px), var(--controls-room, 0px)) + 44px);");
 		expect(css).toMatch(/\.name-pill-title,\n\t\.name-pill-line \{[^}]*text-overflow: ellipsis;/);
 	});

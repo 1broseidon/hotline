@@ -169,11 +169,14 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 	}
 });
 
-test("the face at the head of the conversation's menu blinks by the rail's rule, and the conversation's own faces do not", async () => {
+test("the face in the band's pill, and in a thread's crumb, blinks by the rail's rule, and the conversation's own faces do not", async () => {
 	const { readFileSync } = await import("node:fs");
+	// The menu has no face of its own now: the band's pill names the teammate.
 	const menu = readFileSync(new URL("../src/components/MenuPane.tsx", import.meta.url), "utf8");
-	expect(menu).toContain("const blinking = faceBlinks(entry);");
-	expect(menu).toMatch(/<Avatar [^>]*shut=\{persona\.avatar\?\.poses\?\.shut\} blinking=\{blinking\}/);
+	expect(menu).not.toContain("<Avatar");
+	const pill = readFileSync(new URL("../src/components/NamePill.tsx", import.meta.url), "utf8");
+	expect(pill.match(/const blinking = entry !== undefined && faceBlinks\(entry\);/g)).toHaveLength(2);
+	expect(pill.match(/<Avatar [^>]*shut=\{entry\.persona\.avatar\?\.poses\?\.shut\} blinking=\{blinking\}/g)).toHaveLength(2);
 	// The call card's face and the faces in the conversation's lines do not blink.
 	const conversation = readFileSync(new URL("../src/components/Conversation.tsx", import.meta.url), "utf8");
 	expect(conversation.match(/blinking=\{/g)).toBeNull();

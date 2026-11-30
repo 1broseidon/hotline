@@ -34,6 +34,10 @@ pub(super) struct Cache {
     entries: HashMap<StreamId, Fold>,
     activities: HashMap<StreamId, Activity>,
     heads: HashMap<StreamId, Head>,
+    /// Each cached stream's files as they stood when the log last read or
+    /// wrote them: what a reader that must not trust a cache unchecked
+    /// ([`super::Log::attached`]) compares the disk with.
+    stamps: HashMap<StreamId, Vec<Stamp>>,
     /// [`MAX_HEADS`], except in a test of what happens past it.
     head_budget: usize,
     clock: u64,
@@ -108,6 +112,16 @@ impl Fold {
             .filter(|event| super::pending_pause(event))
             .cloned()
             .collect()
+    }
+
+    /// The latest line of an id, if the stream has it.
+    pub fn find(&self, id: &str) -> Option<&Value> {
+        self.place(id).map(|index| &self.events[index])
+    }
+
+    /// Where an id sits in the fold, if the stream has it.
+    pub fn place(&self, id: &str) -> Option<usize> {
+        self.positions.get(id).copied()
     }
 
     /// The events of these kinds, in fold order.
@@ -207,7 +221,38 @@ pub(super) struct Activity {
     kept: BTreeMap<u32, Value>,
     /// Where place `n * STRIDE` first appears on disk, for every `n`.
     starts: Vec<At>,
+    /// Each place's latest kind, as far as a sent file asks: [`USER`],
+    /// [`AGENT`] or neither.
+    kinds: Vec<u8>,
+    /// The `attachments` of each place whose latest line is a message that
+    /// has them, with the id it was written under.
+    attached: BTreeMap<u32, (String, Value)>,
     used: u64,
+}
+
+const OTHER: u8 = 0;
+const USER: u8 = 1;
+const AGENT: u8 = 2;
+
+/// One of a stream's files as the log last saw it: its length and when it
+/// was last changed. A file whose length or time differs has been changed
+/// by something other than the log.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Stamp {
+    path: std::path::PathBuf,
+    len: u64,
+    modified: std::time::SystemTime,
+}
+
+impl Stamp {
+    pub fn of(path: &std::path::Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            len: metadata.len(),
+            modified: metadata.modified().ok()?,
+        })
+    }
 }
 
 pub(super) struct Marker {
@@ -234,6 +279,8 @@ impl Activity {
             preview: None,
             kept: BTreeMap::new(),
             starts: Vec::new(),
+            kinds: Vec::new(),
+            attached: BTreeMap::new(),
             used: 0,
         }
     }
@@ -254,6 +301,25 @@ impl Activity {
         let new = index == next;
         if new && index.is_multiple_of(STRIDE) {
             self.starts.push(at);
+        }
+        let kind = match event["kind"].as_str() {
+            Some("user") => USER,
+            Some("agent") => AGENT,
+            _ => OTHER,
+        };
+        if let Some(slot) = self.kinds.get_mut(index as usize) {
+            *slot = kind;
+        } else {
+            self.kinds.push(kind);
+        }
+        match event.get("attachments").filter(|_| kind != OTHER) {
+            Some(attachments) if !attachments.is_null() => {
+                self.attached
+                    .insert(index, (id.to_string(), attachments.clone()));
+            }
+            _ => {
+                self.attached.remove(&index);
+            }
         }
         let marker = self
             .markers
@@ -407,6 +473,25 @@ impl Activity {
         Some((index, self.markers[found].at))
     }
 
+    /// What the id's latest line is, for [`super::Log::attached`].
+    pub fn attached(&self, id: &str) -> super::Attached {
+        let Some(index) = self.position(id) else {
+            return super::Attached::Absent;
+        };
+        let attachments = || match self.attached.get(&index) {
+            // The id is checked as well as its hash: an id that only shares
+            // another's hash is not that line.
+            Some((held, attachments)) if held == id => Some(attachments.clone()),
+            Some(_) => None,
+            None => Some(Value::Null),
+        };
+        match self.kinds.get(index as usize) {
+            Some(&USER) => attachments().map_or(super::Attached::Absent, super::Attached::User),
+            Some(&AGENT) => attachments().map_or(super::Attached::Absent, super::Attached::Agent),
+            _ => super::Attached::Other,
+        }
+    }
+
     /// The fold's place of an id, if the tape has it.
     pub fn position(&self, id: &str) -> Option<u32> {
         self.positions.get(&key(id)).copied()
@@ -477,6 +562,7 @@ impl Cache {
             entries: HashMap::new(),
             activities: HashMap::new(),
             heads: HashMap::new(),
+            stamps: HashMap::new(),
             head_budget: MAX_HEADS,
             clock: 0,
             budget,
@@ -587,11 +673,38 @@ impl Cache {
         self.entries.remove(stream);
         self.activities.remove(stream);
         self.heads.remove(stream);
+        self.stamps.remove(stream);
     }
     pub fn clear(&mut self) {
         self.entries.clear();
         self.activities.clear();
         self.heads.clear();
+        self.stamps.clear();
+    }
+
+    pub fn stamp(&mut self, stream: &StreamId, stamps: Vec<Stamp>) {
+        self.stamps.insert(stream.clone(), stamps);
+    }
+
+    /// The stream's file `path` after the log wrote to it: its stamp follows,
+    /// or is let go when the file cannot be looked at.
+    pub fn restamp(&mut self, stream: &StreamId, path: &std::path::Path) {
+        let Some(stamps) = self.stamps.get_mut(stream) else {
+            return;
+        };
+        match Stamp::of(path) {
+            Some(now) => match stamps.iter_mut().find(|stamp| stamp.path == path) {
+                Some(stamp) => *stamp = now,
+                None => stamps.push(now),
+            },
+            None => {
+                self.stamps.remove(stream);
+            }
+        }
+    }
+
+    pub fn stamps(&self, stream: &StreamId) -> Option<&[Stamp]> {
+        self.stamps.get(stream).map(Vec::as_slice)
     }
 
     fn trim(&mut self) {

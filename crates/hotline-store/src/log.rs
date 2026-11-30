@@ -266,6 +266,103 @@ impl Log {
             .expect("a tolerant load skips unreadable files")
     }
 
+    /// A page of the stream's lines before the line `before`, oldest first:
+    /// the `limit` lines above it, or back to `context` lines above `through`
+    /// when that line is further up; and whether any are left above the
+    /// page. `None` when the stream has no line `before`.
+    ///
+    /// A tape over the fold budget is read from where the page starts to its
+    /// end (a later line may rewrite one in the page), placed by its
+    /// activity: a page near the end costs a page, one near the top close to
+    /// the whole tape.
+    pub fn page(
+        &self,
+        stream: &StreamId,
+        before: &str,
+        limit: usize,
+        through: Option<&str>,
+        context: usize,
+    ) -> Option<(Vec<Value>, bool)> {
+        let mut cache = self.lock_cache();
+        let whole = |fold: &cache::Fold| {
+            let end = fold.place(before)?;
+            let reach = through
+                .and_then(|through| fold.place(through))
+                .filter(|at| *at < end)
+                .map(|at| at.saturating_sub(context));
+            let start = reach.unwrap_or_else(|| end.saturating_sub(limit));
+            Some((fold.events[start..end].to_vec(), start > 0))
+        };
+        if let Some(fold) = cache.get(stream) {
+            return whole(fold);
+        }
+        if let Some(activity) = cache.activity(stream) {
+            let end = activity.position(before)?;
+            let through_at = through
+                .and_then(|through| Some((through, activity.position(through)?)))
+                .filter(|(_, at)| *at < end);
+            let start = through_at.map_or_else(
+                || end.saturating_sub(u32::try_from(limit).unwrap_or(u32::MAX)),
+                |(_, at)| at.saturating_sub(u32::try_from(context).unwrap_or(u32::MAX)),
+            );
+            let files = self.readable_segments(stream);
+            let read = activity.start_of(start).and_then(|(base, at)| {
+                let events = Self::read_from(activity, &files, base, at)?;
+                let line = |place: u32| events.get((place - base) as usize);
+                // The places are by a hash of the id: the lines found there
+                // must be the ones asked for.
+                let found = line(end).is_some_and(|line| line["id"] == before)
+                    && through_at.is_none_or(|(through, at)| {
+                        line(at).is_some_and(|line| line["id"] == through)
+                    });
+                found.then(|| {
+                    (
+                        events[(start - base) as usize..(end - base) as usize].to_vec(),
+                        start > 0,
+                    )
+                })
+            });
+            if read.is_some() {
+                return read;
+            }
+            // Rebuilt from the whole stream below.
+            cache.remove(stream);
+        }
+        self.with_fold_in(&mut cache, stream, false, whole)
+            .expect("a tolerant load skips unreadable files")
+    }
+
+    /// What the latest line of `id` on the stream is, for a reader that
+    /// hands out a file on its word: a message (with its `attachments`, or
+    /// null when it has none), some other line, or nothing.
+    ///
+    /// As [`Self::try_load`], an unreadable file is an error and never a
+    /// cached answer. The cache answers only while the stream's files are
+    /// what the log last read or wrote (each one's length and time) and each
+    /// still opens; anything else is a whole read from disk. So a tape the
+    /// log keeps up costs a look at its files, not a parse, and one changed
+    /// behind the log's back is read again before it is answered for.
+    pub fn attached(&self, stream: &StreamId, id: &str) -> io::Result<Attached> {
+        let mut cache = self.lock_cache();
+        let segments = self.readable_segments(stream);
+        let unchanged = cache.stamps(stream).is_some_and(|stamps| {
+            stamps_of(&segments).as_deref() == Some(stamps)
+                && segments
+                    .iter()
+                    .all(|(_, file)| fs::File::open(file).is_ok())
+        });
+        if unchanged {
+            if let Some(fold) = cache.get(stream) {
+                return Ok(Attached::of(fold.find(id)));
+            }
+            if let Some(activity) = cache.activity(stream) {
+                return Ok(activity.attached(id));
+            }
+        }
+        self.fold_in(&mut cache, stream, true, |fold| Attached::of(fold.find(id)))
+            .map(|(answer, _)| answer)
+    }
+
     /// The events of these kinds on the stream, as last written, in fold
     /// order. A tape over the fold budget answers from its activity when
     /// every kind asked for is one of [`KEPT_KINDS`].
@@ -460,7 +557,9 @@ impl Log {
         let mut cacheable = true;
         // Only a tape is long enough to outgrow the fold cache.
         let mut activity = matches!(stream, StreamId::Tape(_)).then(cache::Activity::new);
-        for (epoch, file) in self.readable_segments(stream) {
+        let segments = self.readable_segments(stream);
+        let before = stamps_of(&segments);
+        for (epoch, file) in segments.clone() {
             match fs::read_to_string(&file) {
                 Ok(text) => {
                     // Appending to an unterminated line can change its parse.
@@ -495,6 +594,13 @@ impl Log {
                 cache.insert_activity(stream, activity);
             }
             cache.insert(stream, fold);
+            // The files as they were read: only when nothing changed them
+            // while they were being read.
+            if let Some(stamps) =
+                before.filter(|before| Some(before) == stamps_of(&segments).as_ref())
+            {
+                cache.stamp(stream, stamps);
+            }
         }
         Ok((result, cacheable))
     }
@@ -549,6 +655,7 @@ impl Log {
             return Err(error);
         }
         cache.append(stream, event, (epoch, offset));
+        cache.restamp(stream, &file);
         self.publish(stream, event);
         Ok(Appended {
             epoch,
@@ -768,6 +875,9 @@ impl Log {
             cache.insert_activity(stream, activity);
         }
         cache.insert(stream, fold);
+        if let Some(stamps) = stamps_of(&segments) {
+            cache.stamp(stream, stamps);
+        }
     }
 
     /// Rewrites the file this stream is written to with each id's latest
@@ -1219,6 +1329,41 @@ fn orphanable(event: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// What [`Log::attached`] found under an id.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Attached {
+    /// No line has the id.
+    Absent,
+    /// Its latest line is the person's, with these `attachments`.
+    User(Value),
+    /// Its latest line is the teammate's, with these `attachments`.
+    Agent(Value),
+    /// Its latest line is neither.
+    Other,
+}
+
+impl Attached {
+    fn of(line: Option<&Value>) -> Self {
+        let Some(line) = line else {
+            return Self::Absent;
+        };
+        let attachments = line.get("attachments").cloned().unwrap_or(Value::Null);
+        match line["kind"].as_str() {
+            Some("user") => Self::User(attachments),
+            Some("agent") => Self::Agent(attachments),
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Each file's stamp, or none when one cannot be looked at.
+fn stamps_of(segments: &[(u64, PathBuf)]) -> Option<Vec<cache::Stamp>> {
+    segments
+        .iter()
+        .map(|(_, file)| cache::Stamp::of(file))
+        .collect()
 }
 
 /// The kinds a tape's activity keeps every line of, as last written: the

@@ -420,6 +420,7 @@ impl Occupant for Session {
         room.attach_computer_when_idle(&self.persona_id);
         room.swap_computer_when_idle(&self.persona_id);
         room.rebuild_for_sign_in_when_idle(self);
+        room.next_chapter_when_idle(self);
     }
 }
 

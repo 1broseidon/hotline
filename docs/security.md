@@ -3182,7 +3182,11 @@ seat reaches it, only the main window's own commands.
   against the saved pin before accepting application data. TLS certificates
   can rotate: TLS signatures are verified, while Noise supplies desk identity.
   `Seat::permits` and `permits_sub` admit owners and refuse companion admin
-  before dispatch. Revocation still cancels live remote calls and sockets.
+  before dispatch. Revocation still cancels live remote calls and sockets,
+  and a change a device's wire took and is still finishing after that wire
+  closed; only `remote.configure`, which ends every pairing itself, is not
+  tied to the pairing. A taken change runs under the seat and the checks it
+  was taken with.
   Remote output remains bounded; owner frames may be up to 32 MiB.
 - **Tests:** `rust_client_pairs_pins_and_recovers_subscriptions_without_replaying_commands`
   and `rust_client_companion_cannot_change_settings_or_subscribe_to_room`

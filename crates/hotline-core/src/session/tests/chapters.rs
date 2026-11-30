@@ -214,6 +214,509 @@ async fn a_prompt_after_an_asked_close_starts_a_fresh_session_in_a_new_chapter()
     assert_eq!(seeds[1], Vec::<Said>::new());
 }
 
+/// What the agent said on the tape, in order.
+fn replies(room: &Room, persona_id: &str) -> Vec<String> {
+    tape(room, persona_id)
+        .into_iter()
+        .filter(|event| event["kind"] == "agent")
+        .map(|event| event["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A chapter closed while its turn is still answering, by the agent's
+/// `new_chapter` or the person's button, is left to that turn: a line said
+/// meanwhile neither cuts it nor joins it, and is answered after it by the
+/// session the next chapter opens.
+#[tokio::test]
+async fn a_line_said_while_the_turn_that_asked_for_a_fresh_chapter_runs_is_heard_after_it() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "Wrapped up."),
+            saying("two", "Fresh start."),
+        ])
+        .gated(gate.clone()),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-mid-turn", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "wrap this up", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    assert_eq!(
+        agents.cancel_count(),
+        0,
+        "the line said after the close cut the turn that was still answering"
+    );
+
+    gate.add_permits(64);
+    settled(&room, "ada", 6).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(replies(&room, "ada"), ["Wrapped up.", "Fresh start."]);
+    assert_eq!(agents.prompts(), ["wrap this up", "and now?"]);
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "user", "agent", "turn", "chapter", "agent", "turn"
+        ],
+        "the turn ends in its own chapter and the line is answered in the next"
+    );
+    let seeds = lock(&agents.seeds).clone();
+    assert_eq!(seeds.len(), 2, "the line went to a fresh session");
+    assert_eq!(seeds[1], Vec::<Said>::new());
+}
+
+/// What was queued behind that turn before the close is its chapter's and is
+/// answered there; the lines said after the close follow into the next
+/// chapter, in the order they were said.
+#[tokio::test]
+async fn two_lines_said_after_a_close_mid_turn_are_answered_in_order_after_what_was_queued_before_it()
+ {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "Wrapped up."),
+            saying("two", "Noted."),
+            saying("three", "Fresh start."),
+            saying("four", "Then that."),
+        ])
+        .gated(gate.clone()),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-mid-turn-order", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "wrap this up", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    room.prompt("ada", "one more thing", None, None)
+        .await
+        .unwrap();
+    let old = lock(&room.sessions).get("ada").cloned().unwrap();
+
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    room.prompt("ada", "then this", None, None).await.unwrap();
+    assert_eq!(
+        lock(&old.turns).waiting.len(),
+        1,
+        "the line queued behind the running turn was dropped"
+    );
+    assert_eq!(
+        agents.cancel_count(),
+        0,
+        "the lines said after the close cut the turn that was still answering"
+    );
+
+    gate.add_permits(256);
+    settled(&room, "ada", 12).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(
+        replies(&room, "ada"),
+        ["Wrapped up.", "Noted.", "Fresh start.", "Then that."]
+    );
+    assert_eq!(
+        agents.prompts(),
+        ["wrap this up", "one more thing", "and now?", "then this"]
+    );
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "user", "user", "user", "agent", "turn", "agent", "turn", "chapter",
+            "agent", "turn", "agent", "turn"
+        ],
+        "the queued line is answered in the closed chapter, the later two in the next"
+    );
+    assert_eq!(lock(&agents.seeds).len(), 2, "one swap, after the queue");
+}
+
+/// A close made between turns is swapped at the next line at once, as it
+/// always was: the fresh session is up and its marker written before that
+/// line goes down, with no turn to wait for.
+#[tokio::test]
+async fn a_line_after_a_close_made_between_turns_reaches_a_fresh_session_at_once() {
+    let agents = Fake::answering(
+        Scripted::turns(vec![
+            saying("one", "It jammed."),
+            saying("two", "All clear."),
+        ]),
+        note_json("Crane jam"),
+    );
+    let room = room("chapter-close-idle", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "did it jam?", None, None).await.unwrap();
+    settled(&room, "ada", 3).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    room.start_fresh_chapter("ada", ChapterClose::User)
+        .await
+        .unwrap();
+    let old = lock(&room.sessions).get("ada").cloned().unwrap();
+
+    room.prompt("ada", "and now?", None, None).await.unwrap();
+    assert!(
+        !room.current_session(&old),
+        "the line did not replace the idle session as it was said"
+    );
+    assert_eq!(lock(&agents.seeds).len(), 2);
+    settled(&room, "ada", 6).await;
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "agent", "turn", "chapter", "user", "agent", "turn"
+        ]
+    );
+}
+
+/// Ada's tape as a person coming back to the crane finds it: "Crane jam",
+/// closed, and an open chapter after it with nothing said in it yet.
+fn back_to_the_crane(name: &str, agents: Arc<Fake>) -> Arc<Room> {
+    let log = scratch(name);
+    enrol(&log, &persona("ada"));
+    let t = now_ms();
+    write_tape(
+        &log,
+        "ada",
+        &[
+            json!({
+                "kind": "chapter", "id": "c1", "ts": t - 10_000, "backendId": "hotline",
+                "sessionId": "s-old", "endedAt": t - 5_000, "title": "Crane jam",
+                "note": "Goal: Get the crane moving", "status": "in-progress",
+                "closedBy": "idle",
+            }),
+            spoken("user", "u1", t - 9_000, "did the crane jam?"),
+            spoken("agent", "a1", t - 8_000, "It jammed."),
+            json!({"kind": "chapter", "id": "c2", "ts": t - 1_000, "backendId": "hotline"}),
+        ],
+    );
+    Room::with_agents(log, Arc::new(DeskKeys), agents)
+}
+
+/// `resume_chapter` is the agent's, called inside the turn the person's
+/// message began. That turn is not cut by the swap it asks for: it ends as
+/// the agent ends it, and then the reopened chapter's session takes over and
+/// answers what the person said.
+#[tokio::test]
+async fn resume_called_from_inside_a_turn_lets_that_turn_end_and_the_reopened_chapter_answers() {
+    let gate = Arc::new(Semaphore::new(0));
+    let starts = Arc::new(Semaphore::new(1));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone())
+        .slow_to_start(starts.clone()),
+    );
+    let room = back_to_the_crane("resume-mid-turn", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+
+    // As the agent calls it: an MCP request's token and Hotline Agent's stop
+    // both drop the call once the turn's own driver is stopped.
+    let tools = TeammateTools::new(&room, "ada");
+    let arguments = json!({});
+    let before = agents.cancel_count();
+    let answered = tokio::select! {
+        biased;
+        () = until("the calling turn's driver is stopped", || agents.cancel_count() > before) => None,
+        answered = tools.call("resume_chapter", &arguments) => Some(answered),
+    };
+    let answered = answered
+        .expect("the resume stopped the turn that called it, and was dropped with that turn")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&answered).unwrap()["title"],
+        "Crane jam"
+    );
+
+    gate.add_permits(64);
+    starts.add_permits(1);
+    settled(&room, "ada", 7).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(
+        replies(&room, "ada"),
+        ["It jammed.", "Reopening.", "The crane moves."],
+        "the calling turn ends, then the reopened chapter answers"
+    );
+    let prompts = agents.prompts();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(
+        prompts[1].contains("back to the crane"),
+        "the reopened context is told what the person said: {}",
+        prompts[1]
+    );
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+    assert_eq!(markers[2].get("endedAt"), None);
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "agent", "chapter", "user", "agent", "turn", "chapter", "agent",
+            "turn"
+        ],
+        "the calling turn's reply stays in the chapter it closed"
+    );
+    let seeds = lock(&agents.seeds).clone();
+    assert_eq!(seeds.len(), 2);
+    assert_eq!(
+        words(seeds[1].clone()),
+        vec![
+            Said::User("did the crane jam?".to_string()),
+            Said::Agent("It jammed.".to_string()),
+        ]
+    );
+}
+
+/// A line queued behind the turn that resumes is not lost to the resume: the
+/// reopened context is told in its nudge what was said before, and hears the
+/// queued line as a line of its own after it.
+#[tokio::test]
+async fn a_resume_from_inside_a_turn_keeps_the_line_queued_behind_it_for_the_reopened_chapter() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+            saying("three", "The logs are clean."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-mid-turn-queue", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    room.prompt("ada", "and check the logs", None, None)
+        .await
+        .unwrap();
+
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    gate.add_permits(256);
+    until(
+        "the reopened chapter has answered and the teammate is idle",
+        || {
+            replies(&room, "ada")
+                .iter()
+                .any(|reply| reply == "The crane moves.")
+                && room.info("ada").state == SessionState::Ready
+        },
+    )
+    .await;
+    let prompts = agents.prompts();
+    assert_eq!(
+        prompts.len(),
+        3,
+        "the line queued behind the turn that resumed was dropped: {prompts:?}"
+    );
+    assert!(
+        prompts[1].contains("back to the crane") && !prompts[1].contains("and check the logs"),
+        "the nudge carries what was said before and not the line answered on its own: {}",
+        prompts[1]
+    );
+    assert_eq!(prompts[2], "and check the logs");
+    assert_eq!(
+        replies(&room, "ada"),
+        [
+            "It jammed.",
+            "Reopening.",
+            "The crane moves.",
+            "The logs are clean."
+        ]
+    );
+}
+
+/// Whether the teammate's checkpoint names this session.
+fn checkpointed(room: &Room, persona_id: &str, session_id: &str) -> bool {
+    room::roster(&room.log)
+        .into_iter()
+        .filter(|persona| persona.id == persona_id)
+        .flat_map(|persona| persona.session_checkpoints)
+        .any(|checkpoint| checkpoint.session_id == session_id)
+}
+
+/// A resume asked for inside a turn is written when its swap is made: lost
+/// before then to a Stop of the teammate, it leaves nothing on the tape, and
+/// the chapter it went back to can be reopened again.
+#[tokio::test]
+async fn a_resume_lost_to_a_stop_leaves_no_trace_and_the_chapter_can_be_resumed_again() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-lost", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    room.stop("ada").unwrap();
+    gate.add_permits(64);
+
+    let lost = markers(&room, "ada");
+    assert_eq!(
+        lost.len(),
+        2,
+        "a resume lost to a Stop left its marks on the tape: {lost:?}"
+    );
+    assert_eq!(
+        lost[1].get("endedAt"),
+        None,
+        "a resume lost to a Stop closed the chapter it left: {lost:?}"
+    );
+    assert!(!checkpointed(&room, "ada", "s-old"));
+
+    room.start("ada").await.unwrap();
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .expect("the chapter the lost resume went back to can be reopened");
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+}
+
+/// The close, the checkpoint pointed back and the reopened marker are one
+/// step, made as the calling turn ends, in that order, each once.
+#[tokio::test]
+async fn a_resume_writes_its_close_checkpoint_and_reopened_marker_in_order_once_its_turn_ends() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-in-order", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    let asked = markers(&room, "ada");
+    assert_eq!(
+        asked[1].get("endedAt"),
+        None,
+        "the chapter was closed while the turn that asked was still answering: {asked:?}"
+    );
+
+    // The checkpoint is written under the policy lock: held, it pins the order.
+    let policy = room.policy_update_lock();
+    let held = policy.lock().await;
+    gate.add_permits(64);
+    until("the close is written", || {
+        markers(&room, "ada")[1].get("endedAt").is_some()
+    })
+    .await;
+    assert_eq!(
+        markers(&room, "ada").len(),
+        2,
+        "the reopened marker came before the checkpoint"
+    );
+    assert!(!checkpointed(&room, "ada", "s-old"));
+    drop(held);
+    until_state(&room, "ada", SessionState::Ready).await;
+    until("the reopened chapter answers", || {
+        replies(&room, "ada")
+            .iter()
+            .any(|reply| reply == "The crane moves.")
+    })
+    .await;
+
+    assert!(checkpointed(&room, "ada", "s-old"));
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3, "{markers:?}");
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[1]["closedBy"], "resume");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+}
+
+/// The swap a session was owed is that session's: a Stop of the teammate
+/// landing after the owed swap looked and before it swapped leaves the
+/// teammate stopped, never started again by itself in a new chapter.
+#[tokio::test]
+async fn an_owed_swap_after_the_teammate_was_stopped_starts_nothing() {
+    let agents = Fake::new(Scripted::new(saying("one", "Done.")));
+    let room = room("owed-swap-stopped", agents.clone());
+    room.start("ada").await.unwrap();
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    let session = lock(&room.sessions).get("ada").cloned().unwrap();
+    *lock(&session.next_chapter) = Some(NextChapter::default());
+    let (reached, release) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    *lock(&room.owed_swap_hold) = Some((reached.clone(), release.clone()));
+
+    room.next_chapter_when_idle(&session);
+    reached.acquire().await.unwrap().forget();
+    room.stop("ada").unwrap();
+    release.add_permits(1);
+    // The swap holds the start gate until it is done.
+    drop(room.start_gate("ada").lock().await);
+
+    assert!(
+        !lock(&room.sessions).contains_key("ada"),
+        "the owed swap started the teammate the person had stopped"
+    );
+    assert_eq!(lock(&agents.preambles).len(), 1);
+    assert_eq!(room.info("ada").state, SessionState::Stopped);
+}
+
+/// A session whose authority was revoked while its turn finishes is owed
+/// nothing: a line that reaches the chapter's swap then is refused, as a
+/// start on it would be, rather than left waiting on it unanswered.
+#[tokio::test]
+async fn a_swap_owed_to_a_revoked_session_is_refused_not_kept() {
+    let agents = Fake::new(Scripted::new(saying("one", "Done.")));
+    let room = room("owed-swap-revoked", agents.clone());
+    room.start("ada").await.unwrap();
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    let session = lock(&room.sessions).get("ada").cloned().unwrap();
+    lock(&session.turns).running = true;
+    room.invalidate("ada").unwrap();
+
+    let gate = room.start_gate("ada");
+    let _held = gate.lock().await;
+    let swapped = room.swap_chapter("ada", NextChapter::default()).await;
+    assert!(
+        swapped.is_err(),
+        "a line was kept for a revoked session's next chapter"
+    );
+    assert!(lock(&session.next_chapter).is_none());
+}
+
 /// A full context inside a turn is the driver's to carry on from: the
 /// chapter the person is in stays open, with no note written and no new
 /// marker, and the driver continues without a wake of its own (BRO-150).

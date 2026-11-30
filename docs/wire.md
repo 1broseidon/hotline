@@ -34,10 +34,30 @@ await its reply, or an ordered `ping`, before sending that read. `ping`
 orders global writes only; it is not a barrier for teammate lanes or reads.
 
 The reader continues observing cancellation and the lean silence deadline
-while commands wait. Remote work is cancelled on disconnect or revocation;
-already dispatched effects are not rolled back. Accepted desktop mutations
-finish after disconnect. Subscriptions are aborted when the seat ends,
-including when its ordered worker is still awaiting a command.
+while commands wait. Accepted desktop mutations finish after disconnect. A
+paired device's command that changes something is the desk's to finish once
+taken: it runs on a task of its own, so a wire that closes mid-change (a
+phone put away) does not leave it half-made. A read, and what only means
+anything to the wire still open (a voice call, an upload, a sign-in or
+pairing shown there, driving a browser by hand), is cancelled on disconnect,
+and `mobile.prompt` keeps its own receipts. A taken change still ends with
+its device's pairing, when the device is revoked or Remote is turned off,
+except `remote.configure`, which ends every pairing's token itself; one still
+going ten minutes after its wire closed is dropped there; and a device may
+have sixteen going at once, a seventeenth refused before it starts with
+"Your desktop is still making this phone's earlier changes. Try again in a
+moment." Already dispatched effects are never rolled back.
+
+A change carries no id of its own, so the same command with the same
+params from the same device, while the first is still going, is taken as
+its retry: it waits up to 12 s for that one's answer and gives it, and past
+that is refused with "Your desktop is still making this change.", running
+nothing. Once the first has finished, the same command again is always a
+new change, whether or not its answer was heard: a second Stop stops the
+turn a later message started. Nothing is kept for a change once it ends; a
+device that missed the answer reads what it left. Subscriptions are aborted
+when the seat ends, including when its ordered worker is still awaiting a
+command.
 
 A frame with no `id` is dropped. `id` is a JSON number (`i64`).
 

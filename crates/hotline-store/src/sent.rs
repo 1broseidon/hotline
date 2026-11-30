@@ -17,7 +17,7 @@
 //! message's `user/<attachment index>`. Their original paths remain on the
 //! tape, but readback never reopens them: later edits are not earlier pictures.
 
-use crate::log::{Log, StreamId};
+use crate::log::{Attached, Log, StreamId};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hotline_contract::{Attachment, AttachmentKind, FileChunk};
 use hotline_support::images::{self, Unfit};
@@ -479,12 +479,15 @@ fn message_source(
 ) -> Result<Source, String> {
     let missing = || "That message has no file.".to_string();
     paths::sent_file_dir(log.root(), persona_id, event_id).ok_or_else(missing)?;
-    let tape = log
-        .try_load(&StreamId::Tape(persona_id.to_string()))
+    // The message's latest line alone, read as strictly as a whole load
+    // (an unreadable tape is an error), but from the log's cache while the
+    // tape is as the log left it: a phone asks this for every chunk of
+    // every picture it draws, and a long tape is megabytes to parse.
+    let line = log
+        .attached(&StreamId::Tape(persona_id.to_string()), event_id)
         .map_err(|_| "That conversation could not be read.".to_string())?;
-    let event = tape.iter().find(|event| event["id"] == event_id);
-    if let Some(event) = event.filter(|event| event["kind"] == "user") {
-        let attachment = event["attachments"]
+    if let Attached::User(attachments) = &line {
+        let attachment = attachments
             .as_array()
             .and_then(|attachments| attachments.get(index as usize))
             .ok_or_else(|| "That attachment index is outside the message.".to_string())?;
@@ -505,8 +508,8 @@ fn message_source(
             image_only: true,
         });
     }
-    if let Some(event) = event.filter(|event| event["kind"] == "agent") {
-        let attachment = event["attachments"]
+    if let Attached::Agent(attachments) = &line {
+        let attachment = attachments
             .as_array()
             .and_then(|files| files.get(index as usize))
             .ok_or_else(missing)?;
@@ -912,5 +915,204 @@ mod tests {
         assert_eq!(message_text(&bare), "[file: a.pdf]");
         let words = json!({"kind": "user", "text": "hello"});
         assert_eq!(message_text(&words), "hello");
+    }
+
+    /// A desk whose tape for ada holds a long conversation and one picture
+    /// the person sent, with its readback copy kept. `budget` 0 is a tape
+    /// over the fold budget (answered from its activity); a large one keeps
+    /// the fold.
+    fn picture_desk(budget: usize) -> (tempfile::TempDir, Log, &'static str, Vec<u8>) {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path()).with_fold_budget(budget);
+        let tape = StreamId::Tape("ada".into());
+        let event = "7d1c2a9e-1b3f-4c5d-8e6f-0a1b2c3d4e5f";
+        let source = root.path().join("picture.png");
+        let bytes = png(600, 400);
+        fs::write(&source, &bytes).unwrap();
+        let attachment =
+            json!({"kind":"image", "name":"picture.png", "path":source, "size":bytes.len()});
+        for n in 0..300 {
+            log.append(
+                &tape,
+                &json!({"kind":"tool", "id":format!("t{n}"), "ts":n, "status":"completed"}),
+            )
+            .unwrap();
+        }
+        log.append(
+            &tape,
+            &json!({"kind":"user", "id":event, "ts":400, "text":"", "attachments":[attachment]}),
+        )
+        .unwrap();
+        retain_user_image(
+            root.path(),
+            "ada",
+            event,
+            0,
+            &serde_json::from_value(attachment).unwrap(),
+        )
+        .unwrap();
+        for n in 0..300 {
+            log.append(
+                &tape,
+                &json!({"kind":"agent", "id":format!("a{n}"), "ts":500 + n, "text":"ok"}),
+            )
+            .unwrap();
+        }
+        (root, log, event, bytes)
+    }
+
+    fn whole(log: &Log, event: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut offset = 0;
+        loop {
+            let chunk = read_message(log, "ada", event, 0, offset).unwrap();
+            bytes.extend(BASE64_STANDARD.decode(&chunk.data).unwrap());
+            match chunk.next {
+                Some(next) => offset = next,
+                None => return bytes,
+            }
+        }
+    }
+
+    /// A phone draws a picture a chunk at a time, each chunk asking for the
+    /// message again. With the tape as the log keeps it, no chunk reads the
+    /// tape whole, while the teammate writes to it or not, and the bytes are
+    /// the picture's.
+    #[test]
+    fn a_picture_read_in_chunks_reads_no_tape_whole_while_the_tape_is_kept_up() {
+        for budget in [0, 64 * 1024 * 1024] {
+            let (_root, log, event, bytes) = picture_desk(budget);
+            let tape = StreamId::Tape("ada".into());
+            log.chapter_activity(&tape);
+            log.take_parse_counts();
+            let writer = {
+                let (log, tape) = (log.clone(), tape.clone());
+                std::thread::spawn(move || {
+                    for n in 0..200 {
+                        log.append(
+                            &tape,
+                            &json!({"kind":"tool", "id":format!("live{n}"), "ts":n}),
+                        )
+                        .unwrap();
+                    }
+                })
+            };
+            for offset in [0, 100, 1000, 4000] {
+                let chunk = read_message(&log, "ada", event, 0, offset).unwrap();
+                assert_eq!(
+                    BASE64_STANDARD.decode(&chunk.data).unwrap(),
+                    bytes[offset as usize..]
+                );
+            }
+            writer.join().unwrap();
+            assert_eq!(whole(&log, event), bytes);
+            assert_eq!(log.take_parse_counts().get(&tape), None, "budget {budget}");
+        }
+    }
+
+    /// Every case a picture is refused in, with the tape's cache warm and
+    /// with it over the fold budget: an id nobody wrote, another teammate's
+    /// message, an attachment past the message's or not a picture, the
+    /// message rewritten without its file, hidden as another kind of line,
+    /// its copy gone or replaced by a link, the tape changed behind the
+    /// log's back, and a tape that cannot be read.
+    #[test]
+    fn a_picture_is_refused_in_every_case_it_was_refused_in() {
+        for budget in [0, 64 * 1024 * 1024] {
+            let (root, log, event, _) = picture_desk(budget);
+            let tape = StreamId::Tape("ada".into());
+            let file = root.path().join("transcripts/ada/1.jsonl");
+            log.chapter_activity(&tape);
+            assert!(read_message(&log, "ada", event, 0, 0).is_ok());
+
+            assert!(
+                read_message(&log, "ada", "7d1c2a9e-0000-4c5d-8e6f-0a1b2c3d4e5f", 0, 0).is_err()
+            );
+            assert!(
+                read_message(&log, "bob", event, 0, 0).is_err(),
+                "another teammate's"
+            );
+            assert!(
+                read_message(&log, "ada", event, 1, 0).is_err(),
+                "past its attachments"
+            );
+            assert!(
+                read_message(&log, "ada", "a3", 0, 0).is_err(),
+                "a message with no file"
+            );
+
+            // Rewritten through the log: a file that is not a picture, then no
+            // file at all, then hidden as another kind of line.
+            let rewrite = |line: Value| log.append(&tape, &line).unwrap();
+            rewrite(json!({"kind":"user", "id":event, "ts":400, "text":"",
+                "attachments":[{"kind":"file", "name":"picture.png", "path":"/x"}]}));
+            assert!(
+                read_message(&log, "ada", event, 0, 0).is_err(),
+                "not a picture"
+            );
+            rewrite(json!({"kind":"user", "id":event, "ts":400, "text":"gone"}));
+            assert!(
+                read_message(&log, "ada", event, 0, 0).is_err(),
+                "no longer carries it"
+            );
+            rewrite(json!({"kind":"notice", "id":event, "ts":400, "text":"hidden"}));
+            assert!(read_message(&log, "ada", event, 0, 0).is_err(), "hidden");
+            rewrite(json!({"kind":"user", "id":event, "ts":400, "text":"",
+                "attachments":[{"kind":"image", "name":"picture.png", "path":"/x"}]}));
+            assert!(read_message(&log, "ada", event, 0, 0).is_ok(), "back again");
+
+            // Changed behind the log's back: never answered from the cache.
+            let mut text = fs::read_to_string(&file).unwrap();
+            text.push_str(
+                &json!({"kind":"user", "id":event, "ts":400, "text":"edited"}).to_string(),
+            );
+            text.push('\n');
+            fs::write(&file, &text).unwrap();
+            log.take_parse_counts();
+            assert!(
+                read_message(&log, "ada", event, 0, 0).is_err(),
+                "edited behind the log"
+            );
+            assert_eq!(log.take_parse_counts().get(&tape), Some(&1));
+            log.append(
+                &tape,
+                &json!({"kind":"user", "id":event, "ts":400, "text":"",
+                "attachments":[{"kind":"image", "name":"picture.png", "path":"/x"}]}),
+            )
+            .unwrap();
+            assert!(read_message(&log, "ada", event, 0, 0).is_ok());
+
+            // The copy gone, or a link in its place.
+            let copy = user_image_path(root.path(), "ada", event, 0).unwrap();
+            let kept = fs::read(&copy).unwrap();
+            fs::remove_file(&copy).unwrap();
+            assert!(read_message(&log, "ada", event, 0, 0).is_err(), "no copy");
+            #[cfg(unix)]
+            {
+                let elsewhere = root.path().join("elsewhere.png");
+                fs::write(&elsewhere, &kept).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &copy).unwrap();
+                assert!(
+                    read_message(&log, "ada", event, 0, 0).is_err(),
+                    "a link out"
+                );
+                fs::remove_file(&copy).unwrap();
+            }
+            fs::write(&copy, &kept).unwrap();
+            assert!(read_message(&log, "ada", event, 0, 0).is_ok());
+
+            // A tape that cannot be read is an error, never a cached answer.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+                if fs::File::open(&file).is_err() {
+                    let refused = read_message(&log, "ada", event, 0, 0).unwrap_err();
+                    assert_eq!(refused, "That conversation could not be read.");
+                }
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+                assert!(read_message(&log, "ada", event, 0, 0).is_ok());
+            }
+        }
     }
 }

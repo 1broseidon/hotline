@@ -335,7 +335,7 @@ impl Room {
         self.post(persona_id, thread, post)?;
         let posts = std::mem::take(&mut *lock(&session.pending_posts));
         let line = posted_since(&posts, &self.woken_by(thread));
-        self.dispatch(
+        self.dispatch_in_chapter(
             session,
             Wired {
                 starter: super::returns::Starter::Thread,

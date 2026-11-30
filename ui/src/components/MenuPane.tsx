@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, type Ref, useMemo } from "react";
 import { glowOf } from "../bubbles";
 import { openComputer, useComputerViewer } from "../computer";
 import { ComputerIcon, MenuIcon, PersonIcon, ProgressRing, SparkleIcon, TranscriptIcon } from "../icons";
-import { type MenuThread, useMenuThreads } from "../menu";
+import { type MenuThread, useFocusReturn, useMenuThreads } from "../menu";
 import { dmOf, useThread } from "../tape";
 import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
@@ -115,6 +115,7 @@ export function MenuPane({
 	onSaid(said: string | null): void;
 }) {
 	const { persona, session } = entry;
+	useFocusReturn(() => document.querySelector<HTMLElement>(".menu-key"));
 	return (
 		<div className="dock-slot menu-slot" data-overlay={overlay || undefined} style={{ "--dock-width": `${width}px` } as CSSProperties}>
 			{!overlay && <PaneEdge width={width} onWidth={onWidth} />}

@@ -239,32 +239,20 @@ pub(super) fn thread_page(
     through: Option<&str>,
     threads2: bool,
 ) -> Value {
-    let events = log.load(stream);
-    let id_of = |event: &Value| event.get("id").and_then(Value::as_str).map(str::to_string);
-    let Some(end) = events
-        .iter()
-        .position(|event| id_of(event).as_deref() == Some(before))
-    else {
-        return json!({ "events": [], "more": false });
-    };
     let limit = limit
         .and_then(|limit| usize::try_from(limit).ok())
         .unwrap_or(TAPE_PAGE)
         .clamp(1, TAPE_PAGE_MAX);
-    let reach = through
-        .and_then(|through| {
-            events[..end]
-                .iter()
-                .position(|event| id_of(event).as_deref() == Some(through))
-        })
-        .map(|at| at.saturating_sub(THROUGH_CONTEXT));
-    let start = reach.unwrap_or_else(|| end.saturating_sub(limit));
-    let page: Vec<Value> = events[start..end]
-        .iter()
-        .cloned()
+    // The page alone, not the whole stream: a long tape is read from the
+    // page down, not from its first line.
+    let Some((lines, more)) = log.page(stream, before, limit, through, THROUGH_CONTEXT) else {
+        return json!({ "events": [], "more": false });
+    };
+    let page: Vec<Value> = lines
+        .into_iter()
         .map(|event| link_as_sent(event, threads2))
         .collect();
-    json!({ "events": page, "more": start > 0 })
+    json!({ "events": page, "more": more })
 }
 
 async fn stream_events(

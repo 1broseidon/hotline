@@ -24,7 +24,9 @@
 //! The instructions and the note's shape are the previous edition's, unchanged,
 //! so a tape written here reads the same as one written there.
 
-use super::{BUSY_RECHECK_MS, FIRST_SWEEP, Room, SWEEP_EVERY, lock, new_id, now_ms};
+use super::{
+    BUSY_RECHECK_MS, FIRST_SWEEP, NextChapter, Room, SWEEP_EVERY, Wired, lock, new_id, now_ms,
+};
 use crate::contract::{ChapterClose, ChapterStatus, ChapterSummary, Persona, TranscriptEvent};
 use crate::driver::HOTLINE_BACKEND_ID;
 use crate::log::StreamId;
@@ -147,6 +149,15 @@ pub(super) fn opened(backend_id: &str, id: String, now: i64) -> TranscriptEvent 
         closed_by: None,
         resumed_from: None,
     }
+}
+
+/// The chapter a resume reopens: the chapter it leaves, closed as "Back to: …",
+/// the closed marker it goes back to, and the marker that opens it again, all
+/// written when the swap is made, so a resume lost before then leaves no trace.
+pub(super) struct Reopen {
+    leaving: Option<(Value, String)>,
+    previous: Value,
+    marker: TranscriptEvent,
 }
 
 /// The marker a resume opens: the previous chapter's note and session, under
@@ -715,17 +726,41 @@ impl Room {
     /// "Back to: …" without asking a model for a note — it is a turning point,
     /// not a stretch of work — and a new marker opens carrying that earlier
     /// chapter's note under `resumedFrom`. The session is replaced as a
-    /// chapter's swap replaces it, which leaves the requests the teammate sent
-    /// or was given standing. Hotline Agent is seeded from the previous
-    /// chapter's tape slice, an ACP child from the checkpoint the marker still
-    /// names. The user lines said in the meantime arrive as a
-    /// [`Room::nudge`], Hotline's words, never a line of the tape. If the restore itself fails, the new session
-    /// still starts and reads the note the wake block already carries.
+    /// chapter's swap replaces it ([`Room::swap_chapter`]), which leaves the
+    /// requests the teammate sent or was given standing, and which waits for
+    /// a turn in flight: the agent asks from inside the turn the person's
+    /// message began, and that turn ends as the agent ends it. Hotline Agent
+    /// is seeded from the previous chapter's tape slice, an ACP child from the
+    /// checkpoint the marker still names. The user lines said in the meantime
+    /// arrive as a [`Room::nudge`], Hotline's words, never a line of the tape,
+    /// and a line still queued behind the turn follows as a line of its own.
+    /// If the restore itself fails, the new session still starts and reads
+    /// the note the wake block already carries.
     pub async fn resume_chapter(
         self: &Arc<Self>,
         persona_id: &str,
     ) -> Result<ChapterSummary, String> {
-        let _working = self.working()?;
+        let working = self.working()?;
+        let room = Arc::clone(self);
+        let persona_id = persona_id.to_string();
+        // A task of its own, so a caller that stops waiting cannot leave the resume half made.
+        tokio::spawn(async move {
+            let _working = working;
+            room.resume_behind_the_gate(&persona_id).await
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// [`Room::resume_chapter`] behind the teammate's start gate, so no start
+    /// opens a chapter of its own between the close and the reopen.
+    async fn resume_behind_the_gate(
+        self: &Arc<Self>,
+        persona_id: &str,
+    ) -> Result<ChapterSummary, String> {
+        let gate = self.start_gate(persona_id);
+        let _held = gate.lock().await;
+        super::send_trace::holding(persona_id, "resume");
         let persona = self.persona(persona_id)?;
         let events = self.recent_chapters(persona_id);
         let previous = chapter_view::previous_chapter(&events)
@@ -740,6 +775,20 @@ impl Room {
                     .to_string(),
             );
         }
+        let marker = reopened(&persona.backend_id, new_id(), now_ms(), &previous)
+            .ok_or_else(|| "There is no previous chapter to reopen.".to_string())?;
+        let summary = serde_json::to_value(&marker)
+            .ok()
+            .and_then(|marker| chapter_view::summarize(&[marker]).into_iter().next())
+            .and_then(|summary| serde_json::from_value(summary).ok())
+            .ok_or_else(|| "The reopened chapter could not be read back.".to_string())?;
+
+        // Lines still queued behind the turn are the reopened context's to
+        // answer one by one, so the nudge leaves them out.
+        let running = lock(&self.sessions).get(persona_id).cloned();
+        let queued: Vec<Wired> = running
+            .map(|session| lock(&session.turns).waiting.drain(..).collect())
+            .unwrap_or_default();
         let open = chapter_view::open_chapter(&events).cloned();
         let interim: Vec<String> = open
             .as_ref()
@@ -747,6 +796,10 @@ impl Room {
                 chapter_view::slice_of(&events, open)
                     .iter()
                     .filter(|event| event.get("kind").and_then(Value::as_str) == Some("user"))
+                    .filter(|event| {
+                        let id = event.get("id").and_then(Value::as_str);
+                        !queued.iter().any(|line| line.said.as_deref() == id)
+                    })
                     .filter_map(|event| {
                         let text = event.get("text")?.as_str()?.trim();
                         (!text.is_empty()).then(|| text.to_string())
@@ -760,27 +813,49 @@ impl Room {
             .map(str::trim)
             .filter(|title| !title.is_empty())
             .unwrap_or("the previous chapter");
+        let leaving = open.map(|open| (open, format!("Back to: {title}")));
+        // The refusal of a start made now goes back to whoever asked.
+        self.swap_chapter(
+            persona_id,
+            NextChapter {
+                nudge: Some(resume_nudge(&interim)),
+                reopen: Some(Reopen {
+                    leaving,
+                    previous,
+                    marker,
+                }),
+                lines: queued,
+            },
+        )
+        .await?;
+        Ok(summary)
+    }
 
-        self.stop_with_capability(persona_id);
-        if let Some(open) = open {
+    /// Closes the chapter a resume leaves, points the persona's checkpoint
+    /// back at the chapter it reopens, which is what an ACP child will try to
+    /// resume, and writes its marker, as the swap into it is made. Hotline Agent has no checkpoint; its
+    /// restore is the tape slice `said` will seed. The caller holds the start
+    /// gate, and the policy lock is taken after it.
+    pub(super) async fn reopen_chapter(&self, persona_id: &str, reopen: &Reopen) {
+        let Ok(persona) = self.persona(persona_id) else {
+            return;
+        };
+        if let Some((open, title)) = &reopen.leaving {
             self.close_marker(
                 persona_id,
-                &open,
+                open,
                 now_ms(),
                 Closing::Titled {
-                    title: format!("Back to: {title}"),
+                    title: title.clone(),
                     note: None,
                 },
                 ChapterClose::Resume,
             );
         }
-        // Point the persona's checkpoint back at the previous chapter's
-        // session, which is what an ACP child will try to resume. Hotline Agent
-        // has no checkpoint; its restore is the tape slice `said` will seed.
         {
             let policy_updates = self.policy_update_lock();
             let _held = policy_updates.lock().await;
-            if let Some(session_id) = previous.get("sessionId").and_then(Value::as_str) {
+            if let Some(session_id) = reopen.previous.get("sessionId").and_then(Value::as_str) {
                 if let Err(error) =
                     room::checkpoint_session(&self.log, persona_id, &persona.backend_id, session_id)
                 {
@@ -796,34 +871,7 @@ impl Room {
                 eprintln!("{}'s checkpoint was not withdrawn: {error}", persona.name);
             }
         }
-
-        let id = new_id();
-        let opened = reopened(&persona.backend_id, id.clone(), now_ms(), &previous)
-            .ok_or_else(|| "There is no previous chapter to reopen.".to_string())?;
-        self.write(persona_id, &opened);
-
-        match self.start(persona_id).await {
-            Ok(info) => {
-                // The new session still reads the note the wake block carries,
-                // so the conversation goes on; the gap is the log's business.
-                if persona.backend_id != HOTLINE_BACKEND_ID && !info.context_restored {
-                    eprintln!(
-                        "{}: the previous chapter's context could not be reopened",
-                        persona.name
-                    );
-                }
-            }
-            // The refusal goes back to whoever asked, and says why there.
-            Err(error) => return Err(error),
-        }
-        if let Err(error) = self.nudge(persona_id, &resume_nudge(&interim)) {
-            eprintln!(
-                "{} was not told what was said in the meantime: {error}",
-                persona.name
-            );
-        }
-        self.chapter_summary(persona_id, &json!({ "id": id }))
-            .ok_or_else(|| "The reopened chapter could not be read back.".to_string())
+        self.write(persona_id, &reopen.marker);
     }
 
     /// The tape from the earliest chapter a fresh context is told about:

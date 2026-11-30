@@ -14,7 +14,9 @@ impl Room {
     /// the agent is where the swap happens: the old session stops, a fresh one
     /// starts, and starting it opens the chapter this message will land in. A
     /// running session with an open chapter is left alone, which is every
-    /// message but the first of a chapter. A chapter that has gone quiet past
+    /// message but the first of a chapter. A chapter closed while its turn is
+    /// still answering is swapped once that turn is over, and the message
+    /// waits for it ([`Room::swap_chapter`]). A chapter that has gone quiet past
     /// the room's idle window closes here first, so the message that ends a
     /// long quiet is the first of the next chapter, not the last of the old.
     ///
@@ -65,17 +67,98 @@ impl Room {
             .chapter_activity(&StreamId::Tape(persona_id.to_string()))
             .0
             .is_some()
+            && lock(&session.next_chapter).is_none()
         {
             return Ok((session, held));
         }
         // A message is waiting on this start, so a refusal is said where
         // whoever sent it reads.
-        let capability = self.stop_with_capability(persona_id);
-        send_trace::step("stop");
-        self.start_now(persona_id, capability, false)
+        let session = self
+            .swap_chapter(persona_id, NextChapter::default())
             .await
             .map_err(|error| self.say_refused_start(persona_id, error))?;
-        Ok((self.session(persona_id)?, held))
+        Ok((session, held))
+    }
+
+    /// The chapter's swap, for a caller holding the start gate: the session
+    /// that was running is replaced by one in the chapter the tape is in now.
+    /// A turn that has claimed the session is never cut for it, since a
+    /// chapter closes mid-turn when the agent or the person asks while it
+    /// answers: the session is owed the swap instead, made once the turn is
+    /// over ([`Room::next_chapter_when_idle`]), and a line said meanwhile
+    /// waits for the session it brings up. `owed` is what that session is to
+    /// hear first. Answers the session a line said now goes to.
+    pub(super) async fn swap_chapter(
+        self: &Arc<Self>,
+        persona_id: &str,
+        mut owed: NextChapter,
+    ) -> Result<Arc<Session>, String> {
+        let (capability, next) = loop {
+            if let Some((capability, taken)) =
+                self.swap_out_unless_claimed(persona_id, true, false, None)
+            {
+                let mut next = taken
+                    .and_then(|taken| lock(&taken.next_chapter).take())
+                    .unwrap_or_default();
+                next.join(owed);
+                break (capability, next);
+            }
+            // Looked at again with its turns locked: a turn that ended since
+            // the swap's look is swapped now, on the next pass.
+            let running = lock(&self.sessions).get(persona_id).cloned();
+            if let Some(running) = running {
+                // Revoked while its turn finishes: refused, as a start on it would be.
+                running.capability.check()?;
+                if running.owe_next_chapter(&mut owed) {
+                    send_trace::step("owed");
+                    return Ok(running);
+                }
+            }
+        };
+        send_trace::step("stop");
+        self.start_in_next_chapter(persona_id, capability, next)
+            .await?;
+        self.session(persona_id)
+    }
+
+    /// Starts the session of the chapter the tape is in now, on `capability`,
+    /// and hands it what waited for it, in order: the chapter a resume owed
+    /// is reopened first, and its context is told what was said meanwhile
+    /// before the lines that waited. The caller holds the start gate.
+    pub(super) async fn start_in_next_chapter(
+        self: &Arc<Self>,
+        persona_id: &str,
+        capability: CapabilityLease,
+        next: NextChapter,
+    ) -> Result<SessionInfo, String> {
+        if let Some(reopen) = &next.reopen {
+            self.reopen_chapter(persona_id, reopen).await;
+        }
+        let info = self.start_now(persona_id, capability, false).await?;
+        // The new session still reads the note the wake block carries, so
+        // the conversation goes on; the gap is the log's business.
+        if next.reopen.is_some()
+            && !info.context_restored
+            && let Ok(persona) = self.persona(persona_id)
+            && persona.backend_id != HOTLINE_BACKEND_ID
+        {
+            eprintln!(
+                "{}: the previous chapter's context could not be reopened",
+                persona.name
+            );
+        }
+        if let Some(nudge) = &next.nudge
+            && let Err(error) = self.nudge(persona_id, nudge)
+        {
+            eprintln!("{persona_id} was not told what was said in the meantime: {error}");
+        }
+        if !next.lines.is_empty() {
+            let session = self.session(persona_id)?;
+            for line in next.lines {
+                self.dispatch(session.clone(), line);
+            }
+        }
+        Ok(info)
     }
 
     /// Hands the teammate a message and returns at once: the turn runs on its
@@ -214,6 +297,9 @@ impl Room {
                     .waiting
                     .iter()
                     .any(|w| w.said.as_deref() == Some(id))
+                || lock(&session.next_chapter)
+                    .as_ref()
+                    .is_some_and(|next| next.lines.iter().any(|w| w.said.as_deref() == Some(id)))
         })
     }
 
@@ -264,7 +350,8 @@ impl Room {
         }
         if idle_only {
             let mut turns = lock(&session.turns);
-            if turns.running {
+            // A session owed a chapter's swap is not idle: the line waits for the next one.
+            if turns.running || lock(&session.next_chapter).is_some() {
                 return Ok(false);
             }
             turns.running = true;
@@ -314,7 +401,7 @@ impl Room {
                 room.run_queue(session, wired).await;
             });
         } else {
-            self.dispatch(session, wired);
+            self.dispatch_in_chapter(session, wired);
         }
         Ok(true)
     }
@@ -343,7 +430,7 @@ impl Room {
         let _working = self.working()?;
         self.start(persona_id).await?;
         let (session, _held) = self.in_this_chapter(persona_id).await?;
-        self.dispatch(
+        self.dispatch_in_chapter(
             session,
             Wired {
                 text: timed_from(line.ts, line.client, &line.text),
@@ -407,7 +494,7 @@ impl Room {
         }
         wire.text = timed_from(ts, client, &wire.text);
         wire.said = Some(id);
-        self.dispatch(session.clone(), wire);
+        self.dispatch_in_chapter(session.clone(), wire);
         self.show_inbox_activity(session);
     }
 
@@ -523,6 +610,18 @@ impl Room {
     /// Hands the driver a line: on the turn in flight if there is one, on a
     /// new turn if there is not.
     pub(super) fn dispatch(self: &Arc<Self>, session: Arc<Session>, wire: Wired) {
+        self.hand_over(session, wire, false);
+    }
+
+    /// [`Room::dispatch`] for a line that came through
+    /// [`Room::in_this_chapter`]: on a session owed a chapter's swap it waits
+    /// for the session the swap brings up, and never joins the turn the
+    /// chapter before is still running.
+    pub(super) fn dispatch_in_chapter(self: &Arc<Self>, session: Arc<Session>, wire: Wired) {
+        self.hand_over(session, wire, true);
+    }
+
+    fn hand_over(self: &Arc<Self>, session: Arc<Session>, wire: Wired, in_chapter: bool) {
         let working = self
             .lease()
             .expect("a dispatch caller holds a read lease, so restart cannot hold the write lease");
@@ -536,6 +635,10 @@ impl Room {
             if self.closing() {
                 drop(turns);
                 self.keep_late(&session.persona_id, vec![wire]);
+                return;
+            }
+            if in_chapter && let Some(next) = lock(&session.next_chapter).as_mut() {
+                next.lines.push(wire);
                 return;
             }
             turns.claim(wire)
@@ -582,7 +685,21 @@ impl Room {
     /// `cut` is left unset, so an answer it cuts fails as uncertain.
     pub(super) fn cut_turn(&self, session: &Session, how: Cut) {
         let persona_id = session.persona_id.as_str();
-        let dropped: Vec<Wired> = lock(&session.turns).waiting.drain(..).collect();
+        let dropped: Vec<Wired> = {
+            let mut turns = lock(&session.turns);
+            let mut dropped: Vec<Wired> = turns.waiting.drain(..).collect();
+            // Lines waiting for the next chapter wait behind this turn too.
+            let mut owed = lock(&session.next_chapter);
+            if let Some(next) = owed.as_mut() {
+                dropped.append(&mut next.lines);
+                next.nudge = None;
+                // The tape already says the chapter went back: that swap is still owed.
+                if next.reopen.is_none() {
+                    *owed = None;
+                }
+            }
+            dropped
+        };
         // The person said stop: nothing set aside is offered again after it.
         lock(&session.pick_up).disarm();
         lock(&session.unread).clear();
@@ -602,6 +719,57 @@ impl Room {
                 .filter_map(|line| line.request.as_ref())
                 .map(|line| line.request.as_str()),
         );
+    }
+}
+
+/// What a session owed a chapter's swap hands on to the session the swap
+/// brings up ([`Room::swap_chapter`]).
+#[derive(Default)]
+pub(super) struct NextChapter {
+    /// The chapter a resume reopens, written as the swap is made.
+    pub(super) reopen: Option<super::chapters::Reopen>,
+    /// Hotline's word to the reopened context of what was said meanwhile.
+    pub(super) nudge: Option<String>,
+    /// Lines said after the chapter moved on, in order. They wait rather than
+    /// join the turn still running, which belongs to the chapter before.
+    pub(super) lines: Vec<Wired>,
+}
+
+impl NextChapter {
+    /// Adds what a later swap owes: a resume's reopen and nudge, and its
+    /// lines ahead of these, being the ones queued behind the turn before.
+    fn join(&mut self, owed: NextChapter) {
+        if owed.reopen.is_some() {
+            self.reopen = owed.reopen;
+            self.nudge = owed.nudge;
+        }
+        let mut lines = owed.lines;
+        lines.append(&mut self.lines);
+        self.lines = lines;
+    }
+}
+
+impl Session {
+    /// Owes this session the chapter's swap while its turn runs, with what
+    /// the session it brings up is to hear, under its turns lock, so the
+    /// turn's end (`rest`) cannot miss the mark. Says whether the turn was
+    /// running; `owed` is taken only when it was.
+    fn owe_next_chapter(&self, owed: &mut NextChapter) -> bool {
+        let turns = lock(&self.turns);
+        if turns.running {
+            lock(&self.next_chapter)
+                .get_or_insert_with(NextChapter::default)
+                .join(std::mem::take(owed));
+        }
+        turns.running
+    }
+
+    /// The lines waiting for the next chapter's session, taken out.
+    pub(super) fn take_next_chapter_lines(&self) -> Vec<Wired> {
+        lock(&self.next_chapter)
+            .as_mut()
+            .map(|next| std::mem::take(&mut next.lines))
+            .unwrap_or_default()
     }
 }
 

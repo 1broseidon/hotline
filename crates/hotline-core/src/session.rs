@@ -112,7 +112,7 @@ use chapters::sweep_idle_chapters;
 use computer::ComputerLinks;
 use driver_info::follow_model_changes;
 pub use hotline_room::provider_auth::ProviderAuth;
-use prompt::{PendingTool, stamped};
+use prompt::{NextChapter, PendingTool, stamped};
 use secrets::PasskeyArming;
 pub use stopping::Stopped;
 pub(crate) use workspace_root::{bound_identity, moved_folder, moved_workspace, root_opener};
@@ -550,6 +550,11 @@ struct Session {
     /// An MCP sign-in completed while this session ran, and it is rebuilt to
     /// connect with it once its turn is over.
     rebuild_for_sign_in: std::sync::atomic::AtomicBool,
+    /// Set while a turn runs on after this session's chapter moved on: the
+    /// chapter's swap is owed once the turn is over, and what the session it
+    /// brings up is to hear waits here (`session/prompt.rs`). Lines held here
+    /// when the session is then revoked go with it unanswered, as its queue does.
+    next_chapter: Mutex<Option<NextChapter>>,
     /// The person's Stop or Interrupt of the turn in flight, which decides
     /// what becomes of a colleague's question it was answering.
     cut: Mutex<Option<exchanges::Cut>>,
@@ -764,6 +769,10 @@ pub struct Room {
     spending: crate::spending::SpendLedger,
     #[cfg(test)]
     image_generators: Mutex<Option<crate::imagegen::ImageSet>>,
+    /// Where a test holds an owed chapter swap after its look and before its
+    /// swap: a permit on the first says it got there, one on the second lets it on.
+    #[cfg(test)]
+    owed_swap_hold: Mutex<Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>>,
     /// Where a test points web search: mock servers on localhost.
     #[cfg(test)]
     web_search_endpoints: Mutex<Option<crate::websearch::Endpoints>>,
@@ -1069,6 +1078,8 @@ impl Room {
             spending: crate::spending::SpendLedger::new(log.root().to_path_buf()),
             #[cfg(test)]
             image_generators: Mutex::new(None),
+            #[cfg(test)]
+            owed_swap_hold: Mutex::new(None),
             #[cfg(test)]
             web_search_endpoints: Mutex::new(None),
             web_search_state: Arc::default(),

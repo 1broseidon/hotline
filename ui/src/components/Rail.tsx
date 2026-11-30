@@ -53,6 +53,7 @@ export function Rail({
 	search,
 	deskKey,
 	deskCard,
+	updates,
 }: {
 	/** The teammates of the desk on screen. */
 	entries: RosterEntry[];
@@ -87,6 +88,8 @@ export function Rail({
 	deskKey: ReactNode;
 	/** A call to the desk, as a card that grows up out of the dock. */
 	deskCard?: ReactNode;
+	/** Updates waiting, just above the dock (RailUpdates.tsx). */
+	updates?: ReactNode;
 }) {
 	const [tip, setTip] = useState<Tip | null>(null);
 	const words = connection === "outdated" ? "This window needs a newer Hotline core" : "Reconnecting";
@@ -223,6 +226,7 @@ export function Rail({
 				)}
 			</div>
 
+			{updates}
 			{deskCard}
 			{/* The dock: Settings in the window's corner, search, and the desk's line. */}
 			<footer className={compact ? "rail-dock rail-dock-compact" : "rail-dock"}>

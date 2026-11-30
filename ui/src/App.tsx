@@ -17,7 +17,7 @@ import { Speakers } from "./ui/OpenBand";
 import { FlushChrome, Titlebar } from "./ui/Titlebar";
 import { CallBar, DeskCallCard, DeskCallKey } from "./components/Call";
 import { TeamSearch } from "./components/Search";
-import { UpdateFloat } from "./components/UpdateFloat";
+import { RailUpdates, useRailUpdates } from "./components/RailUpdates";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
@@ -34,7 +34,7 @@ import { useAccent, useModelsRevision, useRoomJobs } from "./room";
 import { applyAccent } from "./accent";
 import { Band } from "./ui/Band";
 import { wire, type Connection, type RosterEntry } from "./wire";
-import { activeDeskId, useActiveDesk, useDesks, wireFor } from "./desks";
+import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./desks";
 import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
 import { AddDesk } from "./components/AddDesk";
 import { ServerFiles } from "./components/ServerFiles";
@@ -187,6 +187,15 @@ export function App() {
 	const modelsRevision = useModelsRevision();
 	/* The other desks' teammates, for the one rail and its ⌃1–9. */
 	const elsewhere = useBackgroundRosters();
+	/* Updates at the rail's foot, in the main window: Hotline's own and the
+	 * agents' of the desk on screen. A Hotline restart waits on the teammates
+	 * of this computer's desk, which the update stops. */
+	const updates = useRailUpdates(
+		chatWindow === null,
+		desk?.id ?? null,
+		roster,
+		desk?.kind === "local" ? roster : (elsewhere[LOCAL_DESK] ?? []),
+	);
 
 	useEffect(() => {
 		wire.connect();
@@ -632,7 +641,7 @@ export function App() {
 				<Titlebar bare />
 			) : (
 				<FlushChrome
-					rail={{ open: railShown, onToggle: toggleRail, key: pane !== "settings" && chatWindow === null }}
+					rail={{ open: railShown, onToggle: toggleRail, key: pane !== "settings" && chatWindow === null, updates: updates.shown ? updates.count : 0 }}
 					width={railWidth}
 					search={teamSearch("below")}
 				/>
@@ -691,6 +700,7 @@ export function App() {
 				search={teamSearch(faces ? "beside" : "above")}
 				deskKey={deskCallKey()}
 				deskCard={deskInRail && call !== null ? <DeskCallCard call={call} roster={roster} compact={faces} /> : undefined}
+				updates={chatWindow === null ? <RailUpdates model={updates} compact={faces} /> : undefined}
 			/>
 			)}
 			</div>
@@ -844,19 +854,6 @@ export function App() {
 							}
 						/>
 					)}
-					{/* What floats over the window runs down its right edge: a new version, at the bottom. */}
-				{pane !== "settings" && (
-					<div
-						className="float-stack"
-						style={menuShown && !menuOverlays ? { right: dockWidth + 24 } : undefined}
-					>
-						{/* Settings › Updates says it already, with the notes and the install. */}
-						{chatWindow === null && <UpdateFloat onOpen={() => {
-							setSettingsSection("updates");
-							setPane("settings");
-						}} />}
-					</div>
-				)}
 				{full !== null && <FullView object={full} onClose={closeFull} />}
 				<RemoteBrowser roster={roster} />
 				</div>

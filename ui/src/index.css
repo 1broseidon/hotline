@@ -6237,32 +6237,11 @@
 }
 
 @layer components {
-	/* What floats over the window, down its right edge: a turn's work hangs
-	 * from under the header, where it covers the older conversation rather
-	 * than the newest, and a new version keeps the bottom corner. The column
-	 * takes no clicks; its cards do. A call is the conversation's card, or
-	 * the rail's above its dock. */
-	.float-stack {
-		position: fixed;
-		top: 80px;
-		right: 16px;
-		bottom: 16px;
-		z-index: 40;
-		display: flex;
-		flex-direction: column;
-		align-items: flex-end;
-		gap: 10px;
-		pointer-events: none;
-	}
-	.float-stack > * {
-		pointer-events: auto;
-	}
 	/* Floating cards are glass: the window shows through, blurred, so they
 	 * read as over the conversation rather than in it. Their shadow is the
 	 * tight one: the float shadow's 32px blur, over a conversation that
 	 * scrolls or streams beneath it, cost WebKit a tenth of a core. */
-	.work-float,
-	.update-float {
+	.work-float {
 		background: color-mix(in oklab, var(--pop) 72%, transparent);
 		-webkit-backdrop-filter: blur(20px) saturate(1.4);
 		backdrop-filter: blur(20px) saturate(1.4);
@@ -6278,44 +6257,6 @@
 		overflow-y: auto;
 		font-size: var(--text-sm);
 		color: var(--ink-2);
-	}
-	/* The corner's newest version. Alone it sits at the bottom; under a call, just below it. */
-	.update-float {
-		display: flex;
-		width: 248px;
-		flex-shrink: 0;
-		margin-top: auto;
-		flex-direction: column;
-		gap: 6px;
-		padding: 10px 10px 12px 14px;
-		border-radius: var(--radius-pane);
-	}
-	.update-top {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: var(--text-md);
-		color: var(--ink);
-	}
-	.update-detail {
-		margin-bottom: 4px;
-		padding-right: 8px;
-		font-size: var(--text-sm);
-		color: var(--ink-2);
-	}
-	/* The update card is wider than the call's and says nothing urgent, so
-	 * it waits above the composer rather than over its keys. */
-	.float-stack > .update-float:last-child {
-		margin-bottom: 68px;
-	}
-	/* In a narrow window the composer runs the full width; sit above it. */
-	@container (max-width: 716px) {
-		.float-stack {
-			bottom: 84px;
-		}
-		.float-stack > .update-float:last-child {
-			margin-bottom: 0;
-		}
 	}
 	/* The call strip (Call.tsx CallBar). Under a conversation's band the two
 	 * become one card (`.call-head`) floating 5px in from the pane, raised a
@@ -6901,6 +6842,176 @@
 	 * the keys, as the composer parts its keys; the call key fills in the
 	 * accent while the desk's call is on. In the faces-only rail
 	 * the bar stands on end, the keys over each other. */
+	/* Updates at the rail's foot (RailUpdates.tsx): one quiet line 8px above
+	 * the bar, its dot on the faces' axis and its left edge on the rows'. It
+	 * opens upward into a flat card holding one row per update; the card is
+	 * the only box, and only while it is open. */
+	.rail-updates {
+		flex-shrink: 0;
+		margin: 0 4px 4px;
+		border-radius: var(--radius-pane);
+	}
+	.rail-updates[data-open] {
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line);
+	}
+	.rail-updates-line {
+		display: flex;
+		height: 32px;
+		align-items: center;
+		gap: 2px;
+		padding-right: 3px;
+	}
+	.rail-updates-toggle {
+		display: flex;
+		height: 100%;
+		min-width: 0;
+		flex: 1;
+		align-items: center;
+		gap: 10px;
+		padding-left: 8px;
+		border-radius: var(--radius-control);
+		color: var(--ink-2);
+		text-align: left;
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.rail-updates-toggle:hover {
+		color: var(--ink);
+	}
+	.rail-updates-slot {
+		display: grid;
+		width: 28px;
+		flex-shrink: 0;
+		place-items: center;
+		color: var(--ink);
+	}
+	.rail-updates-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.rail-updates-words {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* Folded, the chevron points up, the way the list opens; open, down, the way it folds. */
+	.rail-updates-chevron {
+		width: 12px;
+		height: 12px;
+		flex-shrink: 0;
+		color: var(--ink-3);
+		rotate: 180deg;
+		transition: rotate var(--dur-press) var(--ease-out);
+	}
+	.rail-updates-toggle[aria-expanded="true"] .rail-updates-chevron {
+		rotate: 0deg;
+	}
+	.rail-updates-x {
+		width: 24px;
+		height: 24px;
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
+	.rail-updates-x svg {
+		width: 13px;
+		height: 13px;
+	}
+	.rail-updates-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		padding: 6px 10px 7px 8px;
+		border-top: var(--hairline) solid var(--line);
+	}
+	.rail-updates-row > .rail-updates-slot {
+		height: 18px;
+	}
+	.rail-updates-head {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+	}
+	.rail-updates-name {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.rail-updates-sub {
+		display: block;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.rail-updates-act {
+		flex-shrink: 0;
+		font-weight: 600;
+		color: var(--accent-ink);
+	}
+	.rail-updates-act:hover {
+		text-decoration: underline;
+	}
+	.rail-updates-state {
+		flex-shrink: 0;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* Faces only: a small key above the bar, the count with the dot on it. */
+	.rail-updates-key {
+		position: relative;
+		display: grid;
+		width: 30px;
+		height: 30px;
+		flex-shrink: 0;
+		margin: 0 auto 4px;
+		place-items: center;
+		border-radius: 50%;
+		background: var(--fill-hover);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--ink-2);
+		transition: background var(--dur-press) var(--ease-out);
+	}
+	.rail-updates-key:hover,
+	.rail-updates-key[aria-expanded="true"] {
+		background: var(--fill-active);
+		color: var(--ink);
+	}
+	.rail-updates-key-dot,
+	.rail-key-dot {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--well);
+		pointer-events: none;
+	}
+	/* Beside the faces-only rail the same card floats over the pane, so it
+	 * stands on the pop surface with the float shadow, as the rail's tips do. */
+	.rail-updates-beside {
+		position: fixed;
+		z-index: 40;
+		width: 272px;
+		margin: 0;
+	}
+	.rail-updates-beside[data-open] {
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			var(--shadow-float);
+	}
 	.rail-dock {
 		display: flex;
 		flex-shrink: 0;

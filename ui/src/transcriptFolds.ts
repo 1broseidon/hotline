@@ -18,7 +18,7 @@ export type Side = "me" | "them" | "other" | null;
 export type Run = { top: boolean; bottom: boolean };
 
 export function sideOf(block: Block): Side {
-	if (block.kind === "scheduled" || block.kind === "calls" || block.kind === "inbox") return "other";
+	if (block.kind === "scheduled" || block.kind === "calls" || block.kind === "inbox" || block.kind === "refusal") return "other";
 	if (block.kind === "sent") return "them";
 	if (block.kind !== "event") return null;
 	const event = block.event;
@@ -217,6 +217,8 @@ function sameBlock(was: Block, now: Block): boolean {
 			return now.kind === "sent" && sameMembers(was.messages, now.messages);
 		case "inbox":
 			return now.kind === "inbox" && sameMembers(was.sent, now.sent);
+		case "refusal":
+			return now.kind === "refusal" && was.count === now.count && was.last === now.last && was.reason === now.reason && was.detail === now.detail;
 	}
 }
 

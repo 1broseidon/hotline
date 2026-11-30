@@ -44,7 +44,9 @@ import { ComputerFrame } from "./transcript/ComputerFrame";
 import { AnswerUnderFace, AsideLine } from "./transcript/AsideLine";
 import { heightOf } from "./transcript/rowWindow";
 import { useRowWindow } from "./transcript/useRowWindow";
-import { InboxRows, InboxSentRow, Prompted } from "./transcript/InboxLines";
+import { ChapterOrigin, InboxRows, InboxSentRow, Prompted } from "./transcript/InboxLines";
+import { RefusalLine } from "./transcript/RefusalLine";
+import { chapterOrigins, foldRefusals, isChapter, layRows, tsOf } from "../tapeRows";
 
 /* What the transcript's importers read from here, wherever it now lives. */
 export {
@@ -61,10 +63,6 @@ export {
 } from "../transcriptFolds";
 export { StepRows } from "./transcript/Steps";
 export { SaidAloud, type ReactTarget, type ReplyTarget } from "./transcript/Bubbles";
-
-
-/** Long enough that a stamp means "we picked this back up later". */
-const STAMP_AFTER = 20 * 60_000;
 
 /** Where a row stands in the column, the scroll aside. */
 function placeOf(el: HTMLElement, row: HTMLElement): number {
@@ -246,6 +244,8 @@ export function Transcript({
 					event.kind === "inbox_sorted" ||
 					(event.kind === "user" && event.aboutItem !== undefined) ||
 					(event.kind === "link" && event.openerId !== undefined) ||
+					// A quiet turn may be an item's: the chapter it opened says whose (tapeRows.ts, `chapterOrigins`).
+					(event.kind === "turn" && event.quiet === true) ||
 					// A reply or a file is the teammate's own words: only a card names the message behind it.
 					(event.kind !== "agent" && "fromItem" in event && event.fromItem !== undefined),
 			),
@@ -504,9 +504,11 @@ export function Transcript({
 	// In the teammate's own conversation a turn that said nothing in the chat
 	// draws nothing (withoutUnsaidTurns): what it read and sent is on the line
 	// under a reply, never a line of its own.
+	// A turn the agent refused is one line saying why, and refusals one
+	// after another for one reason are one line that counts them (foldRefusals).
 	const drawnBefore = useRef<Block[]>([]);
 	const blocks = useMemo(() => {
-		const grouped = keepBlocks(drawnBefore.current, groupSent(groupCalls(groupScheduled(groupInbox(
+		const grouped = groupSent(groupCalls(groupScheduled(groupInbox(
 			arrived.filter(
 				(block) =>
 					!(
@@ -520,15 +522,22 @@ export function Transcript({
 							(onOpenThreads !== undefined && block.event.kind === "link" && handedIn(block.event, personaId) && !inboxRows.work.has(block.event.thread)))
 					),
 			),
-		)))));
-		if (thread !== undefined) {
-			drawnBefore.current = grouped;
-			return grouped;
-		}
-		const drawn = keepBlocks(drawnBefore.current, withoutUnsaidTurns(grouped, inboxRows.work));
+		))));
+		const drawn = keepBlocks(drawnBefore.current, foldRefusals(thread !== undefined ? grouped : withoutUnsaidTurns(grouped, inboxRows.work)));
 		drawnBefore.current = drawn;
 		return drawn;
 	}, [arrived, hidden, answered, reacted, onOpenThreads, personaId, inboxRows.work, thread]);
+	/* What started each chapter the person did not, from the tape and the teammate's inbox. */
+	const origins = useMemo(() => chapterOrigins(events, inboxRows.items, personaId), [events, inboxRows.items, personaId]);
+	// A running turn's steps are the composer's to show, and the pane's; its
+	// caption comes once the turn has ended. Of the rest, only a block that
+	// draws something is a row: a time is drawn over a row, never over one
+	// that draws nothing, and a chapter with nothing in it is drawn only
+	// when it is the latest or says what started it (tapeRows.ts, layRows).
+	const laid = useMemo(
+		() => layRows(blocks.filter((block) => !(block.kind === "steps" && block.open === true && live && onOpenWork !== undefined)), origins),
+		[blocks, live, onOpenWork, origins],
+	);
 	const underway = useMemo(
 		() =>
 			onOpenThreads === undefined
@@ -539,7 +548,7 @@ export function Transcript({
 	// Which side each block speaks from, with the machinery between two
 	// messages transparent, so two agent lines around a tool call are still
 	// one run of speech.
-	const sides = useMemo(() => blocks.map(sideOf), [blocks]);
+	const sides = useMemo(() => laid.blocks.map(sideOf), [laid]);
 	const sideBefore = (index: number): Side => {
 		for (let at = index - 1; at >= 0; at--) if (sides[at] !== null) return sides[at]!;
 		return null;
@@ -549,15 +558,7 @@ export function Transcript({
 		return null;
 	};
 
-	// A running turn's steps are the composer's to show, and the pane's; its
-	// caption comes once the turn has ended. Every other block is a row.
-	const rows = useMemo(
-		() =>
-			blocks.flatMap((block, index) =>
-				block.kind === "steps" && block.open === true && live && onOpenWork !== undefined ? [] : [{ block, index, id: blockId(block) }],
-			),
-		[blocks, live, onOpenWork],
-	);
+	const rows = useMemo(() => laid.blocks.map((block, index) => ({ block, index, id: blockId(block) })), [laid]);
 	const ids = useMemo(() => rows.map((row) => row.id), [rows]);
 	// A file message inside a run of them is found by the run's row, and a
 	// step, an outcome or a helper by the line under its turn's reply.
@@ -595,10 +596,7 @@ export function Transcript({
 
 	/** One row of the column. `probe` is the same row drawn off to the side to be measured. */
 	const rowOf = ({ block, index, id }: (typeof rows)[number], probe: boolean) => {
-		const previous = blocks[index - 1];
-		const stamp =
-			!isChapter(block) &&
-			(previous === undefined || (!isChapter(previous) && block_ts(block) - block_ts(previous) > STAMP_AFTER));
+		const stamp = laid.stamped.has(id);
 		const event = block.kind === "event" ? block.event : null;
 		const side = sides[index] ?? null;
 		const run: Run = {
@@ -607,8 +605,10 @@ export function Transcript({
 		};
 		return (
 			<div key={probe ? `probe:${id}` : id} {...(probe ? { "data-probe": id } : { "data-event-id": id })} data-members={block.kind === "sent" ? block.messages.map((message) => message.id).join(" ") : undefined} className="tape-row">
-				{stamp && <p className="rule-line rule-line-plain tape-stamp">{stampText(block_ts(block))}</p>}
-				{block.kind === "scheduled" ? (
+				{stamp && <p className="rule-line rule-line-plain tape-stamp">{stampText(tsOf(block))}</p>}
+				{block.kind === "refusal" ? (
+					<RefusalLine refusal={block} />
+				) : block.kind === "scheduled" ? (
 					<ScheduledGroup name={block.name} runs={block.runs} />
 				) : block.kind === "inbox" ? (
 					<InboxSentRow title={block.title} sent={block.sent} people={people} />
@@ -671,6 +671,7 @@ export function Transcript({
 						onJump={onJump}
 					/>
 				)}
+				{isChapter(block) && origins.has(id) && <ChapterOrigin itemIds={origins.get(id)!} people={people} />}
 			</div>
 		);
 	};
@@ -794,14 +795,6 @@ export function Transcript({
 		)}
 		</div>
 	);
-}
-
-function block_ts(block: Block): number {
-	return block.kind === "event" ? block.event.ts : block.ts;
-}
-
-function isChapter(block: Block): boolean {
-	return block.kind === "event" && block.event.kind === "chapter";
 }
 
 /**

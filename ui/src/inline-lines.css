@@ -622,13 +622,18 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	.error-line > summary {
+	.error-line > summary,
+	.error-line > .error-line-row {
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
 		padding: 3px 0;
 		cursor: pointer;
 		list-style: none;
+	}
+	/* A refusal that says all it has on its line opens nothing. */
+	.error-line > .error-line-row {
+		cursor: auto;
 	}
 	.error-line > summary::-webkit-details-marker {
 		display: none;
@@ -896,6 +901,15 @@
 	}
 	.link-row[data-kind="inbox-from"] .inbox-row-mark {
 		color: var(--ink-4);
+	}
+	/* What started a chapter the person did not, under its rule: as quiet
+	 * as what prompted a card, whom it was from kept whole and the title
+	 * cut short instead. */
+	.link-row[data-kind="chapter-origin"] .inbox-row-mark {
+		color: var(--ink-4);
+	}
+	.link-row[data-kind="chapter-origin"] .link-row-outcome {
+		flex-shrink: 0;
 	}
 	/* What a turn sent, as a row of its path: quiet, the title in plain
 	 * weight and the tray in grey. */

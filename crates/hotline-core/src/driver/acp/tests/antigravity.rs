@@ -353,12 +353,8 @@ async fn two_helpers_from_one_launch_get_titles_a_person_can_tell_apart() {
     assert_eq!(
         started,
         [
-            (KENYA, "Invoke two research helpers", ""),
-            (
-                ROSETTA,
-                "Invoke two research helpers \u{b7} Rosetta Stone discovery year",
-                ""
-            ),
+            (KENYA, "height of Mount Kenya", ""),
+            (ROSETTA, "Rosetta Stone discovery year", ""),
         ]
     );
     let unsaid = reported

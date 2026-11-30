@@ -146,7 +146,6 @@ async function dock(roster: RosterEntry[], states: DockState[] = []) {
 				roster={roster}
 				jobs={[]}
 				models={[]}
-				menuKey={null}
 				onPage={() => {}}
 				onBack={() => {}}
 				onSaid={() => {}}

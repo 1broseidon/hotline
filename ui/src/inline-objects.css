@@ -452,7 +452,8 @@
 	.full-view {
 		position: absolute;
 		inset: 0;
-		z-index: 30;
+		/* Over the menu's key too (index.css, .menu-key-host), which stands over the menu. */
+		z-index: 32;
 		display: flex;
 		flex-direction: column;
 		overflow: clip;

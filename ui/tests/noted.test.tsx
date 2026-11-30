@@ -212,7 +212,6 @@ describe("the notes in the Threads list", () => {
 					roster={roster}
 					jobs={[]}
 					models={[]}
-					menuKey={null}
 					onPage={() => {}}
 					onBack={() => {}}
 					onSaid={() => {}}

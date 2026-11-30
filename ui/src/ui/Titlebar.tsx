@@ -178,6 +178,8 @@ export function FlushChrome({
 					const pane = card.parentElement.getBoundingClientRect();
 					const under = pane.top < 40 && (pane.left < leadRight || pane.right > controlsLeft);
 					card.style.setProperty("--chrome-drop", under ? "40px" : "0px");
+					// The menu's key stands at the right of the card's band, so it drops with it.
+					card.closest<HTMLElement>(".menu-key-host")?.style.setProperty("--chrome-drop", under ? "40px" : "0px");
 				}
 			}, 16);
 		};

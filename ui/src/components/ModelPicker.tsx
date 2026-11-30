@@ -239,13 +239,10 @@ export function ModelPage({
 	knownName,
 	plan,
 	extra,
-	menuKey,
 	onBack,
 }: ModelChoices & {
 	/** The agent's other choices, each a picker of its own, at the page's foot. */
 	extra?: ReactNode;
-	/** The count key, in the page's header where the menu lies over the conversation. */
-	menuKey?: ReactNode;
 	/** Back to the menu. */
 	onBack(): void;
 }) {
@@ -463,8 +460,6 @@ export function ModelPage({
 					<ArrowLeftIcon />
 					<span className="menu-back-title">{title}</span>
 				</button>
-				<span className="min-w-0 flex-1" />
-				{menuKey}
 			</Band>
 			<Scroll className="menu-scroll">
 				<div className="model-page-body">

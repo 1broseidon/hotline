@@ -237,7 +237,6 @@ describe("the key and the pane", () => {
 						width={300}
 						onWidth={() => {}}
 						overlay={false}
-						menuKey={null}
 						onConversation={() => {}}
 						onThread={() => {}}
 						onProcess={() => {}}
@@ -275,7 +274,6 @@ describe("the key and the pane", () => {
 					width={300}
 					onWidth={() => {}}
 					overlay={false}
-					menuKey={null}
 					onConversation={() => picked.push("conversation")}
 					onThread={(thread) => picked.push(thread.key)}
 					onProcess={(id) => picked.push(`process ${id}`)}
@@ -312,7 +310,7 @@ describe("the key and the pane", () => {
 		const row = { ...entry(), asidesNew: 3 };
 		await act(async () =>
 			root.render(
-				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false} menuKey={null}
+				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false}
 					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
@@ -322,20 +320,19 @@ describe("the key and the pane", () => {
 		expect(all.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("lit");
 	});
 
-	test("lying over a narrow window's conversation, the pane carries the count key in its corner to close it", async () => {
+	test("lying over a narrow window's conversation or beside it, the pane draws no key of its own: the one key stands over its corner", async () => {
 		const { MenuPane } = await import("../src/components/MenuPane");
 		const row = entry();
-		const key = <button type="button" className="menu-key">≡</button>;
 		const draw = (overlay: boolean) =>
 			act(async () =>
 				root.render(
-					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay} menuKey={key}
+					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay}
 						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 				),
 			);
 		await draw(true);
 		expect(container.querySelector(".menu-slot")?.hasAttribute("data-overlay")).toBe(true);
-		expect(container.querySelector("#conversation-menu .menu-key")).not.toBeNull();
+		expect(container.querySelector("#conversation-menu .menu-key")).toBeNull();
 		expect(container.querySelector(".dock-edge")).toBeNull();
 		await draw(false);
 		expect(container.querySelector("#conversation-menu .menu-key")).toBeNull();
@@ -353,7 +350,7 @@ describe("the key and the pane", () => {
 		const draw = (verbs: HTMLElement | null) =>
 			act(async () =>
 				root.render(
-					<ThreadPlace.Provider value={{ menuKey: <span className="the-key" />, verbs }}>
+					<ThreadPlace.Provider value={{ verbs }}>
 						<ThreadPage open={{ thread: { kind: "side", key: "s-remind" }, title: "Draft the renewal reminders" }} entry={row} roster={[row]} onOpen={() => {}} onBack={() => backs.push(1)} onOpenInboxItem={() => {}} />
 					</ThreadPlace.Provider>,
 				),
@@ -366,7 +363,6 @@ describe("the key and the pane", () => {
 		expect(container.querySelector(".band .name-pill-title")?.textContent).toBe("Draft the renewal reminders");
 		expect(container.querySelector(".band .name-pill-line")?.textContent).toBe("Work thread · Open");
 		expect(container.querySelector(".band .name-pill .avatar")).not.toBeNull();
-		expect(container.querySelector(".band .the-key")).not.toBeNull();
 		expect(slot.querySelector('button[title="End this thread"]')?.hasAttribute("data-danger")).toBe(true);
 		expect(container.querySelector('.band button[title="End this thread"]')).toBeNull();
 		// The menu closed, they stay reachable in the band.
@@ -384,7 +380,7 @@ describe("the key and the pane", () => {
 		const pages: unknown[] = [];
 		await act(async () =>
 			root.render(
-				<MenuPageView page={{ kind: "settings" }} entry={row} roster={[row]} jobs={[]} models={[]} menuKey={null} onPage={(page) => pages.push(page)} onBack={() => {}} onSaid={() => {}} onProviders={() => {}}
+				<MenuPageView page={{ kind: "settings" }} entry={row} roster={[row]} jobs={[]} models={[]} onPage={(page) => pages.push(page)} onBack={() => {}} onSaid={() => {}} onProviders={() => {}}
 					onOpenThread={() => {}} onOpenTeammateThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} onAskLoop={() => {}} onDeleted={() => {}} />,
 			),
 		);

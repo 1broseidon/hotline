@@ -328,7 +328,7 @@ describe("the path in the pane", () => {
 		expect(container.querySelector("#conversation-menu .work-page h2")?.textContent).toBe("Waiting");
 		expect(pathLines()).toEqual([["Started 2 helpers", "1 running"]]);
 		// The menu's key counts the one still running, and its tree opens it.
-		const key = container.querySelector<HTMLButtonElement>(".conversation button.menu-key");
+		const key = container.querySelector<HTMLButtonElement>(".menu-key-host > button.menu-key");
 		expect(key?.querySelector(".menu-key-count")?.textContent).toBe("1");
 		await press(container.querySelector("#conversation-menu .menu-back"));
 		const row = [...container.querySelectorAll("#conversation-menu .menu-tree button.menu-row")].find((one) => one.textContent?.startsWith("Profile group D"));

@@ -107,7 +107,6 @@ async function dock(open: ThreadRef | null, roster: RosterEntry[]) {
 					roster={roster}
 					jobs={[]}
 					models={[]}
-					menuKey={null}
 					onPage={() => {}}
 					onBack={() => {}}
 					onSaid={() => {}}

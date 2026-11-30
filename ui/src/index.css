@@ -4242,7 +4242,10 @@
 		position: relative;
 		z-index: 2;
 	}
-	.menu-pane > .band {
+	/* Its bands, the menu's own and its pages', are as tall as the
+	 * conversation's, so the menu's key stands on their middle line wherever
+	 * it is (MenuKey). */
+	.menu-pane .band {
 		height: 56px;
 	}
 	/* A thread in the conversation's place is drawn on the pane's skeleton
@@ -4802,6 +4805,91 @@
 		height: 6px;
 		border-radius: 50%;
 		background: var(--warn);
+	}
+	/* It stands in one place (MenuKey, owner 2026-11-30): the top-right
+	 * corner of what holds the conversation and the menu, where the
+	 * conversation's band and a thread's put it, and where it stays over the
+	 * menu's band as the menu opens beside the conversation or over it.
+	 * Under the band's middle line, 10px in, as the floating band's keys. */
+	.menu-key-host > .menu-key {
+		position: absolute;
+		top: 8px;
+		right: 10px;
+		/* Over the menu where it lies over the conversation; a picture open full is over it (.full-view). */
+		z-index: 31;
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			top var(--dur-open) var(--ease-out),
+			right var(--dur-open) var(--ease-out);
+	}
+	/* The bands it stands over keep clear of it by its width and a key's
+	 * gap (`--menu-key-room`, MenuKey): the conversation's and a thread's
+	 * while the menu is closed, the menu's and its pages' while it is open. */
+	.menu-key-host:not([data-menu-open]) .band-float .band-zone-right {
+		padding-right: calc(var(--controls-room, 0px) + var(--menu-key-room, 0px));
+	}
+	.menu-key-host[data-menu-open] .menu-pane .band-row {
+		padding-right: calc(8px + var(--controls-room, 0px) + var(--menu-key-room, 0px));
+	}
+	/* On a call the conversation's band is the call card's top row, 5px in
+	 * from the pane (lower under the window's lead: `--chrome-drop`), and
+	 * the key stands at its right, 10px in from the card's edge, as it
+	 * stood in that row; as the card settles back into the band, so does it. */
+	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head) > .menu-key {
+		top: calc(5px + var(--chrome-drop, 0px));
+		right: 15px;
+	}
+	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head[data-face]) > .menu-key {
+		/* The card's top row is 36px there, the key centred on it. */
+		top: calc(3px + var(--chrome-drop, 0px));
+	}
+	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head > .call-bar[data-folding]) > .menu-key {
+		top: 0;
+		right: 8px;
+	}
+	.menu-key-host:not([data-menu-open]) .conversation .call-head > .band .band-row {
+		padding-right: calc(10px + var(--menu-key-room, 0px));
+	}
+	.menu-key-host:not([data-menu-open]) .conversation .call-head:has(> .call-bar[data-folding]) > .band .band-row {
+		padding-right: calc(8px + var(--menu-key-room, 0px));
+	}
+	/* Open, its lines fold into an X: the first and last turn to meet on the
+	 * middle one, which fades, and the last grows to the first's length.
+	 * The count and the amber mark fade, the menu saying them, and come back
+	 * as it closes; the key keeps its width, so nothing moves. */
+	.menu-mark {
+		transform-box: view-box;
+		transform-origin: 8px 8px;
+		transition:
+			transform var(--dur-move) var(--ease-out),
+			opacity var(--dur-move) var(--ease-out),
+			stroke-dasharray var(--dur-move) var(--ease-out);
+	}
+	.menu-key[aria-expanded="true"] .menu-mark-top {
+		transform: rotate(45deg) translateY(3.75px);
+	}
+	.menu-key[aria-expanded="true"] .menu-mark-middle {
+		opacity: 0;
+	}
+	.menu-key[aria-expanded="true"] .menu-mark-bottom {
+		transform: rotate(-45deg) translateY(-3.75px);
+		stroke-dasharray: 10.5 20;
+	}
+	.menu-key-count,
+	.menu-key-mark {
+		transition: opacity var(--dur-open) var(--ease-out);
+	}
+	.menu-key[aria-expanded="true"] .menu-key-count,
+	.menu-key[aria-expanded="true"] .menu-key-mark {
+		opacity: 0;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.menu-key-host > .menu-key,
+		.menu-mark,
+		.menu-key-count,
+		.menu-key-mark {
+			transition: none;
+		}
 	}
 	.dock-edge {
 		position: absolute;

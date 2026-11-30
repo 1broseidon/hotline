@@ -19,11 +19,10 @@ import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
 
 /**
  * Where a thread stands when it is open in the conversation's place (owner's
- * answer 3, 2026-11-29): the count key for its band's right, and the menu's
- * place for its verbs (End thread, Loop in…, Stop), under the menu's tree
+ * answer 3, 2026-11-29): the menu's place for its verbs (End thread, Loop in…, Stop), under the menu's tree
  * while the menu is open. With the menu closed the verbs stay in the band.
  */
-export const ThreadPlace = createContext<{ menuKey: ReactNode; verbs: HTMLElement | null; onPill?: (() => void) | undefined }>({ menuKey: null, verbs: null });
+export const ThreadPlace = createContext<{ verbs: HTMLElement | null; onPill?: (() => void) | undefined }>({ verbs: null });
 
 /** Whose thread is on screen, as `ThreadPage` says it: the face in the band's pill. */
 export const ThreadNamed = createContext<{ entry: RosterEntry } | null>(null);
@@ -37,7 +36,8 @@ export const standingOf = (state: string): string => STANDING[state] ?? `${state
  * conversation's is: a round back key to the conversation at the left, the
  * pill with the teammate's face, the thread's title and its kind and standing
  * under it, and at the right its verbs (`children`, wherever the menu keeps
- * them) and the count key. The kind's word stays the band's heading for a
+ * them), clear of the count key that stands over its right end (MenuKey).
+ * The kind's word stays the band's heading for a
  * reader, unseen, since the pill says it.
  */
 export function ThreadBand({
@@ -78,12 +78,7 @@ export function ThreadBand({
 							onPress={place.onPill ?? onBack}
 						/>
 				}
-				right={
-					<>
-						{place.verbs === null ? children : createPortal(children, place.verbs)}
-						{place.menuKey}
-					</>
-				}
+				right={place.verbs === null ? children : createPortal(children, place.verbs)}
 			/>
 		</Band>
 	);

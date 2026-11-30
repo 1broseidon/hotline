@@ -24,6 +24,8 @@ permissions = [
   "allow-get-update-status",
   "allow-check-update",
   "allow-install-update",
+  "allow-download-update",
+  "allow-restart-update",
   "allow-cancel-update",
   "allow-set-update-track",
   "allow-speech-capability",

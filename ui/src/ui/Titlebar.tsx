@@ -130,8 +130,12 @@ export function FlushChrome({
 	width,
 	search,
 }: {
-	/** `key: false` shows no key to hide or show it (Settings' sections stay out). */
-	rail: { open: boolean; onToggle(): void; key?: boolean };
+	/**
+	 * `key: false` shows no key to hide or show it (Settings' sections stay
+	 * out). `updates`: how many updates the rail's foot offers; with the rail
+	 * closed the key carries a dot for them.
+	 */
+	rail: { open: boolean; onToggle(): void; key?: boolean; updates?: number };
 	/** The rail's width while it is open: its head is the lead's drag area. */
 	width: number;
 	search: ReactNode;
@@ -198,16 +202,18 @@ export function FlushChrome({
 			window.removeEventListener("resize", fit);
 		};
 	}, [frame]);
+	const updates = !rail.open && rail.updates !== undefined && rail.updates > 0 ? rail.updates : 0;
 	const leadKeys = (
 		<>
 			{rail.key !== false && <button
 				type="button"
-				className="control btn-icon"
-				title={`${rail.open ? "Hide" : "Show"} the team (${chordKeys("sidebar")})`}
-				aria-label={rail.open ? "Hide the team" : "Show the team"}
+				className="control btn-icon relative"
+				title={updates > 0 ? `${updates} update${updates === 1 ? "" : "s"}` : `${rail.open ? "Hide" : "Show"} the team (${chordKeys("sidebar")})`}
+				aria-label={rail.open ? "Hide the team" : updates > 0 ? `Show the team, ${updates} update${updates === 1 ? "" : "s"} available` : "Show the team"}
 				onClick={rail.onToggle}
 			>
 				<SidebarIcon />
+				{updates > 0 && <span aria-hidden="true" className="rail-key-dot" />}
 			</button>}
 			{!rail.open && search}
 		</>

@@ -96,6 +96,11 @@ enum LoginOutcome {
     Failed(String),
 }
 
+/// Why [`Desk::prepare_restart`] refused: work still holds the room. Any
+/// other refusal is a failure, not a wait.
+pub const TEAMMATES_WORKING: &str =
+    "Teammates are still working. Wait for them to finish or stop their turns, then try again.";
+
 /// Everything that runs behind one data directory.
 pub struct Desk {
     voice: Arc<crate::voice::Calls>,
@@ -331,6 +336,8 @@ impl Desk {
     }
 
     /// Hold through installation and restart; release on failure to allow work again.
+    /// Refused with [`TEAMMATES_WORKING`] while work holds the room, which a
+    /// caller that waits for the room to go idle tries again.
     pub fn prepare_restart(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
         self.room.prepare_restart()
     }

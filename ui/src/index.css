@@ -4569,10 +4569,11 @@
 		padding: 0 8px 0 6px;
 		color: var(--ink-2);
 	}
-	/* A page's header stands on its cards' edge (the page's px-3), the arrow
-	 * over their left side: the dock's step gutter set it 20px further in. */
+	/* A page's header stands on its cards' edge (the page's px-3): Back's
+	 * shape, when it shows, lines up with the cards under it, where the
+	 * dock's step gutter had set it 20px further in. */
 	.menu-page > .band .band-row {
-		padding-left: calc(0.75rem - 6px);
+		padding-left: 0.75rem;
 	}
 	.menu-back:hover {
 		background: var(--fill-hover);

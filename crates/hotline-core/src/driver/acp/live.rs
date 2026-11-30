@@ -569,15 +569,14 @@ impl Live {
     }
 
     /// The run of the Antigravity helper a step is from, announced as it
-    /// first appears, under the words of the launch that started it.
+    /// first appears, under the words of the launch that started it and, for
+    /// a launch's second helper on, the words of the step (`words`).
     /// Antigravity names a helper nowhere but in its steps' ids.
-    pub(super) async fn helper(&self, child: &str) -> Arc<Scribe> {
+    pub(super) async fn helper(&self, child: &str, words: Option<String>) -> Arc<Scribe> {
         if let Some(scribe) = lock(&self.children).get(child).cloned() {
             return scribe;
         }
-        let title = lock(&self.helpers)
-            .title()
-            .map_or_else(|| "Helper".to_string(), |words| clip(&words, TITLE_CHARS));
+        let title = clip(&lock(&self.helpers).name(child, words), TITLE_CHARS);
         self.subagent(Announced::Spawned {
             child: child.to_string(),
             title,

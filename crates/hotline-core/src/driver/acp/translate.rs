@@ -18,7 +18,8 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
     if live.backend_id == super::antigravity::ANTIGRAVITY {
         let helper = lock(&live.helpers).step_of(&notification.session_id, &notification.update);
         if let Some(child) = helper {
-            let scribe = live.helper(&child).await;
+            let words = super::antigravity::step_words(&notification.update);
+            let scribe = live.helper(&child, words).await;
             if let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) {
                 translate_in(&Pen::child(live, &child, &scribe), update).await;
             }
@@ -185,15 +186,24 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ToolCall(call) => {
             pen.flush().await;
+            let searched = searched_web(live, &call.title, call.raw_input.as_ref());
             let line = ToolLine {
                 files: changed_files(call.kind, &call.locations, &call.content),
-                title: clip(&call.title, TITLE_CHARS),
-                kind: tool_kind(
-                    &live.backend_id,
-                    call.kind,
-                    call.meta.as_ref(),
-                    call.raw_input.as_ref(),
-                    &call.title,
+                title: clip(
+                    searched.as_ref().map_or(&call.title, |(title, _)| title),
+                    TITLE_CHARS,
+                ),
+                kind: searched.map_or_else(
+                    || {
+                        tool_kind(
+                            &live.backend_id,
+                            call.kind,
+                            call.meta.as_ref(),
+                            call.raw_input.as_ref(),
+                            &call.title,
+                        )
+                    },
+                    |(_, kind)| kind,
                 ),
                 location: first_location(&call.locations),
             };
@@ -638,6 +648,18 @@ fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
     if let Some(Value::String(words)) = finished_with {
         helpers.titled(words);
     }
+}
+
+/// An Antigravity web search written the way the desk reads Claude's, a fetch
+/// titled `Search "<query>"`, so it reads as a web search and shows what it
+/// searched for: its own kind is a file search's and its title only its
+/// tool's name ([`super::antigravity`]). Read for Antigravity alone.
+fn searched_web(live: &Live, title: &str, input: Option<&Value>) -> Option<(String, String)> {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return None;
+    }
+    let query = super::antigravity::web_query(title, input)?;
+    Some((format!("Search \"{query}\""), kind_of(acp::ToolKind::Fetch)))
 }
 
 /// A finished call's result, from its `rawOutput` when its `content` said

@@ -162,17 +162,62 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 		// The second line lies under the first, centred, out of the band's flow.
 		const line = rule(".name-pill-model");
 		for (const said of ["position: absolute;", "top: 28px;", "left: 50%;", "transform: translateX(-50%);", "max-width: var(--line-room, none);"]) expect(line).toContain(said);
-		// The shape grows the same either side and down, round with it; the pill's own box does not change, so the first line stays put.
+		// The shape grows the same either side and down; the pill's own box does not change, so the first line stays put.
 		const open = rule(".name-pill-split[data-open]::before");
 		expect(open).toContain("right: calc(-1 * var(--grow));");
 		expect(open).toContain("left: calc(-1 * var(--grow));");
 		expect(open).toContain("bottom: -26px;");
-		expect(open).toContain("border-radius: 20px;");
 		expect(rule(".name-pill-split[data-open]")).toBe("\n\t\ttransform: translateX(var(--shift, 0px));\n\t");
-		expect(rule(".name-pill-split::before")).toMatch(/transition:\n\t\t\tleft var\(--island-time\)[^;]*right var\(--island-time\)[^;]*bottom var\(--island-time\)[^;]*border-radius var\(--island-time\)/);
+		expect(rule(".name-pill-split::before")).toMatch(/transition:\n\t\t\tleft var\(--island-time\)[^;]*right var\(--island-time\)[^;]*bottom var\(--island-time\)/);
 		expect(rule(".name-pill-split")).toContain("--island-time: 200ms;");
 		// Reduced motion: nothing grows, the second line is simply there.
 		expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n\t\t\.name-pill-split,\n\t\t\.name-pill-split::before,[^}]*transition: none;/);
+	});
+
+	test("is a capsule at every size: its round ends half its height across, at rest (28px, 14px round) and grown (54px, 27px round), as it grows too", async () => {
+		const { ISLAND_HEIGHT } = await import("../src/components/NamePill");
+		const shape = rule(".name-pill-split::before");
+		// A radius past half the height is drawn as half the height: round ends at any height the shape passes through.
+		expect(shape).toContain("border-radius: 999px;");
+		expect(rule(".name-pill-split[data-open]::before")).not.toContain("border-radius");
+		expect(rule(".name-pill")).toContain("height: 28px;");
+		expect(ISLAND_HEIGHT).toBe(28 + 26);
+		// Never narrower than tall, so the ends stay half the height: a short name and a short model still grow to a capsule.
+		document.documentElement.dataset["input"] = "keys";
+		await act(async () =>
+			root.render(<NamePill entry={entry()} title="Al" line={null} hint="Settings" onPress={() => {}} model={{ mark: null, line: "M" }} onModel={() => {}} />),
+		);
+		pill().getBoundingClientRect = () => ({ left: 300, right: 340, top: 6, bottom: 34, width: 40, height: 28, x: 300, y: 6, toJSON: () => ({}) });
+		pill().querySelector<HTMLElement>(".name-pill-model-measure")!.getBoundingClientRect = () => ({ left: 0, right: 30, top: 0, bottom: 24, width: 30, height: 24, x: 0, y: 0, toJSON: () => ({}) });
+		await act(async () => pill().querySelector<HTMLButtonElement>("button.name-pill-who")!.focus());
+		const width = 40 + 2 * Number.parseFloat(pill().style.getPropertyValue("--grow"));
+		expect(width).toBeGreaterThanOrEqual(ISLAND_HEIGHT);
+	});
+
+	test("one surface: the lines have no chip of their own, the one under the pointer or the keyboard says so in its ink, and the keyboard's place has a brighter edge", () => {
+		for (const line of [".name-pill-who", ".name-pill-model"]) {
+			expect(css).not.toMatch(new RegExp(`\\${line}:hover[^{]*\\{[^}]*background`));
+		}
+		expect(css).not.toMatch(/\.name-pill-who, \.name-pill-model,? [^{]*:focus-visible \{\n\t\tbackground-color/);
+		expect(rule(".name-pill-split[data-open] .name-pill-who")).toContain("color: var(--ink-2);");
+		expect(css).toMatch(/\.name-pill-split\[data-open\] \.name-pill-who:hover,\n\t:root:not\(\[data-input="pointer"\]\) \.name-pill-split\[data-open\] \.name-pill-who:focus-visible \{\n\t\tcolor: var\(--ink\);/);
+		expect(rule(".name-pill-model")).toContain("color: var(--ink-3);");
+		expect(css).toMatch(/\.name-pill-model:hover,\n\t:root:not\(\[data-input="pointer"\]\) \.name-pill-model:focus-visible \{\n\t\tcolor: var\(--ink\);/);
+		expect(css).toMatch(/:root:not\(\[data-input="pointer"\]\) \.name-pill-who:focus-visible,\n\t:root:not\(\[data-input="pointer"\]\) \.name-pill-model:focus-visible \{\n\t\tbox-shadow: inset 0 0 0 var\(--hairline\) var\(--ink-3\);/);
+		// At rest, the name in the full ink as ever.
+		expect(rule(".name-pill-who")).toContain("color: var(--ink);");
+	});
+
+	test("opens on purpose: the pointer rests on it 350ms first, so passing over the top line does not open it", async () => {
+		const { GROW_AFTER, SHRINK_AFTER } = await draw();
+		expect(GROW_AFTER).toBe(350);
+		expect(SHRINK_AFTER).toBe(150);
+		await enter();
+		await wait(300);
+		expect(grown()).toBe(false);
+		await leave();
+		await wait(GROW_AFTER + 50);
+		expect(grown()).toBe(false);
 	});
 
 	test("grows a moment after the pointer arrives and shrinks a moment after it leaves", async () => {
@@ -211,7 +256,7 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 
 	test("a click does not keep it grown: the focus a pointer leaves is not the keyboard's", async () => {
 		const pressed: string[] = [];
-		const { SHRINK_AFTER } = await draw(pressed);
+		const { GROW_AFTER, SHRINK_AFTER } = await draw(pressed);
 		const who = pill().querySelector<HTMLButtonElement>("button.name-pill-who")!;
 		await act(async () => {
 			who.focus();
@@ -221,7 +266,8 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 		expect(pressed).toEqual(["settings"]);
 		// Pressed while grown under the pointer, it shrinks once the pointer leaves.
 		await enter();
-		await wait(80);
+		await wait(GROW_AFTER + 30);
+		expect(grown()).toBe(true);
 		await act(async () => pill().querySelector<HTMLButtonElement>("button.name-pill-model")!.click());
 		await leave();
 		await wait(SHRINK_AFTER + 20);
@@ -312,16 +358,16 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 		expect(grown()).toBe(true);
 		const room = () => Number.parseFloat(pill().style.getPropertyValue("--line-room"));
 		const grow = () => Number.parseFloat(pill().style.getPropertyValue("--grow"));
-		// Words narrower than the pill: it does not grow sideways, the line has the pill's own width.
+		// Words narrower than the pill: it grows only enough for its round ends to clear the face.
 		expect(room()).toBe(72);
-		expect(grow()).toBe(0);
+		expect(grow()).toBe(8);
 		// The effort arrives from the agent's session after the pill is drawn: the island widens to it, the same either side.
 		await draw("Opus 5.5 · High");
 		sized();
 		await draw("Opus 5.5 · High");
 		expect(copy().textContent).toBe("Opus 5.5 · High");
 		expect(room()).toBe(105);
-		expect(grow()).toBe((105 + 8 - 80) / 2);
+		expect(grow()).toBe((105 + 24 - 80) / 2);
 		// The mark's picture lands late and the line grows by it: the copy's size changing is enough.
 		markWidth = 20;
 		for (const heard of resized) heard();
@@ -333,8 +379,11 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 
 	test("a mark is always its own size: no picture's max-width shortens the line around it", () => {
 		expect(rule(".mark")).toContain("max-width: none;");
-		expect(rule(".name-pill-split .name-pill-model-measure")).toContain("max-width: none;");
-		expect(rule(".name-pill-split .name-pill-model-measure")).toContain("visibility: hidden;");
+		// Never seen, grown or not: its rule outweighs the grown line's own.
+		const copy = css.match(/\.name-pill-split \.name-pill-model\.name-pill-model-measure,\n\t\.name-pill-split\[data-open\] \.name-pill-model\.name-pill-model-measure \{([^}]*)\}/)?.[1] ?? "";
+		expect(copy).toContain("max-width: none;");
+		expect(copy).toContain("visibility: hidden;");
+		expect(copy).toContain("opacity: 0;");
 	});
 
 	test("in a thread the crumb is as it was: no second line, nothing on its face", async () => {

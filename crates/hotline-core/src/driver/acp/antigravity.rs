@@ -90,22 +90,21 @@ impl Helpers {
         }
     }
 
-    /// The title of the helper `child`, whose first step said `words`: the
-    /// last launch's words, as a lone helper's always were. One launch can
-    /// start several and says so once, and a run's title is set when it is
-    /// announced, before the next helper shows itself; so the first keeps the
-    /// launch's words and each after it adds what tells it apart, its first
-    /// step's words, else its place.
-    pub(super) fn name(&mut self, child: &str, words: Option<String>) -> String {
+    /// The title of the helper `child`, whose first step searched for
+    /// `topic`: what it searched for, which is its own; else the last launch's
+    /// words, as a lone helper's always were. One launch can start several and
+    /// says so once, and a run's title is set when it is announced, so each
+    /// after the first puts its place before the launch's words, where a
+    /// short row still shows it.
+    pub(super) fn name(&mut self, child: &str, topic: Option<String>) -> String {
         if let Some((_, title)) = self.named.iter().find(|(known, _)| known == child) {
             return title.clone();
         }
         let launch = self.title.clone().unwrap_or_else(|| "Helper".to_string());
-        let title = if self.named.is_empty() {
-            launch
-        } else {
-            let apart = words.unwrap_or_else(|| (self.named.len() + 1).to_string());
-            format!("{launch} \u{b7} {apart}")
+        let title = match topic {
+            Some(topic) => topic,
+            None if self.named.is_empty() => launch,
+            None => format!("{} \u{b7} {launch}", self.named.len() + 1),
         };
         self.named.push((child.to_string(), title.clone()));
         title
@@ -142,16 +141,10 @@ impl Helpers {
     }
 }
 
-/// The words of its own a step's input carries, which tell one helper from
-/// another: a web search's query or a command's line, as recorded.
-pub(super) fn step_words(update: &Value) -> Option<String> {
-    let input = update.get("rawInput")?;
-    ["query", "command_line"]
-        .iter()
-        .find_map(|key| input.get(*key)?.as_str())
-        .map(str::trim)
-        .filter(|words| !words.is_empty())
-        .map(str::to_string)
+/// What a step searched the web for: a helper's own subject in words a person
+/// reads, which a command's line or a file search's pattern is not.
+pub(super) fn step_topic(update: &Value) -> Option<String> {
+    web_query(update.get("title")?.as_str()?, update.get("rawInput"))
 }
 
 /// The title of a web search: `Running ` before its tool's name, as for
@@ -563,23 +556,20 @@ mod tests {
     }
 
     #[test]
-    fn a_launchs_later_helpers_add_their_first_words_or_their_place_and_keep_their_titles() {
+    fn a_helper_is_titled_by_what_it_searched_for_else_its_launch_and_place_and_keeps_its_title() {
         let mut helpers = Helpers::default();
         assert_eq!(helpers.name("a", None), "Helper");
         helpers.titled("Invoke three helpers");
         assert_eq!(
             helpers.name("b", Some("height of Mount Kenya".to_string())),
-            "Invoke three helpers"
+            "height of Mount Kenya"
         );
-        assert_eq!(
-            helpers.name("c", Some("ls -la".to_string())),
-            "Invoke three helpers \u{b7} ls -la"
-        );
-        assert_eq!(helpers.name("d", None), "Invoke three helpers \u{b7} 3");
+        assert_eq!(helpers.name("c", None), "2 \u{b7} Invoke three helpers");
+        assert_eq!(helpers.name("d", None), "3 \u{b7} Invoke three helpers");
         // A helper that shows itself again is the one it was.
         assert_eq!(
-            helpers.name("c", Some("pwd".to_string())),
-            "Invoke three helpers \u{b7} ls -la"
+            helpers.name("c", Some("Rosetta Stone".to_string())),
+            "2 \u{b7} Invoke three helpers"
         );
         // The next launch, or the turn's end, starts the count again.
         helpers.titled("Launch one helper");
@@ -589,20 +579,33 @@ mod tests {
     }
 
     #[test]
-    fn a_steps_own_words_are_its_query_or_its_command_line() {
+    fn a_steps_topic_is_its_web_searchs_query_and_never_a_command_or_a_file_search() {
+        let step = |title: &str, input: Value| json!({"title": title, "rawInput": input});
         assert_eq!(
-            step_words(&json!({"rawInput": {"query": " height of Mount Kenya ", "domain": ""}}))
-                .as_deref(),
+            step_topic(&step(
+                "Running search_web",
+                json!({"query": " height of Mount Kenya ", "domain": ""})
+            ))
+            .as_deref(),
             Some("height of Mount Kenya")
         );
         assert_eq!(
-            step_words(&json!({"rawInput": {"command_line": "ls -la", "working_dir": "/work"}}))
-                .as_deref(),
-            Some("ls -la")
+            step_topic(&step(
+                "ls -la",
+                json!({"command_line": "ls -la", "working_dir": "/work"})
+            )),
+            None
         );
-        assert_eq!(step_words(&json!({"rawInput": {}})), None);
-        assert_eq!(step_words(&json!({"rawInput": {"query": "  "}})), None);
-        assert_eq!(step_words(&json!({"title": "ls"})), None);
+        assert_eq!(
+            step_topic(&step("Running grep_search", json!({"query": "fn main"}))),
+            None
+        );
+        assert_eq!(step_topic(&step("Running search_web", json!({}))), None);
+        assert_eq!(
+            step_topic(&step("Running search_web", json!({"query": "  "}))),
+            None
+        );
+        assert_eq!(step_topic(&json!({"rawInput": {"query": "x"}})), None);
         assert_eq!(
             web_query(
                 "Running search_web",

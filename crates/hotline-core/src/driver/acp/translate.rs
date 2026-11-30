@@ -18,7 +18,7 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
     if live.backend_id == super::antigravity::ANTIGRAVITY {
         let helper = lock(&live.helpers).step_of(&notification.session_id, &notification.update);
         if let Some(child) = helper {
-            let words = super::antigravity::step_words(&notification.update);
+            let words = super::antigravity::step_topic(&notification.update);
             let scribe = live.helper(&child, words).await;
             if let Ok(update) = serde_json::from_value::<SessionUpdate>(notification.update) {
                 translate_in(&Pen::child(live, &child, &scribe), update).await;

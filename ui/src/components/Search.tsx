@@ -7,9 +7,9 @@ import { Avatar } from "../ui/Avatar";
 import { wire, type RosterEntry } from "../wire";
 
 /** How long to wait after a keystroke before asking the index. */
-const DEBOUNCE_MS = 150;
+export const DEBOUNCE_MS = 150;
 
-type Hit = ThreadSearchHit | GlobalSearchHit;
+export type Hit = ThreadSearchHit | GlobalSearchHit;
 
 /** One thing the arrows can land on: a teammate, a message or chapter of one. */
 type Row = { key: string; personaId: string; eventId?: string };
@@ -235,21 +235,14 @@ export function TeamSearch({
 					{group.hits.map((hit) => {
 						const at = index++;
 						return (
-							<button
+							<HitRow
 								key={hitKey(hit, group.personaId)}
-								type="button"
-								className="hit hit-line"
-								data-row={at}
-								data-active={at === active ? "true" : undefined}
-								onMouseEnter={() => setActive(at)}
-								onClick={() => pick({ key: hitKey(hit, group.personaId), personaId: group.personaId, eventId: eventOf(hit) })}
-							>
-								{/* The group says whose; the row is the line itself. */}
-								<span className="min-w-0 flex-1 truncate text-ink-2">
-									{hit.kind === "chapter" ? hit.title : `${hit.from === "me" ? "You: " : ""}${excerptText(hit.excerpt)}`}
-								</span>
-								<span className="instrument shrink-0">{when(hit.ts)}</span>
-							</button>
+								hit={hit}
+								row={at}
+								active={at === active}
+								onHover={() => setActive(at)}
+								onPick={() => pick({ key: hitKey(hit, group.personaId), personaId: group.personaId, eventId: eventOf(hit) })}
+							/>
 						);
 					})}
 				</div>
@@ -286,8 +279,21 @@ export function TeamSearch({
 	);
 }
 
+/**
+ * One match: the line itself, "You: " before the person's own, or a
+ * chapter's title, and when it was said. What is above it says whose.
+ */
+export function HitRow({ hit, row, active, onHover, onPick }: { hit: Hit; row: number; active: boolean; onHover(): void; onPick(): void }) {
+	return (
+		<button type="button" className="hit hit-line" data-row={row} data-active={active ? "true" : undefined} onMouseEnter={onHover} onClick={onPick}>
+			<span className="min-w-0 flex-1 truncate text-ink-2">{hit.kind === "chapter" ? hit.title : `${hit.from === "me" ? "You: " : ""}${excerptText(hit.excerpt)}`}</span>
+			<span className="instrument shrink-0">{when(hit.ts)}</span>
+		</button>
+	);
+}
+
 /** The empty-query list: every chapter, newest first, note behind a press. */
-function Contents({
+export function Contents({
 	chapters,
 	active,
 	onHover,
@@ -383,7 +389,8 @@ function personaOf(hit: Hit, fallback: string): string {
 	return "personaId" in hit ? hit.personaId : fallback;
 }
 
-function eventOf(hit: Hit): string {
+/** Where a match is in its conversation: its message, or its chapter's start. */
+export function eventOf(hit: Hit): string {
 	return hit.kind === "chapter" ? hit.chapterId : hit.eventId;
 }
 

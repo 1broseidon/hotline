@@ -871,8 +871,11 @@
 }
 /* Waiting on the person: the Needs-you amber, as an outline and a chip. */
 /* It floats over the conversation, so it lies on the float's shadow, the
- * one the composer and menus use. */
+ * one the composer and menus use. It rests under the window's 40px top
+ * line, never over it: the menu's key stands fixed in that line's right
+ * corner, over the conversation while the menu is closed (.menu-key-host). */
 .browser-pip {
+	top: calc(40px + 8px);
 	box-shadow:
 		var(--top-light),
 		var(--shadow-float);

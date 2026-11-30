@@ -241,6 +241,8 @@ describe("the key and the pane", () => {
 						onThread={() => {}}
 						onProcess={() => {}}
 						onAllThreads={() => {}}
+						onSearch={() => {}}
+						onFiles={() => {}}
 						onModel={() => {}}
 						onSettings={() => {}}
 						models={[]}
@@ -278,6 +280,8 @@ describe("the key and the pane", () => {
 					onThread={(thread) => picked.push(thread.key)}
 					onProcess={(id) => picked.push(`process ${id}`)}
 					onAllThreads={() => picked.push("all")}
+					onSearch={() => picked.push("search")}
+					onFiles={() => picked.push("files")}
 					onModel={() => picked.push("model")}
 					onSettings={() => picked.push("settings")}
 					models={[]}
@@ -294,7 +298,7 @@ describe("the key and the pane", () => {
 		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
-		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Model", "Settings"]);
+		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Model", "Settings"]);
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
 		expect(rows[0]?.querySelector(".menu-row-under")?.textContent).toBe("Renewals and the boiler");
 		expect(rows[0]?.getAttribute("aria-current")).toBe("page");
@@ -303,9 +307,9 @@ describe("the key and the pane", () => {
 		expect(rows[1]?.querySelector(".menu-row-live")).not.toBeNull();
 		expect(rows[2]?.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
 		for (const one of rows) await act(async () => one.click());
-		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "model", "settings"]);
+		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "model", "settings"]);
 		// What runs the teammate is said once, on the Model row.
-		expect(rows[6]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
+		expect(rows[8]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
 	});
 
 	test("All threads counts what the teammate was told that the person has not read", async () => {
@@ -314,7 +318,7 @@ describe("the key and the pane", () => {
 		await act(async () =>
 			root.render(
 				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false}
-					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
 		await settle();
@@ -330,7 +334,7 @@ describe("the key and the pane", () => {
 			act(async () =>
 				root.render(
 					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay}
-						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 				),
 			);
 		await draw(true);

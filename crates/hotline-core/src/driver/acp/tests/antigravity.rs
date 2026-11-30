@@ -716,3 +716,156 @@ async fn a_refusal_without_the_whole_quota_message_leaves_the_plan_alone() {
     let (_, _, driver) = played("claude-acp", quota_said(QUOTA), StopReason::Refusal).await;
     assert_eq!(driver.live.session.lock().unwrap().info.plan_usage, None);
 }
+
+/// What a teammate that asks first was asked to allow: a file created, a
+/// file edited, a command, and a page fetched, each its `tool_call` and its
+/// `session/request_permission` as they came.
+const ASKS: &str = include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-asks.jsonl");
+
+/// An agent that answers a prompt by playing [`ASKS`]: each request waits for
+/// its answer before the next line, as the server's tool does.
+fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
+    let transport = agent_pipes();
+    async move {
+        let running = agent_client_protocol::Agent
+            .v1()
+            .name("antigravity")
+            .on_receive_request(
+                async move |request: InitializeRequest, responder, _cx| {
+                    responder.respond(InitializeResponse::new(request.protocol_version))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |_request: NewSessionRequest,
+                            responder: Responder<NewSessionResponse>,
+                            _cx| {
+                    responder.respond(NewSessionResponse::new(SessionId::new(SESSION)))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                move |_request: PromptRequest,
+                      responder: Responder<PromptResponse>,
+                      cx: ConnectionTo<Client>| {
+                    async move {
+                        let asking = cx.clone();
+                        cx.spawn(async move {
+                            for line in ASKS.lines() {
+                                let line: Value = serde_json::from_str(line).unwrap();
+                                let mut params = line["params"].clone();
+                                params["sessionId"] = SESSION.into();
+                                if line["method"] == "session/update" {
+                                    asking.send_notification(RawSessionUpdate {
+                                        session_id: SESSION.to_string(),
+                                        update: params["update"].clone(),
+                                    })?;
+                                } else {
+                                    let request: RequestPermissionRequest =
+                                        serde_json::from_value(params).unwrap();
+                                    let _ = asking.send_request(request).block_task().await;
+                                }
+                            }
+                            responder.respond(PromptResponse::new(StopReason::EndTurn))
+                        })?;
+                        Ok(())
+                    }
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .connect_to(transport)
+            .await;
+        if let Err(error) = running {
+            eprintln!("the asking agent ended: {error}");
+        }
+    }
+}
+
+/// The cards `backend`'s driver raised for [`ASKS`], each answered with its
+/// single approval: its title, and its options' names in the card's order.
+async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
+    let held = room(&format!("antigravity-asks-{backend}"));
+    let ada = persona(&scratch_cwd(), Vec::new());
+    let driver = ChildAgent::new(
+        scratch(&format!("antigravity-asks-{backend}")),
+        backend.to_string(),
+        String::new(),
+        TeammateTools::new(&held, "ada"),
+    );
+    tokio::spawn(asking_agent());
+    driver.handshake(&ada, client_transport()).await.unwrap();
+    let mut updates = driver
+        .prompt("make the files".to_string(), Vec::new(), Reach::Workspace)
+        .await;
+    let mut cards = Vec::new();
+    loop {
+        match next(&mut updates).await {
+            Update::Permission {
+                request_id,
+                title,
+                options,
+            } => {
+                let once = options
+                    .iter()
+                    .find(|option| option.kind.as_deref() == Some("allow_once"))
+                    .unwrap();
+                assert!(driver.answer_permission(&request_id, &once.option_id));
+                cards.push((
+                    title,
+                    options.into_iter().map(|option| option.name).collect(),
+                ));
+            }
+            Update::Turn { .. } => break,
+            _ => {}
+        }
+    }
+    cards
+}
+
+/// Each card says what it asks as the desk says Claude's: the file written
+/// or edited, the command, the address fetched, never the server's own
+/// `Run <tool>?`; and its single approval comes first, the standing one the
+/// server lists first after it, the refusal last.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_card_says_what_it_asks_and_leads_with_the_single_approval() {
+    let three = || {
+        vec![
+            "Allow".to_string(),
+            "Allow Always (risky)".to_string(),
+            "Deny".to_string(),
+        ]
+    };
+    let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    assert_eq!(
+        cards(super::super::antigravity::ANTIGRAVITY).await,
+        [
+            ("Write hello.txt".to_string(), two()),
+            ("Edit notes.txt".to_string(), two()),
+            ("Run rm old.txt".to_string(), three()),
+            ("Fetch https://example.com".to_string(), three()),
+        ]
+    );
+}
+
+/// Another agent's requests in the same shapes are described and ordered as
+/// they always were.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agents_card_in_antigravitys_shapes_is_as_it_was() {
+    let as_sent = || {
+        vec![
+            "Allow Always (risky)".to_string(),
+            "Allow".to_string(),
+            "Deny".to_string(),
+        ]
+    };
+    let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    assert_eq!(
+        cards("claude-acp").await,
+        [
+            ("Run client_create_file? — hello.txt".to_string(), two()),
+            ("Run client_edit_file? — notes.txt".to_string(), two()),
+            ("rm old.txt".to_string(), as_sent()),
+            ("Run read_url_content?".to_string(), as_sent()),
+        ]
+    );
+}

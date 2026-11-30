@@ -490,7 +490,7 @@ pub(super) async fn ask_permission(
     }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
-    let options: Vec<CardOption> = request
+    let mut options: Vec<CardOption> = request
         .options
         .iter()
         .map(|option| CardOption {
@@ -501,6 +501,10 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
+    // Antigravity lists its risky standing approval first; the card leads with the single one.
+    if live.backend_id == super::antigravity::ANTIGRAVITY {
+        options.sort_by_key(|option| super::antigravity::option_place(option.kind.as_deref()));
+    }
 
     let (answer, mut answered) = oneshot::channel();
     lock(&live.pending).insert(request_id.clone(), answer);
@@ -562,20 +566,30 @@ fn own_words(input: Option<&Value>) -> Option<String> {
 /// kind. "The agent is asking for permission" is not a question anyone can
 /// answer, so this recovers the detail: the command if there is one, otherwise
 /// the announced title, otherwise at least the kind of thing being attempted.
+/// Antigravity's are read in its own shapes ([`super::antigravity`]) and said
+/// as Claude's are: `Run <command>`, `Fetch <address>`, `Write <file>` or
+/// `Edit <file>`, never its own `Run <tool>?`.
 fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
     let tools = lock(&live.tools);
     let known = tools.get(call.tool_call_id.0.as_ref());
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    let input = |key: &str| {
+        call.fields
+            .raw_input
+            .as_ref()
+            .and_then(|input| input.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
 
-    if let Some(command) = call
-        .fields
-        .raw_input
-        .as_ref()
-        .and_then(|input| input.get("command"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|command| !command.is_empty())
+    if let Some(command) =
+        input("command").or_else(|| input(super::antigravity::COMMAND_LINE).filter(|_| antigravity))
     {
         return format!("Run {}", clip(command, TITLE_CHARS));
+    }
+    if let Some(address) = input(super::antigravity::URL).filter(|_| antigravity) {
+        return format!("Fetch {}", clip(address, TITLE_CHARS));
     }
 
     // Agents title an edit "Editing files" and leave which file to the
@@ -590,13 +604,25 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
         Some(file) if !what.contains(file.as_str()) => format!("{what} — {file}"),
         _ => what,
     };
+    let edits = call.fields.kind == Some(acp::ToolKind::Edit)
+        || known.is_some_and(|line| line.kind == kind_of(acp::ToolKind::Edit));
+    if antigravity
+        && edits
+        && let Some(file) = &where_
+    {
+        let creates = call.fields.content.iter().flatten().any(
+            |item| matches!(item, acp::ToolCallContent::Diff(diff) if diff.old_text.is_none()),
+        );
+        return format!("{} {file}", if creates { "Write" } else { "Edit" });
+    }
 
     let title = call
         .fields
         .title
         .clone()
         .or_else(|| known.map(|line| line.title.clone()))
-        .filter(|title| !title.is_empty());
+        .filter(|title| !title.is_empty())
+        .filter(|title| !(antigravity && super::antigravity::asks_in_its_own_words(title)));
     if let Some(title) = title {
         return named(clip(&title, TITLE_CHARS));
     }

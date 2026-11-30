@@ -5060,7 +5060,7 @@
 	.pair-line > .avatar {
 		position: absolute;
 		top: 0;
-		left: calc(var(--gutter) / 2 - 10px);
+		left: calc(var(--mark-c) - 10px);
 	}
 	.pair-line-body {
 		display: flex;
@@ -5501,7 +5501,7 @@
 	.inbox-receipts > li > .spine-mark {
 		position: absolute;
 		top: 50%;
-		left: calc(var(--gutter) / 2 - var(--mark) / 2);
+		left: calc(var(--mark-c) - var(--mark) / 2);
 		transform: translateY(-50%);
 	}
 	.inbox-receipt-at {

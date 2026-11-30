@@ -4590,7 +4590,11 @@
 		flex: 1;
 		align-items: center;
 		gap: 10px;
-		padding-left: 6px;
+	}
+	/* The menu's face stands on its rows' edge (the tree's 8px), under which
+	 * THREADS starts: the dock's step gutter had set it 30px further in. */
+	.menu-pane > .band .band-row {
+		padding-left: 8px;
 	}
 	.menu-head-name {
 		min-width: 0;

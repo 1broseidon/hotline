@@ -20,8 +20,10 @@
 		--gutter: 20px;
 		--over: 8px;
 		--mark: 7px;
+		/* Where the marks' column is centred in the gutter: its middle, save in the menu (below). */
+		--mark-c: calc(var(--gutter) / 2);
 		/* Where a mark's centre stands inside a row that reaches --over past the column. */
-		--mark-x: calc(var(--over) + var(--gutter) / 2 - var(--mark) / 2);
+		--mark-x: calc(var(--over) + var(--mark-c) - var(--mark) / 2);
 		--spine: color-mix(in oklab, var(--ink-4) 55%, transparent);
 	}
 
@@ -110,7 +112,7 @@
 	.pane-back {
 		position: absolute;
 		top: 50%;
-		left: calc(var(--px) + var(--gutter) / 2 - 15px);
+		left: calc(var(--px) + var(--mark-c) - 15px);
 		width: 26px;
 		transform: translateY(-50%);
 	}
@@ -236,7 +238,7 @@
 	.spine-rule-mark {
 		position: absolute;
 		top: 50%;
-		left: calc(var(--gutter) / 2 - var(--mark) / 2);
+		left: calc(var(--mark-c) - var(--mark) / 2);
 		display: block;
 		transform: translateY(-50%);
 	}
@@ -284,7 +286,7 @@
 		position: absolute;
 		top: 4px;
 		bottom: 4px;
-		left: calc(var(--gutter) / 2 - 1px);
+		left: calc(var(--mark-c) - 1px);
 		width: 2px;
 		border-radius: 1px;
 		background: var(--line-strong);
@@ -377,7 +379,7 @@
 		position: absolute;
 		top: 14px;
 		bottom: 14px;
-		left: calc(var(--gutter) / 2 - 0.5px);
+		left: calc(var(--mark-c) - 0.5px);
 		width: 1px;
 		background: var(--spine);
 	}
@@ -509,6 +511,18 @@
 		top: 8px;
 		left: var(--over);
 		width: var(--gutter);
+	}
+	/* In the menu a page's words stand on its rows' words edge (16px in and
+	 * 28 more, as an icon and its gap take there), and its marks (a list's
+	 * kind, a fold's ring, the spine) in their 16px icon column; other panes
+	 * keep their 20px gutter with the marks in its middle. */
+	.menu-pane,
+	.menu-pane .dock {
+		--gutter: 28px;
+		--mark-c: 8px;
+	}
+	.menu-pane .list-mark {
+		width: 16px;
 	}
 	.dock .list-title {
 		font-size: var(--text-md);

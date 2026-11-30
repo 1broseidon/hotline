@@ -107,7 +107,8 @@ export const Steps = memo(function Steps({
 					expanded={expanded}
 					inPlaceOpen={open}
 					onClick={() => (inPane ? onOpenWork(id) : setToggled(!open))}
-					label={took !== null && took > 0 ? durationText(took) : undefined}
+					// With no time and nothing else to say, the line names what it opens rather than standing as a bare chevron.
+					label={took !== null && took > 0 ? durationText(took) : failed.length > 0 || outcomes.length > 0 || inbox !== undefined || sites.length > 0 ? undefined : "Steps"}
 					sources={sites.length > 0 ? <Favicons sites={sites} most={SITES_NAMED} size={16} said={sitesSaid(sites)} /> : undefined}
 				>
 					{failed.map((words) => (

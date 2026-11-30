@@ -4189,6 +4189,19 @@
 		margin: 0 auto;
 		padding: 16px 24px 40px;
 	}
+	/* A column pane's title (Settings, a new teammate, a server) stands on
+	 * the column's left edge, where its cards start, at every width, rather
+	 * than at the pane's far left. The column is 560px centred in the pane
+	 * and set 24px in; the band's row is set 8px in and the title 4px more,
+	 * so the room before it is the column's edge less those. Back, when
+	 * there is one, stays at the band's head and the title keeps its room
+	 * after it (26px: the key, less its -4px pull, and the row's 4px gap). */
+	.band-row > .pane-title {
+		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) + 12px));
+	}
+	.band-row > .btn-icon + .pane-title {
+		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) - 14px));
+	}
 	/* The right-hand pane: side threads and Settings. Its slot is as wide as
 	 * you dragged it, and its edge sits in the gutter beside it, as the
 	 * team's does. Where it would leave the conversation too narrow it lies
@@ -4701,6 +4714,23 @@
 		flex-direction: column;
 		padding: 0 8px 16px;
 	}
+	/* One section head in the menu and on all its pages: the mono small caps
+	 * its Threads label has, whether the head is a menu label, a settings
+	 * page's group, a list's rule or a search's group. Words on a row that
+	 * say where something stands are not heads and keep their own voice. */
+	.menu-pane :is(h3.label, h4.label, .team-results-head, .spine-rule) {
+		font-family: var(--font-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-3);
+	}
+	/* A settings page's group head stands over its card's words, as the desk's Settings do. */
+	.menu-pane :is(h3, h4).label {
+		margin-bottom: 8px;
+		padding-left: 12px;
+	}
 	.menu-label {
 		padding: 10px 8px 6px;
 		font-family: var(--font-mono);
@@ -5043,7 +5073,7 @@
 	.pair-line > .avatar {
 		position: absolute;
 		top: 0;
-		left: calc(var(--gutter) / 2 - 10px);
+		left: calc(var(--mark-c) - 10px);
 	}
 	.pair-line-body {
 		display: flex;
@@ -5484,7 +5514,7 @@
 	.inbox-receipts > li > .spine-mark {
 		position: absolute;
 		top: 50%;
-		left: calc(var(--gutter) / 2 - var(--mark) / 2);
+		left: calc(var(--mark-c) - var(--mark) / 2);
 		transform: translateY(-50%);
 	}
 	.inbox-receipt-at {

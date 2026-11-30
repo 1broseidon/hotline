@@ -152,7 +152,7 @@ export function ProvidersSection({
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Providers</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Providers</h2>
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">
@@ -458,7 +458,7 @@ function ProviderPage({
 		<div className="pane">
 			<Band>
 				<BackKey onBack={onBack} />
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{name}</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{name}</h2>
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">

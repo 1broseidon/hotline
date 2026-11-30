@@ -9,7 +9,6 @@ import { faceBlinks, shownState } from "../activity";
 import { glowOf } from "../bubbles";
 import type { SessionState } from "../generated/contract";
 import type { Connection, RosterEntry } from "../wire";
-import { AgentBadge } from "../ui/AgentBadge";
 import { Avatar, faceOf, initialOf } from "../ui/Avatar";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { seenOn, useBackgroundUnread } from "../deskWatch";
@@ -321,7 +320,6 @@ function Row({
 		<span className="relative flex shrink-0">
 			<Avatar id={entry.persona.id} name={entry.persona.name} size={onTip === undefined ? 28 : FACE} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
-			<AgentBadge entry={entry} size={onTip === undefined ? 12 : 14} />
 			{onTip !== undefined && unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{onTip !== undefined && vital.color !== null && (
 				<span
@@ -491,7 +489,6 @@ function PinTile({
 		<span className="relative flex">
 			<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
-			<AgentBadge entry={entry} size={14} />
 			{unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{vital.color !== null && (
 				<span

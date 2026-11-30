@@ -1,7 +1,6 @@
 import { createContext, type ReactNode, useContext } from "react";
 import { createPortal } from "react-dom";
 import type { PaneKind } from "../../threadKinds";
-import { AgentBadge } from "../../ui/AgentBadge";
 import { Avatar } from "../../ui/Avatar";
 import { Band } from "../../ui/Band";
 import type { RosterEntry } from "../../wire";
@@ -71,7 +70,6 @@ export function ThreadBand({
 						title={title}
 						standing={{ text: said, tone: said === "Needs you" ? "needs" : said === "Failed" ? "danger" : undefined }}
 						onBack={onBack}
-						badge={named === null ? undefined : <AgentBadge entry={named.entry} size={10} />}
 					/>
 				}
 				right={place.verbs === null ? children : createPortal(children, place.verbs)}

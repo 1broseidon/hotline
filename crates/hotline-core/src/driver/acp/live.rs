@@ -605,14 +605,16 @@ impl Live {
     }
 
     /// An Antigravity update that opens or closes one of the conversation's
-    /// commands, kept so the turn's end knows which are still open.
+    /// commands, kept so the turn's end knows which are still open: the first
+    /// [`super::antigravity::MOST_COMMANDS`] of a turn, as helpers are capped.
+    /// One past them ends as any open call does.
     pub(super) fn heard_command(&self, update: &Value) {
         if let Some((call_id, open)) = super::antigravity::command_state(update) {
             let mut commands = lock(&self.commands);
-            if open {
-                commands.insert(call_id.to_string());
-            } else {
+            if !open {
                 commands.remove(call_id);
+            } else if commands.len() < super::antigravity::MOST_COMMANDS {
+                commands.insert(call_id.to_string());
             }
         }
     }
@@ -622,9 +624,13 @@ impl Live {
     /// this one was stopped by the agent, and nothing will say how it ended.
     /// It is a command run that started and ended with no word of how, and its
     /// step the start of that run, as a background command's is, not a
-    /// failure.
+    /// failure. A stopped turn's are only forgotten: the server fails them
+    /// itself, and none is left for a later turn's end.
     pub(super) async fn end_commands(&self) {
         let mut open: Vec<String> = lock(&self.commands).drain().collect();
+        if self.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
         open.sort();
         for call_id in open {
             let title = {

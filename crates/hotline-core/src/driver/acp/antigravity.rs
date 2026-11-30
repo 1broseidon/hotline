@@ -213,6 +213,9 @@ impl DeskAnswers {
 /// How many helpers one turn opens runs for at most.
 const MOST_HELPERS: usize = 32;
 
+/// How many commands one turn leaves open, and makes runs of, at most.
+pub(super) const MOST_COMMANDS: usize = MOST_HELPERS;
+
 /// The helpers this connection's session has started, as far as the steps it
 /// sends say.
 #[derive(Debug, Default)]

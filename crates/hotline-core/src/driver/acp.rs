@@ -846,10 +846,8 @@ impl Driver for ChildAgent {
             // Antigravity holds the prompt open while its helpers work and
             // never says one ended: those still open end with the turn.
             live.end_helpers().await;
-            // A Stop's open calls end as they always have: the server fails them itself.
-            if !live.cancelled.load(Ordering::SeqCst) {
-                live.end_commands().await;
-            }
+            // Every turn's open commands are drained here, a Stop's made no runs of.
+            live.end_commands().await;
             // No step of a finished turn takes what its endpoint answered.
             live.forget_desk_answers();
             // Anything the agent sends after answering belongs to no turn of

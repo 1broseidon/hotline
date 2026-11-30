@@ -542,6 +542,37 @@ async fn a_resume_from_inside_a_turn_keeps_the_line_queued_behind_it_for_the_reo
     );
 }
 
+/// The swap a session was owed is that session's: a Stop of the teammate
+/// landing after the owed swap looked and before it swapped leaves the
+/// teammate stopped, never started again by itself in a new chapter.
+#[tokio::test]
+async fn an_owed_swap_after_the_teammate_was_stopped_starts_nothing() {
+    let agents = Fake::new(Scripted::new(saying("one", "Done.")));
+    let room = room("owed-swap-stopped", agents.clone());
+    room.start("ada").await.unwrap();
+    room.start_fresh_chapter("ada", ChapterClose::Agent)
+        .await
+        .unwrap();
+    let session = lock(&room.sessions).get("ada").cloned().unwrap();
+    *lock(&session.next_chapter) = Some(NextChapter::default());
+    let (reached, release) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    *lock(&room.owed_swap_hold) = Some((reached.clone(), release.clone()));
+
+    room.next_chapter_when_idle(&session);
+    reached.acquire().await.unwrap().forget();
+    room.stop("ada").unwrap();
+    release.add_permits(1);
+    // The swap holds the start gate until it is done.
+    drop(room.start_gate("ada").lock().await);
+
+    assert!(
+        !lock(&room.sessions).contains_key("ada"),
+        "the owed swap started the teammate the person had stopped"
+    );
+    assert_eq!(lock(&agents.preambles).len(), 1);
+    assert_eq!(room.info("ada").state, SessionState::Stopped);
+}
+
 /// A full context inside a turn is the driver's to carry on from: the
 /// chapter the person is in stays open, with no note written and no new
 /// marker, and the driver continues without a wake of its own (BRO-150).

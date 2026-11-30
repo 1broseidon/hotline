@@ -94,7 +94,8 @@ impl Room {
         mut owed: NextChapter,
     ) -> Result<Arc<Session>, String> {
         let (capability, next) = loop {
-            if let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false)
+            if let Some((capability, taken)) =
+                self.swap_out_unless_claimed(persona_id, true, false, None)
             {
                 let mut next = taken
                     .and_then(|taken| lock(&taken.next_chapter).take())

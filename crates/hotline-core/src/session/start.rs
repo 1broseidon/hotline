@@ -460,7 +460,7 @@ impl Room {
     fn stop_session(&self, persona_id: &str) {
         // A restart a change owed it is called off with it, where the
         // session is taken out (see `swap_out_unless_claimed`).
-        self.swap_out_unless_claimed(persona_id, false, true)
+        self.swap_out_unless_claimed(persona_id, false, true, None)
             .expect("a swap that waits for no one is made");
         self.capability_epoch(persona_id).stop();
         self.revoke_exchanges(persona_id);
@@ -475,7 +475,7 @@ impl Room {
     /// stopping the old session, so a later stop also cancels a replacement
     /// that has not reached its first await yet.
     pub(super) fn stop_with_capability(&self, persona_id: &str) -> CapabilityLease {
-        self.swap_out_unless_claimed(persona_id, false, false)
+        self.swap_out_unless_claimed(persona_id, false, false, None)
             .expect("a swap that waits for no one is made")
             .0
     }
@@ -484,7 +484,9 @@ impl Room {
     /// running. With `unless_claimed`, refused (`None`, nothing touched)
     /// while a message has claimed the session's turn. The claim is looked at
     /// where the session is taken out of the map, with its turns locked, so
-    /// none can be claimed between the look and the swap.
+    /// none can be claimed between the look and the swap. With `only`,
+    /// refused the same way unless that session is the one running: a swap
+    /// owed to one session is never made on another, or on none.
     ///
     /// With `stopped`, the person's stop: a restart a change owed the
     /// teammate ([`Self::reattach_open`]) is called off in the same critical
@@ -499,10 +501,18 @@ impl Room {
         persona_id: &str,
         unless_claimed: bool,
         stopped: bool,
+        only: Option<&Arc<Session>>,
     ) -> Option<(CapabilityLease, Option<Arc<Session>>)> {
         let (session, capability) = {
             let _lifecycle = lock(&self.lifecycle);
             let mut sessions = lock(&self.sessions);
+            if only.is_some_and(|only| {
+                !sessions
+                    .get(persona_id)
+                    .is_some_and(|running| Arc::ptr_eq(running, only))
+            }) {
+                return None;
+            }
             if unless_claimed
                 && sessions
                     .get(persona_id)
@@ -784,7 +794,7 @@ impl Room {
         self: &Arc<Self>,
         persona_id: &str,
     ) -> Result<Rebuilt, String> {
-        let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false)
+        let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false, None)
         else {
             return Ok(Rebuilt::Claimed);
         };
@@ -874,8 +884,25 @@ impl Room {
             {
                 return;
             }
+            #[cfg(test)]
+            let hold = lock(&room.owed_swap_hold).clone();
+            #[cfg(test)]
+            if let Some((reached, release)) = hold {
+                reached.add_permits(1);
+                release.acquire().await.expect("the hold closed").forget();
+            }
+            // This session's own swap: one stopped, replaced or claimed since the look is left alone.
+            let Some((capability, Some(taken))) =
+                room.swap_out_unless_claimed(persona_id, true, false, Some(&session))
+            else {
+                return;
+            };
+            let next = lock(&taken.next_chapter).take().unwrap_or_default();
             // Lines are waiting on this start, so a refusal is said where they were said.
-            if let Err(error) = room.swap_chapter(persona_id, NextChapter::default()).await {
+            if let Err(error) = room
+                .start_in_next_chapter(persona_id, capability, next)
+                .await
+            {
                 room.say_refused_start(persona_id, error);
             }
         });

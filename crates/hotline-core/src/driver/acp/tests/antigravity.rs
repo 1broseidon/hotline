@@ -846,9 +846,13 @@ async fn a_refusal_without_the_whole_quota_message_leaves_the_plan_alone() {
 /// `session/request_permission` as they came.
 const ASKS: &str = include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-asks.jsonl");
 
-/// An agent that answers a prompt by playing [`ASKS`]: each request waits for
-/// its answer before the next line, as the server's tool does.
-fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
+/// An agent that answers a prompt by playing `script`, lines as [`ASKS`]'s:
+/// each request waits for its answer before the next line, as the server's
+/// tool does, and what it was answered goes in `outcomes`.
+fn asking_agent(
+    script: String,
+    outcomes: Arc<Mutex<Vec<Value>>>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
@@ -872,10 +876,12 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
                 move |_request: PromptRequest,
                       responder: Responder<PromptResponse>,
                       cx: ConnectionTo<Client>| {
+                    let script = script.clone();
+                    let outcomes = outcomes.clone();
                     async move {
                         let asking = cx.clone();
                         cx.spawn(async move {
-                            for line in ASKS.lines() {
+                            for line in script.lines() {
                                 let line: Value = serde_json::from_str(line).unwrap();
                                 let mut params = line["params"].clone();
                                 params["sessionId"] = SESSION.into();
@@ -887,7 +893,13 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
                                 } else {
                                     let request: RequestPermissionRequest =
                                         serde_json::from_value(params).unwrap();
-                                    let _ = asking.send_request(request).block_task().await;
+                                    let answered = asking.send_request(request).block_task().await;
+                                    if let Ok(answer) = answered {
+                                        outcomes
+                                            .lock()
+                                            .unwrap()
+                                            .push(serde_json::to_value(answer.outcome).unwrap());
+                                    }
                                 }
                             }
                             responder.respond(PromptResponse::new(StopReason::EndTurn))
@@ -905,9 +917,17 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
     }
 }
 
-/// The cards `backend`'s driver raised for [`ASKS`], each answered with its
-/// single approval: its title, and its options' names in the card's order.
-async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
+/// The options of a card, as the card offers them.
+type Offered = [crate::contract::PermissionOption];
+
+/// The cards `backend`'s driver raised for `script`, each answered with the
+/// option `pick` chose: its title, and its options' names in the card's
+/// order; and what the agent was answered, request by request.
+async fn asked(
+    backend: &str,
+    script: &str,
+    pick: fn(&Offered) -> String,
+) -> (Vec<(String, Vec<String>)>, Vec<Value>) {
     let held = room(&format!("antigravity-asks-{backend}"));
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -916,7 +936,8 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
         String::new(),
         TeammateTools::new(&held, "ada"),
     );
-    tokio::spawn(asking_agent());
+    let outcomes = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(asking_agent(script.to_string(), outcomes.clone()));
     driver.handshake(&ada, client_transport()).await.unwrap();
     let mut updates = driver
         .prompt("make the files".to_string(), Vec::new(), Reach::Workspace)
@@ -929,11 +950,7 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
                 title,
                 options,
             } => {
-                let once = options
-                    .iter()
-                    .find(|option| option.kind.as_deref() == Some("allow_once"))
-                    .unwrap();
-                assert!(driver.answer_permission(&request_id, &once.option_id));
+                assert!(driver.answer_permission(&request_id, &pick(&options)));
                 cards.push((
                     title,
                     options.into_iter().map(|option| option.name).collect(),
@@ -943,36 +960,122 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
             _ => {}
         }
     }
-    cards
+    let outcomes = outcomes.lock().unwrap().clone();
+    (cards, outcomes)
+}
+
+/// A card's single approval.
+fn allow_once(options: &Offered) -> String {
+    options
+        .iter()
+        .find(|option| option.kind.as_deref() == Some("allow_once"))
+        .unwrap()
+        .option_id
+        .clone()
+}
+
+/// The cards `backend`'s driver raised for [`ASKS`], each answered with its
+/// single approval.
+async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
+    asked(backend, ASKS, allow_once).await.0
+}
+
+/// The agent's answer for an option it offered.
+fn selected(option_id: &str) -> Value {
+    serde_json::json!({"outcome": "selected", "optionId": option_id})
 }
 
 /// Each card says what it asks as the desk says Claude's: the file written
 /// or edited, the command, the address fetched, never the server's own
-/// `Run <tool>?`; and its single approval comes first, the standing one the
-/// server lists first after it, the refusal last.
+/// `Run <tool>?`; it offers the single approval, then the refusal, and never
+/// the standing one, whose scope the card cannot say. The server is answered
+/// with the option picked, by its own id.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_antigravity_card_says_what_it_asks_and_leads_with_the_single_approval() {
-    let three = || {
-        vec![
-            "Allow".to_string(),
-            "Allow Always (risky)".to_string(),
-            "Deny".to_string(),
-        ]
-    };
+async fn an_antigravity_card_says_what_it_asks_and_offers_the_single_approval_but_never_the_standing_one()
+ {
     let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, ASKS, allow_once).await;
     assert_eq!(
-        cards(super::super::antigravity::ANTIGRAVITY).await,
+        cards,
         [
             ("Write hello.txt".to_string(), two()),
             ("Edit notes.txt".to_string(), two()),
-            ("Run rm old.txt".to_string(), three()),
-            ("Fetch https://example.com".to_string(), three()),
+            ("Run rm old.txt".to_string(), two()),
+            ("Fetch https://example.com".to_string(), two()),
         ]
+    );
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+}
+
+/// A fetch's request offering `options`, as [`ASKS`] carries one, under its
+/// own call.
+fn fetch_offering(call: &str, options: Value) -> String {
+    let mut lines: Vec<Value> = ASKS
+        .lines()
+        .skip(6)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    lines[0]["params"]["update"]["toolCallId"] = call.into();
+    lines[1]["params"]["toolCall"]["toolCallId"] = call.into();
+    lines[1]["params"]["options"] = options;
+    lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A request whose only approval is the standing one is a card the person
+/// can only refuse: its own Deny when the server offered nothing else, which
+/// answers the server `cancelled`. Another agent's standing approval is
+/// offered as it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_request_offering_only_the_standing_approval_can_only_be_refused() {
+    let always = serde_json::json!({"optionId": "allow_always", "name": "Allow Always (risky)", "kind": "allow_always"});
+    let deny = serde_json::json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"});
+    let script = [
+        fetch_offering("fetch-1", serde_json::json!([always, deny])),
+        fetch_offering("fetch-2", serde_json::json!([always])),
+    ]
+    .join("\n");
+    let first = |options: &Offered| options[0].option_id.clone();
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, &script, first).await;
+    let deny_only = || vec!["Deny".to_string()];
+    let fetch = "Fetch https://example.com".to_string();
+    assert_eq!(cards, [(fetch.clone(), deny_only()), (fetch, deny_only())]);
+    assert_eq!(
+        outcomes,
+        [
+            selected("deny"),
+            serde_json::json!({"outcome": "cancelled"})
+        ]
+    );
+    let (cards, outcomes) = asked("claude-acp", &script, first).await;
+    assert_eq!(
+        cards[0].1,
+        ["Allow Always (risky)".to_string(), "Deny".to_string()]
+    );
+    assert_eq!(outcomes[0], selected("allow_always"));
+}
+
+/// An answer naming an option an Antigravity card did not offer, the
+/// standing approval it withheld among them, is a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_naming_the_withheld_standing_approval_is_a_refusal() {
+    let (_, outcomes) = asked(
+        super::super::antigravity::ANTIGRAVITY,
+        &ASKS.lines().skip(4).collect::<Vec<_>>().join("\n"),
+        |_| "allow_always".to_string(),
+    )
+    .await;
+    assert_eq!(
+        outcomes,
+        vec![serde_json::json!({"outcome": "cancelled"}); 2]
     );
 }
 
 /// Another agent's requests in the same shapes are described and ordered as
-/// they always were.
+/// they always were, its standing approval offered.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_agents_card_in_antigravitys_shapes_is_as_it_was() {
     let as_sent = || {

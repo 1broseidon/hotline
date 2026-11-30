@@ -502,9 +502,23 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
-    // Antigravity lists its risky standing approval first; the card leads with the single one.
-    if live.backend_id == super::antigravity::ANTIGRAVITY {
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    // Antigravity's server options, the only ones its answer may name.
+    let mut answerable = None;
+    if antigravity {
+        // Withheld until the card can carry the server's warning and the standing approval's scope.
+        options.retain(|option| option.kind.as_deref() != Some("allow_always"));
         options.sort_by_key(|option| super::antigravity::option_place(option.kind.as_deref()));
+        answerable = Some(
+            options
+                .iter()
+                .map(|option| option.option_id.clone())
+                .collect::<Vec<_>>(),
+        );
+        // Offered nothing but the standing approval, the person can still say no.
+        if options.is_empty() {
+            options.push(super::antigravity::denied());
+        }
     }
 
     let (answer, mut answered) = oneshot::channel();
@@ -538,6 +552,12 @@ pub(super) async fn ask_permission(
                 None
             }
         };
+        // An answer naming an option the card did not offer is a refusal.
+        let chosen = chosen.filter(|option_id| {
+            answerable
+                .as_ref()
+                .is_none_or(|offered| offered.contains(option_id))
+        });
         let outcome = match chosen {
             Some(option_id) => RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
                 acp::PermissionOptionId::new(option_id.as_str()),

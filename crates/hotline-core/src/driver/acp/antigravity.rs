@@ -102,15 +102,24 @@ pub(super) fn asks_in_its_own_words(title: &str) -> bool {
 }
 
 /// Where an option of a permission request goes on the card: the single
-/// approval first, then the standing one the server lists first and calls
-/// risky, then a refusal, as Claude's and Codex's read.
+/// approval first, then a refusal, as Claude's and Codex's read. The standing
+/// approval the server lists first is not offered (see `ask_permission`).
 pub(super) fn option_place(kind: Option<&str>) -> u8 {
     match kind {
         Some("allow_once") => 0,
-        Some("allow_always") => 1,
-        Some("reject_once") => 2,
-        Some("reject_always") => 3,
-        _ => 4,
+        Some("reject_once") => 1,
+        Some("reject_always") => 2,
+        _ => 3,
+    }
+}
+
+/// The card's own refusal, for a request that offered nothing but the
+/// standing approval: no option of the server's, so it answers `cancelled`.
+pub(super) fn denied() -> crate::contract::PermissionOption {
+    crate::contract::PermissionOption {
+        option_id: "hotline-deny".to_string(),
+        name: "Deny".to_string(),
+        kind: Some("reject_once".to_string()),
     }
 }
 

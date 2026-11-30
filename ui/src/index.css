@@ -4189,6 +4189,19 @@
 		margin: 0 auto;
 		padding: 16px 24px 40px;
 	}
+	/* A column pane's title (Settings, a new teammate, a server) stands on
+	 * the column's left edge, where its cards start, at every width, rather
+	 * than at the pane's far left. The column is 560px centred in the pane
+	 * and set 24px in; the band's row is set 8px in and the title 4px more,
+	 * so the room before it is the column's edge less those. Back, when
+	 * there is one, stays at the band's head and the title keeps its room
+	 * after it (26px: the key, less its -4px pull, and the row's 4px gap). */
+	.band-row > .pane-title {
+		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) + 12px));
+	}
+	.band-row > .btn-icon + .pane-title {
+		margin-left: max(0px, calc(max(0px, (100% - 544px) / 2) - 14px));
+	}
 	/* The right-hand pane: side threads and Settings. Its slot is as wide as
 	 * you dragged it, and its edge sits in the gutter beside it, as the
 	 * team's does. Where it would leave the conversation too narrow it lies

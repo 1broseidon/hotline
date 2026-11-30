@@ -62,7 +62,7 @@ export function AddDesk({ onClose }: { onClose(): void }) {
 	return (
 		<div className="pane">
 			<Band>
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Add a server</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Add a server</h2>
 				<PaneClose onClose={onClose} />
 			</Band>
 			<Scroll>

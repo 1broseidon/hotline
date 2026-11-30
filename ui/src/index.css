@@ -6175,14 +6175,14 @@
 }
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */
-.conversation .tape-column {
+.conversation:not(:has(.call-head)) .tape-column {
 	padding-top: 64px;
 }
 /* Solid under the band's 40px line, so nothing reads under the pill and the
  * keys, then fading to nothing over the next 24px: what scrolls goes under
  * the band rather than touching it. The pane's own colour, under the
  * teammate's light, which lies over it (.conversation[data-glow]::before). */
-.conversation .scroller::before {
+.conversation:not(:has(.call-head)) .scroller::before {
 	height: 64px;
 	margin-bottom: -64px;
 	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 40px, transparent);

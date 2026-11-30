@@ -146,6 +146,20 @@ describe("refusals", () => {
 			["r4", null, 1, false],
 		]);
 	});
+
+	test("refusals that open with the same sentence but say different things stay apart, each keeping its words", () => {
+		const blocks = foldRefusals(toBlocks([said("s1", T0, "I can't do that. Reason A."), refused("r1", T0 + 1), said("s2", T0 + 2, "I can't do that. Totally different reason B."), refused("r2", T0 + 3)]));
+		expect(blocks.map((block) => (block.kind === "refusal" ? [block.id, block.count, block.detail] : block.kind))).toEqual([
+			["r1", 1, "I can't do that. Reason A."],
+			["r2", 1, "I can't do that. Totally different reason B."],
+		]);
+	});
+
+	test("a refused turn's private thinking, or an older tape's unflagged reply, stays as its path", () => {
+		const thought: TranscriptEvent = { kind: "thought", id: "t1", ts: T0, text: "Thinking it over." };
+		const blocks = foldRefusals(toBlocks([thought, refused("r1", T0 + 1)]));
+		expect(blocks.map((block) => block.kind)).toEqual(["steps", "refusal"]);
+	});
 });
 
 describe("chapters", () => {

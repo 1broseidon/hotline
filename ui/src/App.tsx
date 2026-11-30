@@ -159,6 +159,8 @@ export function App() {
 	const [menuOpen, setMenuOpen] = useState(() => loadMenuOpen() || page !== null);
 	useEffect(() => saveMenuOpen(menuOpen), [menuOpen]);
 	const [slimOpen, setSlimOpen] = useState(() => page !== null);
+	// Whether the menu is on screen, for the toggles made before it is worked out: a page set under a hidden menu is opened, not cleared.
+	const menuShownRef = useRef(false);
 	const slim = useSlimWindow();
 	/* The rail: how wide you dragged it, whether it is down to faces, and whether you closed it. */
 	const [railSize, setRailSize] = useRailSize();
@@ -308,7 +310,7 @@ export function App() {
 	const toggleSettings = useCallback(
 		(schedules = false) => {
 			if (selectedId === null) return;
-			if (page?.kind === "settings" && !schedules) setPage(null);
+			if (page?.kind === "settings" && !schedules && menuShownRef.current) setPage(null);
 			else openPage({ kind: "settings", ...(schedules ? { schedules } : {}) });
 		},
 		[selectedId, page, setPage, openPage],
@@ -369,7 +371,7 @@ export function App() {
 	 * there, and pressed again with that turn open, it goes back to the menu. */
 	const toggleWorkPane = useCallback(
 		(personaId: string, blockId: string | null) => {
-			if (page?.kind === "path" && page.personaId === personaId && page.blockId === blockId) setPage(null);
+			if (page?.kind === "path" && page.personaId === personaId && page.blockId === blockId && menuShownRef.current) setPage(null);
 			else openPage({ kind: "path", personaId, blockId });
 		},
 		[page, setPage, openPage],
@@ -513,6 +515,7 @@ export function App() {
 	/* The menu, beside the conversation or the thread in its place, while a
 	 * teammate is on screen and it is open. */
 	const menuShown = selected !== null && pane === null && (menuOverlays ? slimOpen : menuOpen);
+	menuShownRef.current = menuShown;
 	/* The count key opens the menu and closes it, page and all. */
 	const toggleMenu = () => {
 		if (menuShown) {

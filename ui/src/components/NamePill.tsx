@@ -38,12 +38,22 @@ export function conversationLine(connection: Connection, entry: RosterEntry): Pi
 /** What runs the teammate, as the grown pill's second line says it: the agent's mark, then the model and its effort. */
 export type PillModel = { mark: string | null; line: string };
 
-/** How long the pointer rests on the pill before it grows, and is away before it shrinks: passing over the top line does not make it flash. */
-export const GROW_AFTER = 60;
+/**
+ * How long the pointer rests on the pill before it grows, and is away before
+ * it shrinks: it opens on purpose, never as the pointer passes over the top
+ * line (owner, 2026-11-30).
+ */
+export const GROW_AFTER = 350;
 export const SHRINK_AFTER = 150;
-/** The room the grown pill keeps either side of its second line. */
-const ISLAND_PAD = 4;
-
+/** The grown pill's height: its two lines and the room above and below them. */
+export const ISLAND_HEIGHT = 54;
+/**
+ * The room the grown pill keeps either side of its second line: its round
+ * ends, half its height across, take the corners of a line set close to them.
+ */
+const ISLAND_PAD = 12;
+/** How far the grown pill reaches past the face at the least, so its round end clears it. */
+const FACE_CLEAR = 8;
 /**
  * How the grown pill stands in the band: as wide as its wider line, grown
  * out evenly either side of where it rests so nothing on its first line
@@ -146,7 +156,9 @@ export function NamePill({
 		const copy = measure.current;
 		if (element === null || copy === null || !opened.current) return;
 		// Rounded up: a word a fraction of a pixel short would end in an ellipsis.
-		const wants = Math.ceil(copy.getBoundingClientRect().width) + 2 * ISLAND_PAD;
+		// As wide as the second line and its room, past the face by enough for the round ends, and never narrower than tall: always a capsule.
+		const rest = element.getBoundingClientRect().width;
+		const wants = Math.max(Math.ceil(copy.getBoundingClientRect().width) + 2 * ISLAND_PAD, rest + 2 * FACE_CLEAR, ISLAND_HEIGHT + 2 * ISLAND_PAD);
 		const { grow, shift, width } = growRoom(element, wants, shifted.current);
 		shifted.current = shift;
 		element.style.setProperty("--grow", `${grow}px`);

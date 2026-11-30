@@ -65,7 +65,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .name-pill-who, .name-pill-model, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -4532,15 +4532,17 @@
 		color: var(--danger);
 	}
 	/* The pill that grows as the phone's island (owner, 2026-11-30): at rest
-	 * the face and the name, the same as ever; while the pointer is on it or
-	 * the keyboard is in it, its shape grows out evenly on both sides and down
-	 * into a rounded shape of two lines, the first where it rested, the second
-	 * the agent's mark and the model in the pill's softer ink. The shape is
-	 * drawn behind it (::before) and the second line lies under it, out of
-	 * the band's flow: it moves nothing and lies over the conversation. Where
-	 * one side of the band lacks the room it moves over by what it lacks
-	 * (`--shift`, growRoom). Each line is a key with its own fill. Reduced
-	 * motion: no growing, the second line is simply there. */
+	 * the face and the name, the same as ever; after the pointer rests on it
+	 * a moment, or while the keyboard is in it, it grows out evenly on both
+	 * sides and down into a capsule of two lines, the first where it rested,
+	 * the second the agent's mark and the model in the pill's softer ink. It
+	 * is one surface, a capsule at every size, its ends always round: the
+	 * lines sit on it with no chip of their own, and the one under the
+	 * pointer or the keyboard says so in its ink. The shape is drawn behind
+	 * it (::before) and the second line lies under it, out of the band's
+	 * flow: it moves nothing and lies over the conversation. Where one side
+	 * of the band lacks the room it moves over by what it lacks (`--shift`,
+	 * growRoom). Reduced motion: no growing, the second line is simply there. */
 	.name-pill-split {
 		--grow: 0px;
 		--island-time: 200ms;
@@ -4556,6 +4558,7 @@
 	.name-pill-split:active {
 		background: transparent;
 	}
+	/* A capsule at every height: round ends half its height across, as it grows too. */
 	.name-pill-split::before {
 		content: "";
 		position: absolute;
@@ -4564,7 +4567,7 @@
 		bottom: 0;
 		left: 0;
 		z-index: -1;
-		border-radius: 14px;
+		border-radius: 999px;
 		background: var(--raised);
 		box-shadow:
 			var(--top-light),
@@ -4573,20 +4576,17 @@
 			left var(--island-time) var(--ease-out),
 			right var(--island-time) var(--ease-out),
 			bottom var(--island-time) var(--ease-out),
-			border-radius var(--island-time) var(--ease-out),
 			box-shadow var(--island-time) var(--ease-out);
 	}
 	.name-pill-split[data-open] {
 		transform: translateX(var(--shift, 0px));
 	}
-	/* Grown: 28px more below, for a second line as tall as the first, and the
-	 * corners rounder with it, so it stays the island's shape. It lies over
-	 * the conversation, so it lifts off it a little. */
+	/* Grown: 54px tall (ISLAND_HEIGHT), the second line as tall as the first
+	 * under it. It lies over the conversation, so it lifts off it a little. */
 	.name-pill-split[data-open]::before {
 		right: calc(-1 * var(--grow));
 		bottom: -26px;
 		left: calc(-1 * var(--grow));
-		border-radius: 20px;
 		box-shadow:
 			var(--top-light),
 			inset 0 0 0 var(--hairline) var(--line),
@@ -4599,13 +4599,21 @@
 		height: 24px;
 		align-items: center;
 		border-radius: 12px;
-		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
+		transition: color var(--dur-press) var(--ease-out), box-shadow var(--dur-press) var(--ease-out);
 	}
 	.name-pill-who {
 		gap: 7px;
 		padding: 0 10px 0 2px;
 		color: var(--ink);
 		text-align: left;
+	}
+	/* Grown, the line under the pointer or the keyboard is in the full ink and the other a step softer. */
+	.name-pill-split[data-open] .name-pill-who {
+		color: var(--ink-2);
+	}
+	.name-pill-split[data-open] .name-pill-who:hover,
+	:root:not([data-input="pointer"]) .name-pill-split[data-open] .name-pill-who:focus-visible {
+		color: var(--ink);
 	}
 	/* The second line, centred under the first, as wide as its words. */
 	.name-pill-model {
@@ -4625,8 +4633,8 @@
 		transition:
 			opacity 120ms var(--ease-out),
 			visibility 0s 120ms,
-			background-color var(--dur-press) var(--ease-out),
-			color var(--dur-press) var(--ease-out);
+			color var(--dur-press) var(--ease-out),
+			box-shadow var(--dur-press) var(--ease-out);
 	}
 	.name-pill-split[data-open] .name-pill-model {
 		opacity: 1;
@@ -4634,15 +4642,17 @@
 		transition:
 			opacity 160ms var(--ease-out) 60ms,
 			visibility 0s,
-			background-color var(--dur-press) var(--ease-out),
-			color var(--dur-press) var(--ease-out);
+			color var(--dur-press) var(--ease-out),
+			box-shadow var(--dur-press) var(--ease-out);
 	}
-	.name-pill-who:hover,
-	.name-pill-model:hover {
-		background: var(--fill-hover);
+	.name-pill-model:hover,
+	:root:not([data-input="pointer"]) .name-pill-model:focus-visible {
+		color: var(--ink);
 	}
-	.name-pill-model:hover {
-		color: var(--ink-2);
+	/* The keyboard's place, as a field shows it: a brighter edge around the line, on the one surface. */
+	:root:not([data-input="pointer"]) .name-pill-who:focus-visible,
+	:root:not([data-input="pointer"]) .name-pill-model:focus-visible {
+		box-shadow: inset 0 0 0 var(--hairline) var(--ink-3);
 	}
 	.name-pill-model-words {
 		min-width: 0;
@@ -4650,8 +4660,9 @@
 		text-overflow: ellipsis;
 	}
 	/* The second line's copy the pill measures: the same words and mark at
-	 * their whole width, never seen, never pressed. */
-	.name-pill-split .name-pill-model-measure {
+	 * their whole width, never seen, never pressed, grown or not. */
+	.name-pill-split .name-pill-model.name-pill-model-measure,
+	.name-pill-split[data-open] .name-pill-model.name-pill-model-measure {
 		max-width: none;
 		visibility: hidden;
 		opacity: 0;

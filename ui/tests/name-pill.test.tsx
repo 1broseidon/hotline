@@ -137,8 +137,8 @@ describe("the floating band", () => {
 
 	test("lets the conversation run under it to the window's top", () => {
 		expect(rule(".float-head")).toContain("position: absolute;");
-		expect(css).toMatch(/\n\.conversation \.tape-column \{\n\tpadding-top: 64px;\n\}/);
+		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-head\)\) \.tape-column \{\n\tpadding-top: 64px;\n\}/);
 		// What scrolls fades out under the band, solid under its line and gone 24px below it.
-		expect(css).toMatch(/\n\.conversation \.scroller::before \{[^}]*background: linear-gradient\(to bottom, var\(--canvas\) 0, var\(--canvas\) 40px, transparent\);/);
+		expect(css).toMatch(/\n\.conversation:not\(:has\(\.call-head\)\) \.scroller::before \{[^}]*background: linear-gradient\(to bottom, var\(--canvas\) 0, var\(--canvas\) 40px, transparent\);/);
 	});
 });

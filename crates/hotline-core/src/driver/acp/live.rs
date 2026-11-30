@@ -47,6 +47,9 @@ pub(super) struct Live {
     /// ended, by their tool call id: each is reported as a run until its
     /// terminal closes (see [`Live::backgrounded`]).
     tasks: Mutex<std::collections::HashSet<String>>,
+    /// The commands an Antigravity turn has announced and not yet closed, by
+    /// their tool call id (see [`Live::end_commands`]).
+    commands: Mutex<std::collections::HashSet<String>>,
     /// The last title each subagent was announced under, by its session:
     /// one resumed later is announced again, often with no title.
     titles: Mutex<HashMap<String, String>>,
@@ -598,6 +601,60 @@ impl Live {
             };
             Pen::child(self, &child, &scribe).flush().await;
             self.report(SubagentReport::Unsaid { child });
+        }
+    }
+
+    /// An Antigravity update that opens or closes one of the conversation's
+    /// commands, kept so the turn's end knows which are still open.
+    pub(super) fn heard_command(&self, update: &Value) {
+        if let Some((call_id, open)) = super::antigravity::command_state(update) {
+            let mut commands = lock(&self.commands);
+            if open {
+                commands.insert(call_id.to_string());
+            } else {
+                commands.remove(call_id);
+            }
+        }
+    }
+
+    /// The turn is over and an Antigravity command is still open: the server
+    /// holds its prompt while a command it sent to the background runs, so
+    /// this one was stopped by the agent, and nothing will say how it ended.
+    /// It is a command run that started and ended with no word of how, and its
+    /// step the start of that run, as a background command's is, not a
+    /// failure.
+    pub(super) async fn end_commands(&self) {
+        let mut open: Vec<String> = lock(&self.commands).drain().collect();
+        open.sort();
+        for call_id in open {
+            let title = {
+                let mut tools = lock(&self.tools);
+                let Some(line) = tools.get_mut(&call_id) else {
+                    continue;
+                };
+                line.kind = super::translate::BACKGROUND_COMMAND.to_string();
+                line.title.clone()
+            };
+            self.report(SubagentReport::Started {
+                child: call_id.clone(),
+                kind: crate::contract::RunKind::Shell,
+                title: title.clone(),
+                task: title.clone(),
+            });
+            self.emit(Update::ToolCall {
+                call_id: call_id.clone(),
+                title,
+                kind: super::translate::BACKGROUND_COMMAND.to_string(),
+            })
+            .await;
+            self.emit(Update::ToolResult {
+                call_id: call_id.clone(),
+                ok: true,
+                output: String::new(),
+                images: Vec::new(),
+            })
+            .await;
+            self.report(SubagentReport::Unsaid { child: call_id });
         }
     }
 

@@ -211,6 +211,8 @@ pub struct Remote {
     /// with the message's digest and where the call working on it answers,
     /// so a duplicate neither sends twice nor goes unanswered.
     sending: Mutex<HashMap<String, InFlight>>,
+    /// Changes going now for phones, by phone and command digest, so a retry while one goes joins it.
+    taken: Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Answer>>>>,
     /// The desk behind this Remote's wire, computer and link: absent on a
     /// server that runs only a relay (ADR 0006), whose room is never opened.
     agents: Option<Agents>,
@@ -242,6 +244,19 @@ const IN_FLIGHT_WAIT: std::time::Duration = if cfg!(test) {
 /// was refused while checking and checks again, but stops trying on
 /// "unknown", which is kept for a desk that lost track of the operation.
 pub(crate) const STILL_SENDING: &str = "Your desktop is still sending this message.";
+/// What a retry is told when the change it repeats is still going at that bound.
+pub(crate) const STILL_CHANGING: &str = "Your desktop is still making this change.";
+/// How many changes one phone may have going at once, so a phone cannot pile up detached work.
+pub(crate) const TAKEN_MAX: usize = 16;
+/// What a change past that is told, refused before it starts.
+pub(crate) const TOO_MANY_CHANGES: &str =
+    "Your desktop is still making this phone's earlier changes. Try again in a moment.";
+/// How long a change may outlive its wire before it is dropped; tests wait less, but longer than a retry waits.
+pub(crate) const DETACHED_FOR: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(8)
+} else {
+    std::time::Duration::from_secs(600)
+};
 /// Marks an operation as being sent until the call sending it ends, however
 /// it ends, and publishes its answer to any retry waiting on it. Ended with
 /// no answer (the phone's wire closed before the line was handed over), a
@@ -282,13 +297,38 @@ impl Drop for Sending {
         lock(&self.remote.sending).remove(&self.key);
     }
 }
-/// The answer of the call sending this operation, once it has one. `None`
-/// when that call ended without one, and the operation is free to send.
-async fn joined(mut in_flight: InFlight) -> Option<Answer> {
-    match tokio::time::timeout(IN_FLIGHT_WAIT, in_flight.answer.wait_for(Option::is_some)).await {
+/// The answer of the call working on this operation, `still` past the wait, or `None` when it ended without one.
+async fn joined(
+    mut answer: tokio::sync::watch::Receiver<Option<Answer>>,
+    still: &str,
+) -> Option<Answer> {
+    match tokio::time::timeout(IN_FLIGHT_WAIT, answer.wait_for(Option::is_some)).await {
         Ok(Ok(answer)) => answer.clone(),
         Ok(Err(_)) => None,
-        Err(_) => Some(Err(STILL_SENDING.into())),
+        Err(_) => Some(Err(still.into())),
+    }
+}
+/// How long an unheard change's reply is kept for the phone's retry.
+/// A change being made for a phone; dropped unfinished, a waiting retry makes it itself.
+pub(crate) struct Change {
+    remote: Arc<Remote>,
+    key: String,
+    answer: tokio::sync::watch::Sender<Option<Answer>>,
+}
+impl Change {
+    /// Answers any waiting retry; finished, the same command again is a new change.
+    pub(crate) fn finish(self, reply: Value) {
+        let mut taken = lock(&self.remote.taken);
+        taken.remove(&self.key);
+        self.answer.send_replace(Some(Ok(reply)));
+        drop(taken);
+    }
+}
+impl Drop for Change {
+    fn drop(&mut self) {
+        if self.answer.borrow().is_none() {
+            lock(&self.remote.taken).remove(&self.key);
+        }
     }
 }
 /// Why a relay-only server answers nothing that needs the room.
@@ -446,7 +486,7 @@ impl Phone {
             }
             if let Some(in_flight) = in_flight {
                 drop(held);
-                match joined(in_flight).await {
+                match joined(in_flight.answer, STILL_SENDING).await {
                     Some(answer) => return answer,
                     None => continue,
                 }
@@ -528,6 +568,39 @@ impl Phone {
         };
         sent.await
             .unwrap_or_else(|_| Ok(json!({"state":"unknown"})))
+    }
+
+    /// Takes a change by its frame, which has no id of its own; `Err` is a waiting retry's answer, or a refusal.
+    pub(crate) async fn take(&self, frame: &Value) -> Result<Change, Answer> {
+        let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
+        let key = format!(
+            "{}/{}",
+            self.id,
+            hash(&json!([frame["cmd"], params]).to_string())
+        );
+        let mine = format!("{}/", self.id);
+        loop {
+            let going = {
+                let mut taken = lock(&self.remote.taken);
+                if let Some(going) = taken.get(&key) {
+                    going.clone()
+                } else {
+                    if taken.keys().filter(|key| key.starts_with(&mine)).count() >= TAKEN_MAX {
+                        return Err(Err(TOO_MANY_CHANGES.into()));
+                    }
+                    let (answer, answered) = tokio::sync::watch::channel(None);
+                    taken.insert(key.clone(), answered);
+                    return Ok(Change {
+                        remote: self.remote.clone(),
+                        key,
+                        answer,
+                    });
+                }
+            };
+            if let Some(answer) = joined(going, STILL_CHANGING).await {
+                return Err(answer);
+            }
+        }
     }
 
     /// Remembers where to notify this phone. An Expo push token, which is
@@ -645,6 +718,7 @@ impl Remote {
             lifecycle: AsyncMutex::new(()),
             prompts: AsyncMutex::new(()),
             sending: Mutex::default(),
+            taken: Mutex::default(),
             browser_drivers: Mutex::default(),
             agents,
         }))

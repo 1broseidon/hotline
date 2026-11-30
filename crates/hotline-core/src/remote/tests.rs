@@ -85,6 +85,10 @@ impl Harness {
                     starts: std::sync::atomic::AtomicUsize::new(0),
                     send_gate: std::sync::Mutex::new(None),
                     sent: std::sync::atomic::AtomicUsize::new(0),
+                    held: std::sync::Mutex::new(None),
+                    reattached: std::sync::Mutex::new(Vec::new()),
+                    cancels: std::sync::atomic::AtomicUsize::new(0),
+                    on_cancel: std::sync::Mutex::new(None),
                     infos: broadcast::channel(16).0,
                     deltas: broadcast::channel(16).0,
                     browser: FakeBrowser::default(),
@@ -262,9 +266,60 @@ struct Computered {
     /// and waits for `.1` before it counts the line in `sent` as taken.
     send_gate: std::sync::Mutex<Option<(CancellationToken, CancellationToken)>>,
     sent: std::sync::atomic::AtomicUsize,
+    /// While set, a stop, a secret's hand-over, a passkey answer and a status read wait in it.
+    held: std::sync::Mutex<Option<Arc<Held>>>,
+    /// The teammates a change placed a restart for, in order.
+    reattached: std::sync::Mutex<Vec<String>>,
+    /// How many times the person's Stop reached the room.
+    cancels: std::sync::atomic::AtomicUsize,
+    /// Run once in the very poll a Stop reaches the room, to cut its wire before it can hear.
+    on_cancel: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     browser: FakeBrowser,
+}
+
+/// Where a test holds a phone's command half-way, and whether it went on or was dropped.
+#[derive(Default)]
+struct Held {
+    entered: CancellationToken,
+    release: CancellationToken,
+    dropped: CancellationToken,
+    entries: std::sync::atomic::AtomicUsize,
+    done: std::sync::atomic::AtomicUsize,
+}
+
+impl Held {
+    async fn hold(&self) {
+        self.entries
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.entered.cancel();
+        let dropped = self.dropped.clone().drop_guard();
+        self.release.cancelled().await;
+        dropped.disarm();
+        self.done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn entries(&self) -> usize {
+        self.entries.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn done(&self) -> usize {
+        self.done.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Computered {
+    /// Holds the next of this room's held commands until `release`.
+    fn hold(&self) -> Arc<Held> {
+        let held = Arc::new(Held::default());
+        *self.held.lock().unwrap() = Some(held.clone());
+        held
+    }
+    async fn held(&self) {
+        let held = self.held.lock().unwrap().clone();
+        if let Some(held) = held {
+            held.hold().await;
+        }
+    }
 }
 
 /// A teammate's desk browser that is a live screen, with nothing behind it:
@@ -330,7 +385,46 @@ impl RoomHandle for Computered {
     }
 
     async fn reattach_soon(&self, persona_id: &str) -> Result<(), String> {
+        self.reattached.lock().unwrap().push(persona_id.to_owned());
         self.desk.reattach_soon(persona_id).await
+    }
+    async fn computer_taken_away(&self, _persona_id: &str, _remake: bool) -> Result<(), String> {
+        self.held().await;
+        Ok(())
+    }
+    /// The vault is written as the desk writes it; the hand-over to running computers is held.
+    async fn secrets_set(
+        &self,
+        name: &str,
+        value: &str,
+        used_with: Option<&crate::contract::UsedWith>,
+    ) -> Result<crate::contract::SharedSecret, String> {
+        let secret = self.desk.secrets_set(name, value, used_with).await?;
+        self.held().await;
+        Ok(secret)
+    }
+    fn secrets_list(&self) -> Result<Vec<crate::contract::SharedSecret>, String> {
+        self.desk.secrets_list()
+    }
+    async fn secrets_passkey_answer(
+        &self,
+        _persona_id: &str,
+        _ask_id: &str,
+        approved: bool,
+    ) -> Result<crate::contract::PasskeyRegistration, String> {
+        self.held().await;
+        Ok(crate::contract::PasskeyRegistration {
+            state: if approved {
+                crate::contract::PasskeyRegistrationState::Approved
+            } else {
+                crate::contract::PasskeyRegistrationState::Idle
+            },
+            name: None,
+            rp_id: None,
+            expires_at: None,
+            ask: None,
+            secret: None,
+        })
     }
     async fn reattach_all(&self) -> Result<(), String> {
         self.desk.reattach_all().await
@@ -354,6 +448,12 @@ impl RoomHandle for Computered {
             .await
     }
     fn cancel(&self, persona_id: &str) -> Result<(), String> {
+        self.cancels
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let cut = self.on_cancel.lock().unwrap().take();
+        if let Some(cut) = cut {
+            cut();
+        }
         self.desk.cancel(persona_id)
     }
     async fn set_model(&self, persona_id: &str, model_id: &str) -> Result<SessionInfo, String> {
@@ -579,6 +679,7 @@ impl RoomHandle for Computered {
         &self,
         _persona_id: &str,
     ) -> Result<crate::contract::ComputerStatus, String> {
+        self.held().await;
         let viewer = self.viewer.lock().unwrap().clone();
         Ok(crate::contract::ComputerStatus {
             state: if viewer.is_some() {
@@ -666,6 +767,7 @@ async fn fake_computer() -> (u16, Arc<std::sync::Mutex<Option<String>>>) {
 mod addresses;
 mod admission;
 mod browser_screen;
+mod changes;
 mod computer;
 mod identity;
 mod legacy;

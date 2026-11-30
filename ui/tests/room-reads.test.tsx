@@ -237,7 +237,7 @@ test("opening the Model page asks the core to read the teammate's plan again", a
 	expect(core().count("plan.refresh")).toBe(0);
 	await act(async () => {
 		root.render(
-			<MenuPageView page={{ kind: "model" }} entry={live} roster={[live]} jobs={[]} models={[]} menuKey={null} onPage={noop} onBack={noop} onSaid={noop} onProviders={noop}
+			<MenuPageView page={{ kind: "model" }} entry={live} roster={[live]} jobs={[]} models={[]} onPage={noop} onBack={noop} onSaid={noop} onProviders={noop}
 				onOpenThread={noop} onOpenTeammateThread={noop} onFollowUp={noop} onGoToCard={noop} onAskLoop={noop} onDeleted={noop} />,
 		);
 	});

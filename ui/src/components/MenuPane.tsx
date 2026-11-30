@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type Ref, useMemo } from "react";
+import { type CSSProperties, type ReactNode, type Ref, useLayoutEffect, useMemo, useRef } from "react";
 import { glowOf } from "../bubbles";
 import { openComputer, useComputerViewer } from "../computer";
 import { ComputerIcon, MenuIcon, PersonIcon, ProgressRing, SparkleIcon, TranscriptIcon } from "../icons";
@@ -21,11 +21,21 @@ import { PlanGauge } from "./PlanGauge";
 export const MENU_ID = "conversation-menu";
 
 /**
- * The count key in the band (owner's answer 1, 2026-11-29): how many of the
- * teammate's threads are running, the commands it left running among them as
- * the tree lists them (owner, 2026-11-30), left of the menu's mark, and an amber
- * mark when one waits on the person. It opens and closes the conversation's
- * menu, the one right-hand pane.
+ * The count key (owner's answer 1, 2026-11-29): how many of the teammate's
+ * threads are running, the commands it left running among them as the tree
+ * lists them (owner, 2026-11-30), left of the menu's mark, and an amber mark
+ * when one waits on the person. It opens and closes the conversation's menu,
+ * the one right-hand pane.
+ *
+ * It stays in place (owner, 2026-11-30): drawn once in the top-right corner
+ * of what holds the conversation and the menu (App.tsx, `.menu-key-host`),
+ * over the conversation's band while the menu is closed and over the menu's
+ * while it is open, whether beside the conversation or over it, so opening
+ * the menu moves nothing; its lines fold into an X instead, and the count
+ * folds away and the amber mark fades, the menu saying them, leaving the
+ * round X. It is held by its right edge, so its mark never moves as it
+ * narrows. The bands under it keep clear of it by its width, which it sets
+ * on its host (`--menu-key-room`).
  */
 export function MenuKey({
 	entry,
@@ -42,9 +52,36 @@ export function MenuKey({
 	onToggle(): void;
 }) {
 	const { running, waiting } = useMenuThreads(entry, roster, current);
+	const key = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		const button = key.current;
+		const host = button?.parentElement;
+		if (button == null || host == null) return;
+		// Its width and the gap a band's keys keep between them.
+		const room = () => host.style.setProperty("--menu-key-room", `${button.offsetWidth + 6}px`);
+		room();
+		const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(room);
+		sized?.observe(button);
+		return () => {
+			sized?.disconnect();
+			host.style.removeProperty("--menu-key-room");
+		};
+	}, []);
+	// The count's own width, for it to fold from and back to (index.css).
+	const count = running > 0 ? (running > 9 ? "9+" : String(running)) : null;
+	const counted = useRef<HTMLSpanElement>(null);
+	useLayoutEffect(() => {
+		const span = counted.current;
+		if (span === null || count === null) return;
+		const measure = () => span.style.setProperty("--count-width", `${span.scrollWidth}px`);
+		measure();
+		// The face it is drawn in may land after it is first measured.
+		void document.fonts?.ready.then(measure);
+	}, [count]);
 	const label = ["Menu", running > 0 ? `${running} ${running === 1 ? "thread" : "threads"} running` : "", waiting ? "a thread needs you" : ""].filter((part) => part !== "").join(", ");
 	return (
 		<button
+			ref={key}
 			type="button"
 			className="control lifted menu-key"
 			aria-label={label}
@@ -54,7 +91,11 @@ export function MenuKey({
 			data-waiting={waiting || undefined}
 			onClick={onToggle}
 		>
-			{running > 0 && <span className="menu-key-count">{running > 9 ? "9+" : running}</span>}
+			{count !== null && (
+				<span ref={counted} className="menu-key-count">
+					{count}
+				</span>
+			)}
 			<MenuIcon />
 			{waiting && <span aria-hidden="true" className="menu-key-mark" />}
 		</button>
@@ -69,8 +110,9 @@ export function MenuKey({
  * each and no icons, then All threads; then its rows, and the plan's bar at
  * its foot. A row opens its page in the pane (`page`), which has its own
  * header and Back. Where the window is too narrow to keep it beside the
- * conversation it lies over it (`overlay`), and the count key stands in its
- * corner to close it (A5).
+ * conversation it lies over it (`overlay`). Either way the count key stands
+ * in its top-right corner to close it (A5), drawn over it, not in it
+ * (`MenuKey`): its bands keep clear of it.
  */
 export function MenuPane({
 	entry,
@@ -79,7 +121,6 @@ export function MenuPane({
 	width,
 	onWidth,
 	overlay,
-	menuKey,
 	page,
 	verbsSlot,
 	onConversation,
@@ -98,8 +139,6 @@ export function MenuPane({
 	width: number;
 	onWidth(width: number): void;
 	overlay: boolean;
-	/** The count key, drawn in the pane's corner when it lies over the conversation. */
-	menuKey: ReactNode;
 	/** A page open in the pane, in the menu's place. */
 	page?: ReactNode;
 	/** Where the thread on screen puts its verbs (End thread, Loop in…), under the tree. */
@@ -126,7 +165,6 @@ export function MenuPane({
 						entry={entry}
 						roster={roster}
 						current={current}
-						menuKey={overlay ? menuKey : null}
 						verbsSlot={verbsSlot}
 						onConversation={onConversation}
 						onThread={onThread}
@@ -148,7 +186,6 @@ function MenuRoot({
 	entry,
 	roster,
 	current,
-	menuKey,
 	verbsSlot,
 	onConversation,
 	onThread,
@@ -163,7 +200,6 @@ function MenuRoot({
 	entry: RosterEntry;
 	roster: readonly RosterEntry[];
 	current: string | null;
-	menuKey: ReactNode;
 	verbsSlot?: Ref<HTMLDivElement> | undefined;
 	onConversation(): void;
 	onThread(row: MenuThread): void;
@@ -202,7 +238,6 @@ function MenuRoot({
 					<h2 className="menu-head-name">{persona.name}</h2>
 					{working && !blinking && <span aria-hidden="true" className="menu-head-beat beat" />}
 				</span>
-				{menuKey}
 			</Band>
 			<Scroll className="menu-scroll">
 				<nav className="menu-body" aria-label={`${persona.name}'s menu`}>

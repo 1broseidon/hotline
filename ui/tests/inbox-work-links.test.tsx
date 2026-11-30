@@ -143,7 +143,6 @@ async function show(state: Shown) {
 					roster={all}
 					jobs={[]}
 					models={[]}
-					menuKey={null}
 					onPage={(page) => states.push({ page })}
 					onBack={() => states.push("back")}
 					onSaid={() => {}}

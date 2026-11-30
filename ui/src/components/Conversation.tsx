@@ -80,11 +80,8 @@ export function Conversation({
 	onHangUp,
 	callBar,
 	onProviders,
-	menuKey,
 	pill,
 }: {
-	/** The count key that opens the conversation's menu, at the band's right. */
-	menuKey?: ReactNode;
 	/** The pill centred in the band: the teammate's face and name (`NamePill`). */
 	pill?: ReactNode;
 	entry: RosterEntry;
@@ -327,7 +324,7 @@ export function Conversation({
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
 			{/* The band floats over the conversation, which scrolls under its keys, and a refusal hangs under it. */}
 			<div className={callBar === undefined ? "float-head" : "contents"}>
-				<ConversationBand {...{ entry, roster, callBar, menuKey, pill }} />
+				<ConversationBand {...{ entry, roster, callBar, pill }} />
 				{notice !== null && (
 					<p role="status" className="flex shrink-0 items-center gap-2 bg-danger-soft px-4 py-1.5 text-sm text-ink">
 						<WarningIcon className="shrink-0 text-danger" />
@@ -424,14 +421,15 @@ export function Conversation({
 /**
  * The conversation's band, floating over it (owner, 2026-11-29): the pill
  * centred over the column, the teammate's face and name and what must not be
- * missed, and the count key that opens the conversation's menu at the right,
- * both in the phone's shape. On a call to this teammate the call's card stands there in their
- * place, its face leading it, and the band under it keeps the menu's key. It
+ * missed, in the phone's shape, with the count key that opens the
+ * conversation's menu standing over its right end (MenuKey). On a call to
+ * this teammate the call's card stands there in their place, its face
+ * leading it, and the key stands at the right of the band under it. It
  * follows room state, independently of streamed body changes.
  */
 const ConversationBand = memo(function ConversationBand({
-	entry, roster, callBar, menuKey, pill,
-}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "menuKey" | "pill">) {
+	entry, roster, callBar, pill,
+}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "pill">) {
 	const { persona } = entry;
 	// The call on the line, when it is to this teammate: its face then leads the call card.
 	const liveCall = useCall();
@@ -439,7 +437,7 @@ const ConversationBand = memo(function ConversationBand({
 	if (ourCall === null && callBar === undefined)
 		return (
 			<Band floating>
-				<PillRow pill={pill} right={menuKey} />
+				<PillRow pill={pill} />
 			</Band>
 		);
 	return (
@@ -448,8 +446,6 @@ const ConversationBand = memo(function ConversationBand({
 				{ourCall !== null && <CallFace call={ourCall} persona={persona} />}
 				<Band>
 					{ourCall !== null ? <CallStatus call={ourCall} roster={roster} /> : pill}
-					<span className="min-w-0 flex-1" />
-					{menuKey}
 				</Band>
 				{callBar}
 			</div>

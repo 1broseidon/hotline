@@ -57,12 +57,14 @@ describe("a dropdown's tooltip", () => {
 });
 
 describe("the conversation's band", () => {
-	test("the band floats the name pill and the count key; the model pill, its menu and the band's own name are gone", async () => {
+	test("the band floats the name pill, clear of the count key; the model pill, its menu and the band's own name are gone", async () => {
 		const source = await Bun.file(new URL("../src/components/Conversation.tsx", import.meta.url)).text();
 		expect(source).not.toContain("SessionPickers");
 		expect(source).not.toContain("PlanGauge");
 		expect(source).not.toContain("teammateActions");
-		expect(source).toMatch(/<Band floating>\n\t*<PillRow pill=\{pill\} right=\{menuKey\} \/>/);
+		expect(source).toMatch(/<Band floating>\n\t*<PillRow pill=\{pill\} \/>/);
+		// The count key is not the band's: it stands once over the band's right end, the menu's too (App.tsx, MenuKey).
+		expect(source).not.toContain("menuKey");
 		// The pill names who this is: the band says it nowhere else.
 		expect(source).not.toContain("{persona.name}</span>");
 	});

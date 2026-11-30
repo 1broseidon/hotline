@@ -249,7 +249,7 @@ describe("task-437 in the conversation", () => {
 		await until(() => FakeCore.listDelivered, "the teammate's threads");
 		await settle();
 	}
-	const key = () => container.querySelector<HTMLButtonElement>(".conversation .band button.menu-key, .thread-place .band button.menu-key");
+	const key = () => container.querySelector<HTMLButtonElement>(".menu-key-host > button.menu-key");
 	const press = async (element: Element | null | undefined) => {
 		if (element == null) throw new Error(`Not drawn: ${container.innerHTML.slice(0, 400)}`);
 		await act(async () => void element.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 })));
@@ -303,6 +303,38 @@ describe("task-437 in the conversation", () => {
 		await pressEscape();
 		expect(container.querySelector(".thread-place")).toBeNull();
 		expect(container.querySelector(".conversation")).not.toBeNull();
+	});
+
+	test("the key stays in place as the menu opens and closes: one element in the corner, over no band, its lines an X while open", async () => {
+		await openNell();
+		const closed = key()!;
+		expect(container.querySelectorAll("button.menu-key")).toHaveLength(1);
+		// Drawn once beside the conversation and the menu, in neither one's band.
+		expect(closed.closest(".band, .conversation, #conversation-menu")).toBeNull();
+		expect(closed.getAttribute("aria-expanded")).toBe("false");
+		expect(closed.title).toBe("Show menu");
+		expect(closed.querySelectorAll(".menu-mark")).toHaveLength(3);
+		await press(closed);
+		expect(container.querySelector("#conversation-menu")).not.toBeNull();
+		// The same element, not a new one in the menu's band: the lines fold into an X on it.
+		expect(key()).toBe(closed);
+		expect(container.querySelectorAll("button.menu-key")).toHaveLength(1);
+		expect(container.querySelector("#conversation-menu .menu-key")).toBeNull();
+		expect(closed.getAttribute("aria-expanded")).toBe("true");
+		expect(closed.closest(".menu-key-host")?.hasAttribute("data-menu-open")).toBe(true);
+		expect(closed.title).toBe("Hide menu");
+		// The count stays drawn, folded away by the open key (index.css), to come back as it closes.
+		expect(closed.querySelector(".menu-key-count")?.textContent).toBe("3");
+		// A thread in the conversation's place and a page of the menu keep it too.
+		await press(treeRows()[0]);
+		await press([...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((row) => row.textContent?.startsWith("Settings")));
+		expect(container.querySelector("#conversation-menu .menu-page")).not.toBeNull();
+		expect(key()).toBe(closed);
+		await press(closed);
+		expect(container.querySelector("#conversation-menu")).toBeNull();
+		expect(key()).toBe(closed);
+		expect(closed.getAttribute("aria-expanded")).toBe("false");
+		expect(closed.closest(".menu-key-host")?.hasAttribute("data-menu-open")).toBe(false);
 	});
 
 	test("on a wide window the menu stays open until it is closed, and the window remembers", async () => {

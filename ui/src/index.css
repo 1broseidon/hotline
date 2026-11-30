@@ -986,10 +986,14 @@
 		color: inherit;
 		opacity: 0.8;
 	}
-	/* A maker's mark (ui/Mark.tsx): its own picture, or a one-colour shape in the ink. */
+	/* A maker's mark (ui/Mark.tsx): its own picture, or a one-colour shape in the ink.
+	 * Always its own size: a picture's `max-width: 100%` from the base styles
+	 * makes WebKit count it as nothing when a box takes the width of what it
+	 * holds (the grown pill's second line came up a mark short). */
 	.mark {
 		display: inline-block;
 		flex-shrink: 0;
+		max-width: none;
 	}
 	.mark-mono {
 		background: currentColor;
@@ -4644,6 +4648,15 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	/* The second line's copy the pill measures: the same words and mark at
+	 * their whole width, never seen, never pressed. */
+	.name-pill-split .name-pill-model-measure {
+		max-width: none;
+		visibility: hidden;
+		opacity: 0;
+		pointer-events: none;
+		transition: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.name-pill-split,

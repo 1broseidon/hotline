@@ -568,8 +568,16 @@ export function Transcript({
 			(block.kind === "sent" && block.messages.some((message) => message.id === landing.eventId)) ||
 			(block.kind === "steps" && block.items.some((item) => item.id === landing.eventId)) ||
 			(block.kind === "inbox" && block.sent.some((one) => one.id === landing.eventId));
-		return rows.find((row) => holds(row.block))?.id ?? landing.eventId;
-	}, [landing, rows]);
+		const found = rows.find((row) => holds(row.block))?.id;
+		if (found !== undefined || ids.includes(landing.eventId)) return found ?? landing.eventId;
+		// A chapter left out for having nothing drawn lands on the next row that is.
+		const at = events.findIndex((event) => event.id === landing.eventId);
+		if (at >= 0) {
+			const shown = new Set(ids);
+			for (let next = at + 1; next < events.length; next++) if (shown.has(events[next]!.id)) return events[next]!.id;
+		}
+		return landing.eventId;
+	}, [landing, rows, ids, events]);
 	// Made once per jump: a new one each render would send the flight again.
 	const flight = useMemo(() => (landing === null || jump === undefined ? landing : { eventId: jump, at: landing.at }), [landing, jump]);
 	useScrollToEvent(scroller, pinned, flying, read, flight, events);

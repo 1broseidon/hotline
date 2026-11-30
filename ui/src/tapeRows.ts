@@ -101,13 +101,16 @@ export function foldRefusals(blocks: Block[]): Block[] {
 			const words = before.items.filter((item) => item.kind === "thought" && item.said === true && item.text.trim() !== "");
 			const last = words[words.length - 1];
 			said = last?.kind === "thought" ? last.text : undefined;
-			if (before.items.every((item) => item.kind === "thought")) out.pop();
+			// Only steps that hold nothing but the reply's own words fold into the line: a private thought, or an older tape's unflagged reply, stays.
+			if (before.items.every((item) => item.kind === "thought" && item.said === true)) out.pop();
 		}
 		const { reason, detail } = said === undefined ? { reason: undefined, detail: undefined } : refusalWords(said);
 		let at = out.length - 1;
 		while (at >= 0 && !drawn(out[at]!)) at--;
 		const prior = out[at];
-		if (prior?.kind === "refusal" && prior.reason === reason) {
+		// The same first sentence can open different refusals: only the same words fold into one line,
+		// numbers aside, so a limit's countdown ("resets in 1 hour") still folds.
+		if (prior?.kind === "refusal" && prior.reason === reason && sameWords(prior.detail, detail)) {
 			out[at] = { ...prior, last: turn.ts, count: prior.count + 1, ...(detail !== undefined ? { detail } : {}) };
 			continue;
 		}
@@ -115,6 +118,8 @@ export function foldRefusals(blocks: Block[]): Block[] {
 	}
 	return out;
 }
+
+const sameWords = (a: string | undefined, b: string | undefined): boolean => (a ?? "").replace(/\d+/g, "#") === (b ?? "").replace(/\d+/g, "#");
 
 /** The rows to draw, and which of them have a time over them, by block id. */
 export type Laid = { blocks: Block[]; stamped: ReadonlySet<string> };

@@ -21,13 +21,23 @@ fn recorded() -> Vec<Value> {
         .collect()
 }
 
-/// An agent that opens the recorded session and answers a prompt with
-/// `updates` and then `stop`.
+/// One prompt as the agent answers it: what the desk's endpoint answers the
+/// turn's calls as the prompt comes, `(tool, answer)` in the order they came,
+/// then the turn's updates.
+type Played = (Vec<(String, String)>, Vec<Value>);
+
+/// The desk's endpoint, for the agent to call once the session is open.
+type Endpoint = Arc<std::sync::OnceLock<Arc<crate::mcp::server::EndpointUse>>>;
+
+/// An agent that opens the recorded session and answers each prompt with the
+/// next of `turns`, then `stop`; a prompt past them with nothing but `stop`.
 fn replaying_agent(
-    updates: Vec<Value>,
+    turns: Vec<Played>,
     stop: StopReason,
+    endpoint: Endpoint,
 ) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
+    let turns = Arc::new(Mutex::new(std::collections::VecDeque::from(turns)));
     async move {
         let running = agent_client_protocol::Agent
             .v1()
@@ -50,8 +60,15 @@ fn replaying_agent(
                 move |_request: PromptRequest,
                       responder: Responder<PromptResponse>,
                       cx: ConnectionTo<Client>| {
-                    let updates = updates.clone();
+                    let (answers, updates) = turns.lock().unwrap().pop_front().unwrap_or_default();
+                    let endpoint = endpoint.clone();
                     async move {
+                        if let Some(used) = endpoint.get() {
+                            let mut kept = used.answers.lock().unwrap();
+                            for (tool, text) in answers {
+                                kept.answered(&tool, true, text, Vec::new());
+                            }
+                        }
                         for update in updates {
                             cx.send_notification(RawSessionUpdate {
                                 session_id: SESSION.to_string(),
@@ -78,16 +95,36 @@ async fn played(
     updates: Vec<Value>,
     stop: StopReason,
 ) -> (Vec<Update>, Vec<SubagentReport>, ChildAgent) {
-    played_after(backend, updates, stop, |_| {}).await
+    played_answered(backend, &[], updates, stop).await
 }
 
-/// [`played`], with `ready` done to the driver once its session is open.
-async fn played_after(
+/// [`played`], the desk's endpoint answering `answers` as the prompt comes.
+async fn played_answered(
     backend: &str,
+    answers: &[(&str, &str)],
     updates: Vec<Value>,
     stop: StopReason,
-    ready: impl FnOnce(&ChildAgent),
 ) -> (Vec<Update>, Vec<SubagentReport>, ChildAgent) {
+    let (mut turns, reported, driver) =
+        played_turns(backend, vec![(answered(answers), updates)], stop).await;
+    (turns.remove(0), reported, driver)
+}
+
+/// The endpoint's answers as [`Played`] carries them.
+fn answered(answers: &[(&str, &str)]) -> Vec<(String, String)> {
+    answers
+        .iter()
+        .map(|(tool, text)| ((*tool).to_string(), (*text).to_string()))
+        .collect()
+}
+
+/// A driver for `backend` that has played `turns` one prompt each: each
+/// turn's updates, and what it reported of subagents over them all.
+async fn played_turns(
+    backend: &str,
+    turns: Vec<Played>,
+    stop: StopReason,
+) -> (Vec<Vec<Update>>, Vec<SubagentReport>, ChildAgent) {
     let held = room(&format!("antigravity-{backend}"));
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -96,27 +133,35 @@ async fn played_after(
         String::new(),
         TeammateTools::new(&held, "ada"),
     );
-    tokio::spawn(replaying_agent(updates, stop));
+    let endpoint = Endpoint::default();
+    let prompts = turns.len();
+    tokio::spawn(replaying_agent(turns, stop, endpoint.clone()));
     let mut reports = Driver::subscribe_subagents(&driver).unwrap();
     driver.handshake(&ada, client_transport()).await.unwrap();
-    ready(&driver);
-    let mut updates = driver
-        .prompt("list the folder".to_string(), Vec::new(), Reach::Workspace)
-        .await;
-    let mut turn = Vec::new();
-    loop {
-        let update = next(&mut updates).await;
-        let done = matches!(update, Update::Turn { .. });
-        turn.push(update);
-        if done {
-            break;
+    if let Some(used) = driver.live.hotline_use.lock().unwrap().clone() {
+        let _ = endpoint.set(used);
+    }
+    let mut played = Vec::new();
+    for _ in 0..prompts {
+        let mut updates = driver
+            .prompt("list the folder".to_string(), Vec::new(), Reach::Workspace)
+            .await;
+        let mut turn = Vec::new();
+        loop {
+            let update = next(&mut updates).await;
+            let done = matches!(update, Update::Turn { .. });
+            turn.push(update);
+            if done {
+                break;
+            }
         }
+        played.push(turn);
     }
     let mut reported = Vec::new();
     while let Ok(report) = reports.try_recv() {
         reported.push(report);
     }
-    (turn, reported, driver)
+    (played, reported, driver)
 }
 
 /// The results a turn wrote, by call.
@@ -273,18 +318,6 @@ async fn an_antigravity_call_of_a_desk_tool_is_the_desks_kind_and_another_server
     );
 }
 
-/// What the desk's endpoint answered, kept for Antigravity's steps as the
-/// endpoint keeps it: `(tool, answer)` in the order the calls came.
-fn kept(answers: &'static [(&'static str, &'static str)]) -> impl FnOnce(&ChildAgent) {
-    move |driver| {
-        let used = driver.live.hotline_use.lock().unwrap().clone().unwrap();
-        let mut kept = used.answers.lock().unwrap();
-        for (tool, text) in answers {
-            kept.answered(tool, true, (*text).to_string(), Vec::new());
-        }
-    }
-}
-
 /// The desk's `activity` step shows what the desk's endpoint answered it, as
 /// Claude's does, not Antigravity's "Hotline activity"; another server's
 /// tool keeps Antigravity's words, whatever the desk answered a tool of the
@@ -292,14 +325,14 @@ fn kept(answers: &'static [(&'static str, &'static str)]) -> impl FnOnce(&ChildA
 #[tokio::test(flavor = "multi_thread")]
 async fn an_antigravity_desk_tools_step_shows_the_desks_answer_and_never_another_calls() {
     let step = |at: u32| format!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6:{at}");
-    let (turn, _, _) = played_after(
+    let (turn, _, _) = played_answered(
         super::super::antigravity::ANTIGRAVITY,
-        mcp(),
-        StopReason::EndTurn,
-        kept(&[
+        &[
             ("activity", "Nothing is running."),
             ("echo_text", "echo: desk"),
-        ]),
+        ],
+        mcp(),
+        StopReason::EndTurn,
     )
     .await;
     assert_eq!(
@@ -321,12 +354,6 @@ async fn an_antigravity_desk_tools_step_shows_the_desks_answer_and_never_another
 /// Antigravity's words; with none kept it does too.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_antigravity_desk_tools_step_keeps_antigravitys_words_unless_one_answer_is_its_own() {
-    let activity = |turn: &[Update]| {
-        results(turn)
-            .into_iter()
-            .find(|(call, _, _)| call.ends_with(":9"))
-            .map(|(_, ok, output)| (ok, output))
-    };
     for answers in [
         &[] as &'static [(&str, &str)],
         &[
@@ -334,11 +361,11 @@ async fn an_antigravity_desk_tools_step_keeps_antigravitys_words_unless_one_answ
             ("activity", "One command runs."),
         ],
     ] {
-        let (turn, _, _) = played_after(
+        let (turn, _, _) = played_answered(
             super::super::antigravity::ANTIGRAVITY,
+            answers,
             mcp(),
             StopReason::EndTurn,
-            kept(answers),
         )
         .await;
         assert_eq!(
@@ -348,17 +375,101 @@ async fn an_antigravity_desk_tools_step_keeps_antigravitys_words_unless_one_answ
         );
     }
     // Another agent's step is never given the desk's answer this way.
-    let (turn, _, _) = played_after(
+    let (turn, _, _) = played_answered(
         "claude-acp",
+        &[("activity", "Nothing is running.")],
         mcp(),
         StopReason::EndTurn,
-        kept(&[("activity", "Nothing is running.")]),
     )
     .await;
     assert_eq!(
         activity(&turn),
         Some((true, "Hotline activity".to_string()))
     );
+}
+
+/// The desk's `activity` step of a turn, whether ok and what it shows.
+fn activity(turn: &[Update]) -> Option<(bool, String)> {
+    results(turn)
+        .into_iter()
+        .find(|(call, _, _)| call.ends_with(":9"))
+        .map(|(_, ok, output)| (ok, output))
+}
+
+/// The recorded MCP turn without its `activity` step.
+fn mcp_without_activity() -> Vec<Value> {
+    mcp()
+        .into_iter()
+        .filter(|update| !update["toolCallId"].as_str().unwrap().ends_with(":9"))
+        .collect()
+}
+
+/// An answer the desk gave in one turn that no step took is not the step of
+/// a later turn's: that step keeps Antigravity's words.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_kept_in_one_turn_is_never_taken_by_a_step_of_the_next() {
+    let (turns, _, driver) = played_turns(
+        super::super::antigravity::ANTIGRAVITY,
+        vec![
+            (
+                answered(&[("activity", "Nothing is running.")]),
+                mcp_without_activity(),
+            ),
+            (Vec::new(), mcp()),
+        ],
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(activity(&turns[0]), None);
+    assert_eq!(
+        activity(&turns[1]),
+        Some((true, "Hotline activity".to_string()))
+    );
+    let used = driver.live.hotline_use.lock().unwrap().clone().unwrap();
+    assert_eq!(used.answers.lock().unwrap().take("activity", true), None);
+}
+
+/// Past 32 answers no step took, a turn gives none out; the next turn does
+/// again.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_32_answers_no_step_took_the_next_turn_shows_the_desks_answer_again() {
+    let mut many: Vec<(String, String)> = (0..33)
+        .map(|at| (format!("tool{at}"), "kept".to_string()))
+        .collect();
+    many.push(("activity".to_string(), "Nothing is running.".to_string()));
+    let (turns, _, _) = played_turns(
+        super::super::antigravity::ANTIGRAVITY,
+        vec![
+            (many, mcp()),
+            (answered(&[("activity", "One command runs.")]), mcp()),
+        ],
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        activity(&turns[0]),
+        Some((true, "Hotline activity".to_string()))
+    );
+    assert_eq!(
+        activity(&turns[1]),
+        Some((true, "One command runs.".to_string()))
+    );
+}
+
+/// Another agent's endpoint keeps nothing, whatever its calls say.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agents_endpoint_keeps_no_answer() {
+    let (_, _, driver) = played_answered(
+        "claude-acp",
+        &[("activity", "Nothing is running.")],
+        mcp_without_activity(),
+        StopReason::EndTurn,
+    )
+    .await;
+    let used = driver.live.hotline_use.lock().unwrap().clone().unwrap();
+    let mut answers = used.answers.lock().unwrap();
+    answers.answered("activity", true, "One command runs.".into(), Vec::new());
+    assert_eq!(answers.take("activity", true), None);
 }
 
 /// The same updates from any other agent are as they were: an empty
@@ -735,9 +846,13 @@ async fn a_refusal_without_the_whole_quota_message_leaves_the_plan_alone() {
 /// `session/request_permission` as they came.
 const ASKS: &str = include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-asks.jsonl");
 
-/// An agent that answers a prompt by playing [`ASKS`]: each request waits for
-/// its answer before the next line, as the server's tool does.
-fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
+/// An agent that answers a prompt by playing `script`, lines as [`ASKS`]'s:
+/// each request waits for its answer before the next line, as the server's
+/// tool does, and what it was answered goes in `outcomes`.
+fn asking_agent(
+    script: String,
+    outcomes: Arc<Mutex<Vec<Value>>>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
@@ -761,10 +876,12 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
                 move |_request: PromptRequest,
                       responder: Responder<PromptResponse>,
                       cx: ConnectionTo<Client>| {
+                    let script = script.clone();
+                    let outcomes = outcomes.clone();
                     async move {
                         let asking = cx.clone();
                         cx.spawn(async move {
-                            for line in ASKS.lines() {
+                            for line in script.lines() {
                                 let line: Value = serde_json::from_str(line).unwrap();
                                 let mut params = line["params"].clone();
                                 params["sessionId"] = SESSION.into();
@@ -776,7 +893,13 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
                                 } else {
                                     let request: RequestPermissionRequest =
                                         serde_json::from_value(params).unwrap();
-                                    let _ = asking.send_request(request).block_task().await;
+                                    let answered = asking.send_request(request).block_task().await;
+                                    if let Ok(answer) = answered {
+                                        outcomes
+                                            .lock()
+                                            .unwrap()
+                                            .push(serde_json::to_value(answer.outcome).unwrap());
+                                    }
                                 }
                             }
                             responder.respond(PromptResponse::new(StopReason::EndTurn))
@@ -794,9 +917,17 @@ fn asking_agent() -> impl std::future::Future<Output = ()> + Send + 'static {
     }
 }
 
-/// The cards `backend`'s driver raised for [`ASKS`], each answered with its
-/// single approval: its title, and its options' names in the card's order.
-async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
+/// The options of a card, as the card offers them.
+type Offered = [crate::contract::PermissionOption];
+
+/// The cards `backend`'s driver raised for `script`, each answered with the
+/// option `pick` chose: its title, and its options' names in the card's
+/// order; and what the agent was answered, request by request.
+async fn asked(
+    backend: &str,
+    script: &str,
+    pick: fn(&Offered) -> String,
+) -> (Vec<(String, Vec<String>)>, Vec<Value>) {
     let held = room(&format!("antigravity-asks-{backend}"));
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -805,7 +936,8 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
         String::new(),
         TeammateTools::new(&held, "ada"),
     );
-    tokio::spawn(asking_agent());
+    let outcomes = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(asking_agent(script.to_string(), outcomes.clone()));
     driver.handshake(&ada, client_transport()).await.unwrap();
     let mut updates = driver
         .prompt("make the files".to_string(), Vec::new(), Reach::Workspace)
@@ -818,11 +950,7 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
                 title,
                 options,
             } => {
-                let once = options
-                    .iter()
-                    .find(|option| option.kind.as_deref() == Some("allow_once"))
-                    .unwrap();
-                assert!(driver.answer_permission(&request_id, &once.option_id));
+                assert!(driver.answer_permission(&request_id, &pick(&options)));
                 cards.push((
                     title,
                     options.into_iter().map(|option| option.name).collect(),
@@ -832,36 +960,122 @@ async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
             _ => {}
         }
     }
-    cards
+    let outcomes = outcomes.lock().unwrap().clone();
+    (cards, outcomes)
+}
+
+/// A card's single approval.
+fn allow_once(options: &Offered) -> String {
+    options
+        .iter()
+        .find(|option| option.kind.as_deref() == Some("allow_once"))
+        .unwrap()
+        .option_id
+        .clone()
+}
+
+/// The cards `backend`'s driver raised for [`ASKS`], each answered with its
+/// single approval.
+async fn cards(backend: &str) -> Vec<(String, Vec<String>)> {
+    asked(backend, ASKS, allow_once).await.0
+}
+
+/// The agent's answer for an option it offered.
+fn selected(option_id: &str) -> Value {
+    serde_json::json!({"outcome": "selected", "optionId": option_id})
 }
 
 /// Each card says what it asks as the desk says Claude's: the file written
 /// or edited, the command, the address fetched, never the server's own
-/// `Run <tool>?`; and its single approval comes first, the standing one the
-/// server lists first after it, the refusal last.
+/// `Run <tool>?`; it offers the single approval, then the refusal, and never
+/// the standing one, whose scope the card cannot say. The server is answered
+/// with the option picked, by its own id.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_antigravity_card_says_what_it_asks_and_leads_with_the_single_approval() {
-    let three = || {
-        vec![
-            "Allow".to_string(),
-            "Allow Always (risky)".to_string(),
-            "Deny".to_string(),
-        ]
-    };
+async fn an_antigravity_card_says_what_it_asks_and_offers_the_single_approval_but_never_the_standing_one()
+ {
     let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, ASKS, allow_once).await;
     assert_eq!(
-        cards(super::super::antigravity::ANTIGRAVITY).await,
+        cards,
         [
             ("Write hello.txt".to_string(), two()),
             ("Edit notes.txt".to_string(), two()),
-            ("Run rm old.txt".to_string(), three()),
-            ("Fetch https://example.com".to_string(), three()),
+            ("Run rm old.txt".to_string(), two()),
+            ("Fetch example.com — https://example.com".to_string(), two()),
         ]
+    );
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+}
+
+/// A fetch's request offering `options`, as [`ASKS`] carries one, under its
+/// own call.
+fn fetch_offering(call: &str, options: Value) -> String {
+    let mut lines: Vec<Value> = ASKS
+        .lines()
+        .skip(6)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    lines[0]["params"]["update"]["toolCallId"] = call.into();
+    lines[1]["params"]["toolCall"]["toolCallId"] = call.into();
+    lines[1]["params"]["options"] = options;
+    lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A request whose only approval is the standing one is a card the person
+/// can only refuse: its own Deny when the server offered nothing else, which
+/// answers the server `cancelled`. Another agent's standing approval is
+/// offered as it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_request_offering_only_the_standing_approval_can_only_be_refused() {
+    let always = serde_json::json!({"optionId": "allow_always", "name": "Allow Always (risky)", "kind": "allow_always"});
+    let deny = serde_json::json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"});
+    let script = [
+        fetch_offering("fetch-1", serde_json::json!([always, deny])),
+        fetch_offering("fetch-2", serde_json::json!([always])),
+    ]
+    .join("\n");
+    let first = |options: &Offered| options[0].option_id.clone();
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, &script, first).await;
+    let deny_only = || vec!["Deny".to_string()];
+    let fetch = "Fetch example.com — https://example.com".to_string();
+    assert_eq!(cards, [(fetch.clone(), deny_only()), (fetch, deny_only())]);
+    assert_eq!(
+        outcomes,
+        [
+            selected("deny"),
+            serde_json::json!({"outcome": "cancelled"})
+        ]
+    );
+    let (cards, outcomes) = asked("claude-acp", &script, first).await;
+    assert_eq!(
+        cards[0].1,
+        ["Allow Always (risky)".to_string(), "Deny".to_string()]
+    );
+    assert_eq!(outcomes[0], selected("allow_always"));
+}
+
+/// An answer naming an option an Antigravity card did not offer, the
+/// standing approval it withheld among them, is a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_naming_the_withheld_standing_approval_is_a_refusal() {
+    let (_, outcomes) = asked(
+        super::super::antigravity::ANTIGRAVITY,
+        &ASKS.lines().skip(4).collect::<Vec<_>>().join("\n"),
+        |_| "allow_always".to_string(),
+    )
+    .await;
+    assert_eq!(
+        outcomes,
+        vec![serde_json::json!({"outcome": "cancelled"}); 2]
     );
 }
 
 /// Another agent's requests in the same shapes are described and ordered as
-/// they always were.
+/// they always were, its standing approval offered.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_agents_card_in_antigravitys_shapes_is_as_it_was() {
     let as_sent = || {
@@ -995,13 +1209,18 @@ async fn an_antigravity_file_read_open_at_its_turns_end_is_unchanged() {
 }
 
 /// An agent that plays `updates`, holds the prompt until it is told to stop,
-/// then closes `CAT` as failed with nothing in it and answers `cancelled`, as
-/// the server did when it was stopped mid command (`session/cancel`).
-fn stopped_agent(updates: Vec<Value>) -> impl std::future::Future<Output = ()> + Send + 'static {
+/// then, when `closes`, closes `CAT` as failed with nothing in it, as the
+/// server did when it was stopped mid command (`session/cancel`), and answers
+/// `cancelled`. A later prompt it answers at once.
+fn stopped_agent(
+    updates: Vec<Value>,
+    closes: bool,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
     let transport = agent_pipes();
     async move {
         let stop = Arc::new(tokio::sync::Notify::new());
         let stopping = stop.clone();
+        let prompts = Arc::new(AtomicUsize::new(0));
         let running = agent_client_protocol::Agent
             .v1()
             .name("antigravity")
@@ -1025,7 +1244,11 @@ fn stopped_agent(updates: Vec<Value>) -> impl std::future::Future<Output = ()> +
                       cx: ConnectionTo<Client>| {
                     let updates = updates.clone();
                     let stop = stop.clone();
+                    let first = prompts.fetch_add(1, Ordering::SeqCst) == 0;
                     async move {
+                        if !first {
+                            return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                        }
                         for update in updates {
                             cx.send_notification(RawSessionUpdate {
                                 session_id: SESSION.to_string(),
@@ -1035,14 +1258,16 @@ fn stopped_agent(updates: Vec<Value>) -> impl std::future::Future<Output = ()> +
                         let said = cx.clone();
                         cx.spawn(async move {
                             stop.notified().await;
-                            said.send_notification(RawSessionUpdate {
-                                session_id: SESSION.to_string(),
-                                update: serde_json::json!({
-                                    "sessionUpdate": "tool_call_update",
-                                    "toolCallId": CAT,
-                                    "status": "failed",
-                                }),
-                            })?;
+                            if closes {
+                                said.send_notification(RawSessionUpdate {
+                                    session_id: SESSION.to_string(),
+                                    update: serde_json::json!({
+                                        "sessionUpdate": "tool_call_update",
+                                        "toolCallId": CAT,
+                                        "status": "failed",
+                                    }),
+                                })?;
+                            }
                             responder.respond(PromptResponse::new(StopReason::Cancelled))
                         })?;
                         Ok(())
@@ -1068,10 +1293,10 @@ fn stopped_agent(updates: Vec<Value>) -> impl std::future::Future<Output = ()> +
     }
 }
 
-/// Stopped while `cat` runs, an Antigravity turn ends its open command as it
-/// always has: failed as the server closes it, and no run.
-#[tokio::test(flavor = "multi_thread")]
-async fn stop_ends_an_antigravity_turns_open_command_as_it_always_has() {
+/// A driver's Antigravity turn stopped while `cat` runs, the server closing
+/// it when `closes`, then `more` turns the agent answers at once: each turn's
+/// updates, and what was reported of runs over them all.
+async fn stopped(closes: bool, more: usize) -> (Vec<Vec<Update>>, Vec<SubagentReport>) {
     let held = room("antigravity-stopped");
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -1084,32 +1309,103 @@ async fn stop_ends_an_antigravity_turns_open_command_as_it_always_has() {
         .into_iter()
         .take_while(|update| update["toolCallId"] != READ)
         .collect();
-    tokio::spawn(stopped_agent(running));
+    tokio::spawn(stopped_agent(running, closes));
     let mut reports = Driver::subscribe_subagents(&driver).unwrap();
     driver.handshake(&ada, client_transport()).await.unwrap();
-    let mut updates = driver
-        .prompt("run them".to_string(), Vec::new(), Reach::Workspace)
-        .await;
-    let mut turn = Vec::new();
-    let mut stopped = false;
-    loop {
-        let update = next(&mut updates).await;
-        let done = matches!(update, Update::Turn { .. });
-        let cat = matches!(&update, Update::ToolCall { call_id, .. } if call_id == CAT);
-        turn.push(update);
-        if done {
-            break;
+    let mut turns = Vec::new();
+    for _ in 0..=more {
+        let mut updates = driver
+            .prompt("run them".to_string(), Vec::new(), Reach::Workspace)
+            .await;
+        let mut turn = Vec::new();
+        let mut stopped = !turns.is_empty();
+        loop {
+            let update = next(&mut updates).await;
+            let done = matches!(update, Update::Turn { .. });
+            let cat = matches!(&update, Update::ToolCall { call_id, .. } if call_id == CAT);
+            turn.push(update);
+            if done {
+                break;
+            }
+            if cat && !stopped {
+                stopped = true;
+                driver.cancel();
+            }
         }
-        if cat && !stopped {
-            stopped = true;
-            driver.cancel();
-        }
+        assert!(stopped);
+        turns.push(turn);
     }
-    assert!(stopped);
-    assert_eq!(written(&turn, CAT), ["execute", "execute", "false \"\""]);
+    let mut reported = Vec::new();
+    while let Ok(report) = reports.try_recv() {
+        reported.push(report);
+    }
+    (turns, reported)
+}
+
+/// Stopped while `cat` runs, an Antigravity turn ends its open command as it
+/// always has: failed as the server closes it, and no run.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_an_antigravity_turns_open_command_as_it_always_has() {
+    let (turns, reported) = stopped(true, 0).await;
+    let turn = &turns[0];
+    assert_eq!(written(turn, CAT), ["execute", "execute", "false \"\""]);
     assert!(matches!(
         turn.last(),
         Some(Update::Turn { stop_reason, .. }) if stop_reason == "cancelled"
     ));
-    assert_eq!(reports.try_recv().ok(), None);
+    assert_eq!(reported, []);
+}
+
+/// A command a stopped turn left open, which the server never closed, is no
+/// later turn's: the next turn's end makes no run of it, and leaves its step
+/// alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_a_stopped_turn_left_open_is_made_no_run_by_the_next_turns_end() {
+    let (turns, reported) = stopped(false, 1).await;
+    assert_eq!(written(&turns[0], CAT), ["execute", "execute"]);
+    assert_eq!(written(&turns[1], CAT), [] as [String; 0]);
+    assert!(matches!(
+        turns[1].last(),
+        Some(Update::Turn { stop_reason, .. }) if stop_reason == "end_turn"
+    ));
+    assert_eq!(reported, []);
+}
+
+/// A turn leaves 32 commands open at most, as it opens helpers: the 33rd is
+/// left to end as any open call does, failed with nothing in it, and no run.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_33rd_command_a_turn_leaves_open_ends_as_an_open_call_always_has() {
+    let call = |at: usize| format!("{SESSION}:{}", 100 + at);
+    let updates: Vec<Value> = (0..33)
+        .map(|at| {
+            serde_json::json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": call(at),
+                "title": format!("sleep {at}"),
+                "kind": "execute",
+                "status": "in_progress",
+            })
+        })
+        .collect();
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates,
+        StopReason::EndTurn,
+    )
+    .await;
+    let background = super::super::translate::BACKGROUND_COMMAND;
+    assert_eq!(
+        written(&turn, &call(0)),
+        ["execute", background, "true \"\""]
+    );
+    assert_eq!(written(&turn, &call(32)), ["execute"]);
+    let started: Vec<&str> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Started { child, .. } => Some(child.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 32);
+    assert!(!started.contains(&call(32).as_str()), "{started:?}");
 }

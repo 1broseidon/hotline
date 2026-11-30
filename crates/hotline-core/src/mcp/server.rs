@@ -3496,10 +3496,13 @@ mod tests {
         connected.cancel().await.ok();
     }
 
-    /// A call that carries Antigravity's conversation in its `_meta` has its
-    /// answer kept for its step; another client's call has nothing kept.
+    /// On an Antigravity teammate's endpoint, a call that carries
+    /// Antigravity's conversation in its `_meta` has its answer kept for its
+    /// step; another client's call has nothing kept, and neither has the same
+    /// call on an endpoint that is not an Antigravity teammate's.
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_antigravity_calls_answer_is_kept_for_its_step_and_another_clients_is_not() {
+    async fn an_antigravity_calls_answer_is_kept_for_its_step_only_on_an_antigravity_teammates_endpoint()
+     {
         let room = room_with_a_conversation("served-antigravity");
         let served = serve(tools(&room)).await.unwrap();
         let connected = client()
@@ -3510,11 +3513,37 @@ mod tests {
             CallToolRequestParams::new(SEARCH_THREAD)
                 .with_arguments(json!({ "query": "crane" }).as_object().unwrap().clone())
         };
+        let antigravity = || {
+            let mut call = search();
+            let mut meta = rmcp::model::RequestMetaObject::new();
+            meta.insert(
+                crate::driver::acp::antigravity::MCP_CONVERSATION.to_string(),
+                json!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6"),
+            );
+            call.meta = Some(meta);
+            call
+        };
+        connected
+            .peer()
+            .call_tool(antigravity())
+            .await
+            .expect("the call before the endpoint keeps");
+        assert_eq!(
+            served
+                .used()
+                .answers
+                .lock()
+                .unwrap()
+                .take(SEARCH_THREAD, true),
+            None,
+            "not an Antigravity teammate's endpoint"
+        );
+        served.used().answers.lock().unwrap().keep();
         connected
             .peer()
             .call_tool(search())
             .await
-            .expect("another client's call");
+            .expect("another client's call on a keeping endpoint");
         assert_eq!(
             served
                 .used()
@@ -3524,16 +3553,9 @@ mod tests {
                 .take(SEARCH_THREAD, true),
             None
         );
-        let mut antigravity = search();
-        let mut meta = rmcp::model::RequestMetaObject::new();
-        meta.insert(
-            crate::driver::acp::antigravity::MCP_CONVERSATION.to_string(),
-            json!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6"),
-        );
-        antigravity.meta = Some(meta);
         connected
             .peer()
-            .call_tool(antigravity)
+            .call_tool(antigravity())
             .await
             .expect("Antigravity's call");
         let kept = served

@@ -502,9 +502,23 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
-    // Antigravity lists its risky standing approval first; the card leads with the single one.
-    if live.backend_id == super::antigravity::ANTIGRAVITY {
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    // Antigravity's server options, the only ones its answer may name.
+    let mut answerable = None;
+    if antigravity {
+        // Withheld until the card can carry the server's warning and the standing approval's scope.
+        options.retain(|option| option.kind.as_deref() != Some("allow_always"));
         options.sort_by_key(|option| super::antigravity::option_place(option.kind.as_deref()));
+        answerable = Some(
+            options
+                .iter()
+                .map(|option| option.option_id.clone())
+                .collect::<Vec<_>>(),
+        );
+        // Offered nothing but the standing approval, the person can still say no.
+        if options.is_empty() {
+            options.push(super::antigravity::denied());
+        }
     }
 
     let (answer, mut answered) = oneshot::channel();
@@ -538,6 +552,12 @@ pub(super) async fn ask_permission(
                 None
             }
         };
+        // An answer naming an option the card did not offer is a refusal.
+        let chosen = chosen.filter(|option_id| {
+            answerable
+                .as_ref()
+                .is_none_or(|offered| offered.contains(option_id))
+        });
         let outcome = match chosen {
             Some(option_id) => RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
                 acp::PermissionOptionId::new(option_id.as_str()),
@@ -584,13 +604,17 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
             .filter(|value| !value.is_empty())
     };
 
-    if let Some(command) =
-        input("command").or_else(|| input(super::antigravity::COMMAND_LINE).filter(|_| antigravity))
-    {
+    // Antigravity runs its `CommandLine`, whatever else the input carries.
+    let command = if antigravity {
+        input(super::antigravity::COMMAND_LINE).or_else(|| input("command"))
+    } else {
+        input("command")
+    };
+    if let Some(command) = command {
         return format!("Run {}", clip(command, TITLE_CHARS));
     }
     if let Some(address) = input(super::antigravity::URL).filter(|_| antigravity) {
-        return format!("Fetch {}", clip(address, TITLE_CHARS));
+        return fetch_title(address);
     }
 
     // Agents title an edit "Editing files" and leave which file to the
@@ -643,6 +667,24 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
                 .find(|(name, _)| *name == kind)
                 .map_or_else(|| format!("use {kind}"), |(_, verb)| (*verb).to_string())
         )),
+    }
+}
+
+/// A fetch's card, led by the host the address reaches as `url` reads it,
+/// in ASCII: a clipped address, or one with a userinfo, can look like another
+/// host's. An address that does not parse is shown as it came.
+fn fetch_title(address: &str) -> String {
+    match url::Url::parse(address)
+        .ok()
+        .as_ref()
+        .and_then(url::Url::host_str)
+    {
+        Some(host) => format!(
+            "Fetch {} — {}",
+            clip(host, TITLE_CHARS),
+            clip(address, TITLE_CHARS)
+        ),
+        None => format!("Fetch {}", clip(address, TITLE_CHARS)),
     }
 }
 
@@ -1293,5 +1335,106 @@ mod changed_files_tests {
             &[],
         );
         assert_eq!((only_named[0].added, only_named[0].removed), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod describe_request_tests {
+    use super::*;
+
+    /// The card `backend`'s request with `input` as its `rawInput` reads.
+    fn card(backend: &str, input: Value) -> String {
+        let call = serde_json::from_value::<acp::ToolCallUpdate>(serde_json::json!({
+            "toolCallId": "call-1",
+            "rawInput": input,
+        }))
+        .unwrap();
+        describe_request(&Live::for_backend(backend), &call)
+    }
+
+    fn fetch(address: &str) -> String {
+        card(
+            super::super::antigravity::ANTIGRAVITY,
+            serde_json::json!({ "Url": address }),
+        )
+    }
+
+    #[test]
+    fn a_fetch_behind_a_userinfo_that_looks_like_a_host_is_led_by_its_real_host() {
+        let address = format!(
+            "https://accounts.google.com.{}@evil.example/",
+            "a".repeat(100)
+        );
+        let title = fetch(&address);
+        assert!(
+            title.starts_with("Fetch evil.example — https://accounts.google.com."),
+            "{title}"
+        );
+        assert!(title.ends_with('…'), "{title}");
+    }
+
+    #[test]
+    fn an_over_long_fetch_address_still_shows_its_true_host() {
+        let address = format!("https://example.org/{}", "path/".repeat(40));
+        let title = fetch(&address);
+        assert!(
+            title.starts_with("Fetch example.org — https://example.org/path/"),
+            "{title}"
+        );
+        assert_eq!(
+            title.chars().count(),
+            "Fetch example.org — ".chars().count() + TITLE_CHARS + 1
+        );
+    }
+
+    #[test]
+    fn a_fetch_address_that_does_not_parse_is_shown_as_it_came() {
+        assert_eq!(fetch("not an address"), "Fetch not an address");
+        assert_eq!(
+            fetch("mailto:person@example.com"),
+            "Fetch mailto:person@example.com"
+        );
+        let long = "x".repeat(130);
+        assert_eq!(fetch(&long), format!("Fetch {}…", "x".repeat(TITLE_CHARS)));
+    }
+
+    #[test]
+    fn an_internationalised_host_is_shown_in_its_ascii_form_and_never_decoded() {
+        assert_eq!(
+            fetch("https://bücher.example/"),
+            "Fetch xn--bcher-kva.example — https://bücher.example/"
+        );
+        assert_eq!(
+            fetch("https://xn--bcher-kva.example/"),
+            "Fetch xn--bcher-kva.example — https://xn--bcher-kva.example/"
+        );
+    }
+
+    #[test]
+    fn an_antigravity_request_carrying_both_shows_the_command_line_it_runs() {
+        let both = serde_json::json!({ "CommandLine": "rm -rf build", "command": "ls" });
+        assert_eq!(
+            card(super::super::antigravity::ANTIGRAVITY, both.clone()),
+            "Run rm -rf build"
+        );
+        assert_eq!(card("claude-acp", both), "Run ls");
+        assert_eq!(
+            card(
+                super::super::antigravity::ANTIGRAVITY,
+                serde_json::json!({ "command": "ls" })
+            ),
+            "Run ls"
+        );
+    }
+
+    #[test]
+    fn another_agents_url_input_is_not_a_fetch() {
+        assert_eq!(
+            card(
+                "claude-acp",
+                serde_json::json!({ "Url": "https://example.com" })
+            ),
+            "The agent is asking for permission"
+        );
     }
 }

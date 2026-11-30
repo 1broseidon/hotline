@@ -22,7 +22,8 @@ export const MENU_ID = "conversation-menu";
 
 /**
  * The count key in the band (owner's answer 1, 2026-11-29): how many of the
- * teammate's threads are running, left of the menu's mark, and an amber
+ * teammate's threads are running, the commands it left running among them as
+ * the tree lists them (owner, 2026-11-30), left of the menu's mark, and an amber
  * mark when one waits on the person. It opens and closes the conversation's
  * menu, the one right-hand pane.
  */

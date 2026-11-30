@@ -58,12 +58,14 @@
 
 	/* Nothing in the window rings. A pointer never leaves focus on a key
 	 * (main.tsx), and the keyboard's place is shown the way a hand's is:
-	 * the control takes its hover fill. A field brightens its own edge. */
+	 * the control takes its hover fill, once the keyboard is in use, so a key
+	 * the window focuses after a click does not sit there looking hovered.
+	 * A field brightens its own edge. */
 	:focus,
 	:focus-visible {
 		outline: none;
 	}
-	:where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 

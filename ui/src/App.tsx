@@ -21,7 +21,8 @@ import { RailUpdates, useRailUpdates } from "./components/RailUpdates";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
-import { conversationLine, NamePill, type PillLine } from "./components/NamePill";
+import { conversationLine, NamePill } from "./components/NamePill";
+import { ModelChip } from "./components/Composer";
 import { useModelLine } from "./components/Pickers";
 import { agentMark } from "./ui/Mark";
 import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
@@ -331,7 +332,7 @@ export function App() {
 		if (page?.kind !== "settings") openPage({ kind: "settings" });
 		else showMenu(true);
 	}, [page, openPage, showMenu]);
-	/* The pill's model half: the menu's Model page, opening the menu on it. */
+	/* The composer's model chip: the menu's Model page, opening the menu on it. */
 	const openModelPage = useCallback(() => {
 		if (page?.kind !== "model") openPage({ kind: "model" });
 		else showMenu(true);
@@ -788,7 +789,8 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<TeammatePill entry={selected} line={conversationLine(connection, selected)} models={models} onSettings={openSettingsPage} onModel={openModelPage} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} />}
+						modelKey={<TeammateModelChip entry={selected} models={models} onPress={openModelPage} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (
@@ -885,37 +887,13 @@ export function App() {
  * local desk or a remote one that is open.
  */
 /**
- * The conversation's pill: the teammate, a press opening its Settings, and,
- * grown on hover or keyboard focus, what runs it as the menu's Model row
- * says it, a press opening the Model page (owner, 2026-11-30: the island).
+ * The composer's model chip for the teammate (trial, 2026-11-30: the
+ * mockups' C): what runs it as the menu's Model row says it, and the mark of
+ * the model those words name, so the two never disagree.
  */
-function TeammatePill({
-	entry,
-	line,
-	models,
-	onSettings,
-	onModel,
-}: {
-	entry: RosterEntry;
-	line: PillLine;
-	models: ConfigChoice[];
-	onSettings(): void;
-	onModel(): void;
-}) {
-	// The mark for the model the words name, so the two never disagree.
-	const { line: words, modelId } = useModelLine(entry, models);
-	const mark = agentMark(entry.persona.backendId, modelId);
-	return (
-		<NamePill
-			entry={entry}
-			title={entry.persona.name}
-			line={line}
-			hint="Settings"
-			onPress={onSettings}
-			model={{ mark, line: words }}
-			onModel={onModel}
-		/>
-	);
+function TeammateModelChip({ entry, models, onPress }: { entry: RosterEntry; models: ConfigChoice[]; onPress(): void }) {
+	const { line, modelId } = useModelLine(entry, models);
+	return <ModelChip mark={agentMark(entry.persona.backendId, modelId)} line={line} onPress={onPress} />;
 }
 
 function DeskBand({ onAddDesk }: { onAddDesk(): void }) {

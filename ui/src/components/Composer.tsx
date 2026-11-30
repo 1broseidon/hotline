@@ -6,6 +6,7 @@ import { VoiceMeter } from "./VoiceMeter";
 import { ArrowUpIcon, ChevronDownIcon, CloseIcon, HangUpIcon, MicIcon, PlusIcon, StopIcon, VoiceIcon } from "../icons";
 import { isWorking, type WorkMark } from "../activity";
 import { Glyph } from "../ui/Glyph";
+import { Mark } from "../ui/Mark";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { pickAttachments, stage } from "../serverFiles";
 import { sizeText } from "../sizes";
@@ -69,6 +70,7 @@ export function Composer({
 	work,
 	focused = false,
 	embedded = false,
+	modelKey,
 }: {
 	personaId: string;
 	name: string;
@@ -105,6 +107,8 @@ export function Composer({
 	 * on the window is meant for.
 	 */
 	embedded?: boolean;
+	/** What runs the teammate, a key at the pill's right before the voice keys (`ModelChip`); the conversation's only. */
+	modelKey?: ReactNode;
 }) {
 	// Each conversation's draft is its own: switching teammates or threads
 	// puts this one away and takes that one's out, rather than carrying the
@@ -509,6 +513,7 @@ export function Composer({
 							</p>
 						)}
 					</div>
+					{modelKey}
 					{working && !stopOnCard && (
 						<button type="button" className="composer-key composer-stop" title="Interrupt (Esc)" aria-label="Interrupt" onClick={onCancel}>
 							<StopIcon />
@@ -581,6 +586,40 @@ export function Composer({
 	);
 }
 
+
+/** Below this width the composer's model chip is its mark alone, the words in its tooltip's place. */
+export const CHIP_WORDS_FROM = 520;
+
+/**
+ * What runs the teammate, quiet in the composer (trial, 2026-11-30: the
+ * mockups' C): the agent's mark and the model with its effort as the
+ * menu's Model row says it, at the pill's right before the voice keys, on
+ * the keys' row whether the composer is one row or two. A press opens the
+ * Model page in the menu. In a composer narrower than CHIP_WORDS_FROM it is
+ * the mark alone, measured on the composer itself.
+ */
+export function ModelChip({ mark, line, onPress }: { mark: string | null; line: string; onPress(): void }) {
+	const key = useRef<HTMLButtonElement>(null);
+	const [narrow, setNarrow] = useState(false);
+	useLayoutEffect(() => {
+		const box = key.current?.closest<HTMLElement>(".composer");
+		if (box == null) return;
+		const measure = () => setNarrow(box.getBoundingClientRect().width < CHIP_WORDS_FROM);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const sized = new ResizeObserver(measure);
+		sized.observe(box);
+		return () => sized.disconnect();
+	}, []);
+	// With no mark to stand for it, the words stay however narrow.
+	const wordless = narrow && mark !== null;
+	return (
+		<button ref={key} type="button" className="composer-model" data-narrow={wordless || undefined} title="Model" aria-label={`Model, ${line}`} onClick={onPress}>
+			{mark !== null && <Mark id={mark} size={14} />}
+			{!wordless && <span className="composer-model-words">{line}</span>}
+		</button>
+	);
+}
 
 /** The call key's bars: where each sits, its height at rest, and how far the voice moves it. */
 /**

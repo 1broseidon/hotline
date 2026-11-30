@@ -31,7 +31,7 @@ let key = "r0";
 let serial = 0;
 const TASK = "Read Dock.tsx, Conversation.tsx and LinkRow.tsx. List every place a subagent's run is shown on the desk and what each shows today. Report back as a table.";
 
-const link = (state: "live" | "closed", end?: "done" | "cancelled" | "failed", elapsedMs?: number): TranscriptEvent => ({
+const link = (state: "live" | "closed", end?: "done" | "cancelled" | "failed" | "idle", elapsedMs?: number): TranscriptEvent => ({
 	kind: "link", id: `link:run:${key}`, ts: STARTED, thread: key, threadKind: "run", personaId: "pork", title: "Audit side-pane thread rows", state,
 	...(end !== undefined ? { end } : {}), ...(elapsedMs !== undefined ? { elapsedMs } : {}),
 });
@@ -178,6 +178,14 @@ describe("the band and the head", () => {
 		first = [link("closed", "cancelled", 9_000), task];
 		await show(undefined);
 		expect(band()).toBe("Helper, Stopped");
+
+		// A helper its harness never said the end of (Antigravity's): Ended, no result claimed, no Stop.
+		next();
+		first = [link("closed", "idle", 9_000), task];
+		await show(undefined);
+		expect(band()).toBe("Helper, Ended");
+		expect(container.querySelector('button[title="Stop this helper"]')).toBeNull();
+		expect(runStateOf(false, "idle")).toBe("Ended");
 		expect(runStateOf(false, "failed")).toBe("Failed");
 		expect(stopwatch(3_723_000)).toBe("1:02:03");
 	});

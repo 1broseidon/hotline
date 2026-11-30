@@ -11,7 +11,7 @@ import { WorkStream } from "./WorkStream";
 import { SectionRule, SpineFoot, StateLine, type Status, waitsOnPerson } from "./Spine";
 
 /** A run's state as the status mark on its Activity says it. */
-const STATUS: Record<RunState, Status> = { Working: "live", Done: "stopped", Stopped: "stopped", Failed: "failed" };
+const STATUS: Record<RunState, Status> = { Working: "live", Done: "stopped", Stopped: "stopped", Failed: "failed", Ended: "stopped" };
 
 /*
  * A subagent's run, open in the right-hand pane (docs/design/thread-panes.html,
@@ -26,12 +26,14 @@ const STATUS: Record<RunState, Status> = { Working: "live", Done: "stopped", Sto
  */
 
 /** How a run stands, as the band says it. */
-export type RunState = "Working" | "Done" | "Stopped" | "Failed";
+export type RunState = "Working" | "Done" | "Stopped" | "Failed" | "Ended";
 
 export function runStateOf(live: boolean, end: ThreadEnd | undefined): RunState {
 	if (live) return "Working";
 	if (end === "failed") return "Failed";
 	if (end === "cancelled" || end === "stopped") return "Stopped";
+	// Its harness never said how it ended (Antigravity's helpers): it ended, and that is all the band says.
+	if (end === "idle") return "Ended";
 	return "Done";
 }
 

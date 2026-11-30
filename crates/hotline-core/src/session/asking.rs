@@ -582,10 +582,20 @@ impl Room {
             .and_then(|(event, home)| Some((serde_json::from_value(event).ok()?, home)))
     }
 
-    /// Every human-action card of the teammate's, with the thread it is on.
+    /// The teammate's `human_action`, `credential_ask` and `cookie_ask`
+    /// cards ([`CARD_KINDS`]) and only those, each with the thread it is on.
+    /// A secret-use, passkey, permission or exchange-pause card is not in
+    /// it: a caller that needs one of those asks the log for its kind (all
+    /// of them are in `KEPT_KINDS`) rather than widening this list unseen.
+    ///
+    /// The tape is asked for those kinds alone ([`CARD_KINDS`]), as the work
+    /// threads and jobs are filtered to them, so the minute's sweep and every
+    /// cookie or credential check read a long tape's cards from its activity
+    /// and not the whole tape.
     pub(super) fn cards_of(&self, persona_id: &str) -> Vec<(Value, ThreadId)> {
         let dm = ThreadId::dm(persona_id);
-        self.tape(persona_id)
+        self.log
+            .of_kinds(&StreamId::Tape(persona_id.to_string()), CARD_KINDS)
             .into_iter()
             .map(|event| {
                 let home = if event["from"]["kind"] == "call"
@@ -606,6 +616,10 @@ impl Room {
             .collect()
     }
 }
+
+/// The cards [`Room::cards_of`] lists: what a person answers by doing
+/// something, by handing a value or by sharing cookies.
+const CARD_KINDS: &[&str] = &["human_action", "credential_ask", "cookie_ask"];
 
 /// Authority held by the core, never reconstructed from card prose or saved flags.
 pub(super) struct Question {

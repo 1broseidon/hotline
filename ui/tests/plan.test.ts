@@ -69,6 +69,20 @@ describe("a plan's limits", () => {
 		]);
 	});
 
+	test("a limit an Antigravity refusal said is reached is one full ring and one line, with its reset and no weekly dash", () => {
+		const reached: PlanWindow = { kind: "limit", status: "limited", resetsAt: Date.now() + 3 * 3_600_000 };
+		const plan = { at: 1, plan: "Google AI Pro", windows: [reached] };
+		expect(shownWindows(plan)).toEqual([reached]);
+		expect(gaugeWindows(plan)).toEqual([reached]);
+		expect(windowName(reached)).toBe("Limit");
+		expect(windowUse(reached)).toBe("limit reached");
+		expect(nearLimit(plan)).toBe(true);
+		expect(runwayText(reached)).toBeUndefined();
+		expect(planAccount(plan)).toBe("Google AI Pro subscription");
+		// A plan only named shows no gauge, as before.
+		expect(gaugeWindows({ at: 1, plan: "Google AI Pro", windows: [] })).toEqual([]);
+	});
+
 	test("a model's own window is named by its model, and a month is a line of its own", () => {
 		const fable = { kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 85, status: "warning" as const };
 		expect(windowName(fable)).toBe("Fable");

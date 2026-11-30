@@ -27,17 +27,30 @@ const PAST_DUE = 60 * 1000;
 const READ_EVERY = 5_000;
 const READS = 36;
 
+/**
+ * How an update this window ran came out, read from the desk's list after it:
+ * `updated`, shown for a beat and then gone; `stale`, the installer said
+ * it was done but the version did not move (`before` is the one still
+ * installed), shown with Retry until it is retried or a check moves it.
+ */
+export type Outcome = { kind: "updated" } | { kind: "stale"; before: string };
+
+/** How long a finished update stays in the list saying so, before its row goes. */
+export const timing = { beat: 4_000 };
+
 type Harnesses = {
 	updates: HarnessUpdates | null;
 	/** Harnesses whose Update waits for the teammates on them to stop working. */
 	waiting: readonly string[];
 	/** Harnesses this window updated, whose outcome is shown wherever it is. */
 	ran: readonly string[];
+	/** Each finished update's outcome, while it is shown. */
+	outcomes: Readonly<Record<string, Outcome>>;
 	/** The desk's teammates, for who uses each harness and who is working. */
 	roster: readonly RosterEntry[];
 };
 
-const EMPTY: Harnesses = { updates: null, waiting: [], ran: [], roster: [] };
+const EMPTY: Harnesses = { updates: null, waiting: [], ran: [], outcomes: {}, roster: [] };
 const desks = new Map<string, Harnesses>();
 const listeners = new Set<() => void>();
 
@@ -139,14 +152,56 @@ export function workingNames(roster: readonly RosterEntry[]): string[] {
 	return roster.filter((entry) => isWorking(entry.session)).map((entry) => entry.persona.name);
 }
 
+function setOutcome(deskId: string, backendId: string, outcome: Outcome | null) {
+	put(deskId, (was) => {
+		const { [backendId]: _gone, ...rest } = was.outcomes;
+		return { ...was, outcomes: outcome === null ? rest : { ...rest, [backendId]: outcome } };
+	});
+}
+
+/**
+ * Whether an update came out as asked: the row read back from the desk
+ * after it is no longer behind, or its installed version moved. A row
+ * still behind at the very version it had is stale, whatever the
+ * installer said.
+ */
+export function outcomeOf(before: string | undefined, after: HarnessUpdate): Outcome {
+	const behind = after.latest !== undefined && after.latest !== after.version;
+	return behind && before !== undefined && after.version === before ? { kind: "stale", before } : { kind: "updated" };
+}
+
+/** Whether a harness is being updated, or waits to be, so a second press does nothing. */
+function underWay(deskId: string, backendId: string): boolean {
+	const desk = of(deskId);
+	return desk.waiting.includes(backendId) || desk.updates?.harnesses.some((one) => one.backendId === backendId && one.state === "updating") === true;
+}
+
 async function runUpdate(deskId: string, harness: HarnessUpdate) {
 	const { detail: _detail, ...rest } = harness;
 	put(deskId, (was) => ({ ...was, ran: was.ran.includes(harness.backendId) ? was.ran : [...was.ran, harness.backendId] }));
+	setOutcome(deskId, harness.backendId, null);
 	putRow(deskId, { ...rest, state: "updating", canUpdate: false });
+	let done: HarnessUpdate;
 	try {
-		putRow(deskId, await wireFor(deskId).command("harness.update", { backendId: harness.backendId }));
+		done = await wireFor(deskId).command("harness.update", { backendId: harness.backendId });
 	} catch (error) {
 		putRow(deskId, { ...harness, state: "failed", detail: error instanceof Error ? error.message : String(error) });
+		return;
+	}
+	putRow(deskId, done);
+	// The desk's list again, as it stands now, is what says whether it worked.
+	let after = done;
+	try {
+		after = (await readHarnesses(deskId)).harnesses.find((one) => one.backendId === harness.backendId) ?? done;
+	} catch {
+		// Unread: the update's own answer stands.
+	}
+	const outcome = outcomeOf(harness.version, after);
+	setOutcome(deskId, harness.backendId, outcome);
+	if (outcome.kind === "updated") {
+		setTimeout(() => {
+			if (of(deskId).outcomes[harness.backendId]?.kind === "updated") setOutcome(deskId, harness.backendId, null);
+		}, timing.beat);
 	}
 }
 
@@ -156,6 +211,7 @@ async function runUpdate(deskId: string, harness: HarnessUpdate) {
  * its teammate gets the new one at its next start, so nothing is restarted.
  */
 export function requestHarnessUpdate(deskId: string, harness: HarnessUpdate) {
+	if (underWay(deskId, harness.backendId)) return;
 	const desk = of(deskId);
 	if (workingNames(usersOf(desk.roster, harness.backendId)).length === 0) {
 		void runUpdate(deskId, harness);
@@ -194,6 +250,12 @@ export function whenIdle(verb: string, names: readonly string[]): string {
 
 /* ------------------------------------------------------------------ the rail's notice */
 
+/**
+ * Where an agent's row stands in the list: behind and offered, waiting on
+ * its teammates, running, done (for a beat), done but not moved, refused.
+ */
+type AgentPhase = "available" | "waiting" | "updating" | "updated" | "stale" | "failed";
+
 /** One row of the open list. */
 export type NoticeRow =
 	| { kind: "hotline"; key: "hotline"; version: string; status: UpdateStatus }
@@ -202,20 +264,37 @@ export type NoticeRow =
 			key: string;
 			version: string;
 			harness: HarnessUpdate;
+			phase: AgentPhase;
+			/** The version still installed after a stale update. */
+			before?: string;
 			/** The teammates on it, and those of them working now. */
 			users: string[];
 			working: string[];
-			waiting: boolean;
-			ran: boolean;
 	  };
 
-/** Whether a row still asks something of the person; an agent updated has nothing left to ask. */
-export const pending = (row: NoticeRow) => !(row.kind === "agent" && row.harness.state === "updated");
+/** Whether a row still asks something of the person; one just updated asks nothing. */
+export const pending = (row: NoticeRow) => !(row.kind === "agent" && row.phase === "updated");
+
+/** Where a harness stands for the list, or null when it has no row there. */
+function phaseOf(harness: HarnessUpdate, harnesses: Harnesses): { phase: AgentPhase; before?: string } | null {
+	const id = harness.backendId;
+	if (harnesses.waiting.includes(id)) return { phase: "waiting" };
+	if (harness.state === "updating") return { phase: "updating" };
+	const outcome = harnesses.outcomes[id];
+	if (outcome?.kind === "updated") return { phase: "updated" };
+	if (outcome?.kind === "stale") return { phase: "stale", before: outcome.before };
+	if (harness.state === "failed" && harnesses.ran.includes(id)) return { phase: "failed" };
+	// An update the desk has finished asks nothing more here, whatever part it
+	// still counts as behind; its next check says so if one is.
+	if (harness.state === "available" && harness.canUpdate) return { phase: "available" };
+	return null;
+}
 
 /**
  * The rows: Hotline when a newer version is offered, and each harness that
- * a teammate on this desk uses and that is behind, being updated, or was
- * updated here. A harness no teammate uses stays in Settings.
+ * a teammate on this desk uses and that is behind, being updated, or whose
+ * update here has just finished. A harness no teammate uses stays in
+ * Settings.
  */
 export function noticeRows(status: UpdateStatus | null, harnesses: Harnesses): NoticeRow[] {
 	const rows: NoticeRow[] = [];
@@ -225,37 +304,42 @@ export function noticeRows(status: UpdateStatus | null, harnesses: Harnesses): N
 	for (const harness of harnesses.updates?.harnesses ?? []) {
 		const on = usersOf(harnesses.roster, harness.backendId);
 		if (on.length === 0) continue;
-		const users = on.map((entry) => entry.persona.name);
-		const waiting = harnesses.waiting.includes(harness.backendId);
-		const ran = harnesses.ran.includes(harness.backendId);
-		const shown =
-			waiting ||
-			(harness.state === "available" && harness.canUpdate) ||
-			harness.state === "updating" ||
-			(ran && (harness.state === "updated" || harness.state === "failed"));
-		if (!shown) continue;
-		rows.push({ kind: "agent", key: harness.backendId, version: harness.latest ?? harness.version ?? "", harness, users, working: workingNames(on), waiting, ran });
+		const standing = phaseOf(harness, harnesses);
+		if (standing === null) continue;
+		rows.push({
+			kind: "agent",
+			key: harness.backendId,
+			version: harness.latest ?? harness.version ?? "",
+			harness,
+			...standing,
+			users: on.map((entry) => entry.persona.name),
+			working: workingNames(on),
+		});
 	}
 	return rows;
 }
 
-/** "1 update available", "2 updates available"; with none left, what was done. */
-export function countWords(count: number): string {
-	return count === 0 ? "Updated" : `${count} update${count === 1 ? "" : "s"} available`;
+/**
+ * The folded line: how many still wait, counting nothing already done; with
+ * none waiting, what has just been updated ("Claude Code updated").
+ */
+export function lineWords(rows: readonly NoticeRow[]): string {
+	const count = rows.filter(pending).length;
+	if (count > 0) return `${count} update${count === 1 ? "" : "s"} available`;
+	const done = rows.flatMap((row) => (row.kind === "agent" ? [row.harness.name] : []));
+	return `${namesWords(done)} updated`;
 }
 
 /** What "Not now" put away: each row's key and the version it was offering. */
 export type NotNow = Record<string, string>;
 
 /**
- * Whether the notice stands: a row still asking, not every one of them put
- * away at the version it offers now. Something newer brings it back. Rows
- * already done are shown only while the list is open.
+ * Whether the notice stands: a row still asking that was not put away at the
+ * version it offers now (something newer brings it back), or an update the
+ * person just ran, for its beat. With nothing left it goes by itself.
  */
-export function noticeShown(rows: readonly NoticeRow[], notNow: NotNow, open: boolean): boolean {
-	const asking = rows.filter(pending);
-	if (asking.some((row) => notNow[row.key] !== row.version)) return true;
-	return open && asking.length === 0 && rows.length > 0;
+export function noticeShown(rows: readonly NoticeRow[], notNow: NotNow): boolean {
+	return rows.some((row) => (pending(row) ? notNow[row.key] !== row.version : true));
 }
 
 /** Puts every row away at the version it offers. */

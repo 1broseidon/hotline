@@ -11,7 +11,7 @@ const native = await import("../src/native");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { RailUpdates, useRailUpdates } = await import("../src/components/RailUpdates");
 const { FlushChrome } = await import("../src/ui/Titlebar");
-const { countWords, forgetHarnesses, namesWords, noticeRows, noticeShown, whenIdle } = await import("../src/updates");
+const { forgetHarnesses, lineWords, namesWords, noticeRows, noticeShown, outcomeOf, timing, whenIdle } = await import("../src/updates");
 
 let act: typeof import("react").act;
 let root: Root;
@@ -25,6 +25,8 @@ let answer: (backendId: string) => Promise<HarnessUpdate>;
 let sent: { cmd: string; params: unknown }[];
 let asked: string[];
 let connect: (state: "connecting" | "open") => void;
+/** A download that stays under way until the test ends. */
+let hold: boolean;
 
 const hotline = (patch: Partial<UpdateStatus> = {}): UpdateStatus => ({
 	current: "0.50.0",
@@ -60,6 +62,7 @@ beforeEach(async () => {
 	answer = async () => ({ ...claude, state: "updated", version: "2.1.6", canUpdate: false, detail: "Claude Code is 2.1.6. A teammate on it gets it at its next start." });
 	sent = [];
 	asked = [];
+	hold = false;
 	const spies = [
 		spyOn(native, "watchUpdates").mockImplementation((onChange) => {
 			emit = onChange;
@@ -68,6 +71,7 @@ beforeEach(async () => {
 		}),
 		spyOn(native, "downloadUpdate").mockImplementation(async (version) => {
 			asked.push(`download ${version}`);
+			if (hold) await new Promise(() => {});
 		}),
 		spyOn(native, "restartUpdate").mockImplementation(async () => {
 			asked.push("restart");
@@ -83,7 +87,12 @@ beforeEach(async () => {
 		spyOn(wireFor("local"), "command").mockImplementation((async (cmd: string, params: { backendId: string }) => {
 			sent.push({ cmd, params });
 			if (cmd === "harness.updates" || cmd === "harness.updates.check") return listed;
-			if (cmd === "harness.update") return answer(params.backendId);
+			if (cmd === "harness.update") {
+			// As the desk does: its list holds the row its update answered with.
+			const done = await answer(params.backendId);
+			listed = { ...listed, harnesses: listed.harnesses.map((one) => (one.backendId === done.backendId ? done : one)) };
+			return done;
+		}
 			throw new Error(`Not in this test: ${cmd}`);
 		}) as Wire["command"]),
 	];
@@ -136,8 +145,8 @@ test("folded by default: one line with the count, a chevron to open and Not now"
 	expect(container.querySelector('[aria-label="Not now"]')?.getAttribute("title")).toBe("Not now");
 	expect(container.querySelector(".rail-updates-list")).toBeNull();
 	// Gemini is behind but no teammate uses it, and Codex is current: neither counts.
-	expect(countWords(1)).toBe("1 update available");
-	expect(countWords(2)).toBe("2 updates available");
+	const one = noticeRows(hotline(), { updates: { harnesses: [] }, waiting: [], ran: [], outcomes: {}, roster: team() });
+	expect(lineWords(one)).toBe("1 update available");
 });
 
 test("the line opens the list: Hotline with its versions, each agent behind with who uses it; open is remembered", async () => {
@@ -173,9 +182,9 @@ test("Not now puts the line away until something newer is offered", async () => 
 	// A newer Hotline brings it back.
 	await act(async () => emit(hotline({ available: { version: "0.50.2", notes: "" } })));
 	expect(line().textContent).toBe("2 updates available");
-	const rows = noticeRows(hotline(), { updates: { harnesses: [claude] }, waiting: [], ran: [], roster: team() });
-	expect(noticeShown(rows, { hotline: "0.50.1", "claude-acp": "2.1.6" }, false)).toBe(false);
-	expect(noticeShown(rows, { hotline: "0.50.1", "claude-acp": "2.1.5" }, false)).toBe(true);
+	const rows = noticeRows(hotline(), { updates: { harnesses: [claude] }, waiting: [], ran: [], outcomes: {}, roster: team() });
+	expect(noticeShown(rows, { hotline: "0.50.1", "claude-acp": "2.1.6" })).toBe(false);
+	expect(noticeShown(rows, { hotline: "0.50.1", "claude-acp": "2.1.5" })).toBe(true);
 });
 
 test("Hotline downloads in place, then Restart; with a teammate working it waits on them by name and can be cancelled", async () => {
@@ -210,20 +219,90 @@ test("a failed download says why in one quiet line in the row", async () => {
 	expect(row("Hotline 0.50.1").querySelector("[data-failed]")?.textContent).toBe("Download failed: connection reset");
 });
 
-test("an agent's Update runs at once when its teammates are idle: Updating…, then Updated, picked up at their next start", async () => {
+/** What the desk reads back once Claude Code is current: it may still count a part as updatable (canUpdate). */
+const { latest: _latest, ...installed } = claude;
+const current: HarnessUpdate = { ...installed, state: "updated", version: "2.1.6", canUpdate: true, detail: "Claude Code is 2.1.6." };
+const after = (row: HarnessUpdate) => ({ harnesses: [row, codex, gemini], checkedAt: Date.now() });
+const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("an agent's Update runs at once: Updating… with nothing to press, then Updated with no action, and the row goes after its beat", async () => {
 	localStorage.setItem("hotline.updates.open", "1");
+	timing.beat = 40;
 	let finish: (row: HarnessUpdate) => void = () => {};
 	answer = () => new Promise((resolve) => (finish = resolve));
 	await mount();
 	await act(async () => button(row("Claude Code"), "Update")!.click());
 	expect(sent.at(-1)).toEqual({ cmd: "harness.update", params: { backendId: "claude-acp" } });
 	expect(row("Claude Code").textContent).toContain("Updating…");
-	expect(line().textContent).toBe("2 updates available");
-	await act(async () => finish({ ...claude, state: "updated", version: "2.1.6", canUpdate: false, detail: "Claude Code is 2.1.6." }));
-	expect(row("Claude Code").textContent).toContain("Updated");
+	expect(row("Claude Code").querySelector("button")).toBeNull();
+	listed = after(current);
+	await act(async () => finish(current));
+	// The desk's list is read again after the update, and says it is current.
+	expect(sent.at(-1)?.cmd).toBe("harness.updates");
+	expect(row("Claude Code").querySelector(".rail-updates-name")?.textContent).toBe("Claude Code 2.1.6 · Updated");
 	expect(row("Claude Code").textContent).toContain("Teammates pick it up on their next start");
-	expect(button(row("Claude Code"), "Update")).toBeUndefined();
+	expect(row("Claude Code").querySelector("button")).toBeNull();
+	// Only Hotline still waits, and the line counts only that.
 	expect(line().textContent).toBe("1 update available");
+	await act(async () => tick(80));
+	expect(container.querySelector('li[aria-label="Claude Code"]')).toBeNull();
+	expect(line().textContent).toBe("1 update available");
+	timing.beat = 4_000;
+});
+
+test("with nothing else waiting the line says what was updated, then the notice goes by itself", async () => {
+	timing.beat = 40;
+	status = hotline({ available: null });
+	listed = { harnesses: [claude, codex], checkedAt: Date.now() };
+	answer = async () => current;
+	await mount();
+	expect(line().textContent).toBe("1 update available");
+	await act(async () => line().click());
+	listed = after(current);
+	await act(async () => button(row("Claude Code"), "Update")!.click());
+	await act(async () => {});
+	expect(line().textContent).toBe("Claude Code updated");
+	await act(async () => tick(80));
+	expect(notice()).toBeNull();
+	expect(container.querySelector(".rail-updates-line")).toBeNull();
+	timing.beat = 4_000;
+});
+
+test("an update the desk read back at the old version says so and offers Retry, not Updated", async () => {
+	localStorage.setItem("hotline.updates.open", "1");
+	const unmoved: HarnessUpdate = { ...claude, state: "updated", detail: "Claude Code is 2.1.3." };
+	answer = async () => unmoved;
+	await mount();
+	listed = after(unmoved);
+	await act(async () => button(row("Claude Code"), "Update")!.click());
+	await act(async () => {});
+	expect(row("Claude Code").textContent).toContain("Still 2.1.3 after updating");
+	expect(row("Claude Code").textContent).not.toContain("Updated");
+	expect(button(row("Claude Code"), "Retry")).toBeDefined();
+	expect(line().textContent).toBe("2 updates available");
+	expect(outcomeOf("2.1.3", unmoved)).toEqual({ kind: "stale", before: "2.1.3" });
+	expect(outcomeOf("2.1.3", current)).toEqual({ kind: "updated" });
+	// Moved, though something newer is out already: it did update.
+	expect(outcomeOf("2.1.3", { ...claude, version: "2.1.5", latest: "2.1.6" })).toEqual({ kind: "updated" });
+});
+
+test("Update cannot be pressed twice while it runs, for an agent or for Hotline", async () => {
+	localStorage.setItem("hotline.updates.open", "1");
+	answer = () => new Promise(() => {});
+	hold = true;
+	await mount();
+	const agent = button(row("Claude Code"), "Update")!;
+	const own = button(row("Hotline 0.50.1"), "Update")!;
+	await act(async () => {
+		agent.click();
+		agent.click();
+		own.click();
+		own.click();
+	});
+	expect(sent.filter((one) => one.cmd === "harness.update")).toHaveLength(1);
+	expect(asked.filter((one) => one.startsWith("download"))).toHaveLength(1);
+	expect(row("Hotline 0.50.1").querySelector("button")).toBeNull();
+	expect(row("Claude Code").querySelector("button")).toBeNull();
 });
 
 test("an agent's Update waits while a teammate on it works, says who, and runs when they stop", async () => {
@@ -236,8 +315,9 @@ test("an agent's Update waits while a teammate on it works, says who, and runs w
 	await act(async () => button(row("Claude Code"), "Cancel")!.click());
 	expect(button(row("Claude Code"), "Update")).toBeDefined();
 	await act(async () => button(row("Claude Code"), "Update")!.click());
+	listed = after(current);
 	await mount({ roster: team() });
-	expect(sent.at(-1)).toEqual({ cmd: "harness.update", params: { backendId: "claude-acp" } });
+	expect(sent.some((one) => one.cmd === "harness.update")).toBe(true);
 	expect(row("Claude Code").textContent).toContain("Teammates pick it up on their next start");
 });
 

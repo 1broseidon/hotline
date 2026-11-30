@@ -1,6 +1,6 @@
 import { startCall } from "../voice/call";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, ConfigChoice, ThreadId, ThreadSummary } from "../generated/contract";
+import type { Attachment, ThreadId, ThreadSummary } from "../generated/contract";
 import { carry } from "../serverFiles";
 import { sends, useReturned, useSends } from "../sends";
 import type { Refill } from "./Conversation";
@@ -27,7 +27,6 @@ import { Composer } from "./Composer";
 import { Transcript, type ThreadRef } from "./Transcript";
 import { LoopIn } from "./LoopIn";
 import { PaneHead, ThreadBand, ThreadNamed } from "./thread/Pane";
-import { useModelSay } from "./Pickers";
 import { SectionRule, StateLine, type Status, waitsOnPerson } from "./thread/Spine";
 import { RunPane } from "./thread/RunPane";
 import { HandoffPane } from "./thread/HandoffPane";
@@ -37,8 +36,6 @@ import { CallPane } from "./thread/CallPane";
 import { JobPane } from "./thread/JobPane";
 import { clockWords, threadFamily } from "../threadKinds";
 import { useInboxWork } from "../inbox";
-
-const NO_MODELS: ConfigChoice[] = [];
 
 /**
  * A thread in the conversation's place (owner's answer 3, 2026-11-29): one
@@ -58,7 +55,6 @@ export function ThreadPage({
 	onOpen,
 	onBack,
 	onOpenInboxItem,
-	models = NO_MODELS,
 }: {
 	open: ThreadRef;
 	/** Whose conversation the thread stands in. */
@@ -70,8 +66,6 @@ export function ThreadPage({
 	onBack(): void;
 	/** Opens an inbox item on the menu's inbox page: one the thread sent, or the one it was taken from. */
 	onOpenInboxItem(itemId: string): void;
-	/** The room's models, for the agent's mark in the crumb. */
-	models?: ConfigChoice[] | undefined;
 }) {
 	const teammate = { id: entry.persona.id, name: entry.persona.name, avatarHash: entry.persona.avatar?.hash };
 	const { rows: listed, reload } = useThreadRows(entry);
@@ -87,8 +81,7 @@ export function ThreadPage({
 	const inboxWork = useInboxWork(listedFor);
 	const working = turnRunning(owner, open.thread, row);
 	const key = `${open.thread.kind}:${open.thread.key}`;
-	const { mark } = useModelSay(entry, models);
-	const named = useMemo(() => ({ entry, mark }), [entry, mark]);
+	const named = useMemo(() => ({ entry }), [entry]);
 
 	return (
 		<ThreadNamed.Provider value={named}>

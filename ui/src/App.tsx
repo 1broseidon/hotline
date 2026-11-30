@@ -22,7 +22,9 @@ import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from 
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
 import { conversationLine, NamePill, type PillLine } from "./components/NamePill";
-import { useModelSay } from "./components/Pickers";
+import { useModelLine } from "./components/Pickers";
+import { AgentBadge } from "./ui/AgentBadge";
+import { agentMark } from "./ui/Mark";
 import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
@@ -768,7 +770,6 @@ export function App() {
 							onOpen={openThread}
 							onBack={backToConversation}
 							onOpenInboxItem={openInboxItem}
-							models={models}
 						/>
 					</ThreadPlace.Provider>
 				) : selected ? (
@@ -885,9 +886,10 @@ export function App() {
  * local desk or a remote one that is open.
  */
 /**
- * The conversation's pill: the teammate, a press opening its Settings, and
- * what runs it as the menu's Model row says it, a press opening the Model
- * page (trial, 2026-11-30).
+ * The conversation's pill: the teammate, a press opening its Settings, its
+ * agent's badge on the face, and, grown out on hover or keyboard focus, what
+ * runs it as the menu's Model row says it, a press opening the Model page
+ * (owner's pick, 2026-11-30: A and D together).
  */
 function TeammatePill({
 	entry,
@@ -902,8 +904,20 @@ function TeammatePill({
 	onSettings(): void;
 	onModel(): void;
 }) {
-	const model = useModelSay(entry, models);
-	return <NamePill entry={entry} title={entry.persona.name} line={line} hint="Settings" onPress={onSettings} model={model} onModel={onModel} />;
+	const words = useModelLine(entry, models);
+	const mark = agentMark(entry.persona.backendId, entry.session.currentModelId ?? entry.persona.modelId ?? "");
+	return (
+		<NamePill
+			entry={entry}
+			title={entry.persona.name}
+			line={line}
+			hint="Settings"
+			onPress={onSettings}
+			badge={<AgentBadge entry={entry} size={10} />}
+			model={{ mark, line: words }}
+			onModel={onModel}
+		/>
+	);
 }
 
 function DeskBand({ onAddDesk }: { onAddDesk(): void }) {

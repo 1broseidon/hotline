@@ -2036,6 +2036,27 @@ mod tests {
         }
     }
 
+    /// The tools of the newest session, once `at_least` have been built. A
+    /// change is answered when it is saved and the old session revoked; the
+    /// restart follows, at once or when the teammate's start gate is free.
+    async fn built(agents: &RetainingAgents, at_least: usize) -> TeammateTools {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let so_far = {
+                let tools = agents.tools.lock().unwrap();
+                if tools.len() >= at_least {
+                    return tools.last().cloned().unwrap();
+                }
+                tools.len()
+            };
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "only {so_far} of {at_least} sessions were built"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn persona_policy_update_over_live_desk_wire_revokes_old_tools() {
         let root = scratch();
@@ -2045,6 +2066,7 @@ mod tests {
 
         let agents = Arc::new(RetainingAgents::default());
         let room = Room::with_agents(log.clone(), Arc::new(TestKeys), agents.clone());
+        let gate = room.start_gate("ada");
         let vault = Arc::new(Vault::open(&root, log.clone()).unwrap());
         let desk = Desk {
             voice: crate::voice::Calls::new(
@@ -2073,6 +2095,9 @@ mod tests {
         let before = old_tools.call("list_teammates", &json!({})).await.unwrap();
         assert!(before.contains("bob"), "{before}");
 
+        // The start gate is busy, as it is when the teammate's inbox is being
+        // looked at: the change is answered with the restart still to come.
+        let busy = gate.lock_owned().await;
         let updated = client
             .call(
                 "persona.update",
@@ -2089,8 +2114,10 @@ mod tests {
             .await
             .expect_err("a policy update must revoke the retained handle");
         assert!(refused.to_lowercase().contains("revoked"), "{refused}");
+        assert_eq!(agents.tools.lock().unwrap().len(), 1, "no restart yet");
+        drop(busy);
 
-        let fresh_tools = agents.tools.lock().unwrap().last().cloned().unwrap();
+        let fresh_tools = built(&agents, 2).await;
         let after = fresh_tools
             .call("list_teammates", &json!({}))
             .await
@@ -2107,8 +2134,8 @@ mod tests {
             )
             .await;
         assert_eq!(configured["ok"], true, "{configured}");
-        let active_tools = agents.tools.lock().unwrap().last().cloned().unwrap();
-        let built = agents.tools.lock().unwrap().len();
+        let active_tools = built(&agents, 3).await;
+        let before = agents.tools.lock().unwrap().len();
         // A damaged vault makes sign-out fail. The request still revokes
         // authority and must not silently rebuild a usable session afterward.
         std::fs::create_dir_all(root.join("vault")).unwrap();
@@ -2123,12 +2150,12 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(agents.tools.lock().unwrap().len(), built);
+        assert_eq!(agents.tools.lock().unwrap().len(), before);
         std::fs::remove_file(root.join("vault/mcp")).unwrap();
         let retried = client
             .call("mcp.auth_sign_out", json!({ "serverId": "oauth" }))
             .await;
         assert_eq!(retried["ok"], true, "{retried}");
-        assert!(agents.tools.lock().unwrap().len() > built);
+        built(&agents, before + 1).await;
     }
 }

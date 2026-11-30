@@ -183,6 +183,44 @@ describe("the key and the pane", () => {
 		expect(container.querySelector("button.menu-key")?.getAttribute("aria-label")).toBe("Menu");
 	});
 
+	test("closing the menu puts focus back on what had it before it opened, as the old pane did", async () => {
+		const { MenuKey, MenuPane } = await import("../src/components/MenuPane");
+		const row = entry();
+		const window = (open: boolean) => (
+			<>
+				<MenuKey entry={row} roster={[row]} current={null} open={open} onToggle={() => {}} />
+				{open && (
+					<MenuPane
+						entry={row}
+						roster={[row]}
+						current={null}
+						width={300}
+						onWidth={() => {}}
+						overlay={false}
+						menuKey={null}
+						onConversation={() => {}}
+						onThread={() => {}}
+						onProcess={() => {}}
+						onAllThreads={() => {}}
+						onModel={() => {}}
+						onSettings={() => {}}
+						models={[]}
+						onSaid={() => {}}
+					/>
+				)}
+			</>
+		);
+		await act(async () => root.render(window(false)));
+		const key = container.querySelector<HTMLButtonElement>("button.menu-key")!;
+		key.focus();
+		await act(async () => root.render(window(true)));
+		await settle();
+		container.querySelector<HTMLElement>(".menu-pane button")!.focus();
+		expect(document.activeElement).not.toBe(key);
+		await act(async () => root.render(window(false)));
+		expect(document.activeElement).toBe(container.querySelector("button.menu-key"));
+	});
+
 	test("the pane is the teammate, the conversation and the threads going now as a tree, then its rows", async () => {
 		const { MenuPane } = await import("../src/components/MenuPane");
 		const picked: string[] = [];

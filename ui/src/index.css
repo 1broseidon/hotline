@@ -376,6 +376,10 @@
 	.band-row > .instrument {
 		pointer-events: none;
 	}
+	/* The menu's header is the teammate's face and name, not a control: it drags too. */
+	.band-row > .menu-head {
+		pointer-events: none;
+	}
 	/* ------------------------------------------------------------- refusal
 	 * A refusal is a row on the danger fill: the glyph, one sentence of ours,
 	 * and a disclosure for whoever wants the words behind it. */

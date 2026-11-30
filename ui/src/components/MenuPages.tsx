@@ -4,7 +4,8 @@ import { awaitingSubagents, isWorking } from "../activity";
 import { usePeople } from "../avatars";
 import { withTurns } from "../dock";
 import { useInbox, useInboxWork } from "../inbox";
-import type { MenuPage } from "../menu";
+import { type MenuPage, useFocusReturn } from "../menu";
+import { MENU_ID } from "./MenuPane";
 import { refreshRoomRead } from "../roomReads";
 import { nameIn, useJobs, useThreadRows } from "../threadRows";
 import { Band } from "../ui/Band";
@@ -68,6 +69,8 @@ export function MenuPageView({
 }) {
 	const { persona, session } = entry;
 	const people = usePeople(roster);
+	// Back lands on the menu's first row, the row a page opened from having gone with the menu's root.
+	useFocusReturn(() => document.getElementById(MENU_ID)?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])"));
 	switch (page.kind) {
 		case "model":
 			return <ModelPageFor entry={entry} models={models} menuKey={menuKey} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;

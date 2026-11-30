@@ -194,3 +194,22 @@ export function useSlimWindow(): boolean {
 	}, []);
 	return slim;
 }
+
+/** Closing a menu or a page puts focus back where it was before it opened,
+ * the way a menu does; when that is gone with it, on what `fallback` names. */
+export function useFocusReturn(fallback?: () => HTMLElement | null | undefined) {
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what had focus is read once, when it opens.
+	useEffect(() => {
+		const before = document.activeElement as HTMLElement | null;
+		return () => {
+			if (before?.isConnected && before !== document.body) {
+				before.focus();
+				return;
+			}
+			// The element it came from went with it: wait for what replaces it.
+			requestAnimationFrame(() => {
+				if (document.activeElement === null || document.activeElement === document.body) fallback?.()?.focus();
+			});
+		};
+	}, []);
+}

@@ -155,9 +155,10 @@ export function App() {
 	 * stays open beside the conversation until it is closed, and the window
 	 * remembers; where it would leave the conversation too narrow it lies over
 	 * it for a moment instead, and that is never remembered (A5). */
-	const [menuOpen, setMenuOpen] = useState(loadMenuOpen);
+	// A page waiting on arrival (Edit on another desk's teammate) opens the menu it lives in.
+	const [menuOpen, setMenuOpen] = useState(() => loadMenuOpen() || page !== null);
 	useEffect(() => saveMenuOpen(menuOpen), [menuOpen]);
-	const [slimOpen, setSlimOpen] = useState(false);
+	const [slimOpen, setSlimOpen] = useState(() => page !== null);
 	const slim = useSlimWindow();
 	/* The rail: how wide you dragged it, whether it is down to faces, and whether you closed it. */
 	const [railSize, setRailSize] = useRailSize();

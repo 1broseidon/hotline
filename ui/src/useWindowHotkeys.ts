@@ -91,7 +91,7 @@ export function useWindowHotkeys({
 					closePane();
 					return;
 				}
-				const typing = (event.target as HTMLElement | null)?.closest("textarea, input") != null;
+				const typing = (event.target as HTMLElement | null)?.closest("textarea, input:not([type=range], [type=checkbox], [type=radio])") != null;
 				if (typing) return;
 				// One step at a time: a page of the menu back to the menu, then the menu away, then the
 				// thread in the conversation's place back to the conversation, then the command's card.

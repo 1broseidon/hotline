@@ -4238,12 +4238,9 @@
 		position: relative;
 		z-index: 2;
 	}
-	/* Its bands, the menu's own and its pages', are as tall as the
-	 * conversation's, so the menu's key stands on their middle line wherever
-	 * it is (MenuKey). */
-	.menu-pane .band {
-		height: 56px;
-	}
+	/* Its bands, the menu's own and its pages', are the window's one 40px
+	 * top line, as the conversation's is, so the menu's key stands on their
+	 * middle line wherever it is (MenuKey). */
 	/* A thread in the conversation's place is drawn on the pane's skeleton
 	 * (pane-spine.css), its column set in from both sides to stand where the
 	 * conversation's does, so the brief, the steps and the words line up with
@@ -4434,24 +4431,28 @@
 		}
 	}
 	/* The name pill: the face, the name or a thread's title, and what must
-	 * not be missed under it, centred over the column (NamePill.tsx). The
-	 * phone's pill (44pt high, a 32pt face, 17pt name, 12pt line, 6 and 16pt
-	 * in from its ends, 9pt between) at a pointer's scale: 40px high, a 28px
-	 * face, the 15px name and the 12px line of the desk's type scale. */
+	 * not be missed beside it, centred over the column (NamePill.tsx). It
+	 * stands on the window's one top line with its other keys (owner,
+	 * 2026-11-30: one calm strip), at their scale: 28px high, a 20px face,
+	 * the band's 13px words on one line. The band's one shape: raised and
+	 * opaque, edged with a hairline, without the float shadow. */
 	.name-pill {
 		display: flex;
 		min-width: 0;
 		max-width: 100%;
-		height: 40px;
+		height: 28px;
 		align-items: center;
-		gap: 8px;
-		padding: 0 15px 0 6px;
-		border-radius: 20px;
+		gap: 7px;
+		padding: 0 12px 0 4px;
+		border-radius: 14px;
 		color: var(--ink);
 		text-align: left;
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line);
 	}
 	.name-pill:not(:has(.name-pill-face)) {
-		padding-left: 15px;
+		padding-left: 12px;
 	}
 	.name-pill-face {
 		position: relative;
@@ -4462,8 +4463,8 @@
 		position: absolute;
 		right: -2px;
 		bottom: -1px;
-		width: 10px;
-		height: 10px;
+		width: 8px;
+		height: 8px;
 		border-radius: 50%;
 		background: var(--accent);
 		box-shadow: 0 0 0 2px var(--raised);
@@ -4471,7 +4472,8 @@
 	.name-pill-words {
 		display: flex;
 		min-width: 0;
-		flex-direction: column;
+		align-items: baseline;
+		gap: 6px;
 	}
 	.name-pill-title,
 	.name-pill-line {
@@ -4480,11 +4482,12 @@
 		white-space: nowrap;
 	}
 	.name-pill-title {
-		font-size: var(--text-lg);
+		font-size: var(--text-md);
 		line-height: 18px;
 		font-weight: 600;
 	}
 	.name-pill-line {
+		flex: none;
 		font-size: var(--text-sm);
 		line-height: 15px;
 		color: var(--ink-3);
@@ -4503,7 +4506,7 @@
 	 * it drags the window, and only the teammate takes a press. */
 	.name-crumb {
 		gap: 6px;
-		padding-left: 4px;
+		padding-left: 2px;
 	}
 	.band-zone > .name-crumb {
 		pointer-events: none;
@@ -4515,12 +4518,12 @@
 		display: flex;
 		min-width: 0;
 		max-width: 45%;
-		height: 32px;
+		height: 24px;
 		flex: none;
 		align-items: center;
-		gap: 8px;
+		gap: 7px;
 		padding: 0 6px 0 2px;
-		border-radius: 16px;
+		border-radius: 12px;
 		color: var(--ink-2);
 		pointer-events: auto;
 		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
@@ -4535,7 +4538,7 @@
 	.name-crumb-name {
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--text-lg);
+		font-size: var(--text-md);
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -4549,7 +4552,7 @@
 	.name-crumb-title {
 		min-width: 0;
 		overflow: hidden;
-		font-size: var(--text-lg);
+		font-size: var(--text-md);
 		font-weight: 600;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -4572,13 +4575,13 @@
 			transition: none;
 		}
 	}
-	/* A floating band (Band floating): no bar behind it, taller for the
-	 * pill and its keys, and its row three places, the pill centred between two sides
+	/* A floating band (Band floating): no bar behind it, the window's
+	 * 40px top line, and its row three places, the pill centred between two sides
 	 * that keep the same room, the window's own controls' included, so it
 	 * stays centred and shortens before it reaches a key. The sides drag the
 	 * window; only what stands in them takes a press. */
 	.band-float {
-		height: 56px;
+		height: 40px;
 	}
 	/* A floating band's keys: as tall as the pill. */
 	.band-float .band-row {
@@ -4822,15 +4825,24 @@
 	/* The count key at the band's right, in the pill's shape: the running
 	 * threads, the menu's mark, and an amber mark on its corner while a
 	 * thread waits on the person. */
+	/* Flat, as the window's other band keys are (the rail's key, a page's
+	 * Back): no fill at rest, the hover fill under a hand. Round, with the
+	 * glyph 6px in from its right end, the count left of it. */
 	.menu-key {
 		position: relative;
-		height: 40px;
-		gap: 7px;
-		padding: 0 14px;
-		border-radius: 20px;
+		height: 28px;
+		min-width: 28px;
+		gap: 5px;
+		padding: 0 6px;
+		border-radius: 14px;
+		color: var(--ink-2);
+	}
+	.menu-key:hover {
+		background: var(--fill-hover);
 		color: var(--ink);
 	}
 	.menu-key[aria-expanded="true"] {
+		background: var(--fill-active);
 		color: var(--ink);
 	}
 	.menu-key-count {
@@ -4840,8 +4852,8 @@
 	}
 	.menu-key-mark {
 		position: absolute;
-		top: 4px;
-		right: 7px;
+		top: 3px;
+		right: 3px;
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
@@ -4851,10 +4863,11 @@
 	 * corner of what holds the conversation and the menu, where the
 	 * conversation's band and a thread's put it, and where it stays over the
 	 * menu's band as the menu opens beside the conversation or over it.
-	 * Under the band's middle line, 10px in, as the floating band's keys. */
+	 * On the band's middle line (the window's top line, with the traffic
+	 * lights and the rail's key), 10px in, as the floating band's keys. */
 	.menu-key-host > .menu-key {
 		position: absolute;
-		top: 8px;
+		top: 6px;
 		right: 10px;
 		/* Over the menu where it lies over the conversation; a picture open full is over it (.full-view). */
 		z-index: 31;
@@ -4877,15 +4890,15 @@
 	 * the key stands at its right, 10px in from the card's edge, as it
 	 * stood in that row; as the card settles back into the band, so does it. */
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head) > .menu-key {
-		top: calc(5px + var(--chrome-drop, 0px));
+		top: calc(11px + var(--chrome-drop, 0px));
 		right: 15px;
 	}
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head[data-face]) > .menu-key {
 		/* The card's top row is 36px there, the key centred on it. */
-		top: calc(3px + var(--chrome-drop, 0px));
+		top: calc(9px + var(--chrome-drop, 0px));
 	}
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head > .call-bar[data-folding]) > .menu-key {
-		top: 0;
+		top: 6px;
 		right: 8px;
 	}
 	.menu-key-host:not([data-menu-open]) .conversation .call-head > .band .band-row {
@@ -4933,8 +4946,8 @@
 	}
 	.menu-key[aria-expanded="true"] .menu-key-count {
 		max-width: 0;
-		/* The key's 7px gap goes with it. */
-		margin-right: -7px;
+		/* The key's 5px gap goes with it. */
+		margin-right: -5px;
 		opacity: 0;
 	}
 	.menu-key[aria-expanded="true"] .menu-key-mark {
@@ -6149,13 +6162,16 @@
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */
 .conversation .tape-column {
-	padding-top: 72px;
+	padding-top: 64px;
 }
+/* Solid under the band's 40px line, so nothing reads under the pill and the
+ * keys, then fading to nothing over the next 24px: what scrolls goes under
+ * the band rather than touching it. The pane's own colour, under the
+ * teammate's light, which lies over it (.conversation[data-glow]::before). */
 .conversation .scroller::before {
 	height: 64px;
 	margin-bottom: -64px;
-	/* Solid where the window's own controls stand, thinning across the keys' row, as the phone's fade does under its status bar. */
-	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 22px, color-mix(in oklab, var(--canvas) 55%, transparent) 44px, transparent);
+	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 40px, transparent);
 }
 .thread-place .tape-column {
 	justify-content: flex-start;

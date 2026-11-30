@@ -67,7 +67,7 @@ export function NamePill({
 		>
 			{entry !== undefined && (
 				<span className="name-pill-face">
-					<Avatar id={entry.persona.id} name={entry.persona.name} size={28} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
+					<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
 					{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
 				</span>
 			)}
@@ -110,7 +110,7 @@ export function ThreadCrumb({
 				{entry !== undefined ? (
 					<>
 						<span className="name-pill-face">
-							<Avatar id={entry.persona.id} name={entry.persona.name} size={28} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
+							<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
 							{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
 						</span>
 						<span className="name-crumb-name">{entry.persona.name}</span>

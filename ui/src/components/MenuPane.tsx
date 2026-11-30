@@ -81,7 +81,7 @@ export function MenuKey({
 		<button
 			ref={key}
 			type="button"
-			className="control lifted menu-key"
+			className="control menu-key"
 			aria-label={label}
 			aria-expanded={open}
 			aria-controls={open ? MENU_ID : undefined}

@@ -65,7 +65,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .name-pill-who, .name-pill-model, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -4527,6 +4527,74 @@
 	.name-pill-line[data-tone="danger"] {
 		color: var(--danger);
 	}
+	/* The pill in two halves (trial, 2026-11-30), each a key of its own with
+	 * its own fill, as the crumb's teammate is: the teammate, opening its
+	 * Settings, then what runs it, the agent's mark and the model with its
+	 * effort in the pill's softer ink, opening the Model page. The pill
+	 * itself is words between them: it drags the window. Short of room the
+	 * model's words go first, the mark staying (`data-drop`, fitPill), then
+	 * the name shortens. */
+	.name-pill-split {
+		gap: 0;
+		padding: 0 2px;
+	}
+	.band-zone > .name-pill-split {
+		pointer-events: none;
+	}
+	.name-pill-split:hover {
+		background: var(--raised);
+	}
+	.name-pill-who,
+	.name-pill-model {
+		display: flex;
+		min-width: 0;
+		height: 24px;
+		align-items: center;
+		border-radius: 12px;
+		pointer-events: auto;
+		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
+	}
+	.name-pill-who {
+		gap: 7px;
+		padding: 0 8px 0 2px;
+		color: var(--ink);
+		text-align: left;
+	}
+	.name-pill-model {
+		flex-shrink: 1000;
+		gap: 5px;
+		padding: 0 10px 0 7px;
+		font-size: var(--text-md);
+		line-height: 18px;
+		color: var(--ink-3);
+	}
+	.name-pill-who:hover,
+	.name-pill-model:hover {
+		background: var(--fill-hover);
+	}
+	.name-pill-model:hover {
+		color: var(--ink-2);
+	}
+	.name-pill-model-words {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.name-pill-split[data-drop] .name-pill-model {
+		flex-shrink: 0;
+		padding: 0 7px;
+	}
+	.name-pill-split[data-drop] .name-pill-model-words,
+	.name-pill-split[data-drop] .name-pill-model:not(:has(.mark)) {
+		display: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.name-pill-who,
+		.name-pill-model {
+			transition: none;
+		}
+	}
 	/* A thread's pill is a crumb (ThreadCrumb): the teammate, a key of its
 	 * own inside the pill that goes back to the conversation, then the
 	 * thread's title and where it stands, quieter, on one line. The title
@@ -4570,6 +4638,10 @@
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* The agent's mark after the name, a little closer than the face, so it reads with the name. */
+	.name-crumb-back > .mark {
+		margin-left: -2px;
 	}
 	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
 	.name-crumb-sep {

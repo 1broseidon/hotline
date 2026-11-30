@@ -100,6 +100,106 @@ describe("the pill", () => {
 	});
 });
 
+describe("the pill's model half (trial, 2026-11-30)", () => {
+	let act: typeof import("react").act;
+	let root: Root;
+	let container: HTMLDivElement;
+	let teardown: () => Promise<void>;
+	beforeEach(async () => {
+		({ teardown } = installDom());
+		act = (await import("react")).act;
+		const { createRoot } = await import("react-dom/client");
+		container = document.createElement("div");
+		document.body.append(container);
+		root = createRoot(container);
+	});
+	afterEach(async () => {
+		await act(async () => root.unmount());
+		await teardown();
+	});
+	const model = { mark: "anthropic", line: "Opus 4.8 · High" };
+
+	test("has two keys: the name half opens Settings, the model half the Model page, each with its own tooltip", async () => {
+		const pressed: string[] = [];
+		await act(async () =>
+			root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Settings" onPress={() => pressed.push("settings")} model={model} onModel={() => pressed.push("model")} />),
+		);
+		const pill = container.querySelector<HTMLElement>(".name-pill.name-pill-split")!;
+		// The pill itself is words between its keys: it drags the window.
+		expect(pill.tagName).toBe("DIV");
+		const keys = [...pill.querySelectorAll<HTMLButtonElement>("button")];
+		expect(keys.map((key) => key.className)).toEqual(["name-pill-who", "name-pill-model"]);
+		const [who, half] = keys as [HTMLButtonElement, HTMLButtonElement];
+		expect(who.title).toBe("Settings");
+		expect(who.getAttribute("aria-label")).toBe("Goldie");
+		expect(half.title).toBe("Model");
+		expect(half.getAttribute("aria-label")).toBe("Model, Opus 4.8 · High");
+		expect(half.querySelector(".mark")).not.toBeNull();
+		expect(half.querySelector(".name-pill-model-words")?.textContent).toBe("Opus 4.8 · High");
+		await act(async () => who.click());
+		await act(async () => half.click());
+		await act(async () => who.click());
+		expect(pressed).toEqual(["settings", "model", "settings"]);
+	});
+
+	test("the status word stands after the name, before the model", async () => {
+		await act(async () =>
+			root.render(<NamePill entry={entry()} title="Goldie" line={{ text: "Error", tone: "danger" }} hint="Settings" onPress={() => {}} model={model} onModel={() => {}} />),
+		);
+		const words = [...container.querySelectorAll(".name-pill-title, .name-pill-line, .name-pill-model-words")].map((one) => one.textContent);
+		expect(words).toEqual(["Goldie", "Error", "Opus 4.8 · High"]);
+		expect(container.querySelector(".name-pill-who")?.getAttribute("aria-label")).toBe("Goldie, Error");
+	});
+
+	test("short of room it drops the model's words first, keeping the mark, and puts them back when the room returns", async () => {
+		const { fitPill } = await import("../src/components/NamePill");
+		await act(async () => root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Settings" onPress={() => {}} model={model} onModel={() => {}} />));
+		const pill = container.querySelector<HTMLElement>(".name-pill-split")!;
+		// The room the band gives the pill, and what each part needs: the words show only while the whole fits.
+		let room = 300;
+		const need = { pill: 220, words: 100, title: 50 };
+		const shown = () => !pill.hasAttribute("data-drop");
+		const sized = (element: Element, wants: () => number, has: () => number) => {
+			Object.defineProperty(element, "scrollWidth", { configurable: true, get: wants });
+			Object.defineProperty(element, "clientWidth", { configurable: true, get: has });
+		};
+		sized(pill, () => (shown() ? need.pill : need.pill - need.words), () => Math.min(room, shown() ? need.pill : need.pill - need.words));
+		sized(pill.querySelector(".name-pill-model-words")!, () => need.words, () => need.words);
+		sized(pill.querySelector(".name-pill-title")!, () => need.title, () => need.title);
+		fitPill(pill);
+		expect(shown()).toBe(true);
+		// The menu opens beside the conversation: no room for the words.
+		room = 180;
+		fitPill(pill);
+		expect(pill.hasAttribute("data-drop")).toBe(true);
+		expect(pill.querySelector(".name-pill-model .mark")).not.toBeNull();
+		// Narrower still, the words stay out (the name shortens in CSS).
+		room = 90;
+		fitPill(pill);
+		expect(pill.hasAttribute("data-drop")).toBe(true);
+		// The room comes back: the words with it.
+		room = 400;
+		fitPill(pill);
+		expect(shown()).toBe(true);
+		// And the CSS drops only the words, the mark kept, and gives the model half way before the name.
+		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+		expect(css).toMatch(/\.name-pill-split\[data-drop\] \.name-pill-model-words,\n\t\.name-pill-split\[data-drop\] \.name-pill-model:not\(:has\(\.mark\)\) \{\n\t\tdisplay: none;/);
+		expect(css).toMatch(/\.name-pill-model \{[^}]*flex-shrink: 1000;/);
+	});
+
+	test("in a thread's crumb only the agent's mark follows the name, no model words", async () => {
+		const { ThreadCrumb } = await import("../src/components/NamePill");
+		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} mark="anthropic" />));
+		const back = container.querySelector<HTMLButtonElement>("button.name-crumb-back")!;
+		expect(back.querySelector(".name-crumb-name + .mark")).not.toBeNull();
+		expect(container.querySelector(".name-pill-model-words")).toBeNull();
+		expect(container.textContent).not.toContain("Opus");
+		// No mark known, none drawn.
+		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} mark={null} />));
+		expect(container.querySelector(".mark")).toBeNull();
+	});
+});
+
 describe("the floating band", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";

@@ -158,7 +158,7 @@ async fn antigravitys_results_come_from_raw_output_when_content_is_empty() {
 async fn another_agents_raw_output_is_not_its_result() {
     let (turn, _, _) = played("claude-acp", recorded(), StopReason::EndTurn).await;
     let results = results(&turn);
-    assert!(!results.is_empty());
+    assert_ne!(results, []);
     assert!(
         results.iter().all(|(_, _, output)| output.is_empty()),
         "{results:?}"

@@ -165,7 +165,7 @@ pub(super) fn quota_reset(said: &str, said_at: i64) -> Option<i64> {
     let rest = rest.strip_prefix(QUOTA_BODY)?.strip_prefix(' ')?;
     let when = rest.strip_suffix('.')?;
     if let Some(delay) = when.strip_prefix(RESETS_IN) {
-        return Some(said_at.checked_add(duration_seconds(delay)?.checked_mul(1000)?)?);
+        return said_at.checked_add(duration_seconds(delay)?.checked_mul(1000)?);
     }
     let stamp = when.strip_prefix(RESETS_ON)?;
     let at = chrono::NaiveDateTime::parse_from_str(stamp, "%b %d, %Y %H:%M UTC").ok()?;

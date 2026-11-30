@@ -604,9 +604,13 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
             .filter(|value| !value.is_empty())
     };
 
-    if let Some(command) =
-        input("command").or_else(|| input(super::antigravity::COMMAND_LINE).filter(|_| antigravity))
-    {
+    // Antigravity runs its `CommandLine`, whatever else the input carries.
+    let command = if antigravity {
+        input(super::antigravity::COMMAND_LINE).or_else(|| input("command"))
+    } else {
+        input("command")
+    };
+    if let Some(command) = command {
         return format!("Run {}", clip(command, TITLE_CHARS));
     }
     if let Some(address) = input(super::antigravity::URL).filter(|_| antigravity) {
@@ -1403,6 +1407,23 @@ mod describe_request_tests {
         assert_eq!(
             fetch("https://xn--bcher-kva.example/"),
             "Fetch xn--bcher-kva.example — https://xn--bcher-kva.example/"
+        );
+    }
+
+    #[test]
+    fn an_antigravity_request_carrying_both_shows_the_command_line_it_runs() {
+        let both = serde_json::json!({ "CommandLine": "rm -rf build", "command": "ls" });
+        assert_eq!(
+            card(super::super::antigravity::ANTIGRAVITY, both.clone()),
+            "Run rm -rf build"
+        );
+        assert_eq!(card("claude-acp", both), "Run ls");
+        assert_eq!(
+            card(
+                super::super::antigravity::ANTIGRAVITY,
+                serde_json::json!({ "command": "ls" })
+            ),
+            "Run ls"
         );
     }
 

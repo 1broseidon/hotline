@@ -35,21 +35,26 @@ export function conversationLine(connection: Connection, entry: RosterEntry): Pi
 	return null;
 }
 
-/** What runs the teammate, as the pill's grown half says it: the agent's mark, then the model and its effort. */
+/** What runs the teammate, as the grown pill's second line says it: the agent's mark, then the model and its effort. */
 export type PillModel = { mark: string | null; line: string };
 
 /** How long the pointer rests on the pill before it grows, and is away before it shrinks: passing over the top line does not make it flash. */
 export const GROW_AFTER = 60;
 export const SHRINK_AFTER = 150;
+/** The room the grown pill keeps either side of its second line. */
+const ISLAND_PAD = 4;
 
 /**
- * Where the grown pill goes: to the right, the name staying under the
- * pointer, when the band has the room before its keys (the menu's key, the
- * window's controls) and the conversation's edge; else moved left by only
- * as much as it lacks, and past that its words shorten. Read off the band
- * as it stands, never a fixed width.
+ * How the grown pill stands in the band: as wide as its wider line, grown
+ * out evenly either side of where it rests so nothing on its first line
+ * moves (`grow`, each side), and moved sideways only when one side of the
+ * band has not the room before its keys (the menu's key, the window's
+ * controls) or the conversation's edge (`shift`), by just what it lacks.
+ * Wider than the band's whole room, it takes all of it, centred there, and
+ * its second line shortens (`width`). Read off the band as it stands, never
+ * a fixed width.
  */
-export function growRoom(pill: HTMLElement, wants: number, shifted: number): { more: number; shift: number } {
+export function growRoom(pill: HTMLElement, wants: number, shifted: number): { grow: number; shift: number; width: number } {
 	const row = pill.closest(".band-row");
 	const edge = (zone: Element | null | undefined, side: "left" | "right") => {
 		if (zone == null) return side === "right" ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
@@ -65,25 +70,28 @@ export function growRoom(pill: HTMLElement, wants: number, shifted: number): { m
 	const right = edge(zones.find((zone) => zone.classList.contains("band-zone-right")), "right");
 	const left = edge(zones.find((zone) => zone.classList.contains("band-zone-left")), "left");
 	const box = pill.getBoundingClientRect();
-	// Where it rests, whatever it is moved left by now.
-	const restLeft = box.left + shifted;
-	const restRight = box.right + shifted;
-	const roomRight = Math.max(0, right - restRight);
-	if (wants <= roomRight) return { more: wants, shift: 0 };
-	const shift = Math.max(0, Math.min(wants - roomRight, restLeft - left));
-	return { more: Math.min(wants, roomRight + shift), shift };
+	// Where it rests, whatever it is moved by now.
+	const restLeft = box.left - shifted;
+	const restWidth = box.right - box.left;
+	const centre = restLeft + restWidth / 2;
+	const room = right - left;
+	const width = Math.min(Math.max(restWidth, wants), Math.max(restWidth, room));
+	const grow = (width - restWidth) / 2;
+	const at = width >= room ? left + room / 2 : Math.min(Math.max(centre, left + width / 2), right - width / 2);
+	return { grow, shift: Number.isFinite(at) ? at - centre : 0, width };
 }
 
 /**
  * The pill: the teammate's face, blinking while it works, its name or the
  * thread's title, and the line beside it when there is one. A press does what
  * `hint` says; it is a key, never a drag region. Given a `model`, it rests
- * the same and grows (owner's pick, 2026-11-30: A) while the pointer is on
- * it or the keyboard is in it: out to the right, its left edge kept so the
- * name never moves under the pointer, to say the agent's mark and the model
- * with its effort, quieter, a key of its own that opens the Model page. A
- * click does not keep it grown; only the keyboard's focus does. `badge` is
- * the agent's mark on the face's corner (D).
+ * the same and grows (owner, 2026-11-30: as the phone's island) while the
+ * pointer is on it or the keyboard is in it: out evenly on both sides and
+ * down into a rounded shape of two lines, its first line where it rested,
+ * and under it the agent's mark and the model with its effort, quieter, a
+ * key of its own that opens the Model page. It lies over the conversation
+ * and moves nothing. A click does not keep it grown; only the keyboard's
+ * focus does.
  */
 export function NamePill({
 	entry,
@@ -91,7 +99,6 @@ export function NamePill({
 	line,
 	hint,
 	onPress,
-	badge,
 	model,
 	onModel,
 }: {
@@ -103,9 +110,7 @@ export function NamePill({
 	/** Its tooltip, two or three words: what a press does. */
 	hint: string;
 	onPress(): void;
-	/** The agent's badge, on the face's corner. */
-	badge?: ReactNode;
-	/** What runs the teammate, as the menu's Model row says it, shown as the pill grows. */
+	/** What runs the teammate, as the menu's Model row says it, on the grown pill's second line. */
 	model?: PillModel | undefined;
 	/** Opens the menu on the Model page. */
 	onModel?: (() => void) | undefined;
@@ -128,23 +133,23 @@ export function NamePill({
 	useEffect(() => () => {
 		if (timer.current !== null) clearTimeout(timer.current);
 	}, []);
-	// How far it grows, and whether it moves left to, read as it opens and whenever its words change.
+	// How far it grows and whether it moves, read as it opens and whenever its words change.
 	const shifted = useRef(0);
 	const words = model?.line;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the words change what it grows by.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the words change what it grows to.
 	useLayoutEffect(() => {
 		const element = pill.current;
 		if (element === null || !open) return;
-		// The half's whole width, its words unshortened, whatever room it was given before.
-		const half = element.querySelector<HTMLElement>(".name-pill-model");
-		if (half !== null) half.style.maxWidth = "none";
-		// Rounded up: a word a fraction of a pixel short would end in an ellipsis.
-		const wants = Math.ceil(half?.getBoundingClientRect().width ?? 0);
-		if (half !== null) half.style.maxWidth = "";
-		const { more, shift } = growRoom(element, wants, shifted.current);
+		// The second line's whole width, its words unshortened, rounded up: a word a fraction of a pixel short would end in an ellipsis.
+		const second = element.querySelector<HTMLElement>(".name-pill-model");
+		if (second !== null) second.style.maxWidth = "none";
+		const wants = Math.ceil(second?.getBoundingClientRect().width ?? 0) + 2 * ISLAND_PAD;
+		if (second !== null) second.style.maxWidth = "";
+		const { grow, shift, width } = growRoom(element, wants, shifted.current);
 		shifted.current = shift;
-		element.style.setProperty("--more", `${more}px`);
-		element.style.setProperty("--shift", `${-shift}px`);
+		element.style.setProperty("--grow", `${grow}px`);
+		element.style.setProperty("--shift", `${shift}px`);
+		element.style.setProperty("--line-room", `${width - 2 * ISLAND_PAD}px`);
 	}, [open, words]);
 	const label = [title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ");
 	const who = (
@@ -152,7 +157,6 @@ export function NamePill({
 			{entry !== undefined && (
 				<span className="name-pill-face">
 					<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
-					{badge}
 					{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
 				</span>
 			)}
@@ -174,7 +178,7 @@ export function NamePill({
 		);
 	}
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: the pointer only grows and shrinks it; its two halves are the keys, and the keyboard reaches both.
+		// biome-ignore lint/a11y/noStaticElementInteractions: the pointer only grows and shrinks it; its two lines are the keys, and the keyboard reaches both.
 		<div
 			ref={pill}
 			className="lifted name-pill name-pill-split"
@@ -192,12 +196,10 @@ export function NamePill({
 			<button type="button" className="name-pill-who" aria-label={label} title={hint} onClick={onPress}>
 				{who}
 			</button>
-			<span className="name-pill-more">
-				<button type="button" className="name-pill-model" aria-label={`Model, ${model.line}`} title="Model" tabIndex={open ? 0 : -1} onClick={onModel}>
-					{model.mark !== null && <Mark id={model.mark} size={14} />}
-					<span className="name-pill-model-words">{model.line}</span>
-				</button>
-			</span>
+			<button type="button" className="name-pill-model" aria-label={`Model, ${model.line}`} title="Model" tabIndex={open ? 0 : -1} onClick={onModel}>
+				{model.mark !== null && <Mark id={model.mark} size={14} />}
+				<span className="name-pill-model-words">{model.line}</span>
+			</button>
 		</div>
 	);
 }
@@ -205,8 +207,7 @@ export function NamePill({
 /**
  * A thread's pill, as a crumb (owner, 2026-11-30): the teammate's face and
  * name, the way back to the conversation, then the thread's title and where
- * it stands, quieter, on one line, the title giving way first. The face
- * wears the agent's badge, as the conversation's pill's does. Only the
+ * it stands, quieter, on one line, the title giving way first. Only the
  * teammate takes a press; the rest is words, and drags the window as the
  * band's empty room does.
  */
@@ -215,15 +216,12 @@ export function ThreadCrumb({
 	title,
 	standing,
 	onBack,
-	badge,
 }: {
 	/** Whose thread it is; a thread drawn with no teammate named has an arrow back instead. */
 	entry?: RosterEntry | undefined;
 	title: string;
 	standing: PillLine;
 	onBack(): void;
-	/** The agent's badge on the face's corner, as the conversation's pill has it. */
-	badge?: ReactNode;
 }) {
 	const blinking = entry !== undefined && faceBlinks(entry);
 	const working = entry !== undefined && isWorking(entry.session);
@@ -234,7 +232,6 @@ export function ThreadCrumb({
 					<>
 						<span className="name-pill-face">
 							<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
-							{badge}
 							{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
 						</span>
 						<span className="name-crumb-name">{entry.persona.name}</span>

@@ -228,11 +228,12 @@ export function useModelChoices({
 
 /**
  * What runs the teammate as the menu's Model row says it ("Opus 5.5 ·
- * High"), for the band's pill: the same reading, nothing asked of the desk
- * that the row does not ask.
+ * High"), and the model it names, for the band's pill: the same reading,
+ * nothing asked of the desk that the row does not ask.
  */
-export function useModelLine(entry: RosterEntry, models: ConfigChoice[]): string {
-	return modelWords(useModelChoices({ entry, models, onSaid: () => {} }).choices).line;
+export function useModelLine(entry: RosterEntry, models: ConfigChoice[]): { line: string; modelId: string } {
+	const { choices } = useModelChoices({ entry, models, onSaid: () => {} });
+	return { line: modelWords(choices).line, modelId: choices.modelId };
 }
 
 /**

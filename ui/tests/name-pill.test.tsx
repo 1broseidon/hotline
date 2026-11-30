@@ -100,7 +100,7 @@ describe("the pill", () => {
 	});
 });
 
-describe("the pill that grows to say the model, and the agent's badge (owner's pick, 2026-11-30: A and D)", () => {
+describe("the pill that grows as the phone's island to say the model (owner, 2026-11-30)", () => {
 	let act: typeof import("react").act;
 	let root: Root;
 	let container: HTMLDivElement;
@@ -118,7 +118,14 @@ describe("the pill that grows to say the model, and the agent's badge (owner's p
 		await act(async () => root.unmount());
 		await teardown();
 	});
-	const model = { mark: "anthropic", line: "Opus 4.8 · High" };
+	const model = { mark: "anthropic", line: "Claude Opus 5.5 · High" };
+	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+	// Every block standing for the selector alone (not one it shares with another).
+	const rule = (selector: string) =>
+		[...css.matchAll(new RegExp(`\\n\\t${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`, "g"))]
+			.filter((found) => css[(found.index ?? 0) - 1] !== ",")
+			.map((found) => found[1])
+			.join("");
 	const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
 	const pill = () => container.querySelector<HTMLElement>(".name-pill.name-pill-split")!;
 	const grown = () => pill().hasAttribute("data-open");
@@ -128,32 +135,44 @@ describe("the pill that grows to say the model, and the agent's badge (owner's p
 	async function draw(pressed: string[] = []) {
 		const { GROW_AFTER, SHRINK_AFTER } = await import("../src/components/NamePill");
 		await act(async () =>
-			root.render(
-				<NamePill
-					entry={entry()}
-					title="Goldie"
-					line={null}
-					hint="Settings"
-					onPress={() => pressed.push("settings")}
-					badge={<span className="face-badge" title="Claude Code" />}
-					model={model}
-					onModel={() => pressed.push("model")}
-				/>,
-			),
+			root.render(<NamePill entry={entry()} title="Quill" line={null} hint="Settings" onPress={() => pressed.push("settings")} model={model} onModel={() => pressed.push("model")} />),
 		);
 		return { GROW_AFTER, SHRINK_AFTER };
 	}
 
-	test("rests as the face and the name, the face wearing the agent's badge, and the model's half out of reach", async () => {
+	test("rests as the face and the name alone, its second line out of sight and out of reach", async () => {
 		await draw();
 		expect(grown()).toBe(false);
-		// The pill itself is words between its keys.
 		expect(pill().tagName).toBe("DIV");
-		expect(pill().querySelector(".name-pill-face .face-badge")?.getAttribute("title")).toBe("Claude Code");
-		const half = pill().querySelector<HTMLButtonElement>(".name-pill-more > button.name-pill-model")!;
-		expect(half.tabIndex).toBe(-1);
-		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-		expect(css).toMatch(/\.name-pill-split:not\(\[data-open\]\) \.name-pill-more \{\n\t\tvisibility: hidden;/);
+		expect(pill().querySelector(".name-pill-who .name-pill-title")?.textContent).toBe("Quill");
+		expect(pill().querySelector<HTMLButtonElement>("button.name-pill-model")!.tabIndex).toBe(-1);
+		expect(rule(".name-pill-model")).toContain("visibility: hidden;");
+		// No badge on any face: the faces are the teammates' own.
+		expect(container.querySelector(".face-badge")).toBeNull();
+		expect(css).not.toContain(".face-badge");
+	});
+
+	test("grown, it is two lines: the face and the name where they rested, and under them, centred, the mark and the model", async () => {
+		await draw();
+		const [first, second] = [...pill().children] as [HTMLElement, HTMLElement];
+		expect(first.className).toBe("name-pill-who");
+		expect(second.className).toBe("name-pill-model");
+		expect(second.querySelector(".mark")).not.toBeNull();
+		expect(second.querySelector(".name-pill-model-words")?.textContent).toBe("Claude Opus 5.5 · High");
+		// The second line lies under the first, centred, out of the band's flow.
+		const line = rule(".name-pill-model");
+		for (const said of ["position: absolute;", "top: 28px;", "left: 50%;", "transform: translateX(-50%);", "max-width: var(--line-room, none);"]) expect(line).toContain(said);
+		// The shape grows the same either side and down, round with it; the pill's own box does not change, so the first line stays put.
+		const open = rule(".name-pill-split[data-open]::before");
+		expect(open).toContain("right: calc(-1 * var(--grow));");
+		expect(open).toContain("left: calc(-1 * var(--grow));");
+		expect(open).toContain("bottom: -26px;");
+		expect(open).toContain("border-radius: 20px;");
+		expect(rule(".name-pill-split[data-open]")).toBe("\n\t\ttransform: translateX(var(--shift, 0px));\n\t");
+		expect(rule(".name-pill-split::before")).toMatch(/transition:\n\t\t\tleft var\(--island-time\)[^;]*right var\(--island-time\)[^;]*bottom var\(--island-time\)[^;]*border-radius var\(--island-time\)/);
+		expect(rule(".name-pill-split")).toContain("--island-time: 200ms;");
+		// Reduced motion: nothing grows, the second line is simply there.
+		expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n\t\t\.name-pill-split,\n\t\t\.name-pill-split::before,[^}]*transition: none;/);
 	});
 
 	test("grows a moment after the pointer arrives and shrinks a moment after it leaves", async () => {
@@ -174,16 +193,16 @@ describe("the pill that grows to say the model, and the agent's badge (owner's p
 		expect(grown()).toBe(false);
 	});
 
-	test("the keyboard in it keeps it grown, through both keys, until focus leaves it", async () => {
+	test("the keyboard in it keeps it grown, through both lines, until focus leaves it", async () => {
 		await draw();
 		const outside = document.createElement("button");
 		document.body.append(outside);
 		document.documentElement.dataset["input"] = "keys";
 		const who = pill().querySelector<HTMLButtonElement>("button.name-pill-who")!;
-		const half = pill().querySelector<HTMLButtonElement>("button.name-pill-model")!;
+		const second = pill().querySelector<HTMLButtonElement>("button.name-pill-model")!;
 		await act(async () => who.focus());
 		expect(grown()).toBe(true);
-		await act(async () => half.focus());
+		await act(async () => second.focus());
 		expect(grown()).toBe(true);
 		await act(async () => outside.focus());
 		expect(grown()).toBe(false);
@@ -210,26 +229,22 @@ describe("the pill that grows to say the model, and the agent's badge (owner's p
 		expect(pressed).toEqual(["settings", "model"]);
 	});
 
-	test("its two halves are two keys: the name opens Settings, the model the Model page, each with its own tooltip", async () => {
+	test("its two lines are two keys: the name opens Settings, the model the Model page, each with its own tooltip", async () => {
 		const pressed: string[] = [];
 		await draw(pressed);
-		const keys = [...pill().querySelectorAll<HTMLButtonElement>("button")];
-		expect(keys.map((key) => key.className)).toEqual(["name-pill-who", "name-pill-model"]);
-		const [who, half] = keys as [HTMLButtonElement, HTMLButtonElement];
+		const [who, second] = [...pill().querySelectorAll<HTMLButtonElement>("button")] as [HTMLButtonElement, HTMLButtonElement];
 		expect(who.title).toBe("Settings");
-		expect(who.getAttribute("aria-label")).toBe("Goldie");
-		expect(half.title).toBe("Model");
-		expect(half.getAttribute("aria-label")).toBe("Model, Opus 4.8 · High");
-		expect(half.querySelector(".mark")).not.toBeNull();
-		expect(half.querySelector(".name-pill-model-words")?.textContent).toBe("Opus 4.8 · High");
+		expect(who.getAttribute("aria-label")).toBe("Quill");
+		expect(second.title).toBe("Model");
+		expect(second.getAttribute("aria-label")).toBe("Model, Claude Opus 5.5 · High");
 		await act(async () => who.click());
-		await act(async () => half.click());
+		await act(async () => second.click());
 		expect(pressed).toEqual(["settings", "model"]);
 	});
 
-	test("grows to the right where the band has room, else moves left by only what it lacks", async () => {
+	test("grows evenly either side where the band has room, else moves over by only what one side lacks, and past the whole room takes all of it", async () => {
 		const { growRoom } = await import("../src/components/NamePill");
-		// A band: its left side's room ends at 100, its right side's at 500 (past it, the menu's key); the pill rests at 250–350.
+		// A band: its left side's room starts at 100, its right side's ends at 500 (past it, the menu's key).
 		const row = document.createElement("div");
 		row.className = "band-row";
 		const left = Object.assign(document.createElement("div"), { className: "band-zone band-zone-left" });
@@ -244,43 +259,40 @@ describe("the pill that grows to say the model, and the agent's badge (owner's p
 		document.body.append(row);
 		zone.append(container);
 		await draw();
-		box(pill(), 250, 350);
-		expect(growRoom(pill(), 120, 0)).toEqual({ more: 120, shift: 0 });
-		expect(growRoom(pill(), 180, 0)).toEqual({ more: 180, shift: 30 });
+		// At rest 260–340, centred at 300.
+		box(pill(), 260, 340);
+		// Room either side: it grows 50 each way and does not move, the first line within a pixel of where it was.
+		expect(growRoom(pill(), 180, 0)).toEqual({ grow: 50, shift: 0, width: 180 });
+		// A second line no wider than the pill: it does not grow sideways at all.
+		expect(growRoom(pill(), 60, 0)).toEqual({ grow: 0, shift: 0, width: 80 });
+		// Resting nearer the right: it moves left by just what the right lacks.
+		box(pill(), 380, 460);
+		expect(growRoom(pill(), 180, 0)).toEqual({ grow: 50, shift: -10, width: 180 });
 		// Already moved, it is measured from where it rests.
-		box(pill(), 220, 320);
-		expect(growRoom(pill(), 180, 30)).toEqual({ more: 180, shift: 30 });
-		// No room either way: as far as the keys, its words shortened.
-		box(pill(), 110, 490);
-		expect(growRoom(pill(), 180, 0)).toEqual({ more: 20, shift: 10 });
+		box(pill(), 370, 450);
+		expect(growRoom(pill(), 180, -10)).toEqual({ grow: 50, shift: -10, width: 180 });
+		// Nearer the left: right by what the left lacks.
+		box(pill(), 110, 190);
+		expect(growRoom(pill(), 180, 0)).toEqual({ grow: 50, shift: 40, width: 180 });
+		// Wider than the whole room: all of it, centred there, its second line shortened to fit.
+		box(pill(), 260, 340);
+		expect(growRoom(pill(), 600, 0)).toEqual({ grow: 160, shift: 0, width: 400 });
+		row.remove();
 	});
 
-	test("in a thread's crumb the face wears the badge, and the crumb does not grow", async () => {
+	test("in a thread the crumb is as it was: no second line, nothing on its face", async () => {
 		const { ThreadCrumb } = await import("../src/components/NamePill");
-		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} badge={<span className="face-badge" />} />));
-		const back = container.querySelector<HTMLButtonElement>("button.name-crumb-back")!;
-		expect(back.querySelector(".name-pill-face .face-badge")).not.toBeNull();
-		expect(container.querySelector(".name-pill-more, .name-pill-model")).toBeNull();
+		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} />));
+		expect(container.querySelector(".name-pill-model, .face-badge, .mark")).toBeNull();
 	});
-});
 
-describe("the agent's badge", () => {
-	test("is the agent's mark, or for Hotline Agent the model's maker's, and none for an agent with no mark", async () => {
+	test("the mark on the second line is the agent's, or for Hotline Agent the model's maker's", async () => {
 		const { agentMark } = await import("../src/ui/Mark");
 		expect(agentMark("claude-acp", "sonnet")).toBe("anthropic");
 		expect(agentMark("codex-acp", "gpt-5")).toBe("openai");
 		expect(agentMark("antigravity-acp", "gemini-4-neon")).toBe("google");
 		expect(agentMark("hotline", "anthropic#work/claude-opus")).toBe("anthropic");
 		expect(agentMark("some-new-agent", "x")).toBeNull();
-	});
-
-	test("sits on the face's bottom-right corner, clear of the lead's star, and a state dot under it takes the free top-left", () => {
-		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-		const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
-		expect(rule(".face-badge")).toContain("right: -4px;");
-		expect(rule(".face-badge")).toContain("bottom: -4px;");
-		expect(rule(".rail-face-lead")).toContain("left: -2px;");
-		expect(css).toMatch(/\.face-badge ~ \.rail-face-vital,\n\t\.face-badge ~ \.name-pill-beat \{[^}]*left: -1px;/);
 	});
 });
 

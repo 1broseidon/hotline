@@ -4527,25 +4527,26 @@
 	.name-pill-line[data-tone="danger"] {
 		color: var(--danger);
 	}
-	/* The pill that grows (owner's pick, 2026-11-30: A): at rest the face and
-	 * the name, the same as ever; while the pointer is on it or the keyboard
-	 * is in it, it grows out to the right, its left edge kept, to say the
-	 * agent's mark and the model in the pill's softer ink. Its shape is drawn
-	 * behind it (::before), so it grows without the band giving it room: the
-	 * pill stays centred at rest, and the grown half runs out over the band's
-	 * empty right. Where the band has no room to the right before its keys
-	 * it moves left by what it lacks (`--shift`, growRoom). Each half is a key
-	 * with its own fill. Reduced motion: the grown half fades in. */
+	/* The pill that grows as the phone's island (owner, 2026-11-30): at rest
+	 * the face and the name, the same as ever; while the pointer is on it or
+	 * the keyboard is in it, its shape grows out evenly on both sides and down
+	 * into a rounded shape of two lines, the first where it rested, the second
+	 * the agent's mark and the model in the pill's softer ink. The shape is
+	 * drawn behind it (::before) and the second line lies under it, out of
+	 * the band's flow: it moves nothing and lies over the conversation. Where
+	 * one side of the band lacks the room it moves over by what it lacks
+	 * (`--shift`, growRoom). Each line is a key with its own fill. Reduced
+	 * motion: no growing, the second line is simply there. */
 	.name-pill-split {
+		--grow: 0px;
+		--island-time: 200ms;
 		position: relative;
 		isolation: isolate;
 		gap: 0;
 		padding: 0 2px;
 		background: transparent;
 		box-shadow: none;
-		transition: transform var(--grow-time) var(--ease-out);
-		--grow-time: 200ms;
-		--grown: 0px;
+		transition: transform var(--island-time) var(--ease-out);
 	}
 	.name-pill-split:hover,
 	.name-pill-split:active {
@@ -4555,20 +4556,37 @@
 		content: "";
 		position: absolute;
 		top: 0;
+		right: 0;
 		bottom: 0;
 		left: 0;
-		right: calc(-1 * var(--grown));
 		z-index: -1;
 		border-radius: 14px;
 		background: var(--raised);
 		box-shadow:
 			var(--top-light),
 			inset 0 0 0 var(--hairline) var(--line);
-		transition: right var(--grow-time) var(--ease-out);
+		transition:
+			left var(--island-time) var(--ease-out),
+			right var(--island-time) var(--ease-out),
+			bottom var(--island-time) var(--ease-out),
+			border-radius var(--island-time) var(--ease-out),
+			box-shadow var(--island-time) var(--ease-out);
 	}
 	.name-pill-split[data-open] {
-		--grown: var(--more, 0px);
 		transform: translateX(var(--shift, 0px));
+	}
+	/* Grown: 28px more below, for a second line as tall as the first, and the
+	 * corners rounder with it, so it stays the island's shape. It lies over
+	 * the conversation, so it lifts off it a little. */
+	.name-pill-split[data-open]::before {
+		right: calc(-1 * var(--grow));
+		bottom: -26px;
+		left: calc(-1 * var(--grow));
+		border-radius: 20px;
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line),
+			0 6px 18px oklch(0% 0 0 / 0.22);
 	}
 	.name-pill-who,
 	.name-pill-model {
@@ -4585,32 +4603,35 @@
 		color: var(--ink);
 		text-align: left;
 	}
-	/* The grown half: as wide as the pill grows, what does not fit yet clipped. */
-	.name-pill-more {
-		position: absolute;
-		top: 2px;
-		left: 100%;
-		display: flex;
-		width: var(--grown);
-		height: 24px;
-		overflow: hidden;
-		transition: width var(--grow-time) var(--ease-out);
-	}
-	.name-pill-split:not([data-open]) .name-pill-more {
-		visibility: hidden;
-		transition:
-			width var(--grow-time) var(--ease-out),
-			visibility 0s var(--grow-time);
-	}
+	/* The second line, centred under the first, as wide as its words. */
 	.name-pill-model {
-		flex: none;
-		max-width: var(--grown);
+		position: absolute;
+		top: 28px;
+		left: 50%;
+		max-width: var(--line-room, none);
 		gap: 6px;
-		padding: 0 12px 0 6px;
+		padding: 0 10px;
 		font-size: var(--text-md);
 		line-height: 18px;
 		color: var(--ink-3);
 		white-space: nowrap;
+		opacity: 0;
+		visibility: hidden;
+		transform: translateX(-50%);
+		transition:
+			opacity 120ms var(--ease-out),
+			visibility 0s 120ms,
+			background-color var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.name-pill-split[data-open] .name-pill-model {
+		opacity: 1;
+		visibility: visible;
+		transition:
+			opacity 160ms var(--ease-out) 60ms,
+			visibility 0s,
+			background-color var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
 	}
 	.name-pill-who:hover,
 	.name-pill-model:hover {
@@ -4627,54 +4648,11 @@
 	@media (prefers-reduced-motion: reduce) {
 		.name-pill-split,
 		.name-pill-split::before,
-		.name-pill-more,
-		.name-pill-split:not([data-open]) .name-pill-more {
-			transition: none;
-		}
-		.name-pill-model {
-			opacity: 0;
-			transition: opacity 150ms var(--ease-out);
-		}
+		.name-pill-who,
+		.name-pill-model,
 		.name-pill-split[data-open] .name-pill-model {
-			opacity: 1;
-		}
-		.name-pill-who {
 			transition: none;
 		}
-	}
-	/* The agent's badge (AgentBadge, owner's pick D): its mark on a disc of
-	 * what is behind the face, on the face's bottom-right corner, clear of
-	 * the lead's star at the bottom-left. A state dot that would sit under it
-	 * (the rail's vital, the pill's beat) takes the free top-left corner. */
-	.face-badge {
-		position: absolute;
-		right: -4px;
-		bottom: -4px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		border-radius: 50%;
-		background: var(--well);
-		color: var(--ink);
-	}
-	/* The badge stands a little out from the pill's face: the name keeps its room from it. */
-	.name-pill-face:has(.face-badge) {
-		margin-right: 3px;
-	}
-	.name-pill-face .face-badge {
-		right: -5px;
-		bottom: -3px;
-		background: var(--raised);
-	}
-	.rail-tip .face-badge {
-		background: var(--pop);
-	}
-	.face-badge ~ .rail-face-vital,
-	.face-badge ~ .name-pill-beat {
-		top: -1px;
-		right: auto;
-		bottom: auto;
-		left: -1px;
 	}
 	/* A thread's pill is a crumb (ThreadCrumb): the teammate, a key of its
 	 * own inside the pill that goes back to the conversation, then the

@@ -141,9 +141,10 @@ fn a_call_is_kept_under_the_desks_kind_by_the_tool_behind_it() {
             "read",
         ),
     ];
+    // Claude's and Codex's conventions are read whatever the agent.
     for (case, kind, meta, input, title, kept) in cases {
         assert_eq!(
-            tool_kind(kind, meta.as_ref(), input.as_ref(), title),
+            tool_kind("any-agent", kind, meta.as_ref(), input.as_ref(), title),
             kept,
             "{case}"
         );

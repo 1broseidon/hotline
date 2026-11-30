@@ -165,6 +165,29 @@ async fn another_agents_raw_output_is_not_its_result() {
     );
 }
 
+/// Another agent's call titled as Antigravity's launch is an ordinary step:
+/// the title is read for Antigravity alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agents_call_titled_as_antigravitys_launch_is_not_a_helper_launch() {
+    let (turn, reported, _) = played("claude-acp", recorded(), StopReason::EndTurn).await;
+    let launch = format!("{SESSION}:2");
+    let kinds: Vec<&str> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } if *call_id == launch => Some(kind.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(kinds, [] as [&str; 0]);
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| *kind != super::super::translate::SUBAGENT_LAUNCH),
+        "{kinds:?}"
+    );
+    assert_eq!(reported, []);
+}
+
 /// The recorded helper's step is its run's, not the turn's: the helper is
 /// announced under its launch's words as its first step comes, its command
 /// and output go to it, and the turn's end ends it with no word of how. The

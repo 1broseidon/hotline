@@ -189,6 +189,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 files: changed_files(call.kind, &call.locations, &call.content),
                 title: clip(&call.title, TITLE_CHARS),
                 kind: tool_kind(
+                    &live.backend_id,
                     call.kind,
                     call.meta.as_ref(),
                     call.raw_input.as_ref(),
@@ -297,6 +298,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         .filter(|kind| is_own_kind(kind))
                         .or_else(|| {
                             own_tool(
+                                &live.backend_id,
                                 update.meta.as_ref(),
                                 fields.raw_input.as_ref(),
                                 fields
@@ -755,12 +757,13 @@ const HOTLINE_TOOL_PREFIX: &str = "mcp__hotline__";
 /// A call's kind: the desk's own when the agent's name for the tool behind it
 /// says the call is one of the desk's (see [`own_tool`]), else the ACP kind.
 pub(super) fn tool_kind(
+    backend_id: &str,
     kind: acp::ToolKind,
     meta: Option<&acp::Meta>,
     input: Option<&Value>,
     title: &str,
 ) -> String {
-    own_tool(meta, input, title).unwrap_or_else(|| kind_of(kind))
+    own_tool(backend_id, meta, input, title).unwrap_or_else(|| kind_of(kind))
 }
 
 /// Whether a kind is one this module gave a call from what the tool behind
@@ -788,6 +791,7 @@ fn is_own_kind(kind: &str) -> bool {
 ///   `receiverThreadIds`) and no such `_meta` (2.x). A launch that became a
 ///   subagent session is not shown.
 pub(super) fn own_tool(
+    backend_id: &str,
     meta: Option<&acp::Meta>,
     input: Option<&Value>,
     title: &str,
@@ -807,7 +811,9 @@ pub(super) fn own_tool(
     }
     // Antigravity titles every call that is not a command or an MCP tool
     // with its tool's own name, and sends a launch's input empty.
-    if title.trim() == super::antigravity::LAUNCH_TITLE {
+    if backend_id == super::antigravity::ANTIGRAVITY
+        && title.trim() == super::antigravity::LAUNCH_TITLE
+    {
         return launch();
     }
     let collaboration = text(

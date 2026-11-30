@@ -412,7 +412,7 @@ describe("task-437 in the conversation", () => {
 
 	test("the band's pill names who this is and opens the teammate's Settings page, the menu closed or open", async () => {
 		await openNell();
-		const pill = () => container.querySelector<HTMLButtonElement>(".band .name-pill button.name-pill-who")!;
+		const pill = () => container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
 		const settings = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
 		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Nell");
 		// The band says the name once, in the pill.
@@ -445,28 +445,29 @@ describe("task-437 in the conversation", () => {
 		expect(settings()).toBe("Nell's settings");
 	});
 
-	test("the pill's model half says what runs the teammate, as the menu's Model row does, and opens the Model page, the menu closed or open", async () => {
+	test("the composer's model chip says what the menu's Model row says and opens the Model page, the menu closed or open; the pill is plain again", async () => {
 		await openNell();
-		const half = () => container.querySelector<HTMLButtonElement>(".band .name-pill button.name-pill-model")!;
+		// The pill: face and name, one key, Settings, and nothing about the model.
+		const pill = container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
+		expect(pill.title).toBe("Settings");
+		expect(container.querySelector(".band .name-pill-model, .band .name-pill-split")).toBeNull();
+		const chip = () => container.querySelector<HTMLButtonElement>(".conversation .composer button.composer-model")!;
+		const words = chip().getAttribute("aria-label")?.replace(/^Model, /, "") ?? "";
+		expect(chip().title).toBe("Model");
 		const page = () => container.querySelector("#conversation-menu .menu-page");
-		expect(half().title).toBe("Model");
-		const words = half().querySelector(".name-pill-model-words")?.textContent ?? "";
-		expect(half().getAttribute("aria-label")).toBe(`Model, ${words}`);
 		// Closed, the menu opens straight on the Model page.
-		await press(half());
+		await press(chip());
 		expect(key()?.getAttribute("aria-expanded")).toBe("true");
 		expect(page()?.classList.contains("model-page")).toBe(true);
-		// The Model row under it says the same words the pill does.
+		// The Model row says the same words.
 		await press(container.querySelector("#conversation-menu .menu-back"));
 		const row = [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((one) => one.textContent?.startsWith("Model"));
 		expect(row?.querySelector(".menu-row-under")?.textContent).toBe(words);
-		// Open on Settings, by the name half, the model half goes to the Model page, and the name half back to Settings.
-		await press(container.querySelector(".band .name-pill button.name-pill-who"));
+		// Open on another page, it goes to the Model page.
+		await press(pill);
 		expect(page()?.getAttribute("aria-label")).toBe("Nell's settings");
-		await press(half());
+		await press(chip());
 		expect(page()?.classList.contains("model-page")).toBe(true);
-		await press(container.querySelector(".band .name-pill button.name-pill-who"));
-		expect(page()?.getAttribute("aria-label")).toBe("Nell's settings");
 	});
 
 	test("in a thread the pill is a crumb, its teammate the way back to the conversation", async () => {

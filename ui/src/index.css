@@ -65,7 +65,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .composer-model, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -2589,6 +2589,41 @@
 	.composer-attach {
 		color: var(--ink-3);
 	}
+	/* What runs the teammate (ModelChip, trial 2026-11-30): a quiet key at
+	 * the pill's right before the voice keys, as tall as they are, its mark
+	 * and words in the placeholder's softer ink; pointed at, the ink and the
+	 * keys' fill. In a narrow composer, the mark alone in a key's circle. */
+	.composer-model {
+		display: flex;
+		min-width: 0;
+		height: 28px;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 6px;
+		margin-right: 4px;
+		padding: 0 10px 0 8px;
+		border-radius: 14px;
+		font-size: var(--text-md);
+		color: var(--ink-3);
+		white-space: nowrap;
+		transition:
+			background var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.composer-model:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.composer-model[data-narrow] {
+		width: 28px;
+		justify-content: center;
+		margin-right: 0;
+		padding: 0;
+	}
+	.composer-model-words {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	/* While a turn runs the composer is two rows, as on the phone: what you
 	 * write on top, and under it the plus, what the teammate is doing (a
 	 * press grows its steps up inside the pill), Stop and the voice keys.
@@ -4530,153 +4565,6 @@
 	}
 	.name-pill-line[data-tone="danger"] {
 		color: var(--danger);
-	}
-	/* The pill that grows as the phone's island (owner, 2026-11-30): at rest
-	 * the face and the name, the same as ever; after the pointer rests on it
-	 * a moment, or while the keyboard is in it, it grows out evenly on both
-	 * sides and down into a capsule of two lines, the first where it rested,
-	 * the second the agent's mark and the model in the pill's softer ink. It
-	 * is one surface, a capsule at every size, its ends always round: the
-	 * lines sit on it with no chip of their own, and the one under the
-	 * pointer or the keyboard says so in its ink. The shape is drawn behind
-	 * it (::before) and the second line lies under it, out of the band's
-	 * flow: it moves nothing and lies over the conversation. Where one side
-	 * of the band lacks the room it moves over by what it lacks (`--shift`,
-	 * growRoom). Reduced motion: no growing, the second line is simply there. */
-	.name-pill-split {
-		--grow: 0px;
-		--island-time: 200ms;
-		position: relative;
-		isolation: isolate;
-		gap: 0;
-		padding: 0 2px;
-		background: transparent;
-		box-shadow: none;
-		transition: transform var(--island-time) var(--ease-out);
-	}
-	.name-pill-split:hover,
-	.name-pill-split:active {
-		background: transparent;
-	}
-	/* A capsule at every height: round ends half its height across, as it grows too. */
-	.name-pill-split::before {
-		content: "";
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		left: 0;
-		z-index: -1;
-		border-radius: 999px;
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 var(--hairline) var(--line);
-		transition:
-			left var(--island-time) var(--ease-out),
-			right var(--island-time) var(--ease-out),
-			bottom var(--island-time) var(--ease-out),
-			box-shadow var(--island-time) var(--ease-out);
-	}
-	.name-pill-split[data-open] {
-		transform: translateX(var(--shift, 0px));
-	}
-	/* Grown: 54px tall (ISLAND_HEIGHT), the second line as tall as the first
-	 * under it. It lies over the conversation, so it lifts off it a little. */
-	.name-pill-split[data-open]::before {
-		right: calc(-1 * var(--grow));
-		bottom: -26px;
-		left: calc(-1 * var(--grow));
-		box-shadow:
-			var(--top-light),
-			inset 0 0 0 var(--hairline) var(--line),
-			0 6px 18px oklch(0% 0 0 / 0.22);
-	}
-	.name-pill-who,
-	.name-pill-model {
-		display: flex;
-		min-width: 0;
-		height: 24px;
-		align-items: center;
-		border-radius: 12px;
-		transition: color var(--dur-press) var(--ease-out), box-shadow var(--dur-press) var(--ease-out);
-	}
-	.name-pill-who {
-		gap: 7px;
-		padding: 0 10px 0 2px;
-		color: var(--ink);
-		text-align: left;
-	}
-	/* Grown, the line under the pointer or the keyboard is in the full ink and the other a step softer. */
-	.name-pill-split[data-open] .name-pill-who {
-		color: var(--ink-2);
-	}
-	.name-pill-split[data-open] .name-pill-who:hover,
-	:root:not([data-input="pointer"]) .name-pill-split[data-open] .name-pill-who:focus-visible {
-		color: var(--ink);
-	}
-	/* The second line, centred under the first, as wide as its words. */
-	.name-pill-model {
-		position: absolute;
-		top: 28px;
-		left: 50%;
-		max-width: var(--line-room, none);
-		gap: 6px;
-		padding: 0 10px;
-		font-size: var(--text-md);
-		line-height: 18px;
-		color: var(--ink-3);
-		white-space: nowrap;
-		opacity: 0;
-		visibility: hidden;
-		transform: translateX(-50%);
-		transition:
-			opacity 120ms var(--ease-out),
-			visibility 0s 120ms,
-			color var(--dur-press) var(--ease-out),
-			box-shadow var(--dur-press) var(--ease-out);
-	}
-	.name-pill-split[data-open] .name-pill-model {
-		opacity: 1;
-		visibility: visible;
-		transition:
-			opacity 160ms var(--ease-out) 60ms,
-			visibility 0s,
-			color var(--dur-press) var(--ease-out),
-			box-shadow var(--dur-press) var(--ease-out);
-	}
-	.name-pill-model:hover,
-	:root:not([data-input="pointer"]) .name-pill-model:focus-visible {
-		color: var(--ink);
-	}
-	/* The keyboard's place, as a field shows it: a brighter edge around the line, on the one surface. */
-	:root:not([data-input="pointer"]) .name-pill-who:focus-visible,
-	:root:not([data-input="pointer"]) .name-pill-model:focus-visible {
-		box-shadow: inset 0 0 0 var(--hairline) var(--ink-3);
-	}
-	.name-pill-model-words {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	/* The second line's copy the pill measures: the same words and mark at
-	 * their whole width, never seen, never pressed, grown or not. */
-	.name-pill-split .name-pill-model.name-pill-model-measure,
-	.name-pill-split[data-open] .name-pill-model.name-pill-model-measure {
-		max-width: none;
-		visibility: hidden;
-		opacity: 0;
-		pointer-events: none;
-		transition: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.name-pill-split,
-		.name-pill-split::before,
-		.name-pill-who,
-		.name-pill-model,
-		.name-pill-split[data-open] .name-pill-model {
-			transition: none;
-		}
 	}
 	/* A thread's pill is a crumb (ThreadCrumb): the teammate, a key of its
 	 * own inside the pill that goes back to the conversation, then the

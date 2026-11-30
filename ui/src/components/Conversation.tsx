@@ -81,12 +81,9 @@ export function Conversation({
 	callBar,
 	onProviders,
 	pill,
-	modelKey,
 }: {
 	/** The pill centred in the band: the teammate's face and name (`NamePill`). */
 	pill?: ReactNode;
-	/** What runs the teammate, a key in the composer (`ModelChip`). */
-	modelKey?: ReactNode;
 	entry: RosterEntry;
 	/** Rings this teammate, where the desk can put a call through to them. */
 	onCall?: (() => void) | undefined;
@@ -410,7 +407,6 @@ export function Conversation({
 					onHangUp={onHangUp}
 					{...(refill !== null ? { refill } : {})}
 					focused={fresh}
-					modelKey={modelKey}
 					onCancel={cancel}
 					onClearReply={() => {
 						setReplying(null);

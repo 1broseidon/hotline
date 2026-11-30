@@ -22,9 +22,6 @@ import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from 
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
 import { conversationLine, NamePill } from "./components/NamePill";
-import { ModelChip } from "./components/Composer";
-import { useModelLine } from "./components/Pickers";
-import { agentMark } from "./ui/Mark";
 import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
@@ -330,11 +327,6 @@ export function App() {
 	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is. */
 	const openSettingsPage = useCallback(() => {
 		if (page?.kind !== "settings") openPage({ kind: "settings" });
-		else showMenu(true);
-	}, [page, openPage, showMenu]);
-	/* The composer's model chip: the menu's Model page, opening the menu on it. */
-	const openModelPage = useCallback(() => {
-		if (page?.kind !== "model") openPage({ kind: "model" });
 		else showMenu(true);
 	}, [page, openPage, showMenu]);
 	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
@@ -790,7 +782,6 @@ export function App() {
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
 						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} />}
-						modelKey={<TeammateModelChip entry={selected} models={models} onPress={openModelPage} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (
@@ -886,16 +877,6 @@ export function App() {
  * or no longer paired (the server revoked this computer). Nothing for a
  * local desk or a remote one that is open.
  */
-/**
- * The composer's model chip for the teammate (trial, 2026-11-30: the
- * mockups' C): what runs it as the menu's Model row says it, and the mark of
- * the model those words name, so the two never disagree.
- */
-function TeammateModelChip({ entry, models, onPress }: { entry: RosterEntry; models: ConfigChoice[]; onPress(): void }) {
-	const { line, modelId } = useModelLine(entry, models);
-	return <ModelChip mark={agentMark(entry.persona.backendId, modelId)} line={line} onPress={onPress} />;
-}
-
 function DeskBand({ onAddDesk }: { onAddDesk(): void }) {
 	const desk = useActiveDesk();
 	if (desk === null || desk.kind !== "remote" || desk.state === undefined || desk.state === "open") return null;

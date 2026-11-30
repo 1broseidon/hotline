@@ -82,14 +82,6 @@ export function harnessMark(backendId: string): string | null {
 	return null;
 }
 
-/**
- * The mark a teammate's face wears: its agent's, or for Hotline Agent, which
- * has none of its own, the maker of the model it runs.
- */
-export function agentMark(backendId: string, modelId: string): string | null {
-	return backendId === "hotline" ? modelMark(modelId) : harnessMark(backendId);
-}
-
 export function Mark({ id, size = 14 }: { id: string | null; size?: number }) {
 	const mark = id === null ? undefined : MARKS[id];
 	if (mark === undefined) return <span aria-hidden="true" className="mark mark-none" style={{ width: size, height: size }} />;

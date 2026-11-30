@@ -180,7 +180,7 @@ type Listing = { k: "loading" } | { k: "ready" } | { k: "refused"; refusal: Refu
  */
 export function HarnessSection() {
 	const deskId = activeDeskId() ?? "";
-	const { updates, waiting, roster } = useHarnesses(deskId);
+	const { updates, waiting, roster, outcomes } = useHarnesses(deskId);
 	const [listing, setListing] = useState<Listing>({ k: "loading" });
 	const [checking, setChecking] = useState(false);
 
@@ -228,6 +228,10 @@ export function HarnessSection() {
 			{shown?.harnesses.map((harness) => {
 				const on = usersOf(roster, harness.backendId);
 				const held = waiting.includes(harness.backendId);
+				const outcome = outcomes[harness.backendId];
+				const stale = outcome?.kind === "stale" ? outcome.before : null;
+				// A finished update asks nothing more; a stale one says so and offers Retry.
+				const offered = harness.canUpdate && (harness.state !== "updated" || stale !== null);
 				return (
 					<section key={harness.backendId} className="flex flex-col" aria-label={harness.name}>
 						<div className="nt-fold-row">
@@ -236,21 +240,23 @@ export function HarnessSection() {
 								{harness.version ? ` ${harness.version}` : ""}
 								{on.length > 0 && <span className="block text-sm text-ink-3">Used by {on.map((entry) => entry.persona.name).join(", ")}</span>}
 							</span>
-							<span className="nt-fold-value">{held ? whenIdle("Updates", workingNames(on)) : harnessValue(harness)}</span>
+							<span className="nt-fold-value">
+								{held ? whenIdle("Updates", workingNames(on)) : stale !== null ? `Still ${stale} after updating` : harnessValue(harness)}
+							</span>
 							{held ? (
 								<button type="button" className="nt-fold-action" onClick={() => cancelHarnessWait(deskId, harness.backendId)}>
 									Cancel
 								</button>
 							) : (
-								harness.canUpdate && (
+								offered && (
 									<button type="button" className="nt-fold-action" disabled={busy} onClick={() => requestHarnessUpdate(deskId, harness)}>
-										Update
+										{stale !== null ? "Retry" : "Update"}
 									</button>
 								)
 							)}
 						</div>
 						{harness.state === "failed" && harness.detail && <Refusal message="Update failed" detail={harness.detail} />}
-						{harness.state === "updated" && harness.detail && (
+						{harness.state === "updated" && stale === null && harness.detail && (
 							<p className="px-3 pb-2 text-sm text-ink-3" role="status">
 								{harness.detail}
 							</p>

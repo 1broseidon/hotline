@@ -5,7 +5,7 @@ import { HotlineMark } from "../ui/HotlineMark";
 import { harnessMark, Mark } from "../ui/Mark";
 import {
 	cancelHarnessWait,
-	countWords,
+	lineWords,
 	noticeRows,
 	noticeShown,
 	pending,
@@ -60,7 +60,7 @@ export function useRailUpdates(
 		deskId,
 		rows,
 		count: rows.filter(pending).length,
-		shown: noticeShown(rows, notNow, open),
+		shown: noticeShown(rows, notNow),
 		open,
 		setOpen,
 		notNow: () => putAway(rows),
@@ -98,7 +98,7 @@ function UpdatesLine({ model, onToggle }: { model: RailUpdatesModel; onToggle?: 
 				<span className="rail-updates-slot" aria-hidden="true">
 					<span className="rail-updates-dot" />
 				</span>
-				<span className="rail-updates-words">{countWords(model.count)}</span>
+				<span className="rail-updates-words">{lineWords(model.rows)}</span>
 				<ChevronDownIcon className="rail-updates-chevron" />
 			</button>
 			<button type="button" className="control btn-icon rail-updates-x" title="Not now" aria-label="Not now" onClick={model.notNow}>
@@ -142,10 +142,23 @@ function HotlineRow({ row, waitsOn }: { row: Extract<NoticeRow, { kind: "hotline
 	// background check that failed is not the person's business here.
 	const [tried, setTried] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
+	// The phase a press was made in: its key stays away until the updater
+	// moves on or the command answers, so nothing is asked for twice.
+	const [pressedIn, setPressedIn] = useState<UpdateStatus["phase"] | null>(null);
+	// Held at once, before the row draws again: a second click in the same moment does nothing.
+	const pressing = useRef(false);
 	const act = (action: () => Promise<void>) => {
+		if (pressing.current) return;
+		pressing.current = true;
 		setTried(true);
 		setRefusal(null);
-		void action().catch((error: unknown) => setRefusal(problemWords(error)));
+		setPressedIn(status.phase);
+		void action()
+			.catch((error: unknown) => setRefusal(problemWords(error)))
+			.finally(() => {
+				pressing.current = false;
+				setPressedIn(null);
+			});
 	};
 	const problem = refusal ?? (tried && status.error !== null ? problemWords(status.error) : null);
 	const percent = status.total ? Math.min(100, Math.floor((status.downloaded / status.total) * 100)) : null;
@@ -177,6 +190,10 @@ function HotlineRow({ row, waitsOn }: { row: Extract<NoticeRow, { kind: "hotline
 			line = problem ?? `${status.current} → ${version}`;
 			action = { label: "Update", run: () => act(() => downloadUpdate(version)) };
 	}
+	if (pressedIn === status.phase) {
+		action = null;
+		if (status.phase === "idle") line = "Downloading…";
+	}
 	return (
 		<UpdateRow
 			label={`Hotline ${version}`}
@@ -195,31 +212,46 @@ function HotlineRow({ row, waitsOn }: { row: Extract<NoticeRow, { kind: "hotline
  * until its next start, so nothing is restarted.
  */
 function AgentRow({ row, deskId }: { row: Extract<NoticeRow, { kind: "agent" }>; deskId: string }) {
-	const { harness, users, waiting } = row;
-	const done = harness.state === "updated";
-	const versions = done ? (harness.version ?? "") : [harness.version, harness.latest].filter(Boolean).join(" → ");
+	const { harness, users, phase } = row;
+	const update = (label: string) => ({ label, run: () => requestHarnessUpdate(deskId, harness) });
+	let name = harness.name;
+	let versions: string | undefined = [harness.version, harness.latest].filter(Boolean).join(" → ") || undefined;
 	let line = `Used by ${users.join(", ")}`;
 	let action: { label: string; run(): void } | null = null;
 	let state: string | undefined;
-	if (waiting) {
-		line = whenIdle("Updates", row.working);
-		action = { label: "Cancel", run: () => cancelHarnessWait(deskId, harness.backendId) };
-	} else if (harness.state === "updating") state = "Updating…";
-	else if (done) {
-		line = "Teammates pick it up on their next start";
-		state = "Updated";
-	} else if (harness.state === "failed") line = harness.detail ?? "Update failed";
-	if (!waiting && harness.canUpdate && harness.state !== "updating") {
-		action = { label: harness.state === "failed" ? "Retry" : "Update", run: () => requestHarnessUpdate(deskId, harness) };
+	switch (phase) {
+		case "waiting":
+			line = whenIdle("Updates", row.working);
+			action = { label: "Cancel", run: () => cancelHarnessWait(deskId, harness.backendId) };
+			break;
+		case "updating":
+			state = "Updating…";
+			break;
+		case "updated":
+			// Done: nothing to press, and the row goes after its beat.
+			name = `${harness.name}${harness.version ? ` ${harness.version}` : ""} · Updated`;
+			versions = undefined;
+			line = "Teammates pick it up on their next start";
+			break;
+		case "stale":
+			line = `Still ${row.before ?? harness.version ?? "the same version"} after updating`;
+			action = update("Retry");
+			break;
+		case "failed":
+			line = harness.detail ?? "Update failed";
+			if (harness.canUpdate) action = update("Retry");
+			break;
+		default:
+			action = update("Update");
 	}
 	return (
 		<UpdateRow
 			label={harness.name}
 			mark={<Mark id={harnessMark(harness.backendId)} size={16} />}
-			name={harness.name}
-			{...(versions !== "" ? { versions } : {})}
+			name={name}
+			{...(versions !== undefined ? { versions } : {})}
 			line={line}
-			failed={harness.state === "failed"}
+			failed={phase === "failed" || phase === "stale"}
 			action={action}
 			{...(state !== undefined ? { state } : {})}
 		/>
@@ -321,7 +353,7 @@ function UpdatesKey({ model }: { model: RailUpdatesModel }) {
 			document.removeEventListener("keydown", onKey);
 		};
 	}, [open]);
-	const words = countWords(model.count);
+	const words = lineWords(model.rows);
 	return (
 		<>
 			<button

@@ -123,16 +123,22 @@ describe("the floating band", () => {
 		expect(rule(".band-zone > :not(.sr-only)")).toContain("pointer-events: auto;");
 	});
 
-	test("the pill and keys are the phone's solid raised shape, opaque on every platform: no backdrop blur", () => {
+	test("the pill is the band's one solid raised shape, opaque on every platform, at the window's top line's scale", () => {
 		const lifted = rule(".lifted");
 		expect(lifted).toContain("background: var(--raised);");
 		expect(lifted).not.toContain("backdrop-filter");
-		expect(rule(".name-pill")).toContain("height: 40px;");
-		expect(rule(".name-pill")).toContain("border-radius: 20px;");
+		// One calm strip (owner, 2026-11-30): the band is the window's 40px top line, the pill and the menu's key the height of its keys.
+		expect(rule(".band-float")).toContain("height: 40px;");
+		expect(rule(".name-pill")).toContain("height: 28px;");
+		expect(rule(".name-pill")).toContain("border-radius: 14px;");
+		expect(rule(".menu-key")).toContain("height: 28px;");
+		expect(rule(".menu-key-host > .menu-key")).toContain("top: 6px;");
 	});
 
 	test("lets the conversation run under it to the window's top", () => {
 		expect(rule(".float-head")).toContain("position: absolute;");
-		expect(css).toMatch(/\n\.conversation \.tape-column \{\n\tpadding-top: 72px;\n\}/);
+		expect(css).toMatch(/\n\.conversation \.tape-column \{\n\tpadding-top: 64px;\n\}/);
+		// What scrolls fades out under the band, solid under its line and gone 24px below it.
+		expect(css).toMatch(/\n\.conversation \.scroller::before \{[^}]*background: linear-gradient\(to bottom, var\(--canvas\) 0, var\(--canvas\) 40px, transparent\);/);
 	});
 });

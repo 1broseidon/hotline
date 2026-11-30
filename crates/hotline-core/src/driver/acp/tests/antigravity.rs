@@ -1,6 +1,7 @@
 //! Google Antigravity's ACP server as it was recorded on 2026-11-29
-//! (`tests/fixtures/acp/antigravity-acp-1.5.2-helper.jsonl`), played back to
-//! the driver.
+//! (`tests/fixtures/acp/antigravity-acp-1.5.2-helper.jsonl` and
+//! `antigravity-acp-1.5.2-two-helpers-search.jsonl`), played back to the
+//! driver.
 
 use super::*;
 
@@ -310,6 +311,119 @@ async fn no_helper_is_made_up_without_a_launch() {
         update,
         Update::ToolCall { call_id, .. } if call_id.starts_with("87f1074a2b69ed68c4e454c0b7e2fb99")
     )));
+}
+
+/// One launch that started two helpers, each of which ran one web search
+/// (Mount Kenya's height, then the Rosetta Stone's year), and the reply.
+const TWO_HELPERS: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-two-helpers-search.jsonl");
+
+/// The two-helper recording's updates, played on the same session as the
+/// first: its own steps' trajectory has dashes, so it is never a helper's.
+fn two_helpers() -> Vec<Value> {
+    TWO_HELPERS
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+const KENYA: &str = "7fba012829fc8bc34499e53bf43034f5";
+const ROSETTA: &str = "dd85de16c8765424d21bb020e7b0a576";
+
+/// The two helpers one launch started have titles a person tells apart in
+/// the thread list: the first as it showed itself, under the launch's words,
+/// as a lone helper is; the second with what its first step searched for.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_helpers_from_one_launch_get_titles_a_person_can_tell_apart() {
+    let (_, reported, driver) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        two_helpers(),
+        StopReason::EndTurn,
+    )
+    .await;
+    let started: Vec<(&str, &str, &str)> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Started {
+                child, title, task, ..
+            } => Some((child.as_str(), title.as_str(), task.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        started,
+        [
+            (KENYA, "height of Mount Kenya", ""),
+            (ROSETTA, "Rosetta Stone discovery year", ""),
+        ]
+    );
+    let unsaid = reported
+        .iter()
+        .filter(|report| matches!(report, SubagentReport::Unsaid { .. }))
+        .count();
+    assert_eq!(unsaid, 2, "the turn's end ends both: {reported:?}");
+    assert!(driver.live.children.lock().unwrap().is_empty());
+}
+
+/// Each helper's `Running search_web` step shows its query and reads as a
+/// web search, with the answer it brought back as its result.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_web_search_shows_its_query_and_reads_as_a_web_search() {
+    let (_, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        two_helpers(),
+        StopReason::EndTurn,
+    )
+    .await;
+    let step = |helper: &str| {
+        reported.iter().find_map(|report| match report {
+            SubagentReport::Update {
+                child,
+                update: Update::ToolCall { title, kind, .. },
+            } if child == helper => Some((title.clone(), kind.clone())),
+            _ => None,
+        })
+    };
+    for (helper, query) in [
+        (KENYA, "height of Mount Kenya"),
+        (ROSETTA, "Rosetta Stone discovery year"),
+    ] {
+        let (title, kind) = step(helper).unwrap_or_else(|| panic!("{helper}: {reported:?}"));
+        assert_eq!(title, format!("Search \"{query}\""));
+        assert_eq!(
+            crate::glance::step_said(&title, &kind, None).one,
+            "Searched the web"
+        );
+    }
+    let answered = reported.iter().any(|report| {
+        matches!(
+            report,
+            SubagentReport::Update {
+                child,
+                update: Update::ToolResult { ok: true, output, .. },
+            } if child == ROSETTA && output.starts_with("The Rosetta Stone was discovered in **1799**")
+        )
+    });
+    assert!(answered, "{reported:?}");
+}
+
+/// Another agent's call titled `Running search_web` is written as it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agents_call_titled_as_antigravitys_web_search_is_as_it_came() {
+    let (turn, _, _) = played("claude-acp", two_helpers(), StopReason::EndTurn).await;
+    let step = format!("{KENYA}:1");
+    let calls: Vec<(&str, &str)> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall {
+                call_id,
+                title,
+                kind,
+            } if *call_id == step => Some((title.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, [("Running search_web", "search")]);
 }
 
 /// The words Antigravity's server ended a turn with on a desk's tape on

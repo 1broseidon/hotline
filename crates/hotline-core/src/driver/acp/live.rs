@@ -627,6 +627,7 @@ impl Live {
     /// failure. A stopped turn's are only forgotten: the server fails them
     /// itself, and none is left for a later turn's end.
     pub(super) async fn end_commands(&self) {
+        // Rests on agy-acp-server 1.5.2 holding the prompt until a command ends: recheck on upgrade.
         let mut open: Vec<String> = lock(&self.commands).drain().collect();
         if self.cancelled.load(Ordering::SeqCst) {
             return;

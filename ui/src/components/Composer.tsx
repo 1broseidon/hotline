@@ -368,7 +368,7 @@ export function Composer({
 		/* Positioned, so it paints over the scroller before it, which is
 		   positioned too and would otherwise sit on the pill's top edge. */
 		<div className="relative shrink-0 px-6 pb-4">
-			<div ref={shell} className="relative mx-auto w-full max-w-[46rem]">
+			<div ref={shell} className="relative mx-auto w-full max-w-[43rem]">
 				{!twoRows && above}
 				<div className="composer" data-work={twoRows || undefined}>
 					{(work === undefined || work.open) && twoRows && above}

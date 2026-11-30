@@ -46,7 +46,7 @@ export function startersFor(persona: Pick<Persona, "goal">, own: boolean): strin
 export function Starters({ persona, onPick }: { persona: Persona; onPick(text: string): void }) {
 	const prompts = startersFor(persona, isOwnFolder(persona.cwd));
 	return (
-		<fieldset className="mx-auto mb-3 w-full min-w-0 max-w-[46rem]" aria-label="Things to try">
+		<fieldset className="mx-auto mb-3 w-full min-w-0 max-w-[43rem]" aria-label="Things to try">
 			<div className="grouped">
 				{prompts.map((prompt) => (
 					<button key={prompt} type="button" className="group-row group-row-choice w-full text-left" onClick={() => onPick(prompt)}>

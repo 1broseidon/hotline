@@ -595,6 +595,10 @@
 	.dock .tape-row > * {
 		margin-left: 12px;
 	}
+	/* In the conversation's place the column is the conversation's own, so its bubbles stand where the conversation's do. */
+	.thread-place .tape-row > * {
+		margin-left: 0;
+	}
 	.dock .rule-line.tape-stamp {
 		justify-content: flex-start;
 	}

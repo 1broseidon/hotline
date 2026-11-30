@@ -4247,11 +4247,19 @@
 	 * (pane-spine.css), its column set in from both sides to stand where the
 	 * conversation's does, so the brief, the steps and the words line up with
 	 * the transcript and the composer under them. It stands in the teammate's
-	 * light, as the conversation does. */
+	 * light, as the conversation does. Its words start on the conversation's
+	 * text edge and its times and rules end on the composer's right edge at
+	 * every width: the gutter for the marks stands outside the column, and a
+	 * row's fill reaches past it only as far as the pane leaves room. */
 	.thread-place {
-		--px: max(16px, calc((100% - 46rem) / 2 + 4px));
+		--px: max(4px, calc((100% - 46rem) / 2 + 4px));
+		--over: min(8px, var(--px));
 		position: relative;
 		isolation: isolate;
+	}
+	.thread-place .dock-page > :is(.spine-head, .spine-facts),
+	.thread-place .dock-page > div > .spine-rule {
+		margin-right: calc(var(--px) + var(--gutter));
 	}
 	.thread-place > * {
 		position: relative;

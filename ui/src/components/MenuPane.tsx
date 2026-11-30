@@ -32,8 +32,10 @@ export const MENU_ID = "conversation-menu";
  * over the conversation's band while the menu is closed and over the menu's
  * while it is open, whether beside the conversation or over it, so opening
  * the menu moves nothing; its lines fold into an X instead, and the count
- * and the amber mark fade, the menu saying them. The bands under it keep
- * clear of it by its width, which it sets on its host (`--menu-key-room`).
+ * folds away and the amber mark fades, the menu saying them, leaving the
+ * round X. It is held by its right edge, so its mark never moves as it
+ * narrows. The bands under it keep clear of it by its width, which it sets
+ * on its host (`--menu-key-room`).
  */
 export function MenuKey({
 	entry,
@@ -65,6 +67,17 @@ export function MenuKey({
 			host.style.removeProperty("--menu-key-room");
 		};
 	}, []);
+	// The count's own width, for it to fold from and back to (index.css).
+	const count = running > 0 ? (running > 9 ? "9+" : String(running)) : null;
+	const counted = useRef<HTMLSpanElement>(null);
+	useLayoutEffect(() => {
+		const span = counted.current;
+		if (span === null || count === null) return;
+		const measure = () => span.style.setProperty("--count-width", `${span.scrollWidth}px`);
+		measure();
+		// The face it is drawn in may land after it is first measured.
+		void document.fonts?.ready.then(measure);
+	}, [count]);
 	const label = ["Menu", running > 0 ? `${running} ${running === 1 ? "thread" : "threads"} running` : "", waiting ? "a thread needs you" : ""].filter((part) => part !== "").join(", ");
 	return (
 		<button
@@ -78,7 +91,11 @@ export function MenuKey({
 			data-waiting={waiting || undefined}
 			onClick={onToggle}
 		>
-			{running > 0 && <span className="menu-key-count">{running > 9 ? "9+" : running}</span>}
+			{count !== null && (
+				<span ref={counted} className="menu-key-count">
+					{count}
+				</span>
+			)}
 			<MenuIcon />
 			{waiting && <span aria-hidden="true" className="menu-key-mark" />}
 		</button>

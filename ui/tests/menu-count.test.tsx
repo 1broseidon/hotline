@@ -323,7 +323,7 @@ describe("task-437 in the conversation", () => {
 		expect(closed.getAttribute("aria-expanded")).toBe("true");
 		expect(closed.closest(".menu-key-host")?.hasAttribute("data-menu-open")).toBe(true);
 		expect(closed.title).toBe("Hide menu");
-		// The count stays drawn, faded by the open key, so the key keeps its width.
+		// The count stays drawn, folded away by the open key (index.css), to come back as it closes.
 		expect(closed.querySelector(".menu-key-count")?.textContent).toBe("3");
 		// A thread in the conversation's place and a page of the menu keep it too.
 		await press(treeRows()[0]);

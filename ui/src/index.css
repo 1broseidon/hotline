@@ -4855,8 +4855,10 @@
 	}
 	/* Open, its lines fold into an X: the first and last turn to meet on the
 	 * middle one, which fades, and the last grows to the first's length.
-	 * The count and the amber mark fade, the menu saying them, and come back
-	 * as it closes; the key keeps its width, so nothing moves. */
+	 * The count folds away, gap and all, and the amber mark fades, the menu
+	 * saying them, so the open key is the round X; they come back as it
+	 * closes. Held by its right edge, the key narrows leftward and its mark
+	 * stays put. */
 	.menu-mark {
 		transform-box: view-box;
 		transform-origin: 8px 8px;
@@ -4875,11 +4877,25 @@
 		transform: rotate(-45deg) translateY(-3.75px);
 		stroke-dasharray: 10.5 20;
 	}
-	.menu-key-count,
+	.menu-key-count {
+		overflow: hidden;
+		white-space: nowrap;
+		/* Its measured width (MenuKey), with room to spare so it never clips. */
+		max-width: calc(var(--count-width, 2em) + 4px);
+		transition:
+			max-width var(--dur-move) var(--ease-out),
+			margin-right var(--dur-move) var(--ease-out),
+			opacity var(--dur-open) var(--ease-out);
+	}
 	.menu-key-mark {
 		transition: opacity var(--dur-open) var(--ease-out);
 	}
-	.menu-key[aria-expanded="true"] .menu-key-count,
+	.menu-key[aria-expanded="true"] .menu-key-count {
+		max-width: 0;
+		/* The key's 7px gap goes with it. */
+		margin-right: -7px;
+		opacity: 0;
+	}
 	.menu-key[aria-expanded="true"] .menu-key-mark {
 		opacity: 0;
 	}

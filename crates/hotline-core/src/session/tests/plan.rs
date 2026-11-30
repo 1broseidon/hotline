@@ -227,6 +227,83 @@ async fn a_turn_ending_reads_only_what_the_harness_wrote() {
     .await;
 }
 
+/// A turn of Antigravity's that ran lets go of the limit a refusal said its
+/// login reached, on disk and on its teammates, and leaves its other windows
+/// be; a refusal, a prompt that failed and another login's turn let go of
+/// nothing.
+#[tokio::test]
+async fn an_antigravity_turn_that_ran_lets_its_logins_limit_go_and_another_logins_turn_does_not() {
+    use crate::driver::acp::antigravity::{ANTIGRAVITY, QUOTA_WINDOW};
+    use crate::driver::acp::plan::Extent;
+    let log = scratch("plan-lifted");
+    let root = log.root().to_path_buf();
+    enrol_logins(&log);
+    let mut gus = persona("gus");
+    gus.backend_id = ANTIGRAVITY.to_string();
+    enrol(&log, &gus);
+    let room = logins_room(log, Fake::new(Scripted::new(saying("a", "ok"))));
+    room.start("ada").await.unwrap();
+    room.start("gus").await.unwrap();
+    let now = now_ms();
+    let limit = PlanWindow {
+        kind: QUOTA_WINDOW.into(),
+        used_percent: None,
+        resets_at: Some(now + 3_600_000),
+        window_minutes: None,
+        label: None,
+        status: PlanStatus::Limited,
+    };
+    let week = PlanWindow {
+        kind: "seven_day".into(),
+        used_percent: Some(40.0),
+        resets_at: Some(now + 86_400_000),
+        window_minutes: Some(10_080),
+        label: None,
+        status: PlanStatus::Allowed,
+    };
+    let plan = |windows: Vec<PlanWindow>, name: &str| PlanUsage {
+        windows,
+        at: now,
+        plan: Some(name.into()),
+        banked: None,
+        banked_expires_at: None,
+    };
+    let antigravity = plan(vec![limit.clone(), week.clone()], "Google AI Pro");
+    let claude = plan(vec![limit], "Max");
+    room.take_plan(ANTIGRAVITY, antigravity.clone(), Extent::Whole);
+    room.take_plan("claude-acp", claude.clone(), Extent::Whole);
+
+    let (ada, gus) = (room.session("ada").unwrap(), room.session("gus").unwrap());
+    room.lift_limit_after_turn(&ada, Some("end_turn"));
+    for stop in [
+        Some("refusal"),
+        Some("failed"),
+        Some("aborted"),
+        Some("cancelled"),
+        None,
+    ] {
+        room.lift_limit_after_turn(&gus, stop);
+    }
+    assert_eq!(room.plan_of(ANTIGRAVITY), Some(antigravity));
+    assert_eq!(room.plan_of("claude-acp"), Some(claude.clone()));
+
+    room.lift_limit_after_turn(&gus, Some("end_turn"));
+    let lifted = room.plan_of(ANTIGRAVITY).unwrap();
+    assert_eq!(lifted.windows, std::slice::from_ref(&week));
+    assert_eq!(lifted.plan.as_deref(), Some("Google AI Pro"));
+    assert_eq!(room.info("gus").plan_usage, Some(lifted));
+    assert_eq!(room.plan_of("claude-acp"), Some(claude.clone()));
+
+    drop((ada, gus));
+    drop(room);
+    let reopened = logins_room(
+        Log::open(&root),
+        Fake::new(Scripted::new(saying("b", "ok"))),
+    );
+    assert_eq!(reopened.plan_of(ANTIGRAVITY).unwrap().windows, [week]);
+    assert_eq!(reopened.plan_of("claude-acp"), Some(claude));
+}
+
 /// A reading of a login reaches the teammates on it that are not running
 /// too: each is told to be drawn again, and the roster takes the reading
 /// from the login when it draws them.

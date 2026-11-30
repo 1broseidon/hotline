@@ -165,6 +165,29 @@ async fn another_agents_raw_output_is_not_its_result() {
     );
 }
 
+/// Another agent's call titled as Antigravity's launch is an ordinary step:
+/// the title is read for Antigravity alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_agents_call_titled_as_antigravitys_launch_is_not_a_helper_launch() {
+    let (turn, reported, _) = played("claude-acp", recorded(), StopReason::EndTurn).await;
+    let launch = format!("{SESSION}:2");
+    let kinds: Vec<&str> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } if *call_id == launch => Some(kind.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(kinds, [] as [&str; 0]);
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| *kind != super::super::translate::SUBAGENT_LAUNCH),
+        "{kinds:?}"
+    );
+    assert_eq!(reported, []);
+}
+
 /// The recorded helper's step is its run's, not the turn's: the helper is
 /// announced under its launch's words as its first step comes, its command
 /// and output go to it, and the turn's end ends it with no word of how. The
@@ -227,6 +250,44 @@ async fn an_antigravity_helper_is_a_run_its_turn_ends() {
         ]
     );
     assert!(driver.live.children.lock().unwrap().is_empty());
+}
+
+/// A turn opens runs for 32 helpers at most: past them, a step under yet
+/// another trajectory is the conversation's, as an ordinary step is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_opens_no_more_than_32_helpers() {
+    let extra = |at: usize| format!("{at:032x}");
+    let mut updates = recorded();
+    for at in 1..=40 {
+        updates.push(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{}:1", extra(at)),
+            "title": "ls",
+            "kind": "execute",
+            "status": "in_progress",
+        }));
+    }
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates,
+        StopReason::EndTurn,
+    )
+    .await;
+    let started = reported
+        .iter()
+        .filter(|report| matches!(report, SubagentReport::Started { .. }))
+        .count();
+    assert_eq!(started, 32);
+    let kept: Vec<String> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, .. } if call_id.ends_with(":1") => Some(call_id.clone()),
+            _ => None,
+        })
+        .filter(|call_id| !call_id.starts_with(SESSION))
+        .collect();
+    let past: Vec<String> = (32..=40).map(|at| format!("{}:1", extra(at))).collect();
+    assert_eq!(kept, past);
 }
 
 /// Before any launch, a step under another trajectory is the conversation's,

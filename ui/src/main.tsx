@@ -24,6 +24,16 @@ window.addEventListener("mousedown", (event) => {
 	if (key && !target?.closest("input, textarea, [contenteditable='true']")) event.preventDefault();
 });
 
+// Which hand moved last, for the focus fill (index.css): a key the window
+// focuses for the keyboard after a click (a menu's first row, a page's Back)
+// shows its place only once the keyboard is used, not as a stuck hover.
+window.addEventListener("pointerdown", () => {
+	document.documentElement.dataset["input"] = "pointer";
+}, true);
+window.addEventListener("keydown", () => {
+	document.documentElement.dataset["input"] = "keys";
+}, true);
+
 const root = document.getElementById("root");
 if (!root) throw new Error("The window has no root to draw into.");
 

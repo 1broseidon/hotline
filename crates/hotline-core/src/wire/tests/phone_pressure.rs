@@ -435,18 +435,39 @@ async fn a_phone_opening_a_long_tape_reads_no_whole_tape_when_the_cache_is_warm(
 /// every line once: each line is in the snapshot or comes as an event after
 /// it, never both and never neither, the one written while the snapshot was
 /// being taken included.
+///
+/// The teammate writes no further ahead of what the phone has been sent
+/// than [`AHEAD`] lines. A message is a frame the desk never sheds, and a
+/// phone with more than the queue's 256 of them unread is a phone too slow
+/// to keep, which the desk lets go (see
+/// `the_phone_queue_preserves_required_frames_and_its_bound`): an unpaced
+/// writer of 400 lines in a few milliseconds trips that whenever this test's
+/// reader is starved of CPU, which is the test's timing and not the rule.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_tape_opened_while_it_is_written_to_loses_and_repeats_no_line() {
+    /// Lines the writer may be ahead of the reader: half the queue, and far
+    /// more than are written while one snapshot is taken.
+    const AHEAD: usize = 128;
     for round in 0..20 {
         let root = tempfile::tempdir().unwrap();
         let log = Log::open(root.path()).with_fold_budget(0);
         let tape = StreamId::Tape("ada".into());
         long_tape(&log, &tape, 600);
         log.chapter_activity(&tape);
+        // One past the newest live line the phone has been handed.
+        let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer = {
-            let (log, tape) = (log.clone(), tape.clone());
+            let (log, tape, received) = (log.clone(), tape.clone(), received.clone());
             std::thread::spawn(move || {
                 for n in 0..400 {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                    while n >= received.load(std::sync::atomic::Ordering::Acquire) + AHEAD {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "the phone stopped reading"
+                        );
+                        std::thread::sleep(Duration::from_micros(100));
+                    }
                     log.append(
                         &tape,
                         &json!({"kind":"agent","id":format!("live{n}"),"ts":n,"text":"on"}),
@@ -472,12 +493,21 @@ async fn a_tape_opened_while_it_is_written_to_loses_and_repeats_no_line() {
         .await;
         assert_eq!(next(&mut phone).await["ok"], true);
         let mut seen: Vec<String> = Vec::new();
+        let handed = |id: &str| {
+            if let Some(n) = id
+                .strip_prefix("live")
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                received.fetch_max(n + 1, std::sync::atomic::Ordering::Release);
+            }
+        };
         let ids = |lines: &Value| -> Vec<String> {
             lines
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|line| line["id"].as_str().unwrap().to_string())
+                .inspect(|id| handed(id))
                 .collect()
         };
         seen.extend(ids(&next(&mut phone).await["snapshot"]));
@@ -491,6 +521,7 @@ async fn a_tape_opened_while_it_is_written_to_loses_and_repeats_no_line() {
                 continue;
             }
             let id = frame["event"]["id"].as_str().unwrap().to_string();
+            handed(&id);
             let done = id == "done";
             seen.push(id);
             if done {

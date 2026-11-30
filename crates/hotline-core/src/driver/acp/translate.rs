@@ -610,7 +610,7 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
         return format!("Run {}", clip(command, TITLE_CHARS));
     }
     if let Some(address) = input(super::antigravity::URL).filter(|_| antigravity) {
-        return format!("Fetch {}", clip(address, TITLE_CHARS));
+        return fetch_title(address);
     }
 
     // Agents title an edit "Editing files" and leave which file to the
@@ -663,6 +663,24 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
                 .find(|(name, _)| *name == kind)
                 .map_or_else(|| format!("use {kind}"), |(_, verb)| (*verb).to_string())
         )),
+    }
+}
+
+/// A fetch's card, led by the host the address reaches as `url` reads it,
+/// in ASCII: a clipped address, or one with a userinfo, can look like another
+/// host's. An address that does not parse is shown as it came.
+fn fetch_title(address: &str) -> String {
+    match url::Url::parse(address)
+        .ok()
+        .as_ref()
+        .and_then(url::Url::host_str)
+    {
+        Some(host) => format!(
+            "Fetch {} — {}",
+            clip(host, TITLE_CHARS),
+            clip(address, TITLE_CHARS)
+        ),
+        None => format!("Fetch {}", clip(address, TITLE_CHARS)),
     }
 }
 
@@ -1313,5 +1331,89 @@ mod changed_files_tests {
             &[],
         );
         assert_eq!((only_named[0].added, only_named[0].removed), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod describe_request_tests {
+    use super::*;
+
+    /// The card `backend`'s request with `input` as its `rawInput` reads.
+    fn card(backend: &str, input: Value) -> String {
+        let call = serde_json::from_value::<acp::ToolCallUpdate>(serde_json::json!({
+            "toolCallId": "call-1",
+            "rawInput": input,
+        }))
+        .unwrap();
+        describe_request(&Live::for_backend(backend), &call)
+    }
+
+    fn fetch(address: &str) -> String {
+        card(
+            super::super::antigravity::ANTIGRAVITY,
+            serde_json::json!({ "Url": address }),
+        )
+    }
+
+    #[test]
+    fn a_fetch_behind_a_userinfo_that_looks_like_a_host_is_led_by_its_real_host() {
+        let address = format!(
+            "https://accounts.google.com.{}@evil.example/",
+            "a".repeat(100)
+        );
+        let title = fetch(&address);
+        assert!(
+            title.starts_with("Fetch evil.example — https://accounts.google.com."),
+            "{title}"
+        );
+        assert!(title.ends_with('…'), "{title}");
+    }
+
+    #[test]
+    fn an_over_long_fetch_address_still_shows_its_true_host() {
+        let address = format!("https://example.org/{}", "path/".repeat(40));
+        let title = fetch(&address);
+        assert!(
+            title.starts_with("Fetch example.org — https://example.org/path/"),
+            "{title}"
+        );
+        assert_eq!(
+            title.chars().count(),
+            "Fetch example.org — ".chars().count() + TITLE_CHARS + 1
+        );
+    }
+
+    #[test]
+    fn a_fetch_address_that_does_not_parse_is_shown_as_it_came() {
+        assert_eq!(fetch("not an address"), "Fetch not an address");
+        assert_eq!(
+            fetch("mailto:person@example.com"),
+            "Fetch mailto:person@example.com"
+        );
+        let long = "x".repeat(130);
+        assert_eq!(fetch(&long), format!("Fetch {}…", "x".repeat(TITLE_CHARS)));
+    }
+
+    #[test]
+    fn an_internationalised_host_is_shown_in_its_ascii_form_and_never_decoded() {
+        assert_eq!(
+            fetch("https://bücher.example/"),
+            "Fetch xn--bcher-kva.example — https://bücher.example/"
+        );
+        assert_eq!(
+            fetch("https://xn--bcher-kva.example/"),
+            "Fetch xn--bcher-kva.example — https://xn--bcher-kva.example/"
+        );
+    }
+
+    #[test]
+    fn another_agents_url_input_is_not_a_fetch() {
+        assert_eq!(
+            card(
+                "claude-acp",
+                serde_json::json!({ "Url": "https://example.com" })
+            ),
+            "The agent is asking for permission"
+        );
     }
 }

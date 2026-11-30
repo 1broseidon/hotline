@@ -1001,7 +1001,7 @@ async fn an_antigravity_card_says_what_it_asks_and_offers_the_single_approval_bu
             ("Write hello.txt".to_string(), two()),
             ("Edit notes.txt".to_string(), two()),
             ("Run rm old.txt".to_string(), two()),
-            ("Fetch https://example.com".to_string(), two()),
+            ("Fetch example.com — https://example.com".to_string(), two()),
         ]
     );
     assert_eq!(outcomes, vec![selected("allow"); 4]);
@@ -1041,7 +1041,7 @@ async fn an_antigravity_request_offering_only_the_standing_approval_can_only_be_
     let first = |options: &Offered| options[0].option_id.clone();
     let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, &script, first).await;
     let deny_only = || vec!["Deny".to_string()];
-    let fetch = "Fetch https://example.com".to_string();
+    let fetch = "Fetch example.com — https://example.com".to_string();
     assert_eq!(cards, [(fetch.clone(), deny_only()), (fetch, deny_only())]);
     assert_eq!(
         outcomes,

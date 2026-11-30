@@ -222,7 +222,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             }
             launched(pen, &line.kind, call.raw_output.as_ref());
             let finished = finished(call.status, &call.content)
-                .map(|done| with_raw_output(live, done, call.raw_output.as_ref()));
+                .map(|done| with_raw_output(live, done, call.raw_output.as_ref()))
+                .map(|done| with_desk_answer(live, &line.kind, done));
             let files = line.files.clone();
             lock(pen.tools).insert(call.tool_call_id.0.to_string(), line);
             if let Some((ok, output, images)) = finished {
@@ -364,6 +365,8 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                     };
                     let (ok, output, images) =
                         with_raw_output(live, (ok, output, images), fields.raw_output.as_ref());
+                    let (ok, output, images) =
+                        with_desk_answer(live, &line.kind, (ok, output, images));
                     // Its result came, and its terminal stays open: the
                     // command was sent to the background and runs on, as a
                     // run of its own started by this call. The call is
@@ -687,6 +690,31 @@ fn with_raw_output(
     }
 }
 
+/// An Antigravity step of one of the desk's own tools, ended: its output is
+/// what the desk's endpoint answered the call, as Claude's and Codex's steps
+/// show it, in place of the few words Antigravity writes there, when the
+/// answer is known to be its own ([`super::antigravity::DeskAnswers`]).
+fn with_desk_answer(
+    live: &Live,
+    kind: &str,
+    done: (bool, String, Vec<ToolImage>),
+) -> (bool, String, Vec<ToolImage>) {
+    let Some(tool) = kind
+        .strip_prefix(HOTLINE_TOOL_PREFIX)
+        .filter(|_| live.backend_id == super::antigravity::ANTIGRAVITY)
+    else {
+        return done;
+    };
+    let Some(used) = lock(&live.hotline_use).clone() else {
+        return done;
+    };
+    let (ok, output, images) = done;
+    match lock(&used.answers).take(tool, ok) {
+        Some((text, images)) => (ok, with_image_placeholders(&text, &images), images),
+        None => (ok, output, images),
+    }
+}
+
 /// What a tool call's `_meta` says of its command's terminal, under the
 /// terminal extension Hotline asks for (`terminal_output`): its output so
 /// far, whether it was announced and left open (`terminal_info` with no
@@ -814,6 +842,9 @@ fn is_own_kind(kind: &str) -> bool {
 ///   call's title with the collaboration input (`senderThreadId`,
 ///   `receiverThreadIds`) and no such `_meta` (2.x). A launch that became a
 ///   subagent session is not shown.
+/// - Antigravity marks an MCP tool's call `_meta.is_mcp_tool_call` as Codex
+///   does, but names it in `_meta.mcp` (`{ tool, server }`), its input only
+///   the tool's arguments (`antigravity-acp-1.5.2-mcp.jsonl`).
 pub(super) fn own_tool(
     backend_id: &str,
     meta: Option<&acp::Meta>,
@@ -859,11 +890,17 @@ pub(super) fn own_tool(
         .and_then(|meta| meta.get("is_mcp_tool_call"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // Antigravity marks the call as Codex does but names it in `_meta.mcp`.
+    let named = if backend_id == super::antigravity::ANTIGRAVITY {
+        meta.and_then(|meta| meta.get("mcp"))
+    } else {
+        input
+    };
     if mcp
-        && text(input.and_then(|input| input.get("server")))
+        && text(named.and_then(|named| named.get("server")))
             == Some(crate::mcp::server::SERVER_NAME)
     {
-        return text(input.and_then(|input| input.get("tool")))
+        return text(named.and_then(|named| named.get("tool")))
             .filter(|tool| !tool.is_empty())
             .map(|tool| format!("{HOTLINE_TOOL_PREFIX}{tool}"));
     }

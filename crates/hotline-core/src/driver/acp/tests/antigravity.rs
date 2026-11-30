@@ -78,6 +78,16 @@ async fn played(
     updates: Vec<Value>,
     stop: StopReason,
 ) -> (Vec<Update>, Vec<SubagentReport>, ChildAgent) {
+    played_after(backend, updates, stop, |_| {}).await
+}
+
+/// [`played`], with `ready` done to the driver once its session is open.
+async fn played_after(
+    backend: &str,
+    updates: Vec<Value>,
+    stop: StopReason,
+    ready: impl FnOnce(&ChildAgent),
+) -> (Vec<Update>, Vec<SubagentReport>, ChildAgent) {
     let held = room(&format!("antigravity-{backend}"));
     let ada = persona(&scratch_cwd(), Vec::new());
     let driver = ChildAgent::new(
@@ -89,6 +99,7 @@ async fn played(
     tokio::spawn(replaying_agent(updates, stop));
     let mut reports = Driver::subscribe_subagents(&driver).unwrap();
     driver.handshake(&ada, client_transport()).await.unwrap();
+    ready(&driver);
     let mut updates = driver
         .prompt("list the folder".to_string(), Vec::new(), Reach::Workspace)
         .await;
@@ -196,6 +207,157 @@ async fn a_recorded_antigravity_command_that_exited_1_is_a_failed_step_with_its_
         results(&turn).iter().all(|(_, ok, _)| *ok),
         "{:?}",
         results(&turn)
+    );
+}
+
+/// Three tools of another MCP server (`probe`: an echo, an image, a failure)
+/// and the desk's `activity`, as Antigravity reported them.
+const MCP: &str = include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-mcp.jsonl");
+
+fn mcp() -> Vec<Value> {
+    MCP.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+/// The kind each call of a turn was announced under, by call, once each.
+fn kinds(turn: &[Update]) -> Vec<(String, String)> {
+    let mut kinds: Vec<(String, String)> = Vec::new();
+    for update in turn {
+        if let Update::ToolCall { call_id, kind, .. } = update
+            && !kinds.iter().any(|(known, _)| known == call_id)
+        {
+            kinds.push((call_id.clone(), kind.clone()));
+        }
+    }
+    kinds
+}
+
+/// The desk's own tool, called through Antigravity, is the desk's kind as
+/// Claude's and Codex's are, so the path reads it as the desk's step; another
+/// server's tools are ordinary steps.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_call_of_a_desk_tool_is_the_desks_kind_and_another_servers_is_not() {
+    let step = |at: u32| format!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6:{at}");
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        mcp(),
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        kinds(&turn),
+        [
+            (step(6), "other".to_string()),
+            (step(7), "other".to_string()),
+            (step(8), "other".to_string()),
+            (step(9), "mcp__hotline__activity".to_string()),
+        ]
+    );
+    // Every line of the desk's step keeps the kind, its result's too.
+    assert!(turn.iter().all(|update| match update {
+        Update::ToolCall { call_id, kind, .. } if *call_id == step(9) =>
+            kind == "mcp__hotline__activity",
+        _ => true,
+    }));
+    assert_eq!(
+        crate::glance::step_said("hotline_activity", "mcp__hotline__activity", None).key,
+        "activity"
+    );
+    // Read for Antigravity alone: the same `_meta` from another agent names nothing.
+    let (turn, _, _) = played("claude-acp", mcp(), StopReason::EndTurn).await;
+    assert!(
+        kinds(&turn).iter().all(|(_, kind)| kind == "other"),
+        "{:?}",
+        kinds(&turn)
+    );
+}
+
+/// What the desk's endpoint answered, kept for Antigravity's steps as the
+/// endpoint keeps it: `(tool, answer)` in the order the calls came.
+fn kept(answers: &'static [(&'static str, &'static str)]) -> impl FnOnce(&ChildAgent) {
+    move |driver| {
+        let used = driver.live.hotline_use.lock().unwrap().clone().unwrap();
+        let mut kept = used.answers.lock().unwrap();
+        for (tool, text) in answers {
+            kept.answered(tool, true, (*text).to_string(), Vec::new());
+        }
+    }
+}
+
+/// The desk's `activity` step shows what the desk's endpoint answered it, as
+/// Claude's does, not Antigravity's "Hotline activity"; another server's
+/// tool keeps Antigravity's words, whatever the desk answered a tool of the
+/// same name.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_desk_tools_step_shows_the_desks_answer_and_never_another_calls() {
+    let step = |at: u32| format!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6:{at}");
+    let (turn, _, _) = played_after(
+        super::super::antigravity::ANTIGRAVITY,
+        mcp(),
+        StopReason::EndTurn,
+        kept(&[
+            ("activity", "Nothing is running."),
+            ("echo_text", "echo: desk"),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        results(&turn),
+        [
+            (step(6), true, "Probe echo text".to_string()),
+            (step(7), true, "Probe make image".to_string()),
+            (
+                step(8),
+                false,
+                "Error in MCP tool execution: probe failure: this tool always fails".to_string()
+            ),
+            (step(9), true, "Nothing is running.".to_string()),
+        ]
+    );
+}
+
+/// Two answers kept for the one tool could each be the step's, so it keeps
+/// Antigravity's words; with none kept it does too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_desk_tools_step_keeps_antigravitys_words_unless_one_answer_is_its_own() {
+    let activity = |turn: &[Update]| {
+        results(turn)
+            .into_iter()
+            .find(|(call, _, _)| call.ends_with(":9"))
+            .map(|(_, ok, output)| (ok, output))
+    };
+    for answers in [
+        &[] as &'static [(&str, &str)],
+        &[
+            ("activity", "Nothing is running."),
+            ("activity", "One command runs."),
+        ],
+    ] {
+        let (turn, _, _) = played_after(
+            super::super::antigravity::ANTIGRAVITY,
+            mcp(),
+            StopReason::EndTurn,
+            kept(answers),
+        )
+        .await;
+        assert_eq!(
+            activity(&turn),
+            Some((true, "Hotline activity".to_string())),
+            "{answers:?}"
+        );
+    }
+    // Another agent's step is never given the desk's answer this way.
+    let (turn, _, _) = played_after(
+        "claude-acp",
+        mcp(),
+        StopReason::EndTurn,
+        kept(&[("activity", "Nothing is running.")]),
+    )
+    .await;
+    assert_eq!(
+        activity(&turn),
+        Some((true, "Hotline activity".to_string()))
     );
 }
 

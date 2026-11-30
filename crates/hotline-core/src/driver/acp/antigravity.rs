@@ -32,6 +32,7 @@
 //!   `refusal` (recorded on a desk's tape on 2026-11-20).
 
 use crate::contract::{PlanStatus, PlanUsage, PlanWindow};
+use crate::driver::ToolImage;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -69,6 +70,78 @@ pub(super) fn exited_badly(raw: Option<&Value>) -> bool {
         .or_else(|| fields.get("exit_code"))
         .and_then(Value::as_f64)
         .is_some_and(|code| code != 0.0)
+}
+
+/// The `_meta` key every MCP call Antigravity makes names its conversation
+/// by, which no other agent sends.
+pub(crate) const MCP_CONVERSATION: &str = "antigravity.google/conversation_id";
+
+/// How many answers the desk keeps that no step has taken; past it, none is
+/// given out again on that endpoint.
+const MOST_KEPT: usize = 32;
+
+/// What the desk's own endpoint answered Antigravity's calls, kept until each
+/// call's step ends: Antigravity reports an MCP tool's result as a few words
+/// of its own ("Hotline activity"), never what the tool said.
+///
+/// A step and its call share no id (the step's `<conversation>:<n>` and the
+/// call's `progressToken` count differently), so a step takes the answer to a
+/// call of its tool only when exactly one is kept. That one is its own: its
+/// call was answered, and kept, before Antigravity could end the step, and
+/// another step takes an answer only on the same terms. Two kept for one tool
+/// are given to neither, and the step keeps Antigravity's words.
+#[derive(Debug, Default)]
+pub(crate) struct DeskAnswers {
+    kept: Vec<DeskAnswer>,
+    full: bool,
+}
+
+#[derive(Debug)]
+struct DeskAnswer {
+    tool: String,
+    ok: bool,
+    text: String,
+    images: Vec<ToolImage>,
+}
+
+impl DeskAnswers {
+    /// The endpoint answered a call of `tool`: `ok`, or refused with `text`.
+    pub(crate) fn answered(&mut self, tool: &str, ok: bool, text: String, images: Vec<ToolImage>) {
+        if self.full {
+            return;
+        }
+        // Dropping one could leave its step another's, so past the cap none is given out.
+        if self.kept.len() >= MOST_KEPT {
+            self.full = true;
+            self.kept.clear();
+            return;
+        }
+        self.kept.push(DeskAnswer {
+            tool: tool.to_string(),
+            ok,
+            text,
+            images,
+        });
+    }
+
+    /// What the endpoint answered the call behind a step of `tool` that has
+    /// just ended, `completed` or failed, when exactly one answer is kept for
+    /// that tool. A completed step takes it and shows it if the tool did not
+    /// refuse; a failed one takes only a refusal, which Antigravity already
+    /// quotes, and shows nothing new.
+    pub(crate) fn take(&mut self, tool: &str, completed: bool) -> Option<(String, Vec<ToolImage>)> {
+        let mut theirs = self
+            .kept
+            .iter()
+            .enumerate()
+            .filter(|(_, kept)| kept.tool == tool);
+        let (at, one) = theirs.next()?;
+        if theirs.next().is_some() || (!completed && one.ok) {
+            return None;
+        }
+        let one = self.kept.remove(at);
+        (completed && one.ok).then_some((one.text, one.images))
+    }
 }
 
 /// How many helpers one turn opens runs for at most.
@@ -666,5 +739,68 @@ mod tests {
             helpers.step_of(session, &json!({"sessionUpdate": "agent_message_chunk", "toolCallId": "87f1074a2b69ed68c4e454c0b7e2fb99:1"})),
             None
         );
+    }
+
+    fn said(text: &str) -> Option<(String, Vec<ToolImage>)> {
+        Some((text.to_string(), Vec::new()))
+    }
+
+    #[test]
+    fn a_desk_tools_step_takes_the_one_answer_kept_for_its_tool_and_never_another_tools() {
+        let mut answers = DeskAnswers::default();
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        answers.answered("read_inbox", true, "The inbox is empty.".into(), Vec::new());
+        assert_eq!(answers.take("send", true), None);
+        assert_eq!(answers.take("activity", true), said("Nothing is running."));
+        // Taken once: the next step of the tool has nothing kept for it.
+        assert_eq!(answers.take("activity", true), None);
+        assert_eq!(
+            answers.take("read_inbox", true),
+            said("The inbox is empty.")
+        );
+    }
+
+    #[test]
+    fn two_answers_kept_for_one_tool_are_given_to_neither_step() {
+        let mut answers = DeskAnswers::default();
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        answers.answered("activity", true, "One command runs.".into(), Vec::new());
+        assert_eq!(answers.take("activity", true), None);
+        assert_eq!(answers.take("activity", true), None);
+    }
+
+    #[test]
+    fn a_refused_call_shows_nothing_new_and_a_failed_step_takes_only_a_refusal() {
+        let mut answers = DeskAnswers::default();
+        answers.answered("send", false, "No such teammate.".into(), Vec::new());
+        // Antigravity already quotes a refusal in the failed step.
+        assert_eq!(answers.take("send", false), None);
+        answers.answered("send", true, "Sent.".into(), Vec::new());
+        assert_eq!(
+            answers.take("send", true),
+            said("Sent."),
+            "the refusal was taken"
+        );
+        // A failed step leaves a success for the step it is.
+        answers.answered("send", true, "Sent again.".into(), Vec::new());
+        assert_eq!(answers.take("send", false), None);
+        assert_eq!(answers.take("send", true), said("Sent again."));
+        // A completed step whose call was refused shows Antigravity's words.
+        answers.answered("send", false, "No such teammate.".into(), Vec::new());
+        assert_eq!(answers.take("send", true), None);
+        answers.answered("send", true, "Sent.".into(), Vec::new());
+        assert_eq!(answers.take("send", true), said("Sent."));
+    }
+
+    #[test]
+    fn past_the_most_kept_no_answer_is_given_out_again() {
+        let mut answers = DeskAnswers::default();
+        for at in 0..MOST_KEPT {
+            answers.answered(&format!("tool{at}"), true, "kept".into(), Vec::new());
+        }
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        answers.answered("activity", true, "Nothing is running.".into(), Vec::new());
+        assert_eq!(answers.take("tool0", true), None);
+        assert_eq!(answers.take("activity", true), None);
     }
 }

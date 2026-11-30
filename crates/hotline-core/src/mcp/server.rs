@@ -1011,6 +1011,8 @@ pub struct EndpointUse {
     connected: AtomicBool,
     listed: AtomicBool,
     called: AtomicBool,
+    /// What it answered Antigravity's calls, for their steps to show.
+    pub(crate) answers: std::sync::Mutex<crate::driver::acp::antigravity::DeskAnswers>,
 }
 
 impl EndpointUse {
@@ -2317,6 +2319,32 @@ impl ServerHandler for TeammateTools {
             }
             answered = answering => answered,
         };
+        // Antigravity says an MCP tool's result in words of its own, so its step is given this one.
+        if let Some(used) = &self.used
+            && context
+                .meta
+                .contains_key(crate::driver::acp::antigravity::MCP_CONVERSATION)
+        {
+            let (ok, text, images) = match &answered {
+                Ok(content) => (
+                    true,
+                    content.text.clone(),
+                    content
+                        .images
+                        .iter()
+                        .map(|image| crate::driver::ToolImage {
+                            data: image.data.clone(),
+                            mime_type: image.mime_type.clone(),
+                        })
+                        .collect(),
+                ),
+                Err(error) => (false, error.clone(), Vec::new()),
+            };
+            used.answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .answered(&request.name, ok, text, images);
+        }
         let answered = match answered {
             Ok(content) => {
                 let mut blocks: Vec<ContentBlock> = content
@@ -3465,6 +3493,83 @@ mod tests {
             "{text}"
         );
 
+        connected.cancel().await.ok();
+    }
+
+    /// On an Antigravity teammate's endpoint, a call that carries
+    /// Antigravity's conversation in its `_meta` has its answer kept for its
+    /// step; another client's call has nothing kept, and neither has the same
+    /// call on an endpoint that is not an Antigravity teammate's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_antigravity_calls_answer_is_kept_for_its_step_only_on_an_antigravity_teammates_endpoint()
+     {
+        let room = room_with_a_conversation("served-antigravity");
+        let served = serve(tools(&room)).await.unwrap();
+        let connected = client()
+            .serve(transport(served.url(), served.token()))
+            .await
+            .expect("the handshake succeeded");
+        let search = || {
+            CallToolRequestParams::new(SEARCH_THREAD)
+                .with_arguments(json!({ "query": "crane" }).as_object().unwrap().clone())
+        };
+        let antigravity = || {
+            let mut call = search();
+            let mut meta = rmcp::model::RequestMetaObject::new();
+            meta.insert(
+                crate::driver::acp::antigravity::MCP_CONVERSATION.to_string(),
+                json!("ec1da4dc-cf67-44d0-abdf-5ab0be6da6b6"),
+            );
+            call.meta = Some(meta);
+            call
+        };
+        connected
+            .peer()
+            .call_tool(antigravity())
+            .await
+            .expect("the call before the endpoint keeps");
+        assert_eq!(
+            served
+                .used()
+                .answers
+                .lock()
+                .unwrap()
+                .take(SEARCH_THREAD, true),
+            None,
+            "not an Antigravity teammate's endpoint"
+        );
+        served.used().answers.lock().unwrap().keep();
+        connected
+            .peer()
+            .call_tool(search())
+            .await
+            .expect("another client's call on a keeping endpoint");
+        assert_eq!(
+            served
+                .used()
+                .answers
+                .lock()
+                .unwrap()
+                .take(SEARCH_THREAD, true),
+            None
+        );
+        connected
+            .peer()
+            .call_tool(antigravity())
+            .await
+            .expect("Antigravity's call");
+        let kept = served
+            .used()
+            .answers
+            .lock()
+            .unwrap()
+            .take(SEARCH_THREAD, true);
+        let (text, images) = kept.expect("its answer was kept");
+        assert!(
+            text.contains("The crane jammed on the second lift."),
+            "{text}"
+        );
+        assert_eq!(images, []);
         connected.cancel().await.ok();
     }
 

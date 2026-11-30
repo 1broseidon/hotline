@@ -27,6 +27,7 @@
 //! tape, and block the agent until somebody answers. Whether the agent asks at
 //! all is its own configuration and not Hotline's — see [`containment_notice`].
 
+pub(crate) mod antigravity;
 mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
@@ -804,6 +805,8 @@ impl Driver for ChildAgent {
                 live.release_updates(&sender);
                 return;
             }
+            lock(&live.said).take();
+            live.forget_desk_answers();
             let request = connection.send_request(PromptRequest::new(session_id.clone(), blocks));
             // Opened only once the prompt is on the wire, so no line reaches
             // the agent ahead of the turn it was sent into.
@@ -840,6 +843,13 @@ impl Driver for ChildAgent {
             // `cancel` settles first for the same reason.
             live.settle_permissions();
             live.flush().await;
+            // Antigravity holds the prompt open while its helpers work and
+            // never says one ended: those still open end with the turn.
+            live.end_helpers().await;
+            // Every turn's open commands are drained here, a Stop's made no runs of.
+            live.end_commands().await;
+            // No step of a finished turn takes what its endpoint answered.
+            live.forget_desk_answers();
             // Anything the agent sends after answering belongs to no turn of
             // Hotline's; it is work the agent took up by itself (see
             // `between_turns`). A line still on its way in is either taken into
@@ -855,6 +865,9 @@ impl Driver for ChildAgent {
             }
             match answered {
                 Ok(response) => {
+                    if response.stop_reason == acp::StopReason::Refusal {
+                        live.refused();
+                    }
                     // An agent that answers before its compaction ends did
                     // not queue the prompt behind it, so that compaction's
                     // completion takes the briefing as any other does.

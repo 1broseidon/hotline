@@ -192,6 +192,10 @@ pub enum SubagentReport {
         child: String,
         status: SubagentStatus,
     },
+    /// The subagent is over and its harness never said how: Antigravity's,
+    /// which it stops sending steps of and never ends. Neither done nor
+    /// failed nor stopped.
+    Unsaid { child: String },
 }
 
 #[derive(Clone, Debug)]

@@ -19,7 +19,12 @@ const NAMES: Record<string, string> = {
 	seven_day_overage_included: "Fable",
 	overage: "Extra",
 	period: "Credits",
+	// A limit a refusal said is reached with no word of which (Antigravity's "Usage Limit Reached").
+	limit: "Limit",
 };
+
+/** A limit a harness said is reached without saying which of the plan's it is or how long it lasts (Antigravity's refusal). */
+const REACHED = "limit";
 
 /** Whether a window's reset has passed since it was read, so that what it says was used was the last period's. */
 export function rolledOver(window: PlanWindow, now: number = Date.now()): boolean {
@@ -54,7 +59,9 @@ const MAIN = new Set(["five_hour", "seven_day", "monthly"]);
  */
 export function shownWindows(plan: PlanUsage): PlanWindow[] {
 	const shown = plan.windows.filter((window) => MAIN.has(window.kind) || window.status !== "allowed" || (window.usedPercent ?? 0) >= 80);
-	if (!shown.some((window) => window.kind === "seven_day" || window.kind === "monthly")) {
+	// A plan read only through a refusal (Antigravity's) has no weekly window anyone will report, so no dash stands for one.
+	const reachedOnly = plan.windows.length > 0 && plan.windows.every((window) => window.kind === REACHED);
+	if (!reachedOnly && !shown.some((window) => window.kind === "seven_day" || window.kind === "monthly")) {
 		const at = shown.findIndex((window) => window.kind !== "five_hour");
 		shown.splice(at === -1 ? shown.length : at, 0, { kind: "seven_day", status: "allowed" });
 	}
@@ -217,7 +224,9 @@ export function gaugeWindows(plan: PlanUsage | undefined): PlanWindow[] {
 	const longer = plan.windows.filter((window) => window.kind !== "five_hour" && window.kind !== "overage" && window.kind !== "period");
 	const longest = [...longer].filter((window) => window.windowMinutes !== undefined).sort((a, b) => (b.windowMinutes ?? 0) - (a.windowMinutes ?? 0))[0];
 	const outer = longer.find((window) => window.kind === "seven_day") ?? longer.find((window) => window.kind === "monthly") ?? longest;
-	if (outer === undefined) return five === undefined ? [] : [five];
+	// A limit a refusal said is reached, of no known length, is the one ring when there is nothing else.
+	const reached = longer.find((window) => window.kind === REACHED);
+	if (outer === undefined) return five !== undefined ? [five] : reached !== undefined ? [reached] : [];
 	return five === undefined ? [outer] : [outer, five];
 }
 

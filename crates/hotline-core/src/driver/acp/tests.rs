@@ -1,3 +1,4 @@
+mod antigravity;
 mod compaction;
 mod config;
 mod lifecycle;

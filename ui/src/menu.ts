@@ -59,7 +59,12 @@ export type MenuThreads = {
 	rows: MenuThread[];
 	/** The teammate has threads the tree leaves out: All threads lists them. */
 	more: boolean;
-	/** The count on the key: the threads with a turn running and nothing waiting on the person. */
+	/**
+	 * The count on the key: the threads with a turn running and nothing waiting
+	 * on the person, and the commands left running, each as its tree row's
+	 * `live` says (owner, 2026-11-30: the key's number matches the live rows the
+	 * menu shows, so a command counts as a thread does).
+	 */
 	running: number;
 	/** A thread waits on the person: the key's amber mark. */
 	waiting: boolean;
@@ -118,7 +123,8 @@ export function menuThreads({
 	return {
 		rows: [...tree, ...commands],
 		more: threads.length > shown.length,
-		running: threads.filter((item) => item.live && !item.waiting).length,
+		// Read from the rows' own `live` for the commands, so the key and the tree cannot disagree.
+		running: threads.filter((item) => item.live && !item.waiting).length + commands.filter((command) => command.live).length,
 		waiting: threads.some((item) => item.waiting),
 	};
 }

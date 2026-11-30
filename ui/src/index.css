@@ -4527,22 +4527,48 @@
 	.name-pill-line[data-tone="danger"] {
 		color: var(--danger);
 	}
-	/* The pill in two halves (trial, 2026-11-30), each a key of its own with
-	 * its own fill, as the crumb's teammate is: the teammate, opening its
-	 * Settings, then what runs it, the agent's mark and the model with its
-	 * effort in the pill's softer ink, opening the Model page. The pill
-	 * itself is words between them: it drags the window. Short of room the
-	 * model's words go first, the mark staying (`data-drop`, fitPill), then
-	 * the name shortens. */
+	/* The pill that grows (owner's pick, 2026-11-30: A): at rest the face and
+	 * the name, the same as ever; while the pointer is on it or the keyboard
+	 * is in it, it grows out to the right, its left edge kept, to say the
+	 * agent's mark and the model in the pill's softer ink. Its shape is drawn
+	 * behind it (::before), so it grows without the band giving it room: the
+	 * pill stays centred at rest, and the grown half runs out over the band's
+	 * empty right. Where the band has no room to the right before its keys
+	 * it moves left by what it lacks (`--shift`, growRoom). Each half is a key
+	 * with its own fill. Reduced motion: the grown half fades in. */
 	.name-pill-split {
+		position: relative;
+		isolation: isolate;
 		gap: 0;
 		padding: 0 2px;
+		background: transparent;
+		box-shadow: none;
+		transition: transform var(--grow-time) var(--ease-out);
+		--grow-time: 200ms;
+		--grown: 0px;
 	}
-	.band-zone > .name-pill-split {
-		pointer-events: none;
+	.name-pill-split:hover,
+	.name-pill-split:active {
+		background: transparent;
 	}
-	.name-pill-split:hover {
+	.name-pill-split::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		right: calc(-1 * var(--grown));
+		z-index: -1;
+		border-radius: 14px;
 		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line);
+		transition: right var(--grow-time) var(--ease-out);
+	}
+	.name-pill-split[data-open] {
+		--grown: var(--more, 0px);
+		transform: translateX(var(--shift, 0px));
 	}
 	.name-pill-who,
 	.name-pill-model {
@@ -4551,22 +4577,40 @@
 		height: 24px;
 		align-items: center;
 		border-radius: 12px;
-		pointer-events: auto;
 		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
 	}
 	.name-pill-who {
 		gap: 7px;
-		padding: 0 8px 0 2px;
+		padding: 0 10px 0 2px;
 		color: var(--ink);
 		text-align: left;
 	}
+	/* The grown half: as wide as the pill grows, what does not fit yet clipped. */
+	.name-pill-more {
+		position: absolute;
+		top: 2px;
+		left: 100%;
+		display: flex;
+		width: var(--grown);
+		height: 24px;
+		overflow: hidden;
+		transition: width var(--grow-time) var(--ease-out);
+	}
+	.name-pill-split:not([data-open]) .name-pill-more {
+		visibility: hidden;
+		transition:
+			width var(--grow-time) var(--ease-out),
+			visibility 0s var(--grow-time);
+	}
 	.name-pill-model {
-		flex-shrink: 1000;
-		gap: 5px;
-		padding: 0 10px 0 7px;
+		flex: none;
+		max-width: var(--grown);
+		gap: 6px;
+		padding: 0 12px 0 6px;
 		font-size: var(--text-md);
 		line-height: 18px;
 		color: var(--ink-3);
+		white-space: nowrap;
 	}
 	.name-pill-who:hover,
 	.name-pill-model:hover {
@@ -4579,21 +4623,58 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.name-pill-split[data-drop] .name-pill-model {
-		flex-shrink: 0;
-		padding: 0 7px;
-	}
-	.name-pill-split[data-drop] .name-pill-model-words,
-	.name-pill-split[data-drop] .name-pill-model:not(:has(.mark)) {
-		display: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.name-pill-who,
-		.name-pill-model {
+		.name-pill-split,
+		.name-pill-split::before,
+		.name-pill-more,
+		.name-pill-split:not([data-open]) .name-pill-more {
 			transition: none;
 		}
+		.name-pill-model {
+			opacity: 0;
+			transition: opacity 150ms var(--ease-out);
+		}
+		.name-pill-split[data-open] .name-pill-model {
+			opacity: 1;
+		}
+		.name-pill-who {
+			transition: none;
+		}
+	}
+	/* The agent's badge (AgentBadge, owner's pick D): its mark on a disc of
+	 * what is behind the face, on the face's bottom-right corner, clear of
+	 * the lead's star at the bottom-left. A state dot that would sit under it
+	 * (the rail's vital, the pill's beat) takes the free top-left corner. */
+	.face-badge {
+		position: absolute;
+		right: -4px;
+		bottom: -4px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 50%;
+		background: var(--well);
+		color: var(--ink);
+	}
+	/* The badge stands a little out from the pill's face: the name keeps its room from it. */
+	.name-pill-face:has(.face-badge) {
+		margin-right: 3px;
+	}
+	.name-pill-face .face-badge {
+		right: -5px;
+		bottom: -3px;
+		background: var(--raised);
+	}
+	.rail-tip .face-badge {
+		background: var(--pop);
+	}
+	.face-badge ~ .rail-face-vital,
+	.face-badge ~ .name-pill-beat {
+		top: -1px;
+		right: auto;
+		bottom: auto;
+		left: -1px;
 	}
 	/* A thread's pill is a crumb (ThreadCrumb): the teammate, a key of its
 	 * own inside the pill that goes back to the conversation, then the
@@ -4638,10 +4719,6 @@
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	/* The agent's mark after the name, a little closer than the face, so it reads with the name. */
-	.name-crumb-back > .mark {
-		margin-left: -2px;
 	}
 	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
 	.name-crumb-sep {

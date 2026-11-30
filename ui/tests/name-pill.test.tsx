@@ -100,7 +100,7 @@ describe("the pill", () => {
 	});
 });
 
-describe("the pill's model half (trial, 2026-11-30)", () => {
+describe("the pill that grows to say the model, and the agent's badge (owner's pick, 2026-11-30: A and D)", () => {
 	let act: typeof import("react").act;
 	let root: Root;
 	let container: HTMLDivElement;
@@ -112,22 +112,108 @@ describe("the pill's model half (trial, 2026-11-30)", () => {
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
+		document.documentElement.dataset["input"] = "pointer";
 	});
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		await teardown();
 	});
 	const model = { mark: "anthropic", line: "Opus 4.8 · High" };
-
-	test("has two keys: the name half opens Settings, the model half the Model page, each with its own tooltip", async () => {
-		const pressed: string[] = [];
+	const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
+	const pill = () => container.querySelector<HTMLElement>(".name-pill.name-pill-split")!;
+	const grown = () => pill().hasAttribute("data-open");
+	// React hears the pointer arrive and leave by its over and out.
+	const enter = () => act(async () => void pill().dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body })));
+	const leave = () => act(async () => void pill().dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body })));
+	async function draw(pressed: string[] = []) {
+		const { GROW_AFTER, SHRINK_AFTER } = await import("../src/components/NamePill");
 		await act(async () =>
-			root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Settings" onPress={() => pressed.push("settings")} model={model} onModel={() => pressed.push("model")} />),
+			root.render(
+				<NamePill
+					entry={entry()}
+					title="Goldie"
+					line={null}
+					hint="Settings"
+					onPress={() => pressed.push("settings")}
+					badge={<span className="face-badge" title="Claude Code" />}
+					model={model}
+					onModel={() => pressed.push("model")}
+				/>,
+			),
 		);
-		const pill = container.querySelector<HTMLElement>(".name-pill.name-pill-split")!;
-		// The pill itself is words between its keys: it drags the window.
-		expect(pill.tagName).toBe("DIV");
-		const keys = [...pill.querySelectorAll<HTMLButtonElement>("button")];
+		return { GROW_AFTER, SHRINK_AFTER };
+	}
+
+	test("rests as the face and the name, the face wearing the agent's badge, and the model's half out of reach", async () => {
+		await draw();
+		expect(grown()).toBe(false);
+		// The pill itself is words between its keys.
+		expect(pill().tagName).toBe("DIV");
+		expect(pill().querySelector(".name-pill-face .face-badge")?.getAttribute("title")).toBe("Claude Code");
+		const half = pill().querySelector<HTMLButtonElement>(".name-pill-more > button.name-pill-model")!;
+		expect(half.tabIndex).toBe(-1);
+		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+		expect(css).toMatch(/\.name-pill-split:not\(\[data-open\]\) \.name-pill-more \{\n\t\tvisibility: hidden;/);
+	});
+
+	test("grows a moment after the pointer arrives and shrinks a moment after it leaves", async () => {
+		const { GROW_AFTER, SHRINK_AFTER } = await draw();
+		await enter();
+		expect(grown()).toBe(false);
+		await wait(GROW_AFTER + 20);
+		expect(grown()).toBe(true);
+		expect(pill().querySelector<HTMLButtonElement>("button.name-pill-model")!.tabIndex).toBe(0);
+		await leave();
+		expect(grown()).toBe(true);
+		await wait(SHRINK_AFTER + 20);
+		expect(grown()).toBe(false);
+		// Passing over it does not make it flash.
+		await enter();
+		await leave();
+		await wait(GROW_AFTER + SHRINK_AFTER + 20);
+		expect(grown()).toBe(false);
+	});
+
+	test("the keyboard in it keeps it grown, through both keys, until focus leaves it", async () => {
+		await draw();
+		const outside = document.createElement("button");
+		document.body.append(outside);
+		document.documentElement.dataset["input"] = "keys";
+		const who = pill().querySelector<HTMLButtonElement>("button.name-pill-who")!;
+		const half = pill().querySelector<HTMLButtonElement>("button.name-pill-model")!;
+		await act(async () => who.focus());
+		expect(grown()).toBe(true);
+		await act(async () => half.focus());
+		expect(grown()).toBe(true);
+		await act(async () => outside.focus());
+		expect(grown()).toBe(false);
+		outside.remove();
+	});
+
+	test("a click does not keep it grown: the focus a pointer leaves is not the keyboard's", async () => {
+		const pressed: string[] = [];
+		const { SHRINK_AFTER } = await draw(pressed);
+		const who = pill().querySelector<HTMLButtonElement>("button.name-pill-who")!;
+		await act(async () => {
+			who.focus();
+			who.click();
+		});
+		expect(grown()).toBe(false);
+		expect(pressed).toEqual(["settings"]);
+		// Pressed while grown under the pointer, it shrinks once the pointer leaves.
+		await enter();
+		await wait(80);
+		await act(async () => pill().querySelector<HTMLButtonElement>("button.name-pill-model")!.click());
+		await leave();
+		await wait(SHRINK_AFTER + 20);
+		expect(grown()).toBe(false);
+		expect(pressed).toEqual(["settings", "model"]);
+	});
+
+	test("its two halves are two keys: the name opens Settings, the model the Model page, each with its own tooltip", async () => {
+		const pressed: string[] = [];
+		await draw(pressed);
+		const keys = [...pill().querySelectorAll<HTMLButtonElement>("button")];
 		expect(keys.map((key) => key.className)).toEqual(["name-pill-who", "name-pill-model"]);
 		const [who, half] = keys as [HTMLButtonElement, HTMLButtonElement];
 		expect(who.title).toBe("Settings");
@@ -138,65 +224,63 @@ describe("the pill's model half (trial, 2026-11-30)", () => {
 		expect(half.querySelector(".name-pill-model-words")?.textContent).toBe("Opus 4.8 · High");
 		await act(async () => who.click());
 		await act(async () => half.click());
-		await act(async () => who.click());
-		expect(pressed).toEqual(["settings", "model", "settings"]);
+		expect(pressed).toEqual(["settings", "model"]);
 	});
 
-	test("the status word stands after the name, before the model", async () => {
-		await act(async () =>
-			root.render(<NamePill entry={entry()} title="Goldie" line={{ text: "Error", tone: "danger" }} hint="Settings" onPress={() => {}} model={model} onModel={() => {}} />),
-		);
-		const words = [...container.querySelectorAll(".name-pill-title, .name-pill-line, .name-pill-model-words")].map((one) => one.textContent);
-		expect(words).toEqual(["Goldie", "Error", "Opus 4.8 · High"]);
-		expect(container.querySelector(".name-pill-who")?.getAttribute("aria-label")).toBe("Goldie, Error");
-	});
-
-	test("short of room it drops the model's words first, keeping the mark, and puts them back when the room returns", async () => {
-		const { fitPill } = await import("../src/components/NamePill");
-		await act(async () => root.render(<NamePill entry={entry()} title="Goldie" line={null} hint="Settings" onPress={() => {}} model={model} onModel={() => {}} />));
-		const pill = container.querySelector<HTMLElement>(".name-pill-split")!;
-		// The room the band gives the pill, and what each part needs: the words show only while the whole fits.
-		let room = 300;
-		const need = { pill: 220, words: 100, title: 50 };
-		const shown = () => !pill.hasAttribute("data-drop");
-		const sized = (element: Element, wants: () => number, has: () => number) => {
-			Object.defineProperty(element, "scrollWidth", { configurable: true, get: wants });
-			Object.defineProperty(element, "clientWidth", { configurable: true, get: has });
+	test("grows to the right where the band has room, else moves left by only what it lacks", async () => {
+		const { growRoom } = await import("../src/components/NamePill");
+		// A band: its left side's room ends at 100, its right side's at 500 (past it, the menu's key); the pill rests at 250–350.
+		const row = document.createElement("div");
+		row.className = "band-row";
+		const left = Object.assign(document.createElement("div"), { className: "band-zone band-zone-left" });
+		const right = Object.assign(document.createElement("div"), { className: "band-zone band-zone-right" });
+		const box = (element: Element, from: number, to: number) => {
+			element.getBoundingClientRect = () => ({ left: from, right: to, top: 0, bottom: 40, width: to - from, height: 40, x: from, y: 0, toJSON: () => ({}) });
 		};
-		sized(pill, () => (shown() ? need.pill : need.pill - need.words), () => Math.min(room, shown() ? need.pill : need.pill - need.words));
-		sized(pill.querySelector(".name-pill-model-words")!, () => need.words, () => need.words);
-		sized(pill.querySelector(".name-pill-title")!, () => need.title, () => need.title);
-		fitPill(pill);
-		expect(shown()).toBe(true);
-		// The menu opens beside the conversation: no room for the words.
-		room = 180;
-		fitPill(pill);
-		expect(pill.hasAttribute("data-drop")).toBe(true);
-		expect(pill.querySelector(".name-pill-model .mark")).not.toBeNull();
-		// Narrower still, the words stay out (the name shortens in CSS).
-		room = 90;
-		fitPill(pill);
-		expect(pill.hasAttribute("data-drop")).toBe(true);
-		// The room comes back: the words with it.
-		room = 400;
-		fitPill(pill);
-		expect(shown()).toBe(true);
-		// And the CSS drops only the words, the mark kept, and gives the model half way before the name.
-		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-		expect(css).toMatch(/\.name-pill-split\[data-drop\] \.name-pill-model-words,\n\t\.name-pill-split\[data-drop\] \.name-pill-model:not\(:has\(\.mark\)\) \{\n\t\tdisplay: none;/);
-		expect(css).toMatch(/\.name-pill-model \{[^}]*flex-shrink: 1000;/);
+		box(left, 100, 240);
+		box(right, 360, 500);
+		const zone = document.createElement("div");
+		row.append(left, zone, right);
+		document.body.append(row);
+		zone.append(container);
+		await draw();
+		box(pill(), 250, 350);
+		expect(growRoom(pill(), 120, 0)).toEqual({ more: 120, shift: 0 });
+		expect(growRoom(pill(), 180, 0)).toEqual({ more: 180, shift: 30 });
+		// Already moved, it is measured from where it rests.
+		box(pill(), 220, 320);
+		expect(growRoom(pill(), 180, 30)).toEqual({ more: 180, shift: 30 });
+		// No room either way: as far as the keys, its words shortened.
+		box(pill(), 110, 490);
+		expect(growRoom(pill(), 180, 0)).toEqual({ more: 20, shift: 10 });
 	});
 
-	test("in a thread's crumb only the agent's mark follows the name, no model words", async () => {
+	test("in a thread's crumb the face wears the badge, and the crumb does not grow", async () => {
 		const { ThreadCrumb } = await import("../src/components/NamePill");
-		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} mark="anthropic" />));
+		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} badge={<span className="face-badge" />} />));
 		const back = container.querySelector<HTMLButtonElement>("button.name-crumb-back")!;
-		expect(back.querySelector(".name-crumb-name + .mark")).not.toBeNull();
-		expect(container.querySelector(".name-pill-model-words")).toBeNull();
-		expect(container.textContent).not.toContain("Opus");
-		// No mark known, none drawn.
-		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} mark={null} />));
-		expect(container.querySelector(".mark")).toBeNull();
+		expect(back.querySelector(".name-pill-face .face-badge")).not.toBeNull();
+		expect(container.querySelector(".name-pill-more, .name-pill-model")).toBeNull();
+	});
+});
+
+describe("the agent's badge", () => {
+	test("is the agent's mark, or for Hotline Agent the model's maker's, and none for an agent with no mark", async () => {
+		const { agentMark } = await import("../src/ui/Mark");
+		expect(agentMark("claude-acp", "sonnet")).toBe("anthropic");
+		expect(agentMark("codex-acp", "gpt-5")).toBe("openai");
+		expect(agentMark("antigravity-acp", "gemini-4-neon")).toBe("google");
+		expect(agentMark("hotline", "anthropic#work/claude-opus")).toBe("anthropic");
+		expect(agentMark("some-new-agent", "x")).toBeNull();
+	});
+
+	test("sits on the face's bottom-right corner, clear of the lead's star, and a state dot under it takes the free top-left", () => {
+		const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+		const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+		expect(rule(".face-badge")).toContain("right: -4px;");
+		expect(rule(".face-badge")).toContain("bottom: -4px;");
+		expect(rule(".rail-face-lead")).toContain("left: -2px;");
+		expect(css).toMatch(/\.face-badge ~ \.rail-face-vital,\n\t\.face-badge ~ \.name-pill-beat \{[^}]*left: -1px;/);
 	});
 });
 

@@ -86,10 +86,31 @@ test("a nudge stops at either end of the row", () => {
 	expect(nudged(2, -1, 3)).toBe(1);
 });
 
+test("every face in the rail, pinned or in the list, full or faces only, wears its agent's badge, named for the agent, and one with no mark wears none", async () => {
+	const on = (one: RosterEntry, backendId: string, modelId?: string, lead = false) =>
+		({ ...one, ...(lead ? { lead: true } : {}), persona: { ...one.persona, backendId, ...(modelId === undefined ? {} : { modelId }) } }) as RosterEntry;
+	const team = [on(entry("g", 0), "antigravity-acp", "gemini-4-neon", true), on(entry("j"), "claude-acp", "sonnet"), on(entry("h"), "codex-acp"), on(entry("n"), "some-new-agent")];
+	for (const compact of [false, true]) {
+		await rail(
+			team,
+			async (container) => {
+				const badge = (name: string) => rowOf(container, name).querySelector(".face-badge");
+				expect(badge("G")?.getAttribute("title")).toBe("Antigravity");
+				expect(badge("J")?.getAttribute("title")).toBe("Claude Code");
+				expect(badge("H")?.getAttribute("title")).toBe("Codex");
+				expect(badge("N")).toBeNull();
+				// The lead's star keeps its corner beside the badge.
+				expect(rowOf(container, "G").querySelector(".rail-face-lead + .face-badge")).not.toBeNull();
+			},
+			compact,
+		);
+	}
+});
+
 type Calls = { arranged: string[][]; pinned: Array<[string, number | null]>; selected: string[] };
 
 /** The rail on `entries`, with what it asks of the window kept in `calls`. */
-async function rail(entries: RosterEntry[], run: (container: HTMLElement, act: typeof import("react").act, calls: Calls) => Promise<void>) {
+async function rail(entries: RosterEntry[], run: (container: HTMLElement, act: typeof import("react").act, calls: Calls) => Promise<void>, compact = false) {
 	const { teardown } = installDom();
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
@@ -117,6 +138,7 @@ async function rail(entries: RosterEntry[], run: (container: HTMLElement, act: t
 					settings={null}
 					search={null}
 					deskKey={null}
+					compact={compact}
 				/>,
 			);
 		});

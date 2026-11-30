@@ -25,7 +25,7 @@ import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
 export const ThreadPlace = createContext<{ verbs: HTMLElement | null }>({ verbs: null });
 
 /** Whose thread is on screen, as `ThreadPage` says it: the face in the band's pill. */
-export const ThreadNamed = createContext<{ entry: RosterEntry } | null>(null);
+export const ThreadNamed = createContext<{ entry: RosterEntry; mark?: string | null } | null>(null);
 
 /** A thread's standing as the pill says it under its title, from the word the pane gives its state. */
 const STANDING: Record<string, string> = { live: "Open", closed: "Ended", earlier: "Earlier" };
@@ -70,6 +70,7 @@ export function ThreadBand({
 						title={title}
 						standing={{ text: said, tone: said === "Needs you" ? "needs" : said === "Failed" ? "danger" : undefined }}
 						onBack={onBack}
+						mark={named?.mark}
 					/>
 				}
 				right={place.verbs === null ? children : createPortal(children, place.verbs)}

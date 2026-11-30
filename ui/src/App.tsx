@@ -21,7 +21,8 @@ import { RailUpdates, useRailUpdates } from "./components/RailUpdates";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
-import { conversationLine, NamePill } from "./components/NamePill";
+import { conversationLine, NamePill, type PillLine } from "./components/NamePill";
+import { useModelSay } from "./components/Pickers";
 import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
@@ -327,6 +328,11 @@ export function App() {
 	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is. */
 	const openSettingsPage = useCallback(() => {
 		if (page?.kind !== "settings") openPage({ kind: "settings" });
+		else showMenu(true);
+	}, [page, openPage, showMenu]);
+	/* The pill's model half: the menu's Model page, opening the menu on it. */
+	const openModelPage = useCallback(() => {
+		if (page?.kind !== "model") openPage({ kind: "model" });
 		else showMenu(true);
 	}, [page, openPage, showMenu]);
 	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
@@ -762,6 +768,7 @@ export function App() {
 							onOpen={openThread}
 							onBack={backToConversation}
 							onOpenInboxItem={openInboxItem}
+							models={models}
 						/>
 					</ThreadPlace.Provider>
 				) : selected ? (
@@ -781,7 +788,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} />}
+						pill={<TeammatePill entry={selected} line={conversationLine(connection, selected)} models={models} onSettings={openSettingsPage} onModel={openModelPage} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (
@@ -877,6 +884,28 @@ export function App() {
  * or no longer paired (the server revoked this computer). Nothing for a
  * local desk or a remote one that is open.
  */
+/**
+ * The conversation's pill: the teammate, a press opening its Settings, and
+ * what runs it as the menu's Model row says it, a press opening the Model
+ * page (trial, 2026-11-30).
+ */
+function TeammatePill({
+	entry,
+	line,
+	models,
+	onSettings,
+	onModel,
+}: {
+	entry: RosterEntry;
+	line: PillLine;
+	models: ConfigChoice[];
+	onSettings(): void;
+	onModel(): void;
+}) {
+	const model = useModelSay(entry, models);
+	return <NamePill entry={entry} title={entry.persona.name} line={line} hint="Settings" onPress={onSettings} model={model} onModel={onModel} />;
+}
+
 function DeskBand({ onAddDesk }: { onAddDesk(): void }) {
 	const desk = useActiveDesk();
 	if (desk === null || desk.kind !== "remote" || desk.state === undefined || desk.state === "open") return null;

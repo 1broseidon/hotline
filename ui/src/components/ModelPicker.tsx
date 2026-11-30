@@ -186,9 +186,10 @@ export type ModelChoices = {
  * What runs the teammate, in words: the model's name, the effort as the
  * Model row says it (Auto for the agent's own choice, Xhigh for Extra high),
  * and Fast while a faster speed is on. The menu's Model row says it once
- * ("Opus 5.5 · High"); the page says it in full.
+ * ("Opus 5.5 · High"); the page says it in full. Its mark is the one the
+ * page's head draws: the agent's, or for Hotline Agent its account's.
  */
-export function modelWords({ choices, modelId, backendId = "hotline", agents = [], effort, fast = null, speed = null, knownName, fallbackName }: ModelChoices): { model: string; effort: string | null; fast: string | null; line: string } {
+export function modelWords({ choices, modelId, backendId = "hotline", agents = [], effort, fast = null, speed = null, knownName, fallbackName }: ModelChoices): { model: string; effort: string | null; fast: string | null; line: string; mark: string | null } {
 	const onHotline = backendId === "hotline";
 	const row = onHotline ? rowOf(accountRows(choices), modelId) : undefined;
 	const listed = onHotline ? (row?.choices ?? []) : (agents.find((agent) => agent.id === backendId)?.choices ?? []);
@@ -199,7 +200,8 @@ export function modelWords({ choices, modelId, backendId = "hotline", agents = [
 	const level = effort?.choices.find((choice) => choice.id === effort.value);
 	const effortName = level === undefined ? null : isAuto(level) ? "Auto" : (PILL_SHORT[level.name] ?? level.name);
 	const fastName = fast?.on === true ? "Fast" : speed !== null && speed.value !== speed.standard ? (speed.choices.find((one) => one.id === speed.value)?.name ?? null) : null;
-	return { model, effort: effortName, fast: fastName, line: [model, effortName, fastName].filter((part) => part !== null).join(" · ") };
+	const mark = onHotline ? (row?.mark ?? modelMark(modelId, model)) : harnessMark(backendId);
+	return { model, effort: effortName, fast: fastName, line: [model, effortName, fastName].filter((part) => part !== null).join(" · "), mark };
 }
 
 /** Where the page stands: its main list, the rest of the models, the other agents, or one account's models. */

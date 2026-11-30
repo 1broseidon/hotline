@@ -351,6 +351,7 @@ impl Occupant for Session {
         room.send_glance(session, held.from_voice, finished);
         room.turn_ended(session);
         room.read_plan_after_turn(session);
+        room.lift_limit_after_turn(session, driven.stop_reason.as_deref());
         if driven.asked {
             // A permission the turn left open is a button nobody is behind.
             room.threads()

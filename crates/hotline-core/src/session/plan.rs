@@ -29,6 +29,7 @@
 
 use super::*;
 use crate::contract::PlanUsage;
+use crate::driver::acp::antigravity;
 use crate::driver::acp::catalog::Catalog;
 use crate::driver::acp::models;
 use crate::driver::acp::plan::{Extent, as_of, catalogued, merged, readable};
@@ -301,6 +302,30 @@ impl Room {
             0,
             PlanRead::AfterTurn,
         );
+    }
+
+    /// A turn has ended: one of Antigravity's that ran, refused for nothing,
+    /// is proof its login's quota is not used up, so the limit a refusal said
+    /// is reached is let go, kept and shown alike.
+    pub(super) fn lift_limit_after_turn(&self, session: &Session, stop_reason: Option<&str>) {
+        // `failed` and `aborted` are the desk's words for a prompt that never got an answer.
+        let ran =
+            stop_reason.is_some_and(|reason| !matches!(reason, "refusal" | "failed" | "aborted"));
+        if session.backend_id != antigravity::ANTIGRAVITY || !ran {
+            return;
+        }
+        let limited = self.plan_of(&session.backend_id).is_some_and(|plan| {
+            plan.windows
+                .iter()
+                .any(|window| window.kind == antigravity::QUOTA_WINDOW)
+        });
+        if limited {
+            self.take_plan(
+                &session.backend_id,
+                antigravity::lifted(now_ms()),
+                Extent::Part,
+            );
+        }
     }
 
     /// The logins some teammate runs on whose plan the desk reads.

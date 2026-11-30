@@ -275,7 +275,13 @@ async fn an_antigravity_turn_that_ran_lets_its_logins_limit_go_and_another_login
 
     let (ada, gus) = (room.session("ada").unwrap(), room.session("gus").unwrap());
     room.lift_limit_after_turn(&ada, Some("end_turn"));
-    for stop in [Some("refusal"), Some("failed"), Some("aborted"), None] {
+    for stop in [
+        Some("refusal"),
+        Some("failed"),
+        Some("aborted"),
+        Some("cancelled"),
+        None,
+    ] {
         room.lift_limit_after_turn(&gus, stop);
     }
     assert_eq!(room.plan_of(ANTIGRAVITY), Some(antigravity));

@@ -308,9 +308,11 @@ impl Room {
     /// is proof its login's quota is not used up, so the limit a refusal said
     /// is reached is let go, kept and shown alike.
     pub(super) fn lift_limit_after_turn(&self, session: &Session, stop_reason: Option<&str>) {
-        // `failed` and `aborted` are the desk's words for a prompt that never got an answer.
-        let ran =
-            stop_reason.is_some_and(|reason| !matches!(reason, "refusal" | "failed" | "aborted"));
+        // `failed` and `aborted` are the desk's words for a prompt that never got an answer,
+        // and a cancelled turn may have been stopped before Antigravity answered.
+        let ran = stop_reason.is_some_and(|reason| {
+            !matches!(reason, "refusal" | "failed" | "aborted" | "cancelled")
+        });
         if session.backend_id != antigravity::ANTIGRAVITY || !ran {
             return;
         }

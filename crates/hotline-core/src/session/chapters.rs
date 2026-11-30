@@ -151,9 +151,11 @@ pub(super) fn opened(backend_id: &str, id: String, now: i64) -> TranscriptEvent 
     }
 }
 
-/// The chapter a resume reopens: the closed marker it goes back to, and the
-/// marker that opens it again, written when the swap is made.
+/// The chapter a resume reopens: the chapter it leaves, closed as "Back to: …",
+/// the closed marker it goes back to, and the marker that opens it again, all
+/// written when the swap is made, so a resume lost before then leaves no trace.
 pub(super) struct Reopen {
+    leaving: Option<(Value, String)>,
     previous: Value,
     marker: TranscriptEvent,
 }
@@ -811,24 +813,17 @@ impl Room {
             .map(str::trim)
             .filter(|title| !title.is_empty())
             .unwrap_or("the previous chapter");
-        if let Some(open) = open {
-            self.close_marker(
-                persona_id,
-                &open,
-                now_ms(),
-                Closing::Titled {
-                    title: format!("Back to: {title}"),
-                    note: None,
-                },
-                ChapterClose::Resume,
-            );
-        }
+        let leaving = open.map(|open| (open, format!("Back to: {title}")));
         // The refusal of a start made now goes back to whoever asked.
         self.swap_chapter(
             persona_id,
             NextChapter {
                 nudge: Some(resume_nudge(&interim)),
-                reopen: Some(Reopen { previous, marker }),
+                reopen: Some(Reopen {
+                    leaving,
+                    previous,
+                    marker,
+                }),
                 lines: queued,
             },
         )
@@ -836,15 +831,27 @@ impl Room {
         Ok(summary)
     }
 
-    /// Points the persona's checkpoint back at the chapter a resume reopens,
-    /// which is what an ACP child will try to resume, and writes its marker,
-    /// as the swap into it is made. Hotline Agent has no checkpoint; its
+    /// Closes the chapter a resume leaves, points the persona's checkpoint
+    /// back at the chapter it reopens, which is what an ACP child will try to
+    /// resume, and writes its marker, as the swap into it is made. Hotline Agent has no checkpoint; its
     /// restore is the tape slice `said` will seed. The caller holds the start
     /// gate, and the policy lock is taken after it.
     pub(super) async fn reopen_chapter(&self, persona_id: &str, reopen: &Reopen) {
         let Ok(persona) = self.persona(persona_id) else {
             return;
         };
+        if let Some((open, title)) = &reopen.leaving {
+            self.close_marker(
+                persona_id,
+                open,
+                now_ms(),
+                Closing::Titled {
+                    title: title.clone(),
+                    note: None,
+                },
+                ChapterClose::Resume,
+            );
+        }
         {
             let policy_updates = self.policy_update_lock();
             let _held = policy_updates.lock().await;

@@ -542,6 +542,125 @@ async fn a_resume_from_inside_a_turn_keeps_the_line_queued_behind_it_for_the_reo
     );
 }
 
+/// Whether the teammate's checkpoint names this session.
+fn checkpointed(room: &Room, persona_id: &str, session_id: &str) -> bool {
+    room::roster(&room.log)
+        .into_iter()
+        .filter(|persona| persona.id == persona_id)
+        .flat_map(|persona| persona.session_checkpoints)
+        .any(|checkpoint| checkpoint.session_id == session_id)
+}
+
+/// A resume asked for inside a turn is written when its swap is made: lost
+/// before then to a Stop of the teammate, it leaves nothing on the tape, and
+/// the chapter it went back to can be reopened again.
+#[tokio::test]
+async fn a_resume_lost_to_a_stop_leaves_no_trace_and_the_chapter_can_be_resumed_again() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-lost", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    room.stop("ada").unwrap();
+    gate.add_permits(64);
+
+    let lost = markers(&room, "ada");
+    assert_eq!(
+        lost.len(),
+        2,
+        "a resume lost to a Stop left its marks on the tape: {lost:?}"
+    );
+    assert_eq!(
+        lost[1].get("endedAt"),
+        None,
+        "a resume lost to a Stop closed the chapter it left: {lost:?}"
+    );
+    assert!(!checkpointed(&room, "ada", "s-old"));
+
+    room.start("ada").await.unwrap();
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .expect("the chapter the lost resume went back to can be reopened");
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+}
+
+/// The close, the checkpoint pointed back and the reopened marker are one
+/// step, made as the calling turn ends, in that order, each once.
+#[tokio::test]
+async fn a_resume_writes_its_close_checkpoint_and_reopened_marker_in_order_once_its_turn_ends() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-in-order", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    let asked = markers(&room, "ada");
+    assert_eq!(
+        asked[1].get("endedAt"),
+        None,
+        "the chapter was closed while the turn that asked was still answering: {asked:?}"
+    );
+
+    // The checkpoint is written under the policy lock: held, it pins the order.
+    let policy = room.policy_update_lock();
+    let held = policy.lock().await;
+    gate.add_permits(64);
+    until("the close is written", || {
+        markers(&room, "ada")[1].get("endedAt").is_some()
+    })
+    .await;
+    assert_eq!(
+        markers(&room, "ada").len(),
+        2,
+        "the reopened marker came before the checkpoint"
+    );
+    assert!(!checkpointed(&room, "ada", "s-old"));
+    drop(held);
+    until_state(&room, "ada", SessionState::Ready).await;
+    until("the reopened chapter answers", || {
+        replies(&room, "ada")
+            .iter()
+            .any(|reply| reply == "The crane moves.")
+    })
+    .await;
+
+    assert!(checkpointed(&room, "ada", "s-old"));
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3, "{markers:?}");
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[1]["closedBy"], "resume");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+}
+
 /// The swap a session was owed is that session's: a Stop of the teammate
 /// landing after the owed swap looked and before it swapped leaves the
 /// teammate stopped, never started again by itself in a new chapter.

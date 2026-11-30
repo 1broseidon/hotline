@@ -2722,8 +2722,9 @@ leaving the teammate's requests standing: Hotline Agent is
 seeded from that chapter's tape slice; an ACP child from the checkpoint
 the marker still names. The resume is behind the start gate, and the agent
 asks for it from inside a turn, which the swap waits for: that turn ends as
-the agent ends it, and the checkpoint, the reopened marker and the new
-session follow it. User lines said in the meantime arrive as a nudge
+the agent ends it, and the close, the checkpoint, the reopened marker and
+the new session follow it together, so a resume lost before then (a Stop, a
+policy change, a restart) leaves nothing on the tape and can be asked again. User lines said in the meantime arrive as a nudge
 — Hotline's words, never a line of the tape — and a line still queued
 behind the turn is left out of it and follows as a line of its own. If the restore fails, the new
 session reads the note (the wake block already carries it) and the desk's

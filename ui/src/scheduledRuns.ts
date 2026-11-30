@@ -42,7 +42,9 @@ export type Block =
 	| { kind: "scheduled"; id: string; ts: number; jobId: string; name: string; runs: ScheduledEvent[] }
 	| { kind: "calls"; id: string; ts: number; calls: CallLink[] }
 	| { kind: "sent"; id: string; ts: number; messages: AgentEvent[]; files: { eventId: string; index: number; file: Attachment }[] }
-	| { kind: "inbox"; id: string; ts: number; title: string; sent: InboxSentEvent[] };
+	| { kind: "inbox"; id: string; ts: number; title: string; sent: InboxSentEvent[] }
+	/* Turns the agent refused, one after another for the same reason (tapeRows.ts, `foldRefusals`): from the first (`ts`) to the last. */
+	| { kind: "refusal"; id: string; ts: number; last: number; count: number; reason?: string; detail?: string };
 
 type InboxSentEvent = Extract<TranscriptEvent, { kind: "inbox_sent" }>;
 

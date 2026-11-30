@@ -166,3 +166,48 @@ export function InboxSortedRow({ entry, people }: { entry: InboxSortedEntry; peo
 		</button>
 	);
 }
+
+/** What a colleague's item asked for, as the noun the origin line names it by. */
+function askedFor(item: InboxItem): string {
+	if (item.notice !== undefined) return "a notice";
+	return item.wants === "work" ? "a request" : item.wants === "answer" ? "a question" : "a message";
+}
+
+/**
+ * Under a chapter that inbox items started rather than the person: one
+ * quiet line saying so, "Picked up a request from Goldie · Research bean
+ * recommendations", or for several, how many and from whom, the first one's
+ * title after. A press opens the (first) item. Nothing until the teammate's
+ * inbox knows them (tapeRows.ts, `chapterOrigins`).
+ */
+export function ChapterOrigin({ itemIds, people }: { itemIds: readonly string[]; people: ReadonlyMap<string, Person> | undefined }) {
+	const { items, onOpen } = useContext(InboxRows);
+	const known = itemIds.flatMap((id) => items.get(id) ?? []);
+	const first = known[0];
+	if (first === undefined) return null;
+	const nameOf = (id: string) => people?.get(id)?.name;
+	const senders = [...new Set(known.map((item) => senderWords(item, nameOf)))];
+	const picked = known.length === 1 ? `Picked up ${askedFor(first)} from ${senders[0]}` : `Picked up ${known.length} messages from ${senders.length <= 3 ? senders.join(", ") : `${senders.length} teammates`}`;
+	const words = (
+		<>
+			<InboxIcon className="inbox-row-mark" />
+			<span className="link-row-words">
+				<span className="link-row-outcome">{picked} ·</span>
+				<span className="link-row-title">{first.title}</span>
+			</span>
+		</>
+	);
+	if (onOpen === undefined) {
+		return (
+			<p className="link-row" data-kind="chapter-origin">
+				{words}
+			</p>
+		);
+	}
+	return (
+		<button type="button" className="link-row" data-kind="chapter-origin" aria-label={`${picked}: ${first.title}. Open it`} onClick={() => onOpen(first.id)}>
+			{words}
+			<span className="link-row-open">Open ›</span>
+		</button>
+	);
+}

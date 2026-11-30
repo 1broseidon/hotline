@@ -252,6 +252,44 @@ async fn an_antigravity_helper_is_a_run_its_turn_ends() {
     assert!(driver.live.children.lock().unwrap().is_empty());
 }
 
+/// A turn opens runs for 32 helpers at most: past them, a step under yet
+/// another trajectory is the conversation's, as an ordinary step is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_opens_no_more_than_32_helpers() {
+    let extra = |at: usize| format!("{at:032x}");
+    let mut updates = recorded();
+    for at in 1..=40 {
+        updates.push(serde_json::json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{}:1", extra(at)),
+            "title": "ls",
+            "kind": "execute",
+            "status": "in_progress",
+        }));
+    }
+    let (turn, reported, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates,
+        StopReason::EndTurn,
+    )
+    .await;
+    let started = reported
+        .iter()
+        .filter(|report| matches!(report, SubagentReport::Started { .. }))
+        .count();
+    assert_eq!(started, 32);
+    let kept: Vec<String> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, .. } if call_id.ends_with(":1") => Some(call_id.clone()),
+            _ => None,
+        })
+        .filter(|call_id| !call_id.starts_with(SESSION))
+        .collect();
+    let past: Vec<String> = (32..=40).map(|at| format!("{}:1", extra(at))).collect();
+    assert_eq!(kept, past);
+}
+
 /// Before any launch, a step under another trajectory is the conversation's,
 /// as it always was: no helper is made up.
 #[tokio::test(flavor = "multi_thread")]

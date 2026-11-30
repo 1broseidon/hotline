@@ -46,6 +46,9 @@ pub(super) fn raw_output_text(raw: Option<&Value>) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// How many helpers one turn opens runs for at most.
+const MOST_HELPERS: usize = 32;
+
 /// The helpers this connection's session has started, as far as the steps it
 /// sends say.
 #[derive(Debug, Default)]
@@ -79,7 +82,8 @@ impl Helpers {
     }
 
     /// The helper an update is a step of: a tool call on `session` whose id
-    /// names a trajectory other than the session's, once a launch was seen.
+    /// names a trajectory other than the session's, once a launch was seen,
+    /// and one of the first [`MOST_HELPERS`] opened in the turn.
     pub(super) fn step_of(&self, session: &str, update: &Value) -> Option<String> {
         if !self.launched {
             return None;
@@ -89,7 +93,9 @@ impl Helpers {
             return None;
         }
         let trajectory = trajectory_of(update.get("toolCallId")?.as_str()?)?;
-        (trajectory != session).then(|| trajectory.to_string())
+        // Any 32 hex digits open a run, so past the cap a step stays on the conversation.
+        let counted = self.open.contains(trajectory) || self.open.len() < MOST_HELPERS;
+        (trajectory != session && counted).then(|| trajectory.to_string())
     }
 
     /// A helper announced now.

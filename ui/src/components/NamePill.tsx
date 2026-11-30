@@ -7,11 +7,12 @@ import type { Connection, RosterEntry } from "../wire";
 /*
  * The conversation's header as the phone draws it (owner, 2026-11-29: "a
  * pill to match, so cross OS and mobile it all looks alike"): a pill centred
- * over the conversation with the
- * teammate's face and name, and under the name only what the person must not
- * miss; the menu's count key at the right and, in a thread, a back key at the
- * left, all floating over what scrolls beneath, in the phone's shape on every
- * platform alike.
+ * over the conversation with the teammate's face and name, and under the
+ * name only what the person must not miss, a press on it opening the
+ * teammate's Settings; in a thread, the same pill as a crumb, the teammate
+ * the way back to the conversation (owner, 2026-11-30). The menu's key stands
+ * at the right. All of it floats over what scrolls beneath, in the phone's
+ * shape on every platform alike.
  */
 
 /** What the pill says under the name, and in what tone: nothing at all while all is well. */
@@ -43,7 +44,6 @@ export function NamePill({
 	title,
 	line,
 	hint,
-	expanded,
 	onPress,
 }: {
 	/** Whose face it shows; a thread drawn on its own, with no teammate named, has none. */
@@ -53,8 +53,6 @@ export function NamePill({
 	line: PillLine;
 	/** Its tooltip, two or three words: what a press does. */
 	hint: string;
-	/** For a pill that opens and closes the menu: whether it is out. */
-	expanded?: boolean | undefined;
 	onPress(): void;
 }) {
 	const blinking = entry !== undefined && faceBlinks(entry);
@@ -64,7 +62,6 @@ export function NamePill({
 			type="button"
 			className="lifted name-pill"
 			aria-label={[title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ")}
-			aria-expanded={expanded}
 			title={hint}
 			onClick={onPress}
 		>
@@ -87,7 +84,56 @@ export function NamePill({
 }
 
 /**
- * The band's three places: a key at the left (a thread's way back), the pill
+ * A thread's pill, as a crumb (owner, 2026-11-30): the teammate's face and
+ * name, the way back to the conversation, then the thread's title and where
+ * it stands, quieter, on one line, the title giving way first. Only the
+ * teammate takes a press; the rest is words, and drags the window as the
+ * band's empty room does.
+ */
+export function ThreadCrumb({
+	entry,
+	title,
+	standing,
+	onBack,
+}: {
+	/** Whose thread it is; a thread drawn with no teammate named has an arrow back instead. */
+	entry?: RosterEntry | undefined;
+	title: string;
+	standing: PillLine;
+	onBack(): void;
+}) {
+	const blinking = entry !== undefined && faceBlinks(entry);
+	const working = entry !== undefined && isWorking(entry.session);
+	return (
+		<div className="lifted name-pill name-crumb">
+			<button type="button" className="name-crumb-back" title="Back to conversation" aria-label="Back to conversation" onClick={onBack}>
+				{entry !== undefined ? (
+					<>
+						<span className="name-pill-face">
+							<Avatar id={entry.persona.id} name={entry.persona.name} size={28} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
+							{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
+						</span>
+						<span className="name-crumb-name">{entry.persona.name}</span>
+					</>
+				) : (
+					<ArrowLeftIcon />
+				)}
+			</button>
+			<span aria-hidden="true" className="name-crumb-sep">
+				›
+			</span>
+			<span className="name-crumb-title">{title}</span>
+			{standing !== null && (
+				<span className="name-crumb-standing" data-tone={standing.tone}>
+					{standing.text}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/**
+ * The band's three places: a key at the left, the pill
  * centred over the column, and the keys at the right. Both sides keep the same
  * room, so the pill stays centred, and the room the window's own controls
  * take, so it never runs under them: past that it shortens with an ellipsis.
@@ -99,14 +145,5 @@ export function PillRow({ left, pill, right }: { left?: ReactNode; pill: ReactNo
 			<div className="band-zone band-zone-pill">{pill}</div>
 			<div className="band-zone band-zone-right">{right}</div>
 		</>
-	);
-}
-
-/** A thread's way back to its conversation: a round key at the band's left, as the phone's. */
-export function FloatBack({ onBack }: { onBack(): void }) {
-	return (
-		<button type="button" className="lifted lifted-key" title="Back" aria-label="Back to the conversation" onClick={onBack}>
-			<ArrowLeftIcon />
-		</button>
 	);
 }

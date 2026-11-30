@@ -194,7 +194,7 @@ describe("the band and the head", () => {
 		next();
 		first = [link("live"), task];
 		await show(running());
-		expect(container.querySelector(".run-pane .name-pill-title")?.textContent).toBe("Audit side-pane thread rows");
+		expect(container.querySelector(".run-pane .name-crumb-title")?.textContent).toBe("Audit side-pane thread rows");
 		const rows = [...container.querySelectorAll(".run-pane .spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toBe("Sent by: Pork Chop");

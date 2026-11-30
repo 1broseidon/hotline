@@ -149,7 +149,7 @@ describe("task-395 a pair's pane", () => {
 		await render(pane("parked"));
 		expect(text(".band-kind")).toBe("Conversation");
 		expect(text(".spine-state")).toStartWith("Earlier· read only");
-		expect(text(".name-pill-title")).toBe("Lou on grizzly");
+		expect(text(".name-crumb-title")).toBe("Lou on grizzly");
 		expect(container.querySelector("section")?.getAttribute("aria-label")).toBe("Conversation with Lou on grizzly");
 		expect(container.querySelectorAll(".spine-facts > div").length).toBeLessThanOrEqual(3);
 	});
@@ -206,7 +206,8 @@ describe("task-395 a pair's pane", () => {
 			expect(container.querySelector(".spine-rule[data-status]")?.getAttribute("data-status")).toBe("stopped");
 			expect(container.querySelector("textarea, input, [contenteditable]")).toBeNull();
 			const keys = [...container.querySelectorAll<HTMLButtonElement>(".band button")].map((one) => one.getAttribute("title"));
-			expect(keys.map((key) => key?.split(" ")[0])).toEqual(["Back", "Thread"]);
+			// The crumb's way back is its band's one key.
+			expect(keys).toEqual(["Back to conversation"]);
 		}
 		expect(sent).toEqual([]);
 	});
@@ -268,7 +269,7 @@ describe("task-396 a command left running", () => {
 		output = { command: "make precheck", tail: "" };
 		await render(pane(run, [link("live")]));
 		expect(text(".band-kind")).toBe("Command");
-		expect(text(".name-pill-title")).toBe("make precheck");
+		expect(text(".name-crumb-title")).toBe("make precheck");
 		const facts = all(".spine-facts dt");
 		expect(facts).toEqual(["In", "Started"]);
 		expect(text(".spine-facts dd")).toBe("hotline-wt-049");

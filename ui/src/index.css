@@ -4701,6 +4701,23 @@
 		flex-direction: column;
 		padding: 0 8px 16px;
 	}
+	/* One section head in the menu and on all its pages: the mono small caps
+	 * its Threads label has, whether the head is a menu label, a settings
+	 * page's group, a list's rule or a search's group. Words on a row that
+	 * say where something stands are not heads and keep their own voice. */
+	.menu-pane :is(h3.label, h4.label, .team-results-head, .spine-rule) {
+		font-family: var(--font-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-3);
+	}
+	/* A settings page's group head stands over its card's words, as the desk's Settings do. */
+	.menu-pane :is(h3, h4).label {
+		margin-bottom: 8px;
+		padding-left: 12px;
+	}
 	.menu-label {
 		padding: 10px 8px 6px;
 		font-family: var(--font-mono);

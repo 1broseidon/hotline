@@ -45,7 +45,7 @@ export function VoiceSection({ onBack }: { onBack?: (() => void) | undefined }) 
 			<div className="pane">
 				<Band>
 					<BackKey onBack={() => setOpen(false)} />
-					<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice models</h2>
+					<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice models</h2>
 				</Band>
 				<Scroll>
 					<div className="pane-column flex flex-col gap-6">
@@ -60,7 +60,7 @@ export function VoiceSection({ onBack }: { onBack?: (() => void) | undefined }) 
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice</h2>
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">

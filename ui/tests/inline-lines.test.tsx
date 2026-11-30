@@ -191,13 +191,13 @@ test("a chapter's first reply times the whole turn when its only step is one tho
 	expect(container.querySelector('[data-step-id="think"]')).not.toBeNull();
 });
 
-test("there is no caption without a path, but one untimed thought is still openable", async () => {
+test("there is no caption without a path, but one untimed thought is still openable, named Steps rather than a bare chevron", async () => {
 	const { Steps } = await import("../src/components/transcript/Steps");
 	await act(async () => root.render(<Steps id="empty" items={[]} live={false} shown={false} />));
 	expect(container.querySelector(".steps-caption")).toBeNull();
 	await act(async () => root.render(<Steps id="untimed" items={[{ kind: "thought", id: "think", ts: 1, text: "One thought." }]} live={false} shown={false} />));
 	const caption = container.querySelector<HTMLButtonElement>(".steps-caption")!;
-	expect(caption.textContent).toBe("");
+	expect(caption.textContent).toBe("Steps");
 	expect(caption.getAttribute("title")).toBe("Show the path");
 	await act(async () => caption.click());
 	expect(container.querySelector('[data-step-id="think"]')).not.toBeNull();

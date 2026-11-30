@@ -670,6 +670,9 @@ fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
     }
 }
 
+/// How much of a host a fetch's card leads with: its end, which says whose it is.
+const HOST_CHARS: usize = 64;
+
 /// A fetch's card, led by the host the address reaches as `url` reads it,
 /// in ASCII: a clipped address, or one with a userinfo, can look like another
 /// host's. An address that does not parse is shown as it came.
@@ -679,13 +682,20 @@ fn fetch_title(address: &str) -> String {
         .as_ref()
         .and_then(url::Url::host_str)
     {
-        Some(host) => format!(
-            "Fetch {} — {}",
-            clip(host, TITLE_CHARS),
-            clip(address, TITLE_CHARS)
-        ),
+        Some(host) => format!("Fetch {} — {}", host_end(host), clip(address, TITLE_CHARS)),
         None => format!("Fetch {}", clip(address, TITLE_CHARS)),
     }
+}
+
+/// A host cut from its left: a long one's subdomains can be made to look like
+/// another site's name, and its registrable end is the part that cannot.
+fn host_end(host: &str) -> String {
+    let length = host.chars().count();
+    if length <= HOST_CHARS {
+        return host.to_string();
+    }
+    let kept: String = host.chars().skip(length - (HOST_CHARS - 1)).collect();
+    format!("…{kept}")
 }
 
 // -- translation helpers ----------------------------------------------------
@@ -1371,6 +1381,23 @@ mod describe_request_tests {
             "{title}"
         );
         assert!(title.ends_with('…'), "{title}");
+    }
+
+    #[test]
+    fn a_fetch_whose_long_subdomains_look_like_another_site_is_led_by_the_end_of_its_host() {
+        let address = format!(
+            "https://accounts.google.com.{}.{}.evil.example/",
+            "a".repeat(63),
+            "a".repeat(63)
+        );
+        let title = fetch(&address);
+        let (host, _) = title.split_once(" — ").unwrap();
+        assert!(host.starts_with("Fetch …"), "{host}");
+        assert!(host.ends_with("a.evil.example"), "{host}");
+        assert!(!host.contains("google"), "{host}");
+        assert_eq!(host.chars().count(), "Fetch ".len() + HOST_CHARS);
+        // A host that fits is led with whole.
+        assert!(fetch("https://docs.example.org/a").starts_with("Fetch docs.example.org — "));
     }
 
     #[test]

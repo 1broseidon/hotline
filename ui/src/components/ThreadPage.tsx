@@ -1,19 +1,11 @@
 import { startCall } from "../voice/call";
-import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, RunningSubagent, ThreadId, ThreadSummary } from "../generated/contract";
-import { PaneClose } from "../ui/PaneClose";
-import { ArrowLeftIcon } from "../icons";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Attachment, ThreadId, ThreadSummary } from "../generated/contract";
 import { carry } from "../serverFiles";
 import { sends, useReturned, useSends } from "../sends";
 import type { Refill } from "./Conversation";
 import {
-	clampDock,
 	conversationWith,
-	DOCK_MAX,
-	DOCK_MIN,
-	DOCK_STEP,
-	DOCK_WIDTH,
-	draggedDock,
 	openerOf,
 	openerWords,
 	pairWith,
@@ -28,15 +20,13 @@ import { useAsides } from "../asides";
 import { sideTitle } from "../links";
 import { answerCard, sameThread, useThread } from "../tape";
 import { nameIn, useJobs, useThreadRows } from "../threadRows";
-import { Band } from "../ui/Band";
+import { glowOf } from "../bubbles";
 import { wire, type RosterEntry } from "../wire";
-import { awaitingSubagents, isWorking, workingState } from "../activity";
+import { workingState } from "../activity";
 import { Composer } from "./Composer";
 import { Transcript, type ThreadRef } from "./Transcript";
-import { WorkPage } from "./Work";
-import { ThreadList } from "./ThreadList";
 import { LoopIn } from "./LoopIn";
-import { BandKind, PaneHead } from "./thread/Pane";
+import { PaneHead, ThreadBand, ThreadNamed } from "./thread/Pane";
 import { SectionRule, StateLine, type Status, waitsOnPerson } from "./thread/Spine";
 import { RunPane } from "./thread/RunPane";
 import { HandoffPane } from "./thread/HandoffPane";
@@ -45,205 +35,80 @@ import { CommandPane, runLink } from "./thread/CommandPane";
 import { CallPane } from "./thread/CallPane";
 import { JobPane } from "./thread/JobPane";
 import { clockWords, threadFamily } from "../threadKinds";
-import { useInbox, useInboxWork } from "../inbox";
-import { type InboxTab, InboxList } from "./InboxPane";
-import { type FollowUp, InboxTopicPane } from "./InboxTopic";
+import { useInboxWork } from "../inbox";
 
 /**
- * What the right-hand pane shows: the list, one thread open in it, or a
- * teammate's turn of work (`work`), opened from the peek at the line pressed.
- * A thread open with a turn's work under it is a helper or a command opened
- * from that turn's path, and Back goes to the path.
+ * A thread in the conversation's place (owner's answer 3, 2026-11-29): one
+ * press on it anywhere (the menu's tree, its line in the conversation, a
+ * link, All threads) puts it where the conversation was, and Back, the menu's
+ * Conversation row or Escape brings the conversation back the same way. A
+ * work thread, a handoff, a pair, a subagent's run, a command, a call and a
+ * job are each read through their own pane, which says what the thread is
+ * and how it stands, the brief it was handed and who handed it, then its
+ * work as it happens. Its verbs stand under the menu's tree while the menu is
+ * open (`ThreadPlace`), and in its band while it is not.
  */
-export type DockState = {
-	open: ThreadRef | null;
-	work?: { personaId: string; blockId: string | null; stepId?: string };
-	/** The teammate's inbox, on a tab or searched, or the topic one item is in (`item`): in the thread's place. */
-	inbox?: { item?: string; tab?: InboxTab; query?: string };
-	/** The page it was opened from, which Back goes to: an item opened from a thread, a thread from an item. */
-	from?: DockState;
-};
-
-/**
- * The right-hand pane: this teammate's threads as a list, like the team on the
- * left, and any one of them open in it. A work thread, a pair, a subagent's run
- * and a call are all read the same way, through the one conversation view. A
- * row opens its thread in the pane with a way back to the list; the pane's edge
- * is dragged to size it, and in a window too narrow for it beside the
- * conversation it lies over the conversation instead (`overlay`).
- */
-export function Dock({
-	state,
-	onState,
-	onClose,
+export function ThreadPage({
+	open,
 	entry,
 	roster,
-	width,
-	onWidth,
-	overlay,
-	onOpenTeammateThread,
-	onFollowUp,
-	onGoToCard,
+	onOpen,
+	onBack,
+	onOpenInboxItem,
 }: {
-	state: DockState;
-	onState(next: DockState): void;
-	onClose(): void;
-	/** Opens another teammate's conversation with one of its threads in the pane; without it, the thread opens here. */
-	onOpenTeammateThread?: ((personaId: string, open: ThreadRef) => void) | undefined;
-	/** Ask a follow-up: fills the message box of the conversation beside the pane with the topic quoted. */
-	onFollowUp?: ((personaId: string, followUp: FollowUp) => void) | undefined;
-	/** Opens the card in the conversation beside the pane that lets a held item to `to` in. */
-	onGoToCard?: ((personaId: string, to: string) => void) | undefined;
-	/** Whose threads the pane lists; none when nobody is open. */
-	entry: RosterEntry | null;
+	open: ThreadRef;
+	/** Whose conversation the thread stands in. */
+	entry: RosterEntry;
 	roster: RosterEntry[];
-	width: number;
-	onWidth(width: number): void;
-	overlay: boolean;
+	/** Another thread, opened from this one, in its place. */
+	onOpen(open: ThreadRef): void;
+	/** The conversation back. */
+	onBack(): void;
+	/** Opens an inbox item on the menu's inbox page: one the thread sent, or the one it was taken from. */
+	onOpenInboxItem(itemId: string): void;
 }) {
-	const root = useRef<HTMLElement>(null);
-	/* Opening the pane moves focus into it, and closing it puts focus back
-	 * where it was, the way a menu does. */
-	useEffect(() => {
-		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		return () => {
-			if (before?.isConnected) before.focus();
-		};
-	}, []);
-
-	const teammate = entry === null ? null : { id: entry.persona.id, name: entry.persona.name, avatarHash: entry.persona.avatar?.hash };
-	const { rows: listed, list, reload } = useThreadRows(entry);
-	const listedFor = entry?.persona.id ?? "";
+	const teammate = { id: entry.persona.id, name: entry.persona.name, avatarHash: entry.persona.avatar?.hash };
+	const { rows: listed, reload } = useThreadRows(entry);
+	const listedFor = entry.persona.id;
 	const rows = useMemo(() => withTurns(listed, roster, listedFor), [listed, roster, listedFor]);
-	const jobs = useJobs(entry?.persona.id);
+	const jobs = useJobs(listedFor);
 	/* A teammate on a linked desk is in no roster here; its pair's row names it ("Lou on grizzly"). */
 	const nameOf = useCallback((personaId: string) => nameIn(roster, rows, personaId), [roster, rows]);
 	const people = usePeople(roster);
-	/* The row a thread was opened from, so that going back lands on it. */
-	const opened = useRef<string | null>(null);
-	const at = state.open;
-	// Opened from a line in the conversation too, not only from the list; a note keeps its row.
-	if (at !== null && !opened.current?.startsWith("note:")) opened.current = `${at.thread.kind}:${at.thread.key}`;
-	/* A turn's work, for the teammate it belongs to; another teammate open shows its list. */
-	const work = state.work !== undefined && entry !== null && entry.persona.id === state.work.personaId ? state.work : undefined;
-	const row = at === null ? undefined : rows.find((one) => sameThread(one.thread, at.thread));
+	const row = rows.find((one) => sameThread(one.thread, open.thread));
 	const owner = roster.find((one) => one.persona.id === threadOwnerId(row, listedFor));
-	// Back from a page opened from another is that page; from a thread opened from a turn's path, the path; from any other, the list.
-	const back: DockState = state.from ?? (work === undefined ? { open: null } : { open: null, work });
-	const path = at === null && state.inbox === undefined ? work : undefined;
-	const inbox = state.inbox;
-	/* Work taking an inbox item started: a work thread in the list and in its pane, never a handoff. */
-	const inboxWork = useInboxWork(entry?.persona.id);
-	const inboxView = useInbox(inbox !== undefined ? entry?.persona.id : undefined);
-	const workingIds = (entry?.sides ?? []).filter((side) => side.working).map((side) => side.sideId).join(" ");
-	const working = useMemo(() => new Set(workingIds === "" ? [] : workingIds.split(" ")), [workingIds]);
-	/* An item opened from a thread, a list or another item comes back to where it was opened. */
-	const openItem = useCallback((item: string) => onState({ open: null, inbox: { item }, from: state }), [onState, state]);
-	/* The work thread an item started is its receiver's: in the pane here when this teammate's list holds it, else beside the receiver's conversation. */
-	const openWork = (owner: string, thread: ThreadId, title: string) => {
-		if (onOpenTeammateThread === undefined || owner === entry?.persona.id || rows.some((one) => sameThread(one.thread, thread))) onState({ open: { thread, title }, from: state });
-		else onOpenTeammateThread(owner, { thread, title });
-	};
+	/* Work taking an inbox item started: a work thread in its pane, never a handoff. */
+	const inboxWork = useInboxWork(listedFor);
+	const working = turnRunning(owner, open.thread, row);
+	const key = `${open.thread.kind}:${open.thread.key}`;
+	const named = useMemo(() => ({ entry }), [entry]);
 
 	return (
-		<div className="dock-slot" data-overlay={overlay || undefined} style={{ "--dock-width": `${width}px` } as CSSProperties}>
-			<DockEdge width={width} onWidth={onWidth} />
-			<aside ref={root} className="dock" aria-label={path !== undefined ? "Work" : inbox !== undefined ? "Inbox" : "Threads"}>
-				{inbox !== undefined && entry !== null ? (
-					inbox.item !== undefined ? (
-						<InboxTopicPane
-							key={inbox.item}
-							itemId={inbox.item}
-							view={inboxView}
-							people={people}
-							working={working}
-							onBack={() => onState(state.from ?? { open: null, inbox: {} })}
-							onClose={onClose}
-							onOpenThread={openWork}
-							onFollowUp={(followUp) => onFollowUp?.(entry.persona.id, followUp)}
-							onGoToCard={(to) => onGoToCard?.(entry.persona.id, to)}
-						/>
-					) : (
-						<InboxList
-							name={entry.persona.name}
-							view={inboxView}
-							tab={inbox.tab ?? "open"}
-							query={inbox.query ?? ""}
-							people={people}
-							working={working}
-							onTab={(tab) => onState({ open: null, inbox: { tab } })}
-							onQuery={(query) => onState({ open: null, inbox: { ...inbox, query } })}
-							onOpenItem={(item) => onState({ open: null, inbox: { item }, from: { open: null, inbox: { ...inbox } } })}
-							onClose={onClose}
-						/>
-					)
-				) : path !== undefined && entry !== null ? (
-					<WorkPage
-						key={`${path.blockId ?? "now"}:${path.stepId ?? ""}`}
-						personaId={path.personaId}
-						blockId={path.blockId}
-						stepId={path.stepId}
-						name={entry.persona.name}
-						live={isWorking(entry.session)}
-						resting={awaitingSubagents(entry.session)}
-						people={people}
-						onOpenThread={(open, blockId) => onState({ open, work: { personaId: path.personaId, blockId } })}
-						onOpenItem={openItem}
-						onClose={onClose}
-					/>
-				) : at === null && <DockBand onClose={onClose} />}
-				{path !== undefined || inbox !== undefined ? null : at === null ? (
-					<ThreadList
-						key={entry?.persona.id ?? ""}
-						entry={entry}
-						rows={rows}
-						jobs={jobs}
-						runs={entry?.subagents ?? NO_RUNS}
-						loaded={list !== undefined}
-						nameOf={nameOf}
-						opened={opened}
-						inboxWork={inboxWork}
-						onOpen={(open) => onState({ open })}
-					/>
-				) : (
-					teammate !== null &&
-					(at.thread.kind === "call" ? (
-						<CallPane key={`call:${at.thread.key}`} open={at} row={row} teammate={teammate} working={turnRunning(owner, at.thread, row)} onChanged={reload} onOpen={(open) => onState({ open })} onBack={() => onState(back)} onClose={onClose} />
-					) : at.thread.kind === "job" ? (
-						<JobPane key={`job:${at.thread.key}`} open={at} row={row} job={jobs.find((one) => one.id === at.thread.key)} teammate={teammate} working={turnRunning(owner, at.thread, row)} onChanged={reload} onBack={() => onState(back)} onClose={onClose} />
-					) : (
-						<ThreadView
-							key={`${at.thread.kind}:${at.thread.key}`}
-							open={at}
-							row={row}
-							teammate={teammate}
-							nameOf={nameOf}
-							people={people}
-							working={turnRunning(owner, at.thread, row)}
-							roster={roster}
-							onChanged={reload}
-							onOpen={(open) => onState({ open })}
-							onOpenInboxItem={openItem}
-							inboxItem={at.thread.kind === "side" ? inboxWork.get(at.thread.key) : undefined}
-							onBack={() => onState(back)}
-							onClose={onClose}
-						/>
-					))
-				)}
-			</aside>
+		<ThreadNamed.Provider value={named}>
+		<div className="thread-place dock" data-glow={glowOf(entry.persona.bubble, entry.persona.id)}>
+			{open.thread.kind === "call" ? (
+				<CallPane key={key} open={open} row={row} teammate={teammate} working={working} onChanged={reload} onOpen={onOpen} onBack={onBack} />
+			) : open.thread.kind === "job" ? (
+				<JobPane key={key} open={open} row={row} job={jobs.find((one) => one.id === open.thread.key)} teammate={teammate} working={working} onChanged={reload} onBack={onBack} />
+			) : (
+				<ThreadView
+					key={key}
+					open={open}
+					row={row}
+					teammate={teammate}
+					nameOf={nameOf}
+					people={people}
+					working={working}
+					roster={roster}
+					onChanged={reload}
+					onOpen={onOpen}
+					onOpenInboxItem={onOpenInboxItem}
+					inboxItem={open.thread.kind === "side" ? inboxWork.get(open.thread.key) : undefined}
+					onBack={onBack}
+				/>
+			)}
 		</div>
-	);
-}
-
-const NO_RUNS: RunningSubagent[] = [];
-
-/** The pane's header: what it holds, and the way out. */
-function DockBand({ onClose }: { onClose(): void }) {
-	return (
-		<Band>
-			<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Threads</h2>
-			<PaneClose onClose={onClose} />
-		</Band>
+		</ThreadNamed.Provider>
 	);
 }
 
@@ -253,7 +118,7 @@ function useFocusOnOpen(root: RefObject<HTMLElement | null>, first: string | str
 	const selector = Array.isArray(first) ? first.join("|") : first;
 	useEffect(() => {
 		if (done.current || !ready) return;
-		const dock = root.current?.closest(".dock");
+		const dock = root.current?.closest(".thread-place");
 		const target = selector.split("|").map((one) => dock?.querySelector<HTMLElement>(one)).find((one) => one != null);
 		if (target === null || target === undefined) return;
 		done.current = true;
@@ -290,7 +155,6 @@ function ThreadView({
 	onOpenInboxItem,
 	inboxItem,
 	onBack,
-	onClose,
 }: {
 	open: ThreadRef;
 	/** The team, for Loop in…'s colleagues. */
@@ -310,7 +174,6 @@ function ThreadView({
 	/** The inbox item taking which started it: the work thread's own pane, with the item's words over it, not a handoff's, and a way to the item. */
 	inboxItem?: string | undefined;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const id = open.thread;
 	const fromInbox = inboxItem !== undefined;
@@ -383,6 +246,8 @@ function ThreadView({
 	// The page's one status mark, on the heading over its work: blocked on the person before all else.
 	const status: Status | undefined =
 		row?.end === "failed" ? "failed" : closed ? "stopped" : row?.waiting === true || waitsOnPerson(lines) ? "blocked" : turning ? "live" : undefined;
+	// A work thread the person is in can be called, from its composer's call key, as the conversation is.
+	const callable = id.kind === "side" && !closed && sender === undefined;
 	// What a handoff asks the person, the oldest first: the one thing they say in it.
 	const asked = opener === undefined ? undefined : lines.find((event): event is Extract<typeof event, { kind: "human_action" }> => event.kind === "human_action" && event.status === "pending");
 
@@ -401,37 +266,27 @@ function ThreadView({
 				people={people}
 				handoff={open.handoff}
 				onBack={onBack}
-				onClose={onClose}
 			/>
 		);
 	}
 	if (id.kind === "run" && runKind === "shell") {
-		return <CommandPane personaId={self.id} runId={id.key} owner={self.name} cwd={ownerEntry?.persona.cwd} run={listedRun} events={events} onStop={cancel} onBack={onBack} onClose={onClose} />;
+		return <CommandPane personaId={self.id} runId={id.key} owner={self.name} cwd={ownerEntry?.persona.cwd} run={listedRun} events={events} onStop={cancel} onBack={onBack} />;
 	}
 	if (id.kind === "run") {
-		return <RunPane open={open} row={row} run={listedRun} teammate={self} events={events} streaming={streaming} onStop={cancel} onBack={onBack} onClose={onClose} />;
+		return <RunPane open={open} row={row} run={listedRun} teammate={self} events={events} streaming={streaming} onStop={cancel} onBack={onBack} />;
 	}
 
 	return (
 		<section ref={root} className="dock-page" aria-label={`Thread with ${self.name}: ${title}`}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={kind} state={turning ? "working" : state} />
-                {id.kind === "side" && !closed && sender === undefined && (
-                    <button type="button" className="control btn-quiet px-2 text-sm" title="Call this thread" onClick={() => void startCall(undefined, { personaId: self.id, name: self.name, thread: id }).catch(refuse)}>Call</button>
-                )}
+			<ThreadBand title={title} kind={kind} state={turning ? "working" : state} standing={turning ? "Working" : closed ? "Ended" : row?.waiting === true ? "Needs you" : parked ? "Parked" : "Open"} onBack={onBack}>
 				{powers.resume && (
 					<button type="button" className="control btn-quiet px-2 text-sm" data-autofocus title="Resume this thread" onClick={resumeIt}>
 						Continue
 					</button>
 				)}
-				{powers.loopIn && (
-					<LoopIn thread={id} owner={self.id} roster={roster} people={people} onRefused={refuse} />
-				)}
+				{powers.loopIn && <LoopIn thread={id} owner={self.id} roster={roster} people={people} onRefused={refuse} />}
 				{powers.close && (
-					<button type="button" className="control btn-quiet px-2 text-sm" title="End this thread" onClick={end}>
+					<button type="button" className="control btn-quiet px-2 text-sm" data-danger title="End this thread" onClick={end}>
 						End thread
 					</button>
 				)}
@@ -440,10 +295,8 @@ function ThreadView({
 						Stop
 					</button>
 				)}
-				<PaneClose onClose={onClose} />
-			</Band>
+			</ThreadBand>
 			<PaneHead
-				title={title}
 				line={
 					<StateLine
 						word={turning ? "Working now" : closed ? "Ended" : parked ? "Parked" : row?.waiting === true ? "Needs you" : "Open"}
@@ -521,6 +374,7 @@ function ThreadView({
 						replyQuote={null}
 						onSend={send}
 						onCancel={() => void interrupt().catch(() => undefined)}
+						{...(callable ? { onCall: () => void startCall(undefined, { personaId: self.id, name: self.name, thread: id }).catch(refuse) } : {})}
 						onClearReply={() => undefined}
 					/>
 				</>
@@ -562,60 +416,5 @@ function AnswerField({ thread, name, actionId, onRefused }: { thread: ThreadId; 
 				}}
 			/>
 		</div>
-	);
-}
-
-/* ------------------------------------------------------------- the edge */
-
-/**
- * The pane's edge: the gutter between it and the conversation, which you
- * drag, the way the team's is. A double-click puts it back to its default
- * width; on the keyboard the arrows step it, and Home and End take it to
- * its narrowest and widest.
- */
-function DockEdge({ width, onWidth }: { width: number; onWidth(width: number): void }) {
-	const [dragging, setDragging] = useState(false);
-	const start = useRef({ x: 0, width });
-	useEffect(() => {
-		if (!dragging) return;
-		document.documentElement.setAttribute("data-resizing", "");
-		return () => document.documentElement.removeAttribute("data-resizing");
-	}, [dragging]);
-	return (
-		// biome-ignore lint/a11y/useSemanticElements: a handle that takes focus and arrow keys is ARIA's window splitter, which an <hr> cannot be.
-		<div
-			role="separator"
-			aria-orientation="vertical"
-			aria-label="Resize the pane"
-			aria-valuemin={DOCK_MIN}
-			aria-valuemax={DOCK_MAX}
-			aria-valuenow={width}
-			tabIndex={0}
-			title="Drag to resize"
-			className="dock-edge"
-			data-dragging={dragging || undefined}
-			onPointerDown={(event) => {
-				if (event.button !== 0) return;
-				event.preventDefault();
-				event.currentTarget.setPointerCapture(event.pointerId);
-				start.current = { x: event.clientX, width };
-				setDragging(true);
-			}}
-			onPointerMove={(event) => {
-				if (!dragging) return;
-				onWidth(draggedDock(start.current.width, start.current.x, event.clientX));
-			}}
-			onPointerUp={() => setDragging(false)}
-			onPointerCancel={() => setDragging(false)}
-			onDoubleClick={() => onWidth(DOCK_WIDTH)}
-			onKeyDown={(event) => {
-				if (event.key === "ArrowLeft") onWidth(clampDock(width + DOCK_STEP));
-				else if (event.key === "ArrowRight") onWidth(clampDock(width - DOCK_STEP));
-				else if (event.key === "Home") onWidth(DOCK_MIN);
-				else if (event.key === "End") onWidth(DOCK_MAX);
-				else return;
-				event.preventDefault();
-			}}
-		/>
 	);
 }

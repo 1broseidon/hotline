@@ -709,8 +709,8 @@ rows are dragged with pointer events (`ui/src/railDrag.ts`), not the page's
 drag and drop, which the window keeps for files dropped on it. While Settings is open the rail is its
 sections — General, Providers, Tools, Computer, Updates, Import — with a back key in its band
 where the team's plus was, and the pane shows one section at a time. The
-teammate inspector sits beside the
-conversation; search is a popover that hangs under the band over the
+conversation's menu sits beside the
+conversation, with the teammate's settings a page of it; search is a popover that hangs under the band over the
 conversation already on screen. Band is the chrome strip: it drags the
 window, and a double-click maximises.
 

@@ -1,6 +1,6 @@
 import { type ReactNode, memo, useMemo, useEffect, useRef, useState } from "react";
 import { processLabel } from "../activity";
-import { PaneClose } from "../ui/PaneClose";
+import { PageBack, PaneClose } from "../ui/PaneClose";
 import type { ProcessOutput, SessionProcess } from "../generated/contract";
 import { ChevronLeftIcon, ChevronRightIcon } from "../icons";
 import { FollowWindow } from "./FollowWindow";
@@ -171,7 +171,7 @@ export function WorkPage({
 	people,
 	onOpenThread,
 	onOpenItem,
-	onClose,
+	onBack,
 }: {
 	personaId: string;
 	blockId: string | null;
@@ -187,7 +187,8 @@ export function WorkPage({
 	onOpenThread(thread: ThreadRef, blockId: string): void;
 	/** Opens an item the turn sorted or sent, with Back to this path. */
 	onOpenItem(itemId: string): void;
-	onClose(): void;
+	/** Back to the menu the path is a page of. */
+	onBack(): void;
 }) {
 	/* The turn shown: null follows the latest, rolling on to each new turn
 	 * as it starts; an id holds that turn, and stepping back in time is what
@@ -232,7 +233,7 @@ export function WorkPage({
 	);
 	return (
 		<section className="work-page" aria-label={`${name}'s work`}>
-			<WorkBand heading={state} actions={actions} onClose={onClose} />
+			<WorkBand heading={state} actions={actions} onBack={onBack} />
 			{/* The turn's head: what was asked, how it stands, its shape and its sources stay put; the steps, which run long, scroll. */}
 			<SpineHead className="work-spine-head" title={ask} state={counts !== undefined && <StateLine word={counts.steps} detail={counts.failed > 0 ? `${counts.failed} failed` : undefined} time={counts.took} />}>
 				{run !== undefined && <TrailHead key={run.id} items={run.items} settled={!running} hot={hot} />}
@@ -296,14 +297,17 @@ function WorkCard({
 }
 
 /** Body updates do not repaint the card's controls. */
-const WorkBand = memo(function WorkBand({ heading, detail, actions, onClose }: {
+const WorkBand = memo(function WorkBand({ heading, detail, actions, onClose, onBack }: {
 	heading: string;
 	detail?: string | undefined;
 	actions: ReactNode;
-	onClose(): void;
+	/** The card over the composer closes; the path, a page of the menu, goes back to it. */
+	onClose?: (() => void) | undefined;
+	onBack?: (() => void) | undefined;
 }) {
 	return (
 		<Band>
+			{onBack !== undefined && <PageBack onBack={onBack} />}
 			{/* The heading is the run's state, so it reads in the instrument face, as states do.
 			 * It is the band's own h2, so a press on it or the space after it drags the window.
 			 * It is never cut: the label beside it gives way first. */}
@@ -312,7 +316,7 @@ const WorkBand = memo(function WorkBand({ heading, detail, actions, onClose }: {
 			</h2>
 			{detail !== undefined && <span className="instrument work-band-detail pr-1">{detail}</span>}
 			{actions}
-			<PaneClose onClose={onClose} />
+			{onClose !== undefined && <PaneClose onClose={onClose} />}
 		</Band>
 	);
 });

@@ -1,27 +1,17 @@
 import type { Ability, LinkState, RosterEntry, ThreadId, ThreadKind, ThreadSummary, TranscriptEvent } from "./generated/contract";
-import type { DockState } from "./components/Dock";
 import { sideTitle } from "./links";
 
 /**
- * The right-hand pane: side threads for the open teammate, and settings, one
- * at a time. Like the rail, its width is yours to drag, remembered by this
- * window, and put back to the default by a double-click on its edge.
+ * The right-hand pane, the conversation's menu (owner's answers,
+ * 2026-11-29: 300px, as the phone's menu is). Like the rail, its width is
+ * yours to drag, remembered by this window, and put back to the default by a
+ * double-click on its edge.
  */
-export const DOCK_WIDTH = 360;
+export const DOCK_WIDTH = 300;
 export const DOCK_MIN = 300;
 export const DOCK_MAX = 560;
 export const DOCK_STEP = 16;
 export const DOCK_KEY = "hotline.dock.size";
-/**
- * Escape in the pane: one step back, then out. A thread goes back to the
- * list, or to the turn's path it was opened from, and the list or the path
- * closes.
- */
-export function dockBack(dock: DockState): DockState | null {
-	if (dock.open !== null) return dock.work === undefined ? { open: null } : { open: null, work: dock.work };
-	return null;
-}
-
 /** The narrowest the conversation is left when the pane stands beside it. */
 const CONVERSATION_MIN = 396;
 

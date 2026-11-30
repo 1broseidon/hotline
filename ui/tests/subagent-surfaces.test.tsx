@@ -10,9 +10,11 @@ import { installDom } from "./dom";
 // rail no longer nests them under their teammate (desk-threads, decision 3).
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
+const { MenuPageView } = await import("../src/components/MenuPages");
 const { Rail } = await import("../src/components/Rail");
-const { liveThreads } = await import("../src/liveThreads");
+const { menuThreads } = await import("../src/menu");
+const { listItems } = await import("../src/threadList");
 const { Transcript } = await import("../src/components/Transcript");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { endedWords } = await import("../src/dock");
@@ -98,16 +100,28 @@ async function settle() {
 async function dock(open: ThreadRef | null, roster: RosterEntry[]) {
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open }}
-				onState={() => {}}
-				onClose={() => {}}
-				entry={roster[0] ?? null}
-				roster={roster}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
-			/>,
+			open === null ? (
+				<MenuPageView
+					page={{ kind: "threads" }}
+					entry={roster[0]!}
+					roster={roster}
+					jobs={[]}
+					models={[]}
+					menuKey={null}
+					onPage={() => {}}
+					onBack={() => {}}
+					onSaid={() => {}}
+					onProviders={() => {}}
+					onOpenThread={() => {}}
+					onOpenTeammateThread={() => {}}
+					onFollowUp={() => {}}
+					onGoToCard={() => {}}
+					onAskLoop={() => {}}
+					onDeleted={() => {}}
+				/>
+			) : (
+				<ThreadPage open={open} entry={roster[0]!} roster={roster} onOpen={() => {}} onBack={() => {}} onOpenInboxItem={() => {}} />
+			),
 		);
 	});
 	await settle();
@@ -121,9 +135,9 @@ describe("a work thread's pane", () => {
 	test("A work thread's pane shows \"Work thread\"; nothing else about it changes", async () => {
 		listed = [summary({ thread: { kind: "side", key: "s1" }, title: "Release notes for 0.49" })];
 		await dock({ thread: { kind: "side", key: "s1" }, title: "Release notes for 0.49" }, [entry(pork)]);
-		// The band says the kind and the head the title, as on every thread's pane.
+		// The band says the kind, for a reader, and its pill the title, as on every thread's pane.
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Work thread");
-		expect(container.querySelector(".spine-head .spine-title")?.textContent).toBe("Release notes for 0.49");
+		expect(container.querySelector(".band .name-pill-title")?.textContent).toBe("Release notes for 0.49");
 		// Still the conversation it was: its composer, End thread, and not a run's pane.
 		expect(container.querySelector("textarea")).not.toBeNull();
 		expect(container.querySelector('button[title="End this thread"]')).not.toBeNull();
@@ -178,14 +192,14 @@ describe("the rail", () => {
 	});
 });
 
-describe("a subagent's row at the composer, and none in the conversation", () => {
+describe("a subagent's row in the menu, and none in the conversation", () => {
 	const link = (state: "live" | "closed"): TranscriptEvent => ({
 		kind: "link", id: "link:run:r-audit", ts: 1, thread: "r-audit", threadKind: "run", personaId: "pork", title: "Audit side-pane thread rows", state,
 		...(state === "closed" ? { end: "done" as const, elapsedMs: 214_000 } : {}),
 	});
 	const transcript = (event: TranscriptEvent) => <Transcript personaId="pork" name="Pork Chop" events={[event]} streaming={[]} live={false} focus={null} />;
 
-	test("The conversation draws no row for a subagent, working or ended, and the composer's threads panel shows its latest step instead of only \"working\"", async () => {
+	test("The conversation draws no row for a subagent, working or ended, and the menu's tree lists it going", async () => {
 		await act(async () => root.render(transcript(link("live"))));
 		expect(container.querySelector(".link-row")).toBeNull();
 		expect(container.textContent).not.toContain("Audit side-pane thread rows");
@@ -193,12 +207,16 @@ describe("a subagent's row at the composer, and none in the conversation", () =>
 		expect(container.querySelector(".link-row")).toBeNull();
 		expect(container.textContent).not.toContain("Done in");
 
-		// The composer's threads panel says each one's latest step beside its kind (task-437).
+		// The menu's tree lists each one going, a helper by its kind, with the beat (the Threads list says its latest step).
 		const runs = [audit, models];
 		const listedRuns = runs.map((run): ThreadSummary => ({ thread: { kind: "run", key: run.runId }, personaId: "pork", title: run.title, state: "live", startedAt: run.startedAt, updatedAt: run.startedAt, working: false, waiting: false }));
-		const ada = entry(pork, runs);
-		const rows = liveThreads({ listed: listedRuns, roster: [ada], entry: ada, jobs: [], nameOf: () => undefined, now: 10 });
-		expect(rows.map((row) => row.line)).toEqual(["Helper · Fetch /v1/models · 200", "Helper · Read Dock.tsx"]);
+		const items = listItems({ rows: listedRuns, runs, jobs: [], asides: [], listedFor: "pork", nameOf: () => undefined, personName: "", now: 10 });
+		const tree = menuThreads({ items, rows: listedRuns, current: null, now: 10 });
+		expect(tree.rows.map((row) => [row.title, row.under, row.live])).toEqual([
+			["Check ChatGPT model list", "Helper · Working", true],
+			["Audit side-pane thread rows", "Helper · Working", true],
+		]);
+		expect(tree.running).toBe(2);
 	});
 });
 

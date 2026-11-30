@@ -8,7 +8,7 @@ import { CAPACITY_FAILURE, quietFailure } from "./failure-notice";
 // task-393: a subagent's pane shows its task, its steps and words live, and its result.
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { runStream, runStateOf, stepCount } = await import("../src/components/thread/RunPane");
 const { stopwatch } = await import("../src/dock");
@@ -128,15 +128,13 @@ async function show(run: RunningSubagent | undefined) {
 	const entry: RosterEntry = { persona: pork, waiting: false, drawing: false, session, ...(run !== undefined ? { subagents: [run] } : {}) };
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: { thread: { kind: "run", key }, title: "Audit side-pane thread rows" } }}
-				onState={() => {}}
-				onClose={() => {}}
+			<ThreadPage
+				open={{ thread: { kind: "run", key }, title: "Audit side-pane thread rows" }}
 				entry={entry}
 				roster={[entry]}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				onOpen={() => {}}
+				onBack={() => {}}
+				onOpenInboxItem={() => {}}
 			/>,
 		);
 	});
@@ -196,7 +194,7 @@ describe("the band and the head", () => {
 		next();
 		first = [link("live"), task];
 		await show(running());
-		expect(container.querySelector(".run-pane .spine-title")?.textContent).toBe("Audit side-pane thread rows");
+		expect(container.querySelector(".run-pane .name-pill-title")?.textContent).toBe("Audit side-pane thread rows");
 		const rows = [...container.querySelectorAll(".run-pane .spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toBe("Sent by: Pork Chop");

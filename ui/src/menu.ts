@@ -1,0 +1,215 @@
+import { useEffect, useMemo, useState } from "react";
+import type { ScheduleEntry, SessionProcess, ThreadSummary } from "./generated/contract";
+import type { InboxTab } from "./components/InboxPane";
+import type { ThreadRef } from "./components/Transcript";
+import { processLabel } from "./activity";
+import { withTurns } from "./dock";
+import { useInboxWork } from "./inbox";
+import { type ListItem, listItems, markOf } from "./threadList";
+import { clockWords } from "./threadKinds";
+import { nameIn, useJobs, useThreadRows } from "./threadRows";
+import type { RosterEntry } from "./wire";
+
+/*
+ * The conversation's menu, as the phone has it (hotline-mobile
+ * conversation-menu.ts, 157cf7d): the conversation's one right-hand pane,
+ * opened by the count key in its band. It lists the threads going now under
+ * the conversation as a quiet tree, then the rows (Computer, Model,
+ * Settings), and the plan at its foot. Its rows open pages inside it.
+ */
+
+/**
+ * A page of the menu, in the menu's place at its width, with a screen's
+ * header and Back to the menu (owner's answers 4, 5 and 7): the Model
+ * picker, the teammate's Settings, a turn's path and steps, All threads,
+ * and the teammate's inbox or one item in it (`from`: the page Back goes
+ * to, when it is not the menu).
+ */
+export type MenuPage =
+	| { kind: "model" }
+	| { kind: "settings"; schedules?: boolean }
+	| { kind: "path"; personaId: string; blockId: string | null; stepId?: string }
+	| { kind: "threads" }
+	| { kind: "inbox"; item?: string; tab?: InboxTab; query?: string; from?: MenuPage };
+
+/** Escape or Back on a page: the page it came from, else the menu (null). */
+export const pageBack = (page: MenuPage): MenuPage | null => (page.kind === "inbox" && page.from !== undefined ? page.from : page.kind === "inbox" && page.item !== undefined ? { kind: "inbox" } : null);
+
+/** How many threads stand under the conversation before "All threads" takes the rest. */
+export const MENU_THREADS = 5;
+
+/** One thread under the conversation in the menu's tree. */
+export type MenuThread = {
+	/** `side:s1`, `run:r1`, `process:p1`: the Threads list's own key, or a command's. */
+	key: string;
+	title: string;
+	/** Where it stands: "Working · 2:41 PM", "Helper · Working", "Needs you · 2:38 PM", "Job · Running". */
+	under: string;
+	/** A turn of it is running now: the accent dot. */
+	live: boolean;
+	/** It waits on the person: its line in amber. */
+	needs: boolean;
+	/** What a press opens: a thread in the conversation's place, or a command's card. */
+	open?: ThreadRef;
+	processId?: string;
+};
+
+/** What the menu's tree and its key are read from. */
+export type MenuThreads = {
+	rows: MenuThread[];
+	/** The teammate has threads the tree leaves out: All threads lists them. */
+	more: boolean;
+	/** The count on the key: the threads with a turn running and nothing waiting on the person. */
+	running: number;
+	/** A thread waits on the person: the key's amber mark. */
+	waiting: boolean;
+};
+
+/**
+ * The threads the menu lists: what is going now and nothing else. A thread
+ * working or waiting on the person, a job in the middle of a run, and the
+ * thread on screen (so the menu always says where the person is), at most
+ * `cap` of them; the commands the teammate left running come after them,
+ * always. What is parked or ended is behind All threads (owner's phone,
+ * 2026-11-27: five parked threads from days ago filled the menu).
+ */
+export function menuThreads({
+	items,
+	rows,
+	processes,
+	current,
+	now,
+	cap = MENU_THREADS,
+}: {
+	/** The teammate's Threads list rows (`listItems`), newest first. */
+	items: readonly ListItem[];
+	/** The listed threads, for when each started. */
+	rows: readonly ThreadSummary[];
+	processes?: readonly SessionProcess[] | undefined;
+	/** The thread on screen, by its list key (`side:s1`); none is the conversation. */
+	current: string | null;
+	now: number;
+	cap?: number;
+}): MenuThreads {
+	const threads = items.filter((item) => item.kind !== "note" && item.open !== undefined);
+	const here = (item: ListItem) => item.id === current;
+	const going = threads.filter((item) => (!item.ended && (item.live || item.waiting)) || here(item));
+	const shown = going.slice(0, cap);
+	// The one on screen is listed even past the cap.
+	const onScreen = going.find(here);
+	if (onScreen !== undefined && !shown.includes(onScreen)) shown[shown.length - 1] = onScreen;
+	const started = (item: ListItem) => rows.find((row) => `${row.thread.kind}:${row.thread.key}` === item.id)?.startedAt ?? item.at;
+	const tree: MenuThread[] = shown.map((item) => ({
+		key: item.id,
+		title: item.title,
+		under: underOf(item, started(item), now),
+		live: item.live && !item.waiting,
+		needs: item.waiting,
+		...(item.open !== undefined ? { open: item.open } : {}),
+	}));
+	const commands: MenuThread[] = (processes ?? []).map((process) => ({
+		key: `process:${process.id}`,
+		title: processLabel(process.title),
+		under: process.state === "running" ? "Command · Running" : "Command",
+		live: process.state === "running",
+		needs: false,
+		processId: process.id,
+	}));
+	return {
+		rows: [...tree, ...commands],
+		more: threads.length > shown.length,
+		running: threads.filter((item) => item.live && !item.waiting).length,
+		waiting: threads.some((item) => item.waiting),
+	};
+}
+
+/** A tree row's line: a work thread by its state and when it started, any other by its kind and state. */
+function underOf(item: ListItem, startedAt: number, now: number): string {
+	const state = item.waiting ? "Needs you" : item.live ? (item.kind === "job" ? "Running" : "Working") : item.ended ? "Ended" : "Open";
+	if (item.kind === "work") return `${state} · ${clockWords(startedAt, now)}`;
+	return `${markOf(item.kind).word} · ${state}`;
+}
+
+/** The menu's tree for one teammate, read from the same rows the Threads list reads. */
+export function useMenuThreads(entry: RosterEntry, roster: readonly RosterEntry[], current: string | null): MenuThreads {
+	const { rows: listed } = useThreadRows(entry);
+	const jobs = useJobs(entry.persona.id);
+	const work = useInboxWork(entry.persona.id);
+	return useMemo(() => {
+		const personaId = entry.persona.id;
+		const rows = withTurns(listed, [...roster], personaId);
+		const nameOf = (id: string) => nameIn(roster, listed, id);
+		const items = listItems({ rows, runs: entry.subagents ?? [], jobs: jobs as ScheduleEntry[], asides: [], listedFor: personaId, nameOf, personName: "", now: Date.now(), inboxWork: work });
+		return menuThreads({ items, rows, processes: entry.session.processes, current, now: Date.now() });
+	}, [listed, roster, entry, jobs, work, current]);
+}
+
+/** A thread's key as the Threads list keys its row. */
+export const threadKey = (open: ThreadRef | null | undefined): string | null => (open == null ? null : `${open.thread.kind}:${open.thread.key}`);
+
+/*
+ * Whether the menu stands open beside a wide window's conversation: the
+ * person's to open and close, and the window's to remember across launches
+ * (owner's answer 2, 2026-11-29). A narrow window lays it over the
+ * conversation for a moment instead, and never remembers that.
+ */
+const OPEN_KEY = "hotline.menu.open";
+
+export function loadMenuOpen(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): boolean {
+	try {
+		return storage?.getItem(OPEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function saveMenuOpen(open: boolean, storage: Pick<Storage, "setItem"> | undefined = safeStorage()): void {
+	try {
+		storage?.setItem(OPEN_KEY, open ? "1" : "0");
+	} catch {
+		// Quota, private mode: the next launch opens with the menu closed.
+	}
+}
+
+function safeStorage(): Storage | undefined {
+	try {
+		return typeof localStorage === "undefined" ? undefined : localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Under this the menu lies over the conversation instead of beside it (A5). */
+const SLIM = "(max-width: 899px)";
+
+/** Whether the window is too narrow to keep the menu beside the conversation. */
+export function useSlimWindow(): boolean {
+	const [slim, setSlim] = useState(() => window.matchMedia(SLIM).matches);
+	useEffect(() => {
+		const query = window.matchMedia(SLIM);
+		const update = () => setSlim(query.matches);
+		update();
+		query.addEventListener("change", update);
+		return () => query.removeEventListener("change", update);
+	}, []);
+	return slim;
+}
+
+/** Closing a menu or a page puts focus back where it was before it opened,
+ * the way a menu does; when that is gone with it, on what `fallback` names. */
+export function useFocusReturn(fallback?: () => HTMLElement | null | undefined) {
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what had focus is read once, when it opens.
+	useEffect(() => {
+		const before = document.activeElement as HTMLElement | null;
+		return () => {
+			if (before?.isConnected && before !== document.body) {
+				before.focus();
+				return;
+			}
+			// The element it came from went with it: wait for what replaces it.
+			requestAnimationFrame(() => {
+				if (document.activeElement === null || document.activeElement === document.body) fallback?.()?.focus();
+			});
+		};
+	}, []);
+}

@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RunningSubagent, ThreadEnd, ThreadSummary, TranscriptEvent } from "../../generated/contract";
 import { stopwatch } from "../../dock";
-import { ArrowLeftIcon } from "../../icons";
 import type { Block } from "../../scheduledRuns";
 import type { Streaming } from "../../tape";
 import { clockWords, threadFamily } from "../../threadKinds";
 import { toBlocks, withStreaming } from "../../transcriptFolds";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import type { ThreadRef } from "../Transcript";
-import { BandKind, PaneHead, ResultCard, TaskCard } from "./Pane";
+import { ThreadBand, PaneHead, ResultCard, TaskCard } from "./Pane";
 import { WorkStream } from "./WorkStream";
 import { SectionRule, SpineFoot, StateLine, type Status, waitsOnPerson } from "./Spine";
 
@@ -99,7 +96,6 @@ export function RunPane({
 	streaming,
 	onStop,
 	onBack,
-	onClose,
 }: {
 	open: ThreadRef;
 	/** What the list knows of it, once read. */
@@ -114,7 +110,6 @@ export function RunPane({
 	/** The person's Stop (`thread.cancel`). */
 	onStop(): Promise<unknown>;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const id = open.thread;
 	const link = useMemo(() => events.findLast((event): event is Link => event.kind === "link"), [events]);
@@ -144,15 +139,8 @@ export function RunPane({
 
 	return (
 		<section className="dock-page run-pane" aria-label={`Helper of ${teammate.name}: ${title}`}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("run")} state={state} />
-				<PaneClose onClose={onClose} />
-			</Band>
+			<ThreadBand title={title} kind={threadFamily("run")} state={state} onBack={onBack} />
 			<PaneHead
-				title={title}
 				line={<StateLine word={state === "Working" ? "Working now" : state} detail={`${steps} ${steps === 1 ? "step" : "steps"}`} time={took === undefined ? undefined : stopwatch(took)} />}
 				facts={[
 					["Sent by", teammate.name],

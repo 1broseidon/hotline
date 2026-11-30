@@ -492,7 +492,7 @@ describe("task-456 drawn", () => {
 		const chop = view({ personaId: "chop", sent: moved, open: [answer] });
 		const cards: string[] = [];
 		await act(async () =>
-			root!.render(<InboxTopicPane itemId="i1" view={chop} people={people} working={new Set()} onBack={() => {}} onClose={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={(to) => cards.push(to)} />),
+			root!.render(<InboxTopicPane itemId="i1" view={chop} people={people} working={new Set()} onBack={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={(to) => cards.push(to)} />),
 		);
 		expect(container.querySelector(".spine-title")?.textContent).toBe("Release");
 		expect(container.querySelector(".spine-state-word")?.textContent).toBe("1 answered · 1 seen · 1 awaiting approval");
@@ -547,7 +547,7 @@ describe("task-456 drawn", () => {
 		const opened: string[] = [];
 		const list = (tab: "open" | "closed", query = "") =>
 			act(async () =>
-				root!.render(<InboxList name="Pork Chop" view={shown} tab={tab} query={query} people={people} working={new Set(["s1"])} onTab={(one) => tabs.push(one)} onQuery={() => {}} onOpenItem={(id) => opened.push(id)} onClose={() => {}} />),
+				root!.render(<InboxList name="Pork Chop" view={shown} tab={tab} query={query} people={people} working={new Set(["s1"])} onTab={(one) => tabs.push(one)} onQuery={() => {}} onOpenItem={(id) => opened.push(id)} onBack={() => {}} />),
 			);
 		await list("open");
 		expect([...container.querySelectorAll(".list-group")].map((one) => one.textContent)).toEqual(["To sort2", "Picked up1", "Waiting on others1", "For later1"]);
@@ -613,7 +613,6 @@ describe("task-456 drawn", () => {
 					people={people}
 					working={new Set(["s2"])}
 					onBack={() => {}}
-					onClose={() => {}}
 					onOpenThread={(owner, thread) => threads.push(`${owner} ${thread.kind}:${thread.key}`)}
 					onFollowUp={(follow) => follows.push(follow)}
 					onGoToCard={() => {}}
@@ -688,7 +687,7 @@ describe("task-456 drawn", () => {
 		const shown = view({ open: [item("a", { topic: "a" })], unread: 1, newer: [newer("n-open", {}), newer("n-closed", { state: "closed" }), newer("n-sent", { from: "juno", to: "huck" })] });
 		const opened: string[] = [];
 		const draw = (tab: "open" | "closed") =>
-			act(async () => root!.render(<InboxList name="Juno" view={shown} tab={tab} query="" people={people} working={new Set()} onTab={() => {}} onQuery={() => {}} onOpenItem={(id) => opened.push(id)} onClose={() => {}} />));
+			act(async () => root!.render(<InboxList name="Juno" view={shown} tab={tab} query="" people={people} working={new Set()} onTab={() => {}} onQuery={() => {}} onOpenItem={(id) => opened.push(id)} onBack={() => {}} />));
 		await draw("open");
 		expect([...container.querySelectorAll("[data-newer]")].map((one) => one.getAttribute("data-newer"))).toEqual(["n-open", "n-sent"]);
 		const row = container.querySelector("[data-newer=n-open]")!;
@@ -765,7 +764,7 @@ describe("task-456 drawn", () => {
 		const held = item("h", { from: "chop", to: "juno", topic: "h", title: "Rotate the staging keys", body: "The keys are 90 days old.", held: true, receipts: [] });
 		const cards: string[] = [];
 		await act(async () =>
-			root!.render(<InboxTopicPane itemId="h" view={view({ personaId: "chop", sent: [held] })} people={people} working={new Set()} onBack={() => {}} onClose={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={(to) => cards.push(to)} />),
+			root!.render(<InboxTopicPane itemId="h" view={view({ personaId: "chop", sent: [held] })} people={people} working={new Set()} onBack={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={(to) => cards.push(to)} />),
 		);
 		expect(container.querySelector(".spine-state-word")?.textContent).toBe("Awaiting approval");
 		expect(container.querySelector(".spine-state")?.hasAttribute("data-you")).toBe(true);
@@ -783,7 +782,7 @@ describe("task-456 drawn", () => {
 		const old = item("o", { from: "huck", to: "juno", ts: sentAt, title: "Rerun the Linux build", body: "", state: "closed", outcome: "answered", receipts: [{ state: "closed", at: sentAt, outcome: "answered" }] });
 		const reply = item("r", { from: "juno", to: "huck", ts: sentAt + 60_000, replyTo: "o", title: "Re: Rerun the Linux build", body: "Green again.", wants: "nothing", receipts: [] });
 		spyOn(wire, "command").mockImplementation((async () => ({ item: old, replies: [reply] })) as unknown as typeof wire.command);
-		await act(async () => root!.render(<InboxTopicPane itemId="o" view={view()} people={people} working={new Set()} onBack={() => {}} onClose={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} />));
+		await act(async () => root!.render(<InboxTopicPane itemId="o" view={view()} people={people} working={new Set()} onBack={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} />));
 		expect([...container.querySelectorAll(".inbox-bubble")].map((one) => one.textContent)).toEqual(["Rerun the Linux build", "Green again."]);
 		const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(sentAt));
 		expect(container.querySelector(".inbox-meta")?.textContent).toContain(day);
@@ -810,9 +809,9 @@ describe("task-456 work an inbox item started is a work thread, not a handoff", 
 		expect(inbox.inboxWork(new Map([["c", combined], ["b", taken], ["n", item("n")]]))).toEqual(new Map([["s-build", "b"]]));
 	});
 
-	test("the Threads list and the composer's count list it as a work thread", async () => {
+	test("the Threads list and the menu's tree list it as a work thread", async () => {
 		const { listItems, markOf } = await import("../src/threadList");
-		const { liveThreads } = await import("../src/liveThreads");
+		const { menuThreads } = await import("../src/menu");
 		const row = { thread: { kind: "side" as const, key: "s-build" }, personaId: "juno", title: "Rerun the Linux build", state: "live" as const, startedAt: NOW - 60_000, updatedAt: NOW, working: true, waiting: false, opener: { personaId: "chop", name: "Pork Chop" } };
 		const old = { ...row, thread: { kind: "side" as const, key: "s-old" }, title: "Old handoff", opener: { personaId: "huck", name: "Huck" } };
 		const items = listItems({ rows: [row, old], runs: [], jobs: [], asides: [], listedFor: "juno", nameOf, personName: "", now: NOW, inboxWork: new Map([["s-build", "b"]]) });
@@ -820,23 +819,11 @@ describe("task-456 work an inbox item started is a work thread, not a handoff", 
 			["side:s-build", "work", "Work thread"],
 			["side:s-old", "handoff", "Handoff"],
 		]);
-		const juno = { persona: { id: "juno", name: "Juno" }, session: { personaId: "juno", state: "thinking" }, sides: [{ sideId: "s-build", title: "Rerun the Linux build", startedAt: NOW - 60_000, working: true }] } as unknown as import("../src/wire").RosterEntry;
-		const live = liveThreads({ listed: [row], roster: [juno], entry: juno, jobs: [], nameOf, now: NOW, inboxWork: new Map([["s-build", "b"]]) });
-		expect(live.map((one) => one.line)).toEqual(["Work thread from Pork Chop · Working"]);
-		expect(live.some((one) => /handoff|handed/i.test(one.line))).toBe(false);
+		const tree = menuThreads({ items, rows: [row, old], current: null, now: NOW });
+		expect(tree.rows[0]?.under).toMatch(/^Working · /);
+		expect(tree.rows.some((one) => /handoff|handed/i.test(one.under) && one.key === "side:s-build")).toBe(false);
 	});
 });
-
-describe("task-456 the way in", () => {
-	test("the teammate's menu has Inbox beside Threads, with no count of what it has not read", async () => {
-		const { teammateActions } = await import("../src/components/Conversation");
-		const actions = teammateActions({ inspectorOpen: false, chapterBusy: false, unseen: 0, onToggleInspector: () => {}, onStartChapter: () => {}, onOpenThreadList: () => {}, onOpenInbox: () => {}, onDelete: () => {} });
-		const ids = actions.flatMap((one) => (one.kind === "item" ? [one.id] : []));
-		expect(ids.indexOf("inbox")).toBe(ids.indexOf("side-list") + 1);
-		expect(actions.find((one) => one.kind === "item" && one.id === "inbox")).toEqual({ kind: "item", id: "inbox", text: "Inbox", onSelect: expect.any(Function) });
-	});
-});
-
 
 describe("sends in a turn the person reads fold into that turn's Steps (goldie-silent-sends.jsonl)", () => {
 	const loadRealTape = async (): Promise<TranscriptEvent[]> => {

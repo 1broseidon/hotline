@@ -1,0 +1,329 @@
+import { type CSSProperties, type ReactNode, type Ref, useMemo } from "react";
+import { glowOf } from "../bubbles";
+import { openComputer, useComputerViewer } from "../computer";
+import { ComputerIcon, MenuIcon, PersonIcon, ProgressRing, SparkleIcon, TranscriptIcon } from "../icons";
+import { type MenuThread, useFocusReturn, useMenuThreads } from "../menu";
+import { dmOf, useThread } from "../tape";
+import { Avatar } from "../ui/Avatar";
+import { Band } from "../ui/Band";
+import { harnessMark } from "../ui/Mark";
+import { Scroll } from "../ui/Scroll";
+import { faceBlinks, isWorking } from "../activity";
+import { useRoomRead } from "../roomReads";
+import { wire, type RosterEntry } from "../wire";
+import type { ConfigChoice } from "../generated/contract";
+import { modelWords } from "./ModelPicker";
+import { PaneEdge } from "./PaneEdge";
+import { useModelChoices } from "./Pickers";
+import { PlanGauge } from "./PlanGauge";
+
+/** The menu pane's id: the count key says it controls it. */
+export const MENU_ID = "conversation-menu";
+
+/**
+ * The count key in the band (owner's answer 1, 2026-11-29): how many of the
+ * teammate's threads are running, left of the menu's mark, and an amber
+ * mark when one waits on the person. It opens and closes the conversation's
+ * menu, the one right-hand pane.
+ */
+export function MenuKey({
+	entry,
+	roster,
+	current,
+	open,
+	onToggle,
+}: {
+	entry: RosterEntry;
+	roster: readonly RosterEntry[];
+	/** The thread on screen, by its list key; none is the conversation. */
+	current: string | null;
+	open: boolean;
+	onToggle(): void;
+}) {
+	const { running, waiting } = useMenuThreads(entry, roster, current);
+	const label = ["Menu", running > 0 ? `${running} ${running === 1 ? "thread" : "threads"} running` : "", waiting ? "a thread needs you" : ""].filter((part) => part !== "").join(", ");
+	return (
+		<button
+			type="button"
+			className="control lifted menu-key"
+			aria-label={label}
+			aria-expanded={open}
+			aria-controls={open ? MENU_ID : undefined}
+			title={open ? "Hide menu" : "Show menu"}
+			data-waiting={waiting || undefined}
+			onClick={onToggle}
+		>
+			{running > 0 && <span className="menu-key-count">{running > 9 ? "9+" : running}</span>}
+			<MenuIcon />
+			{waiting && <span aria-hidden="true" className="menu-key-mark" />}
+		</button>
+	);
+}
+
+/**
+ * The conversation's menu (owner's answers, 2026-11-29; the phone's
+ * ConversationMenu): a flush, full-height pane beside the conversation, in
+ * the teammate's light. Its head is the teammate; under THREADS the
+ * conversation and the threads going now as a quiet tree, a line and a dot
+ * each and no icons, then All threads; then its rows, and the plan's bar at
+ * its foot. A row opens its page in the pane (`page`), which has its own
+ * header and Back. Where the window is too narrow to keep it beside the
+ * conversation it lies over it (`overlay`), and the count key stands in its
+ * corner to close it (A5).
+ */
+export function MenuPane({
+	entry,
+	roster,
+	current,
+	width,
+	onWidth,
+	overlay,
+	menuKey,
+	page,
+	verbsSlot,
+	onConversation,
+	onThread,
+	onProcess,
+	onAllThreads,
+	onModel,
+	onSettings,
+	models,
+	onSaid,
+}: {
+	entry: RosterEntry;
+	roster: readonly RosterEntry[];
+	/** The thread on screen, by its list key; none is the conversation. */
+	current: string | null;
+	width: number;
+	onWidth(width: number): void;
+	overlay: boolean;
+	/** The count key, drawn in the pane's corner when it lies over the conversation. */
+	menuKey: ReactNode;
+	/** A page open in the pane, in the menu's place. */
+	page?: ReactNode;
+	/** Where the thread on screen puts its verbs (End thread, Loop in…), under the tree. */
+	verbsSlot?: Ref<HTMLDivElement> | undefined;
+	onConversation(): void;
+	onThread(row: MenuThread): void;
+	onProcess(processId: string): void;
+	onAllThreads(): void;
+	onModel(): void;
+	onSettings(): void;
+	/** The room's models, for what the Model row says runs the teammate. */
+	models: ConfigChoice[];
+	/** Where a refusal from the desk goes, for the conversation to say. */
+	onSaid(said: string | null): void;
+}) {
+	const { persona, session } = entry;
+	useFocusReturn(() => document.querySelector<HTMLElement>(".menu-key"));
+	return (
+		<div className="dock-slot menu-slot" data-overlay={overlay || undefined} style={{ "--dock-width": `${width}px` } as CSSProperties}>
+			{!overlay && <PaneEdge width={width} onWidth={onWidth} />}
+			<aside id={MENU_ID} className="dock menu-pane" aria-label={`${persona.name}'s menu`} data-glow={glowOf(persona.bubble, persona.id)}>
+				{page ?? (
+					<MenuRoot
+						entry={entry}
+						roster={roster}
+						current={current}
+						menuKey={overlay ? menuKey : null}
+						verbsSlot={verbsSlot}
+						onConversation={onConversation}
+						onThread={onThread}
+						onProcess={onProcess}
+						onAllThreads={onAllThreads}
+						onModel={onModel}
+						onSettings={onSettings}
+						models={models}
+						onSaid={onSaid}
+						working={isWorking(session)}
+					/>
+				)}
+			</aside>
+		</div>
+	);
+}
+
+function MenuRoot({
+	entry,
+	roster,
+	current,
+	menuKey,
+	verbsSlot,
+	onConversation,
+	onThread,
+	onProcess,
+	onAllThreads,
+	onModel,
+	onSettings,
+	models,
+	onSaid,
+	working,
+}: {
+	entry: RosterEntry;
+	roster: readonly RosterEntry[];
+	current: string | null;
+	menuKey: ReactNode;
+	verbsSlot?: Ref<HTMLDivElement> | undefined;
+	onConversation(): void;
+	onThread(row: MenuThread): void;
+	onProcess(processId: string): void;
+	onAllThreads(): void;
+	onModel(): void;
+	onSettings(): void;
+	models: ConfigChoice[];
+	onSaid(said: string | null): void;
+	working: boolean;
+}) {
+	const { persona, session } = entry;
+	const threads = useMenuThreads(entry, roster, current);
+	const { events, pulling } = useThread(dmOf(persona.id));
+	const chapter = useMemo(() => {
+		for (let at = events.length - 1; at >= 0; at--) {
+			const event = events[at]!;
+			if (event.kind === "chapter") return event.title?.trim() || undefined;
+		}
+		return undefined;
+	}, [events]);
+	// The computer is looked for again when a turn moves or its setup ends, not only at the slow tick.
+	const screen = useComputerViewer(persona.id, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
+	const blinking = faceBlinks(entry);
+	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
+	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
+	const fresh = entry.asidesNew ?? 0;
+	// The plan's card names the agent the login is for; opening it asks for a fresh reading, which the core takes only when it is old.
+	const backends = useRoomRead("backends.list", "", true);
+	const agentName = backends?.find((one) => one.id === persona.backendId)?.name ?? (persona.backendId === "hotline" ? "Hotline Agent" : persona.backendId);
+	return (
+		<>
+			<Band>
+				<span className="menu-head">
+					<Avatar id={persona.id} name={persona.name} size={32} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} />
+					<h2 className="menu-head-name">{persona.name}</h2>
+					{working && !blinking && <span aria-hidden="true" className="menu-head-beat beat" />}
+				</span>
+				{menuKey}
+			</Band>
+			<Scroll className="menu-scroll">
+				<nav className="menu-body" aria-label={`${persona.name}'s menu`}>
+					<h3 className="menu-label">Threads</h3>
+					<ul className="menu-tree">
+						<li>
+							<MenuRow icon={<TranscriptIcon />} title="Conversation" under={chapter} current={current === null} onPress={onConversation} />
+						</li>
+						{threads.rows.map((row) => (
+							<li key={row.key}>
+								<MenuRow
+									kid
+									title={row.title}
+									under={row.under}
+									tone={row.needs ? "needs" : undefined}
+									live={row.live}
+									current={current === row.key}
+									onPress={() => (row.processId !== undefined ? onProcess(row.processId) : onThread(row))}
+								/>
+							</li>
+						))}
+						<li>
+							<MenuRow kid quiet title="All threads" under={fresh > 0 ? `${fresh} new` : undefined} tone={fresh > 0 ? "lit" : undefined} onPress={onAllThreads} />
+						</li>
+					</ul>
+					<div ref={verbsSlot} className="menu-verbs" />
+					<hr className="menu-rule" />
+					<ul className="menu-rows">
+						{pulling !== null ? (
+							<li>
+								<MenuRow
+									icon={<ProgressRing value={pulling.total > 0 ? pulling.done / pulling.total : null} />}
+									title="Computer"
+									under={pulling.total > 0 ? `Setting up · ${Math.round((pulling.done / pulling.total) * 100)}%` : "Setting up"}
+								/>
+							</li>
+						) : (
+							screen !== undefined && (
+								<li>
+									<MenuRow icon={<ComputerIcon />} title="Computer" onPress={() => void openComputer(persona.id, persona.name, screen)} />
+								</li>
+							)
+						)}
+						<li>
+							<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
+						</li>
+						<li>
+							<MenuRow icon={<PersonIcon />} title="Settings" onPress={onSettings} />
+						</li>
+					</ul>
+				</nav>
+			</Scroll>
+			<div className="menu-foot">
+				<PlanGauge
+					plan={session.planUsage}
+					agent={agentName}
+					mark={harnessMark(persona.backendId)}
+					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
+				/>
+			</div>
+		</>
+	);
+}
+
+/**
+ * One row of the menu: its icon, its name and the line under it. A thread's
+ * row (`kid`) hangs off the conversation's by a tree line, a step quieter and
+ * with no icon: the line and its dot say what it is, and one that waits on
+ * the person says so in amber. Without `onPress` it only says something
+ * (a computer being set up).
+ */
+function MenuRow({
+	icon,
+	title,
+	under,
+	tone,
+	kid = false,
+	quiet = false,
+	live = false,
+	current = false,
+	onPress,
+}: {
+	icon?: ReactNode;
+	title: string;
+	under?: string | undefined;
+	tone?: "needs" | "lit" | undefined;
+	kid?: boolean;
+	quiet?: boolean;
+	live?: boolean;
+	current?: boolean;
+	onPress?: (() => void) | undefined;
+}) {
+	const inner = (
+		<>
+			{icon !== undefined && <span className="menu-row-icon">{icon}</span>}
+			<span className="menu-row-words">
+				<span className="menu-row-title">{title}</span>
+				{under !== undefined && under !== "" && (
+					<span className="menu-row-under" data-tone={tone}>
+						{under}
+					</span>
+				)}
+			</span>
+			{live && <span aria-hidden="true" className="menu-row-live" />}
+		</>
+	);
+	const label = [title, live ? "working" : "", under ?? ""].filter((part) => part !== "").join(", ");
+	return onPress === undefined ? (
+		<div className="menu-row" data-kid={kid || undefined} role="status" aria-label={label}>
+			{inner}
+		</div>
+	) : (
+		<button
+			type="button"
+			className="menu-row"
+			data-kid={kid || undefined}
+			data-quiet={quiet || undefined}
+			aria-current={current ? "page" : undefined}
+			aria-label={label}
+			onClick={onPress}
+		>
+			{inner}
+		</button>
+	);
+}

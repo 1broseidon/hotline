@@ -734,7 +734,7 @@ only what the teammate declared in it.
 
 A face blinks only while its teammate works (George, 2026-11-13). Motion in
 the window means a true state, so the blink is not decoration: in the team
-list, the pins and the conversation's header (the model pill's face), a face in a style that blinks shows its eyes-shut picture
+list, the pins and the head of the conversation's menu, a face in a style that blinks shows its eyes-shut picture
 for a moment every few seconds exactly while `isWorking` holds, and is still
 when the teammate is idle, stopped, waiting on its helpers or waiting on the
 person (a card waiting on you is a stare, as the mark stops blinking in

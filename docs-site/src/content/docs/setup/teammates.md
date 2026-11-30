@@ -12,7 +12,7 @@ Hotline's own agent, running inside Hotline on an AI service you
 to the teammate's folders, Hotline's own tools (asking you for help,
 messaging a colleague, scheduling itself, searching the web, drawing), any
 MCP servers you grant, and helpers it can send off. Pick its model and
-reasoning effort beside its name at the head of the conversation.
+reasoning effort on the **Model** page of the conversation's menu.
 
 ## A coding tool you already have
 
@@ -45,8 +45,9 @@ Claude Code signs in with its own account, through Claude Code itself.
 Hotline runs the `claude` CLI you installed and never asks for or holds your
 Claude login.
 
-The conversation's header shows the model and effort the tool advertises.
-In the teammate's pane, **Permissions** says **Managed by** the tool and
+The **Model** row of the conversation's menu shows the model and effort the
+tool advertises. On the teammate's **Settings** page, **Permissions** says
+**Managed by** the tool and
 offers the modes it advertises; Hotline passes them on rather than inventing
 its own. File reads and writes the tool asks Hotline to do stay inside the
 teammate's folders. A tool's own shell is not confined by Hotline: choosing

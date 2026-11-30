@@ -110,7 +110,6 @@ export function Transcript({
 	live,
 	waiting = false,
 	words,
-	cornered = false,
 	workingCalls,
 	workingSides,
 	focus,
@@ -155,12 +154,6 @@ export function Transcript({
 	 * at work: the mark stays up, at rest, beside them.
 	 */
 	words?: string | undefined;
-	/**
-	 * Something stands at the composer's top right, over the foot of the
-	 * conversation: the last line keeps clear of it as it does of the mark,
-	 * and the way back down sits above it.
-	 */
-	cornered?: boolean;
 	/** Call thread IDs with a turn in flight, from the roster. */
 	workingCalls?: readonly string[] | undefined;
 	/** Work thread IDs running a turn or with a line waiting for one, from the roster. */
@@ -723,7 +716,7 @@ export function Transcript({
 			    Subagents at the composer's corner keep the same room. */}
 			{/* A row pressed or typed in is noted here, so it stays in the page. */}
 			<div
-				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null || cornered ? "pb-14" : "pb-6"}`}
+				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null ? "pb-14" : "pb-6"}`}
 				onClickCapture={touch}
 				onInputCapture={touch}
 			>
@@ -778,7 +771,7 @@ export function Transcript({
 		{!following && (
 			<button
 				type="button"
-				className={`control btn send jump-latest absolute right-8 ${cornered ? "bottom-12" : "bottom-3"}`}
+				className="control btn send jump-latest absolute right-8 bottom-3"
 				title="Jump to the latest"
 				aria-label="Jump to the latest"
 				onClick={() => {

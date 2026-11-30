@@ -80,7 +80,6 @@ async function draw(props: Props = {}) {
 				onEnd={() => pressed.push("end")}
 				onRemove={() => pressed.push("remove")}
 				onBack={() => {}}
-				onClose={() => {}}
 				composer={<textarea aria-label="Message" />}
 				{...props}
 			/>,
@@ -96,7 +95,7 @@ describe("a job's pane", () => {
 	test("says Job alone in its band, its title, how it stands, and three facts at most: Schedule, Next run, Last posted", async () => {
 		await draw();
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Job");
-		expect(container.querySelector(".spine-title")?.textContent).toBe("Watch CI on release/0.49.0");
+		expect(container.querySelector(".name-pill-title")?.textContent).toBe("Watch CI on release/0.49.0");
 		expect(container.querySelector(".spine-state-word")?.textContent).toBe("Running now");
 		expect(text(".spine-facts dt")).toEqual(["Schedule", "Next run", "Last posted"]);
 		// What it posts rides on its schedule, so the facts stay three.

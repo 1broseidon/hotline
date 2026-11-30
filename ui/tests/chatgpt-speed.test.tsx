@@ -4,13 +4,13 @@ import type { ConfigChoice, SessionConfig } from "../src/generated/contract";
 import type { RosterEntry } from "../src/wire";
 import { installDom } from "./dom";
 
-// Fast mode for Hotline Agent on a ChatGPT sign-in, in the teammate's menu:
+// Fast mode for Hotline Agent on a ChatGPT sign-in, on the menu's Model page:
 // the switch for a model whose listing gives it Fast alone, Standard, Fast
 // and Ultrafast for one that lists Ultrafast too, nothing for one with
 // neither, the same at rest as running, all saying the plan goes faster.
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
-const { SessionPickers } = await import("../src/components/Pickers");
+const { ModelOf } = await import("./model-page");
 const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 
 class FakeCore {
@@ -115,14 +115,14 @@ function entry({ backendId = "hotline", modelId = SOL, configs = [] as SessionCo
 
 async function show(row: RosterEntry, models: ConfigChoice[] = []) {
 	await act(async () => {
-		root.render(<SessionPickers entry={row} models={models} onSaid={() => {}} />);
+		root.render(<ModelOf entry={row} models={models} />);
 	});
-	await act(async () => container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click());
 }
-const menu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Model"]')!;
-const toggle = () => menu().querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]');
+const menu = () => container.querySelector<HTMLElement>(".model-page")!;
+const toggle = () => menu().querySelector<HTMLButtonElement>('[role="switch"]');
 const speedRow = () => menu().querySelector<HTMLFieldSetElement>('fieldset[aria-label="Speed"]');
-const pill = () => container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+/** What the menu's Model row says runs the teammate. */
+const line = () => container.querySelector(".model-line")?.textContent ?? "";
 const core = () => FakeCore.all[0]!;
 
 test("a ChatGPT model that lists Fast alone has the Fast switch, saying it uses more of the plan, and a flip asks for the tier", async () => {
@@ -133,7 +133,8 @@ test("a ChatGPT model that lists Fast alone has the Fast switch, saying it uses 
 	await act(async () => toggle()!.click());
 	expect(core().settings()).toEqual(["fast=on"]);
 	expect(toggle()?.getAttribute("aria-checked")).toBe("true");
-	expect(pill().querySelector(".model-pill-fast")).not.toBeNull();
+	// The Model row says what runs the teammate once the desk says it, not on the press.
+	expect(line()).not.toMatch(/Fast$/);
 });
 
 test("a model that lists Ultrafast too has Standard, Fast and Ultrafast in the switch's place, and a choice asks for its tier", async () => {
@@ -141,16 +142,14 @@ test("a model that lists Ultrafast too has Standard, Fast and Ultrafast in the s
 	expect(toggle()).toBeNull();
 	const row = speedRow()!;
 	expect(row.title).toBe("Uses more of plan");
-	const choices = () => [...row.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+	const choices = () => [...row.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
 	expect(choices().map((one) => one.textContent)).toEqual(["Standard", "Fast", "Ultrafast"]);
 	expect(choices().map((one) => one.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
-	expect(pill().querySelector(".model-pill-fast")).toBeNull();
+	expect(line()).not.toMatch(/Fast$/);
 	await act(async () => choices()[2]!.click());
 	expect(core().settings()).toEqual(["fast=ultrafast"]);
-	// Chosen at once, the pill wearing the bolt and naming the speed.
+	// Chosen at once on the page.
 	expect(choices()[2]!.getAttribute("aria-checked")).toBe("true");
-	expect(pill().querySelector(".model-pill-fast")).not.toBeNull();
-	expect(pill().getAttribute("aria-label")).toContain(", ultrafast");
 	await act(async () => choices()[0]!.click());
 	expect(core().settings()).toEqual(["fast=ultrafast", "fast=off"]);
 });
@@ -183,10 +182,10 @@ test("at rest a model the desk lists with Fast and Ultrafast has the speed choic
 	expect(toggle()).toBeNull();
 	const row = speedRow()!;
 	expect(row.title).toBe("Uses more of plan");
-	const choices = () => [...row.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+	const choices = () => [...row.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
 	expect(choices().map((one) => one.textContent)).toEqual(["Standard", "Fast", "Ultrafast"]);
 	expect(choices().map((one) => one.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
-	expect(pill().getAttribute("aria-label")).toContain(", ultrafast");
+	expect(line()).toContain(" · Ultrafast");
 	await act(async () => choices()[1]!.click());
 	expect(core().settings()).toEqual(["fast=on"]);
 	await again();
@@ -194,10 +193,10 @@ test("at rest a model the desk lists with Fast and Ultrafast has the speed choic
 	// Nothing kept, or a speed the model has not: Standard, as its session would start.
 	for (const kept of [{}, { fast: "turbo" }]) {
 		await show(entry({ live: false, configChoices: kept }), resting);
-		const standard = speedRow()!.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!;
+		const standard = speedRow()!.querySelector<HTMLButtonElement>('[role="radio"]')!;
 		expect(standard.textContent).toBe("Standard");
 		expect(standard.getAttribute("aria-checked")).toBe("true");
-		expect(pill().querySelector(".model-pill-fast")).toBeNull();
+		expect(line()).not.toMatch(/Fast$/);
 		await again();
 	}
 });
@@ -222,7 +221,7 @@ test("the rule is every agent's: a harness Fast row with two speeds beyond off i
 	const row: SessionConfig = { id: "speed", name: "Speed", category: "fast", currentId: "off", options: [{ id: "off", name: "Off" }, { id: "on", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] };
 	await show(entry({ backendId: "codex-acp", modelId: "gpt-6.2-sol", configs: [row] }));
 	expect(toggle()).toBeNull();
-	await act(async () => speedRow()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[2]!.click());
+	await act(async () => speedRow()!.querySelectorAll<HTMLButtonElement>('[role="radio"]')[2]!.click());
 	expect(core().settings()).toEqual(["speed=ultrafast"]);
 });
 

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { InboxItem, InboxView, Persona, RosterEntry, SessionInfo, ThreadSummary, TranscriptEvent } from "../src/generated/contract";
-import type { DockState } from "../src/components/Dock";
+import type { MenuPage } from "../src/menu";
+import type { ThreadRef } from "../src/components/Transcript";
 import type { Wire } from "../src/wire";
 import { installDom } from "./dom";
 
@@ -10,7 +11,11 @@ import { installDom } from "./dom";
 // from the work thread's pane, and Back goes to where the person came from.
 
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
+const { MenuPageView } = await import("../src/components/MenuPages");
+
+/** What the window shows: a page of Huck's menu, or a thread in his conversation's place. */
+type Shown = { page: MenuPage } | { thread: ThreadRef };
 const { replaceDesks, wireFor } = await import("../src/desks");
 
 const NOW = Date.now();
@@ -71,7 +76,7 @@ let root: Root;
 let container: HTMLDivElement;
 let restores: (() => void)[];
 let teardown: () => Promise<void>;
-let states: DockState[];
+let states: (Shown | "back" | "conversation")[];
 
 beforeEach(async () => {
 	restores = [];
@@ -124,21 +129,33 @@ function roster(): RosterEntry[] {
 	return [entry(goldie), { ...entry(huck), sides: [{ sideId: WORK.key, title: TITLE, startedAt: NOW - 580_000, working: true }] }];
 }
 
-async function show(state: DockState) {
+async function show(state: Shown) {
 	const all = roster();
+	const entry = all.find((one) => one.persona.id === huck.id)!;
 	await act(async () => {
 		root.render(
-			<Dock
-				state={state}
-				onState={(next) => states.push(next)}
-				onClose={() => {}}
-				onOpenTeammateThread={() => {}}
-				entry={all.find((one) => one.persona.id === huck.id) ?? null}
-				roster={all}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
-			/>,
+			"thread" in state ? (
+				<ThreadPage open={state.thread} entry={entry} roster={all} onOpen={(thread) => states.push({ thread })} onBack={() => states.push("conversation")} onOpenInboxItem={(item) => states.push({ page: { kind: "inbox", item } })} />
+			) : (
+				<MenuPageView
+					page={state.page}
+					entry={entry}
+					roster={all}
+					jobs={[]}
+					models={[]}
+					menuKey={null}
+					onPage={(page) => states.push({ page })}
+					onBack={() => states.push("back")}
+					onSaid={() => {}}
+					onProviders={() => {}}
+					onOpenThread={(thread) => states.push({ thread })}
+					onOpenTeammateThread={() => {}}
+					onFollowUp={() => {}}
+					onGoToCard={() => {}}
+					onAskLoop={() => {}}
+					onDeleted={() => {}}
+				/>
+			),
 		);
 	});
 	for (let tick = 0; tick < 3; tick++) {
@@ -155,26 +172,23 @@ async function press(element: Element | null) {
 
 describe("task-501 a taken message and its work thread", () => {
 	test("the message's row in the inbox says its work is running and opens its topic, where the work thread is a row under the message", async () => {
-		const inbox: DockState = { open: null, inbox: {} };
-		await show(inbox);
+		await show({ page: { kind: "inbox" } });
 		const row = container.querySelector("[data-topic]");
 		expect(row?.querySelector(".dock-dot")).not.toBeNull();
 		await press(row);
-		expect(states.at(-1)).toEqual({ open: null, inbox: { item: "i-linux" }, from: inbox });
+		expect(states.at(-1)).toEqual({ page: { kind: "inbox", item: "i-linux", from: { kind: "inbox" } } });
 	});
 
-	test("the message's pane opens its work thread, and Back comes to the message", async () => {
-		const item: DockState = { open: null, inbox: { item: "i-linux" }, from: { open: null, inbox: {} } };
-		await show(item);
+	test("the message's page opens its work thread in the conversation's place, and the page stays in the menu", async () => {
+		await show({ page: { kind: "inbox", item: "i-linux", from: { kind: "inbox" } } });
 		const work = container.querySelector("[data-work=i-linux]");
 		expect(work?.textContent).toBe("≡Work thread · Running");
 		await press(work);
-		expect(states.at(-1)).toEqual({ open: { thread: WORK, title: TITLE }, from: item });
+		expect(states.at(-1)).toEqual({ thread: { thread: WORK, title: TITLE } });
 	});
 
-	test("the work thread's pane opens its message, and Back from each goes where the person came from", async () => {
-		const inbox: DockState = { open: null, inbox: {} };
-		const thread: DockState = { open: { thread: WORK, title: TITLE }, from: inbox };
+	test("the work thread opens its message on the menu's inbox page, and Back from each goes where the person came from", async () => {
+		const thread: Shown = { thread: { thread: WORK, title: TITLE } };
 		await show(thread);
 		// A work thread, with the message over it, not a handoff.
 		expect(container.querySelector(".band-kind")?.textContent).toBe("Work thread");
@@ -189,15 +203,15 @@ describe("task-501 a taken message and its work thread", () => {
 		// The thread is with its teammate.
 		expect([...container.querySelectorAll(".spine-facts dd")].map((one) => one.textContent)).toEqual(["Huck", expect.any(String)]);
 		await press(container.querySelector('.pane-task button[title="Open the message"]'));
-		const item = states.at(-1)!;
-		expect(item).toEqual({ open: null, inbox: { item: "i-linux" }, from: thread });
+		const item = states.at(-1) as Shown;
+		expect(item).toEqual({ page: { kind: "inbox", item: "i-linux" } });
 		await show(item);
 		expect(container.querySelector(".spine-title")?.textContent).toBe(TITLE);
 		await press(container.querySelector('.band button[title="Back"]'));
-		expect(states.at(-1)).toEqual(thread);
+		expect(states.at(-1)).toEqual("back");
 		await show(thread);
 		await press(container.querySelector('.band button[title="Back"]'));
-		expect(states.at(-1)).toEqual(inbox);
+		expect(states.at(-1)).toEqual("conversation");
 	});
 });
 
@@ -219,7 +233,7 @@ describe("one press on a hand-off opens its brief and its work", () => {
 			threadEvents = working;
 			listed = [{ ...row, thread: work }];
 			huckView = { ...view, open: held ? [{ ...taken, work }] : [] };
-			await show({ open: { thread: work, title: TITLE } });
+			await show({ thread: { thread: work, title: TITLE } });
 			// The brief, whole, from its sender, at the top: the item's words, not the line the desk hands the teammate.
 			const brief = container.querySelector(".pane-task");
 			expect(brief?.querySelector(".spine-rule-title")?.textContent).toBe("Message");

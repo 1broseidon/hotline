@@ -12,7 +12,7 @@
  * The window: a well, and panes standing in it.
  *
  * The rail sits directly in the well. Every other pane — the conversation,
- * the inspector, settings — is a rounded canvas set into the well with one
+ * the menu, settings — is a rounded canvas set into the well with one
  * hairline at its edge, so the window reads as a desk with things on it,
  * not as a grid of borders. Depth is lightness (ui/tokens.css); the only
  * shadow is under the composer, which floats.
@@ -63,7 +63,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .composer-threads, .window-control, .swatch):focus-visible {
+	:where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -374,6 +374,10 @@
 	}
 	/* A band's quiet facts (a run's step count) are text, not controls: they drag too. */
 	.band-row > .instrument {
+		pointer-events: none;
+	}
+	/* The menu's header is the teammate's face and name, not a control: it drags too. */
+	.band-row > .menu-head {
 		pointer-events: none;
 	}
 	/* ------------------------------------------------------------- refusal
@@ -748,7 +752,7 @@
 	/* In a pane column (Settings, New teammate) a group is the wizard's
 	 * card: rounder, roomier rows, and its title and hint on the rows' edge. */
 	.pane-column .grouped,
-	.inspector .grouped {
+	.menu-page .grouped {
 		border-radius: var(--radius-group);
 	}
 	.pane-column .group-row {
@@ -998,91 +1002,7 @@
 	.mark-none {
 		visibility: hidden;
 	}
-	/* The model picker (ModelPicker.tsx), which is the teammate's menu too:
-	 * who it is, the agent and its plan's name, the effort tabs, the agent's
-	 * models, the one in use checked, Change agent opening every other
-	 * account and agent beside, then the teammate's actions. */
-	/* One pill in the band's corner: the maker's mark, the model and its
-	 * effort, the teammate's face at the end. A raised
-	 * plane with a hairline, larger than a control, so it reads as the one
-	 * key it is. Narrow, it is the mark and the face. */
-	.model-pill {
-		min-width: 0;
-		max-width: 340px;
-		height: 32px;
-		flex-shrink: 1;
-		gap: 7px;
-		padding: 0 4px 0 11px;
-		border-radius: 999px;
-		background: var(--raised);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line);
-		color: var(--ink);
-	}
-	.model-pill:not(:has(.model-pill-face)) {
-		padding-right: 8px;
-	}
-	.model-pill[data-compact="true"] {
-		gap: 6px;
-		padding-left: 9px;
-	}
-	.model-pill:hover:not(:disabled),
-	.model-pill[aria-expanded="true"] {
-		background: var(--pop);
-		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
-	}
-	.model-pill-label {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.model-pill-chevron {
-		flex-shrink: 0;
-		color: var(--ink-3);
-	}
-	/* Fast mode on: a bolt after the effort. */
-	.model-pill-fast {
-		flex-shrink: 0;
-		width: 13px;
-		height: 13px;
-		margin-left: -2px;
-		color: var(--ink-2);
-	}
-	.model-pill-face {
-		position: relative;
-		display: inline-flex;
-		flex-shrink: 0;
-		margin-left: 1px;
-	}
-	/* The teammate at work: a mint dot on the face's corner, beating, or
-	 * steady while the face itself blinks (ModelPicker.tsx). */
-	.model-pill-beat {
-		position: absolute;
-		right: -1px;
-		bottom: -1px;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--accent);
-		box-shadow: 0 0 0 2px var(--raised);
-	}
-	.model-menu {
-		max-width: 360px;
-	}
-	.model-menu .model-row {
-		min-height: 30px;
-	}
-	.model-menu-main {
-		width: 272px;
-	}
-	.model-menu-main.model-menu-teammate {
-		width: 300px;
-	}
-	.model-who {
-		gap: 12px;
-		padding-top: 6px;
-	}
-	/* The agent and its plan, on one line: over the effort tabs in the
-	 * menu, over the plan's lines on the gauge's card. */
+	/* The agent and its account, at the head of the Model page and the plan's card. */
 	.model-head {
 		display: flex;
 		min-width: 0;
@@ -1114,10 +1034,6 @@
 	}
 	.model-head-kind::before {
 		content: "· ";
-	}
-	/* Remove: the one action said in red, until it is the lit row. */
-	.model-danger:not([data-active="true"]) {
-		color: var(--danger);
 	}
 	/* The account's plan on the gauge's card: one quiet line per window,
 	 * its name, a hairline bar, the use and the reset in the instrument
@@ -1195,28 +1111,6 @@
 		line-height: 16px;
 		color: var(--ink-3);
 	}
-	/* The plan's gauge in the band: a dial, weekly outside and 5-hour
-	 * inside, each an arc from twelve o'clock over a faint track. Amber,
-	 * both arcs, near a limit. Its card is the menu's surface. */
-	.plan-gauge-track,
-	.plan-gauge-arc {
-		fill: none;
-		stroke-width: 2;
-	}
-	.plan-gauge-track {
-		stroke: var(--line-strong);
-	}
-	.plan-gauge-arc {
-		stroke: var(--ink-2);
-		stroke-linecap: round;
-	}
-	.plan-gauge:hover .plan-gauge-arc,
-	.plan-gauge[aria-expanded="true"] .plan-gauge-arc {
-		stroke: var(--ink);
-	}
-	.plan-gauge[data-near="true"] .plan-gauge-arc {
-		stroke: var(--warn);
-	}
 	/* As tall as its lines, however many the plan has: the menu's cap would
 	 * scroll the last one under the card's edge. */
 	.plan-card {
@@ -1224,172 +1118,6 @@
 		max-width: 300px;
 		max-height: none;
 		padding-bottom: 6px;
-	}
-	/* The effort of the model in use, one row of equal tabs under the agent.
-	 * Dimmed while a model switch waits on the agent. */
-	.segmented.effort-tabs {
-		display: flex;
-		min-width: 0;
-		margin: 1px 6px 6px;
-		border: 0;
-	}
-	.effort-tab {
-		flex: 1 1 0;
-		min-width: 0;
-		justify-content: center;
-		padding: 0 2px;
-		white-space: nowrap;
-		transition: background-color var(--dur-press) var(--ease-out);
-	}
-	.effort-tab:hover:not([aria-checked="true"]),
-	.effort-tab[data-active="true"]:not([aria-checked="true"]) {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	.effort-tab[aria-checked="true"] {
-		background: var(--pop);
-		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
-	}
-	.effort-tab[data-active="true"][aria-checked="true"] {
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line-strong);
-	}
-	.effort-tabs[data-busy="true"] {
-		opacity: 0.5;
-	}
-	/* The model in use: a mint check, its row faintly lit at rest. */
-	.model-row[data-current="true"]:not([data-active="true"]) {
-		background: var(--fill-hover);
-	}
-	.model-check {
-		color: var(--accent);
-	}
-	.menu-item[data-active="true"] .model-check {
-		color: inherit;
-	}
-	/* Context: a small segmented pair at the row's end, the size in use raised as a tab is. */
-	fieldset.model-context {
-		min-inline-size: 0;
-		margin: 0;
-		border: 0;
-	}
-	.model-context-sizes {
-		height: 22px;
-		flex-shrink: 0;
-	}
-	.model-context-sizes .segment {
-		padding: 0 8px;
-		font-size: var(--text-xs);
-	}
-	.model-context-sizes .segment:hover:not([aria-checked="true"]) {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	.model-context-sizes .segment[aria-checked="true"] {
-		background: var(--pop);
-		color: var(--ink);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
-	}
-	/* On a lit row the sizes keep the menu's ink, not the accent's. */
-	.menu-item[data-active="true"].model-context {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	/* Fast mode: the bolt where a model's check stands, what it costs, its switch. */
-	.model-fast-icon {
-		color: var(--ink-3);
-	}
-	.model-fast[aria-checked="true"] .model-fast-icon,
-	.model-speed[data-on="true"] .model-fast-icon {
-		color: var(--accent);
-	}
-	.model-fast-hint {
-		flex-shrink: 0;
-		font-size: var(--text-xs);
-		color: var(--ink-3);
-	}
-	.menu-item[data-active="true"] .model-fast-icon,
-	.menu-item[data-active="true"] .model-fast-hint {
-		color: inherit;
-		opacity: 0.8;
-	}
-	/* On a lit row, which is the accent, the switch turns over to keep its shape. */
-	.menu-item[data-active="true"] .switch {
-		background: color-mix(in oklch, var(--on-accent) 30%, transparent);
-	}
-	.menu-item[data-active="true"] .switch[data-on="true"] {
-		background: var(--on-accent);
-	}
-	.menu-item[data-active="true"] .switch[data-on="true"]::after {
-		background: var(--accent);
-	}
-	/* An agent that wants its own sign-in: the row is the key, said in the accent. */
-	.model-row-signin {
-		flex-shrink: 0;
-		padding: 1px 8px;
-		border-radius: 9px;
-		font-size: var(--text-xs);
-		font-weight: 600;
-		color: var(--accent);
-		background: var(--accent-soft);
-	}
-	.model-row-detail {
-		flex-shrink: 0;
-		font-size: var(--text-xs);
-		color: var(--ink-3);
-	}
-	.menu-item[data-active="true"] .model-row-detail {
-		color: inherit;
-		opacity: 0.8;
-	}
-	.model-row-more {
-		flex-shrink: 0;
-		color: var(--ink-3);
-	}
-	.menu-item[data-active="true"] .model-row-more {
-		color: inherit;
-	}
-	/* Change agent: quieter than a model, a hint of the others before its chevron. */
-	.model-change,
-	.model-more,
-	.model-add {
-		color: var(--ink-2);
-	}
-	.model-change-mark {
-		width: 14px;
-		height: 14px;
-		margin-left: -1px;
-		color: var(--ink-3);
-	}
-	.menu-item[data-active="true"] .model-change-mark {
-		color: inherit;
-	}
-	.model-change-hint {
-		min-width: 0;
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		text-align: right;
-		font-size: var(--text-xs);
-		color: var(--ink-4);
-	}
-	.model-change .menu-item-text {
-		flex: none;
-	}
-	.menu-item[data-active="true"] .model-change-hint {
-		color: inherit;
-		opacity: 0.8;
-	}
-	.model-add-mark {
-		width: 14px;
-		height: 14px;
 	}
 	.menu-heading .mark {
 		margin-right: 6px;
@@ -2817,21 +2545,6 @@
 			0 0 0 var(--hairline) var(--line-strong),
 			var(--shadow-glass);
 	}
-	/* What the teammate left running stands on the pill's top right, over
-	 * the conversation's foot in the row the mark rises into, so the two
-	 * share it: the mark at the left, these at the right. Keys, not quiet
-	 * text, because the conversation scrolls under them; a long title
-	 * truncates before it reaches the mark. */
-	.composer-corner {
-		position: absolute;
-		right: 0;
-		bottom: 100%;
-		display: flex;
-		max-width: 60%;
-		justify-content: flex-end;
-		gap: 6px;
-		padding-bottom: 6px;
-	}
 	.composer-body {
 		display: flex;
 		min-width: 0;
@@ -3035,63 +2748,6 @@
 	}
 	.composer-work[aria-expanded="true"] .composer-work-chevron {
 		transform: none;
-	}
-	/* The threads live in the session, counted at the bottom row's right in
-	 * the person's accent, as the phone's composer has it: "2 threads ›". */
-	.composer-threads {
-		display: flex;
-		flex-shrink: 0;
-		height: 30px;
-		align-items: center;
-		gap: 4px;
-		margin: 0 4px;
-		padding: 0 8px 0 10px;
-		border-radius: 15px;
-		color: var(--accent-ink);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
-		transition: background var(--dur-press) var(--ease-out);
-	}
-	.composer-threads:hover,
-	.composer-threads[aria-expanded="true"] {
-		background: var(--fill-hover);
-	}
-	.composer-threads-chevron {
-		width: 12px;
-		height: 12px;
-	}
-	/* Open, they are the pill's first row, as a card waiting on the person
-	 * is: the Threads list's rows under a count, a long list scrolling. */
-	.composer[data-work] > .composer-threads-panel {
-		order: -2;
-		flex-basis: 100%;
-		max-height: min(40vh, 320px);
-		overflow-y: auto;
-		margin: 0 0 4px;
-		padding: 0 2px 4px;
-		border-bottom: var(--hairline) solid var(--line);
-	}
-	.composer-threads-panel .list-group {
-		padding-top: 6px;
-	}
-	.composer-threads-panel .list-row[aria-current="true"] {
-		background: var(--fill-hover);
-	}
-	/* The panel's last row, All threads: the full list, in the pane. Quieter
-	 * than a running thread's row; what is new there in the accent. */
-	.composer-threads-all .list-title {
-		font-weight: 400;
-		color: var(--ink-2);
-	}
-	.composer-threads-all .list-mark {
-		color: var(--ink-4);
-	}
-	.composer-threads-all .list-when {
-		gap: 4px;
-		align-items: center;
-		color: var(--accent-ink);
 	}
 	.composer-attach:hover {
 		background: var(--fill-hover);
@@ -3888,7 +3544,6 @@
 	 * each other: one hairline down each one's left side parts it from the
 	 * rail or the pane before it, and no corner rounds. */
 	main .pane,
-	main .inspector,
 	main .dock {
 		border-radius: 0;
 		border-left: var(--hairline) solid var(--line);
@@ -4215,34 +3870,53 @@
 	.rail-pin[data-offline] {
 		opacity: 0.55;
 	}
-	/* Pinned teammates: up to three larger faces over the list, names under
-	 * them. Always three columns, so a face does not change size as the
-	 * second and third are pinned. Faces only, they stack and a hairline
-	 * closes them off from the list. */
+	/* Pinned teammates over the list, names under them, laid out as the
+	 * phone's list lays them (Rail.tsx pinsSize): one alone, larger and
+	 * centred; two or three in a row; four or more in rows of three, the last
+	 * row centred. Each stands in its own light, the one its conversation
+	 * has. Faces only, they stack and a hairline closes them off from the
+	 * list. */
 	.rail-pins {
-		display: grid;
+		display: flex;
 		min-width: 0;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 2px;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 4px;
 		margin-bottom: 6px;
 		padding-bottom: 6px;
 		border-bottom: var(--hairline) solid var(--line);
 	}
-	.rail-pins-stacked {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.rail-pin {
+		position: relative;
+		isolation: isolate;
 		display: flex;
+		width: calc((100% - 8px) / 3);
 		min-width: 0;
 		flex-direction: column;
 		align-items: center;
 		gap: 4px;
-		padding: 8px 2px 6px;
+		padding: 10px 2px 8px;
+		overflow: clip;
 		border-radius: var(--radius-control);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	.rail-pins-stacked .rail-pin {
+	.rail-pins[data-count="one"] .rail-pin {
+		width: 50%;
+		padding: 12px 2px 10px;
+	}
+	.rail-pins-stacked .rail-pin,
+	.rail-pins-stacked[data-count="one"] .rail-pin {
+		width: 100%;
 		padding: 6px 0;
+	}
+	/* The light stands behind the face, under the tile's own fills. */
+	:root:not([data-theme="light"]) .rail-pin[data-glow]::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: radial-gradient(closest-side at 50% 42%, color-mix(in oklab, var(--glow) 42%, transparent), color-mix(in oklab, var(--glow) 14%, transparent) 62%, transparent);
+		pointer-events: none;
 	}
 	.rail-pin:hover {
 		background: var(--fill-hover);
@@ -4284,7 +3958,6 @@
 	 * along the top. What scrolls inside it fades under the band and above
 	 * the composer instead of hitting a line. */
 	.pane,
-	.inspector,
 	.dock {
 		display: flex;
 		min-width: 0;
@@ -4316,6 +3989,9 @@
 	.conversation .band {
 		z-index: 2;
 	}
+	/* The conversation's menu, and a thread in its place, stand in the same light. */
+	:root:not([data-theme="light"]) .menu-pane[data-glow]::before,
+	:root:not([data-theme="light"]) .thread-place[data-glow]::before,
 	:root:not([data-theme="light"]) .conversation[data-glow]::before {
 		content: "";
 		position: absolute;
@@ -4515,10 +4191,6 @@
 		margin: 0 auto;
 		padding: 16px 24px 40px;
 	}
-	.inspector {
-		width: 320px;
-		flex-shrink: 0;
-	}
 	/* The right-hand pane: side threads and Settings. Its slot is as wide as
 	 * you dragged it, and its edge sits in the gutter beside it, as the
 	 * team's does. Where it would leave the conversation too narrow it lies
@@ -4551,6 +4223,575 @@
 	}
 	.dock {
 		flex: 1;
+	}
+	/* --------------------------------------------------------------- the menu
+	 * The conversation's menu (MenuPane.tsx), the one right-hand pane: in the
+	 * teammate's light, its head the teammate, its threads a quiet tree under
+	 * the conversation, its rows under a hairline, the plan's bar at its foot.
+	 * Lying over a narrow window's conversation it keeps its own width,
+	 * against the window's right edge (A5). */
+	.menu-slot[data-overlay] {
+		left: auto;
+		width: min(var(--dock-width), 100%);
+	}
+	.menu-pane {
+		position: relative;
+		isolation: isolate;
+	}
+	.menu-pane > * {
+		position: relative;
+		z-index: 2;
+	}
+	.menu-pane > .band {
+		height: 56px;
+	}
+	/* A thread in the conversation's place is drawn on the pane's skeleton
+	 * (pane-spine.css), its column set in from both sides to stand where the
+	 * conversation's does, so the brief, the steps and the words line up with
+	 * the transcript and the composer under them. It stands in the teammate's
+	 * light, as the conversation does. */
+	.thread-place {
+		--px: max(16px, calc((100% - 46rem) / 2 + 4px));
+		position: relative;
+		isolation: isolate;
+	}
+	.thread-place > * {
+		position: relative;
+		z-index: 2;
+	}
+	/* The thread's verbs, under the menu's tree while the menu is open: one quiet row each. */
+	.menu-verbs {
+		display: flex;
+		flex-direction: column;
+		margin-top: 4px;
+	}
+	.menu-verbs > .control {
+		width: 100%;
+		height: 36px;
+		justify-content: flex-start;
+		font-size: var(--text-read);
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.menu-verbs > .control:hover {
+		background: var(--fill-hover);
+	}
+	.menu-verbs > .control[data-danger] {
+		color: var(--danger);
+	}
+	/* The Model page (ModelPicker.tsx): the agent and its account, the effort
+	 * as a slider, fast mode and sizes, then the models one row each. */
+	.model-page-body {
+		display: flex;
+		flex-direction: column;
+		padding: 4px 8px 16px;
+	}
+	.model-page-body > .model-head {
+		padding: 6px 8px 4px;
+	}
+	.model-page-row {
+		display: flex;
+		width: 100%;
+		min-width: 0;
+		min-height: 36px;
+		align-items: center;
+		gap: 10px;
+		margin: 0;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-control);
+		text-align: left;
+		font-size: var(--text-read);
+		color: var(--ink);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	button.model-page-row:hover {
+		background: var(--fill-hover);
+	}
+	.model-page-row[role="radio"][aria-checked="true"] {
+		background: var(--fill-selected);
+	}
+	.model-page-row[aria-disabled="true"] {
+		color: var(--ink-3);
+	}
+	.model-page-check {
+		display: flex;
+		width: 16px;
+		flex: none;
+		justify-content: center;
+		color: var(--accent-ink);
+	}
+	.model-change .model-page-check,
+	.model-add .model-page-check {
+		color: var(--ink-2);
+	}
+	.model-page-name {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.model-page-hint {
+		min-width: 0;
+		max-width: 50%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		color: var(--ink-3);
+	}
+	.model-page-signin {
+		font-size: var(--text-md);
+		color: var(--accent-ink);
+	}
+	.model-page-chevron {
+		flex: none;
+		color: var(--ink-3);
+	}
+	.model-sizes .segmented {
+		flex: none;
+	}
+	.effort-slider {
+		padding: 0 8px 10px;
+	}
+	.effort-slider .menu-label {
+		padding: 10px 0 8px;
+	}
+	.effort-slider[data-busy] {
+		opacity: 0.55;
+	}
+	.effort-range {
+		width: 100%;
+		height: 18px;
+		margin: 0;
+		appearance: none;
+		background: transparent;
+		cursor: pointer;
+	}
+	.effort-range::-webkit-slider-runnable-track {
+		height: 4px;
+		border-radius: 2px;
+		background: linear-gradient(to right, var(--ink-2) var(--at), var(--fill-active) var(--at));
+	}
+	.effort-range::-webkit-slider-thumb {
+		width: 16px;
+		height: 16px;
+		margin-top: -6px;
+		appearance: none;
+		border-radius: 50%;
+		background: var(--knob);
+		box-shadow: var(--knob-shadow);
+	}
+	.effort-range:focus-visible {
+		outline: none;
+	}
+	.effort-range:focus-visible::-webkit-slider-thumb {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.effort-stops {
+		display: flex;
+		justify-content: space-between;
+		margin-top: 6px;
+	}
+	.effort-stops button {
+		font-size: var(--text-md);
+		color: var(--ink-3);
+	}
+	.effort-stops button:hover {
+		color: var(--ink);
+	}
+	.effort-stops button[data-on] {
+		font-weight: 600;
+		color: var(--ink);
+	}
+	/* --------------------------------------------------- the header's keys
+	 * The conversation's header keys float over what scrolls under them, in
+	 * the phone's shape (owner, 2026-11-29: "a pill to match, so cross OS
+	 * and mobile it all looks alike"): the name pill, the menu's key and a
+	 * thread's back key. Each is the raised surface, opaque, so nothing that
+	 * passes under reads through it, on every platform's engine alike: the
+	 * phone's solid pill (its raised fill and hairline), with the window's
+	 * light along the top and a soft lift off what is under it. */
+	.lifted {
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line),
+			0 2px 10px oklch(0% 0 0 / 0.28);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.lifted:hover {
+		background: var(--pop);
+	}
+	.lifted:active,
+	.lifted[aria-expanded="true"] {
+		background: var(--pressed);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.lifted {
+			transition: none;
+		}
+	}
+	/* The phone's round keys (44pt) at a pointer's 40px. */
+	.lifted-key {
+		display: grid;
+		width: 40px;
+		height: 40px;
+		flex: none;
+		place-items: center;
+		border-radius: 20px;
+		color: var(--ink);
+	}
+	/* The name pill: the face, the name or a thread's title, and what must
+	 * not be missed under it, centred over the column (NamePill.tsx). The
+	 * phone's pill (44pt high, a 32pt face, 17pt name, 12pt line, 6 and 16pt
+	 * in from its ends, 9pt between) at a pointer's scale: 40px high, a 28px
+	 * face, the 15px name and the 12px line of the desk's type scale. */
+	.name-pill {
+		display: flex;
+		min-width: 0;
+		max-width: 100%;
+		height: 40px;
+		align-items: center;
+		gap: 8px;
+		padding: 0 15px 0 6px;
+		border-radius: 20px;
+		color: var(--ink);
+		text-align: left;
+	}
+	.name-pill:not(:has(.name-pill-face)) {
+		padding-left: 15px;
+	}
+	.name-pill-face {
+		position: relative;
+		display: flex;
+		flex: none;
+	}
+	.name-pill-beat {
+		position: absolute;
+		right: -2px;
+		bottom: -1px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--raised);
+	}
+	.name-pill-words {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+	}
+	.name-pill-title,
+	.name-pill-line {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.name-pill-title {
+		font-size: var(--text-lg);
+		line-height: 18px;
+		font-weight: 600;
+	}
+	.name-pill-line {
+		font-size: var(--text-sm);
+		line-height: 15px;
+		color: var(--ink-3);
+	}
+	.name-pill-line[data-tone="needs"] {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.name-pill-line[data-tone="danger"] {
+		color: var(--danger);
+	}
+	/* A floating band (Band floating): no bar behind it, taller for the
+	 * pill and its keys, and its row three places, the pill centred between two sides
+	 * that keep the same room, the window's own controls' included, so it
+	 * stays centred and shortens before it reaches a key. The sides drag the
+	 * window; only what stands in them takes a press. */
+	.band-float {
+		height: 56px;
+	}
+	/* A floating band's keys: as tall as the pill. */
+	.band-float .band-row {
+		--side: calc(max(var(--lead-room, 0px), var(--controls-room, 0px)) + 44px);
+		display: grid;
+		grid-template-columns: minmax(var(--side), 1fr) minmax(0, max-content) minmax(var(--side), 1fr);
+		gap: 8px;
+		padding: 0 10px;
+	}
+	.band .band-row > .band-zone {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 6px;
+		pointer-events: none;
+	}
+	.band-zone > :not(.sr-only) {
+		pointer-events: auto;
+	}
+	.band-zone-left {
+		padding-left: var(--lead-room, 0px);
+	}
+	.band-zone-pill {
+		justify-content: center;
+	}
+	.band-zone-right {
+		justify-content: flex-end;
+		padding-right: var(--controls-room, 0px);
+	}
+	/* The conversation's band floats over it: the conversation runs under
+	 * the band's keys to the window's top, and a refusal hangs under the band. */
+	.float-head {
+		position: absolute;
+		inset: 0 0 auto;
+		z-index: 3;
+		pointer-events: none;
+	}
+	.float-head > * {
+		pointer-events: auto;
+	}
+	/* A page of the menu: a screen's header with Back and the page's title, then the page. */
+	.menu-page {
+		display: flex;
+		min-height: 0;
+		flex: 1;
+		flex-direction: column;
+	}
+	.menu-page > .dock-page {
+		flex: 1;
+	}
+	.menu-back {
+		gap: 8px;
+		padding: 0 8px 0 6px;
+		color: var(--ink-2);
+	}
+	.menu-back:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.menu-back-title {
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.menu-head {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		align-items: center;
+		gap: 10px;
+		padding-left: 6px;
+	}
+	.menu-head-name {
+		min-width: 0;
+		overflow: hidden;
+		font-size: 17px;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu-head-beat {
+		width: 6px;
+		height: 6px;
+		flex: none;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.menu-scroll {
+		min-height: 0;
+		flex: 1;
+	}
+	/* The light falls through the menu's top: what scrolls fades only above the plan. */
+	.menu-scroll .scroller::before {
+		display: none;
+	}
+	.menu-body {
+		display: flex;
+		flex-direction: column;
+		padding: 0 8px 16px;
+	}
+	.menu-label {
+		padding: 10px 8px 6px;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-3);
+	}
+	.menu-row {
+		position: relative;
+		display: flex;
+		width: 100%;
+		min-height: 40px;
+		align-items: center;
+		gap: 12px;
+		padding: 6px 8px;
+		border-radius: var(--radius-control);
+		text-align: left;
+		color: var(--ink);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	button.menu-row:hover {
+		background: var(--fill-hover);
+	}
+	button.menu-row:active {
+		background: var(--fill-active);
+	}
+	.menu-row[aria-current="page"] {
+		background: var(--fill-selected);
+	}
+	.menu-row-icon {
+		display: flex;
+		width: 16px;
+		flex: none;
+		justify-content: center;
+		color: var(--ink-2);
+	}
+	.menu-row-words {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		flex-direction: column;
+	}
+	.menu-row-title,
+	.menu-row-under {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu-row-title {
+		font-size: var(--text-read);
+		line-height: 20px;
+		font-weight: 600;
+	}
+	.menu-row-under {
+		font-size: var(--text-md);
+		line-height: 18px;
+		color: var(--ink-3);
+	}
+	.menu-row-under[data-tone="needs"] {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.menu-row-under[data-tone="lit"] {
+		color: var(--accent-ink);
+	}
+	/* A thread hangs off the conversation by a line that turns into its row:
+	 * a step quieter than the rows around it, with no icon of its own. */
+	.menu-row[data-kid] {
+		padding-left: 36px;
+	}
+	.menu-row[data-kid]::before {
+		content: "";
+		position: absolute;
+		top: -10px;
+		left: 15px;
+		width: 12px;
+		height: 30px;
+		border-left: 1.5px solid var(--line-strong);
+		border-bottom: 1.5px solid var(--line-strong);
+		border-bottom-left-radius: 7px;
+		pointer-events: none;
+	}
+	.menu-row[data-kid] .menu-row-title {
+		font-weight: 500;
+	}
+	.menu-row[data-quiet] .menu-row-title {
+		color: var(--ink-2);
+	}
+	.menu-row-live {
+		width: 7px;
+		height: 7px;
+		flex: none;
+		margin-right: 4px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.menu-rule {
+		margin: 8px;
+		border: 0;
+		border-top: var(--hairline) solid var(--line);
+	}
+	.menu-verbs:empty {
+		display: none;
+	}
+	.menu-foot {
+		flex-shrink: 0;
+		padding: 8px 10px 12px;
+	}
+	.menu-foot:empty {
+		display: none;
+	}
+	.plan-bar-key {
+		width: 100%;
+		height: 32px;
+		justify-content: flex-start;
+		gap: 12px;
+		padding: 0 8px;
+	}
+	.plan-bar-key:hover,
+	.plan-bar-key[aria-expanded="true"] {
+		background: var(--fill-hover);
+	}
+	.plan-bar-word {
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.plan-bar-track {
+		position: relative;
+		height: 4px;
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		border-radius: 2px;
+		background: var(--fill-active);
+	}
+	.plan-bar-fill {
+		position: absolute;
+		inset: 0 auto 0 0;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+	.plan-bar-key[data-near="true"] .plan-bar-fill {
+		background: var(--warn);
+	}
+	.plan-bar-share {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* The count key at the band's right, in the pill's shape: the running
+	 * threads, the menu's mark, and an amber mark on its corner while a
+	 * thread waits on the person. */
+	.menu-key {
+		position: relative;
+		height: 40px;
+		gap: 7px;
+		padding: 0 14px;
+		border-radius: 20px;
+		color: var(--ink);
+	}
+	.menu-key[aria-expanded="true"] {
+		color: var(--ink);
+	}
+	.menu-key-count {
+		font-weight: 600;
+		color: var(--ink);
+		font-variant-numeric: tabular-nums;
+	}
+	.menu-key-mark {
+		position: absolute;
+		top: 4px;
+		right: 7px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--warn);
 	}
 	.dock-edge {
 		position: absolute;
@@ -5311,21 +5552,6 @@
 		left: 50%;
 		transform: translateX(-50%);
 	}
-	/* The inspector takes the conversation's place once the conversation
-	 * beside it would be narrower than its band: 716px of main is a 980px
-	 * window beside a rail at its usual width, and it holds wherever the rail
-	 * has been dragged, because main is the container asked. */
-	@container (max-width: 716px) {
-		.inspector {
-			width: auto;
-			flex: 1;
-		}
-		.inspector ~ .conversation,
-		.conversation:has(~ .inspector) {
-			display: none;
-		}
-	}
-
 	/* ------------------------------------------------------- server files
 	 * The window's own view of a server's disk (ServerFiles.tsx): a card over
 	 * a dimmed window, since what it answers is what the window waits on. */
@@ -5753,13 +5979,30 @@
 .tape-column {
 	position: relative;
 }
-/* In the right-hand pane a work thread's conversation hangs under its
+/* In the conversation's place a work thread's conversation hangs under its
  * Conversation heading, so a short one starts there instead of resting on
  * the composer (the window's own conversation keeps `justify-end`). It only
  * moves a column shorter than its scroller: a long one fills it either way,
  * and following the latest line is the scroller's, not the column's. Out of
  * the layers, as the utilities it overrides are in one. */
-.dock .tape-column {
+/* A thread's verbs under the menu's tree start on its rows' text edge. Out
+ * of the layers, as the band's padding utilities they override are in one. */
+.menu-verbs > .control {
+	padding: 0 8px 0 36px;
+	font-size: var(--text-read);
+}
+/* The conversation's first line starts under the floating band, and what
+ * scrolls past thins out under its keys rather than at a hard edge. */
+.conversation .tape-column {
+	padding-top: 72px;
+}
+.conversation .scroller::before {
+	height: 64px;
+	margin-bottom: -64px;
+	/* Solid where the window's own controls stand, thinning across the keys' row, as the phone's fade does under its status bar. */
+	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 22px, color-mix(in oklab, var(--canvas) 55%, transparent) 44px, transparent);
+}
+.thread-place .tape-column {
 	justify-content: flex-start;
 	padding-top: 4px;
 }

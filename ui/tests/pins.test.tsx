@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { RosterEntry } from "../src/wire";
 import { movedTo, nudged, railOrder, teamOrder } from "../src/pins";
 import { installDom } from "./dom";
@@ -244,4 +245,25 @@ test("a press that does not move opens the teammate, Escape drops a drag where i
 		expect(calls.pinned).toEqual([]);
 		expect(calls.selected).toEqual(["a"]);
 	});
+});
+
+test("pinned faces stand in their own light and are laid out as the phone's list: one alone and larger, two or three in a row, more in rows of three", async () => {
+	const { pinsSize } = await import("../src/components/Rail");
+	expect([1, 2, 3, 4, 6].map(pinsSize)).toEqual(["one", "row", "row", "rows", "rows"]);
+	const faceSize = (container: HTMLElement) => container.querySelector<HTMLElement>("[data-pin] .avatar")?.style.width;
+	await rail([entry("a", 0), entry("b")], async (container) => {
+		const pins = container.querySelector<HTMLElement>(".rail-pins")!;
+		expect(pins.dataset["count"]).toBe("one");
+		expect(faceSize(container)).toBe("72px");
+		// Its light is its conversation's: the bubble's hue, or gold for a gold face.
+		expect(container.querySelector("[data-pin]")?.getAttribute("data-glow")).not.toBeNull();
+	});
+	await rail([entry("a", 0), entry("b", 1), entry("c", 2)], async (container) => {
+		expect(container.querySelector<HTMLElement>(".rail-pins")?.dataset["count"]).toBe("row");
+		expect(faceSize(container)).toBe("56px");
+	});
+	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+	// Rows of three, the last centred.
+	expect(css).toMatch(/\.rail-pins \{[^}]*flex-wrap: wrap;[^}]*justify-content: center;/);
+	expect(css).toMatch(/\.rail-pin \{[^}]*width: calc\(\(100% - 8px\) \/ 3\);/);
 });

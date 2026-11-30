@@ -6,7 +6,9 @@ import type { ConfigChoice } from "./generated/contract";
 import { Conversation, type FromPane } from "./components/Conversation";
 import { NewTeammate } from "./components/NewTeammate";
 import { Rail, RAIL_FACES, RAIL_MIN, RailEdge, unreadOf, useRailSize } from "./components/Rail";
-import { Dock, type DockState } from "./components/Dock";
+import { ThreadPage } from "./components/ThreadPage";
+import { ThreadPlace } from "./components/thread/Pane";
+import { MenuPageView } from "./components/MenuPages";
 import { clampDock, dockOverlays, loadDockWidth, saveDockWidth } from "./dock";
 import { FullView } from "./components/FullView";
 import { RemoteBrowser } from "./components/RemoteBrowser";
@@ -18,7 +20,9 @@ import { TeamSearch } from "./components/Search";
 import { UpdateFloat } from "./components/UpdateFloat";
 import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from "./voice/call";
 import { WindowEdges } from "./ui/WindowEdges";
-import { Teammate } from "./components/Teammate";
+import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
+import { conversationLine, NamePill } from "./components/NamePill";
+import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
@@ -87,10 +91,10 @@ export function App() {
 		selectedId,
 		setSelectedId,
 		setSpaces,
-		dock,
-		setDock,
-		inspector,
-		setInspector,
+		thread,
+		setThread,
+		page,
+		setPage,
 		pane,
 		setPane,
 		settingsSection,
@@ -147,12 +151,18 @@ export function App() {
 	// The pane's own width is the other half of the sum.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the measure reads the width through dockWidthRef; this re-runs it.
 	useLayoutEffect(() => measured.current(), [dockWidth]);
+	/* The conversation's menu, the one right-hand pane. On a wide window it
+	 * stays open beside the conversation until it is closed, and the window
+	 * remembers; where it would leave the conversation too narrow it lies over
+	 * it for a moment instead, and that is never remembered (A5). */
+	// A page waiting on arrival (Edit on another desk's teammate) opens the menu it lives in.
+	const [menuOpen, setMenuOpen] = useState(() => loadMenuOpen() || page !== null);
+	useEffect(() => saveMenuOpen(menuOpen), [menuOpen]);
+	const [slimOpen, setSlimOpen] = useState(() => page !== null);
+	const slim = useSlimWindow();
 	/* The rail: how wide you dragged it, whether it is down to faces, and whether you closed it. */
 	const [railSize, setRailSize] = useRailSize();
 	const toggleRail = useCallback(() => setRailSize((was) => ({ ...was, open: !was.open })), [setRailSize]);
-	/* The teammate's own pane sits beside the conversation, not in its place:
-	 * you edit a colleague while watching them work. */
-	const [focusSchedules, setFocusSchedules] = useState(false);
 	/* The Search chord, as a count: each press asks the team's search for the caret. */
 	const [searchAsk, setSearchAsk] = useState(0);
 	/* What the strip's model or effort picker was refused with. The strip
@@ -258,13 +268,6 @@ export function App() {
 		setWindowTitle(name);
 	}, [name]);
 
-	/* A different teammate is a different conversation: the search was asking
-	 * about the one that just left, and the inspector was editing them. */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a change of teammate is what closes it.
-	useEffect(() => {
-		setFocusSchedules(false);
-	}, [selectedId]);
-
 	useEffect(() => {
 		if (selectedId !== null && roster.length > 0 && !roster.some((one) => one.persona.id === selectedId)) {
 			setSelectedId(null);
@@ -283,60 +286,88 @@ export function App() {
 		[select],
 	);
 
-	const toggleInspector = useCallback(
+	/* The menu lies over the conversation in a window too narrow for both. */
+	const menuOverlays = slim || paneOverlays;
+	const showMenu = useCallback(
+		(open: boolean) => {
+			if (menuOverlays) setSlimOpen(open);
+			else setMenuOpen(open);
+		},
+		[menuOverlays],
+	);
+	/* A page of the menu opens the menu on it; Back on it is the menu. */
+	const openPage = useCallback(
+		(next: MenuPage) => {
+			setPane(null);
+			setPage(next);
+			showMenu(true);
+		},
+		[setPane, setPage, showMenu],
+	);
+	/* The teammate's Settings page, or its schedules on it; the chord closes it again. */
+	const toggleSettings = useCallback(
 		(schedules = false) => {
 			if (selectedId === null) return;
-			setPane(null);
-			setDock(null);
-			setFocusSchedules(schedules);
-			setInspector((open) => schedules || !open);
+			if (page?.kind === "settings" && !schedules) setPage(null);
+			else openPage({ kind: "settings", ...(schedules ? { schedules } : {}) });
 		},
-		[selectedId, setPane, setDock, setInspector],
+		[selectedId, page, setPage, openPage],
 	);
-	/* The right-hand pane takes the inspector's place: one of them at a time. */
-	const openDock = useCallback((next: DockState) => {
-		setInspector(false);
-		setDock(next);
-	}, [setInspector, setDock]);
-	const closeDock = useCallback(() => setDock(null), [setDock]);
+	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
+	const pickedFromMenu = useCallback(() => {
+		if (menuOverlays) setSlimOpen(false);
+	}, [menuOverlays]);
 	/* A table, a block of code or a diagram from a message opens over the whole window. */
 	const [full, setFull] = useState<FullObject | null>(null);
 	const closeFull = useCallback(() => setFull(null), []);
 	/* An object open belongs to the conversation it came from: another
-	 * teammate, or a pane in its place, puts it away. */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the teammate and the pane are what end it.
+	 * teammate, or a thread or pane in its place, puts it away. */
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the teammate, the thread and the pane are what end it.
 	useEffect(() => {
 		setFull(null);
-	}, [selectedId, pane]);
-	const openThread = useCallback((open: ThreadRef) => {
-        if (open.thread.kind === "dm") {
-            select(open.thread.key);
-            setDock(null);
-            if (open.eventId !== undefined) setFocus({ eventId: open.eventId, at: Date.now() });
-        } else openDock({ open });
-    }, [openDock, select, setDock]);
-	const openThreadList = useCallback(() => openDock({ open: null }), [openDock]);
-	/* The teammate's inbox, or one item of it, in the thread's place. */
-	const openInbox = useCallback(() => openDock({ open: null, inbox: {} }), [openDock]);
-	const openInboxItem = useCallback((item: string) => openDock({ open: null, inbox: { item } }), [openDock]);
-	/* A thread of another teammate's, opened from an item: beside that teammate's conversation. */
+	}, [selectedId, pane, thread]);
+	/* A thread opens in the conversation's place, in one press, from
+	 * anywhere; a teammate's conversation is that teammate, opened. */
+	const openThread = useCallback(
+		(open: ThreadRef) => {
+			if (open.thread.kind === "dm") {
+				select(open.thread.key);
+				setThread(null);
+				if (open.eventId !== undefined) setFocus({ eventId: open.eventId, at: Date.now() });
+			} else {
+				setPane(null);
+				setThread(open);
+			}
+			pickedFromMenu();
+		},
+		[select, setThread, setPane, pickedFromMenu],
+	);
+	/* The conversation back in the thread's place. */
+	const backToConversation = useCallback(() => {
+		setThread(null);
+		pickedFromMenu();
+	}, [setThread, pickedFromMenu]);
+	const openThreadList = useCallback(() => openPage({ kind: "threads" }), [openPage]);
+	/* One inbox item, on the menu's inbox page. */
+	const openInboxItem = useCallback((item: string) => openPage({ kind: "inbox", item }), [openPage]);
+	/* A thread of another teammate's, opened from an item: in the place of that teammate's conversation. */
 	const openTeammateThread = useCallback(
 		(personaId: string, open: ThreadRef) => {
 			select(personaId);
-			openDock({ open });
+			setThread(open);
+			pickedFromMenu();
 		},
-		[select, openDock],
+		[select, setThread, pickedFromMenu],
 	);
 
-	/* A turn that is over is read in the right-hand pane: its caption opens
-	 * it there, and pressed again with that turn open, closes it. The turn
-	 * running now opens in the composer, from its Working row. */
+	/* A turn's path and steps are a page of the menu: its caption opens it
+	 * there, and pressed again with that turn open, it goes back to the menu. */
 	const toggleWorkPane = useCallback(
 		(personaId: string, blockId: string | null) => {
-			if (dock?.work?.personaId === personaId && dock.work.blockId === blockId) closeDock();
-			else openDock({ open: null, work: { personaId, blockId } });
+			if (page?.kind === "path" && page.personaId === personaId && page.blockId === blockId) setPage(null);
+			else openPage({ kind: "path", personaId, blockId });
 		},
-		[dock, closeDock, openDock],
+		[page, setPage, openPage],
 	);
 	/* These two are handed down to the rows of the conversation, and a row
 	 * is drawn again when it is handed something new: made here once, not in
@@ -474,6 +505,24 @@ export function App() {
 		[nameOf],
 	);
 
+	/* The menu, beside the conversation or the thread in its place, while a
+	 * teammate is on screen and it is open. */
+	const menuShown = selected !== null && pane === null && (menuOverlays ? slimOpen : menuOpen);
+	/* The count key opens the menu and closes it, page and all. */
+	const toggleMenu = () => {
+		if (menuShown) {
+			showMenu(false);
+			setPage(null);
+			return;
+		}
+		showMenu(true);
+		// Opened from the key, focus goes to the menu's first row once it is drawn.
+		requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${MENU_ID} .menu-row, #${MENU_ID} .menu-back`)?.focus());
+	};
+	const menuKey = (entry: RosterEntry) => <MenuKey entry={entry} roster={roster} current={threadKey(thread)} open={menuShown} onToggle={toggleMenu} />;
+	/* Where the thread in the conversation's place puts its verbs: under the menu's tree, while the menu shows it. */
+	const [verbsSlot, setVerbsSlot] = useState<HTMLDivElement | null>(null);
+
 	useWindowHotkeys({
 		roster,
 		elsewhere,
@@ -481,18 +530,19 @@ export function App() {
 		selected,
 		pane,
 		setPane,
-		dock,
-		setDock,
-		closeDock,
-		inspector,
-		setInspector,
+		thread,
+		backToConversation,
+		page,
+		setPage,
+		menuShown,
+		closeMenu: () => showMenu(false),
 		workOf,
 		closeWork,
 		select,
 		closePane,
 		togglePane,
 		newTeammate,
-		toggleInspector,
+		toggleSettings,
 		toggleRail,
 		setSearchAsk,
 		setSettingsSection,
@@ -512,11 +562,6 @@ export function App() {
 	/* Settings' sections are the only way round settings, so they stay out
 	 * whatever the team's rail was left at, and have no key to hide them. */
 	const railShown = (railSize.open && chatWindow === null) || pane === "settings";
-	/* The right-hand pane lies over the conversation once it would leave it
-	 * too narrow to read beside it. */
-	const dockOverlay = dock !== null && pane !== "settings" && paneOverlays;
-
-
 	/* A command's card shows only on its own teammate's conversation: not over
 	 * Settings or another pane, and not on a teammate who has none open. */
 	const workCard = (entry: RosterEntry, open: OpenWork) =>
@@ -624,11 +669,11 @@ export function App() {
 				elsewhere={elsewhere}
 				onEdit={(id, deskId) => {
 					if (deskId !== undefined) {
-						openOnDesk(deskId, { personaId: id, inspector: true });
+						openOnDesk(deskId, { personaId: id, settings: true });
 						return;
 					}
 					select(id);
-					setInspector(true);
+					openPage({ kind: "settings" });
 				}}
 				onDelete={(id, name, deskId) => void removeTeammate(id, name, deskId)}
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
@@ -668,7 +713,7 @@ export function App() {
 							onOpenTeammate={(personaId) => {
 								closePane();
 								select(personaId);
-								setInspector(true);
+								openPage({ kind: "settings" });
 							}}
 						/>
 					</Suspense>
@@ -682,57 +727,46 @@ export function App() {
 							onDesk={(deskId) => openOnDesk(deskId, { pane: "new-teammate" })}
 							onProviders={openProviders}
 						/>
-				) : selected ? (
-					<>
-						<Conversation
-							key={selected.persona.id}
+				) : selected !== null && thread !== null ? (
+					<ThreadPlace.Provider
+						value={{
+							menuKey: menuKey(selected),
+							verbs: menuShown && page === null ? verbsSlot : null,
+							// In a thread the pill opens the teammate's own page, as the phone's does.
+							onPill: () => openPage({ kind: "settings" }),
+						}}
+					>
+						<ThreadPage
+							key={`${selected.persona.id} ${thread.thread.kind}:${thread.thread.key}`}
+							open={thread}
 							entry={selected}
-							models={models}
-							onSaid={setSaid}
-							onCall={directCalls ? () => callTeammate(selected) : undefined}
-							onHangUp={calling && call?.target?.personaId === selected.persona.id ? closeCall : undefined}
-							callBar={callBar}
-							onProviders={openProviders}
 							roster={roster}
-							jobs={jobs.filter((job) => job.personaId === selected.persona.id)}
-							said={said}
-							inspectorOpen={inspector}
-							focus={focus}
-							onToggleInspector={() => toggleInspector()}
-							onOpenSchedules={() => toggleInspector(true)}
-							onDelete={() => void removeTeammate(selected.persona.id, selected.persona.name)}
-							onOpenThread={openThread}
-							onOpenThreadList={openThreadList}
-							onOpenInbox={openInbox}
+							onOpen={openThread}
+							onBack={backToConversation}
 							onOpenInboxItem={openInboxItem}
-							onOpenWork={toggleSelectedWork}
-							workOpen={dock?.work?.personaId === selected.persona.id ? dock.work.blockId : undefined}
-							onOpenProcess={(processId) => openWork({ personaId: selected.persona.id, blockId: null, processId })}
-							processOpen={workOf?.processId}
-							threadOpen={dock?.open?.thread}
-							{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-							// Faces only, the rail no longer names who this is: the band does.
-							railOpen={railShown && !faces}
-							{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 						/>
-						{inspector && (
-							<Teammate
-								key={`inspector-${selected.persona.id}`}
-								persona={selected.persona}
-								session={selected.session}
-								jobs={jobs.filter((job) => job.personaId === selected.persona.id)}
-								roster={roster}
-								focusSchedules={focusSchedules}
-								onOpenInboxItem={openInboxItem}
-								onAskLoop={(text) => askLoop(selected.persona.id, text)}
-								onClose={() => setInspector(false)}
-								onDeleted={() => {
-									setSelectedId(null);
-									setInspector(false);
-								}}
-							/>
-						)}
-					</>
+					</ThreadPlace.Provider>
+				) : selected ? (
+					<Conversation
+						key={selected.persona.id}
+						entry={selected}
+						onCall={directCalls ? () => callTeammate(selected) : undefined}
+						onHangUp={calling && call?.target?.personaId === selected.persona.id ? closeCall : undefined}
+						callBar={callBar}
+						onProviders={openProviders}
+						roster={roster}
+						said={said}
+						focus={focus}
+						onOpenThread={openThread}
+						onOpenThreadList={openThreadList}
+						onOpenInboxItem={openInboxItem}
+						onOpenWork={toggleSelectedWork}
+						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
+						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
+						menuKey={menuKey(selected)}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint={menuShown ? "Hide menu" : "Show menu"} expanded={menuShown} onPress={toggleMenu} />}
+						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
+					/>
 				) : empty ? (
 					<EmptyRoom onNew={newTeammate} />
 				) : (
@@ -745,32 +779,72 @@ export function App() {
 						</div>
 					</div>
 				)}
-					{dock !== null && pane !== "settings" && (
-						<Dock
-							state={dock}
-							onState={(next) => next.open?.thread.kind === "dm" ? openThread(next.open) : setDock(next)}
-							onClose={closeDock}
+					{menuShown && selected !== null && (
+						<MenuPane
 							entry={selected}
 							roster={roster}
+							current={threadKey(thread)}
 							width={dockWidth}
 							onWidth={setDockWidth}
-							overlay={dockOverlay}
-							onOpenTeammateThread={openTeammateThread}
-							onFollowUp={followUp}
-							onGoToCard={goToCard}
+							overlay={menuOverlays}
+							menuKey={menuKey(selected)}
+							verbsSlot={setVerbsSlot}
+							models={models}
+							onSaid={setSaid}
+							onConversation={backToConversation}
+							onThread={(row) => {
+								if (row.open !== undefined) openThread(row.open);
+							}}
+							onProcess={(processId) => {
+								pickedFromMenu();
+								setThread(null);
+								openWork({ personaId: selected.persona.id, blockId: null, processId });
+							}}
+							onAllThreads={openThreadList}
+							onModel={() => openPage({ kind: "model" })}
+							onSettings={() => openPage({ kind: "settings" })}
+							page={
+								page === null ? undefined : (
+									<MenuPageView
+										key={selected.persona.id}
+										page={page}
+										entry={selected}
+										roster={roster}
+										jobs={jobs.filter((job) => job.personaId === selected.persona.id)}
+										models={models}
+										menuKey={menuOverlays ? menuKey(selected) : null}
+										onPage={openPage}
+										onBack={() => setPage(pageBack(page))}
+										onSaid={setSaid}
+										onProviders={openProviders}
+										onOpenThread={openThread}
+										onOpenTeammateThread={openTeammateThread}
+										onFollowUp={(follow) => {
+											setThread(null);
+											followUp(selected.persona.id, follow);
+										}}
+										onGoToCard={(to) => {
+											setThread(null);
+											goToCard(selected.persona.id, to);
+										}}
+										onAskLoop={(text) => {
+											setThread(null);
+											askLoop(selected.persona.id, text);
+										}}
+										onDeleted={() => {
+											setSelectedId(null);
+											setPage(null);
+										}}
+									/>
+								)
+							}
 						/>
 					)}
 					{/* What floats over the window runs down its right edge: a new version, at the bottom. */}
 				{pane !== "settings" && (
 					<div
 						className="float-stack"
-						style={
-							dock !== null && !dockOverlay
-								? { right: dockWidth + 24 }
-								: inspector && selected !== null && pane === null
-									? { right: INSPECTOR_WIDTH + 24 }
-									: undefined
-						}
+						style={menuShown && !menuOverlays ? { right: dockWidth + 24 } : undefined}
 					>
 						{/* Settings › Updates says it already, with the notes and the install. */}
 						{chatWindow === null && <UpdateFloat onOpen={() => {
@@ -791,8 +865,6 @@ export function App() {
 	);
 }
 
-/** The teammate's pane (`.inspector` in index.css); what floats keeps clear of it. */
-const INSPECTOR_WIDTH = 320;
 
 
 /**

@@ -6,7 +6,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { BURST_MS } = await import("../src/tape");
 
@@ -134,15 +134,13 @@ async function show(pane: Persona, working: boolean | null) {
 	const all = roster(working);
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: { thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" } }}
-				onState={() => {}}
-				onClose={() => {}}
-				entry={all.find((one) => one.persona.id === pane.id) ?? null}
+			<ThreadPage
+				open={{ thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" }}
+				entry={all.find((one) => one.persona.id === pane.id)!}
 				roster={all}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				onOpen={() => {}}
+				onBack={() => {}}
+				onOpenInboxItem={() => {}}
 			/>,
 		);
 	});
@@ -306,7 +304,7 @@ describe("the head of a handed-over thread", () => {
 			const facts = [...container.querySelectorAll(".spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
 			expect(facts).toEqual(["From: Lead", "To: Exec", "Answers: go back to Lead"]);
 			// The band says the kind and the head the title, as on every thread's pane.
-			expect(container.querySelector(".spine-head .spine-title")?.textContent).not.toBe("");
+			expect(container.querySelector(".band .name-pill-title")?.textContent).not.toBe("");
 		});
 	}
 });

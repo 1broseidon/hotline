@@ -6,11 +6,13 @@ import { toggleMaximize } from "../native";
 /**
  * The strip along the top of a pane: the window's chrome. It drags, a
  * double-click maximises, and the controls sit above the drag region so
- * they still take the click.
+ * they still take the click. A `floating` band is the conversation's and a
+ * thread's: no bar behind it, its row the three places of `PillRow`, and what
+ * scrolls passes under its keys.
  */
-export function Band({ children }: { children: ReactNode }) {
+export function Band({ children, floating = false }: { children: ReactNode; floating?: boolean }) {
 	return (
-		<div className="band">
+		<div className={floating ? "band band-float" : "band"}>
 			<div data-tauri-drag-region aria-hidden="true" className="band-drag" onDoubleClick={() => void toggleMaximize()} />
 			<div className="band-row">{children}</div>
 		</div>

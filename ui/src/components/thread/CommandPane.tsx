@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
 import type { RunningSubagent, ThreadEnd, TranscriptEvent } from "../../generated/contract";
-import { ArrowLeftIcon } from "../../icons";
 import { clockWords, threadFamily } from "../../threadKinds";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import { useProcessOutput } from "../Work";
-import { BandKind, LiveStream, PaneHead } from "./Pane";
+import { ThreadBand, LiveStream, PaneHead } from "./Pane";
 import { SectionRule, SpineFoot, StateLine } from "./Spine";
 
 type Link = Extract<TranscriptEvent, { kind: "link" }>;
@@ -74,7 +71,6 @@ export function CommandPane({
 	events,
 	onStop,
 	onBack,
-	onClose,
 }: {
 	/** The teammate whose command it is. */
 	personaId: string;
@@ -89,7 +85,6 @@ export function CommandPane({
 	/** The person's Stop (`thread.cancel`), offered while the roster says the desk can stop it. */
 	onStop(): Promise<unknown>;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const running = run !== undefined;
 	const read = useProcessOutput(personaId, runId, running);
@@ -113,15 +108,8 @@ export function CommandPane({
 	};
 	return (
 		<section className="dock-page" aria-label={`Command: ${command}`}>
-			<Band>
-				<button type="button" className="control btn-icon pane-back" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("run", undefined, "shell")} state={state.toLowerCase()} />
-				<PaneClose onClose={onClose} />
-			</Band>
+			<ThreadBand title={command} kind={threadFamily("run", undefined, "shell")} state={state.toLowerCase()} onBack={onBack} />
 			<PaneHead
-				title={command}
 				line={<StateLine word={running ? "Running now" : state} time={took === undefined ? undefined : clockOf(took)} />}
 				facts={[
 					["In", dir],

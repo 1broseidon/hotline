@@ -25,6 +25,7 @@ pub(super) async fn receive(live: &Arc<Live>, notification: RawSessionUpdate) {
             }
             return;
         }
+        live.heard_command(&notification.update);
     }
     let sender = Sender::of(live, &notification.session_id);
     // Only the conversation's own compaction is the conversation's: a

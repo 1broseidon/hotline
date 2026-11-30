@@ -666,17 +666,19 @@ fn searched_web(live: &Live, title: &str, input: Option<&Value>) -> Option<(Stri
 /// nothing: where Antigravity puts every result but an MCP tool's, a web
 /// search's and an image's ([`super::antigravity`]). Read for Antigravity
 /// alone, so what every other agent's calls say is as it was. The output is
-/// shaped and kept as one from `content` is.
+/// shaped and kept as one from `content` is, and a command `rawOutput` says
+/// exited non-zero is a failed step, whatever status the server gave it.
 fn with_raw_output(
     live: &Live,
     done: (bool, String, Vec<ToolImage>),
     raw: Option<&Value>,
 ) -> (bool, String, Vec<ToolImage>) {
     let (ok, output, images) = done;
-    if live.backend_id != super::antigravity::ANTIGRAVITY
-        || !output.trim().is_empty()
-        || !images.is_empty()
-    {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return (ok, output, images);
+    }
+    let ok = ok && !super::antigravity::exited_badly(raw);
+    if !output.trim().is_empty() || !images.is_empty() {
         return (ok, output, images);
     }
     match super::antigravity::raw_output_text(raw) {
@@ -1066,40 +1068,121 @@ fn changed_files(
 mod raw_output_tests {
     use super::*;
 
-    /// The results `backend`'s connection writes for a call that arrives
-    /// already completed, its `content` empty and its output in `rawOutput`.
-    async fn arrived_completed(backend: &str) -> Vec<String> {
+    /// The results, whether ok and what output, `backend`'s connection writes
+    /// for `updates`.
+    async fn results(backend: &str, updates: Vec<Value>) -> Vec<(bool, String)> {
         let live = Live::for_backend(backend);
         let (sender, mut receiver) = mpsc::channel(16);
         *lock(&live.updates) = Some(sender);
-        let call = serde_json::from_value::<SessionUpdate>(serde_json::json!({
+        for update in updates {
+            translate(&live, serde_json::from_value(update).unwrap()).await;
+        }
+        lock(&live.updates).take();
+        let mut results = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let Update::ToolResult { ok, output, .. } = update {
+                results.push((ok, output));
+            }
+        }
+        results
+    }
+
+    /// A command that arrives already completed, its `content` empty and
+    /// `raw` as its `rawOutput`.
+    fn arrived_completed(raw: Value) -> Vec<Value> {
+        vec![serde_json::json!({
             "sessionUpdate": "tool_call",
             "toolCallId": "call-1",
             "title": "ls -la",
             "kind": "execute",
             "status": "completed",
             "content": [],
-            "rawOutput": {"exitCode": 0, "combinedOutput": "total 0\r\n"},
-        }))
-        .unwrap();
-        translate(&live, call).await;
-        lock(&live.updates).take();
-        let mut results = Vec::new();
-        while let Ok(update) = receiver.try_recv() {
-            if let Update::ToolResult { output, .. } = update {
-                results.push(output);
-            }
-        }
-        results
+            "rawOutput": raw,
+        })]
+    }
+
+    /// The same command announced, then completed by an update.
+    fn completed_later(raw: Value) -> Vec<Value> {
+        vec![
+            serde_json::json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-1",
+                "title": "ls -la",
+                "kind": "execute",
+                "status": "in_progress",
+            }),
+            serde_json::json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "rawOutput": raw,
+            }),
+        ]
     }
 
     #[tokio::test]
     async fn another_agents_raw_output_is_not_the_result_of_a_call_that_arrives_completed() {
-        assert_eq!(arrived_completed("claude-acp").await, [String::new()]);
+        let listed = serde_json::json!({"exitCode": 0, "combinedOutput": "total 0\r\n"});
         assert_eq!(
-            arrived_completed(super::super::antigravity::ANTIGRAVITY).await,
-            ["total 0\n".to_string()]
+            results("claude-acp", arrived_completed(listed.clone())).await,
+            [(true, String::new())]
         );
+        assert_eq!(
+            results(
+                super::super::antigravity::ANTIGRAVITY,
+                arrived_completed(listed)
+            )
+            .await,
+            [(true, "total 0\n".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_antigravity_command_completed_with_a_non_zero_exit_code_is_a_failed_step_with_its_output()
+     {
+        let failed = serde_json::json!({"exitCode": 1, "exit_code": 1, "combinedOutput": "this-went-to-stderr\r\n"});
+        let snake = serde_json::json!({"exit_code": 2, "combinedOutput": "no such file\r\n"});
+        for updates in [arrived_completed(failed.clone()), completed_later(failed)] {
+            assert_eq!(
+                results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                [(false, "this-went-to-stderr\n".to_string())]
+            );
+        }
+        for updates in [arrived_completed(snake.clone()), completed_later(snake)] {
+            assert_eq!(
+                results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                [(false, "no such file\n".to_string())]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_antigravity_command_with_exit_code_0_or_none_is_not_a_failure() {
+        for raw in [
+            serde_json::json!({"exitCode": 0, "exit_code": 0, "combinedOutput": "ok\r\n"}),
+            serde_json::json!({"combinedOutput": "ok\r\n"}),
+            serde_json::json!("ok\n"),
+        ] {
+            for updates in [arrived_completed(raw.clone()), completed_later(raw.clone())] {
+                assert_eq!(
+                    results(super::super::antigravity::ANTIGRAVITY, updates).await,
+                    [(true, "ok\n".to_string())],
+                    "{raw}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn another_agents_completed_call_with_an_exit_code_in_raw_output_is_untouched() {
+        let failed =
+            serde_json::json!({"exitCode": 1, "combinedOutput": "this-went-to-stderr\r\n"});
+        for updates in [arrived_completed(failed.clone()), completed_later(failed)] {
+            assert_eq!(
+                results("claude-acp", updates).await,
+                [(true, String::new())]
+            );
+        }
     }
 }
 

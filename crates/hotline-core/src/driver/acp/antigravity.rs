@@ -8,7 +8,8 @@
 //! - A tool's result is in `rawOutput`, and `content` is empty except for an
 //!   MCP tool, a web search or an image. A command's is
 //!   `{commandLine, workingDir, exitCode, combinedOutput}`, its output written
-//!   by a terminal, with `\r\n` line ends.
+//!   by a terminal, with `\r\n` line ends. A command that exits non-zero is
+//!   still `completed` (`antigravity-acp-1.5.2-commands.jsonl`).
 //! - A helper is launched by a call titled `Running invoke_subagent`, with an
 //!   empty `rawInput` and the launch in a few words as its `rawOutput`
 //!   ("Launch directory listing subagent"). Nothing names the helper it
@@ -53,6 +54,21 @@ pub(super) fn raw_output_text(raw: Option<&Value>) -> Option<String> {
     };
     let text = text.replace("\r\n", "\n");
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// Whether a command's `rawOutput` says it exited with a code other than 0,
+/// which the server marks `completed` all the same. It spells the code both
+/// `exitCode` and `exit_code` (`antigravity-acp-1.5.2-commands.jsonl`); a
+/// result with neither is no failure.
+pub(super) fn exited_badly(raw: Option<&Value>) -> bool {
+    let Some(Value::Object(fields)) = raw else {
+        return false;
+    };
+    fields
+        .get("exitCode")
+        .or_else(|| fields.get("exit_code"))
+        .and_then(Value::as_f64)
+        .is_some_and(|code| code != 0.0)
 }
 
 /// How many helpers one turn opens runs for at most.

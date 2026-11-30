@@ -1,7 +1,7 @@
 //! Google Antigravity's ACP server as it was recorded on 2026-11-29
-//! (`tests/fixtures/acp/antigravity-acp-1.5.2-helper.jsonl` and
-//! `antigravity-acp-1.5.2-two-helpers-search.jsonl`), played back to the
-//! driver.
+//! (`tests/fixtures/acp/antigravity-acp-1.5.2-helper.jsonl`,
+//! `antigravity-acp-1.5.2-two-helpers-search.jsonl` and
+//! `antigravity-acp-1.5.2-commands.jsonl`), played back to the driver.
 
 use super::*;
 
@@ -150,6 +150,52 @@ async fn antigravitys_results_come_from_raw_output_when_content_is_empty() {
             "Launch directory listing subagent".to_string()
         )),
         "the launch in its own words: {results:?}"
+    );
+}
+
+/// Two commands as a teammate that asks first ran them: one that listed the
+/// folder, and one that wrote to stderr and exited 1, which the server marks
+/// `completed` all the same.
+const COMMANDS: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-acp-1.5.2-commands.jsonl");
+
+fn commands() -> Vec<Value> {
+    COMMANDS
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+/// The recorded command that exited 1 is a failed step showing what it
+/// wrote; the one that exited 0 is a success. Another agent's are as they came.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_antigravity_command_that_exited_1_is_a_failed_step_with_its_output() {
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        commands(),
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        results(&turn),
+        [
+            (
+                "365e36e208df4cfab7221e4cf3c4fb3a".to_string(),
+                true,
+                "/work/agy\nperson\nskills\n".to_string()
+            ),
+            (
+                "fb12eb47910a4d378a697a60db8656e9".to_string(),
+                false,
+                "this-went-to-stderr\n".to_string()
+            ),
+        ]
+    );
+    let (turn, _, _) = played("claude-acp", commands(), StopReason::EndTurn).await;
+    assert!(
+        results(&turn).iter().all(|(_, ok, _)| *ok),
+        "{:?}",
+        results(&turn)
     );
 }
 

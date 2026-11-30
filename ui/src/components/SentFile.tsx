@@ -104,7 +104,7 @@ function PictureOpened({ personaId, item, mine, onClose, onRefused }: { personaI
 }
 
 /** "PDF", "HTML", "MD": what kind of file a row is, from its name, in a few letters. */
-export function markOf(file: Attachment): string {
+function markOf(file: Attachment): string {
 	if (file.mimeType === "application/pdf") return "PDF";
 	if (isMarkdown(file)) return "MD";
 	const dot = file.name.lastIndexOf(".");

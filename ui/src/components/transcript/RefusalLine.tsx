@@ -5,14 +5,14 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-d
 const dated = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** From one time to another: "6:34 – 7:48 PM", with the dates when they are not one day. */
-export function spanText(from: number, to: number): string {
+function spanText(from: number, to: number): string {
 	const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
 	const format = sameDay ? clock : dated;
 	return format.format(from) === format.format(to) ? format.format(from) : format.formatRange(from, to);
 }
 
 /** What the line says after "Couldn't answer": the reason, then how many times and when, for more than one. */
-export function refusalSaid(refusal: Pick<RefusalBlock, "reason" | "count" | "ts" | "last">): string {
+function refusalSaid(refusal: Pick<RefusalBlock, "reason" | "count" | "ts" | "last">): string {
 	return [refusal.reason, refusal.count > 1 ? `${refusal.count} times, ${spanText(refusal.ts, refusal.last)}` : undefined]
 		.filter((part): part is string => part !== undefined)
 		.join(" · ");

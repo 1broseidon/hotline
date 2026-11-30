@@ -9,7 +9,7 @@ import type { Block } from "./scheduledRuns";
  */
 
 /** Long enough that a time over a row means "this was picked up later". */
-export const STAMP_AFTER = 20 * 60_000;
+const STAMP_AFTER = 20 * 60_000;
 
 export type RefusalBlock = Extract<Block, { kind: "refusal" }>;
 
@@ -28,7 +28,7 @@ export function isChapter(block: Block): boolean {
  * under a reply, the markers links replaced) do not, and a time or a chapter
  * is never drawn for them alone.
  */
-export function drawn(block: Block): boolean {
+function drawn(block: Block): boolean {
 	if (block.kind === "steps") return block.items.length > 0;
 	if (block.kind !== "event") return true;
 	const event = block.event;

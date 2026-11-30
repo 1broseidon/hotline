@@ -250,7 +250,10 @@ export function useFocusReturn(fallback?: () => HTMLElement | null | undefined) 
 				return;
 			}
 			// The element it came from went with it: wait for what replaces it.
-			requestAnimationFrame(() => {
+			const later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (run: () => void) => setTimeout(run, 0);
+			later(() => {
+				// The window may be gone by then (a test's page torn down, the app closing).
+				if (typeof document === "undefined") return;
 				if (document.activeElement === null || document.activeElement === document.body) fallback?.()?.focus();
 			});
 		};

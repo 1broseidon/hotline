@@ -62,6 +62,20 @@ export function openRemoteBrowser(personaId: string, name: string): void {
 	setOpened({ personaId, name });
 }
 
+/**
+ * Opens a teammate's desk browser the way its PIP does: the browser pane on
+ * this desk, or this window's viewer of a browser on another desk (`remote`).
+ * A refusal from the pane is thrown, for the caller to say.
+ */
+export async function openTeammateBrowser(personaId: string, name: string, remote: boolean): Promise<void> {
+	if (remote) {
+		openRemoteBrowser(personaId, name);
+		return;
+	}
+	if (!isDesktop()) return;
+	await invoke("browser_pane_open", { personaId, name });
+}
+
 /** Shows one site of a teammate's protected computer's signed-in browser. */
 export function openSiteScreen(personaId: string, name: string, site: string): void {
 	setOpened({ personaId, name, site: site.replace(/^https:\/\//, "").replace(/\/$/, "") });

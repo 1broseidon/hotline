@@ -1,14 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { BrowserView, Viewport } from "../generated/contract";
 import { useActiveDesk } from "../desks";
 import { CloseIcon } from "../icons";
-import { isDesktop } from "../native";
 import { wire } from "../wire";
-import { openRemoteBrowser } from "./RemoteBrowser";
-
-/** How long after the teammate's last move the PIP stays up. */
-const LINGER_MS = 45_000;
+import { BROWSER_LINGER_MS as LINGER_MS } from "../menu";
+import { openTeammateBrowser } from "./RemoteBrowser";
 
 /**
  * A page size as people say it: the common ones by name (the sizes
@@ -83,18 +79,13 @@ export function BrowserPip({ personaId, name, view }: { personaId: string; name:
 	} catch {}
 
 	const open = () => {
-		if (remote) {
-			openRemoteBrowser(personaId, name);
-			return;
-		}
-		if (!isDesktop()) return;
 		setRefused(undefined);
-		invoke("browser_pane_open", { personaId, name }).catch((reason) => setRefused(String(reason)));
+		openTeammateBrowser(personaId, name, remote).catch((reason) => setRefused(String(reason)));
 	};
 
 	return (
 		<div
-			className={`browser-pip absolute right-4 top-3 z-20 w-64 overflow-hidden rounded-xl border bg-raised ${needs ? "needs" : "border-line"}`}
+			className={`browser-pip absolute right-4 z-20 w-64 overflow-hidden rounded-xl border bg-raised ${needs ? "needs" : "border-line"}`}
 		>
 			<button
 				type="button"

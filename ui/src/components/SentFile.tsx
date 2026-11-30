@@ -44,8 +44,67 @@ export function SentFiles({ personaId, items, mine = false }: { personaId: strin
 	);
 }
 
+/**
+ * How a file opens when pressed away from its message (the menu's Files and
+ * links), as its message's own key opens it: a picture in the window's
+ * viewer (`picture`), text in the window's preview (`viewer`), a PDF or the
+ * like in its own app (`outside`), and a file you sent from where it was on
+ * this computer (`own`). Null when its message has no Open for it: a file
+ * you sent on a desk on a server, or one no viewer reads.
+ */
+export function openWayOf(file: Attachment, mine: boolean): "picture" | "viewer" | "outside" | "own" | null {
+	if (file.kind === "image") return "picture";
+	if (mine) return onServer() ? null : "own";
+	return opensIn(file);
+}
+
+/**
+ * Opens a file the way its message does (`openWayOf`): what opens in the
+ * window is drawn here until it is closed, and what opens outside is handed
+ * on at once, a refusal said through `onRefused`.
+ */
+export function SentOpened({ personaId, item, mine, onClose, onRefused }: { personaId: string; item: SentItem; mine: boolean; onClose(): void; onRefused(said: string): void }) {
+	const way = openWayOf(item.file, mine);
+	const outside = way === "outside" || way === "own";
+	// biome-ignore lint/correctness/useExhaustiveDependencies: one file, opened once, as it is pressed.
+	useEffect(() => {
+		if (!outside) return;
+		(way === "own" ? openSentFile(item.file.path) : openSent({ personaId, ...item })).catch((failed: unknown) => onRefused(failed instanceof Error ? failed.message : String(failed)));
+		onClose();
+	}, []);
+	const [error, act] = useRefusal();
+	if (way === "picture") return <PictureOpened personaId={personaId} item={item} mine={mine} onClose={onClose} onRefused={onRefused} />;
+	if (way !== "viewer") return null;
+	const sent = { personaId, ...item };
+	return (
+		<SentPreview
+			sent={sent}
+			actions={
+				<>
+					<SentKeys sent={sent} act={act} />
+					{error !== null && <span className="sent-error">{error}</span>}
+				</>
+			}
+			onClose={onClose}
+		/>
+	);
+}
+
+/** A picture opened full size, once the conversation's size of it is read to show first. */
+function PictureOpened({ personaId, item, mine, onClose, onRefused }: { personaId: string; item: SentItem; mine: boolean; onClose(): void; onRefused(said: string): void }) {
+	const url = usePicture(personaId, item, mine);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: said once, when the read fails.
+	useEffect(() => {
+		if (url !== null) return;
+		onRefused(`${item.file.name} could not be read.`);
+		onClose();
+	}, [url]);
+	if (typeof url !== "string") return null;
+	return <PictureViewer personaId={personaId} item={item} mine={mine} preview={url} onClose={onClose} />;
+}
+
 /** "PDF", "HTML", "MD": what kind of file a row is, from its name, in a few letters. */
-function markOf(file: Attachment): string {
+export function markOf(file: Attachment): string {
 	if (file.mimeType === "application/pdf") return "PDF";
 	if (isMarkdown(file)) return "MD";
 	const dot = file.name.lastIndexOf(".");

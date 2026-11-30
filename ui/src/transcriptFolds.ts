@@ -379,6 +379,13 @@ export function reactionQuote(text: string): string {
 
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f)+$/u;
 
+/** A reaction sent as a line of its own: a quoted line and nothing but an emoji. It is no message. */
+export function isReactionLine(event: TranscriptEvent): boolean {
+	if (event.kind !== "user" || (event.attachments?.length ?? 0) > 0) return false;
+	const match = /^(> [^\n]*)\n+([^\n]+)$/.exec(event.text.trim());
+	return match !== null && EMOJI_ONLY.test(match[2]!.trim());
+}
+
 /**
  * Reactions sent as lines of their own — a quoted line and nothing but an
  * emoji, the phone's shape and this window's — folded onto the line they

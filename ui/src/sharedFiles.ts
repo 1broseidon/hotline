@@ -29,7 +29,7 @@ export type SharedLink = {
 };
 
 /** A link's site as people say it: no `www.`. */
-export function hostOf(url: string): string {
+function hostOf(url: string): string {
 	try {
 		return new URL(url).hostname.replace(/^www\./, "");
 	} catch {

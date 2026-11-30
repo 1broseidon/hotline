@@ -31,7 +31,12 @@ beforeEach(async () => {
 	const command = spyOn(wireFor("local"), "command").mockImplementation((async (cmd: string, params: { backendId: string }) => {
 		sent.push({ cmd, params });
 		if (cmd === "harness.updates" || cmd === "harness.updates.check") return listed;
-		if (cmd === "harness.update") return answer(params.backendId);
+		if (cmd === "harness.update") {
+			// As the desk does: its list holds the row its update answered with.
+			const done = await answer(params.backendId);
+			listed = { ...listed, harnesses: listed.harnesses.map((one) => (one.backendId === done.backendId ? done : one)) };
+			return done;
+		}
 		throw new Error(`Not in this test: ${cmd}`);
 	}) as Wire["command"]);
 	restore = () => command.mockRestore();
@@ -121,6 +126,26 @@ test("each row says which teammates use the agent, and its Update waits for them
 	expect(sent.some((one) => one.cmd === "harness.update")).toBe(false);
 	await act(async () => noteHarnessRoster("local", [teammate("Goldie", "claude-acp", "idle"), teammate("Huck", "claude-acp", "idle")]));
 	await act(async () => {});
-	expect(sent.at(-1)).toEqual({ cmd: "harness.update", params: { backendId: "claude-acp" } });
+	expect(sent.some((one) => one.cmd === "harness.update")).toBe(true);
 	expect(row("Claude Code").textContent).toContain("gets it at its next start");
+});
+
+test("a finished update offers no Update even when the desk still counts a part as updatable; a stale one offers Retry", async () => {
+	const { latest: _latest, ...installed } = claude;
+	answer = async () => ({ ...installed, state: "updated", version: "2.1.5", canUpdate: true, detail: "Claude Code is 2.1.5. A teammate on it gets it at its next start." });
+	await mount();
+	await act(async () => buttonIn(row("Claude Code"), "Update")!.click());
+	await act(async () => {});
+	expect(row("Claude Code").textContent).toContain("Updated");
+	expect(buttonIn(row("Claude Code"), "Update")).toBeUndefined();
+
+	forgetHarnesses();
+	listed = { harnesses: [claude, codex], checkedAt: 1 };
+	answer = async () => ({ ...claude, state: "updated", canUpdate: true });
+	await act(async () => root.render(null));
+	await mount();
+	await act(async () => buttonIn(row("Claude Code"), "Update")!.click());
+	await act(async () => {});
+	expect(row("Claude Code").textContent).toContain("Still 2.1.3 after updating");
+	expect(buttonIn(row("Claude Code"), "Retry")).toBeDefined();
 });

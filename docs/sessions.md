@@ -2377,8 +2377,8 @@ either teammate (a policy change, a stop or a removal). Its two leases are
 each teammate's lasting authority (`Room::request_lease`,
 `CapabilityEpoch::lasting`), taken as it is sent and scoped to it, so ending
 it ends them alone. A chapter's swap only replaces the main session
-(`replace_session`, through `stop_with_capability`, reopening the previous
-chapter included), as does a rebuild for a computer or an MCP sign-in
+(`replace_session`, through `swap_out_unless_claimed`, reopening the
+previous chapter included), as does a rebuild for a computer or an MCP sign-in
 (`Room::rebuild`); neither ends a request, so its result still comes back.
 A question waiting behind the turn a chapter's swap cut, its turn not begun,
 is handed by the pair's worker to the session that replaced the old one once
@@ -2720,8 +2720,12 @@ of work — and a new marker opens carrying `resumedFrom` and the previous
 chapter's note. The session is replaced as a chapter's swap replaces it,
 leaving the teammate's requests standing: Hotline Agent is
 seeded from that chapter's tape slice; an ACP child from the checkpoint
-the marker still names. User lines said in the meantime arrive as a nudge
-— Hotline's words, never a line of the tape. If the restore fails, the new
+the marker still names. The resume is behind the start gate, and the agent
+asks for it from inside a turn, which the swap waits for: that turn ends as
+the agent ends it, and the checkpoint, the reopened marker and the new
+session follow it. User lines said in the meantime arrive as a nudge
+— Hotline's words, never a line of the tape — and a line still queued
+behind the turn is left out of it and follows as a line of its own. If the restore fails, the new
 session reads the note (the wake block already carries it) and the desk's
 log says the context could not be reopened; the tape does not. A second resume is refused when
 the chapter immediately before closed by resume, when nothing precedes, or

@@ -74,7 +74,7 @@ impl Room {
         // A message is waiting on this start, so a refusal is said where
         // whoever sent it reads.
         let session = self
-            .swap_chapter(persona_id)
+            .swap_chapter(persona_id, NextChapter::default())
             .await
             .map_err(|error| self.say_refused_start(persona_id, error))?;
         Ok((session, held))
@@ -86,25 +86,27 @@ impl Room {
     /// chapter closes mid-turn when the agent or the person asks while it
     /// answers: the session is owed the swap instead, made once the turn is
     /// over ([`Room::next_chapter_when_idle`]), and a line said meanwhile
-    /// waits for the session it brings up. Answers the session a line said
-    /// now goes to.
+    /// waits for the session it brings up. `owed` is what that session is to
+    /// hear first. Answers the session a line said now goes to.
     pub(super) async fn swap_chapter(
         self: &Arc<Self>,
         persona_id: &str,
+        mut owed: NextChapter,
     ) -> Result<Arc<Session>, String> {
         let (capability, next) = loop {
             if let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false)
             {
-                let next = taken
+                let mut next = taken
                     .and_then(|taken| lock(&taken.next_chapter).take())
                     .unwrap_or_default();
+                next.join(owed);
                 break (capability, next);
             }
             // Looked at again with its turns locked: a turn that ended since
             // the swap's look is swapped now, on the next pass.
             let running = lock(&self.sessions).get(persona_id).cloned();
             if let Some(running) = running
-                && running.owe_next_chapter()
+                && running.owe_next_chapter(&mut owed)
             {
                 send_trace::step("owed");
                 return Ok(running);
@@ -117,15 +119,36 @@ impl Room {
     }
 
     /// Starts the session of the chapter the tape is in now, on `capability`,
-    /// and hands it what waited for it, in order. The caller holds the start
-    /// gate.
+    /// and hands it what waited for it, in order: the chapter a resume owed
+    /// is reopened first, and its context is told what was said meanwhile
+    /// before the lines that waited. The caller holds the start gate.
     pub(super) async fn start_in_next_chapter(
         self: &Arc<Self>,
         persona_id: &str,
         capability: CapabilityLease,
         next: NextChapter,
     ) -> Result<SessionInfo, String> {
+        if let Some(reopen) = &next.reopen {
+            self.reopen_chapter(persona_id, reopen).await;
+        }
         let info = self.start_now(persona_id, capability, false).await?;
+        // The new session still reads the note the wake block carries, so
+        // the conversation goes on; the gap is the log's business.
+        if next.reopen.is_some()
+            && !info.context_restored
+            && let Ok(persona) = self.persona(persona_id)
+            && persona.backend_id != HOTLINE_BACKEND_ID
+        {
+            eprintln!(
+                "{}: the previous chapter's context could not be reopened",
+                persona.name
+            );
+        }
+        if let Some(nudge) = &next.nudge
+            && let Err(error) = self.nudge(persona_id, nudge)
+        {
+            eprintln!("{persona_id} was not told what was said in the meantime: {error}");
+        }
         if !next.lines.is_empty() {
             let session = self.session(persona_id)?;
             for line in next.lines {
@@ -663,8 +686,14 @@ impl Room {
             let mut turns = lock(&session.turns);
             let mut dropped: Vec<Wired> = turns.waiting.drain(..).collect();
             // Lines waiting for the next chapter wait behind this turn too.
-            if let Some(next) = lock(&session.next_chapter).take() {
-                dropped.extend(next.lines);
+            let mut owed = lock(&session.next_chapter);
+            if let Some(next) = owed.as_mut() {
+                dropped.append(&mut next.lines);
+                next.nudge = None;
+                // The tape already says the chapter went back: that swap is still owed.
+                if next.reopen.is_none() {
+                    *owed = None;
+                }
             }
             dropped
         };
@@ -694,19 +723,40 @@ impl Room {
 /// brings up ([`Room::swap_chapter`]).
 #[derive(Default)]
 pub(super) struct NextChapter {
+    /// The chapter a resume reopens, written as the swap is made.
+    pub(super) reopen: Option<super::chapters::Reopen>,
+    /// Hotline's word to the reopened context of what was said meanwhile.
+    pub(super) nudge: Option<String>,
     /// Lines said after the chapter moved on, in order. They wait rather than
     /// join the turn still running, which belongs to the chapter before.
-    lines: Vec<Wired>,
+    pub(super) lines: Vec<Wired>,
+}
+
+impl NextChapter {
+    /// Adds what a later swap owes: a resume's reopen and nudge, and its
+    /// lines ahead of these, being the ones queued behind the turn before.
+    fn join(&mut self, owed: NextChapter) {
+        if owed.reopen.is_some() {
+            self.reopen = owed.reopen;
+            self.nudge = owed.nudge;
+        }
+        let mut lines = owed.lines;
+        lines.append(&mut self.lines);
+        self.lines = lines;
+    }
 }
 
 impl Session {
-    /// Owes this session the chapter's swap while its turn runs, under its
-    /// turns lock, so the turn's end (`rest`) cannot miss the mark. Says
-    /// whether the turn was running.
-    fn owe_next_chapter(&self) -> bool {
+    /// Owes this session the chapter's swap while its turn runs, with what
+    /// the session it brings up is to hear, under its turns lock, so the
+    /// turn's end (`rest`) cannot miss the mark. Says whether the turn was
+    /// running; `owed` is taken only when it was.
+    fn owe_next_chapter(&self, owed: &mut NextChapter) -> bool {
         let turns = lock(&self.turns);
         if turns.running {
-            lock(&self.next_chapter).get_or_insert_with(NextChapter::default);
+            lock(&self.next_chapter)
+                .get_or_insert_with(NextChapter::default)
+                .join(std::mem::take(owed));
         }
         turns.running
     }

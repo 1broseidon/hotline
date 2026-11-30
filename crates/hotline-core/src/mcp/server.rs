@@ -1316,7 +1316,7 @@ impl TeammateTools {
                 Ok(json!({
                     "resumed": true,
                     "title": opened.title,
-                    "note": "Your current turn ends here; the reopened context answers the user next.",
+                    "note": "End your turn here without answering; once it ends, the reopened context answers the user.",
                 })
                 .to_string())
             }

@@ -875,7 +875,7 @@ impl Room {
                 return;
             }
             // Lines are waiting on this start, so a refusal is said where they were said.
-            if let Err(error) = room.swap_chapter(persona_id).await {
+            if let Err(error) = room.swap_chapter(persona_id, NextChapter::default()).await {
                 room.say_refused_start(persona_id, error);
             }
         });

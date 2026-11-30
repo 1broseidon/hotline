@@ -375,6 +375,173 @@ async fn a_line_after_a_close_made_between_turns_reaches_a_fresh_session_at_once
     );
 }
 
+/// Ada's tape as a person coming back to the crane finds it: "Crane jam",
+/// closed, and an open chapter after it with nothing said in it yet.
+fn back_to_the_crane(name: &str, agents: Arc<Fake>) -> Arc<Room> {
+    let log = scratch(name);
+    enrol(&log, &persona("ada"));
+    let t = now_ms();
+    write_tape(
+        &log,
+        "ada",
+        &[
+            json!({
+                "kind": "chapter", "id": "c1", "ts": t - 10_000, "backendId": "hotline",
+                "sessionId": "s-old", "endedAt": t - 5_000, "title": "Crane jam",
+                "note": "Goal: Get the crane moving", "status": "in-progress",
+                "closedBy": "idle",
+            }),
+            spoken("user", "u1", t - 9_000, "did the crane jam?"),
+            spoken("agent", "a1", t - 8_000, "It jammed."),
+            json!({"kind": "chapter", "id": "c2", "ts": t - 1_000, "backendId": "hotline"}),
+        ],
+    );
+    Room::with_agents(log, Arc::new(DeskKeys), agents)
+}
+
+/// `resume_chapter` is the agent's, called inside the turn the person's
+/// message began. That turn is not cut by the swap it asks for: it ends as
+/// the agent ends it, and then the reopened chapter's session takes over and
+/// answers what the person said.
+#[tokio::test]
+async fn resume_called_from_inside_a_turn_lets_that_turn_end_and_the_reopened_chapter_answers() {
+    let gate = Arc::new(Semaphore::new(0));
+    let starts = Arc::new(Semaphore::new(1));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+        ])
+        .gated(gate.clone())
+        .slow_to_start(starts.clone()),
+    );
+    let room = back_to_the_crane("resume-mid-turn", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+
+    // As the agent calls it: an MCP request's token and Hotline Agent's stop
+    // both drop the call once the turn's own driver is stopped.
+    let tools = TeammateTools::new(&room, "ada");
+    let arguments = json!({});
+    let before = agents.cancel_count();
+    let answered = tokio::select! {
+        biased;
+        () = until("the calling turn's driver is stopped", || agents.cancel_count() > before) => None,
+        answered = tools.call("resume_chapter", &arguments) => Some(answered),
+    };
+    let answered = answered
+        .expect("the resume stopped the turn that called it, and was dropped with that turn")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&answered).unwrap()["title"],
+        "Crane jam"
+    );
+
+    gate.add_permits(64);
+    starts.add_permits(1);
+    settled(&room, "ada", 7).await;
+    until_state(&room, "ada", SessionState::Ready).await;
+    assert_eq!(
+        replies(&room, "ada"),
+        ["It jammed.", "Reopening.", "The crane moves."],
+        "the calling turn ends, then the reopened chapter answers"
+    );
+    let prompts = agents.prompts();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(
+        prompts[1].contains("back to the crane"),
+        "the reopened context is told what the person said: {}",
+        prompts[1]
+    );
+    let markers = markers(&room, "ada");
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[1]["title"], "Back to: Crane jam");
+    assert_eq!(markers[2]["resumedFrom"], "c1");
+    assert_eq!(markers[2].get("endedAt"), None);
+    assert_eq!(
+        kinds(&tape(&room, "ada")),
+        [
+            "chapter", "user", "agent", "chapter", "user", "agent", "turn", "chapter", "agent",
+            "turn"
+        ],
+        "the calling turn's reply stays in the chapter it closed"
+    );
+    let seeds = lock(&agents.seeds).clone();
+    assert_eq!(seeds.len(), 2);
+    assert_eq!(
+        words(seeds[1].clone()),
+        vec![
+            Said::User("did the crane jam?".to_string()),
+            Said::Agent("It jammed.".to_string()),
+        ]
+    );
+}
+
+/// A line queued behind the turn that resumes is not lost to the resume: the
+/// reopened context is told in its nudge what was said before, and hears the
+/// queued line as a line of its own after it.
+#[tokio::test]
+async fn a_resume_from_inside_a_turn_keeps_the_line_queued_behind_it_for_the_reopened_chapter() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(
+        Scripted::turns(vec![
+            saying("one", "Reopening."),
+            saying("two", "The crane moves."),
+            saying("three", "The logs are clean."),
+        ])
+        .gated(gate.clone()),
+    );
+    let room = back_to_the_crane("resume-mid-turn-queue", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "back to the crane", None, None)
+        .await
+        .unwrap();
+    until_state(&room, "ada", SessionState::Thinking).await;
+    room.prompt("ada", "and check the logs", None, None)
+        .await
+        .unwrap();
+
+    TeammateTools::new(&room, "ada")
+        .call("resume_chapter", &json!({}))
+        .await
+        .unwrap();
+    gate.add_permits(256);
+    until(
+        "the reopened chapter has answered and the teammate is idle",
+        || {
+            replies(&room, "ada")
+                .iter()
+                .any(|reply| reply == "The crane moves.")
+                && room.info("ada").state == SessionState::Ready
+        },
+    )
+    .await;
+    let prompts = agents.prompts();
+    assert_eq!(
+        prompts.len(),
+        3,
+        "the line queued behind the turn that resumed was dropped: {prompts:?}"
+    );
+    assert!(
+        prompts[1].contains("back to the crane") && !prompts[1].contains("and check the logs"),
+        "the nudge carries what was said before and not the line answered on its own: {}",
+        prompts[1]
+    );
+    assert_eq!(prompts[2], "and check the logs");
+    assert_eq!(
+        replies(&room, "ada"),
+        [
+            "It jammed.",
+            "Reopening.",
+            "The crane moves.",
+            "The logs are clean."
+        ]
+    );
+}
+
 /// A full context inside a turn is the driver's to carry on from: the
 /// chapter the person is in stays open, with no note written and no new
 /// marker, and the driver continues without a wake of its own (BRO-150).

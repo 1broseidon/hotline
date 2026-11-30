@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { faceBlinks, isWorking, shownState } from "../activity";
 import { ArrowLeftIcon } from "../icons";
 import { Avatar } from "../ui/Avatar";
@@ -133,24 +133,39 @@ export function NamePill({
 	useEffect(() => () => {
 		if (timer.current !== null) clearTimeout(timer.current);
 	}, []);
-	// How far it grows and whether it moves, read as it opens and whenever its words change.
+	// How far it grows and whether it moves: read as it opens, and again
+	// whenever the second line's own width changes while it is open (its
+	// words, its effort, its mark, a face or picture landing late), off a
+	// copy of the line that is never shortened.
 	const shifted = useRef(0);
-	const words = model?.line;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the words change what it grows to.
-	useLayoutEffect(() => {
+	const opened = useRef(open);
+	opened.current = open;
+	const measure = useRef<HTMLSpanElement>(null);
+	const fit = useCallback(() => {
 		const element = pill.current;
-		if (element === null || !open) return;
-		// The second line's whole width, its words unshortened, rounded up: a word a fraction of a pixel short would end in an ellipsis.
-		const second = element.querySelector<HTMLElement>(".name-pill-model");
-		if (second !== null) second.style.maxWidth = "none";
-		const wants = Math.ceil(second?.getBoundingClientRect().width ?? 0) + 2 * ISLAND_PAD;
-		if (second !== null) second.style.maxWidth = "";
+		const copy = measure.current;
+		if (element === null || copy === null || !opened.current) return;
+		// Rounded up: a word a fraction of a pixel short would end in an ellipsis.
+		const wants = Math.ceil(copy.getBoundingClientRect().width) + 2 * ISLAND_PAD;
 		const { grow, shift, width } = growRoom(element, wants, shifted.current);
 		shifted.current = shift;
 		element.style.setProperty("--grow", `${grow}px`);
 		element.style.setProperty("--shift", `${shift}px`);
 		element.style.setProperty("--line-room", `${width - 2 * ISLAND_PAD}px`);
-	}, [open, words]);
+	}, []);
+	const words = model?.line;
+	const mark = model?.mark;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what the second line says changes what it grows to.
+	useLayoutEffect(fit, [fit, open, words, mark]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the copy is there only while the pill has its second line, which `split` says.
+	useLayoutEffect(() => {
+		const copy = measure.current;
+		if (copy === null || typeof ResizeObserver === "undefined") return;
+		const sized = new ResizeObserver(() => fit());
+		sized.observe(copy);
+		void document.fonts?.ready.then(fit);
+		return () => sized.disconnect();
+	}, [fit, split]);
 	const label = [title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ");
 	const who = (
 		<>
@@ -200,6 +215,10 @@ export function NamePill({
 				{model.mark !== null && <Mark id={model.mark} size={14} />}
 				<span className="name-pill-model-words">{model.line}</span>
 			</button>
+			<span ref={measure} aria-hidden="true" className="name-pill-model name-pill-model-measure">
+				{model.mark !== null && <Mark id={model.mark} size={14} />}
+				<span className="name-pill-model-words">{model.line}</span>
+			</span>
 		</div>
 	);
 }

@@ -280,6 +280,63 @@ describe("the pill that grows as the phone's island to say the model (owner, 202
 		row.remove();
 	});
 
+	test("follows the second line's own width: words that arrive after it is drawn widen it, and so does a mark or face that lands late", async () => {
+		// The band's room is wide; line 2's copy is as wide as its words and its mark say, the way the window lays it out.
+		let markWidth = 0;
+		const copyWidth = (copy: Element) => markWidth + (copy.textContent?.length ?? 0) * 7;
+		const resized: Array<() => void> = [];
+		const Observer = class {
+			constructor(private readonly heard: () => void) {}
+			observe() {
+				resized.push(this.heard);
+			}
+			disconnect() {}
+		};
+		Object.assign(globalThis, { ResizeObserver: Observer });
+		Object.assign(window, { ResizeObserver: Observer });
+		const draw = (line: string) =>
+			act(async () => root.render(<NamePill entry={entry()} title="Quill" line={null} hint="Settings" onPress={() => {}} model={{ mark: "anthropic", line }} onModel={() => {}} />));
+		await draw("Opus 5.5");
+		const copy = () => pill().querySelector<HTMLElement>(".name-pill-model-measure")!;
+		const sized = () => {
+			copy().getBoundingClientRect = () => ({ left: 0, right: copyWidth(copy()), top: 0, bottom: 24, width: copyWidth(copy()), height: 24, x: 0, y: 0, toJSON: () => ({}) });
+			pill().getBoundingClientRect = () => ({ left: 300, right: 380, top: 6, bottom: 34, width: 80, height: 28, x: 300, y: 6, toJSON: () => ({}) });
+		};
+		sized();
+		// The copy is the line's words and mark, never seen and never a key.
+		expect(copy().getAttribute("aria-hidden")).toBe("true");
+		expect(copy().tagName).toBe("SPAN");
+		expect(copy().textContent).toBe("Opus 5.5");
+		document.documentElement.dataset["input"] = "keys";
+		await act(async () => pill().querySelector<HTMLButtonElement>("button.name-pill-who")!.focus());
+		expect(grown()).toBe(true);
+		const room = () => Number.parseFloat(pill().style.getPropertyValue("--line-room"));
+		const grow = () => Number.parseFloat(pill().style.getPropertyValue("--grow"));
+		// Words narrower than the pill: it does not grow sideways, the line has the pill's own width.
+		expect(room()).toBe(72);
+		expect(grow()).toBe(0);
+		// The effort arrives from the agent's session after the pill is drawn: the island widens to it, the same either side.
+		await draw("Opus 5.5 · High");
+		sized();
+		await draw("Opus 5.5 · High");
+		expect(copy().textContent).toBe("Opus 5.5 · High");
+		expect(room()).toBe(105);
+		expect(grow()).toBe((105 + 8 - 80) / 2);
+		// The mark's picture lands late and the line grows by it: the copy's size changing is enough.
+		markWidth = 20;
+		for (const heard of resized) heard();
+		expect(room()).toBe(125);
+		// Nothing cut while the band has the room.
+		expect(pill().style.getPropertyValue("--shift")).toBe("0px");
+		Reflect.deleteProperty(globalThis, "ResizeObserver");
+	});
+
+	test("a mark is always its own size: no picture's max-width shortens the line around it", () => {
+		expect(rule(".mark")).toContain("max-width: none;");
+		expect(rule(".name-pill-split .name-pill-model-measure")).toContain("max-width: none;");
+		expect(rule(".name-pill-split .name-pill-model-measure")).toContain("visibility: hidden;");
+	});
+
 	test("in a thread the crumb is as it was: no second line, nothing on its face", async () => {
 		const { ThreadCrumb } = await import("../src/components/NamePill");
 		await act(async () => root.render(<ThreadCrumb entry={entry()} title="Reschedule the dentist" standing={null} onBack={() => {}} />));

@@ -445,31 +445,6 @@ describe("task-437 in the conversation", () => {
 		expect(settings()).toBe("Nell's settings");
 	});
 
-	test("the composer's model chip says what the menu's Model row says and opens the Model page, the menu closed or open; the pill is plain again", async () => {
-		await openNell();
-		// The pill: face and name, one key, Settings, and nothing about the model.
-		const pill = container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
-		expect(pill.title).toBe("Settings");
-		expect(container.querySelector(".band .name-pill-model, .band .name-pill-split")).toBeNull();
-		const chip = () => container.querySelector<HTMLButtonElement>(".conversation .composer button.composer-model")!;
-		const words = chip().getAttribute("aria-label")?.replace(/^Model, /, "") ?? "";
-		expect(chip().title).toBe("Model");
-		const page = () => container.querySelector("#conversation-menu .menu-page");
-		// Closed, the menu opens straight on the Model page.
-		await press(chip());
-		expect(key()?.getAttribute("aria-expanded")).toBe("true");
-		expect(page()?.classList.contains("model-page")).toBe(true);
-		// The Model row says the same words.
-		await press(container.querySelector("#conversation-menu .menu-back"));
-		const row = [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((one) => one.textContent?.startsWith("Model"));
-		expect(row?.querySelector(".menu-row-under")?.textContent).toBe(words);
-		// Open on another page, it goes to the Model page.
-		await press(pill);
-		expect(page()?.getAttribute("aria-label")).toBe("Nell's settings");
-		await press(chip());
-		expect(page()?.classList.contains("model-page")).toBe(true);
-	});
-
 	test("in a thread the pill is a crumb, its teammate the way back to the conversation", async () => {
 		await openNell();
 		await press(key());

@@ -65,7 +65,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .composer-model, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -986,14 +986,10 @@
 		color: inherit;
 		opacity: 0.8;
 	}
-	/* A maker's mark (ui/Mark.tsx): its own picture, or a one-colour shape in the ink.
-	 * Always its own size: a picture's `max-width: 100%` from the base styles
-	 * makes WebKit count it as nothing when a box takes the width of what it
-	 * holds (the grown pill's second line came up a mark short). */
+	/* A maker's mark (ui/Mark.tsx): its own picture, or a one-colour shape in the ink. */
 	.mark {
 		display: inline-block;
 		flex-shrink: 0;
-		max-width: none;
 	}
 	.mark-mono {
 		background: currentColor;
@@ -2588,41 +2584,6 @@
 	}
 	.composer-attach {
 		color: var(--ink-3);
-	}
-	/* What runs the teammate (ModelChip, trial 2026-11-30): a quiet key at
-	 * the pill's right before the voice keys, as tall as they are, its mark
-	 * and words in the placeholder's softer ink; pointed at, the ink and the
-	 * keys' fill. In a narrow composer, the mark alone in a key's circle. */
-	.composer-model {
-		display: flex;
-		min-width: 0;
-		height: 28px;
-		flex-shrink: 0;
-		align-items: center;
-		gap: 6px;
-		margin-right: 4px;
-		padding: 0 10px 0 8px;
-		border-radius: 14px;
-		font-size: var(--text-md);
-		color: var(--ink-3);
-		white-space: nowrap;
-		transition:
-			background var(--dur-press) var(--ease-out),
-			color var(--dur-press) var(--ease-out);
-	}
-	.composer-model:hover {
-		background: var(--fill-hover);
-		color: var(--ink);
-	}
-	.composer-model[data-narrow] {
-		width: 28px;
-		justify-content: center;
-		margin-right: 0;
-		padding: 0;
-	}
-	.composer-model-words {
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	/* While a turn runs the composer is two rows, as on the phone: what you
 	 * write on top, and under it the plus, what the teammate is doing (a

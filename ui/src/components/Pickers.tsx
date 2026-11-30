@@ -6,7 +6,7 @@ import { lastKnown, rememberKnown } from "../lastKnown";
 import { useRoomRead } from "../roomReads";
 import { useRawSetting, useRoomSettings } from "../room";
 import { Picker } from "../ui/Menu";
-import { type Fast, type ModelChoices, modelWords, type Speed } from "./ModelPicker";
+import type { Fast, ModelChoices, Speed } from "./ModelPicker";
 import { wire, type RosterEntry } from "../wire";
 
 /** Hotline Agent's stored backend id. Any other id is an ACP harness. */
@@ -224,16 +224,6 @@ export function useModelChoices({
 			</div>
 		);
 	return { choices, extra };
-}
-
-/**
- * What runs the teammate as the menu's Model row says it ("Opus 5.5 ·
- * High"), and the model it names, for the composer's model chip: the same
- * reading, nothing asked of the desk that the row does not ask.
- */
-export function useModelLine(entry: RosterEntry, models: ConfigChoice[]): { line: string; modelId: string } {
-	const { choices } = useModelChoices({ entry, models, onSaid: () => {} });
-	return { line: modelWords(choices).line, modelId: choices.modelId };
 }
 
 /**

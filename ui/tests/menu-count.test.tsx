@@ -410,27 +410,52 @@ describe("task-437 in the conversation", () => {
 		expect(treeRows().some((row) => row.textContent?.includes("Lou"))).toBe(false);
 	});
 
-	test("the band's pill names who this is and opens the menu; in a thread it names the thread and opens the teammate's Settings page", async () => {
+	test("the band's pill names who this is and opens the teammate's Settings page, the menu closed or open", async () => {
 		await openNell();
 		const pill = () => container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
+		const settings = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
 		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Nell");
 		// The band says the name once, in the pill.
 		expect([...container.querySelectorAll(".conversation .band *")].filter((one) => one.children.length === 0 && one.textContent === "Nell")).toHaveLength(1);
-		expect(pill().title).toBe("Show menu");
+		expect(pill().title).toBe("Settings");
+		expect(pill().hasAttribute("aria-expanded")).toBe(false);
+		// Closed, the menu opens straight on Settings.
 		await press(pill());
-		expect(container.querySelector("#conversation-menu")).not.toBeNull();
-		expect(pill().getAttribute("aria-expanded")).toBe("true");
+		expect(settings()).toBe("Nell's settings");
+		expect(key()?.getAttribute("aria-expanded")).toBe("true");
+		// Pressed again on Settings it stays.
 		await press(pill());
+		expect(settings()).toBe("Nell's settings");
+		// Open on the menu's root, it goes to Settings.
+		await press(container.querySelector("#conversation-menu .menu-back"));
+		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+		await press(pill());
+		expect(settings()).toBe("Nell's settings");
+		// Open on another page, it goes to Settings.
+		await press(container.querySelector("#conversation-menu .menu-back"));
+		await press([...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((row) => row.textContent?.startsWith("All threads")));
+		expect(settings()).toBe("Nell's threads");
+		await press(pill());
+		expect(settings()).toBe("Nell's settings");
+		// Closed by Escape from Settings, the pill opens it on Settings again.
+		await pressEscape();
+		await press(key());
 		expect(container.querySelector("#conversation-menu")).toBeNull();
+		await press(pill());
+		expect(settings()).toBe("Nell's settings");
+	});
+
+	test("in a thread the pill is a crumb, its teammate the way back to the conversation", async () => {
+		await openNell();
 		await press(key());
 		await press(treeRows()[0]);
-		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Check the installer");
-		expect(pill().querySelector(".name-pill-line")?.textContent).toBe("Handoff · Working");
-		expect(pill().title).toBe("Teammate settings");
-		await press(pill());
-		expect(container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label")).toBe("Nell's settings");
-		// The round key at the left brings the conversation back.
-		await press(container.querySelector(".thread-place .band .lifted-key"));
+		const crumb = () => container.querySelector<HTMLElement>(".thread-place .band .name-crumb")!;
+		expect(container.querySelector(".thread-place .band .band-zone-left button")).toBeNull();
+		expect(crumb().querySelector(".name-crumb-name")?.textContent).toBe("Nell");
+		expect(crumb().querySelector(".name-crumb-title")?.textContent).toBe("Check the installer");
+		expect(crumb().querySelector(".name-crumb-standing")?.textContent).toBe("Working");
+		await press(crumb().querySelector('button[aria-label="Back to conversation"]'));
+		expect(container.querySelector(".thread-place")).toBeNull();
 		expect(container.querySelector(".conversation")).not.toBeNull();
 	});
 });

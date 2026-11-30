@@ -4,11 +4,9 @@ import { openComputer, useComputerViewer } from "../computer";
 import { ComputerIcon, MenuIcon, PersonIcon, ProgressRing, SparkleIcon, TranscriptIcon } from "../icons";
 import { type MenuThread, useFocusReturn, useMenuThreads } from "../menu";
 import { dmOf, useThread } from "../tape";
-import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
 import { harnessMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
-import { faceBlinks, isWorking } from "../activity";
 import { useRoomRead } from "../roomReads";
 import { wire, type RosterEntry } from "../wire";
 import type { ConfigChoice } from "../generated/contract";
@@ -105,7 +103,8 @@ export function MenuKey({
 /**
  * The conversation's menu (owner's answers, 2026-11-29; the phone's
  * ConversationMenu): a flush, full-height pane beside the conversation, in
- * the teammate's light. Its head is the teammate; under THREADS the
+ * the teammate's light. It has no head of its own: the band's pill names
+ * the teammate, and its band is room to drag under the key. Under THREADS the
  * conversation and the threads going now as a quiet tree, a line and a dot
  * each and no icons, then All threads; then its rows, and the plan's bar at
  * its foot. A row opens its page in the pane (`page`), which has its own
@@ -154,7 +153,7 @@ export function MenuPane({
 	/** Where a refusal from the desk goes, for the conversation to say. */
 	onSaid(said: string | null): void;
 }) {
-	const { persona, session } = entry;
+	const { persona } = entry;
 	useFocusReturn(() => document.querySelector<HTMLElement>(".menu-key"));
 	return (
 		<div className="dock-slot menu-slot" data-overlay={overlay || undefined} style={{ "--dock-width": `${width}px` } as CSSProperties}>
@@ -174,7 +173,6 @@ export function MenuPane({
 						onSettings={onSettings}
 						models={models}
 						onSaid={onSaid}
-						working={isWorking(session)}
 					/>
 				)}
 			</aside>
@@ -195,7 +193,6 @@ function MenuRoot({
 	onSettings,
 	models,
 	onSaid,
-	working,
 }: {
 	entry: RosterEntry;
 	roster: readonly RosterEntry[];
@@ -209,7 +206,6 @@ function MenuRoot({
 	onSettings(): void;
 	models: ConfigChoice[];
 	onSaid(said: string | null): void;
-	working: boolean;
 }) {
 	const { persona, session } = entry;
 	const threads = useMenuThreads(entry, roster, current);
@@ -223,7 +219,6 @@ function MenuRoot({
 	}, [events]);
 	// The computer is looked for again when a turn moves or its setup ends, not only at the slow tick.
 	const screen = useComputerViewer(persona.id, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
-	const blinking = faceBlinks(entry);
 	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
 	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
 	const fresh = entry.asidesNew ?? 0;
@@ -232,12 +227,9 @@ function MenuRoot({
 	const agentName = backends?.find((one) => one.id === persona.backendId)?.name ?? (persona.backendId === "hotline" ? "Hotline Agent" : persona.backendId);
 	return (
 		<>
+			{/* No head: the band's pill names the teammate (owner, 2026-11-30); the band is room to drag, under the menu's key. */}
 			<Band>
-				<span className="menu-head">
-					<Avatar id={persona.id} name={persona.name} size={32} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} />
-					<h2 className="menu-head-name">{persona.name}</h2>
-					{working && !blinking && <span aria-hidden="true" className="menu-head-beat beat" />}
-				</span>
+				<span />
 			</Band>
 			<Scroll className="menu-scroll">
 				<nav className="menu-body" aria-label={`${persona.name}'s menu`}>

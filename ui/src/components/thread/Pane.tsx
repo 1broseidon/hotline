@@ -4,7 +4,7 @@ import type { PaneKind } from "../../threadKinds";
 import { Avatar } from "../../ui/Avatar";
 import { Band } from "../../ui/Band";
 import type { RosterEntry } from "../../wire";
-import { FloatBack, NamePill, PillRow } from "../NamePill";
+import { PillRow, ThreadCrumb } from "../NamePill";
 import { FollowWindow } from "../FollowWindow";
 import { Markdown } from "../Markdown";
 import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
@@ -22,7 +22,7 @@ import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
  * answer 3, 2026-11-29): the menu's place for its verbs (End thread, Loop in…, Stop), under the menu's tree
  * while the menu is open. With the menu closed the verbs stay in the band.
  */
-export const ThreadPlace = createContext<{ verbs: HTMLElement | null; onPill?: (() => void) | undefined }>({ verbs: null });
+export const ThreadPlace = createContext<{ verbs: HTMLElement | null }>({ verbs: null });
 
 /** Whose thread is on screen, as `ThreadPage` says it: the face in the band's pill. */
 export const ThreadNamed = createContext<{ entry: RosterEntry } | null>(null);
@@ -33,9 +33,9 @@ export const standingOf = (state: string): string => STANDING[state] ?? `${state
 
 /**
  * A thread's band in the conversation's place, floating as the
- * conversation's is: a round back key to the conversation at the left, the
- * pill with the teammate's face, the thread's title and its kind and standing
- * under it, and at the right its verbs (`children`, wherever the menu keeps
+ * conversation's is: the pill centred as a crumb, the teammate's face and
+ * name the way back to the conversation, then the thread's title and where
+ * it stands (`ThreadCrumb`), and at the right its verbs (`children`, wherever the menu keeps
  * them), clear of the count key that stands over its right end (MenuKey).
  * The kind's word stays the band's heading for a
  * reader, unseen, since the pill says it.
@@ -63,20 +63,14 @@ export function ThreadBand({
 	return (
 		<Band floating>
 			<PillRow
-				left={
-					<>
-						<FloatBack onBack={onBack} />
-						<BandKind kind={kind} state={state} unseen />
-					</>
-				}
+				left={<BandKind kind={kind} state={state} unseen />}
 				pill={
-						<NamePill
-							entry={named?.entry}
-							title={title}
-							line={{ text: `${kind.word} · ${said}`, tone: said === "Needs you" ? "needs" : said === "Failed" ? "danger" : undefined }}
-							hint={place.onPill === undefined ? "Thread" : "Teammate settings"}
-							onPress={place.onPill ?? onBack}
-						/>
+					<ThreadCrumb
+						entry={named?.entry}
+						title={title}
+						standing={{ text: said, tone: said === "Needs you" ? "needs" : said === "Failed" ? "danger" : undefined }}
+						onBack={onBack}
+					/>
 				}
 				right={place.verbs === null ? children : createPortal(children, place.verbs)}
 			/>
@@ -86,8 +80,8 @@ export function ThreadBand({
 
 /**
  * The band's heading on a page: the kind's word alone, starting on the text
- * edge; on a thread, for a reader only (`unseen`), since the pill says it
- * under the thread's title. The state is kept for a reader in the heading's
+ * edge; on a thread, for a reader only (`unseen`), the crumb saying the
+ * thread's title and where it stands. The state is kept for a reader in the heading's
  * name.
  */
 export function BandKind({ kind, state, unseen = false }: { kind: PaneKind; state: string; unseen?: boolean }) {

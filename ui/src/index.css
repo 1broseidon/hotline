@@ -63,7 +63,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -374,10 +374,6 @@
 	}
 	/* A band's quiet facts (a run's step count) are text, not controls: they drag too. */
 	.band-row > .instrument {
-		pointer-events: none;
-	}
-	/* The menu's header is the teammate's face and name, not a control: it drags too. */
-	.band-row > .menu-head {
 		pointer-events: none;
 	}
 	/* ------------------------------------------------------------- refusal
@@ -4437,16 +4433,6 @@
 			transition: none;
 		}
 	}
-	/* The phone's round keys (44pt) at a pointer's 40px. */
-	.lifted-key {
-		display: grid;
-		width: 40px;
-		height: 40px;
-		flex: none;
-		place-items: center;
-		border-radius: 20px;
-		color: var(--ink);
-	}
 	/* The name pill: the face, the name or a thread's title, and what must
 	 * not be missed under it, centred over the column (NamePill.tsx). The
 	 * phone's pill (44pt high, a 32pt face, 17pt name, 12pt line, 6 and 16pt
@@ -4510,6 +4496,82 @@
 	.name-pill-line[data-tone="danger"] {
 		color: var(--danger);
 	}
+	/* A thread's pill is a crumb (ThreadCrumb): the teammate, a key of its
+	 * own inside the pill that goes back to the conversation, then the
+	 * thread's title and where it stands, quieter, on one line. The title
+	 * gives way first, then the name. The pill itself is words, not a key:
+	 * it drags the window, and only the teammate takes a press. */
+	.name-crumb {
+		gap: 6px;
+		padding-left: 4px;
+	}
+	.band-zone > .name-crumb {
+		pointer-events: none;
+	}
+	.name-crumb:hover {
+		background: var(--raised);
+	}
+	.name-crumb-back {
+		display: flex;
+		min-width: 0;
+		max-width: 45%;
+		height: 32px;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		padding: 0 6px 0 2px;
+		border-radius: 16px;
+		color: var(--ink-2);
+		pointer-events: auto;
+		transition: background-color var(--dur-press) var(--ease-out), color var(--dur-press) var(--ease-out);
+	}
+	.name-crumb-back:not(:has(.name-pill-face)) {
+		padding: 0 8px;
+	}
+	.name-crumb-back:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.name-crumb-name {
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--text-lg);
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
+	.name-crumb-sep {
+		flex: none;
+		margin-right: 4px;
+		color: var(--ink-3);
+	}
+	.name-crumb-title {
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--text-lg);
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.name-crumb-standing {
+		flex: none;
+		margin-left: 2px;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.name-crumb-standing[data-tone="needs"] {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.name-crumb-standing[data-tone="danger"] {
+		color: var(--danger);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.name-crumb-back {
+			transition: none;
+		}
+	}
 	/* A floating band (Band floating): no bar behind it, taller for the
 	 * pill and its keys, and its row three places, the pill centred between two sides
 	 * that keep the same room, the window's own controls' included, so it
@@ -4522,9 +4584,15 @@
 	.band-float .band-row {
 		--side: calc(max(var(--lead-room, 0px), var(--controls-room, 0px)) + 44px);
 		display: grid;
-		grid-template-columns: minmax(var(--side), 1fr) minmax(0, max-content) minmax(var(--side), 1fr);
+		/* Each side at least its keys (a thread's verbs), so the pill gives way to
+		 * them, its title shortening, rather than running under them; centred
+		 * whenever both sides fit at the same width. */
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) minmax(min-content, 1fr);
 		gap: 8px;
 		padding: 0 10px;
+	}
+	.band-float .band-row > .band-zone:not(.band-zone-pill) {
+		min-width: var(--side);
 	}
 	.band .band-row > .band-zone {
 		display: flex;
@@ -4586,33 +4654,6 @@
 		font-size: var(--text-lg);
 		font-weight: 600;
 		color: var(--ink);
-	}
-	.menu-head {
-		display: flex;
-		min-width: 0;
-		flex: 1;
-		align-items: center;
-		gap: 10px;
-	}
-	/* The menu's face stands on its rows' edge (the tree's 8px), under which
-	 * THREADS starts: the dock's step gutter had set it 30px further in. */
-	.menu-pane > .band .band-row {
-		padding-left: 8px;
-	}
-	.menu-head-name {
-		min-width: 0;
-		overflow: hidden;
-		font-size: 17px;
-		font-weight: 600;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.menu-head-beat {
-		width: 6px;
-		height: 6px;
-		flex: none;
-		border-radius: 50%;
-		background: var(--accent);
 	}
 	.menu-scroll {
 		min-height: 0;

@@ -120,7 +120,12 @@ fn trajectory_of(call_id: &str) -> Option<&str> {
         .then_some(trajectory)
 }
 
-/// The words of a turn's agent text so far, and when the last of them came.
+/// How much of a turn's last words [`Said`] keeps: the quota message is about
+/// 120 bytes.
+const SAID_KEPT: usize = 512;
+
+/// The last words of a turn's agent text so far, and when the last of them
+/// came.
 #[derive(Debug, Default)]
 pub(super) struct Said {
     text: String,
@@ -134,6 +139,14 @@ impl Said {
             self.text.push('\n');
         }
         self.text.push_str(text);
+        // Only the tail is ever read, so a long turn holds no more than it.
+        if self.text.len() > SAID_KEPT {
+            let mut cut = self.text.len() - SAID_KEPT;
+            while !self.text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.text.drain(..cut);
+        }
         self.at = at;
     }
 
@@ -279,6 +292,30 @@ mod tests {
         let after = format!("Checking the next file.\n{RECORDED}\n");
         assert_eq!(
             quota_reset(&after, at),
+            Some(at + (3 * 3600 + 53 * 60) * 1000)
+        );
+    }
+
+    #[test]
+    fn a_long_turn_ending_in_the_quota_message_keeps_only_its_tail_and_still_reads() {
+        let at = 1_795_212_081_423;
+        let mut said = Said::default();
+        // Several KB of words whose characters are one, two and three bytes
+        // long, so the cut falls inside one of them as the tail moves on.
+        let words = "Checked 日本語 files, é and ✓ done. ";
+        for (step, piece) in std::iter::repeat_n(words, 200).enumerate() {
+            said.add(piece, step == 0, at - 1_000);
+            assert!(said.text.len() <= SAID_KEPT);
+        }
+        for (step, piece) in RECORDED.as_bytes().chunks(40).enumerate() {
+            said.add(std::str::from_utf8(piece).unwrap(), step == 0, at);
+        }
+        let (text, when) = said.take();
+        assert!(text.len() <= SAID_KEPT, "{}", text.len());
+        assert!(text.ends_with(&format!("\n{RECORDED}")), "{text:?}");
+        assert_eq!(when, at);
+        assert_eq!(
+            quota_reset(&text, when),
             Some(at + (3 * 3600 + 53 * 60) * 1000)
         );
     }

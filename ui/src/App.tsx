@@ -519,7 +519,6 @@ export function App() {
 		// Opened from the key, focus goes to the menu's first row once it is drawn.
 		requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${MENU_ID} .menu-row, #${MENU_ID} .menu-back`)?.focus());
 	};
-	const menuKey = (entry: RosterEntry) => <MenuKey entry={entry} roster={roster} current={threadKey(thread)} open={menuShown} onToggle={toggleMenu} />;
 	/* Where the thread in the conversation's place puts its verbs: under the menu's tree, while the menu shows it. */
 	const [verbsSlot, setVerbsSlot] = useState<HTMLDivElement | null>(null);
 
@@ -702,7 +701,11 @@ export function App() {
 				{/* Settings stands where the pane would, so nothing in it opens there. */}
 				<Speakers.Provider value={personaOf}>
 				<OpenFull.Provider value={pane === "settings" ? null : setFull}>
-				<div className="relative flex min-h-0 min-w-0 flex-1">
+				{/* What holds the conversation, or a thread in its place, and the menu:
+				 * the count key stands once in its top-right corner, over whichever
+				 * band is there, and stays put as the menu opens and closes (MenuKey). */}
+				<div className="menu-key-host relative flex min-h-0 min-w-0 flex-1" data-menu-open={menuShown || undefined}>
+				{pane === null && selected !== null && <MenuKey entry={selected} roster={roster} current={threadKey(thread)} open={menuShown} onToggle={toggleMenu} />}
 				{pane === "settings" ? (
 					<Suspense fallback={null}>
 						<Settings
@@ -730,7 +733,6 @@ export function App() {
 				) : selected !== null && thread !== null ? (
 					<ThreadPlace.Provider
 						value={{
-							menuKey: menuKey(selected),
 							verbs: menuShown && page === null ? verbsSlot : null,
 							// In a thread the pill opens the teammate's own page, as the phone's does.
 							onPill: () => openPage({ kind: "settings" }),
@@ -763,7 +765,6 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						menuKey={menuKey(selected)}
 						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint={menuShown ? "Hide menu" : "Show menu"} expanded={menuShown} onPress={toggleMenu} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
@@ -787,7 +788,6 @@ export function App() {
 							width={dockWidth}
 							onWidth={setDockWidth}
 							overlay={menuOverlays}
-							menuKey={menuKey(selected)}
 							verbsSlot={setVerbsSlot}
 							models={models}
 							onSaid={setSaid}
@@ -812,7 +812,6 @@ export function App() {
 										roster={roster}
 										jobs={jobs.filter((job) => job.personaId === selected.persona.id)}
 										models={models}
-										menuKey={menuOverlays ? menuKey(selected) : null}
 										onPage={openPage}
 										onBack={() => setPage(pageBack(page))}
 										onSaid={setSaid}

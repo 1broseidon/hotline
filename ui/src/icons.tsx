@@ -90,10 +90,15 @@ export const SearchIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-/* The conversation's menu: three lines, the last shorter, as the phone's key draws it. */
+/* The conversation's menu: three lines, the last shorter, as the phone's key
+ * draws it. Each line is its own stroke so the key can fold them into an X
+ * while the menu is open (index.css, `.menu-mark`): the last is drawn full
+ * length and dashed short, so it grows to meet the first. */
 export const MenuIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
-		<path d="M2.75 4.25h10.5M2.75 8h10.5M2.75 11.75h6.5" />
+		<path className="menu-mark menu-mark-top" d="M2.75 4.25h10.5" />
+		<path className="menu-mark menu-mark-middle" d="M2.75 8h10.5" />
+		<path className="menu-mark menu-mark-bottom" d="M2.75 11.75h10.5" strokeDasharray="6.5 20" />
 	</Icon>
 );
 

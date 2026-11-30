@@ -33,7 +33,6 @@ export function MenuPageView({
 	roster,
 	jobs,
 	models,
-	menuKey,
 	onPage,
 	onBack,
 	onSaid,
@@ -50,8 +49,6 @@ export function MenuPageView({
 	roster: RosterEntry[];
 	jobs: ScheduledJob[];
 	models: ConfigChoice[];
-	/** The count key, in the page's header where the menu lies over the conversation. */
-	menuKey: ReactNode;
 	/** Opens another page, Back on it coming here. */
 	onPage(next: MenuPage): void;
 	/** Back: the page this one came from, or the menu. */
@@ -73,10 +70,10 @@ export function MenuPageView({
 	useFocusReturn(() => document.getElementById(MENU_ID)?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])"));
 	switch (page.kind) {
 		case "model":
-			return <ModelPageFor entry={entry} models={models} menuKey={menuKey} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
+			return <ModelPageFor entry={entry} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
 			return (
-				<Frame title="Settings" label={`${persona.name}'s settings`} menuKey={menuKey} onBack={onBack}>
+				<Frame title="Settings" label={`${persona.name}'s settings`} onBack={onBack}>
 					<Teammate
 						key={`settings-${persona.id}`}
 						persona={persona}
@@ -111,7 +108,7 @@ export function MenuPageView({
 			);
 		case "threads":
 			return (
-				<Frame title="All threads" label={`${persona.name}'s threads`} menuKey={menuKey} onBack={onBack}>
+				<Frame title="All threads" label={`${persona.name}'s threads`} onBack={onBack}>
 					<AllThreads entry={entry} roster={roster} onOpen={onOpenThread} />
 				</Frame>
 			);
@@ -120,14 +117,12 @@ export function MenuPageView({
 	}
 }
 
-/** A page's header: Back to the menu with the page's title, then the page. */
-function Frame({ title, label, menuKey, onBack, children }: { title: string; label: string; menuKey: ReactNode; onBack(): void; children: ReactNode }) {
+/** A page's header: Back to the menu with the page's title, then the page. The menu's key stands over its right end (MenuKey). */
+function Frame({ title, label, onBack, children }: { title: string; label: string; onBack(): void; children: ReactNode }) {
 	return (
 		<section className="menu-page" aria-label={label}>
 			<Band>
 				<PageBack onBack={onBack} title={title} />
-				<span className="min-w-0 flex-1" />
-				{menuKey}
 			</Band>
 			{children}
 		</section>
@@ -135,7 +130,7 @@ function Frame({ title, label, menuKey, onBack, children }: { title: string; lab
 }
 
 /** The Model page: what the band's pill held, read fresh as it opens. */
-function ModelPageFor({ entry, models, menuKey, onBack, onSaid, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; menuKey: ReactNode; onBack(): void; onSaid(said: string | null): void; onProviders(): void }) {
+function ModelPageFor({ entry, models, onBack, onSaid, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onBack(): void; onSaid(said: string | null): void; onProviders(): void }) {
 	const { choices, extra } = useModelChoices({ entry, models, onSaid, onAddAccount: onProviders });
 	const personaId = entry.persona.id;
 	// The agents' lists fill in later; the plan named beside the agent is read again when a few minutes old.
@@ -143,7 +138,7 @@ function ModelPageFor({ entry, models, menuKey, onBack, onSaid, onProviders }: {
 		refreshRoomRead("backends.list");
 		void wire.command("plan.refresh", { personaId }).catch(() => {});
 	}, [personaId]);
-	return <ModelPage {...choices} extra={extra} menuKey={menuKey} onBack={onBack} />;
+	return <ModelPage {...choices} extra={extra} onBack={onBack} />;
 }
 
 /** Every thread of the teammate, its filters and search: what the menu's tree leaves out. */

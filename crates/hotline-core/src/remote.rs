@@ -211,8 +211,8 @@ pub struct Remote {
     /// with the message's digest and where the call working on it answers,
     /// so a duplicate neither sends twice nor goes unanswered.
     sending: Mutex<HashMap<String, InFlight>>,
-    /// Changes phones' wires took, by phone and command digest, so a retry neither reruns nor goes unanswered.
-    taken: Mutex<HashMap<String, Taken>>,
+    /// Changes going now for phones, by phone and command digest, so a retry while one goes joins it.
+    taken: Mutex<HashMap<String, tokio::sync::watch::Receiver<Option<Answer>>>>,
     /// The desk behind this Remote's wire, computer and link: absent on a
     /// server that runs only a relay (ADR 0006), whose room is never opened.
     agents: Option<Agents>,
@@ -309,27 +309,17 @@ async fn joined(
     }
 }
 /// How long an unheard change's reply is kept for the phone's retry.
-const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(600);
-/// Where a taken change's reply frame is published, and since when it is kept unheard.
-struct Taken {
-    answer: tokio::sync::watch::Receiver<Option<Answer>>,
-    kept_since: Option<std::time::Instant>,
-}
-/// A change being made for a phone; dropped unfinished, nothing is kept and a waiting retry makes it itself.
+/// A change being made for a phone; dropped unfinished, a waiting retry makes it itself.
 pub(crate) struct Change {
     remote: Arc<Remote>,
     key: String,
     answer: tokio::sync::watch::Sender<Option<Answer>>,
 }
 impl Change {
-    /// Answers any waiting retry, and keeps the reply for the next one when its wire could not hear it.
-    pub(crate) fn finish(self, reply: Value, heard: bool) {
+    /// Answers any waiting retry; finished, the same command again is a new change.
+    pub(crate) fn finish(self, reply: Value) {
         let mut taken = lock(&self.remote.taken);
-        if heard {
-            taken.remove(&self.key);
-        } else if let Some(change) = taken.get_mut(&self.key) {
-            change.kept_since = Some(std::time::Instant::now());
-        }
+        taken.remove(&self.key);
         self.answer.send_replace(Some(Ok(reply)));
         drop(taken);
     }
@@ -580,7 +570,7 @@ impl Phone {
             .unwrap_or_else(|_| Ok(json!({"state":"unknown"})))
     }
 
-    /// Takes a change by its frame, which has no id of its own; `Err` is the answer in its place, kept or refused.
+    /// Takes a change by its frame, which has no id of its own; `Err` is a waiting retry's answer, or a refusal.
     pub(crate) async fn take(&self, frame: &Value) -> Result<Change, Answer> {
         let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
         let key = format!(
@@ -592,58 +582,22 @@ impl Phone {
         loop {
             let going = {
                 let mut taken = lock(&self.remote.taken);
-                taken.retain(|_, change| {
-                    change
-                        .kept_since
-                        .is_none_or(|since| since.elapsed() < KEPT_FOR)
-                });
-                match taken.get(&key) {
-                    // Kept and published under this same lock, so the reply is there.
-                    Some(change) if change.kept_since.is_some() => {
-                        let kept = change.answer.borrow().clone();
-                        taken.remove(&key);
-                        return Err(kept.unwrap_or_else(|| Err(STILL_CHANGING.into())));
+                if let Some(going) = taken.get(&key) {
+                    going.clone()
+                } else {
+                    if taken.keys().filter(|key| key.starts_with(&mine)).count() >= TAKEN_MAX {
+                        return Err(Err(TOO_MANY_CHANGES.into()));
                     }
-                    Some(change) => change.answer.clone(),
-                    None => {
-                        let going = taken
-                            .iter()
-                            .filter(|(key, change)| {
-                                key.starts_with(&mine) && change.kept_since.is_none()
-                            })
-                            .count();
-                        if going >= TAKEN_MAX {
-                            return Err(Err(TOO_MANY_CHANGES.into()));
-                        }
-                        // A kept reply answers only a retry, not a repeat after another change.
-                        taken.retain(|key, change| {
-                            !key.starts_with(&mine) || change.kept_since.is_none()
-                        });
-                        let (answer, answered) = tokio::sync::watch::channel(None);
-                        taken.insert(
-                            key.clone(),
-                            Taken {
-                                answer: answered,
-                                kept_since: None,
-                            },
-                        );
-                        return Ok(Change {
-                            remote: self.remote.clone(),
-                            key,
-                            answer,
-                        });
-                    }
+                    let (answer, answered) = tokio::sync::watch::channel(None);
+                    taken.insert(key.clone(), answered);
+                    return Ok(Change {
+                        remote: self.remote.clone(),
+                        key,
+                        answer,
+                    });
                 }
             };
             if let Some(answer) = joined(going, STILL_CHANGING).await {
-                let mut taken = lock(&self.remote.taken);
-                // Heard by this retry, so a later repeat is a new change.
-                if taken
-                    .get(&key)
-                    .is_some_and(|change| change.kept_since.is_some())
-                {
-                    taken.remove(&key);
-                }
                 return Err(answer);
             }
         }

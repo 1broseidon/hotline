@@ -87,6 +87,8 @@ impl Harness {
                     sent: std::sync::atomic::AtomicUsize::new(0),
                     held: std::sync::Mutex::new(None),
                     reattached: std::sync::Mutex::new(Vec::new()),
+                    cancels: std::sync::atomic::AtomicUsize::new(0),
+                    on_cancel: std::sync::Mutex::new(None),
                     infos: broadcast::channel(16).0,
                     deltas: broadcast::channel(16).0,
                     browser: FakeBrowser::default(),
@@ -268,6 +270,10 @@ struct Computered {
     held: std::sync::Mutex<Option<Arc<Held>>>,
     /// The teammates a change placed a restart for, in order.
     reattached: std::sync::Mutex<Vec<String>>,
+    /// How many times the person's Stop reached the room.
+    cancels: std::sync::atomic::AtomicUsize,
+    /// Run once in the very poll a Stop reaches the room, to cut its wire before it can hear.
+    on_cancel: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     browser: FakeBrowser,
@@ -442,6 +448,12 @@ impl RoomHandle for Computered {
             .await
     }
     fn cancel(&self, persona_id: &str) -> Result<(), String> {
+        self.cancels
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let cut = self.on_cancel.lock().unwrap().take();
+        if let Some(cut) = cut {
+            cut();
+        }
         self.desk.cancel(persona_id)
     }
     async fn set_model(&self, persona_id: &str, model_id: &str) -> Result<SessionInfo, String> {

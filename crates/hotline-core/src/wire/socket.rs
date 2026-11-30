@@ -519,9 +519,9 @@ async fn run_command(
     };
     let change = match taken {
         Ok(change) => change,
-        Err(Ok(mut kept)) => {
-            kept["id"] = json!(id);
-            let _ = sender.send(kept.to_string());
+        Err(Ok(mut joined)) => {
+            joined["id"] = json!(id);
+            let _ = sender.send(joined.to_string());
             return;
         }
         Err(Err(refused)) => return reply(sender, id, Err(refused)),
@@ -546,8 +546,8 @@ async fn run_command(
             () = given_up => return,
             answer = scoped(seat, &sender, work) => answer,
         };
-        let heard = !sender.cancel.is_cancelled() && sender.send(answer.to_string()).is_ok();
-        change.finish(answer, heard);
+        let _ = sender.send(answer.to_string());
+        change.finish(answer);
     });
     // A phone put away mid-change must not leave it half-made: closing ends the wait, not the change.
     tokio::select! {

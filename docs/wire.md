@@ -49,14 +49,15 @@ have sixteen going at once, a seventeenth refused before it starts with
 moment." Already dispatched effects are never rolled back.
 
 A change carries no id of its own, so the same command with the same
-params from the same device is taken as its retry: while the first is still
-going it waits up to 12 s for that one's answer and gives it, and past that
-is refused with "Your desktop is still making this change."; once the first
-has finished with its wire gone, the retry is answered from what it got, for
-up to ten minutes and only until that device asks for another change. A
-retry never runs a change twice; the same command asked again after its
-answer was heard is a new change. Subscriptions are aborted when the seat
-ends, including when its ordered worker is still awaiting a command.
+params from the same device, while the first is still going, is taken as
+its retry: it waits up to 12 s for that one's answer and gives it, and past
+that is refused with "Your desktop is still making this change.", running
+nothing. Once the first has finished, the same command again is always a
+new change, whether or not its answer was heard: a second Stop stops the
+turn a later message started. Nothing is kept for a change once it ends; a
+device that missed the answer reads what it left. Subscriptions are aborted
+when the seat ends, including when its ordered worker is still awaiting a
+command.
 
 A frame with no `id` is dropped. `id` is a JSON number (`i64`).
 

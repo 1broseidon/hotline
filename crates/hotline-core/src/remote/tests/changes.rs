@@ -110,12 +110,12 @@ async fn a_computer_turned_off_from_a_phone_put_away_mid_stop_still_places_the_t
         room.reattached.lock().unwrap().len() > restarts
     })
     .await;
-    // Back on the desk, the phone's retry hears what the first got.
+    // Back on the desk, Off again is a new change that finds the computer off and takes nothing.
     let mut back = wire(&h, &grant).await;
     let again = asked(&mut back, off).await;
     assert_eq!(again["ok"], true, "{again}");
     assert_eq!(again["result"]["computer"]["enabled"], false, "{again}");
-    assert_eq!(held.entries(), 1, "the retry turned the computer off again");
+    assert_eq!(held.entries(), 1);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
 
@@ -127,18 +127,26 @@ async fn a_secret_written_from_a_phone_put_away_mid_hand_over_is_still_handed_ov
     let held = room.hold();
     let write =
         json!({"id":1,"cmd":"secrets.set","params":{"name":"SHOP_KEY","value":"shop-key-one"}});
-    held_at(&mut phone, &held, write.clone()).await;
+    held_at(&mut phone, &held, write).await;
     put_away(&h, phone).await;
     held.release.cancel();
     assert!(
         went_on(&held).await,
         "the secret's hand-over was dropped with the wire: running computers keep the old value"
     );
+    // The next wire reads what the first write left.
     let mut back = wire(&h, &grant).await;
-    let again = asked(&mut back, write).await;
-    assert_eq!(again["ok"], true, "{again}");
-    assert_eq!(again["result"]["name"], "SHOP_KEY", "{again}");
-    assert_eq!(held.entries(), 1, "the retry wrote the secret again");
+    let listed = asked(&mut back, json!({"id":1,"cmd":"secrets.list"})).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert!(
+        listed["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|secret| secret["name"] == "SHOP_KEY"),
+        "{listed}"
+    );
+    assert_eq!(held.entries(), 1);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
 
@@ -149,18 +157,14 @@ async fn a_passkey_approved_from_a_companion_put_away_mid_answer_is_still_answer
     let mut phone = wire(&h, &grant).await;
     let held = room.hold();
     let approve = json!({"id":1,"cmd":"secrets.passkey.answer","params":{"personaId":"ada","askId":"ask-1","approved":true}});
-    held_at(&mut phone, &held, approve.clone()).await;
+    held_at(&mut phone, &held, approve).await;
     put_away(&h, phone).await;
     held.release.cancel();
     assert!(
         went_on(&held).await,
         "the passkey answer was dropped with the wire, leaving the request answering for good"
     );
-    let mut back = wire(&h, &grant).await;
-    let again = asked(&mut back, approve).await;
-    assert_eq!(again["ok"], true, "{again}");
-    assert_eq!(again["result"]["state"], "approved", "{again}");
-    assert_eq!(held.entries(), 1, "the retry answered the passkey again");
+    assert_eq!(held.entries(), 1);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
 
@@ -183,6 +187,7 @@ async fn an_owner_phone_moving_remote_to_one_address_finds_it_listening_there_on
         },
     )
     .await;
+    // Asked again, it is a new change that finds Remote already there.
     let mut back = wire(&h, &grant).await;
     let again = asked(&mut back, configure).await;
     assert_eq!(again["ok"], true, "{again}");
@@ -191,7 +196,8 @@ async fn an_owner_phone_moving_remote_to_one_address_finds_it_listening_there_on
 }
 
 #[tokio::test]
-async fn a_retry_while_the_first_change_is_still_going_waits_for_it_and_nothing_runs_twice() {
+async fn a_retry_while_the_first_change_is_still_going_waits_for_it_and_runs_nothing_while_it_goes()
+{
     let (h, room) = Harness::with_computer().await;
     let grant = h.pair().await;
     let mut phone = wire(&h, &grant).await;
@@ -215,16 +221,11 @@ async fn a_retry_while_the_first_change_is_still_going_waits_for_it_and_nothing_
     assert_eq!(held.entries(), 1, "the retry ran the change a second time");
     held.release.cancel();
     until("the first write went on", || held.done() == 1).await;
-    let mut asked_again = write.clone();
-    asked_again["id"] = json!(2);
-    let again = asked(&mut back, asked_again).await;
-    assert_eq!(again["ok"], true, "{again}");
-    assert_eq!(again["result"]["name"], "SHOP_KEY", "{again}");
-    assert_eq!(held.entries(), 1, "the retry ran the change a second time");
-    // Heard once, the same words again are a new change.
+    // Finished, the same command again is a new change, heard or not.
     let mut new = write;
-    new["id"] = json!(3);
-    assert_eq!(asked(&mut back, new).await["ok"], true);
+    new["id"] = json!(2);
+    let again = asked(&mut back, new).await;
+    assert_eq!(again["ok"], true, "{again}");
     assert_eq!(held.entries(), 2);
     h.remote.configure(false, network::ALL).await.unwrap();
 }
@@ -322,5 +323,53 @@ async fn a_change_still_going_after_its_wire_closed_ends_when_its_phone_is_unpai
         .expect("a change outlived the revoke of the phone that asked for it");
     held.release.cancel();
     assert_eq!(held.done(), 0);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stop_pressed_again_after_a_stop_its_phone_never_heard_stops_again() {
+    let (h, room) = Harness::with_computer().await;
+    let grant = h.pair().await;
+    let mut phone = wire(&h, &grant).await;
+    let ada = teammate(&mut phone, "Ada").await;
+    // The phone locked as Stop lands: its wire is cut before the answer, and a fresh pairing token lets it back.
+    let (remote, id) = (h.remote.clone(), grant.id.clone());
+    *room.on_cancel.lock().unwrap() = Some(Box::new(move || {
+        let mut s = lock(&remote.state);
+        if let Some(token) = s.devices.remove(&id) {
+            token.cancel();
+        }
+        let fresh = s.cancel.child_token();
+        s.devices.insert(id, fresh);
+    }));
+    let stop = json!({"id":1,"cmd":"session.cancel","params":{"personaId":ada}});
+    send(&mut phone, stop.clone()).await;
+    sealed_network::closed(&mut phone.socket).await;
+    assert_eq!(room.cancels.load(Ordering::SeqCst), 1);
+    drop(phone);
+    until("the desk let the wire go", || {
+        h.remote.admission.counts() == (0, 0)
+    })
+    .await;
+    // Back later: a new message starts a new turn, and Stop is pressed again.
+    let (entered, release) = (CancellationToken::new(), CancellationToken::new());
+    release.cancel();
+    *room.send_gate.lock().unwrap() = Some((entered, release));
+    let mut back = wire(&h, &grant).await;
+    let said = asked(
+        &mut back,
+        json!({"id":1,"cmd":"mobile.prompt","params":{"operationId":Uuid::new_v4(),"personaId":ada,"text":"hello","attachmentIds":[]}}),
+    )
+    .await;
+    assert_eq!(said["result"]["state"], "accepted", "{said}");
+    let mut again = stop;
+    again["id"] = json!(2);
+    // No session behind the fake send, so the room's count is what says the Stop ran.
+    asked(&mut back, again).await;
+    assert_eq!(
+        room.cancels.load(Ordering::SeqCst),
+        2,
+        "the second Stop was answered from the first and did not stop"
+    );
     h.remote.configure(false, network::ALL).await.unwrap();
 }

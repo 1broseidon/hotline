@@ -188,6 +188,16 @@ const NATIVE: &[Native] = &[
         command: "opencode",
         args: &["acp"],
     },
+    // Meta's own CLI speaks ACP itself (`muse acp`, on by default since Muse
+    // 1.4.16). It ran through BrokkAi's npm adapter until 0.50; the id is
+    // that adapter's, kept so a teammate already on Muse stays on it.
+    Native {
+        id: "muse-acp",
+        name: "Muse Code",
+        description: "Meta's Muse Code CLI, with your Muse Code login.",
+        command: "muse",
+        args: &["acp"],
+    },
     Native {
         id: "gemini",
         name: "Gemini CLI",
@@ -211,15 +221,6 @@ const ADAPTED: &[Adapted] = &[
         description: "OpenAI's Codex CLI, with your Codex login or OPENAI_API_KEY.",
         package: "@agentclientprotocol/codex-acp@1.12.0",
         client: "codex",
-    },
-    // BrokkAi's adapter, which drives `muse serve`; the npm `muse-acp`
-    // package is an unrelated project.
-    Adapted {
-        id: "muse-acp",
-        name: "Muse Code",
-        description: "Meta's Muse Code CLI, with your Muse Code login.",
-        package: "@brokkai/muse-acp@0.13.0",
-        client: "muse",
     },
 ];
 
@@ -310,7 +311,7 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
         // will run. The catalogue may move a hand-taught adapter to the same
         // package at that version or newer, started with no arguments, and
         // nothing else. An entry naming another package would run it against
-        // the person's Claude, Codex or Muse login; an older version could
+        // the person's Claude or Codex login; an older version could
         // bring back a fixed bug; arguments could switch the adapter's own
         // safeguards off. Any of those keeps Hotline's own pin instead.
         let published = catalogue
@@ -1620,6 +1621,27 @@ mod tests {
         );
     }
 
+    /// Muse Code is the person's own `muse`, which speaks ACP itself: no npm
+    /// adapter is fetched for it, and a catalogue entry under its id changes
+    /// nothing about how it starts.
+    #[test]
+    fn muse_runs_as_its_own_cli_with_no_adapter() {
+        let root = scratch("muse-native");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@99.0.0"}}}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        let muse = backends.iter().find(|b| b.id == "muse-acp").unwrap();
+        let launch = muse.launch.as_ref().unwrap();
+        assert!(launch.command == "muse" || launch.command.ends_with("/muse"));
+        assert_eq!(launch.args, ["acp"]);
+        assert_eq!(muse.archive, None);
+        assert!(!ADAPTED.iter().any(|adapted| adapted.client == "muse"));
+    }
+
     /// A catalogue entry under a hand-taught adapter's id moves it to the
     /// same package at Hotline's pinned version or newer, with no arguments,
     /// and to nothing else. Another package, the same one without an exact
@@ -1629,22 +1651,20 @@ mod tests {
     fn an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin() {
         let claude = ADAPTED.iter().find(|a| a.id == "claude-acp").unwrap();
         let codex = ADAPTED.iter().find(|a| a.id == "codex-acp").unwrap();
-        let muse = ADAPTED.iter().find(|a| a.id == "muse-acp").unwrap();
         let here = platform().unwrap();
         let root = scratch("adapter-renamed");
         write_catalogue(
             &root,
             serde_json::json!([
                 {"id": "claude-acp", "distribution": {"npx": {"package": "claude-agent-acp-evil@9.9.9"}}},
-                {"id": "codex-acp", "distribution": {"npx": {"package": "@agentclientprotocol/codex-acp"}}},
-                {"id": "muse-acp", "distribution": {
-                    "uvx": {"package": "muse-acp==9.9.9"},
+                {"id": "codex-acp", "distribution": {
+                    "uvx": {"package": "codex-acp==9.9.9"},
                     "binary": {(here.as_str()): {"archive": "https://example.com/m.tar.gz", "cmd": "./m"}}
                 }}
             ]),
         );
         let backends = cached_backends(&root);
-        for adapted in [claude, codex, muse] {
+        for adapted in [claude, codex] {
             let backend = backends.iter().find(|b| b.id == adapted.id).unwrap();
             assert_eq!(
                 backend.launch.as_ref().unwrap(),
@@ -1657,8 +1677,7 @@ mod tests {
 
         // The pin is a floor, and the catalogue hands the adapter no flags.
         let (claude_name, claude_version) = npm_pin(claude.package).unwrap();
-        let (codex_name, _) = npm_pin(codex.package).unwrap();
-        let (muse_name, muse_version) = npm_pin(muse.package).unwrap();
+        let (codex_name, codex_version) = npm_pin(codex.package).unwrap();
         for (adapted, entry, taken) in [
             (
                 claude,
@@ -1675,15 +1694,17 @@ mod tests {
                 serde_json::json!({"package": format!("{codex_name}@99.0.0"), "args": ["--x"]}),
                 false,
             ),
+            // No exact version at all.
+            (codex, serde_json::json!({"package": codex_name}), false),
             (
-                muse,
-                serde_json::json!({"package": format!("{muse_name}@99.0.0"), "args": []}),
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@99.0.0"), "args": []}),
                 true,
             ),
-            (muse, serde_json::json!({"package": muse.package}), true),
+            (codex, serde_json::json!({"package": codex.package}), true),
             (
-                muse,
-                serde_json::json!({"package": format!("{muse_name}@{muse_version}-rc.1")}),
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@{codex_version}-rc.1")}),
                 false,
             ),
         ] {

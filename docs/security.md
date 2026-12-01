@@ -2876,7 +2876,9 @@ directory, granted to it as one more read-only extra folder.
     such as `latest`, a URL, a git, GitHub or file spec, or anything
     starting with `-` is refused, and the agent is listed as unavailable
     rather than started any other way.
-  - Claude Code, Codex and Muse run through adapters Hotline pins by hand.
+  - Claude Code and Codex run through adapters Hotline pins by hand.
+    (Muse Code ran through a third party's adapter until 0.50; it now runs
+    as the person's own installed `muse`, which speaks ACP itself.)
     Hotline's pin is a floor, the oldest version it will run. The
     registry's entry under that id is used only when it names the same npm
     package, at an exact version at or above the pin, with no arguments.

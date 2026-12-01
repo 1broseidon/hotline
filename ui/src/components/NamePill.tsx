@@ -84,8 +84,10 @@ export function NamePill({
 }
 
 /**
- * A thread's pill, as a crumb (owner, 2026-11-30): the teammate's face and
- * name, the way back to the conversation, then the thread's title and where
+ * A thread's pill, as a crumb (owner, 2026-11-30): an arrow, the teammate's
+ * face and name, together the way back to the conversation (the arrow says
+ * so: a face and a name alone did not read as a key, owner 2026-12-01), then
+ * the thread's title and where
  * it stands, quieter, on one line, the title giving way first. Only the
  * teammate takes a press; the rest is words, and drags the window as the
  * band's empty room does.
@@ -96,7 +98,7 @@ export function ThreadCrumb({
 	standing,
 	onBack,
 }: {
-	/** Whose thread it is; a thread drawn with no teammate named has an arrow back instead. */
+	/** Whose thread it is; a thread drawn with no teammate named has the arrow back alone. */
 	entry?: RosterEntry | undefined;
 	title: string;
 	standing: PillLine;
@@ -107,7 +109,8 @@ export function ThreadCrumb({
 	return (
 		<div className="lifted name-pill name-crumb">
 			<button type="button" className="name-crumb-back" title="Back to conversation" aria-label="Back to conversation" onClick={onBack}>
-				{entry !== undefined ? (
+				<ArrowLeftIcon className="name-crumb-arrow" />
+				{entry !== undefined && (
 					<>
 						<span className="name-pill-face">
 							<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
@@ -115,8 +118,6 @@ export function ThreadCrumb({
 						</span>
 						<span className="name-crumb-name">{entry.persona.name}</span>
 					</>
-				) : (
-					<ArrowLeftIcon />
 				)}
 			</button>
 			<span aria-hidden="true" className="name-crumb-sep">

@@ -92,6 +92,8 @@ describe("the pill", () => {
 		expect(back.getAttribute("aria-label")).toBe("Back to conversation");
 		expect(back.title).toBe("Back to conversation");
 		expect(back.querySelector(".avatar")).not.toBeNull();
+		// An arrow leads the key, before the face: it says this is the way back.
+		expect(back.firstElementChild?.classList.contains("name-crumb-arrow")).toBe(true);
 		expect(crumb.querySelectorAll("button")).toHaveLength(1);
 		expect(crumb.querySelector(".name-crumb-title")?.textContent).toBe("Reschedule the dentist");
 		expect(crumb.querySelector(".name-crumb-standing")?.getAttribute("data-tone")).toBe("needs");

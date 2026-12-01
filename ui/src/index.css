@@ -4507,8 +4507,20 @@
 	 * gives way first, then the name. The pill itself is words, not a key:
 	 * it drags the window, and only the teammate takes a press. */
 	.name-crumb {
+		min-width: 0;
+		max-width: 100%;
 		gap: 6px;
 		padding-left: 2px;
+		/* The last resort in a window too narrow for it: cut, never printed over itself. */
+		overflow: hidden;
+	}
+	.name-crumb-arrow {
+		flex: none;
+		margin-left: 6px;
+		color: var(--ink-3);
+	}
+	.name-crumb-back:hover .name-crumb-arrow {
+		color: var(--ink);
 	}
 	.band-zone > .name-crumb {
 		pointer-events: none;
@@ -4518,10 +4530,12 @@
 	}
 	.name-crumb-back {
 		display: flex;
-		min-width: 0;
-		max-width: 45%;
+		/* Short of room the name goes first, whole, leaving the arrow and the
+		 * face: the thread's title says more than a letter of the name. */
+		min-width: 54px;
+		overflow: hidden;
 		height: var(--key);
-		flex: none;
+		flex: 0 100000 auto;
 		align-items: center;
 		gap: 7px;
 		padding: 0 6px 0 2px;
@@ -4542,7 +4556,7 @@
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 500;
-		text-overflow: ellipsis;
+		text-overflow: clip;
 		white-space: nowrap;
 	}
 	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
@@ -4552,7 +4566,9 @@
 		color: var(--ink-3);
 	}
 	.name-crumb-title {
-		min-width: 0;
+		/* After the name it gives way, down to a few letters; where it stands is said whole. */
+		flex: 0 1000 auto;
+		min-width: 4ch;
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 600;
@@ -4561,6 +4577,7 @@
 	}
 	.name-crumb-standing {
 		flex: none;
+		white-space: nowrap;
 		margin-left: 2px;
 		font-size: var(--text-sm);
 		color: var(--ink-3);
@@ -4598,6 +4615,14 @@
 	}
 	.band-float .band-row > .band-zone:not(.band-zone-pill) {
 		min-width: var(--side);
+	}
+	/* Where the page draws the window's controls (Linux, Windows) the right
+	 * side holds 138px of them: the left does not mirror that, or a thread's
+	 * title has no room left in a narrow window. The pill stays centred while
+	 * both sides fit and leans left when they do not. */
+	html[data-platform="linux"] .band-float .band-row > .band-zone-left,
+	html[data-platform="windows"] .band-float .band-row > .band-zone-left {
+		min-width: calc(var(--lead-room, 0px) + 44px);
 	}
 	.band .band-row > .band-zone {
 		display: flex;

@@ -312,14 +312,15 @@ function MenuRoot({
 					</ul>
 				</nav>
 			</Scroll>
-			{/* What runs the teammate and how much of it is left are one subject: the Model row stands
-			    pinned at the foot, just above the plan's meters (owner, 2026-12-01). */}
+			{/* What runs the teammate and how much of it is left are one subject: the Model row is the
+			    last thing in the menu, always in the same place whether or not the plan has a reading, with the
+			    plan's meters just above it (owner, 2026-12-01). */}
 			<div className="menu-foot">
-				<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
 				<PlanGauge
 					plan={session.planUsage}
 					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
 				/>
+				<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
 			</div>
 		</>
 	);

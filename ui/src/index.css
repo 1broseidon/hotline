@@ -4278,6 +4278,22 @@
 	.model-add .model-page-check {
 		color: var(--ink-2);
 	}
+	/* Change agent pinned at the Model page's foot: its words are never cut,
+	 * and the marks of the agents it leads to stand before its chevron. */
+	.model-foot {
+		padding: 8px 8px 12px;
+	}
+	.model-change .model-page-name {
+		flex: 1 0 auto;
+		overflow: visible;
+	}
+	.model-change-marks {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		color: var(--ink-2);
+	}
 	.model-page-name {
 		min-width: 0;
 		flex: 1;

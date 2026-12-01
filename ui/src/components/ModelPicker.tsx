@@ -38,7 +38,7 @@ const MORE_AGENTS = "__more__";
 const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "cursor", "grok-build"];
 
 /** How many of the agent's models the menu lists before More models. */
-const SHOWN_MODELS = 5;
+const SHOWN_MODELS = 10;
 
 type Effort = { value: string; choices: ConfigChoice[] };
 
@@ -101,16 +101,18 @@ function rowOf(rows: AccountRow[], modelId: string): AccountRow | undefined {
 }
 
 /**
- * What Change agent hints at: the first two ready agents by their first
- * word ("Claude", "Grok"), "API" for the accounts, and an ellipsis when the
- * list holds more.
+ * What Change agent shows of where it leads: the marks of up to three other
+ * agents that are ready here, each maker once (owner, 2026-12-01: icons, not
+ * a list of names that cut the key's own words short). The desk does not
+ * say which were used last, so they are the first ready ones in the list's order.
  */
-function changeHint(others: AccountRow[]): string {
-	const ready = others.filter((row) => row.agent !== undefined && row.agent !== MORE_AGENTS && row.unavailable === undefined);
-	const names = ready.slice(0, 2).map((row) => row.name.replace(/^Google /, "").split(" ")[0]!);
-	if (others.some((row) => row.agent === undefined)) names.push("API");
-	const more = ready.length > 2 || others.some((row) => row.agent === MORE_AGENTS || row.unavailable !== undefined);
-	return names.length === 0 ? "" : `${names.join(", ")}${more ? "…" : ""}`;
+function changeMarks(others: AccountRow[]): string[] {
+	const marks: string[] = [];
+	for (const row of others) {
+		if (row.agent === undefined || row.agent === MORE_AGENTS || row.unavailable !== undefined || row.mark === null) continue;
+		if (!marks.includes(row.mark)) marks.push(row.mark);
+	}
+	return marks.slice(0, 3);
 }
 
 /**
@@ -496,17 +498,6 @@ export function ModelPage({
 									<ChevronRightIcon className="model-page-chevron" />
 								</button>
 							)}
-							{changes && (
-								<>
-									<hr className="menu-rule" />
-									<button type="button" className="model-page-row model-change" onClick={() => setLevel({ kind: "agents" })}>
-										<SwapIcon className="model-page-check" />
-										<span className="model-page-name">Change agent</span>
-										{changeHint(elsewhere) !== "" && <span className="model-page-hint">{changeHint(elsewhere)}</span>}
-										<ChevronRightIcon className="model-page-chevron" />
-									</button>
-								</>
-							)}
 							{extra}
 						</>
 					)}
@@ -564,6 +555,24 @@ export function ModelPage({
 					)}
 				</div>
 			</Scroll>
+			{/* Change agent stands pinned at the page's foot, where the menu's Model row was pressed
+			    (owner, 2026-12-01): the way on is under the pointer, and the models fill the room above it. */}
+			{level.kind === "main" && changes && (
+				<div className="menu-foot model-foot">
+					<button type="button" className="model-page-row model-change" onClick={() => setLevel({ kind: "agents" })}>
+						<SwapIcon className="model-page-check" />
+						<span className="model-page-name">Change agent</span>
+						{changeMarks(elsewhere).length > 0 && (
+							<span className="model-change-marks" aria-hidden="true">
+								{changeMarks(elsewhere).map((mark) => (
+									<Mark key={mark} id={mark} size={14} />
+								))}
+							</span>
+						)}
+						<ChevronRightIcon className="model-page-chevron" />
+					</button>
+				</div>
+			)}
 		</section>
 	);
 }

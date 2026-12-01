@@ -375,6 +375,7 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
         .await
         .map(|mut offer| {
             super::modes::add(backend_id, &mut offer.modes);
+            super::efforts::add(backend_id, &mut offer.configs, None);
             offer
         });
     keep_look(root, backend_id, looked)

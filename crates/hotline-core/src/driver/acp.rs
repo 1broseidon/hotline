@@ -32,6 +32,7 @@ mod auth;
 pub(crate) mod briefing;
 pub(crate) mod catalog;
 mod compaction;
+pub mod efforts;
 mod install;
 mod live;
 pub mod models;
@@ -468,7 +469,11 @@ impl ChildAgent {
         if self.live.notice().is_some() {
             return Ok(());
         }
-        for config in configs {
+        // A launch effort came back with the start itself.
+        for config in configs
+            .into_iter()
+            .filter(|config| !efforts::relaunches(&self.backend_id, &config.id))
+        {
             if let Some(value) = config.current_id {
                 self.set_config(&config.id, &value).await?;
             }
@@ -624,6 +629,12 @@ impl Driver for ChildAgent {
             &self.backend_id,
             persona.mode_id.as_deref(),
             registry::launch(&self.root, &self.backend_id)?,
+        );
+        let launch = efforts::launch_for(
+            &self.backend_id,
+            persona.effort_id.as_deref(),
+            efforts::listed_by_agent(models::offer(&self.root, &self.backend_id).as_ref()),
+            launch,
         );
         *lock(&self.launch) = Some(launch.clone());
         *lock(&self.persona) = Some(persona.clone());
@@ -1037,6 +1048,11 @@ impl Driver for ChildAgent {
 
     async fn set_config(&self, config_id: &str, value: &str) -> Result<DriverInfo, String> {
         self.check_capability()?;
+        // A setting of the launch is not the session's to take: it is
+        // changed by starting again (`efforts.rs`), never sent to the agent.
+        if efforts::relaunches(&self.backend_id, config_id) {
+            return Err("That setting takes effect when the agent starts again.".to_string());
+        }
         ChildAgent::set_config(self, config_id, value).await
     }
 

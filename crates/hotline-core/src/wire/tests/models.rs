@@ -1424,3 +1424,88 @@ async fn a_live_cursor_teammate_moving_into_run_everything_is_started_again() {
     let kept = room::roster(&log).into_iter().next().unwrap();
     assert_eq!(kept.mode_id.as_deref(), Some("plan"));
 }
+
+/// Muse's effort is a launch setting, not one of its session's: at rest a
+/// level is kept for its next start, live a change keeps it and starts the
+/// session again, never set on the session; a level outside Muse's tiers is
+/// refused, and an agent not offered it cannot set it.
+#[tokio::test]
+async fn a_muse_teammate_changing_effort_is_started_again_at_it() {
+    use crate::driver::acp::efforts::{AUTO, LAUNCH_EFFORT, add};
+    let mut configs = Vec::new();
+    add("muse-acp", &mut configs, None);
+    let offer = crate::contract::BackendOffer {
+        configs: configs.clone(),
+        ..Default::default()
+    };
+    let quiet = Arc::new(Quiet::new().offering("muse-acp", offer));
+    let (_root, log, port) = door_with("muse-launch-effort", quiet.clone());
+    let mut socket = desk(port).await;
+    let mo = create_on(&mut socket, 1, "Mo", "muse-acp").await;
+    let mo = mo["id"].as_str().unwrap();
+    let set = |value: &str| json!({ "personaId": mo, "configId": LAUNCH_EFFORT, "value": value });
+    let kept = || room::roster(&log).into_iter().next().unwrap().effort_id;
+    let effort_of = |answer: &Value| {
+        answer["result"]["configs"]
+            .as_array()
+            .and_then(|configs| configs.iter().find(|config| config["id"] == LAUNCH_EFFORT))
+            .map(|config| config["currentId"].clone())
+    };
+
+    // At rest: Auto until a level is chosen, then that level, kept.
+    let high = command(&mut socket, 3, "session.set_config", set("high")).await;
+    assert_eq!(effort_of(&high), Some(json!("high")), "{high}");
+    assert_eq!(kept().as_deref(), Some("high"));
+    let refused = command(&mut socket, 4, "session.set_config", set("turbo")).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(kept().as_deref(), Some("high"));
+    let auto = command(&mut socket, 5, "session.set_config", set("")).await;
+    assert_eq!(effort_of(&auto), Some(json!(AUTO)), "{auto}");
+    assert_eq!(kept(), None);
+    assert_eq!(quiet.reattached(), Vec::<String>::new());
+
+    // Live, started with nothing: a level chosen is kept and the session
+    // started again, never sent to it.
+    let mut live = idle(mo);
+    live.state = SessionState::Ready;
+    live.session_id = Some("s-1".to_string());
+    live.configs = configs.clone();
+    quiet.set_info(live.clone());
+    command(&mut socket, 6, "session.set_config", set("xhigh")).await;
+    assert_eq!(kept().as_deref(), Some("xhigh"));
+    assert_eq!(quiet.reattached(), [mo.to_string()]);
+    let refused = command(&mut socket, 7, "session.set_config", set("high --yolo")).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(kept().as_deref(), Some("xhigh"));
+
+    // Running at it, the same level starts nothing; back to Auto does.
+    live.configs[0].current_id = Some("xhigh".to_string());
+    quiet.set_info(live.clone());
+    command(&mut socket, 8, "session.set_config", set("xhigh")).await;
+    assert_eq!(quiet.reattached(), [mo.to_string()]);
+    command(&mut socket, 9, "session.set_config", set(AUTO)).await;
+    assert_eq!(quiet.reattached(), [mo.to_string(), mo.to_string()]);
+    assert_eq!(kept().as_deref(), Some(AUTO));
+    assert!(
+        quiet
+            .calls()
+            .iter()
+            .all(|call| !call.contains(LAUNCH_EFFORT)),
+        "{:?}",
+        quiet.calls()
+    );
+
+    // A Muse that lists its own effort has no launch effort to set.
+    live.configs = vec![crate::contract::SessionConfig {
+        id: "thinking".to_string(),
+        name: "Thinking".to_string(),
+        category: Some(crate::contract::SessionConfigCategory::Effort),
+        current_id: Some("high".to_string()),
+        options: crate::models::effort_choices(vec!["low".into(), "high".into()]),
+        note: None,
+    }];
+    quiet.set_info(live);
+    let refused = command(&mut socket, 10, "session.set_config", set("low")).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(quiet.reattached().len(), 2);
+}

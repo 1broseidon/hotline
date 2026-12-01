@@ -2933,7 +2933,7 @@ directory, granted to it as one more read-only extra folder.
   into a folder Hotline owns and starts the installed program directly, not
   `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
   not capped yet. The registry's arguments and environment are passed as
-  published to every agent other than the three hand-pinned adapters. The
+  published to every agent other than the two hand-pinned adapters. The
   registry's index is not signed: it is trusted as the https host serves
   it, so whoever controls that host chooses which exact versions and
   archives are offered. These checks have not been run on Windows. An archive that needs a link inside itself does not install. The installed

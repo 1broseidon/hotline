@@ -695,7 +695,8 @@ async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child)
     if target.is_empty() || target.starts_with('-') || target.contains(char::is_whitespace) {
         return Err("Enter the server as user@host, or a host from your SSH config.".into());
     }
-    let mut child = tokio::process::Command::new("ssh")
+    let mut command = tokio::process::Command::new("ssh");
+    command
         // Never a password prompt: this window has no terminal to show one.
         .args([
             "-o",
@@ -711,7 +712,12 @@ async fn payload_over_ssh(target: &str) -> Result<(Value, tokio::process::Child)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    // ssh.exe is a console program: started from the windowed app it would
+    // open a console window of its own for as long as the pairing runs.
+    #[cfg(windows)]
+    hotline_support::process_windows::quiet(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|error| format!("Couldn't run ssh: {error}"))?;
     let stdout = child.stdout.take().ok_or("ssh gave no output")?;

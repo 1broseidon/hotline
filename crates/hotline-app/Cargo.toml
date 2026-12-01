@@ -91,6 +91,9 @@ javascriptcore-rs = "1.1"
 # versions wry builds on.
 [target.'cfg(windows)'.dependencies]
 async-trait = "0.1.92"
+# The one way a console program this window starts (`ssh` in `desks.rs`)
+# opens no console window of its own.
+hotline-support = { path = "../hotline-support" }
 webview2-com = "0.38"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

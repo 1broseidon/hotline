@@ -4798,6 +4798,11 @@
 	.menu-foot:empty {
 		display: none;
 	}
+	/* The Model row pinned at the foot stands on the list's rows' edges, a little clear of the meters under it. */
+	.menu-foot > .menu-row {
+		margin: 0 -2px 6px;
+		width: calc(100% + 4px);
+	}
 	/* The plan at the menu's foot (PlanGauge): small meters side by side,
 	 * two to a row, each a name with its share and a thin bar under them.
 	 * One quiet line under them says when the week resets. */

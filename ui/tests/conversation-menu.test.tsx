@@ -298,7 +298,9 @@ describe("the key and the pane", () => {
 		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
-		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Model", "Settings"]);
+		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Model"]);
+		// Model is the foot's own row, pinned above the plan's meters.
+		expect(container.querySelector(".menu-foot .menu-row .menu-row-title")?.textContent).toBe("Model");
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
 		expect(rows[0]?.querySelector(".menu-row-under")?.textContent).toBe("Renewals and the boiler");
 		expect(rows[0]?.getAttribute("aria-current")).toBe("page");
@@ -307,7 +309,7 @@ describe("the key and the pane", () => {
 		expect(rows[1]?.querySelector(".menu-row-live")).not.toBeNull();
 		expect(rows[2]?.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
 		for (const one of rows) await act(async () => one.click());
-		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "model", "settings"]);
+		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "model"]);
 		// What runs the teammate is said once, on the Model row.
 		expect(rows[8]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
 	});

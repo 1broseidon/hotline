@@ -195,7 +195,8 @@ describe("the rows and their pages", () => {
 	test("a teammate with its desk browser and no computer has a Browser row, which says Needs you in amber and opens the browser", async () => {
 		const picked: string[] = [];
 		const { rows, titles } = await menu(quill({}, waiting), picked);
-		expect(titles).toEqual(["Browser", "Search", "Files and links", "Model", "Settings"]);
+		// The Model row is not in the list: it stands pinned at the foot, above the plan.
+		expect(titles).toEqual(["Browser", "Search", "Files and links", "Settings"]);
 		const browser = rows[0]!;
 		expect(browser.querySelector(".menu-row-under")?.textContent).toBe("Needs you · Sign in to continue");
 		expect(browser.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
@@ -213,7 +214,7 @@ describe("the rows and their pages", () => {
 		const quiet = await menu(quill({}, quietView));
 		expect(quiet.titles[0]).toBe("Browser");
 		expect(quiet.rows[0]?.querySelector(".menu-row-under")).toBeNull();
-		expect((await menu(quill())).titles).toEqual(["Search", "Files and links", "Model", "Settings"]);
+		expect((await menu(quill())).titles).toEqual(["Search", "Files and links", "Settings"]);
 		// With a computer the computer is the row, as on the phone: never a Browser row beside it.
 		const computing = await menu(quill({ computer: { enabled: true } } as Partial<Persona>, waiting));
 		expect(computing.titles).not.toContain("Browser");

@@ -116,7 +116,10 @@ test("the page has a screen's header with Back to the menu, then the account, th
 	]);
 	expect(names(models())).toEqual(["Claude Haiku", "Claude Opus"]);
 	expect(models().map((model) => model.getAttribute("aria-checked"))).toEqual(["true", "false"]);
-	expect(changeAgent().querySelector(".model-page-hint")?.textContent).toBe("API");
+	// Pinned at the page's foot with its words whole; with only accounts to change to, no marks and no list of names.
+	expect(changeAgent().closest(".model-foot")).not.toBeNull();
+	expect(changeAgent().querySelector(".model-page-name")?.textContent).toBe("Change agent");
+	expect(changeAgent().querySelector(".model-page-hint, .model-change-marks")).toBeNull();
 	await act(async () => back().click());
 	expect(calls).toEqual(["back"]);
 });
@@ -185,14 +188,22 @@ test("Escape on a level of the page steps up to the page, before the menu hears 
 	expect(heard).toBe(0);
 });
 
-test("an agent with many models shows the first five, the one in use among them, and More models lists the rest", async () => {
-	const many = Array.from({ length: 12 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
-	const calls = await page({ choices: many, modelId: "anthropic#work/m10" });
-	expect(names(models())).toEqual(["Model 0", "Model 1", "Model 2", "Model 3", "Model 10"]);
+test("an agent's models are all on the page up to thirty; only a longer list keeps its first ten, the one in use among them, with the rest under More models", async () => {
+	const some = Array.from({ length: 12 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
+	await page({ choices: some, modelId: "anthropic#work/m10" });
+	expect(names(models())).toEqual(some.map((one) => one.name));
+	expect(shown().querySelector(".model-more")).toBeNull();
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+
+	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
+	const calls = await page({ choices: many, modelId: "anthropic#work/m20" });
+	expect(names(models())).toEqual(["Model 0", "Model 1", "Model 2", "Model 3", "Model 4", "Model 5", "Model 6", "Model 7", "Model 8", "Model 20"]);
 	await act(async () => shown().querySelector<HTMLButtonElement>(".model-more")!.click());
-	expect(names(models())).toEqual(["Model 4", "Model 5", "Model 6", "Model 7", "Model 8", "Model 9", "Model 11"]);
-	await act(async () => models()[6]!.click());
-	expect(calls).toEqual(["model:anthropic#work/m11"]);
+	expect(names(models()).length).toBe(30);
+	expect(names(models())[0]).toBe("Model 9");
+	await act(async () => models()[29]!.click());
+	expect(calls).toEqual(["model:anthropic#work/m39"]);
 });
 
 const agents = [
@@ -207,7 +218,9 @@ const agents = [
 test("Change agent lists API then Agents: one not ready is said and does not open, one with no list is picked by its row, others share a row", async () => {
 	const moves: string[] = [];
 	await page({ agents, onAgent: (backend, model) => void moves.push(`${backend}:${model ?? "own"}`) });
-	expect(changeAgent().querySelector(".model-page-hint")?.textContent).toBe("Claude, Codex, API…");
+	// The marks of the agents that are ready, each maker once: Claude Code's and Codex's, not Cursor's (not signed in).
+	expect(changeAgent().querySelector(".model-page-hint")).toBeNull();
+	expect(changeAgent().querySelectorAll(".model-change-marks > .mark").length).toBe(2);
 	await act(async () => changeAgent().click());
 	expect([...shown().querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["API", "Agents"]);
 	expect(names(agentRows())).toEqual(["Anthropic · Personal", "OpenAI", "Claude Code", "Codex", "Cursor", "Other agents"]);

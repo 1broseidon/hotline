@@ -676,6 +676,7 @@ export function App() {
 				</Suspense>
 			) : (
 			<Rail
+				models={models}
 				entries={roster}
 				loaded={rosterLoaded}
 				selectedId={selectedId}
@@ -695,7 +696,6 @@ export function App() {
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
 				onArrange={(ids, deskId) => void arrangeTeam(ids, deskId)}
 				onLead={(id, lead, deskId) => void leadTeammate(id, lead, deskId)}
-				onAddDesk={() => togglePane("add-desk")}
 				onNew={newTeammate}
 				width={faces ? RAIL_FACES : railSize.width}
 				compact={faces}
@@ -781,7 +781,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected)} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (

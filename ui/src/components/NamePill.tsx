@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { faceBlinks, isWorking, shownState } from "../activity";
 import { ArrowLeftIcon } from "../icons";
 import { Avatar } from "../ui/Avatar";
+import { AgentBadge } from "../ui/AgentBadge";
+import type { ConfigChoice } from "../generated/contract";
+import { ModelWords } from "./Pickers";
 import type { Connection, RosterEntry } from "../wire";
 
 /*
@@ -45,6 +48,7 @@ export function NamePill({
 	line,
 	hint,
 	onPress,
+	models,
 }: {
 	/** Whose face it shows; a thread drawn on its own, with no teammate named, has none. */
 	entry?: RosterEntry | undefined;
@@ -54,13 +58,20 @@ export function NamePill({
 	/** Its tooltip, two or three words: what a press does. */
 	hint: string;
 	onPress(): void;
+	/** Hotline Agent's models: given, the pill says what runs the teammate while the pointer is over it. */
+	models?: ConfigChoice[] | undefined;
 }) {
 	const blinking = entry !== undefined && faceBlinks(entry);
 	const working = entry !== undefined && isWorking(entry.session);
+	// As a row of the rail does: the agent's mark on the face and the model beside the name, only while pointed at.
+	const [over, setOver] = useState(false);
+	const tells = entry !== undefined && models !== undefined;
 	return (
 		<button
 			type="button"
 			className="lifted name-pill"
+			onMouseEnter={tells ? () => setOver(true) : undefined}
+			onMouseLeave={tells ? () => setOver(false) : undefined}
 			aria-label={[title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ")}
 			title={hint}
 			onClick={onPress}
@@ -69,10 +80,14 @@ export function NamePill({
 				<span className="name-pill-face">
 					<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
 					{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
+					{tells && <AgentBadge entry={entry} size={10} />}
 				</span>
 			)}
 			<span className="name-pill-words">
-				<span className="name-pill-title">{title}</span>
+				<span className="name-pill-title">
+					{title}
+					{tells && over && <ModelWords entry={entry} models={models} />}
+				</span>
 				{line !== null && (
 					<span className="name-pill-line" data-tone={line.tone}>
 						{line.text}
@@ -84,8 +99,10 @@ export function NamePill({
 }
 
 /**
- * A thread's pill, as a crumb (owner, 2026-11-30): the teammate's face and
- * name, the way back to the conversation, then the thread's title and where
+ * A thread's pill, as a crumb (owner, 2026-11-30): an arrow, the teammate's
+ * face and name, together the way back to the conversation (the arrow says
+ * so: a face and a name alone did not read as a key, owner 2026-12-01), then
+ * the thread's title and where
  * it stands, quieter, on one line, the title giving way first. Only the
  * teammate takes a press; the rest is words, and drags the window as the
  * band's empty room does.
@@ -96,7 +113,7 @@ export function ThreadCrumb({
 	standing,
 	onBack,
 }: {
-	/** Whose thread it is; a thread drawn with no teammate named has an arrow back instead. */
+	/** Whose thread it is; a thread drawn with no teammate named has the arrow back alone. */
 	entry?: RosterEntry | undefined;
 	title: string;
 	standing: PillLine;
@@ -107,7 +124,8 @@ export function ThreadCrumb({
 	return (
 		<div className="lifted name-pill name-crumb">
 			<button type="button" className="name-crumb-back" title="Back to conversation" aria-label="Back to conversation" onClick={onBack}>
-				{entry !== undefined ? (
+				<ArrowLeftIcon className="name-crumb-arrow" />
+				{entry !== undefined && (
 					<>
 						<span className="name-pill-face">
 							<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
@@ -115,8 +133,6 @@ export function ThreadCrumb({
 						</span>
 						<span className="name-crumb-name">{entry.persona.name}</span>
 					</>
-				) : (
-					<ArrowLeftIcon />
 				)}
 			</button>
 			<span aria-hidden="true" className="name-crumb-sep">

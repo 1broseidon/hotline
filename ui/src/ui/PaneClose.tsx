@@ -1,14 +1,25 @@
 import { chordKeys } from "../chords";
 import { ArrowLeftIcon, CloseIcon } from "../icons";
+import { drawsFrame } from "../native";
 
 /**
- * A pane's close key: an X in its band's corner, on every platform. Where
- * the page draws the window's own controls they have a row of their own
- * (ui/Titlebar.tsx), so the two closes never stand side by side.
+ * A pane's close key. On macOS it is an X, the window's own controls being
+ * the traffic lights at the other corner. Where the page draws the window's
+ * controls (Windows, Linux) they stand in the same corner as a pane's band,
+ * and a pane's X beside the window's own close was two X's side by side, so
+ * there it says Close in words.
  */
 export function PaneClose({ onClose }: { onClose(): void }) {
+	const title = `Close (${chordKeys("close")})`;
+	if (drawsFrame()) {
+		return (
+			<button type="button" className="control btn btn-sm" title={title} onClick={onClose}>
+				Close
+			</button>
+		);
+	}
 	return (
-		<button type="button" className="control btn-icon" title={`Close (${chordKeys("close")})`} aria-label="Close" onClick={onClose}>
+		<button type="button" className="control btn-icon" title={title} aria-label="Close" onClick={onClose}>
 			<CloseIcon />
 		</button>
 	);

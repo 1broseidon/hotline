@@ -1033,90 +1033,6 @@
 	.model-head-kind::before {
 		content: "· ";
 	}
-	/* The account's plan on the gauge's card: one quiet line per window,
-	 * its name, a hairline bar, the use and the reset in the instrument
-	 * face. Amber once near the limit. */
-	.plan-rows {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 0 8px 6px 6px;
-	}
-	.plan-row {
-		display: grid;
-		/* The name column is as wide as the card's longest name (--plan-name, in
-		 * characters of this face), so every bar starts in the same place. */
-		grid-template-columns: var(--plan-name) 1fr 2.8em 4.4em;
-		align-items: center;
-		column-gap: 8px;
-		height: 18px;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		font-variant-numeric: tabular-nums;
-		color: var(--ink-3);
-	}
-	/* One line, whatever a name is: a long one is shortened before it gets
-	 * here, and cut at the column's edge if it still does not fit. */
-	.plan-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--ink-2);
-	}
-	.plan-bar {
-		position: relative;
-		height: 3px;
-		border-radius: 2px;
-		background: var(--line);
-	}
-	.plan-fill {
-		display: block;
-		height: 100%;
-		border-radius: 2px;
-		background: var(--ink-3);
-	}
-	.plan-row[data-status="warning"] .plan-fill,
-	.plan-row[data-status="limited"] .plan-fill {
-		background: var(--warn);
-	}
-	/* Where use would be if spread evenly over the window so far: fill past
-	 * it is going faster than the window allows. */
-	.plan-tick {
-		position: absolute;
-		top: -2px;
-		bottom: -2px;
-		width: 1px;
-		margin-left: -0.5px;
-		background: var(--ink-2);
-	}
-	.plan-use {
-		text-align: right;
-	}
-	.plan-row[data-status="warning"] .plan-use,
-	.plan-row[data-status="limited"] .plan-use {
-		color: var(--warn-ink);
-	}
-	.plan-reset {
-		color: var(--ink-4);
-	}
-	/* Under each line on the gauge's card, its reset and runway, quieter than the line. */
-	.plan-window + .plan-window {
-		margin-top: 4px;
-	}
-	.plan-runway {
-		font-size: var(--text-xs);
-		line-height: 16px;
-		color: var(--ink-3);
-	}
-	/* As tall as its lines, however many the plan has: the menu's cap would
-	 * scroll the last one under the card's edge. */
-	.plan-card {
-		width: 300px;
-		max-width: 300px;
-		max-height: none;
-		padding-bottom: 6px;
-	}
 	.menu-heading .mark {
 		margin-right: 6px;
 		vertical-align: -2px;
@@ -3582,49 +3498,23 @@
 			animation: none;
 		}
 	}
-	/* Windows and Linux: the window's own row across its top (ui/Titlebar.tsx
-	 * FlushChrome), the rail's key at the left over the faces' axis, the
-	 * app's name on the window's centre, the window's controls at the right.
-	 * It drags the window; the panes start under it. */
-	.chrome-strip {
-		position: relative;
+	/* Windows and Linux: the window's three controls in its top-right corner
+	 * (ui/Titlebar.tsx FlushChrome), over whatever band runs under them, which
+	 * makes room. Above a pane laid over the conversation (30). */
+	.chrome-controls {
+		position: fixed;
+		top: 0;
+		right: 0;
+		z-index: 32;
 		display: flex;
-		height: 32px;
-		flex-shrink: 0;
-		align-items: center;
+		height: 40px;
 	}
-	.chrome-strip-drag {
-		position: absolute;
-		inset: 0;
-	}
-	.chrome-strip-lead {
-		position: relative;
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		padding-left: 21px;
-	}
-	.chrome-strip-title {
-		position: absolute;
-		left: 50%;
-		display: flex;
-		transform: translateX(-50%);
-		color: var(--ink-3);
-		pointer-events: none;
-	}
-	.chrome-strip-controls {
-		position: relative;
-		display: flex;
-		height: 100%;
-		margin-left: auto;
-	}
-	.chrome-strip-controls .window-control {
+	.chrome-controls .window-control {
 		width: 46px;
 	}
-	/* The rail no longer keeps a head for the key: the strip holds it. */
-	html[data-platform="windows"] .rail,
-	html[data-platform="linux"] .rail {
-		padding-top: 8px;
+	html[data-platform="windows"],
+	html[data-platform="linux"] {
+		--window-controls: 138px;
 	}
 	/* A band under the lead's keys or the window's controls makes room for
 	 * them (FlushChrome measures how much). */
@@ -3729,6 +3619,45 @@
 		height: 9px;
 		border-radius: 50%;
 		box-shadow: 0 0 0 2px var(--well);
+	}
+	/* What runs a teammate, only while the pointer is over it (owner,
+	 * 2026-12-01): its agent's mark on the corner of its face, on a disc of
+	 * what is behind the face, and the model beside its name in softer ink
+	 * (ModelWords). At rest neither shows. */
+	.face-badge {
+		position: absolute;
+		right: -4px;
+		bottom: -4px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 50%;
+		background: var(--well);
+		color: var(--ink);
+		opacity: 0;
+		transition: opacity var(--dur-press) var(--ease-out);
+		pointer-events: none;
+	}
+	.rail-row:hover .face-badge,
+	.rail-pin:hover .face-badge,
+	.rail-tip .face-badge,
+	.name-pill:hover .face-badge {
+		opacity: 1;
+	}
+	/* The faces-only rail's card draws the face again over the row's: its
+	 * badge stands on the card's surface, over the state dot in that corner. */
+	.rail-tip .face-badge {
+		z-index: 1;
+		background: var(--pop);
+	}
+	.name-pill-face .face-badge {
+		right: -5px;
+		bottom: -3px;
+		background: var(--raised);
+	}
+	.hover-model {
+		font-weight: 400;
+		color: var(--ink-3);
 	}
 	/* The team lead's star rides the shoulder the unread dot and the vital leave free. */
 	.rail-face-lead {
@@ -4305,6 +4234,14 @@
 		flex-direction: column;
 		padding: 4px 8px 16px;
 	}
+	/* The Model page's head, effort and switches, fixed over the models that scroll under them. */
+	.model-page-fixed {
+		flex-shrink: 0;
+		padding-bottom: 0;
+	}
+	.model-page-fixed + .menu-scroll .model-page-body {
+		padding-top: 0;
+	}
 	/* The agent's mark in the rows' icon column, its name on their words' edge. */
 	.model-page-body > .model-head {
 		padding: 6px 8px 4px;
@@ -4347,6 +4284,22 @@
 	}
 	.model-change .model-page-check,
 	.model-add .model-page-check {
+		color: var(--ink-2);
+	}
+	/* Change agent pinned at the Model page's foot: its words are never cut,
+	 * and the marks of the agents it leads to stand before its chevron. */
+	.model-foot {
+		padding: 8px 8px 12px;
+	}
+	.model-change .model-page-name {
+		flex: 1 0 auto;
+		overflow: visible;
+	}
+	.model-change-marks {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
 		color: var(--ink-2);
 	}
 	.model-page-name {
@@ -4533,8 +4486,20 @@
 	 * gives way first, then the name. The pill itself is words, not a key:
 	 * it drags the window, and only the teammate takes a press. */
 	.name-crumb {
+		min-width: 0;
+		max-width: 100%;
 		gap: 6px;
 		padding-left: 2px;
+		/* The last resort in a window too narrow for it: cut, never printed over itself. */
+		overflow: hidden;
+	}
+	.name-crumb-arrow {
+		flex: none;
+		margin-left: 6px;
+		color: var(--ink-3);
+	}
+	.name-crumb-back:hover .name-crumb-arrow {
+		color: var(--ink);
 	}
 	.band-zone > .name-crumb {
 		pointer-events: none;
@@ -4544,10 +4509,12 @@
 	}
 	.name-crumb-back {
 		display: flex;
-		min-width: 0;
-		max-width: 45%;
+		/* Short of room the name goes first, whole, leaving the arrow and the
+		 * face: the thread's title says more than a letter of the name. */
+		min-width: 54px;
+		overflow: hidden;
 		height: var(--key);
-		flex: none;
+		flex: 0 100000 auto;
 		align-items: center;
 		gap: 7px;
 		padding: 0 6px 0 2px;
@@ -4568,7 +4535,7 @@
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 500;
-		text-overflow: ellipsis;
+		text-overflow: clip;
 		white-space: nowrap;
 	}
 	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
@@ -4578,7 +4545,9 @@
 		color: var(--ink-3);
 	}
 	.name-crumb-title {
-		min-width: 0;
+		/* After the name it gives way, down to a few letters; where it stands is said whole. */
+		flex: 0 1000 auto;
+		min-width: 4ch;
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 600;
@@ -4587,6 +4556,7 @@
 	}
 	.name-crumb-standing {
 		flex: none;
+		white-space: nowrap;
 		margin-left: 2px;
 		font-size: var(--text-sm);
 		color: var(--ink-3);
@@ -4624,6 +4594,14 @@
 	}
 	.band-float .band-row > .band-zone:not(.band-zone-pill) {
 		min-width: var(--side);
+	}
+	/* Where the page draws the window's controls (Linux, Windows) the right
+	 * side holds 138px of them: the left does not mirror that, or a thread's
+	 * title has no room left in a narrow window. The pill stays centred while
+	 * both sides fit and leans left when they do not. */
+	html[data-platform="linux"] .band-float .band-row > .band-zone-left,
+	html[data-platform="windows"] .band-float .band-row > .band-zone-left {
+		min-width: calc(var(--lead-room, 0px) + 44px);
 	}
 	.band .band-row > .band-zone {
 		display: flex;
@@ -4844,26 +4822,72 @@
 	.menu-foot:empty {
 		display: none;
 	}
-	.plan-bar-key {
-		width: 100%;
-		height: 32px;
-		justify-content: flex-start;
-		gap: 12px;
+	/* The Model row, last in the foot, stands on the list's rows' edges, a little clear of the meters over it. */
+	.menu-foot > .menu-row {
+		margin: 0 -2px;
+		width: calc(100% + 4px);
+	}
+	.menu-foot > .plan-foot + .menu-row {
+		margin-top: 8px;
+	}
+	/* The plan at the menu's foot (PlanGauge): small meters side by side,
+	 * two to a row, each a name with its share and a thin bar under them.
+	 * One quiet line under them says when the week resets. */
+	.plan-meters {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 14px;
 		padding: 0 8px;
 	}
-	.plan-bar-key:hover,
-	.plan-bar-key[aria-expanded="true"] {
-		background: var(--fill-hover);
+	/* One meter alone runs the foot's width. */
+	.plan-meters > :only-child {
+		grid-column: 1 / -1;
 	}
-	.plan-bar-word {
+	.plan-meter {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+		padding: 4px 0;
+		text-align: left;
+	}
+	.plan-meter-line {
+		display: flex;
+		min-width: 0;
+		justify-content: space-between;
+		gap: 8px;
 		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.plan-meter-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.plan-meter-share {
+		flex: none;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-2);
+	}
+	.plan-meter[data-near="true"] .plan-meter-name,
+	.plan-meter[data-near="true"] .plan-meter-share {
+		color: var(--warn-ink);
+	}
+	.plan-meter[data-near="true"] .plan-bar-fill {
+		background: var(--warn);
+	}
+	.plan-told {
+		padding: 6px 8px 0;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
 		color: var(--ink-3);
 	}
 	.plan-bar-track {
 		position: relative;
 		height: 4px;
 		min-width: 0;
-		flex: 1;
 		overflow: hidden;
 		border-radius: 2px;
 		background: var(--fill-active);
@@ -4873,14 +4897,6 @@
 		inset: 0 auto 0 0;
 		border-radius: 2px;
 		background: var(--accent);
-	}
-	.plan-bar-key[data-near="true"] .plan-bar-fill {
-		background: var(--warn);
-	}
-	.plan-bar-share {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		color: var(--ink-3);
 	}
 	/* The count key at the band's right, in the pill's shape: the running
 	 * threads, the menu's mark, and an amber mark on its corner while a
@@ -4949,7 +4965,8 @@
 	.menu-key-host > .menu-key {
 		position: absolute;
 		top: 6px;
-		right: 10px;
+		/* Clear of the window's controls where the page draws them. */
+		right: calc(10px + var(--window-controls, 0px));
 		/* Over the menu where it lies over the conversation; a picture open full is over it (.full-view). */
 		z-index: 31;
 		transition:

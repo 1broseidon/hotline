@@ -37,151 +37,115 @@ const plan = (five: number, week: number): PlanUsage => ({
 async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 	const { PlanGauge } = await import("../src/components/PlanGauge");
 	await act(async () => {
-		root.render(<PlanGauge plan={reading} agent="Claude Code" mark={null} onOpen={onOpen} />);
+		root.render(<PlanGauge plan={reading} onOpen={onOpen} />);
 	});
-	return container.querySelector<HTMLButtonElement>("button.plan-bar-key");
+	return [...container.querySelectorAll<HTMLElement>(".plan-foot .plan-meter")];
 }
 
-const card = () => document.querySelector<HTMLElement>('[role="tooltip"].plan-card');
-/** What the menu's foot says: its share, and how full its bar is. */
-const bar = (button: HTMLElement) => [button.querySelector(".plan-bar-share")?.textContent, button.querySelector<HTMLElement>(".plan-bar-fill")?.style.width];
-
-test("the gauge is there only while the login has a plan reading", async () => {
-	expect(await gauge(undefined)).toBeNull();
-	expect(await gauge({ at: 1, windows: [] })).toBeNull();
-	expect(await gauge(plan(9, 39))).not.toBeNull();
-});
-
-test("at the menu's foot it is Plan and one bar, as full as the most used window, its share beside it", async () => {
-	const button = (await gauge(plan(9, 39)))!;
-	expect(button.querySelector(".plan-bar-word")?.textContent).toBe("Plan");
-	expect(bar(button)).toEqual(["39%", "39%"]);
-	expect(button.getAttribute("aria-label")).toBe("Plan usage: 5h 9%, weekly 39%");
-	expect(button.dataset["near"]).toBeUndefined();
-	expect(bar((await gauge(plan(60, 39)))!)).toEqual(["60%", "60%"]);
-	const one = (await gauge({ at: 1, windows: [{ kind: "five_hour", usedPercent: 0, status: "allowed" }] }))!;
-	expect(bar(one)).toEqual(["0%", "0%"]);
-});
-
-test("the gauge turns amber when any window is 80% used or warned", async () => {
-	expect((await gauge(plan(80, 39)))!.dataset["near"]).toBe("true");
-	expect((await gauge(plan(79, 39)))!.dataset["near"]).toBeUndefined();
-	const warned = plan(20, 30);
-	warned.windows[1] = { ...warned.windows[1]!, status: "warning" };
-	expect((await gauge(warned))!.dataset["near"]).toBe("true");
-});
-
-test("hovered, the card names the agent and plan, with each window's line and its runway; leaving lets it go", async () => {
-	let opened = 0;
-	const button = (await gauge(plan(9, 39), () => opened++))!;
-	expect(card()).toBeNull();
-	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
-	expect(opened).toBe(1);
-	const shown = card()!;
-	expect(button.getAttribute("aria-describedby")).toBe(shown.id);
-	expect(shown.querySelector(".model-head-name")?.textContent).toBe("Claude Code");
-	expect(shown.querySelector(".model-head-kind")?.textContent).toBe("Max subscription");
-	const lines = [...shown.querySelectorAll<HTMLElement>(".plan-row")];
-	expect(lines.map((line) => [line.querySelector(".plan-name")?.textContent, line.querySelector(".plan-use")?.textContent])).toEqual([
-		["5h", "9%"],
-		["Weekly", "39%"],
+/** What each meter says: its name, its share, how full its bar is, and whether it is amber. */
+const said = (meters: HTMLElement[]) =>
+	meters.map((meter) => [
+		meter.querySelector(".plan-meter-name")?.textContent,
+		meter.querySelector(".plan-meter-share")?.textContent,
+		meter.querySelector<HTMLElement>(".plan-bar-fill")?.style.width,
+		meter.dataset["near"] === "true",
 	]);
-	// Two of five hours gone: the pace tick at 40%.
-	expect(Number.parseFloat(lines[0]!.querySelector<HTMLElement>(".plan-tick")!.style.left)).toBeCloseTo(40, 0);
-	const notes = [...shown.querySelectorAll(".plan-runway")].map((line) => line.textContent);
-	expect(notes.length).toBe(2);
-	for (const note of notes) expect(note).toMatch(/^Resets .+ · Runway: lasts past the reset$/);
-	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
-	await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
-	expect(card()).toBeNull();
+const told = () => container.querySelector(".plan-told")?.textContent ?? null;
+
+test("the meters are there only while the login has a plan reading", async () => {
+	expect(await gauge(undefined)).toEqual([]);
+	expect(container.querySelector(".plan-foot")).toBeNull();
+	expect((await gauge(plan(9, 39))).length).toBe(1);
 });
 
-test("focus shows the card too; a click pins it until a click elsewhere or Escape", async () => {
-	const button = (await gauge(plan(9, 39)))!;
-	await act(async () => button.focus());
-	expect(card()).not.toBeNull();
-	await act(async () => button.blur());
-	expect(card()).toBeNull();
-
-	await act(async () => button.click());
-	expect(card()).not.toBeNull();
-	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
-	await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
-	expect(card()).not.toBeNull();
-	await act(async () => document.body.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true })));
-	expect(card()).toBeNull();
-
-	await act(async () => button.click());
-	expect(card()).not.toBeNull();
-	await act(async () => button.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-	expect(card()).toBeNull();
+test("at rest it is the week alone, named whole, with its share and its bar: the 5-hour window under half has no meter", async () => {
+	let read = 0;
+	const meters = await gauge(plan(9, 39), () => read++);
+	expect(said(meters)).toEqual([["This week", "39%", "39%", false]]);
+	expect(meters[0]!.getAttribute("aria-label")).toBe("This week: 39%");
+	// Nothing to open: no card, no head naming the agent, no runway.
+	expect(container.querySelector(".model-head, .plan-runway, .plan-tick")).toBeNull();
+	expect(document.querySelector(".plan-card")).toBeNull();
+	// Drawn, it asks for a fresh reading once.
+	expect(read).toBe(1);
 });
 
-test("each name stays on one line in a column as wide as the longest, a long one shortened and whole on hover, in the order the reading has them", async () => {
+test("a model's own window the plan names has a meter whenever it is read, and the 5-hour window once it is past half", async () => {
 	const week = Date.now() + 6 * 24 * hour;
-	const button = (await gauge({
+	const meters = await gauge({
 		at: 1,
 		plan: "Max",
 		windows: [
-			{ kind: "five_hour", usedPercent: 12, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
-			{ kind: "seven_day", usedPercent: 17, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			{ kind: "five_hour", usedPercent: 62, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
+			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			// One the plan does not name, far from its limit, has no meter.
+			{ kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+		],
+	});
+	expect(said(meters)).toEqual([
+		["This week", "22%", "22%", false],
+		["5 hours", "62%", "62%", false],
+		["Fable", "38%", "38%", false],
+	]);
+});
+
+test("a meter turns amber at 80% used, warned or refused, and a refused one is full", async () => {
+	const week = Date.now() + 6 * 24 * hour;
+	const meters = await gauge({
+		at: 1,
+		plan: "Max",
+		windows: [
+			{ kind: "seven_day", usedPercent: 61, status: "allowed", windowMinutes: 10_080, resetsAt: week },
 			{ kind: "seven_day_fable", label: "Weekly · Fable", status: "limited", windowMinutes: 10_080, resetsAt: week },
-			{ kind: "seven_day_priority_burst", usedPercent: 85, status: "warning", windowMinutes: 10_080, resetsAt: week },
 			{ kind: "overage", usedPercent: 92, status: "warning", resetsAt: week },
 		],
-	}))!;
-	await act(async () => button.click());
-	const shown = card()!;
-	const names = [...shown.querySelectorAll<HTMLElement>(".plan-name")];
-	expect(names.map((name) => [name.textContent, name.title])).toEqual([
-		["5h", ""],
-		["Weekly", ""],
-		["Fable", ""],
-		["Priority…", "Priority burst"],
-		["Extra", ""],
+	});
+	expect(said(meters)).toEqual([
+		["This week", "61%", "61%", false],
+		["Fable", "100%", "100%", true],
+		["Extra", "92%", "92%", true],
 	]);
-	expect(shown.querySelector<HTMLElement>(".plan-rows")!.style.getPropertyValue("--plan-name")).toBe("9ch");
-	// Extra usage is money past the plan: its share of the cap and its
-	// reset, no pace tick and no runway.
-	const extra = shown.querySelectorAll<HTMLElement>(".plan-window")[4]!;
-	expect(extra.querySelector(".plan-use")?.textContent).toBe("92%");
-	expect(extra.querySelector(".plan-tick")).toBeNull();
-	expect(extra.querySelector(".plan-runway")?.textContent).toMatch(/^Resets [^·]+$/);
 });
 
-test("a window whose reset has passed since it was read keeps its line with no figure, and the gauge does not count it", async () => {
-	const reading = plan(100, 39);
-	reading.windows[0] = { ...reading.windows[0]!, status: "limited", resetsAt: Date.now() - hour };
-	const button = (await gauge(reading))!;
-	expect(bar(button)).toEqual(["39%", "39%"]);
-	expect(button.getAttribute("aria-label")).toBe("Plan usage: 5h reset, weekly 39%");
-	expect(button.dataset["near"]).toBeUndefined();
-	await act(async () => button.click());
-	const five = card()!.querySelectorAll<HTMLElement>(".plan-window")[0]!;
-	expect(five.dataset["status"]).toBe("allowed");
-	expect(five.querySelector(".plan-name")?.textContent).toBe("5h");
-	expect(five.querySelector(".plan-use")?.textContent).toBe("–");
-	expect(five.querySelector(".plan-tick")).toBeNull();
-	expect(five.querySelector(".plan-runway")?.textContent).toBe("Reset");
+test("one line under the meters always says when the week resets, and nothing is pressed", async () => {
+	const week = Date.now() + 8 * 24 * hour;
+	const meters = await gauge({
+		at: 1,
+		plan: "Max",
+		windows: [
+			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week + 24 * hour },
+		],
+	});
+	expect(told()).toMatch(/^Resets \w+ \d+$/);
+	expect(container.querySelector(".plan-foot button")).toBeNull();
+	expect(meters.length).toBe(2);
 });
 
-test("the gauge draws again when a window's reset passes", async () => {
-	const reading = plan(60, 39);
-	reading.windows[0] = { ...reading.windows[0]!, resetsAt: Date.now() + 50 };
-	const button = (await gauge(reading))!;
-	expect(bar(button)[0]).toBe("60%");
+test("a window whose reset has passed since it was read keeps its meter with no figure and is not amber", async () => {
+	const reading = plan(9, 100);
+	reading.windows[1] = { ...reading.windows[1]!, status: "limited", resetsAt: Date.now() - hour };
+	const meters = await gauge(reading);
+	expect(said(meters)).toEqual([["This week", "–", "0%", false]]);
+	expect(meters[0]!.getAttribute("aria-label")).toBe("This week: reset");
+	// Its reset is behind it: the line waits for the next reading.
+	expect(told()).toBeNull();
+});
+
+test("the meters draw again when a window's reset passes", async () => {
+	const reading = plan(9, 60);
+	reading.windows[1] = { ...reading.windows[1]!, resetsAt: Date.now() + 50 };
+	const meters = await gauge(reading);
+	expect(said(meters)[0]![1]).toBe("60%");
 	await act(async () => new Promise((resolve) => setTimeout(resolve, 1_200)));
-	expect(bar(button)[0]).toBe("39%");
+	expect(said([...container.querySelectorAll<HTMLElement>(".plan-meter")])[0]![1]).toBe("–");
 });
 
-test("a line's name never wraps onto its neighbours, and the card grows with its lines rather than scrolling the last under its edge", () => {
+test("a meter's name is whole on one line, two meters to a row, and the card's styles are gone", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
-	expect(rule(".plan-row")).toMatch(/grid-template-columns:\s*var\(--plan-name\) 1fr/);
-	expect(rule(".plan-row")).toMatch(/height:\s*18px/);
-	const name = rule(".plan-name");
-	expect(name).toMatch(/white-space:\s*nowrap/);
-	expect(name).toMatch(/overflow:\s*hidden/);
-	expect(name).toMatch(/text-overflow:\s*ellipsis/);
-	expect(rule(".plan-card")).toMatch(/max-height:\s*none/);
+	expect(rule(".plan-meters")).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+	expect(rule(".plan-meter-name")).toMatch(/white-space:\s*nowrap/);
+	for (const gone of [".plan-card", ".plan-rows", ".plan-runway", ".plan-tick", ".plan-bar-key"]) expect(css).not.toContain(`${gone} {`);
 });

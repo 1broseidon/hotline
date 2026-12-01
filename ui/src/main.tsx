@@ -5,11 +5,13 @@ import { platform } from "./native";
 import { startAccent } from "./accent";
 import { startTheme } from "./theme";
 import { ownTooltips } from "./tooltips";
+import { dropStrayKeyText } from "./strayKeys";
 import "./index.css";
 
 document.documentElement.dataset["platform"] = platform();
 // WebKitGTK's own tooltip is a large square box over the element (tooltips.ts).
 if (platform() === "linux") ownTooltips();
+dropStrayKeyText();
 startTheme();
 startAccent();
 

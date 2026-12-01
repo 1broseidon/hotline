@@ -6,7 +6,7 @@ import { lastKnown, rememberKnown } from "../lastKnown";
 import { useRoomRead } from "../roomReads";
 import { useRawSetting, useRoomSettings } from "../room";
 import { Picker } from "../ui/Menu";
-import type { Fast, ModelChoices, Speed } from "./ModelPicker";
+import { modelWords, type Fast, type ModelChoices, type Speed } from "./ModelPicker";
 import { wire, type RosterEntry } from "../wire";
 
 /** Hotline Agent's stored backend id. Any other id is an ACP harness. */
@@ -262,3 +262,26 @@ function hotlineModel(
 	if (lastModelId !== null && choices.some((one) => one.id === lastModelId)) return lastModelId;
 	return choices[0]?.id ?? "";
 }
+
+const unsaid = () => {};
+
+/**
+ * What runs a teammate, in the menu's Model row's words ("Opus 5.5 · High"),
+ * for beside its name while the pointer is over it in the rail or on the
+ * conversation's pill (owner, 2026-12-01). Mounted only for that while, so a
+ * rail at rest reads nothing for it.
+ */
+export function ModelWords(props: { entry: RosterEntry; models: ConfigChoice[]; /** Standing alone, not after a name: no dot before it. */ bare?: boolean }) {
+	// A row drawn from an older or partial roster has no session to read: it says nothing.
+	const session = (props.entry as { session?: { models?: unknown; configs?: unknown } }).session;
+	if (!Array.isArray(session?.models) || !Array.isArray(session.configs)) return null;
+	return <SaidModel {...props} />;
+}
+
+function SaidModel({ entry, models, bare = false }: { entry: RosterEntry; models: ConfigChoice[]; bare?: boolean }) {
+	const line = modelWords({ ...useModelChoices({ entry, models, onSaid: unsaid }).choices, fallbackName: "" }).line;
+	// An agent that has not named its model yet says nothing rather than a placeholder.
+	if (line === "" || line === "Model") return null;
+	return <span className="hover-model">{bare ? line : ` · ${line}`}</span>;
+}
+

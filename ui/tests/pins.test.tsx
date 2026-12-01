@@ -112,7 +112,7 @@ async function rail(entries: RosterEntry[], run: (container: HTMLElement, act: t
 					onPin={(id, slot) => calls.pinned.push([id, slot])}
 					onArrange={(order) => calls.arranged.push(order)}
 					onLead={() => {}}
-					onAddDesk={() => {}}
+
 					onNew={() => {}}
 					settings={null}
 					search={null}

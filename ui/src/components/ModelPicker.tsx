@@ -37,8 +37,14 @@ const MORE_AGENTS = "__more__";
 /** The agents people know by name: each stands on its own row, ready or not. */
 const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "cursor", "grok-build"];
 
-/** How many of the agent's models the menu lists before More models. */
-const SHOWN_MODELS = 5;
+/**
+ * How many models the page lists on one scroll. An agent with this many or
+ * fewer shows them all: a second screen for a handful more is a press
+ * nobody wants (owner, 2026-12-01). Only a list longer than this, as an
+ * aggregator's is, keeps its first ten and puts the rest under More models.
+ */
+const ALL_MODELS = 30;
+const SHOWN_MODELS = 10;
 
 type Effort = { value: string; choices: ConfigChoice[] };
 
@@ -101,16 +107,18 @@ function rowOf(rows: AccountRow[], modelId: string): AccountRow | undefined {
 }
 
 /**
- * What Change agent hints at: the first two ready agents by their first
- * word ("Claude", "Grok"), "API" for the accounts, and an ellipsis when the
- * list holds more.
+ * What Change agent shows of where it leads: the marks of up to three other
+ * agents that are ready here, each maker once (owner, 2026-12-01: icons, not
+ * a list of names that cut the key's own words short). The desk does not
+ * say which were used last, so they are the first ready ones in the list's order.
  */
-function changeHint(others: AccountRow[]): string {
-	const ready = others.filter((row) => row.agent !== undefined && row.agent !== MORE_AGENTS && row.unavailable === undefined);
-	const names = ready.slice(0, 2).map((row) => row.name.replace(/^Google /, "").split(" ")[0]!);
-	if (others.some((row) => row.agent === undefined)) names.push("API");
-	const more = ready.length > 2 || others.some((row) => row.agent === MORE_AGENTS || row.unavailable !== undefined);
-	return names.length === 0 ? "" : `${names.join(", ")}${more ? "…" : ""}`;
+function changeMarks(others: AccountRow[]): string[] {
+	const marks: string[] = [];
+	for (const row of others) {
+		if (row.agent === undefined || row.agent === MORE_AGENTS || row.unavailable !== undefined || row.mark === null) continue;
+		if (!marks.includes(row.mark)) marks.push(row.mark);
+	}
+	return marks.slice(0, 3);
 }
 
 /**
@@ -118,7 +126,7 @@ function changeHint(others: AccountRow[]): string {
  * SHOWN_MODELS the rest wait under More models.
  */
 function shownModels(models: ConfigChoice[], inUse: string | null): ConfigChoice[] {
-	if (models.length <= SHOWN_MODELS) return models;
+	if (models.length <= ALL_MODELS) return models;
 	const shown = models.slice(0, SHOWN_MODELS);
 	const current = models.find((choice) => choice.id === inUse);
 	if (current !== undefined && !shown.includes(current)) shown[SHOWN_MODELS - 1] = current;
@@ -461,31 +469,37 @@ export function ModelPage({
 					<span className="menu-back-title">{title}</span>
 				</button>
 			</Band>
+			{/* What runs the teammate and how hard it thinks stay put; only the models under the
+			    "Model" label scroll (owner, 2026-12-01). */}
+			{level.kind === "main" && (
+				<div className="model-page-body model-page-fixed">
+					<div className="model-head">
+						<Mark id={head.mark} size={14} />
+						<span className="model-head-name">{head.name}</span>
+						{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
+					</div>
+					{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
+					{fastShown !== null && (
+						<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>
+							<FastIcon className="model-page-check" />
+							<span className="model-page-name">Fast</span>
+							<span className="model-page-hint">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
+							<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
+						</button>
+					)}
+					{speedShown !== null && (
+						<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
+					)}
+					{contextShown !== null && (
+						<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
+					)}
+					<h3 className="menu-label">Model</h3>
+				</div>
+			)}
 			<Scroll className="menu-scroll">
 				<div className="model-page-body">
 					{level.kind === "main" && (
 						<>
-							<div className="model-head">
-								<Mark id={head.mark} size={14} />
-								<span className="model-head-name">{head.name}</span>
-								{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
-							</div>
-							{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
-							{fastShown !== null && (
-								<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>
-									<FastIcon className="model-page-check" />
-									<span className="model-page-name">Fast</span>
-									<span className="model-page-hint">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
-									<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
-								</button>
-							)}
-							{speedShown !== null && (
-								<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
-							)}
-							{contextShown !== null && (
-								<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
-							)}
-							<h3 className="menu-label">Model</h3>
 							<div role="radiogroup" aria-label={`${head.name} models`}>
 								{shown.map((choice) => modelRow(choice))}
 							</div>
@@ -495,17 +509,6 @@ export function ModelPage({
 									<span className="model-page-name">More models</span>
 									<ChevronRightIcon className="model-page-chevron" />
 								</button>
-							)}
-							{changes && (
-								<>
-									<hr className="menu-rule" />
-									<button type="button" className="model-page-row model-change" onClick={() => setLevel({ kind: "agents" })}>
-										<SwapIcon className="model-page-check" />
-										<span className="model-page-name">Change agent</span>
-										{changeHint(elsewhere) !== "" && <span className="model-page-hint">{changeHint(elsewhere)}</span>}
-										<ChevronRightIcon className="model-page-chevron" />
-									</button>
-								</>
 							)}
 							{extra}
 						</>
@@ -564,6 +567,24 @@ export function ModelPage({
 					)}
 				</div>
 			</Scroll>
+			{/* Change agent stands pinned at the page's foot, where the menu's Model row was pressed
+			    (owner, 2026-12-01): the way on is under the pointer, and the models fill the room above it. */}
+			{level.kind === "main" && changes && (
+				<div className="menu-foot model-foot">
+					<button type="button" className="model-page-row model-change" onClick={() => setLevel({ kind: "agents" })}>
+						<SwapIcon className="model-page-check" />
+						<span className="model-page-name">Change agent</span>
+						{changeMarks(elsewhere).length > 0 && (
+							<span className="model-change-marks" aria-hidden="true">
+								{changeMarks(elsewhere).map((mark) => (
+									<Mark key={mark} id={mark} size={14} />
+								))}
+							</span>
+						)}
+						<ChevronRightIcon className="model-page-chevron" />
+					</button>
+				</div>
+			)}
 		</section>
 	);
 }

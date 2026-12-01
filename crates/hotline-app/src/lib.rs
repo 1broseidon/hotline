@@ -276,18 +276,16 @@ pub(crate) fn desk_window(
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 shown.call_once(|| {
                     let _ = window.show();
-                    #[cfg(target_os = "macos")]
-                    lights::seat_shown(&window);
                 });
             }
         })
         .initialization_script(&script);
-    // Overlay puts the traffic lights on the page; the desk seats
-    // them on the top strip's centre line itself (lights.rs). A
-    // click into an inactive window lands on what it hit, the way
-    // Finder's does, rather than only waking the window. Elsewhere
-    // the system frame is dropped and the page draws its own strip
-    // and controls.
+    // Overlay puts the traffic lights on the page; an empty compact
+    // toolbar has AppKit keep them on the top strip's centre line
+    // (lights.rs). A click into an inactive window lands on what it
+    // hit, the way Finder's does, rather than only waking the window.
+    // Elsewhere the system frame is dropped and the page draws its own
+    // strip and controls.
     #[cfg(target_os = "macos")]
     let window = window
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -304,7 +302,7 @@ pub(crate) fn desk_window(
     #[cfg(target_os = "linux")]
     allow_microphone(&window);
     #[cfg(target_os = "macos")]
-    lights::seat(&window);
+    lights::inset(&window);
     // The plugin writes size and place to disk on exit, and only
     // updates its cache on close, so a hide that is not an exit
     // would lose the last place unless we save now.
@@ -316,16 +314,6 @@ pub(crate) fn desk_window(
                 window
                     .state::<std::sync::Arc<transfer::Transfers>>()
                     .hand(paths);
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(
-                event,
-                tauri::WindowEvent::Resized(_)
-                    | tauri::WindowEvent::Focused(_)
-                    | tauri::WindowEvent::ScaleFactorChanged { .. }
-                    | tauri::WindowEvent::ThemeChanged(_)
-            ) {
-                lights::seat(&window);
             }
             if !main {
                 return;
@@ -348,8 +336,6 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-        #[cfg(target_os = "macos")]
-        lights::seat_shown(&window);
     }
 }
 

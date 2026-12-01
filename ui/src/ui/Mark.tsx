@@ -46,7 +46,7 @@ const MAKERS: [RegExp, string][] = [
 	[/mistral|mixtral|devstral|codestral|magistral/, "mistral"],
 	[/deepseek/, "deepseek"],
 	[/qwen/, "qwen"],
-	[/llama|meta/, "meta"],
+	[/llama|meta|muse/, "meta"],
 	[/mimo|xiaomi/, "xiaomi"],
 	[/kimi|moonshot/, "kimi"],
 ];
@@ -67,6 +67,7 @@ export function providerMark(name: string): string | null {
 	if (said.startsWith("xai") || said.startsWith("grok")) return "xai";
 	if (said.startsWith("google") || said.startsWith("gemini")) return "google";
 	if (said.startsWith("githubcopilot") || said.startsWith("copilot")) return "copilot";
+	if (said.startsWith("meta") || said.startsWith("muse")) return "meta";
 	for (const id of ["ollama", "openrouter", "mistral", "deepseek", "qwen", "kimi", "xiaomi", "cursor"]) if (said.startsWith(id)) return id;
 	return null;
 }
@@ -87,6 +88,8 @@ export function harnessMark(backendId: string): string | null {
 	if (said.startsWith("gemini") || said.startsWith("antigravity")) return "google";
 	if (said.startsWith("cursor")) return "cursor";
 	if (said.startsWith("grok")) return "xai";
+	// Muse Code is Meta's, under the id its first adapter gave it (`muse-acp`) or the registry's (`muse-code`).
+	if (said.startsWith("muse")) return "meta";
 	return null;
 }
 

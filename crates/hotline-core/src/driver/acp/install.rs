@@ -22,6 +22,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 const SCRATCH: &str = ".fetch-";
 
+/// The most a download may be. The largest archive the registry publishes
+/// today is a few hundred megabytes; one without end would fill the disk the
+/// desk keeps its conversations on before the digest is ever checked.
+const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// The most redirects a download follows, as many as reqwest's own default.
 const MAX_REDIRECTS: usize = 10;
 
@@ -45,6 +50,11 @@ fn redirect_policy() -> reqwest::redirect::Policy {
 /// Downloads `archive`, checks it against its published digest, and unpacks it
 /// into `archive.dir`, where `command` must then be.
 pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), String> {
+    fetch_within(archive, command, MAX_DOWNLOAD_BYTES).await
+}
+
+/// [`fetch`], refusing a download of more than `cap` bytes.
+async fn fetch_within(archive: &Archive, command: &Path, cap: u64) -> Result<(), String> {
     let parent = archive
         .dir
         .parent()
@@ -55,7 +65,7 @@ pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), Strin
         .tempdir_in(parent)
         .map_err(|error| error.to_string())?;
     let download = scratch.path().join("download");
-    let digest = download_to(&archive.url, &download).await?;
+    let digest = download_to(&archive.url, &download, cap).await?;
     if let Some(expected) = &archive.sha256
         && !expected.eq_ignore_ascii_case(&digest)
     {
@@ -93,8 +103,12 @@ pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), Strin
     Ok(())
 }
 
-/// Streams `url` into `path`, returning the hex SHA-256 of what arrived.
-async fn download_to(url: &str, path: &Path) -> Result<String, String> {
+/// Streams `url` into `path`, returning the hex SHA-256 of what arrived. A
+/// download that says it is over `cap` bytes is not started, and one that
+/// does not say, or says less than it sends, is stopped as it passes the
+/// cap; what was written of it goes with the scratch folder it is in.
+async fn download_to(url: &str, path: &Path, cap: u64) -> Result<String, String> {
+    let too_large = || "the download is larger than an agent may be".to_string();
     let response = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
@@ -106,11 +120,19 @@ async fn download_to(url: &str, path: &Path) -> Result<String, String> {
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|error| format!("the download failed: {error}"))?;
+    if response.content_length().is_some_and(|length| length > cap) {
+        return Err(too_large());
+    }
     let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
+    let mut received: u64 = 0;
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|error| format!("the download failed: {error}"))?;
+        received = received.saturating_add(chunk.len() as u64);
+        if received > cap {
+            return Err(too_large());
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).map_err(|error| error.to_string())?;
     }
@@ -759,6 +781,68 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// Serves `body` once per connection in chunks and with no length, so
+    /// only a count kept while reading can tell how big it is.
+    async fn serve_chunked(body: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = socket.read(&mut request).await;
+                    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                    if socket.write_all(head.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    for piece in body.chunks(256) {
+                        let mut chunk = format!("{:x}\r\n", piece.len()).into_bytes();
+                        chunk.extend_from_slice(piece);
+                        chunk.extend_from_slice(b"\r\n");
+                        if socket.write_all(&chunk).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// A download over the cap installs nothing and leaves no scratch,
+    /// whether the server says how big it is or only sends it. One at the
+    /// cap still installs, so the cap is not off by one.
+    #[tokio::test]
+    async fn an_oversized_download_installs_nothing() {
+        const CAP: u64 = 1024;
+        let big = b"x".repeat(2 * CAP as usize);
+        for base in [serve(big.clone()).await, serve_chunked(big).await] {
+            let root = tempfile::tempdir().unwrap();
+            let archive = archive(root.path(), format!("{base}/agent"), None);
+            let command = archive.dir.join("agent");
+            let error = fetch_within(&archive, &command, CAP).await.unwrap_err();
+            assert!(error.contains("larger than"), "{base}: {error}");
+            assert!(!archive.dir.exists());
+            assert_eq!(
+                std::fs::read_dir(root.path().join("agent"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+        }
+
+        let exact = b"x".repeat(CAP as usize);
+        for base in [serve(exact.clone()).await, serve_chunked(exact).await] {
+            let root = tempfile::tempdir().unwrap();
+            let archive = archive(root.path(), format!("{base}/agent"), None);
+            let command = archive.dir.join("agent");
+            fetch_within(&archive, &command, CAP).await.unwrap();
+            assert_eq!(std::fs::metadata(&command).unwrap().len(), CAP);
+        }
     }
 
     /// The registry's names are not always lower case, and a `.ZIP` is a zip.

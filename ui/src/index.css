@@ -4800,7 +4800,7 @@
 	}
 	/* The plan at the menu's foot (PlanGauge): small meters side by side,
 	 * two to a row, each a name with its share and a thin bar under them.
-	 * A press says when it resets on one quiet line under them. */
+	 * One quiet line under them says when the week resets. */
 	.plan-meters {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4833,10 +4833,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		transition: color var(--dur-press) var(--ease-out);
-	}
-	.plan-meter:hover .plan-meter-name,
-	.plan-meter[aria-pressed="true"] .plan-meter-name {
-		color: var(--ink);
 	}
 	.plan-meter-share {
 		flex: none;

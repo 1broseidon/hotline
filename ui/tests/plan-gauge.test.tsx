@@ -39,7 +39,7 @@ async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 	await act(async () => {
 		root.render(<PlanGauge plan={reading} onOpen={onOpen} />);
 	});
-	return [...container.querySelectorAll<HTMLButtonElement>(".plan-foot button.plan-meter")];
+	return [...container.querySelectorAll<HTMLElement>(".plan-foot .plan-meter")];
 }
 
 /** What each meter says: its name, its share, how full its bar is, and whether it is amber. */
@@ -108,32 +108,19 @@ test("a meter turns amber at 80% used, warned or refused, and a refused one is f
 	]);
 });
 
-test("a press on a meter says when it resets under them, another meter's press says its own, and a second press puts it away", async () => {
-	let read = 0;
+test("one line under the meters always says when the week resets, and nothing is pressed", async () => {
 	const week = Date.now() + 8 * 24 * hour;
-	const meters = await gauge(
-		{
-			at: 1,
-			plan: "Max",
-			windows: [
-				{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
-				{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week + 24 * hour },
-			],
-		},
-		() => read++,
-	);
-	expect(told()).toBeNull();
-	await act(async () => meters[0]!.click());
-	expect(told()).toMatch(/^This week resets \w+ \d+$/);
-	expect(meters[0]!.getAttribute("aria-pressed")).toBe("true");
-	expect(meters[0]!.getAttribute("aria-describedby")).toBe(container.querySelector(".plan-told")!.id);
-	await act(async () => meters[1]!.click());
-	expect(told()).toMatch(/^Fable resets \w+ \d+$/);
-	expect(meters[0]!.getAttribute("aria-pressed")).toBe("false");
-	await act(async () => meters[1]!.click());
-	expect(told()).toBeNull();
-	// Each press asks for a fresh reading, after the one at first draw.
-	expect(read).toBe(4);
+	const meters = await gauge({
+		at: 1,
+		plan: "Max",
+		windows: [
+			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week + 24 * hour },
+		],
+	});
+	expect(told()).toMatch(/^Resets \w+ \d+$/);
+	expect(container.querySelector(".plan-foot button")).toBeNull();
+	expect(meters.length).toBe(2);
 });
 
 test("a window whose reset has passed since it was read keeps its meter with no figure and is not amber", async () => {
@@ -142,6 +129,8 @@ test("a window whose reset has passed since it was read keeps its meter with no 
 	const meters = await gauge(reading);
 	expect(said(meters)).toEqual([["This week", "–", "0%", false]]);
 	expect(meters[0]!.getAttribute("aria-label")).toBe("This week: reset");
+	// Its reset is behind it: the line waits for the next reading.
+	expect(told()).toBeNull();
 });
 
 test("the meters draw again when a window's reset passes", async () => {

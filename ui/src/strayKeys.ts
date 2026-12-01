@@ -8,13 +8,21 @@
  * window wants one, so an insertion made only of them is refused before it
  * lands, in every field at once.
  */
-const STRAY = /^[\u001c-\u001f-]+$/;
+/** Whether every character is an arrow's or a function key's own: U+001C to U+001F, or U+F700 to U+F8FF. */
+function stray(text: string): boolean {
+	if (text === "") return false;
+	for (const letter of text) {
+		const code = letter.codePointAt(0) ?? 0;
+		if (!((code >= 0x1c && code <= 0x1f) || (code >= 0xf700 && code <= 0xf8ff))) return false;
+	}
+	return true;
+}
 
 export function dropStrayKeyText(target: Document = document): () => void {
 	const onBeforeInput = (event: Event) => {
 		const { inputType, data } = event as InputEvent;
 		if (typeof data !== "string" || !inputType.startsWith("insert")) return;
-		if (STRAY.test(data)) event.preventDefault();
+		if (stray(data)) event.preventDefault();
 	};
 	target.addEventListener("beforeinput", onBeforeInput, true);
 	return () => target.removeEventListener("beforeinput", onBeforeInput, true);

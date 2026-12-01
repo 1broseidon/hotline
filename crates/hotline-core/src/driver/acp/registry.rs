@@ -155,7 +155,9 @@ struct Native {
 /// translate for cannot run a turn, and offering it as available sends
 /// somebody into a session that dies on the first prompt. So availability is
 /// whether `client` is installed. The pinned `package` covers a cold cache
-/// with no network; the catalogue's version wins when there is one.
+/// with no network, and is the oldest version Hotline will run: the
+/// catalogue's entry wins only when it names the same package at that
+/// version or newer, with no arguments (see `cached_backends`).
 struct Adapted {
     id: &'static str,
     name: &'static str,
@@ -304,23 +306,25 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     }
 
     for adapted in ADAPTED {
-        // The catalogue may move a hand-taught adapter to a newer version of
-        // the same package, and nothing else: an entry naming another package
-        // under this id would run that package against the person's Claude,
-        // Codex or Muse login, so Hotline's own pin is kept instead.
+        // Hotline's pin is a floor: the oldest version of this package Hotline
+        // will run. The catalogue may move a hand-taught adapter to the same
+        // package at that version or newer, started with no arguments, and
+        // nothing else. An entry naming another package would run it against
+        // the person's Claude, Codex or Muse login; an older version could
+        // bring back a fixed bug; arguments could switch the adapter's own
+        // safeguards off. Any of those keeps Hotline's own pin instead.
         let published = catalogue
             .agents
             .iter()
             .find(|agent| agent.id == adapted.id)
             .filter(|agent| {
-                let hand = npm_pin(adapted.package).map(|(name, _)| name);
-                let listed = agent
+                agent
                     .distribution
                     .as_ref()
                     .and_then(|distribution| distribution.npx.as_ref())
-                    .and_then(|runner| npm_pin(&runner.package))
-                    .map(|(name, _)| name);
-                hand.is_some() && listed == hand
+                    .is_some_and(|runner| {
+                        runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
+                    })
             })
             .and_then(|agent| match start_for(root, agent)? {
                 Start::Run(launch) => Some(launch),
@@ -735,6 +739,23 @@ fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     };
     (named && name.len() <= 214 && semver::Version::parse(version).is_ok())
         .then_some((name, version))
+}
+
+/// Whether npm spec `listed` is the same package as Hotline's pin `floor`,
+/// at the pinned version or a newer one by semver's ordering.
+fn at_or_above(listed: &str, floor: &str) -> bool {
+    let (Some((name, version)), Some((floor_name, floor_version))) =
+        (npm_pin(listed), npm_pin(floor))
+    else {
+        return false;
+    };
+    match (
+        semver::Version::parse(version),
+        semver::Version::parse(floor_version),
+    ) {
+        (Ok(version), Ok(floor_version)) => name == floor_name && version >= floor_version,
+        _ => false,
+    }
 }
 
 /// A Python package spec for uvx as its name and exact version: `name==1.2`
@@ -1516,10 +1537,11 @@ mod tests {
         );
     }
 
-    /// A catalogue entry under a hand-taught adapter's id moves it to a newer
-    /// version of the same package and to nothing else. Another package, the
-    /// same one without an exact version, or another kind of distribution
-    /// leaves Hotline's own pin in place.
+    /// A catalogue entry under a hand-taught adapter's id moves it to the
+    /// same package at Hotline's pinned version or newer, with no arguments,
+    /// and to nothing else. Another package, the same one without an exact
+    /// version or below the pin, one with arguments, or another kind of
+    /// distribution leaves Hotline's own pin in place.
     #[test]
     fn an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin() {
         let claude = ADAPTED.iter().find(|a| a.id == "claude-acp").unwrap();
@@ -1550,18 +1572,54 @@ mod tests {
             assert_eq!(backend.archive, None);
         }
 
-        // The same package at another exact version is the catalogue's.
-        write_catalogue(
-            &root,
-            serde_json::json!([
-                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@0.14.0", "args": ["--x"]}}}
-            ]),
-        );
-        let muse = known(&root, "muse-acp").unwrap();
-        assert_eq!(
-            muse.launch.unwrap().args,
-            ["-y", "@brokkai/muse-acp@0.14.0", "--x"]
-        );
+        // The pin is a floor, and the catalogue hands the adapter no flags.
+        let (claude_name, claude_version) = npm_pin(claude.package).unwrap();
+        let (codex_name, _) = npm_pin(codex.package).unwrap();
+        let (muse_name, muse_version) = npm_pin(muse.package).unwrap();
+        for (adapted, entry, taken) in [
+            (
+                claude,
+                serde_json::json!({"package": format!("{claude_name}@0.0.1")}),
+                false,
+            ),
+            (
+                claude,
+                serde_json::json!({"package": format!("{claude_name}@{claude_version}-rc.1")}),
+                false,
+            ),
+            (
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@99.0.0"), "args": ["--x"]}),
+                false,
+            ),
+            (
+                muse,
+                serde_json::json!({"package": format!("{muse_name}@99.0.0"), "args": []}),
+                true,
+            ),
+            (muse, serde_json::json!({"package": muse.package}), true),
+            (
+                muse,
+                serde_json::json!({"package": format!("{muse_name}@{muse_version}-rc.1")}),
+                false,
+            ),
+        ] {
+            write_catalogue(
+                &root,
+                serde_json::json!([{"id": adapted.id, "distribution": {"npx": entry}}]),
+            );
+            let package = entry["package"].as_str().unwrap();
+            let expected = if taken {
+                npx(package, &[])
+            } else {
+                npx(adapted.package, &[])
+            };
+            assert_eq!(
+                known(&root, adapted.id).unwrap().launch.unwrap(),
+                expected,
+                "{entry}"
+            );
+        }
     }
 
     /// An agent shipped only as a prebuilt archive is offered when there is

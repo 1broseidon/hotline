@@ -717,8 +717,10 @@ fn npx(package: &str, extra: &[String]) -> Launch {
 /// anything npx would read as something other than one published version of
 /// one registry package. npm reads a spec with a `:` as a URL, git or alias,
 /// one with a `/` and no scope as a GitHub repository or a path, one
-/// starting with `-` as an option, and a version that is not exact as a
-/// range or tag whose answer changes under the person.
+/// starting with `-` as an option, a name ending like an archive as a
+/// tarball on disk, and a version that is not exact as a range or tag whose
+/// answer changes under the person. A name part starting with `.` or `_` is
+/// one npm itself will not publish.
 fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     if spec.contains(':') || spec.starts_with('-') || spec.contains("..") {
         return None;
@@ -727,6 +729,7 @@ fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     let (name, version) = (&spec[..at], &spec[at + 1..]);
     let part = |part: &str| {
         !part.is_empty()
+            && !part.starts_with(['.', '_'])
             && part
                 .bytes()
                 .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
@@ -737,7 +740,10 @@ fn npm_pin(spec: &str) -> Option<(&str, &str)> {
             .is_some_and(|(scope, package)| part(scope) && part(package)),
         None => part(name),
     };
-    (named && name.len() <= 214 && semver::Version::parse(version).is_ok())
+    let archive = [".tgz", ".tar", ".tar.gz"]
+        .iter()
+        .any(|end| name.ends_with(end));
+    (named && !archive && name.len() <= 214 && semver::Version::parse(version).is_ok())
         .then_some((name, version))
 }
 
@@ -759,8 +765,9 @@ fn at_or_above(listed: &str, floor: &str) -> bool {
 }
 
 /// A Python package spec for uvx as its name and exact version: `name==1.2`
-/// or `name@1.2`. The version must start with a digit, because uvx reads
-/// `name@latest` as whatever is newest.
+/// or `name@1.2`. The version must open as digits, a dot and digits, because
+/// uvx reads `name@latest` as whatever is newest; a pre-release or local
+/// suffix may follow.
 fn uv_pin(spec: &str) -> Option<(&str, &str)> {
     let (name, version) = spec.split_once("==").or_else(|| spec.split_once('@'))?;
     let named = !name.is_empty()
@@ -768,7 +775,13 @@ fn uv_pin(spec: &str) -> Option<(&str, &str)> {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
-    let exact = version.starts_with(|c: char| c.is_ascii_digit())
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let major = digits(version);
+    let opens = major > 0
+        && version[major..]
+            .strip_prefix('.')
+            .is_some_and(|rest| digits(rest) > 0);
+    let exact = opens
         && version
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'));
@@ -1449,6 +1462,16 @@ mod tests {
             "@scope/a/b@1.0.0",
             "@1.0.0",
             "x@",
+            ".hidden@1.0.0",
+            "_private@1.0.0",
+            "@.scope/x@1.0.0",
+            "@_scope/x@1.0.0",
+            "@scope/.x@1.0.0",
+            "@scope/_x@1.0.0",
+            "x.tgz@1.0.0",
+            "x.tar@1.0.0",
+            "x.tar.gz@1.0.0",
+            "@scope/x.tgz@1.0.0",
         ] {
             assert_eq!(npm_pin(spec), None, "{spec}");
         }
@@ -1468,6 +1491,12 @@ mod tests {
             "../x@1.0.0",
             "a@1==2",
             "a==1.*",
+            "name@1abc",
+            "name==1",
+            "name==1.",
+            "name==.1",
+            "name==1.a",
+            "name==v1.0",
         ] {
             assert_eq!(uv_pin(spec), None, "{spec}");
         }
@@ -1489,6 +1518,13 @@ mod tests {
             uv_pin("minion-code@0.1.44"),
             Some(("minion-code", "0.1.44"))
         );
+        assert_eq!(uv_pin("name==2.0rc1"), Some(("name", "2.0rc1")));
+        assert_eq!(
+            uv_pin("name==1.0.0+local.1"),
+            Some(("name", "1.0.0+local.1"))
+        );
+        assert_eq!(npm_pin("a.b_c-d@1.0.0"), Some(("a.b_c-d", "1.0.0")));
+        assert_eq!(npm_pin("tgz@1.0.0"), Some(("tgz", "1.0.0")));
 
         // Hotline's own pins are held to the same rule.
         for adapted in ADAPTED {

@@ -158,6 +158,8 @@
 	--radius-group: 14px;
 	--radius-chip: 4px;
 	--radius-control: 6px;
+	/* The one height of a key: a button, an icon key, a segmented control. */
+	--key: 28px;
 	--radius-card: 8px;
 	--radius-pane: 10px;
 	--radius-bubble: 12px;

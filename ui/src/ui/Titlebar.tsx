@@ -203,7 +203,7 @@ export function FlushChrome({
 			sized.disconnect();
 			window.removeEventListener("resize", fit);
 		};
-	}, [frame]);
+	}, []);
 	const updates = !rail.open && rail.updates !== undefined && rail.updates > 0 ? rail.updates : 0;
 	const leadKeys = (
 		<>

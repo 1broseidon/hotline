@@ -26,6 +26,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,11 @@ const LEAST_PRICE: f64 = 0.001;
 /// then the build's snapshot ([`super::catalog`]).
 static LIVE: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
 
+/// Whether the person turned the live catalogue off. Read and set only under
+/// [`LIVE`]'s write lock, so a fetch that was under way when they did cannot
+/// put its catalogue in force after.
+static OFF: AtomicBool = AtomicBool::new(false);
+
 /// When the last fetch was tried, held for the length of one, so two
 /// fetches never run at once and one that failed is not tried again within
 /// [`ON_REFRESH`].
@@ -72,9 +78,13 @@ pub(super) fn current() -> Option<Arc<Catalog>> {
     LIVE.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// Puts `catalog` in force. Whether it differs from what was.
+/// Puts `catalog` in force, unless the live catalogue is off. Whether it
+/// differs from what was.
 fn install(catalog: Catalog) -> bool {
     let mut live = LIVE.write().unwrap_or_else(PoisonError::into_inner);
+    if OFF.load(Ordering::SeqCst) {
+        return false;
+    }
     let was = live.as_deref().unwrap_or(bundled());
     if *was == catalog {
         return false;
@@ -84,9 +94,35 @@ fn install(catalog: Catalog) -> bool {
 }
 
 /// Puts the build's snapshot back in force, for a desk whose person turned
-/// the live catalogue off ([`hotline_room::room::MODELS_DEV`]).
+/// the live catalogue off ([`hotline_room::room::MODELS_DEV`]), and keeps it
+/// there: nothing fetched is put in force again until [`resume`].
 pub fn forget() {
-    *LIVE.write().unwrap_or_else(PoisonError::into_inner) = None;
+    let mut live = LIVE.write().unwrap_or_else(PoisonError::into_inner);
+    OFF.store(true, Ordering::SeqCst);
+    *live = None;
+}
+
+/// The person turned the live catalogue back on: what was kept is read
+/// again at once, and fetches are put in force again.
+pub fn resume(root: &Path) {
+    {
+        let _live = LIVE.write().unwrap_or_else(PoisonError::into_inner);
+        OFF.store(false, Ordering::SeqCst);
+    }
+    load(root);
+}
+
+/// Whether the live catalogue is off in this process, for a test of the
+/// switch.
+#[cfg(test)]
+pub(crate) fn is_off() -> bool {
+    OFF.load(Ordering::SeqCst)
+}
+
+/// [`install`] for a test that checks it is refused.
+#[cfg(test)]
+pub(crate) fn try_install(catalog: Catalog) -> bool {
+    install(catalog)
 }
 
 /// What `cache/models-dev.json` holds.
@@ -408,6 +444,15 @@ pub(crate) fn layered(built: &Catalog, fetched: &Catalog) -> Catalog {
         let own = &built.providers[id];
         entry.name.clone_from(&own.name);
         entry.doc.clone_from(&own.doc);
+        // A chat model the build knows stays one: a fetch that calls it
+        // something else would hide it from the picker, and take it out of
+        // reach of the price floor below.
+        for (model_id, model) in &own.models {
+            if !entry.models.contains_key(model_id) {
+                entry.kinds.remove(model_id);
+                entry.models.insert(model_id.clone(), model.clone());
+            }
+        }
         for (model_id, model) in &mut entry.models {
             let floor = own.models.get(model_id).and_then(|own| own.cost.as_ref());
             model.cost = match floor {
@@ -687,6 +732,31 @@ mod tests {
                 cache_read: Some(0.6),
                 cache_write: Some(3.75),
             })
+        );
+    }
+
+    /// A fetch that gives a model the build knows as chat another kind
+    /// leaves it a chat model, at the build's price.
+    #[test]
+    fn a_fetch_cannot_turn_a_builds_chat_model_into_something_else() {
+        let built = catalog(
+            "2026-10-13",
+            "openai",
+            entry(
+                &[("gpt", priced(model("gpt", &[], 0.0), 3.0, 15.0, None, None))],
+                &[],
+            ),
+        );
+        let fetched = catalog(
+            "2026-12-01",
+            "openai",
+            entry(&[], &[("gpt", ModelKind::Image)]),
+        );
+        let read = layered(&built, &fetched);
+        assert!(!read.providers["openai"].kinds.contains_key("gpt"));
+        assert_eq!(
+            read.providers["openai"].models["gpt"],
+            built.providers["openai"].models["gpt"]
         );
     }
 

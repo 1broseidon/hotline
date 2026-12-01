@@ -737,4 +737,19 @@ async fn models_dev_is_on_until_turned_off_and_takes_only_a_switch() {
     let off = answered(&mut socket, 2).await;
     assert_eq!(off["result"]["modelsDev"], false, "{off}");
     assert!(!room::models_dev(&log));
+    // Off at once: a fetch that lands now is not put in force. This is the
+    // one test that turns the switch, so no other sees it off.
+    assert!(crate::models::live::is_off());
+    let mut landed = crate::models::bundled().clone();
+    landed.synced = "2099-01-01".into();
+    assert!(!crate::models::live::try_install(landed));
+    assert_eq!(*crate::models::catalog(), *crate::models::bundled());
+    ask(
+        &mut socket,
+        json!({ "id": 3, "cmd": "settings.update", "params": { "patch": { "modelsDev": null } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 3).await["ok"], true);
+    assert!(room::models_dev(&log));
+    assert!(!crate::models::live::is_off());
 }

@@ -4905,6 +4905,27 @@
 		background: var(--fill-active);
 		color: var(--ink);
 	}
+	/* The window's own tooltip (tooltips.ts), where the toolkit's is not fit
+	 * to show: small, in the pop plane, beside the element it names. */
+	.tip {
+		position: fixed;
+		z-index: 2147483000;
+		max-width: 280px;
+		padding: 4px 8px;
+		border-radius: var(--radius-control);
+		background: var(--pop);
+		box-shadow: var(--shadow-float);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-weight: 500;
+		color: var(--ink);
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity var(--dur-open) var(--ease-out);
+	}
+	.tip[data-shown] {
+		opacity: 1;
+	}
 	.menu-key-count {
 		font-weight: 600;
 		color: var(--ink);
@@ -4973,6 +4994,10 @@
 	 * saying them, so the open key is the round X; they come back as it
 	 * closes. Held by its right edge, the key narrows leftward and its mark
 	 * stays put. */
+	/* Where the window draws its own close key (Linux, Windows) the open
+	 * key sits right under it, and two X keys one above the other invite a
+	 * slip that closes the window: there the key keeps its lines and shows it
+	 * is open by its fill alone, as the rail's key does. */
 	.menu-mark {
 		transform-box: view-box;
 		transform-origin: 8px 8px;
@@ -4981,13 +5006,13 @@
 			opacity var(--dur-move) var(--ease-out),
 			stroke-dasharray var(--dur-move) var(--ease-out);
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-top {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-top {
 		transform: rotate(45deg) translateY(3.75px);
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-middle {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-middle {
 		opacity: 0;
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-bottom {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-bottom {
 		transform: rotate(-45deg) translateY(-3.75px);
 		stroke-dasharray: 10.5 20;
 	}

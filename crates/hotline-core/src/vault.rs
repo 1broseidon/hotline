@@ -403,6 +403,11 @@ impl Vault {
         self.connections().remove(provider_id)
     }
 
+    /// Every usable account with its auth, in the order they were created.
+    pub(crate) fn accounts(&self) -> Vec<(Credential, ProviderAuth)> {
+        self.accounts_from(&self.log.load(&StreamId::Room))
+    }
+
     fn connections(&self) -> HashMap<String, (Credential, ProviderAuth)> {
         self.connections_from(&self.log.load(&StreamId::Room))
     }

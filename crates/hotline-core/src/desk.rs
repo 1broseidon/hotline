@@ -127,16 +127,23 @@ impl Desk {
     /// Brings the models the desk knows up to date as it starts: what it
     /// kept of models.dev is read at once, then, in the background and only
     /// when the kept copy is older than [`crate::models::live::AT_START`],
-    /// models.dev is fetched. Teammates at rest are drawn again when that
-    /// changed what their menus offer. Never waited on; a failure is a line
-    /// in the log.
+    /// models.dev is fetched and each account already on its provider's own
+    /// listing is listed again. Teammates at rest are drawn again when
+    /// either changed what their menus offer. Never waited on; a failure is
+    /// a line in the log.
     pub(crate) fn refresh_models_in_background(&self) {
         let root = self.log.root().to_path_buf();
         crate::models::live::load(&root);
+        let vault = self.vault.clone();
         let room = Arc::downgrade(&self.room);
         tokio::spawn(async move {
             use crate::models::live::{AT_START, Refreshed, refresh};
-            if refresh(&root, AT_START).await == Refreshed::Changed
+            let catalogue = refresh(&root, AT_START).await;
+            if catalogue == Refreshed::NotDue {
+                return;
+            }
+            let listings = refresh_listings(&vault).await;
+            if (catalogue == Refreshed::Changed || listings)
                 && let Some(room) = room.upgrade()
             {
                 room.redraw_resting(HOTLINE_BACKEND_ID);
@@ -1756,7 +1763,7 @@ impl RoomHandle for Desk {
 }
 
 /// One account's models, as its provider lists them now: the call the
-/// Refresh key makes.
+/// Refresh key makes, and the start's sweep ([`refresh_listings`]).
 async fn list_account(
     provider_id: &str,
     client: Client,
@@ -1798,6 +1805,75 @@ async fn list_account(
             "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
         )),
     }
+}
+
+/// How long the start's sweep gives one account's listing, the slowest
+/// of them included (a ChatGPT sign-in first asks Codex its version).
+const LISTING_BOUND: Duration = Duration::from_secs(45);
+
+/// Lists again, all at once, each account whose models already come from
+/// its provider's own listing, and keeps each list that reads. What is
+/// sent is what the Refresh key sends, each to its own provider. An account
+/// whose credential cannot be read, or whose picker still shows the bundled
+/// models, is not asked. A listing that fails, or comes back empty where
+/// the account had models, keeps the list it had: nobody is watching to
+/// see a picker empty. Whether any list changed.
+async fn refresh_listings(vault: &Vault) -> bool {
+    let due: Vec<_> = vault
+        .accounts()
+        .into_iter()
+        .filter(|(_, auth)| {
+            !matches!(
+                auth,
+                ProviderAuth::Unavailable(_) | ProviderAuth::Custom { .. }
+            )
+        })
+        .filter_map(|(credential, auth)| {
+            let wiring = crate::models::wiring(&credential.provider_id)?;
+            let had = vault.read_discovery(&credential.id)?;
+            crate::models::supports_discovery(wiring.client).then_some((
+                credential,
+                wiring.client,
+                auth,
+                had,
+            ))
+        })
+        .collect();
+    let listings = due
+        .into_iter()
+        .map(|(credential, client, auth, had)| async move {
+            let listed = tokio::time::timeout(
+                LISTING_BOUND,
+                list_account(&credential.provider_id, client, auth),
+            )
+            .await
+            .unwrap_or_else(|_| Err("timed out".into()));
+            match listed {
+                Ok(models) if models.is_empty() && !had.is_empty() => false,
+                Ok(models) if models == had => false,
+                Ok(models) => match vault.cache_discovery(&credential.id, &models) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!(
+                            "[models] {}'s new list was not kept: {error}",
+                            credential.provider_id
+                        );
+                        false
+                    }
+                },
+                Err(error) => {
+                    eprintln!(
+                        "[models] {} was not listed at start: {error}",
+                        credential.provider_id
+                    );
+                    false
+                }
+            }
+        });
+    futures_util::future::join_all(listings)
+        .await
+        .into_iter()
+        .any(|changed| changed)
 }
 
 fn record_login(
@@ -2202,5 +2278,51 @@ mod tests {
             .await;
         assert_eq!(retried["ok"], true, "{retried}");
         built(&agents, before + 1).await;
+    }
+
+    /// The start lists again each account already on its provider's own
+    /// listing, keeps what changed, and keeps the list it had when the
+    /// provider answers with nothing or does not answer at all.
+    #[tokio::test]
+    async fn the_start_lists_accounts_again_and_never_empties_one() {
+        use axum::{Router, routing::get};
+        let tags = Arc::new(std::sync::Mutex::new(serde_json::json!({"models": [
+            {"name": "llama3.1:8b", "model": "llama3.1:8b", "capabilities": ["completion"]},
+        ]})));
+        let answer = tags.clone();
+        let app = Router::new().route(
+            "/api/tags",
+            get(move || {
+                let body = answer.lock().unwrap().to_string();
+                async move { body }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path(), Log::open(root.path())).unwrap();
+        let local = vault.connect_local(&url, &["old:latest".into()]).unwrap();
+        let ids = |vault: &Vault| -> Vec<String> {
+            vault
+                .read_discovery(&local.id)
+                .unwrap()
+                .into_iter()
+                .map(|model| model.id)
+                .collect()
+        };
+
+        assert!(super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+        assert!(!super::refresh_listings(&vault).await);
+
+        *tags.lock().unwrap() = serde_json::json!({"models": []});
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+
+        server.abort();
+        let _ = server.await;
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
     }
 }

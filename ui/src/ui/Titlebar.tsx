@@ -121,9 +121,12 @@ const LIGHTS_RIGHT = 76;
  * (`--lead-room`), so the faces-only rail and a closed rail keep their titles
  * clear. A call's card that would stand under it drops below the top bar
  * instead (`--chrome-drop`), keeping the pane's whole width. Where the shell
- * draws no frame (Linux, Windows) the window's controls have a row of their
- * own, with the rail's key and the app's name, and the panes start under it:
- * beside the window's close, a pane's own close read as a second one.
+ * draws no frame (Linux, Windows) it is the same window: the panes run to the
+ * top there too, so the conversation's glow reaches the window's edge and its
+ * name stands on the window's top line, and the window's three controls stand
+ * in the top-right corner over whatever band is there, which makes room for
+ * them (`--controls-room`). The window's row of its own, with the app's mark
+ * in the middle, is gone (owner 2026-12-01).
  */
 export function FlushChrome({
 	rail,
@@ -143,6 +146,7 @@ export function FlushChrome({
 	const frame = drawsFrame();
 	const [maximized, setMaximized] = useState(false);
 	const lead = useRef<HTMLDivElement>(null);
+	const controls = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (!frame) return;
 		return watchWindowShape(({ maximized: value }) => {
@@ -151,8 +155,6 @@ export function FlushChrome({
 		});
 	}, [frame]);
 	useEffect(() => {
-		// Under a row of the window's own nothing stands under the chrome.
-		if (frame) return;
 		// At most one fit a frame, and never put off: while the rail slides the
 		// bands move every frame, and a fit that waited for them to stop would
 		// leave a title under the lead until the slide ended.
@@ -166,7 +168,7 @@ export function FlushChrome({
 				const lights = platform() === "macos" && !document.documentElement.hasAttribute("data-fullscreen") ? LIGHTS_RIGHT : 0;
 				const leadRight = Math.max(lights, ...keys.map((key) => key.getBoundingClientRect().right));
 				// macOS draws its window's controls in the lead's corner, not here.
-				const controlsLeft = Number.POSITIVE_INFINITY;
+				const controlsLeft = controls.current?.getBoundingClientRect().left ?? Number.POSITIVE_INFINITY;
 				for (const band of document.querySelectorAll<HTMLElement>("#root .band")) {
 					sized.observe(band);
 					const box = band.getBoundingClientRect();
@@ -218,19 +220,14 @@ export function FlushChrome({
 			{!rail.open && search}
 		</>
 	);
-	if (frame) {
-		// Windows and Linux: the window's controls have a row of their own
-		// across the window's top, with the rail's key and the app's name, and
-		// the panes start under it. A pane's close is its own X again, not one
-		// beside the window's (task-308 QA).
-		return (
-			<header className="chrome-strip">
-				<div data-tauri-drag-region aria-hidden="true" className="chrome-strip-drag" onDoubleClick={() => void toggleMaximize()} />
-				<div className="chrome-strip-lead">{leadKeys}</div>
-				<p className="chrome-strip-title">
-					<HotlineMark className="titlebar-mark" width={16} plain label="Hotline" />
-				</p>
-				<div className="chrome-strip-controls">
+	return (
+		<>
+			<div ref={lead} className="chrome-lead" style={rail.open ? { width } : undefined}>
+				{rail.open && <div data-tauri-drag-region aria-hidden="true" className="chrome-lead-drag" onDoubleClick={() => void toggleMaximize()} />}
+				{leadKeys}
+			</div>
+			{frame && (
+				<div ref={controls} className="chrome-controls">
 					<button type="button" className="window-control" aria-label="Minimize" onClick={() => void minimizeWindow()}>
 						<MinimizeIcon />
 					</button>
@@ -241,13 +238,7 @@ export function FlushChrome({
 						<CloseIcon />
 					</button>
 				</div>
-			</header>
-		);
-	}
-	return (
-		<div ref={lead} className="chrome-lead" style={rail.open ? { width } : undefined}>
-			{rail.open && <div data-tauri-drag-region aria-hidden="true" className="chrome-lead-drag" onDoubleClick={() => void toggleMaximize()} />}
-			{leadKeys}
-		</div>
+			)}
+		</>
 	);
 }

@@ -32,6 +32,7 @@ const NAMES: [string, string][] = [
 	["antigravity", "Antigravity"],
 	["cursor", "Cursor"],
 	["grok", "Grok Build"],
+	["muse", "Muse Code"],
 ];
 
 /** The agent's name for the badge's tooltip. */

@@ -2851,8 +2851,9 @@ directory, granted to it as one more read-only extra folder.
 ### An agent installed from the ACP registry
 
 - **Default:** the registry's index is fetched over https once a day, and
-  again when a check for harness updates runs, and cached; a fetch that fails, is over 1 MiB or lists more than 512
-  agents writes nothing, and the last good copy stays in use. An entry that
+  again when a check for harness updates runs, and cached. A fetch that
+  fails, is over 1 MiB, lists more than 512 agents or is redirected off
+  https writes nothing, and the last good copy stays in use. An entry that
   does not read is left out on its own. An agent the registry ships as an
   npm or Python package is run with `npx` or `uvx` when a session starts it
   and when the daily model check looks at it, which is when the runner
@@ -2868,16 +2869,21 @@ directory, granted to it as one more read-only extra folder.
   and `driver::acp::install`.
   - An npm package runs only as one exact version of a well-formed name:
     `name@1.2.3` or `@scope/name@1.2.3`, lower-case letters, digits, `.`,
-    `_` and `-`, at most 214 characters, and a version that is exact
-    semver. A Python package runs only as `name==1.2` or `name@1.2` with a
-    version that starts with a digit. A range, a tag such as `latest`, a
-    URL, a git, GitHub or file spec, or anything starting with `-` is
-    refused, and the agent is listed as unavailable rather than started any
-    other way.
-  - Claude Code, Codex and Muse run through adapters Hotline pins by hand.
-    The registry can move one to a newer version of the same package; an
-    entry under that id naming any other package, or the same one without
-    an exact version, is ignored and Hotline's own pin is kept.
+    `_` and `-`, no part starting with `.` or `_`, no name ending `.tgz`,
+    `.tar` or `.tar.gz`, at most 214 characters, and a version that is
+    exact semver. A Python package runs only as `name==1.2` or `name@1.2`
+    with a version that opens as digits, a dot and digits. A range, a tag
+    such as `latest`, a URL, a git, GitHub or file spec, or anything
+    starting with `-` is refused, and the agent is listed as unavailable
+    rather than started any other way.
+  - Claude Code and Codex run through adapters Hotline pins by hand.
+    (Muse Code ran through a third party's adapter until 0.50; it now runs
+    as the person's own installed `muse`, which speaks ACP itself.)
+    Hotline's pin is a floor, the oldest version it will run. The
+    registry's entry under that id is used only when it names the same npm
+    package, at an exact version at or above the pin, with no arguments.
+    An entry naming another package, a version below the pin or not exact,
+    or any arguments is ignored, and Hotline's own pin is kept.
   - A prebuilt archive's URL must be https to a named host with no
     credentials in it, or the agent is unavailable. The download follows at
     most 10 redirects, each of them https, and stops at 2 GiB, whether the
@@ -2893,6 +2899,7 @@ directory, granted to it as one more read-only extra folder.
 - **Tests:** `driver::acp::registry::tests`
   `an_oversized_catalogue_is_refused_and_the_last_good_one_kept`,
   `an_unreadable_catalogue_entry_is_skipped_and_the_rest_kept`,
+  `a_catalogue_redirect_off_https_is_refused`,
   `a_package_runs_only_at_an_exact_version`,
   `a_catalogue_package_that_is_not_an_exact_version_is_not_started`,
   `an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin` and
@@ -2916,11 +2923,20 @@ directory, granted to it as one more read-only extra folder.
   older ones beside it.
 - **Residual risk:** not yet done. npm lifecycle scripts still run when
   `npx` installs a package, with the host's permissions. A prebuilt archive
-  with no published digest is trusted as served, and so is a package at its
-  pinned version, as its registry serves it. The registry's index is not
-  signed: it is trusted as the https host serves it, so whoever controls
-  that host chooses which exact versions and archives are offered. An
-  archive that needs a link inside itself does not install. The installed
+  with no published digest is trusted as served; in today's registry 37 of
+  143 archive targets publish no sha256. A package at its pinned version is
+  trusted as its registry serves it. A session starts `npx` in the
+  teammate's working folder, where a `.npmrc` or a `node_modules` copy
+  matching the name and version can supply the package instead of the
+  registry; the daily model check runs in Hotline's own empty folder and is
+  not affected. The fix is the managed install planned next, which installs
+  into a folder Hotline owns and starts the installed program directly, not
+  `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
+  not capped yet. The registry's arguments and environment are passed as
+  published to every agent other than the three hand-pinned adapters. The
+  registry's index is not signed: it is trusted as the https host serves
+  it, so whoever controls that host chooses which exact versions and
+  archives are offered. These checks have not been run on Windows. An archive that needs a link inside itself does not install. The installed
   agent runs with the host's permissions, the accepted risk of any ACP
   harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.

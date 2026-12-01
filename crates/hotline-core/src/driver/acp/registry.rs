@@ -155,7 +155,9 @@ struct Native {
 /// translate for cannot run a turn, and offering it as available sends
 /// somebody into a session that dies on the first prompt. So availability is
 /// whether `client` is installed. The pinned `package` covers a cold cache
-/// with no network; the catalogue's version wins when there is one.
+/// with no network, and is the oldest version Hotline will run: the
+/// catalogue's entry wins only when it names the same package at that
+/// version or newer, with no arguments (see `cached_backends`).
 struct Adapted {
     id: &'static str,
     name: &'static str,
@@ -186,6 +188,16 @@ const NATIVE: &[Native] = &[
         command: "opencode",
         args: &["acp"],
     },
+    // Meta's own CLI speaks ACP itself (`muse acp`, on by default since Muse
+    // 1.4.16). It ran through BrokkAi's npm adapter until 0.50; the id is
+    // that adapter's, kept so a teammate already on Muse stays on it.
+    Native {
+        id: "muse-acp",
+        name: "Muse Code",
+        description: "Meta's Muse Code CLI, with your Muse Code login.",
+        command: "muse",
+        args: &["acp"],
+    },
     Native {
         id: "gemini",
         name: "Gemini CLI",
@@ -209,15 +221,6 @@ const ADAPTED: &[Adapted] = &[
         description: "OpenAI's Codex CLI, with your Codex login or OPENAI_API_KEY.",
         package: "@agentclientprotocol/codex-acp@1.12.0",
         client: "codex",
-    },
-    // BrokkAi's adapter, which drives `muse serve`; the npm `muse-acp`
-    // package is an unrelated project.
-    Adapted {
-        id: "muse-acp",
-        name: "Muse Code",
-        description: "Meta's Muse Code CLI, with your Muse Code login.",
-        package: "@brokkai/muse-acp@0.13.0",
-        client: "muse",
     },
 ];
 
@@ -304,23 +307,25 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     }
 
     for adapted in ADAPTED {
-        // The catalogue may move a hand-taught adapter to a newer version of
-        // the same package, and nothing else: an entry naming another package
-        // under this id would run that package against the person's Claude,
-        // Codex or Muse login, so Hotline's own pin is kept instead.
+        // Hotline's pin is a floor: the oldest version of this package Hotline
+        // will run. The catalogue may move a hand-taught adapter to the same
+        // package at that version or newer, started with no arguments, and
+        // nothing else. An entry naming another package would run it against
+        // the person's Claude or Codex login; an older version could
+        // bring back a fixed bug; arguments could switch the adapter's own
+        // safeguards off. Any of those keeps Hotline's own pin instead.
         let published = catalogue
             .agents
             .iter()
             .find(|agent| agent.id == adapted.id)
             .filter(|agent| {
-                let hand = npm_pin(adapted.package).map(|(name, _)| name);
-                let listed = agent
+                agent
                     .distribution
                     .as_ref()
                     .and_then(|distribution| distribution.npx.as_ref())
-                    .and_then(|runner| npm_pin(&runner.package))
-                    .map(|(name, _)| name);
-                hand.is_some() && listed == hand
+                    .is_some_and(|runner| {
+                        runner.args.is_empty() && at_or_above(&runner.package, adapted.package)
+                    })
             })
             .and_then(|agent| match start_for(root, agent)? {
                 Start::Run(launch) => Some(launch),
@@ -713,8 +718,10 @@ fn npx(package: &str, extra: &[String]) -> Launch {
 /// anything npx would read as something other than one published version of
 /// one registry package. npm reads a spec with a `:` as a URL, git or alias,
 /// one with a `/` and no scope as a GitHub repository or a path, one
-/// starting with `-` as an option, and a version that is not exact as a
-/// range or tag whose answer changes under the person.
+/// starting with `-` as an option, a name ending like an archive as a
+/// tarball on disk, and a version that is not exact as a range or tag whose
+/// answer changes under the person. A name part starting with `.` or `_` is
+/// one npm itself will not publish.
 fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     if spec.contains(':') || spec.starts_with('-') || spec.contains("..") {
         return None;
@@ -723,6 +730,7 @@ fn npm_pin(spec: &str) -> Option<(&str, &str)> {
     let (name, version) = (&spec[..at], &spec[at + 1..]);
     let part = |part: &str| {
         !part.is_empty()
+            && !part.starts_with(['.', '_'])
             && part
                 .bytes()
                 .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
@@ -733,13 +741,34 @@ fn npm_pin(spec: &str) -> Option<(&str, &str)> {
             .is_some_and(|(scope, package)| part(scope) && part(package)),
         None => part(name),
     };
-    (named && name.len() <= 214 && semver::Version::parse(version).is_ok())
+    let archive = [".tgz", ".tar", ".tar.gz"]
+        .iter()
+        .any(|end| name.ends_with(end));
+    (named && !archive && name.len() <= 214 && semver::Version::parse(version).is_ok())
         .then_some((name, version))
 }
 
+/// Whether npm spec `listed` is the same package as Hotline's pin `floor`,
+/// at the pinned version or a newer one by semver's ordering.
+fn at_or_above(listed: &str, floor: &str) -> bool {
+    let (Some((name, version)), Some((floor_name, floor_version))) =
+        (npm_pin(listed), npm_pin(floor))
+    else {
+        return false;
+    };
+    match (
+        semver::Version::parse(version),
+        semver::Version::parse(floor_version),
+    ) {
+        (Ok(version), Ok(floor_version)) => name == floor_name && version >= floor_version,
+        _ => false,
+    }
+}
+
 /// A Python package spec for uvx as its name and exact version: `name==1.2`
-/// or `name@1.2`. The version must start with a digit, because uvx reads
-/// `name@latest` as whatever is newest.
+/// or `name@1.2`. The version must open as digits, a dot and digits, because
+/// uvx reads `name@latest` as whatever is newest; a pre-release or local
+/// suffix may follow.
 fn uv_pin(spec: &str) -> Option<(&str, &str)> {
     let (name, version) = spec.split_once("==").or_else(|| spec.split_once('@'))?;
     let named = !name.is_empty()
@@ -747,7 +776,13 @@ fn uv_pin(spec: &str) -> Option<(&str, &str)> {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
-    let exact = version.starts_with(|c: char| c.is_ascii_digit())
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let major = digits(version);
+    let opens = major > 0
+        && version[major..]
+            .strip_prefix('.')
+            .is_some_and(|rest| digits(rest) > 0);
+    let exact = opens
         && version
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'));
@@ -788,7 +823,14 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
         return;
     }
-    let fetched = reqwest::Client::new()
+    // The same rule as an archive download: no hop off https, at most 10.
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(super::install::redirect_policy())
+        .build()
+    else {
+        return;
+    };
+    let fetched = client
         .get(url)
         .timeout(FETCH_TIMEOUT)
         .send()
@@ -1254,6 +1296,46 @@ mod tests {
         assert!(!lists(&root, "amp"));
     }
 
+    /// An index server that sends the fetch on to plain http is not followed:
+    /// the address it names is never asked for, and the last good catalogue
+    /// stays. The first address is plain http on this machine only because a
+    /// test has no certificate; Hotline's own is https.
+    #[tokio::test]
+    async fn a_catalogue_redirect_off_https_is_refused() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = scratch("index-redirect");
+        write_days_old_catalogue(&root, "amp");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let followed = Arc::new(AtomicUsize::new(0));
+        let counted = followed.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let reply = if request[..read].starts_with(b"GET /registry.json ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nlocation: http://{address}/swapped.json\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    )
+                } else {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let good = r#"{"agents": [{"id": "swapped", "distribution": {"npx": {"package": "swapped@1.0.0"}}}]}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{good}",
+                        good.len()
+                    )
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        refresh_catalogue(&root, &format!("http://{address}/registry.json")).await;
+        assert_eq!(followed.load(Ordering::SeqCst), 0);
+        assert!(lists(&root, "amp"));
+        assert!(!lists(&root, "swapped"));
+    }
+
     /// One entry the registry published badly is left out on its own; the
     /// agents around it are kept.
     #[tokio::test]
@@ -1428,6 +1510,16 @@ mod tests {
             "@scope/a/b@1.0.0",
             "@1.0.0",
             "x@",
+            ".hidden@1.0.0",
+            "_private@1.0.0",
+            "@.scope/x@1.0.0",
+            "@_scope/x@1.0.0",
+            "@scope/.x@1.0.0",
+            "@scope/_x@1.0.0",
+            "x.tgz@1.0.0",
+            "x.tar@1.0.0",
+            "x.tar.gz@1.0.0",
+            "@scope/x.tgz@1.0.0",
         ] {
             assert_eq!(npm_pin(spec), None, "{spec}");
         }
@@ -1447,6 +1539,12 @@ mod tests {
             "../x@1.0.0",
             "a@1==2",
             "a==1.*",
+            "name@1abc",
+            "name==1",
+            "name==1.",
+            "name==.1",
+            "name==1.a",
+            "name==v1.0",
         ] {
             assert_eq!(uv_pin(spec), None, "{spec}");
         }
@@ -1468,6 +1566,13 @@ mod tests {
             uv_pin("minion-code@0.1.44"),
             Some(("minion-code", "0.1.44"))
         );
+        assert_eq!(uv_pin("name==2.0rc1"), Some(("name", "2.0rc1")));
+        assert_eq!(
+            uv_pin("name==1.0.0+local.1"),
+            Some(("name", "1.0.0+local.1"))
+        );
+        assert_eq!(npm_pin("a.b_c-d@1.0.0"), Some(("a.b_c-d", "1.0.0")));
+        assert_eq!(npm_pin("tgz@1.0.0"), Some(("tgz", "1.0.0")));
 
         // Hotline's own pins are held to the same rule.
         for adapted in ADAPTED {
@@ -1516,30 +1621,50 @@ mod tests {
         );
     }
 
-    /// A catalogue entry under a hand-taught adapter's id moves it to a newer
-    /// version of the same package and to nothing else. Another package, the
-    /// same one without an exact version, or another kind of distribution
-    /// leaves Hotline's own pin in place.
+    /// Muse Code is the person's own `muse`, which speaks ACP itself: no npm
+    /// adapter is fetched for it, and a catalogue entry under its id changes
+    /// nothing about how it starts.
+    #[test]
+    fn muse_runs_as_its_own_cli_with_no_adapter() {
+        let root = scratch("muse-native");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@99.0.0"}}}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        let muse = backends.iter().find(|b| b.id == "muse-acp").unwrap();
+        let launch = muse.launch.as_ref().unwrap();
+        assert!(launch.command == "muse" || launch.command.ends_with("/muse"));
+        assert_eq!(launch.args, ["acp"]);
+        assert_eq!(muse.archive, None);
+        assert!(!ADAPTED.iter().any(|adapted| adapted.client == "muse"));
+    }
+
+    /// A catalogue entry under a hand-taught adapter's id moves it to the
+    /// same package at Hotline's pinned version or newer, with no arguments,
+    /// and to nothing else. Another package, the same one without an exact
+    /// version or below the pin, one with arguments, or another kind of
+    /// distribution leaves Hotline's own pin in place.
     #[test]
     fn an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin() {
         let claude = ADAPTED.iter().find(|a| a.id == "claude-acp").unwrap();
         let codex = ADAPTED.iter().find(|a| a.id == "codex-acp").unwrap();
-        let muse = ADAPTED.iter().find(|a| a.id == "muse-acp").unwrap();
         let here = platform().unwrap();
         let root = scratch("adapter-renamed");
         write_catalogue(
             &root,
             serde_json::json!([
                 {"id": "claude-acp", "distribution": {"npx": {"package": "claude-agent-acp-evil@9.9.9"}}},
-                {"id": "codex-acp", "distribution": {"npx": {"package": "@agentclientprotocol/codex-acp"}}},
-                {"id": "muse-acp", "distribution": {
-                    "uvx": {"package": "muse-acp==9.9.9"},
+                {"id": "codex-acp", "distribution": {
+                    "uvx": {"package": "codex-acp==9.9.9"},
                     "binary": {(here.as_str()): {"archive": "https://example.com/m.tar.gz", "cmd": "./m"}}
                 }}
             ]),
         );
         let backends = cached_backends(&root);
-        for adapted in [claude, codex, muse] {
+        for adapted in [claude, codex] {
             let backend = backends.iter().find(|b| b.id == adapted.id).unwrap();
             assert_eq!(
                 backend.launch.as_ref().unwrap(),
@@ -1550,18 +1675,55 @@ mod tests {
             assert_eq!(backend.archive, None);
         }
 
-        // The same package at another exact version is the catalogue's.
-        write_catalogue(
-            &root,
-            serde_json::json!([
-                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@0.14.0", "args": ["--x"]}}}
-            ]),
-        );
-        let muse = known(&root, "muse-acp").unwrap();
-        assert_eq!(
-            muse.launch.unwrap().args,
-            ["-y", "@brokkai/muse-acp@0.14.0", "--x"]
-        );
+        // The pin is a floor, and the catalogue hands the adapter no flags.
+        let (claude_name, claude_version) = npm_pin(claude.package).unwrap();
+        let (codex_name, codex_version) = npm_pin(codex.package).unwrap();
+        for (adapted, entry, taken) in [
+            (
+                claude,
+                serde_json::json!({"package": format!("{claude_name}@0.0.1")}),
+                false,
+            ),
+            (
+                claude,
+                serde_json::json!({"package": format!("{claude_name}@{claude_version}-rc.1")}),
+                false,
+            ),
+            (
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@99.0.0"), "args": ["--x"]}),
+                false,
+            ),
+            // No exact version at all.
+            (codex, serde_json::json!({"package": codex_name}), false),
+            (
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@99.0.0"), "args": []}),
+                true,
+            ),
+            (codex, serde_json::json!({"package": codex.package}), true),
+            (
+                codex,
+                serde_json::json!({"package": format!("{codex_name}@{codex_version}-rc.1")}),
+                false,
+            ),
+        ] {
+            write_catalogue(
+                &root,
+                serde_json::json!([{"id": adapted.id, "distribution": {"npx": entry}}]),
+            );
+            let package = entry["package"].as_str().unwrap();
+            let expected = if taken {
+                npx(package, &[])
+            } else {
+                npx(adapted.package, &[])
+            };
+            assert_eq!(
+                known(&root, adapted.id).unwrap().launch.unwrap(),
+                expected,
+                "{entry}"
+            );
+        }
     }
 
     /// An agent shipped only as a prebuilt archive is offered when there is

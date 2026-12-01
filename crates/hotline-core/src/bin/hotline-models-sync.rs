@@ -46,7 +46,7 @@ async fn run() -> Result<(), String> {
     let synced = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let fresh = models::snapshot(&api, &synced)?;
 
-    report(models::catalog(), &fresh);
+    report(models::bundled(), &fresh);
     let text = serde_json::to_string_pretty(&fresh).map_err(|error| error.to_string())?;
     std::fs::write(OUT, text + "\n").map_err(|error| format!("{OUT}: {error}"))?;
     println!("wrote {OUT}");

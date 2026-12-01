@@ -14,9 +14,9 @@ use std::sync::{
 use std::time::Duration;
 
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MODELS: usize = 10_000;
-const MAX_CONTEXT: u64 = 100_000_000;
-const MAX_OUTPUT: u64 = 1_000_000;
+pub(crate) const MAX_MODELS: usize = 10_000;
+pub(crate) const MAX_CONTEXT: u64 = 100_000_000;
+pub(crate) const MAX_OUTPUT: u64 = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,7 @@ pub(crate) struct ListedModel {
 }
 
 /// The most effort levels, or speed tiers, one listed model may carry.
-const MAX_EFFORTS: usize = 16;
+pub(crate) const MAX_EFFORTS: usize = 16;
 
 /// Whether a listing's effort level or speed tier is one the desk will show
 /// and send: a short lowercase word, as every provider's levels are. A level
@@ -55,6 +55,18 @@ pub(crate) fn effort_id_ok(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
+}
+
+/// Whether a model's name from outside is one the desk will show: not blank,
+/// not long, and with no control or direction-changing character that could
+/// make it read as something it is not.
+pub(crate) fn name_ok(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 256
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
 }
 
 pub(crate) fn validate_ids(ids: &[String]) -> Result<Vec<String>, String> {
@@ -91,16 +103,18 @@ pub(crate) fn validate(models: &[ListedModel]) -> Result<(), String> {
             .collect::<Vec<_>>(),
     )?;
     for model in models {
-        if model.name.as_ref().is_some_and(|name| {
-            name.trim().is_empty() || name.len() > 256 || name.chars().any(|c| {
-                c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-            })
-        }) || model.context_limit.is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
-            || model.output_limit.is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit))
+        if model.name.as_ref().is_some_and(|name| !name_ok(name))
+            || model
+                .context_limit
+                .is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
+            || model
+                .output_limit
+                .is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit))
             || model.efforts.len() > MAX_EFFORTS
             || !model.efforts.iter().all(|level| effort_id_ok(level))
             || model.tiers.len() > MAX_EFFORTS
-            || !model.tiers.iter().all(|tier| effort_id_ok(tier)) {
+            || !model.tiers.iter().all(|tier| effort_id_ok(tier))
+        {
             return Err("The provider returned invalid model metadata.".into());
         }
     }

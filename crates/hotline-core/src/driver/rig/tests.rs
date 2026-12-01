@@ -73,7 +73,7 @@ async fn native_anthropic_requests_use_live_limits_or_a_conservative_unknown_bud
         .with_base_url(&url)
         .client();
     let keys = HashMap::from([("anthropic".into(), ProviderAuth::ApiKey("test-key".into()))]);
-    let known = models::catalog().providers["anthropic"]
+    let known = models::bundled().providers["anthropic"]
         .models
         .keys()
         .next()

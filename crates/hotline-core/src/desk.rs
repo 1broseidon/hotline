@@ -124,6 +124,26 @@ impl Desk {
         });
     }
 
+    /// Brings the models the desk knows up to date as it starts: what it
+    /// kept of models.dev is read at once, then, in the background and only
+    /// when the kept copy is older than [`crate::models::live::AT_START`],
+    /// models.dev is fetched. Teammates at rest are drawn again when that
+    /// changed what their menus offer. Never waited on; a failure is a line
+    /// in the log.
+    pub(crate) fn refresh_models_in_background(&self) {
+        let root = self.log.root().to_path_buf();
+        crate::models::live::load(&root);
+        let room = Arc::downgrade(&self.room);
+        tokio::spawn(async move {
+            use crate::models::live::{AT_START, Refreshed, refresh};
+            if refresh(&root, AT_START).await == Refreshed::Changed
+                && let Some(room) = room.upgrade()
+            {
+                room.redraw_resting(HOTLINE_BACKEND_ID);
+            }
+        });
+    }
+
     /// What the vault holds for a web search provider, for a test to check
     /// that the key went to the vault and nowhere else.
     #[cfg(test)]
@@ -1233,44 +1253,17 @@ impl RoomHandle for Desk {
             .vault
             .connection(provider_id)
             .ok_or_else(|| format!("There is no connection for {provider_id}."))?;
-        let discovered = match (wiring.client, auth) {
-            (_, ProviderAuth::Unavailable(error)) => return Err(error),
-            (Client::Ollama, ProviderAuth::Local { base_url }) => {
-                crate::providers::discovery::ollama_models("ollama", &base_url, "").await?
-            }
-            (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::ollama_models(
-                    "ollama-cloud",
-                    crate::providers::OLLAMA_CLOUD_URL,
-                    &key,
-                )
-                .await?
-            }
-            (Client::Copilot, ProviderAuth::Login { token_dir }) => {
-                crate::providers::discovery::copilot_models(&token_dir).await?
-            }
-            (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
-                let key = crate::providers::openrouter_key(&tokens)?;
-                crate::providers::discovery::api_models(Client::OpenRouter, &key).await?
-            }
-            (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
-                crate::providers::chatgpt::list_models(&token_dir).await?
-            }
-            (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
-                crate::providers::xai::list_models(&tokens).await?
-            }
-            (Client::XAi, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::xai_models(&key).await?
-            }
-            (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
-                crate::providers::discovery::api_models(client, &key).await?
-            }
-            _ => {
-                return Err(format!(
-                    "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
-                ));
-            }
-        };
+        // models.dev is read alongside, so a model the provider just added
+        // shows its levels in this same list rather than on the next press.
+        use crate::models::live::{ON_REFRESH, REFRESH_WAITS, Refreshed, refresh};
+        let pressed = tokio::time::Instant::now();
+        let root = self.log.root().to_path_buf();
+        let catalogue = tokio::spawn(async move { refresh(&root, ON_REFRESH).await });
+        let discovered = list_account(provider_id, wiring.client, auth).await?;
+        let read = tokio::time::timeout_at(pressed + REFRESH_WAITS, catalogue).await;
+        if matches!(read, Ok(Ok(Refreshed::Changed))) {
+            self.room.redraw_resting(HOTLINE_BACKEND_ID);
+        }
         self.vault
             .cache_discovery(&credential.id, &discovered)
             .map_err(|error| error.to_string())?;
@@ -1759,6 +1752,51 @@ impl RoomHandle for Desk {
 
     async fn secrets_passkey_cancel(&self, persona_id: &str) -> Result<(), String> {
         self.room.secrets_passkey_cancel(persona_id).await
+    }
+}
+
+/// One account's models, as its provider lists them now: the call the
+/// Refresh key makes.
+async fn list_account(
+    provider_id: &str,
+    client: Client,
+    auth: ProviderAuth,
+) -> Result<Vec<crate::providers::discovery::ListedModel>, String> {
+    match (client, auth) {
+        (_, ProviderAuth::Unavailable(error)) => Err(error),
+        (Client::Ollama, ProviderAuth::Local { base_url }) => {
+            crate::providers::discovery::ollama_models("ollama", &base_url, "").await
+        }
+        (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::ollama_models(
+                "ollama-cloud",
+                crate::providers::OLLAMA_CLOUD_URL,
+                &key,
+            )
+            .await
+        }
+        (Client::Copilot, ProviderAuth::Login { token_dir }) => {
+            crate::providers::discovery::copilot_models(&token_dir).await
+        }
+        (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
+            let key = crate::providers::openrouter_key(&tokens)?;
+            crate::providers::discovery::api_models(Client::OpenRouter, &key).await
+        }
+        (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
+            crate::providers::chatgpt::list_models(&token_dir).await
+        }
+        (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
+            crate::providers::xai::list_models(&tokens).await
+        }
+        (Client::XAi, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::xai_models(&key).await
+        }
+        (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
+            crate::providers::discovery::api_models(client, &key).await
+        }
+        _ => Err(format!(
+            "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
+        )),
     }
 }
 

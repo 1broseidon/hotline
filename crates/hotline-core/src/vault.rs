@@ -1553,7 +1553,7 @@ mod tests {
         reopened
             .cache_discovery(&key.id, &[listed("claude-x")])
             .unwrap();
-        let known = crate::models::catalog().providers["anthropic"]
+        let known = crate::models::bundled().providers["anthropic"]
             .models
             .keys()
             .next()

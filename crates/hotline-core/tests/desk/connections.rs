@@ -880,7 +880,7 @@ async fn native_connection_metadata_and_account_restrictions_survive_reopening_o
     vault
         .finish_login(&copilot_id, "github-copilot", "Copilot")
         .unwrap();
-    let known = hotline_core::models::catalog().providers["anthropic"]
+    let known = hotline_core::models::bundled().providers["anthropic"]
         .models
         .keys()
         .next()

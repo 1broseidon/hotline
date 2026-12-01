@@ -73,6 +73,9 @@ pub async fn boot(
     // quietly, so the picker never waits on them.
     if let Some(desk) = &desk {
         desk.look_at_agents();
+        // And at the models it knows: models.dev and the providers' own
+        // lists, when the last look is half a day old.
+        desk.refresh_models_in_background();
         // A server reads no browser of the machine it runs on.
         if served.is_some() {
             desk.share_no_cookies();

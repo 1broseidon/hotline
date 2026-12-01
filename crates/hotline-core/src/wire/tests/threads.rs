@@ -600,6 +600,16 @@ async fn thread_verbs_reach_the_handlers_the_older_commands_did() {
         .to_string();
     let pair = paths::thread_key(&ada, &bob).unwrap();
     crate::log::thread::ensure(log.root(), &pair).unwrap();
+    // A job's `ask_question` and `request_human` cards are on its thread.
+    log.append(
+        &StreamId::Job("j1".into()),
+        &json!({
+            "kind": "link", "id": "link:job:j1", "ts": 5, "thread": "j1",
+            "threadKind": "job", "personaId": ada, "title": "Book the crane",
+            "state": "closed", "end": "done"
+        }),
+    )
+    .unwrap();
 
     let human =
         json!({ "answer": { "kind": "human", "actionId": "a", "status": "done", "note": "ok" } });
@@ -608,6 +618,11 @@ async fn thread_verbs_reach_the_handlers_the_older_commands_did() {
             3,
             "thread.answer",
             json!({ "thread": { "kind": "dm", "key": ada }, "answer": human["answer"] }),
+        ),
+        (
+            7,
+            "thread.answer",
+            json!({ "thread": { "kind": "job", "key": "j1" }, "answer": human["answer"] }),
         ),
         (
             4,

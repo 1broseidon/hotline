@@ -100,14 +100,21 @@ impl World for System {
         args: &[String],
         timeout: Duration,
     ) -> Result<String, String> {
-        let child = tokio::process::Command::new(program)
+        let mut command = tokio::process::Command::new(program);
+        command
             .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             // A run that times out is dropped, and dropping it ends the one
             // process it started, by that process's handle.
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        // Every check runs `npm view` and `<cli> --version` from the windowed
+        // app, and on Windows `npm.cmd` goes through cmd.exe: without this
+        // each one flashes a console window on screen.
+        #[cfg(windows)]
+        crate::process_windows::quiet(&mut command);
+        let child = command
             .spawn()
             .map_err(|error| format!("{} could not start: {error}", shown(program)))?;
         let output = tokio::time::timeout(timeout, child.wait_with_output())

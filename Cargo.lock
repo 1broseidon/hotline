@@ -4409,6 +4409,7 @@ dependencies = [
  "gtk",
  "hotline-browser-core",
  "hotline-core",
+ "hotline-support",
  "javascriptcore-rs",
  "objc2",
  "objc2-app-kit",

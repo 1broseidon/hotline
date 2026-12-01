@@ -5,6 +5,7 @@ use super::settings::update_settings;
 use crate::contract::{Persona, SessionConfigCategory, SessionInfo, SessionState};
 use crate::driver::HOTLINE_BACKEND_ID;
 use crate::driver::acp::catalog;
+use crate::driver::acp::efforts as launch_effort;
 use crate::driver::rig::{FAST_CONFIG, choice_of, is_standard, tier_of};
 use crate::log::Log;
 use crate::room;
@@ -167,6 +168,11 @@ async fn land_live_effort(
     };
     if config.current_id.as_deref() == Some(level.as_str()) {
         return Ok(info);
+    }
+    // An effort the agent takes as it starts is landed by starting it again.
+    if launch_effort::relaunches(&living(log, persona_id)?.backend_id, &config.id) {
+        room.reattach(persona_id).await?;
+        return Ok(offered_info(log, room, persona_id));
     }
     room.set_config(persona_id, &config.id, &level).await
 }
@@ -598,6 +604,12 @@ async fn set_harness_config(
     let live = room.info(&persona.id);
     let offered = super::super::roster::offered(room, persona, live.clone());
     let config = offered.configs.iter().find(|config| config.id == config_id);
+    // An effort Muse takes as it starts (`driver/acp/efforts.rs`) is one only
+    // where it is offered: a Muse that lists its own has none.
+    let launched = launch_effort::relaunches(&persona.backend_id, config_id);
+    if launched && config.is_none() {
+        return Err("This agent does not offer that setting.".to_string());
+    }
     if let Some(config) = config
         && !value.is_empty()
         && !config.options.iter().any(|option| option.id == value)
@@ -640,6 +652,22 @@ async fn set_harness_config(
     }
     if let Some(key) = &key {
         remember_on_desk(log, key, value)?;
+    }
+    // A live teammate changing its launch effort starts its session again,
+    // at the effort now kept, as a move into or out of Cursor's Run
+    // Everything does (`persona::set_mode`).
+    if running && launched {
+        let now = config.and_then(|config| config.current_id.as_deref());
+        if now
+            != Some(if value.is_empty() {
+                launch_effort::AUTO
+            } else {
+                value
+            })
+        {
+            room.reattach(&persona.id).await?;
+        }
+        return Ok(offered_info(log, room, &persona.id));
     }
     if running {
         let info = room.set_config(&persona.id, config_id, value).await?;

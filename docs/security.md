@@ -2850,28 +2850,68 @@ directory, granted to it as one more read-only extra folder.
 
 ### An agent installed from the ACP registry
 
-- **Default:** an agent the ACP registry ships as a prebuilt archive is
+- **Default:** the registry's index is fetched over https once a day, and
+  again when a check for harness updates runs, and cached. A fetch that
+  fails, is over 1 MiB, lists more than 512 agents or is redirected off
+  https writes nothing, and the last good copy stays in use. An entry that
+  does not read is left out on its own. An agent the registry ships as an
+  npm or Python package is run with `npx` or `uvx` when a session starts it
+  and when the daily model check looks at it, which is when the runner
+  downloads the package. An agent shipped as a prebuilt archive is
   downloaded only when a session starts it and its command is not on disk
-  yet (`driver::acp::registry::install`). It is unpacked into a scratch
+  yet (`driver::acp::registry::install`); it is unpacked into a scratch
   folder beside its install folder and renamed into place, so an install
   that exists is whole.
 - **Grant source:** the person's choice of that ACP backend for a teammate.
-  The archive's URL and optional SHA-256 come from the registry; when the
-  registry publishes a digest, a download that does not match it is never
-  unpacked.
-- **Enforcement:** in `driver::acp::install::unpack`, outside the model, for
-  zip and tar alike. Every entry is admitted before it is written: a link of
-  any kind, an entry whose path leaves the folder, and a set-id or
-  world-writable mode are each refused, and the refusal drops the scratch
-  folder with whatever was already written into it. The zip reader is
-  version 9, the first with RUSTSEC-2026-0367..0369 fixed, and it clears
-  set-id bits itself. The command must then be a regular file inside the
-  install folder.
-- **Tests:** `driver::acp::install::tests` refuses
+  The package, or the archive's URL and optional SHA-256, come from the
+  registry.
+- **Enforcement:** outside the model, in `driver::acp::registry::start_for`
+  and `driver::acp::install`.
+  - An npm package runs only as one exact version of a well-formed name:
+    `name@1.2.3` or `@scope/name@1.2.3`, lower-case letters, digits, `.`,
+    `_` and `-`, no part starting with `.` or `_`, no name ending `.tgz`,
+    `.tar` or `.tar.gz`, at most 214 characters, and a version that is
+    exact semver. A Python package runs only as `name==1.2` or `name@1.2`
+    with a version that opens as digits, a dot and digits. A range, a tag
+    such as `latest`, a URL, a git, GitHub or file spec, or anything
+    starting with `-` is refused, and the agent is listed as unavailable
+    rather than started any other way.
+  - Claude Code and Codex run through adapters Hotline pins by hand.
+    (Muse Code ran through a third party's adapter until 0.50; it now runs
+    as the person's own installed `muse`, which speaks ACP itself.)
+    Hotline's pin is a floor, the oldest version it will run. The
+    registry's entry under that id is used only when it names the same npm
+    package, at an exact version at or above the pin, with no arguments.
+    An entry naming another package, a version below the pin or not exact,
+    or any arguments is ignored, and Hotline's own pin is kept.
+  - A prebuilt archive's URL must be https to a named host with no
+    credentials in it, or the agent is unavailable. The download follows at
+    most 10 redirects, each of them https, and stops at 2 GiB, whether the
+    server announces the size or not. When the registry publishes a digest,
+    a download that does not match it is never unpacked.
+  - Every archive entry, zip and tar alike, is admitted before it is
+    written: a link of any kind, a device file, a FIFO, an entry whose path
+    leaves the folder, and a set-id or world-writable mode are each
+    refused, and the refusal drops the scratch folder with whatever was
+    already written into it. The zip reader is version 9, the first with
+    RUSTSEC-2026-0367..0369 fixed, and it clears set-id bits itself. The
+    command must then be a regular file inside the install folder.
+- **Tests:** `driver::acp::registry::tests`
+  `an_oversized_catalogue_is_refused_and_the_last_good_one_kept`,
+  `an_unreadable_catalogue_entry_is_skipped_and_the_rest_kept`,
+  `a_catalogue_redirect_off_https_is_refused`,
+  `a_package_runs_only_at_an_exact_version`,
+  `a_catalogue_package_that_is_not_an_exact_version_is_not_started`,
+  `an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin` and
+  `a_prebuilt_archive_for_this_machine_is_offered_and_started_from_hotlines_folder`
+  (an http, credentialed or path URL is unavailable).
+  `driver::acp::install::tests` refuses
   `a_symlink_out_of_the_scratch_folder_is_refused`,
   `a_write_through_a_symlink_lands_nowhere`,
-  `an_entry_that_climbs_out_of_its_folder_is_refused` and
-  `a_set_id_or_world_writable_mode_is_refused`, each installing nothing and
+  `an_entry_that_climbs_out_of_its_folder_is_refused`,
+  `a_set_id_or_world_writable_mode_is_refused`,
+  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused` and
+  `an_oversized_download_installs_nothing`, each installing nothing and
   leaving no scratch, and still installs
   `a_tarball_is_unpacked_into_place_and_its_command_made_runnable`,
   `a_zip_without_modes_still_starts`,
@@ -2881,10 +2921,24 @@ directory, granted to it as one more read-only extra folder.
 - **Revocability:** an install is a file on disk, not a lease. Choosing
   another backend removes the reason to run it, and a new release removes the
   older ones beside it.
-- **Residual risk:** with no published digest the archive is trusted as
-  served. An archive that needs a link inside itself does not install. The
-  installed agent runs with the host's permissions, the accepted risk of any
-  ACP harness. The updater's and the speech engine build's copies of ZIP are
+- **Residual risk:** not yet done. npm lifecycle scripts still run when
+  `npx` installs a package, with the host's permissions. A prebuilt archive
+  with no published digest is trusted as served; in today's registry 37 of
+  143 archive targets publish no sha256. A package at its pinned version is
+  trusted as its registry serves it. A session starts `npx` in the
+  teammate's working folder, where a `.npmrc` or a `node_modules` copy
+  matching the name and version can supply the package instead of the
+  registry; the daily model check runs in Hotline's own empty folder and is
+  not affected. The fix is the managed install planned next, which installs
+  into a folder Hotline owns and starts the installed program directly, not
+  `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
+  not capped yet. The registry's arguments and environment are passed as
+  published to every agent other than the two hand-pinned adapters. The
+  registry's index is not signed: it is trusted as the https host serves
+  it, so whoever controls that host chooses which exact versions and
+  archives are offered. These checks have not been run on Windows. An archive that needs a link inside itself does not install. The installed
+  agent runs with the host's permissions, the accepted risk of any ACP
+  harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
 
 ### Harness updates (task-341)
@@ -2904,9 +2958,10 @@ directory, granted to it as one more read-only extra folder.
   Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
   `opencode upgrade`). An npm package with no npm beside it is given no
-  other. An adapter is fetched at the exact version the registry pins
-  (`npm cache add <package>@<version>`); a release goes through the
-  registry install path above, with its digest check. Commands run with the
+  other. An adapter is fetched into npm's cache (`npm cache add`) at the
+  exact pinned version its launch runs, which passed the package checks in
+  the registry section above; a release goes through the registry install
+  path above, with its digest check. Commands run with the
   desk's own environment, outside the model, each bounded in time, and are
   ended by their own handle if they overrun.
 - **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.

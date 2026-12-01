@@ -660,3 +660,112 @@ async fn a_subagents_one_model_picker_never_narrows_the_teammates() {
     );
     assert_eq!(session.info.current_model_id, "opus");
 }
+
+/// Muse's own session lists a mode and a model and no effort: Hotline's
+/// launch effort stands beside them at the level the launch says, is kept
+/// for the agent at Auto, and is never set on the session. A whole set of
+/// settings sent again keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_muse_session_shows_the_effort_it_was_started_at() {
+    use super::super::efforts::{AUTO, LAUNCH_EFFORT, launch_for};
+    let held = room("muse-effort-room");
+    let root = scratch("muse-effort");
+    let driver = ChildAgent::new(
+        root.clone(),
+        "muse-acp".to_string(),
+        "you are Ada".to_string(),
+        TeammateTools::new(&held, "muse-effort"),
+    );
+    tokio::spawn(scripted_agent(Heard::default(), false));
+    let mut ada = persona(&scratch_cwd(), Vec::new());
+    ada.id = "muse-effort".to_string();
+    ada.backend_id = "muse-acp".to_string();
+    ada.effort_id = Some("max".to_string());
+    let launch = launch_for(
+        "muse-acp",
+        ada.effort_id.as_deref(),
+        false,
+        registry::Launch {
+            command: "muse".into(),
+            args: vec!["acp".into()],
+            env: Vec::new(),
+        },
+    );
+    assert_eq!(launch.args, ["acp", "-c", "reasoning_effort=\"max\""]);
+    *lock(&driver.launch) = Some(launch);
+    let started = driver.handshake(&ada, client_transport()).await.unwrap();
+
+    let effort = started
+        .configs
+        .iter()
+        .find(|config| config.id == LAUNCH_EFFORT)
+        .expect("Muse is offered an effort");
+    assert_eq!(effort.current_id.as_deref(), Some("max"));
+    assert_eq!(effort.options.len(), 9);
+    let offer = super::super::models::offer(&root, "muse-acp").expect("the offer is kept");
+    assert_eq!(offer.configs.len(), 1);
+    assert_eq!(offer.configs[0].id, LAUNCH_EFFORT);
+    assert_eq!(offer.configs[0].current_id.as_deref(), Some(AUTO));
+
+    // Never sent to the agent: it is changed by starting again.
+    assert!(driver.set_config(LAUNCH_EFFORT, "low").await.is_err());
+    assert_eq!(
+        lock(&driver.live.session).info.configs[0]
+            .current_id
+            .as_deref(),
+        Some("max")
+    );
+
+    // The agent's whole set again, with no effort in it: the launch's stays.
+    translate(
+        &driver.live,
+        SessionUpdate::ConfigOptionUpdate(acp::ConfigOptionUpdate::new(vec![select_config(
+            "model",
+            "Model",
+            acp::SessionConfigOptionCategory::Model,
+            "muse-ember-1.0",
+            &[("muse-wonder-1.0", "Wonder"), ("muse-ember-1.0", "Ember")],
+        )])),
+    )
+    .await;
+    let session = lock(&driver.live.session);
+    assert_eq!(session.info.current_model_id, "muse-ember-1.0");
+    assert_eq!(session.info.configs.len(), 1);
+    assert_eq!(session.info.configs[0].id, LAUNCH_EFFORT);
+    assert_eq!(session.info.configs[0].current_id.as_deref(), Some("max"));
+}
+
+/// A Muse whose session lists an effort of its own keeps its own: no launch
+/// effort is offered, and the teammate's effort is set on the session as
+/// any agent's is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_muse_that_lists_its_own_effort_is_set_on_it() {
+    let held = room("muse-own-room");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let root = scratch("muse-own");
+    let driver = ChildAgent::new(
+        root.clone(),
+        "muse-acp".to_string(),
+        "you are Ada".to_string(),
+        TeammateTools::new(&held, "muse-own"),
+    );
+    tokio::spawn(agent_that_records_settings(asked.clone()));
+    let mut ada = persona(&scratch_cwd(), Vec::new());
+    ada.id = "muse-own".to_string();
+    ada.backend_id = "muse-acp".to_string();
+    ada.effort_id = Some("high".to_string());
+    let started = driver.handshake(&ada, client_transport()).await.unwrap();
+    assert_eq!(
+        started
+            .configs
+            .iter()
+            .map(|config| config.id.as_str())
+            .collect::<Vec<_>>(),
+        ["reasoning"]
+    );
+    assert_eq!(*asked.lock().unwrap(), ["reasoning = high"]);
+    // Its next start adds nothing to the launch.
+    assert!(super::super::efforts::listed_by_agent(
+        super::super::models::offer(&root, "muse-acp").as_ref()
+    ));
+}

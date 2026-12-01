@@ -552,7 +552,18 @@ impl ChildAgent {
         self.live.forget_subagents();
         let mut disposition = Disposition::of(modes.as_ref(), configs.as_deref());
         super::modes::add(&self.backend_id, &mut disposition.modes);
+        // Kept for the agent at Auto: the level is this teammate's launch's.
+        super::efforts::add(&self.backend_id, &mut disposition.configs, None);
         super::models::remember(&self.root, &self.backend_id, &disposition.offer());
+        if let Some(launched) =
+            super::efforts::launched_at(&self.backend_id, lock(&self.launch).as_ref())
+            && let Some(config) = disposition
+                .configs
+                .iter_mut()
+                .find(|config| super::efforts::relaunches(&self.backend_id, &config.id))
+        {
+            config.current_id = Some(launched.to_string());
+        }
         // A mode the launch says, which the session cannot: Cursor's Run
         // Everything is its Agent mode started with --force. A session
         // reopened in another of its modes says that one.
@@ -676,11 +687,13 @@ impl ChildAgent {
                     .map(|(id, value)| (id.clone(), value.clone())),
             )
             .filter(|(id, value)| {
-                configs.iter().any(|config| {
-                    config.id == *id
-                        && config.current_id.as_ref() != Some(value)
-                        && config.options.iter().any(|option| option.id == *value)
-                })
+                // A launch effort is already the launch's (`efforts.rs`).
+                !super::efforts::relaunches(&self.backend_id, id)
+                    && configs.iter().any(|config| {
+                        config.id == *id
+                            && config.current_id.as_ref() != Some(value)
+                            && config.options.iter().any(|option| option.id == *value)
+                    })
             })
             .collect()
     }
@@ -717,7 +730,7 @@ impl ChildAgent {
 
     fn apply_configs(&self, configs: &[acp::SessionConfigOption]) {
         let mut session = lock(&self.live.session);
-        apply_configs_to_session(&mut session, configs);
+        apply_configs_to_session(&mut session, &self.backend_id, configs);
     }
 }
 
@@ -1174,6 +1187,7 @@ impl Disposition {
 /// reflected without disturbing a dedicated runtime mode or model picker.
 pub(super) fn apply_configs_to_session(
     session: &mut Session,
+    backend_id: &str,
     configs: &[acp::SessionConfigOption],
 ) {
     let disposition = Disposition::of(None, Some(configs));
@@ -1203,7 +1217,8 @@ pub(super) fn apply_configs_to_session(
         session.info.current_mode_id = None;
         session.info.mode_label = None;
     }
-    session.info.configs = disposition.configs;
+    let before = std::mem::replace(&mut session.info.configs, disposition.configs);
+    super::efforts::keep(backend_id, &before, &mut session.info.configs);
 }
 
 /// A model setting that is fast mode, as the adapters offer it to a client

@@ -125,11 +125,11 @@ function reducedMotion(): boolean {
 	return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-export function faceOf(personaId: string): string {
+function faceOf(personaId: string): string {
 	return `oklch(var(--face-l) var(--face-c) ${70 + faceHue(personaId) * 43})`;
 }
 
 /** The first letter that is one, so "⌘kill bill" and " Ada" both read right. */
-export function initialOf(name: string): string {
+function initialOf(name: string): string {
 	return (name.match(/\p{L}|\p{N}/u)?.[0] ?? "?").toUpperCase();
 }

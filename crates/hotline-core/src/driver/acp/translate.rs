@@ -441,7 +441,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ConfigOptionUpdate(update) => {
             let mut session = lock(&live.session);
-            apply_configs_to_session(&mut session, &update.config_options);
+            apply_configs_to_session(&mut session, &live.backend_id, &update.config_options);
             drop(session);
             live.publish_info();
         }

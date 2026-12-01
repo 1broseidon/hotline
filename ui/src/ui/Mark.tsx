@@ -71,6 +71,14 @@ export function providerMark(name: string): string | null {
 	return null;
 }
 
+/**
+ * The mark a teammate's face wears: its agent's, or for Hotline Agent, which
+ * has none of its own, the maker of the model it runs.
+ */
+export function agentMark(backendId: string, modelId: string): string | null {
+	return backendId === "hotline" ? modelMark(modelId) : harnessMark(backendId);
+}
+
 /** The agent a teammate runs on, by its backend's id. */
 export function harnessMark(backendId: string): string | null {
 	const said = backendId.toLowerCase();

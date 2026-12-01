@@ -7,9 +7,11 @@ import { openChatWindow } from "../chatWindow";
 import { platform, popupTeammateMenu } from "../native";
 import { faceBlinks, shownState } from "../activity";
 import { glowOf } from "../bubbles";
-import type { SessionState } from "../generated/contract";
+import type { ConfigChoice, SessionState } from "../generated/contract";
 import type { Connection, RosterEntry } from "../wire";
 import { Avatar, faceOf, initialOf } from "../ui/Avatar";
+import { AgentBadge } from "../ui/AgentBadge";
+import { ModelWords } from "./Pickers";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { seenOn, useBackgroundUnread } from "../deskWatch";
 import { linkWords, useDeskLinks } from "../deskLinks";
@@ -54,7 +56,10 @@ export function Rail({
 	deskKey,
 	deskCard,
 	updates,
+	models = [],
 }: {
+	/** Hotline Agent's models, for the model a row names while the pointer is over it. */
+	models?: ConfigChoice[];
 	/** The teammates of the desk on screen. */
 	entries: RosterEntry[];
 	/** The teammates of every other desk this window holds, by desk: one rail lists them all (BRO-178). */
@@ -187,6 +192,7 @@ export function Rail({
 							return (
 								<Row
 									key={key(row)}
+									models={models}
 									entry={entry}
 									desk={shownDesk(row)}
 									offline={offline(row)}
@@ -281,6 +287,7 @@ function Row({
 	alone,
 	onLead,
 	onTip,
+	models,
 }: {
 	entry: RosterEntry;
 	/** Its desk's name, when the rail lists more than one desk. */
@@ -308,7 +315,13 @@ function Row({
 	onLead(): void;
 	/** Faces only: the row shows its name and line on a card while hovered or focused. */
 	onTip?: ShowTip;
+	models: ConfigChoice[];
 }) {
+	// While the pointer is over a row of the full rail it says what runs the
+	// teammate: its agent's mark on the face's corner and the model beside
+	// the name. A teammate of another desk says neither: its models are that desk's.
+	const [over, setOver] = useState(false);
+	const tells = onTip === undefined && desk === undefined;
 	const state = shownState(entry.session);
 	const vital = VITAL[state];
 	const busy = state === "starting" || entry.drawing;
@@ -320,6 +333,7 @@ function Row({
 		<span className="relative flex shrink-0">
 			<Avatar id={entry.persona.id} name={entry.persona.name} size={onTip === undefined ? 28 : FACE} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
+			{tells && <AgentBadge entry={entry} size={12} />}
 			{onTip !== undefined && unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{onTip !== undefined && vital.color !== null && (
 				<span
@@ -347,7 +361,7 @@ function Row({
 						onMouseLeave: () => onTip(null),
 						onBlur: () => onTip(null),
 					}
-				: {})}
+				: { onMouseEnter: () => setOver(true), onMouseLeave: () => setOver(false) })}
 			onContextMenu={(event) => {
 				event.preventDefault();
 				void popupTeammateMenu({
@@ -374,6 +388,7 @@ function Row({
 					<span className={`min-w-0 flex-1 truncate ${unread ? "font-semibold text-ink" : "font-medium text-ink"}`}>
 						{entry.persona.name}
 						{desk !== undefined && <span className="rail-desk">{desk}</span>}
+						{tells && over && <ModelWords entry={entry} models={models} />}
 					</span>
 					{shortcut !== null && (
 						<kbd

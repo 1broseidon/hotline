@@ -3582,49 +3582,23 @@
 			animation: none;
 		}
 	}
-	/* Windows and Linux: the window's own row across its top (ui/Titlebar.tsx
-	 * FlushChrome), the rail's key at the left over the faces' axis, the
-	 * app's name on the window's centre, the window's controls at the right.
-	 * It drags the window; the panes start under it. */
-	.chrome-strip {
-		position: relative;
+	/* Windows and Linux: the window's three controls in its top-right corner
+	 * (ui/Titlebar.tsx FlushChrome), over whatever band runs under them, which
+	 * makes room. Above a pane laid over the conversation (30). */
+	.chrome-controls {
+		position: fixed;
+		top: 0;
+		right: 0;
+		z-index: 32;
 		display: flex;
-		height: 32px;
-		flex-shrink: 0;
-		align-items: center;
+		height: 40px;
 	}
-	.chrome-strip-drag {
-		position: absolute;
-		inset: 0;
-	}
-	.chrome-strip-lead {
-		position: relative;
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		padding-left: 21px;
-	}
-	.chrome-strip-title {
-		position: absolute;
-		left: 50%;
-		display: flex;
-		transform: translateX(-50%);
-		color: var(--ink-3);
-		pointer-events: none;
-	}
-	.chrome-strip-controls {
-		position: relative;
-		display: flex;
-		height: 100%;
-		margin-left: auto;
-	}
-	.chrome-strip-controls .window-control {
+	.chrome-controls .window-control {
 		width: 46px;
 	}
-	/* The rail no longer keeps a head for the key: the strip holds it. */
-	html[data-platform="windows"] .rail,
-	html[data-platform="linux"] .rail {
-		padding-top: 8px;
+	html[data-platform="windows"],
+	html[data-platform="linux"] {
+		--window-controls: 138px;
 	}
 	/* A band under the lead's keys or the window's controls makes room for
 	 * them (FlushChrome measures how much). */
@@ -3729,6 +3703,37 @@
 		height: 9px;
 		border-radius: 50%;
 		box-shadow: 0 0 0 2px var(--well);
+	}
+	/* What runs a teammate, only while the pointer is over it (owner,
+	 * 2026-12-01): its agent's mark on the corner of its face, on a disc of
+	 * what is behind the face, and the model beside its name in softer ink
+	 * (ModelWords). At rest neither shows. */
+	.face-badge {
+		position: absolute;
+		right: -4px;
+		bottom: -4px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 50%;
+		background: var(--well);
+		color: var(--ink);
+		opacity: 0;
+		transition: opacity var(--dur-press) var(--ease-out);
+		pointer-events: none;
+	}
+	.rail-row:hover .face-badge,
+	.name-pill:hover .face-badge {
+		opacity: 1;
+	}
+	.name-pill-face .face-badge {
+		right: -5px;
+		bottom: -3px;
+		background: var(--raised);
+	}
+	.hover-model {
+		font-weight: 400;
+		color: var(--ink-3);
 	}
 	/* The team lead's star rides the shoulder the unread dot and the vital leave free. */
 	.rail-face-lead {
@@ -4533,8 +4538,20 @@
 	 * gives way first, then the name. The pill itself is words, not a key:
 	 * it drags the window, and only the teammate takes a press. */
 	.name-crumb {
+		min-width: 0;
+		max-width: 100%;
 		gap: 6px;
 		padding-left: 2px;
+		/* The last resort in a window too narrow for it: cut, never printed over itself. */
+		overflow: hidden;
+	}
+	.name-crumb-arrow {
+		flex: none;
+		margin-left: 6px;
+		color: var(--ink-3);
+	}
+	.name-crumb-back:hover .name-crumb-arrow {
+		color: var(--ink);
 	}
 	.band-zone > .name-crumb {
 		pointer-events: none;
@@ -4544,10 +4561,12 @@
 	}
 	.name-crumb-back {
 		display: flex;
-		min-width: 0;
-		max-width: 45%;
+		/* Short of room the name goes first, whole, leaving the arrow and the
+		 * face: the thread's title says more than a letter of the name. */
+		min-width: 54px;
+		overflow: hidden;
 		height: var(--key);
-		flex: none;
+		flex: 0 100000 auto;
 		align-items: center;
 		gap: 7px;
 		padding: 0 6px 0 2px;
@@ -4568,7 +4587,7 @@
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 500;
-		text-overflow: ellipsis;
+		text-overflow: clip;
 		white-space: nowrap;
 	}
 	/* The same room either side of the mark: the key's own 6px and the gap, then the gap and 4px. */
@@ -4578,7 +4597,9 @@
 		color: var(--ink-3);
 	}
 	.name-crumb-title {
-		min-width: 0;
+		/* After the name it gives way, down to a few letters; where it stands is said whole. */
+		flex: 0 1000 auto;
+		min-width: 4ch;
 		overflow: hidden;
 		font-size: var(--text-md);
 		font-weight: 600;
@@ -4587,6 +4608,7 @@
 	}
 	.name-crumb-standing {
 		flex: none;
+		white-space: nowrap;
 		margin-left: 2px;
 		font-size: var(--text-sm);
 		color: var(--ink-3);
@@ -4624,6 +4646,14 @@
 	}
 	.band-float .band-row > .band-zone:not(.band-zone-pill) {
 		min-width: var(--side);
+	}
+	/* Where the page draws the window's controls (Linux, Windows) the right
+	 * side holds 138px of them: the left does not mirror that, or a thread's
+	 * title has no room left in a narrow window. The pill stays centred while
+	 * both sides fit and leans left when they do not. */
+	html[data-platform="linux"] .band-float .band-row > .band-zone-left,
+	html[data-platform="windows"] .band-float .band-row > .band-zone-left {
+		min-width: calc(var(--lead-room, 0px) + 44px);
 	}
 	.band .band-row > .band-zone {
 		display: flex;
@@ -4905,6 +4935,27 @@
 		background: var(--fill-active);
 		color: var(--ink);
 	}
+	/* The window's own tooltip (tooltips.ts), where the toolkit's is not fit
+	 * to show: small, in the pop plane, beside the element it names. */
+	.tip {
+		position: fixed;
+		z-index: 2147483000;
+		max-width: 280px;
+		padding: 4px 8px;
+		border-radius: var(--radius-control);
+		background: var(--pop);
+		box-shadow: var(--shadow-float);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-weight: 500;
+		color: var(--ink);
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity var(--dur-open) var(--ease-out);
+	}
+	.tip[data-shown] {
+		opacity: 1;
+	}
 	.menu-key-count {
 		font-weight: 600;
 		color: var(--ink);
@@ -4928,7 +4979,8 @@
 	.menu-key-host > .menu-key {
 		position: absolute;
 		top: 6px;
-		right: 10px;
+		/* Clear of the window's controls where the page draws them. */
+		right: calc(10px + var(--window-controls, 0px));
 		/* Over the menu where it lies over the conversation; a picture open full is over it (.full-view). */
 		z-index: 31;
 		transition:
@@ -4973,6 +5025,10 @@
 	 * saying them, so the open key is the round X; they come back as it
 	 * closes. Held by its right edge, the key narrows leftward and its mark
 	 * stays put. */
+	/* Where the window draws its own close key (Linux, Windows) the open
+	 * key sits right under it, and two X keys one above the other invite a
+	 * slip that closes the window: there the key keeps its lines and shows it
+	 * is open by its fill alone, as the rail's key does. */
 	.menu-mark {
 		transform-box: view-box;
 		transform-origin: 8px 8px;
@@ -4981,13 +5037,13 @@
 			opacity var(--dur-move) var(--ease-out),
 			stroke-dasharray var(--dur-move) var(--ease-out);
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-top {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-top {
 		transform: rotate(45deg) translateY(3.75px);
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-middle {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-middle {
 		opacity: 0;
 	}
-	.menu-key[aria-expanded="true"] .menu-mark-bottom {
+	html:not([data-platform="linux"], [data-platform="windows"]) .menu-key[aria-expanded="true"] .menu-mark-bottom {
 		transform: rotate(-45deg) translateY(-3.75px);
 		stroke-dasharray: 10.5 20;
 	}

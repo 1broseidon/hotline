@@ -271,10 +271,10 @@ const unsaid = () => {};
  * conversation's pill (owner, 2026-12-01). Mounted only for that while, so a
  * rail at rest reads nothing for it.
  */
-export function ModelWords({ entry, models }: { entry: RosterEntry; models: ConfigChoice[] }) {
+export function ModelWords({ entry, models, bare = false }: { entry: RosterEntry; models: ConfigChoice[]; /** Standing alone, not after a name: no dot before it. */ bare?: boolean }) {
 	const line = modelWords({ ...useModelChoices({ entry, models, onSaid: unsaid }).choices, fallbackName: "" }).line;
 	// An agent that has not named its model yet says nothing rather than a placeholder.
 	if (line === "" || line === "Model") return null;
-	return <span className="hover-model"> · {line}</span>;
+	return <span className="hover-model">{bare ? line : ` · ${line}`}</span>;
 }
 

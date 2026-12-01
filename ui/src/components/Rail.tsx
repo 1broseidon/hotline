@@ -120,14 +120,14 @@ export function Rail({
 	/* The only teammate on a desk is its lead, and stays it. */
 	const alone = (row: TeamRow) => (onDesk(row) ? entries : (elsewhere[row.deskId] ?? [])).length === 1;
 	const key = (row: TeamRow) => `${row.deskId}/${row.entry.persona.id}`;
-	const showTip: ShowTip = (row, name = "", line = "", face = null) => {
+	const showTip: ShowTip = (row, name = "", line = "", face = null, entry) => {
 		if (row === null) {
 			setTip(null);
 			return;
 		}
 		const box = row.getBoundingClientRect();
 		const current = row.getAttribute("aria-current") === "true";
-		setTip({ name, line, face, current, left: box.left, top: box.top, width: box.width, height: box.height });
+		setTip({ name, line, face, entry, current, left: box.left, top: box.top, width: box.width, height: box.height });
 	};
 	return (
 		<nav
@@ -155,6 +155,7 @@ export function Rail({
 									const slot = ownPins.indexOf(row);
 									return (
 										<PinTile
+								models={models}
 											key={key(row)}
 											entry={entry}
 											desk={shownDesk(row)}
@@ -259,7 +260,10 @@ export function Rail({
 				>
 					<span className="rail-tip-face" style={{ paddingLeft: (tip.width - FACE) / 2 }}>{tip.face}</span>
 					<span className="min-w-0">
-						<span className="block truncate font-medium text-ink">{tip.name}</span>
+						<span className="block truncate font-medium text-ink">
+							{tip.name}
+							{tip.entry !== undefined && <ModelWords entry={tip.entry} models={models} />}
+						</span>
 						{tip.line !== "" && <span className="block truncate text-sm text-ink-3">{tip.line}</span>}
 					</span>
 				</div>
@@ -322,6 +326,7 @@ function Row({
 	// the name. A teammate of another desk says neither: its models are that desk's.
 	const [over, setOver] = useState(false);
 	const tells = onTip === undefined && desk === undefined;
+	const mine = desk === undefined ? entry : undefined;
 	const state = shownState(entry.session);
 	const vital = VITAL[state];
 	const busy = state === "starting" || entry.drawing;
@@ -333,7 +338,7 @@ function Row({
 		<span className="relative flex shrink-0">
 			<Avatar id={entry.persona.id} name={entry.persona.name} size={onTip === undefined ? 28 : FACE} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
-			{tells && <AgentBadge entry={entry} size={12} />}
+			{desk === undefined && <AgentBadge entry={entry} size={onTip === undefined ? 12 : 14} />}
 			{onTip !== undefined && unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{onTip !== undefined && vital.color !== null && (
 				<span
@@ -356,8 +361,8 @@ function Row({
 			onClick={onSelect}
 			{...(onTip !== undefined
 				? {
-						onMouseEnter: (event: MouseEvent<HTMLButtonElement>) => onTip(event.currentTarget, named, line, face),
-						onFocus: (event: FocusEvent<HTMLButtonElement>) => onTip(event.currentTarget, named, line, face),
+						onMouseEnter: (event: MouseEvent<HTMLButtonElement>) => onTip(event.currentTarget, named, line, face, mine),
+						onFocus: (event: FocusEvent<HTMLButtonElement>) => onTip(event.currentTarget, named, line, face, mine),
 						onMouseLeave: () => onTip(null),
 						onBlur: () => onTip(null),
 					}
@@ -467,7 +472,9 @@ function PinTile({
 	alone,
 	onLead,
 	onTip,
+	models,
 }: {
+	models: ConfigChoice[];
 	entry: RosterEntry;
 	/** Its desk's name, when the rail lists more than one desk. */
 	desk?: string | undefined;
@@ -493,6 +500,9 @@ function PinTile({
 	onTip: ShowTip;
 }) {
 	const { persona } = entry;
+	// As a row does: what runs it, while the pointer is over it.
+	const [over, setOver] = useState(false);
+	const mine = desk === undefined ? entry : undefined;
 	const state = shownState(entry.session);
 	const vital = VITAL[state];
 	const busy = state === "starting" || entry.drawing;
@@ -504,6 +514,7 @@ function PinTile({
 		<span className="relative flex">
 			<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
 			{lead && <LeadBadge />}
+			{desk === undefined && <AgentBadge entry={entry} size={14} />}
 			{unread && <span aria-hidden="true" className="rail-face-unread" />}
 			{vital.color !== null && (
 				<span
@@ -529,9 +540,9 @@ function PinTile({
 			title={compact || shortcut === null ? undefined : `${named} (${chordKeys("teammate-seat").replace("1–9", String(shortcut))})`}
 			className="rail-pin group"
 			onClick={onSelect}
-			onMouseEnter={compact ? (event) => onTip(event.currentTarget, named, line, face) : undefined}
-			onFocus={compact ? (event) => onTip(event.currentTarget, named, line, face) : undefined}
-			onMouseLeave={compact ? () => onTip(null) : undefined}
+			onMouseEnter={compact ? (event) => onTip(event.currentTarget, named, line, face, mine) : () => setOver(true)}
+			onFocus={compact ? (event) => onTip(event.currentTarget, named, line, face, mine) : undefined}
+			onMouseLeave={compact ? () => onTip(null) : () => setOver(false)}
 			onBlur={compact ? () => onTip(null) : undefined}
 			onContextMenu={(event) => {
 				event.preventDefault();
@@ -553,7 +564,10 @@ function PinTile({
 		>
 			{face}
 			{!compact && (
-				<span className={`rail-pin-name text-sm ${unread ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{persona.name}</span>
+				<span className={`rail-pin-name text-sm ${unread ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+					{persona.name}
+					{over && mine !== undefined && <ModelWords entry={mine} models={models} />}
+				</span>
 			)}
 		</button>
 	);
@@ -570,9 +584,9 @@ function LeadBadge() {
 
 /** The hover card of a row in the faces-only rail, placed beside the row in the window. */
 /** Shows a faces-only row's card, or with no row puts it away. */
-type ShowTip = (row: HTMLElement | null, name?: string, line?: string, face?: ReactNode) => void;
+type ShowTip = (row: HTMLElement | null, name?: string, line?: string, face?: ReactNode, /** The teammate, when the card may say what runs it: one of the desk on screen. */ entry?: RosterEntry) => void;
 /** A hovered face in the faces-only rail, grown out to the right over its own row. */
-type Tip = { name: string; line: string; face: ReactNode; current: boolean; left: number; top: number; width: number; height: number };
+type Tip = { name: string; line: string; face: ReactNode; entry: RosterEntry | undefined; current: boolean; left: number; top: number; width: number; height: number };
 
 /** Off-screen, and the tape has a line newer than the last one this window showed. */
 /** Whether a row shows as unread: the badge on the dock counts these (App.tsx). */

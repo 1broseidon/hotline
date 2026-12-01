@@ -1033,100 +1033,6 @@
 	.model-head-kind::before {
 		content: "· ";
 	}
-	/* The account's plan on the gauge's card: one quiet line per window,
-	 * its name, a hairline bar, the use and the reset in the instrument
-	 * face. Amber once near the limit. */
-	.plan-rows {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 0 8px 6px 6px;
-	}
-	.plan-row {
-		display: grid;
-		/* The name column is as wide as the card's longest name (--plan-name, in
-		 * characters of this face), so every bar starts in the same place. */
-		grid-template-columns: var(--plan-name) 1fr 2.8em 4.4em;
-		align-items: center;
-		column-gap: 8px;
-		height: 18px;
-		font-family: var(--font-mono);
-		font-size: var(--text-xs);
-		font-variant-numeric: tabular-nums;
-		color: var(--ink-3);
-	}
-	/* One line, whatever a name is: a long one is shortened before it gets
-	 * here, and cut at the column's edge if it still does not fit. */
-	.plan-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--ink-2);
-	}
-	.plan-bar {
-		position: relative;
-		height: 3px;
-		border-radius: 2px;
-		background: var(--line);
-	}
-	.plan-fill {
-		display: block;
-		height: 100%;
-		border-radius: 2px;
-		background: var(--ink-3);
-	}
-	.plan-row[data-status="warning"] .plan-fill,
-	.plan-row[data-status="limited"] .plan-fill {
-		background: var(--warn);
-	}
-	/* Where use would be if spread evenly over the window so far: fill past
-	 * it is going faster than the window allows. */
-	.plan-tick {
-		position: absolute;
-		top: -2px;
-		bottom: -2px;
-		width: 1px;
-		margin-left: -0.5px;
-		background: var(--ink-2);
-	}
-	.plan-use {
-		text-align: right;
-	}
-	.plan-row[data-status="warning"] .plan-use,
-	.plan-row[data-status="limited"] .plan-use {
-		color: var(--warn-ink);
-	}
-	.plan-reset {
-		color: var(--ink-4);
-	}
-	/* Under each line on the gauge's card, its reset and runway, quieter than the line. */
-	.plan-window + .plan-window {
-		margin-top: 4px;
-	}
-	.plan-runway {
-		font-size: var(--text-xs);
-		line-height: 16px;
-		color: var(--ink-3);
-	}
-	/* The plan open in place at the menu's foot (PlanGauge): its head and
-	 * its lines above the bar, in the foot's own surface, as tall as its
-	 * lines however many the plan has. */
-	.plan-open {
-		padding: 2px 0 6px;
-	}
-	.plan-open .model-head {
-		padding-left: 8px;
-		padding-right: 8px;
-	}
-	.plan-foot[data-open] {
-		border-radius: var(--radius-control);
-		background: var(--fill-hover);
-	}
-	.plan-foot[data-open] .plan-bar-key:hover,
-	.plan-foot[data-open] .plan-bar-key[aria-expanded="true"] {
-		background: transparent;
-	}
 	.menu-heading .mark {
 		margin-right: 6px;
 		vertical-align: -2px;
@@ -4892,26 +4798,68 @@
 	.menu-foot:empty {
 		display: none;
 	}
-	.plan-bar-key {
-		width: 100%;
-		height: 32px;
-		justify-content: flex-start;
-		gap: 12px;
+	/* The plan at the menu's foot (PlanGauge): small meters side by side,
+	 * two to a row, each a name with its share and a thin bar under them.
+	 * A press says when it resets on one quiet line under them. */
+	.plan-meters {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 14px;
 		padding: 0 8px;
 	}
-	.plan-bar-key:hover,
-	.plan-bar-key[aria-expanded="true"] {
-		background: var(--fill-hover);
+	/* One meter alone runs the foot's width. */
+	.plan-meters > :only-child {
+		grid-column: 1 / -1;
 	}
-	.plan-bar-word {
+	.plan-meter {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+		padding: 4px 0;
+		text-align: left;
+	}
+	.plan-meter-line {
+		display: flex;
+		min-width: 0;
+		justify-content: space-between;
+		gap: 8px;
 		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.plan-meter-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.plan-meter:hover .plan-meter-name,
+	.plan-meter[aria-pressed="true"] .plan-meter-name {
+		color: var(--ink);
+	}
+	.plan-meter-share {
+		flex: none;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-2);
+	}
+	.plan-meter[data-near="true"] .plan-meter-name,
+	.plan-meter[data-near="true"] .plan-meter-share {
+		color: var(--warn-ink);
+	}
+	.plan-meter[data-near="true"] .plan-bar-fill {
+		background: var(--warn);
+	}
+	.plan-told {
+		padding: 6px 8px 0;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
 		color: var(--ink-3);
 	}
 	.plan-bar-track {
 		position: relative;
 		height: 4px;
 		min-width: 0;
-		flex: 1;
 		overflow: hidden;
 		border-radius: 2px;
 		background: var(--fill-active);
@@ -4921,14 +4869,6 @@
 		inset: 0 auto 0 0;
 		border-radius: 2px;
 		background: var(--accent);
-	}
-	.plan-bar-key[data-near="true"] .plan-bar-fill {
-		background: var(--warn);
-	}
-	.plan-bar-share {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		color: var(--ink-3);
 	}
 	/* The count key at the band's right, in the pill's shape: the running
 	 * threads, the menu's mark, and an amber mark on its corner while a

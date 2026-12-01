@@ -311,7 +311,7 @@ describe("the key and the pane", () => {
 		for (const one of rows) await act(async () => one.click());
 		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "model"]);
 		// What runs the teammate is said once, on the Model row.
-		expect(rows[8]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
+		expect(rows[9]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
 	});
 
 	test("All threads counts what the teammate was told that the person has not read", async () => {

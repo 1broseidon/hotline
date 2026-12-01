@@ -124,6 +124,33 @@ impl Desk {
         });
     }
 
+    /// Brings the models the desk knows up to date as it starts: what it
+    /// kept of models.dev is read at once, then, in the background and only
+    /// when the kept copy is older than [`crate::models::live::AT_START`],
+    /// models.dev is fetched and each account already on its provider's own
+    /// listing is listed again. Teammates at rest are drawn again when
+    /// either changed what their menus offer. Never waited on; a failure is
+    /// a line in the log.
+    pub(crate) fn refresh_models_in_background(&self) {
+        let root = self.log.root().to_path_buf();
+        crate::models::live::load(&root);
+        let vault = self.vault.clone();
+        let room = Arc::downgrade(&self.room);
+        tokio::spawn(async move {
+            use crate::models::live::{AT_START, Refreshed, refresh};
+            let catalogue = refresh(&root, AT_START).await;
+            if catalogue == Refreshed::NotDue {
+                return;
+            }
+            let listings = refresh_listings(&vault).await;
+            if (catalogue == Refreshed::Changed || listings)
+                && let Some(room) = room.upgrade()
+            {
+                room.redraw_resting(HOTLINE_BACKEND_ID);
+            }
+        });
+    }
+
     /// What the vault holds for a web search provider, for a test to check
     /// that the key went to the vault and nowhere else.
     #[cfg(test)]
@@ -1233,44 +1260,17 @@ impl RoomHandle for Desk {
             .vault
             .connection(provider_id)
             .ok_or_else(|| format!("There is no connection for {provider_id}."))?;
-        let discovered = match (wiring.client, auth) {
-            (_, ProviderAuth::Unavailable(error)) => return Err(error),
-            (Client::Ollama, ProviderAuth::Local { base_url }) => {
-                crate::providers::discovery::ollama_models("ollama", &base_url, "").await?
-            }
-            (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::ollama_models(
-                    "ollama-cloud",
-                    crate::providers::OLLAMA_CLOUD_URL,
-                    &key,
-                )
-                .await?
-            }
-            (Client::Copilot, ProviderAuth::Login { token_dir }) => {
-                crate::providers::discovery::copilot_models(&token_dir).await?
-            }
-            (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
-                let key = crate::providers::openrouter_key(&tokens)?;
-                crate::providers::discovery::api_models(Client::OpenRouter, &key).await?
-            }
-            (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
-                crate::providers::chatgpt::list_models(&token_dir).await?
-            }
-            (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
-                crate::providers::xai::list_models(&tokens).await?
-            }
-            (Client::XAi, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::xai_models(&key).await?
-            }
-            (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
-                crate::providers::discovery::api_models(client, &key).await?
-            }
-            _ => {
-                return Err(format!(
-                    "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
-                ));
-            }
-        };
+        // models.dev is read alongside, so a model the provider just added
+        // shows its levels in this same list rather than on the next press.
+        use crate::models::live::{ON_REFRESH, REFRESH_WAITS, Refreshed, refresh};
+        let pressed = tokio::time::Instant::now();
+        let root = self.log.root().to_path_buf();
+        let catalogue = tokio::spawn(async move { refresh(&root, ON_REFRESH).await });
+        let discovered = list_account(provider_id, wiring.client, auth).await?;
+        let read = tokio::time::timeout_at(pressed + REFRESH_WAITS, catalogue).await;
+        if matches!(read, Ok(Ok(Refreshed::Changed))) {
+            self.room.redraw_resting(HOTLINE_BACKEND_ID);
+        }
         self.vault
             .cache_discovery(&credential.id, &discovered)
             .map_err(|error| error.to_string())?;
@@ -1762,6 +1762,120 @@ impl RoomHandle for Desk {
     }
 }
 
+/// One account's models, as its provider lists them now: the call the
+/// Refresh key makes, and the start's sweep ([`refresh_listings`]).
+async fn list_account(
+    provider_id: &str,
+    client: Client,
+    auth: ProviderAuth,
+) -> Result<Vec<crate::providers::discovery::ListedModel>, String> {
+    match (client, auth) {
+        (_, ProviderAuth::Unavailable(error)) => Err(error),
+        (Client::Ollama, ProviderAuth::Local { base_url }) => {
+            crate::providers::discovery::ollama_models("ollama", &base_url, "").await
+        }
+        (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::ollama_models(
+                "ollama-cloud",
+                crate::providers::OLLAMA_CLOUD_URL,
+                &key,
+            )
+            .await
+        }
+        (Client::Copilot, ProviderAuth::Login { token_dir }) => {
+            crate::providers::discovery::copilot_models(&token_dir).await
+        }
+        (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
+            let key = crate::providers::openrouter_key(&tokens)?;
+            crate::providers::discovery::api_models(Client::OpenRouter, &key).await
+        }
+        (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
+            crate::providers::chatgpt::list_models(&token_dir).await
+        }
+        (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
+            crate::providers::xai::list_models(&tokens).await
+        }
+        (Client::XAi, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::xai_models(&key).await
+        }
+        (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
+            crate::providers::discovery::api_models(client, &key).await
+        }
+        _ => Err(format!(
+            "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
+        )),
+    }
+}
+
+/// How long the start's sweep gives one account's listing, the slowest
+/// of them included (a ChatGPT sign-in first asks Codex its version).
+const LISTING_BOUND: Duration = Duration::from_secs(45);
+
+/// Lists again, all at once, each account whose models already come from
+/// its provider's own listing, and keeps each list that reads. What is
+/// sent is what the Refresh key sends, each to its own provider. An account
+/// whose credential cannot be read, or whose picker still shows the bundled
+/// models, is not asked. A listing that fails, or comes back empty where
+/// the account had models, keeps the list it had: nobody is watching to
+/// see a picker empty. Whether any list changed.
+async fn refresh_listings(vault: &Vault) -> bool {
+    let due: Vec<_> = vault
+        .accounts()
+        .into_iter()
+        .filter(|(_, auth)| {
+            !matches!(
+                auth,
+                ProviderAuth::Unavailable(_) | ProviderAuth::Custom { .. }
+            )
+        })
+        .filter_map(|(credential, auth)| {
+            let wiring = crate::models::wiring(&credential.provider_id)?;
+            let had = vault.read_discovery(&credential.id)?;
+            crate::models::supports_discovery(wiring.client).then_some((
+                credential,
+                wiring.client,
+                auth,
+                had,
+            ))
+        })
+        .collect();
+    let listings = due
+        .into_iter()
+        .map(|(credential, client, auth, had)| async move {
+            let listed = tokio::time::timeout(
+                LISTING_BOUND,
+                list_account(&credential.provider_id, client, auth),
+            )
+            .await
+            .unwrap_or_else(|_| Err("timed out".into()));
+            match listed {
+                Ok(models) if models.is_empty() && !had.is_empty() => false,
+                Ok(models) if models == had => false,
+                Ok(models) => match vault.cache_discovery(&credential.id, &models) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!(
+                            "[models] {}'s new list was not kept: {error}",
+                            credential.provider_id
+                        );
+                        false
+                    }
+                },
+                Err(error) => {
+                    eprintln!(
+                        "[models] {} was not listed at start: {error}",
+                        credential.provider_id
+                    );
+                    false
+                }
+            }
+        });
+    futures_util::future::join_all(listings)
+        .await
+        .into_iter()
+        .any(|changed| changed)
+}
+
 fn record_login(
     vault: Arc<Vault>,
     logins: Arc<Mutex<HashMap<String, LoginOutcome>>>,
@@ -2164,5 +2278,51 @@ mod tests {
             .await;
         assert_eq!(retried["ok"], true, "{retried}");
         built(&agents, before + 1).await;
+    }
+
+    /// The start lists again each account already on its provider's own
+    /// listing, keeps what changed, and keeps the list it had when the
+    /// provider answers with nothing or does not answer at all.
+    #[tokio::test]
+    async fn the_start_lists_accounts_again_and_never_empties_one() {
+        use axum::{Router, routing::get};
+        let tags = Arc::new(std::sync::Mutex::new(serde_json::json!({"models": [
+            {"name": "llama3.1:8b", "model": "llama3.1:8b", "capabilities": ["completion"]},
+        ]})));
+        let answer = tags.clone();
+        let app = Router::new().route(
+            "/api/tags",
+            get(move || {
+                let body = answer.lock().unwrap().to_string();
+                async move { body }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path(), Log::open(root.path())).unwrap();
+        let local = vault.connect_local(&url, &["old:latest".into()]).unwrap();
+        let ids = |vault: &Vault| -> Vec<String> {
+            vault
+                .read_discovery(&local.id)
+                .unwrap()
+                .into_iter()
+                .map(|model| model.id)
+                .collect()
+        };
+
+        assert!(super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+        assert!(!super::refresh_listings(&vault).await);
+
+        *tags.lock().unwrap() = serde_json::json!({"models": []});
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+
+        server.abort();
+        let _ = server.await;
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
     }
 }

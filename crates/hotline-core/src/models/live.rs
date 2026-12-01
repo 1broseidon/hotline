@@ -1,0 +1,887 @@
+//! models.dev's catalogue, read while the desk runs.
+//!
+//! The build carries a snapshot (`models.json`), and a provider adds a model
+//! between releases: its listing names the new id, but its effort levels,
+//! limits and price live only in models.dev. So the desk fetches models.dev
+//! now and then, cuts it down exactly as the sync does
+//! ([`super::snapshot_of_what_reads`]), checks what it kept as data from a
+//! third party ([`sanitize`]), and lays it over what it already had.
+//!
+//! Laid over, never in place of: models.dev drops models between pulls, and
+//! the desk still has to know an image model it dropped is not chat. So a
+//! fetch is merged over the fetches before it, and what they gathered is kept
+//! in `cache/models-dev.json`; the catalogue the desk reads is that, layered
+//! with the build's snapshot with the newer of the two on top ([`layered`]).
+//!
+//! Nothing waits on a fetch but the Refresh key, and that only briefly. A
+//! fetch that fails in any way leaves the catalogue as it was, with a line
+//! in the desk's log and nothing on screen.
+
+use super::{Catalog, Cost, Model, SOURCE, WIRING, bundled};
+use crate::providers::discovery::{
+    MAX_CONTEXT, MAX_EFFORTS, MAX_MODELS, effort_id_ok, name_ok, validate_ids,
+};
+use hotline_support::paths;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::Path;
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, Instant};
+
+/// How old the kept catalogue may be before the desk fetches again as it
+/// starts. models.dev changes a few times a week per provider, and the file
+/// is several megabytes, so twice a day at most is fresh enough for a desk
+/// that starts each morning and is not a download every launch. The Refresh
+/// key does not wait for this ([`ON_REFRESH`]).
+pub const AT_START: Duration = Duration::from_hours(12);
+
+/// How old the kept catalogue may be when the person refreshes a provider's
+/// models: a model announced an hour ago is why they pressed it. Five
+/// minutes keeps a run of presses across several providers to one fetch.
+pub const ON_REFRESH: Duration = Duration::from_mins(5);
+
+/// How long the Refresh key waits for a fetch it started, counted from the
+/// press, so the new model's levels are in the list it shows. A fetch still
+/// going then carries on and is read on the next look.
+pub const REFRESH_WAITS: Duration = Duration::from_secs(8);
+
+/// The most a fetch may read. models.dev's whole catalogue was 6.6 MB on
+/// 2026-12-01 and grows with every provider it adds; this leaves room for
+/// years of that and still bounds what a broken server can send.
+const MAX_BODY: usize = 32 * 1024 * 1024;
+
+/// What the desk reads now, once it has read or fetched anything; until
+/// then the build's snapshot ([`super::catalog`]).
+static LIVE: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
+
+/// When the last fetch was tried, held for the length of one, so two
+/// fetches never run at once and one that failed is not tried again within
+/// [`ON_REFRESH`].
+static TRIED: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
+
+pub(super) fn current() -> Option<Arc<Catalog>> {
+    LIVE.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Puts `catalog` in force. Whether it differs from what was.
+fn install(catalog: Catalog) -> bool {
+    let mut live = LIVE.write().unwrap_or_else(PoisonError::into_inner);
+    let was = live.as_deref().unwrap_or(bundled());
+    if *was == catalog {
+        return false;
+    }
+    *live = Some(Arc::new(catalog));
+    true
+}
+
+/// What `cache/models-dev.json` holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    /// When models.dev last answered with a catalogue, in Unix milliseconds.
+    fetched_at: i64,
+    /// Every fetch so far, each merged over the ones before.
+    catalog: Catalog,
+}
+
+/// Puts what the desk kept from its last fetches in force, layered with the
+/// build's snapshot. Read once as the desk starts, before anything asks; a
+/// file that is missing, too big, or does not read leaves the snapshot.
+pub fn load(root: &Path) {
+    if let Some(kept) = read_kept(root) {
+        install(layered(bundled(), &kept.catalog));
+    }
+}
+
+/// How a call to [`refresh`] ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refreshed {
+    /// The kept catalogue is young enough, or a fetch was tried too lately.
+    NotDue,
+    /// The fetch failed; the catalogue is as it was.
+    Failed,
+    /// The fetch read, and the desk reads the same as before.
+    Same,
+    /// The fetch read, and the desk now reads something new.
+    Changed,
+}
+
+/// Fetches models.dev when the kept catalogue is older than `older_than`,
+/// keeps it, and puts it in force. A test build never fetches: no test may
+/// reach the network, and the catalogue a test reads must be the one built in.
+pub async fn refresh(root: &Path, older_than: Duration) -> Refreshed {
+    if cfg!(feature = "test-support") {
+        return Refreshed::NotDue;
+    }
+    let http = match client(true) {
+        Ok(http) => http,
+        Err(error) => {
+            eprintln!("[models] models.dev was not fetched: {error}");
+            return Refreshed::Failed;
+        }
+    };
+    let mut tried = TRIED.lock().await;
+    match fetch_and_keep(root, older_than, SOURCE, &http, &mut tried).await {
+        Fetched::NotDue => Refreshed::NotDue,
+        Fetched::Failed(error) => {
+            eprintln!("[models] models.dev was not read, so the catalogue is as it was: {error}");
+            Refreshed::Failed
+        }
+        Fetched::Kept(catalog) => {
+            if install(layered(bundled(), &catalog)) {
+                Refreshed::Changed
+            } else {
+                Refreshed::Same
+            }
+        }
+    }
+}
+
+enum Fetched {
+    NotDue,
+    Failed(String),
+    /// Everything fetched so far, as now kept on disk.
+    Kept(Catalog),
+}
+
+/// The fetch itself, apart from the catalogue in force, so a test can run
+/// it against a server of its own without changing what other tests read.
+async fn fetch_and_keep(
+    root: &Path,
+    older_than: Duration,
+    url: &str,
+    http: &reqwest::Client,
+    tried: &mut Option<Instant>,
+) -> Fetched {
+    let kept = read_kept(root);
+    let now = chrono::Utc::now();
+    // A fetch time ahead of the clock (the clock was set back) is no proof
+    // of freshness, so it reads as long ago.
+    let age_ms = |at: i64| u64::try_from(now.timestamp_millis() - at).unwrap_or(u64::MAX);
+    if kept
+        .as_ref()
+        .is_some_and(|kept| u128::from(age_ms(kept.fetched_at)) < older_than.as_millis())
+        || tried.is_some_and(|at| at.elapsed() < ON_REFRESH.min(older_than))
+    {
+        return Fetched::NotDue;
+    }
+    *tried = Some(Instant::now());
+    let fresh = match fetch(http, url, &now.format("%Y-%m-%d").to_string()).await {
+        Ok(fresh) => fresh,
+        Err(error) => return Fetched::Failed(error),
+    };
+    let gathered = match &kept {
+        Some(kept) => merge(&kept.catalog, &fresh),
+        None => fresh,
+    };
+    let kept = Kept {
+        fetched_at: now.timestamp_millis(),
+        catalog: gathered,
+    };
+    if let Err(error) = write_kept(root, &kept) {
+        // Still in force for this run; the next start fetches again.
+        eprintln!("[models] the fetched catalogue was not kept: {error}");
+    }
+    Fetched::Kept(kept.catalog)
+}
+
+/// The client every fetch goes through: a bounded wait to connect and to
+/// finish, and no redirect followed, so the catalogue only ever comes from
+/// [`SOURCE`] itself. `https_only` is off only for a test's local server.
+fn client(https_only: bool) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(https_only)
+        .user_agent(concat!("Hotline/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+/// One catalogue from `url`: read within [`MAX_BODY`], cut to the wired
+/// providers, and checked. A catalogue that leaves no wired provider with a
+/// model is a failure, not an empty catalogue.
+async fn fetch(http: &reqwest::Client, url: &str, synced: &str) -> Result<Catalog, String> {
+    let body = download(http, url).await?;
+    let api: Wired = serde_json::from_slice(&body).map_err(|error| format!("not JSON: {error}"))?;
+    drop(body);
+    let catalog = sanitize(super::snapshot_of_what_reads(&Value::Object(api.0), synced));
+    if catalog
+        .providers
+        .values()
+        .all(|entry| entry.models.is_empty())
+    {
+        return Err("no wired provider has a model".into());
+    }
+    Ok(catalog)
+}
+
+async fn download(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("no answer: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("answered {}", response.status()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_BODY as u64)
+    {
+        return Err("too large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("cut off: {error}"))?
+    {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err("too large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// models.dev's top level with only the wired providers parsed. The rest,
+/// most of the file, is skipped as it is read rather than held.
+struct Wired(Map<String, Value>);
+
+impl<'de> Deserialize<'de> for Wired {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Providers;
+        impl<'de> Visitor<'de> for Providers {
+            type Value = Wired;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("models.dev's providers by id")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Wired, A::Error> {
+                let mut wired = Map::new();
+                while let Some(id) = map.next_key::<String>()? {
+                    if WIRING.iter().any(|wiring| wiring.id == id) {
+                        wired.insert(id, map.next_value()?);
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(Wired(wired))
+            }
+        }
+        deserializer.deserialize_map(Providers)
+    }
+}
+
+/// A catalogue from outside the build, kept to what the desk will show and
+/// send: wired providers only, each name one the desk shows, a doc link only
+/// over HTTPS, model ids by discovery's rule, effort levels by its rule, and
+/// limits and prices in range. What fails is dropped; the catalogue under it
+/// still describes it.
+fn sanitize(mut catalog: Catalog) -> Catalog {
+    catalog.source = SOURCE.to_string();
+    if !date_ok(&catalog.synced) {
+        catalog.synced = String::new();
+    }
+    catalog
+        .providers
+        .retain(|id, entry| WIRING.iter().any(|wiring| wiring.id == id) && name_ok(&entry.name));
+    for entry in catalog.providers.values_mut() {
+        if entry.doc.as_deref().is_some_and(|doc| !link_ok(doc)) {
+            entry.doc = None;
+        }
+        entry
+            .models
+            .retain(|id, model| id_ok(id) && model_ok(model));
+        for model in entry.models.values_mut() {
+            let mut seen = std::collections::HashSet::new();
+            model
+                .efforts
+                .retain(|level| effort_id_ok(level) && seen.insert(level.clone()));
+            model.efforts.truncate(MAX_EFFORTS);
+        }
+        entry.kinds.retain(|id, _| id_ok(id));
+        if entry.models.len() > MAX_MODELS || entry.kinds.len() > MAX_MODELS {
+            entry.models.clear();
+            entry.kinds.clear();
+        }
+    }
+    catalog
+}
+
+/// Discovery's id rule, and OpenRouter's `~` for a router alias that always
+/// names a family's latest model (`~anthropic/claude-opus-latest`).
+fn id_ok(id: &str) -> bool {
+    validate_ids(&[id.strip_prefix('~').unwrap_or(id).to_string()]).is_ok()
+}
+
+fn date_ok(date: &str) -> bool {
+    date.len() <= 10
+        && date
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+}
+
+fn link_ok(link: &str) -> bool {
+    link.len() <= 512
+        && link.starts_with("https://")
+        && !link.chars().any(|c| c.is_whitespace() || c.is_control())
+        && url::Url::parse(link).is_ok()
+}
+
+/// A model's figures as a request and a budget can use them. Output is
+/// bounded like the context rather than by it: models.dev lists a few whose
+/// output is the larger, and a provider's own limit still holds.
+fn model_ok(model: &Model) -> bool {
+    let price_ok = |price: f64| price.is_finite() && (0.0..=10_000.0).contains(&price);
+    name_ok(&model.name)
+        && date_ok(&model.release_date)
+        && model.status.as_deref().is_none_or(effort_id_ok)
+        && (1..=MAX_CONTEXT).contains(&model.limit.context)
+        && (1..=MAX_CONTEXT).contains(&model.limit.output)
+        && model.cost.as_ref().is_none_or(|cost| {
+            [cost.input, cost.output]
+                .into_iter()
+                .chain(cost.cache_read)
+                .chain(cost.cache_write)
+                .all(price_ok)
+        })
+}
+
+/// `over` laid on `under`: each provider's name and link, and each model it
+/// describes, from `over`; each model only `under` describes, as `under`
+/// had it. A model `over` lists as chat leaves the non-chat kinds, and one
+/// it gives a non-chat kind leaves the chat models, so a model is never
+/// both. One exception keeps the spending caps honest: a price `over` drops
+/// or zeroes where `under` had one stays as `under` had it, since a model
+/// metered at nothing runs no budget down.
+pub(crate) fn merge(under: &Catalog, over: &Catalog) -> Catalog {
+    let mut providers = under.providers.clone();
+    for (id, top) in &over.providers {
+        let Some(entry) = providers.get_mut(id) else {
+            providers.insert(id.clone(), top.clone());
+            continue;
+        };
+        entry.name.clone_from(&top.name);
+        if top.doc.is_some() {
+            entry.doc.clone_from(&top.doc);
+        }
+        for (model_id, kind) in &top.kinds {
+            entry.models.remove(model_id);
+            entry.kinds.insert(model_id.clone(), *kind);
+        }
+        for (model_id, model) in &top.models {
+            entry.kinds.remove(model_id);
+            let mut model = model.clone();
+            if let Some(was) = entry.models.get(model_id)
+                && priced(was.cost.as_ref())
+                && !priced(model.cost.as_ref())
+            {
+                model.cost.clone_from(&was.cost);
+            }
+            entry.models.insert(model_id.clone(), model);
+        }
+    }
+    Catalog {
+        source: SOURCE.to_string(),
+        synced: under.synced.clone().max(over.synced.clone()),
+        providers,
+    }
+}
+
+fn priced(cost: Option<&Cost>) -> bool {
+    cost.is_some_and(|cost| cost.input > 0.0 || cost.output > 0.0)
+}
+
+/// The build's snapshot and what the desk fetched, the newer on top: a
+/// release synced after the last fetch describes the models it knows as it
+/// was synced, and still gains the ones only a fetch has seen.
+pub(crate) fn layered(built: &Catalog, fetched: &Catalog) -> Catalog {
+    if fetched.synced >= built.synced {
+        merge(built, fetched)
+    } else {
+        merge(fetched, built)
+    }
+}
+
+fn read_kept(root: &Path) -> Option<Kept> {
+    let path = paths::models_dev_path(root);
+    let size = std::fs::metadata(&path).ok()?.len();
+    if size > MAX_BODY as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let mut kept: Kept = serde_json::from_slice(&bytes).ok()?;
+    // Written by this desk, but read as what it came from: a file left by
+    // an older build, or edited, gets the same checks as a fetch.
+    kept.catalog = sanitize(kept.catalog);
+    Some(kept)
+}
+
+fn write_kept(root: &Path, kept: &Kept) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = paths::models_dev_path(root);
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no cache folder"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&serde_json::to_vec(kept).map_err(std::io::Error::other)?)?;
+    file.persist(&path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Limit, ModelKind, ProviderEntry};
+    use axum::{Router, http::StatusCode, response::Redirect, routing::get};
+    use std::collections::BTreeMap;
+
+    fn model(name: &str, efforts: &[&str], input: f64) -> Model {
+        Model {
+            name: name.into(),
+            release_date: "2026-11-01".into(),
+            status: None,
+            reasoning: !efforts.is_empty(),
+            efforts: efforts.iter().map(|level| (*level).to_string()).collect(),
+            attachment: false,
+            cost: Some(Cost {
+                input,
+                output: input * 5.0,
+                cache_read: None,
+                cache_write: None,
+            }),
+            limit: Limit {
+                context: 200_000,
+                output: 32_000,
+            },
+        }
+    }
+
+    fn catalog(synced: &str, provider: &str, entry: ProviderEntry) -> Catalog {
+        Catalog {
+            source: SOURCE.into(),
+            synced: synced.into(),
+            providers: BTreeMap::from([(provider.to_string(), entry)]),
+        }
+    }
+
+    fn entry(models: &[(&str, Model)], kinds: &[(&str, ModelKind)]) -> ProviderEntry {
+        ProviderEntry {
+            name: "GitHub Copilot".into(),
+            doc: Some("https://docs.github.com/en/copilot".into()),
+            models: models
+                .iter()
+                .map(|(id, model)| ((*id).to_string(), model.clone()))
+                .collect(),
+            kinds: kinds
+                .iter()
+                .map(|(id, kind)| ((*id).to_string(), *kind))
+                .collect(),
+        }
+    }
+
+    /// A fetch adds the model a provider just started listing, with its
+    /// levels, and replaces what it describes anew; a model it no longer
+    /// lists keeps the record it had, kind and all, so an image model
+    /// models.dev dropped is still not offered as chat.
+    #[test]
+    fn a_fetch_adds_and_updates_and_what_it_dropped_is_kept() {
+        let under = catalog(
+            "2026-10-13",
+            "github-copilot",
+            entry(
+                &[
+                    ("gpt-6-sol", model("GPT-6 Sol", &["low", "high"], 2.0)),
+                    ("old-model", model("Old", &[], 1.0)),
+                ],
+                &[("gpt-image-1", ModelKind::Image)],
+            ),
+        );
+        let over = catalog(
+            "2026-12-01",
+            "github-copilot",
+            entry(
+                &[
+                    (
+                        "gpt-6-sol",
+                        model("GPT-6 Sol", &["low", "high", "xhigh"], 2.0),
+                    ),
+                    (
+                        "gemini-4-neon",
+                        model("Gemini 4 Neon", &["low", "medium", "high", "xhigh"], 1.0),
+                    ),
+                ],
+                &[],
+            ),
+        );
+        let merged = merge(&under, &over);
+        let copilot = &merged.providers["github-copilot"];
+        assert_eq!(merged.synced, "2026-12-01");
+        assert_eq!(
+            copilot.models["gemini-4-neon"].efforts,
+            ["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(
+            copilot.models["gpt-6-sol"].efforts,
+            ["low", "high", "xhigh"]
+        );
+        assert_eq!(copilot.models["old-model"], model("Old", &[], 1.0));
+        assert_eq!(copilot.kinds["gpt-image-1"], ModelKind::Image);
+    }
+
+    /// A model is chat or a kind, never both: the newer word on it wins.
+    #[test]
+    fn a_fetch_that_sorts_a_model_anew_moves_it() {
+        let under = catalog(
+            "2026-10-13",
+            "openai",
+            entry(
+                &[("was-chat", model("A", &[], 1.0))],
+                &[("was-image", ModelKind::Image)],
+            ),
+        );
+        let over = catalog(
+            "2026-12-01",
+            "openai",
+            entry(
+                &[("was-image", model("B", &[], 1.0))],
+                &[("was-chat", ModelKind::Embedding)],
+            ),
+        );
+        let merged = merge(&under, &over);
+        let openai = &merged.providers["openai"];
+        assert!(!openai.models.contains_key("was-chat"));
+        assert_eq!(openai.kinds["was-chat"], ModelKind::Embedding);
+        assert!(openai.models.contains_key("was-image"));
+        assert!(!openai.kinds.contains_key("was-image"));
+    }
+
+    /// A fetch that drops or zeroes a price the desk had does not make the
+    /// model free to the spending caps; a real new price still lands.
+    #[test]
+    fn a_fetch_cannot_take_a_known_price_to_nothing() {
+        let under = catalog(
+            "2026-10-13",
+            "openai",
+            entry(
+                &[
+                    ("zeroed", model("Z", &[], 3.0)),
+                    ("dropped", model("D", &[], 3.0)),
+                    ("cut", model("C", &[], 3.0)),
+                ],
+                &[],
+            ),
+        );
+        let mut dropped = model("D", &[], 0.0);
+        dropped.cost = None;
+        let over = catalog(
+            "2026-12-01",
+            "openai",
+            entry(
+                &[
+                    ("zeroed", model("Z", &[], 0.0)),
+                    ("dropped", dropped),
+                    ("cut", model("C", &[], 1.5)),
+                ],
+                &[],
+            ),
+        );
+        let merged = merge(&under, &over);
+        let price = |id: &str| {
+            merged.providers["openai"].models[id]
+                .cost
+                .clone()
+                .unwrap()
+                .input
+        };
+        assert_eq!(price("zeroed"), 3.0);
+        assert_eq!(price("dropped"), 3.0);
+        assert_eq!(price("cut"), 1.5);
+    }
+
+    /// Whichever of the build and the fetch is newer is on top, so a
+    /// release synced after the last fetch is not undone by it.
+    #[test]
+    fn the_newer_of_build_and_fetch_is_on_top() {
+        let built = catalog(
+            "2026-12-05",
+            "zai-coding-plan",
+            entry(&[("glm-5.4", model("GLM-5.4", &["high"], 1.0))], &[]),
+        );
+        let fetched = catalog(
+            "2026-12-01",
+            "zai-coding-plan",
+            entry(
+                &[
+                    ("glm-5.4", model("GLM-5.4", &[], 1.0)),
+                    ("glm-5.4-air", model("GLM-5.4 Air", &[], 1.0)),
+                ],
+                &[],
+            ),
+        );
+        let read = layered(&built, &fetched);
+        let zai = &read.providers["zai-coding-plan"];
+        assert_eq!(zai.models["glm-5.4"].efforts, ["high"]);
+        assert!(zai.models.contains_key("glm-5.4-air"));
+        let fetched_later = Catalog {
+            synced: "2026-12-06".into(),
+            ..fetched
+        };
+        assert_eq!(
+            layered(&built, &fetched_later).providers["zai-coding-plan"].models["glm-5.4"].efforts,
+            Vec::<String>::new()
+        );
+    }
+
+    /// Laid over the build's own snapshot, a fetch that lacks every model
+    /// whose kind the desk relies on leaves each sorted as it was.
+    #[test]
+    fn the_snapshots_kinds_survive_a_fetch_that_lacks_them() {
+        let mut fetched = bundled().clone();
+        for entry in fetched.providers.values_mut() {
+            entry.kinds.clear();
+        }
+        fetched.synced = "2099-01-01".into();
+        let merged = layered(bundled(), &fetched);
+        for (provider, id) in [
+            ("xai", "grok-imagine-image"),
+            ("openai", "gpt-image-1"),
+            ("openai", "text-embedding-3-small"),
+            ("groq", "whisper-large-v3"),
+            ("mistral", "voxtral-mini-tts-latest"),
+        ] {
+            assert_eq!(
+                merged.providers[provider].kinds.get(id),
+                bundled().providers[provider].kinds.get(id),
+                "{provider}/{id}"
+            );
+        }
+    }
+
+    /// The checks a fetch passes through take nothing from the snapshot the
+    /// build carries, so they are not stricter than real data.
+    #[test]
+    fn the_shipped_snapshot_passes_the_checks_whole() {
+        assert_eq!(sanitize(bundled().clone()), *bundled());
+    }
+
+    /// What the desk would show or send that fails its rules is dropped:
+    /// an unwired provider, a bad id, a hidden character in a name, a level
+    /// that is not a short word, a link that is not HTTPS, a limit or a price
+    /// out of range.
+    #[test]
+    fn a_fetch_keeps_only_what_passes_the_checks() {
+        let odd_name = model("GLM\u{202e}5", &[], 1.0);
+        let mut huge_output = model("Huge", &[], 1.0);
+        huge_output.limit.output = MAX_CONTEXT + 1;
+        let mut negative = model("Negative", &[], 1.0);
+        negative.cost.as_mut().unwrap().output = -1.0;
+        let mut not_a_number = model("NaN", &[], 1.0);
+        not_a_number.cost.as_mut().unwrap().input = f64::NAN;
+        let mut entry = entry(
+            &[
+                (
+                    "good",
+                    model("Good", &["low", "Bad Level", "high", "low"], 1.0),
+                ),
+                ("../escape", model("Escape", &[], 1.0)),
+                ("odd-name", odd_name),
+                ("huge-output", huge_output),
+                ("negative", negative),
+                ("nan", not_a_number),
+            ],
+            &[("bad id", ModelKind::Image)],
+        );
+        entry.doc = Some("javascript:alert(1)".into());
+        let mut fetched = catalog("2026-12-01", "zai", entry.clone());
+        fetched.providers.insert("not-wired".into(), entry);
+        let kept = sanitize(fetched);
+        assert_eq!(kept.providers.keys().collect::<Vec<_>>(), ["zai"]);
+        let zai = &kept.providers["zai"];
+        assert_eq!(zai.models.keys().collect::<Vec<_>>(), ["good"]);
+        assert_eq!(zai.models["good"].efforts, ["low", "high"]);
+        assert!(zai.kinds.is_empty());
+        assert_eq!(zai.doc, None);
+    }
+
+    struct Server(tokio::task::JoinHandle<()>);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    async fn serve(app: Router) -> (String, Server) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        (
+            url,
+            Server(tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            })),
+        )
+    }
+
+    /// A small models.dev: Copilot with one new model and its levels, and
+    /// a provider Hotline does not wire, which is skipped unread.
+    fn api() -> String {
+        serde_json::json!({
+            "github-copilot": {
+                "name": "GitHub Copilot",
+                "doc": "https://docs.github.com/en/copilot",
+                "models": {
+                    "gemini-4-neon": {
+                        "name": "Gemini 4 Neon",
+                        "release_date": "2026-11-28",
+                        "tool_call": true,
+                        "reasoning": true,
+                        "reasoning_options": [
+                            {"type": "effort", "values": ["low", "medium", "high", "xhigh"]}
+                        ],
+                        "modalities": {"input": ["text"], "output": ["text"]},
+                        "limit": {"context": 128_000, "output": 64_000}
+                    }
+                }
+            },
+            "somebody-else": {"name": "Else", "models": {"x": {"broken": [1, 2]}}}
+        })
+        .to_string()
+    }
+
+    /// A fetch keeps what it read beside what earlier ones gathered, says
+    /// when, and is not made again until the kept copy is old enough.
+    #[tokio::test]
+    async fn a_fetch_is_kept_merged_and_not_repeated_while_fresh() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = hits.clone();
+        let app = Router::new().route(
+            "/api.json",
+            get(move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { api() }
+            }),
+        );
+        let (url, _server) = serve(app).await;
+        let url = format!("{url}/api.json");
+        let root = tempfile::tempdir().unwrap();
+        let earlier = Kept {
+            fetched_at: 0,
+            catalog: catalog(
+                "2026-10-13",
+                "github-copilot",
+                entry(&[("dropped-since", model("Kept", &[], 1.0))], &[]),
+            ),
+        };
+        write_kept(root.path(), &earlier).unwrap();
+        let http = client(false).unwrap();
+        let mut tried = None;
+        let Fetched::Kept(gathered) =
+            fetch_and_keep(root.path(), AT_START, &url, &http, &mut tried).await
+        else {
+            panic!("the fetch was not kept")
+        };
+        let copilot = &gathered.providers["github-copilot"];
+        assert_eq!(
+            copilot.models["gemini-4-neon"].efforts,
+            ["low", "medium", "high", "xhigh"]
+        );
+        assert!(copilot.models.contains_key("dropped-since"));
+        assert!(!gathered.providers.contains_key("somebody-else"));
+        let kept = read_kept(root.path()).unwrap();
+        assert_eq!(kept.catalog, gathered);
+        assert!(kept.fetched_at > 0);
+
+        // Fresh now, and tried just now: neither the start nor the Refresh
+        // key fetches again.
+        let mut never_tried = None;
+        for older_than in [AT_START, ON_REFRESH] {
+            assert!(matches!(
+                fetch_and_keep(root.path(), older_than, &url, &http, &mut never_tried).await,
+                Fetched::NotDue
+            ));
+        }
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// Every way a fetch can go wrong leaves the kept catalogue untouched:
+    /// an error status, a redirect elsewhere, a body over the cap, JSON that
+    /// is not a catalogue, and one with no wired provider in it.
+    #[tokio::test]
+    async fn a_fetch_that_fails_changes_nothing() {
+        let big = vec![b' '; MAX_BODY + 1];
+        let app = Router::new()
+            .route("/down", get(|| async { StatusCode::BAD_GATEWAY }))
+            .route(
+                "/moved",
+                get(|| async { Redirect::temporary("https://example.com/api.json") }),
+            )
+            .route("/big", get(move || std::future::ready(big.clone())))
+            .route("/garbage", get(|| async { "{\"github-copilot\": [" }))
+            .route("/nobody", get(|| async { "{\"somebody-else\": {}}" }))
+            .route("/empty", get(|| async { "[]" }));
+        let (url, _server) = serve(app).await;
+        let root = tempfile::tempdir().unwrap();
+        let earlier = Kept {
+            fetched_at: 0,
+            catalog: catalog(
+                "2026-10-13",
+                "github-copilot",
+                entry(&[("kept", model("Kept", &[], 1.0))], &[]),
+            ),
+        };
+        write_kept(root.path(), &earlier).unwrap();
+        let http = client(false).unwrap();
+        for path in ["/down", "/moved", "/big", "/garbage", "/nobody", "/empty"] {
+            let mut tried = None;
+            let fetched = fetch_and_keep(
+                root.path(),
+                AT_START,
+                &format!("{url}{path}"),
+                &http,
+                &mut tried,
+            )
+            .await;
+            assert!(matches!(fetched, Fetched::Failed(_)), "{path}");
+            assert!(tried.is_some(), "{path}");
+            assert_eq!(read_kept(root.path()).unwrap(), earlier, "{path}");
+        }
+        // One that failed a moment ago is not tried again on the next press.
+        let mut tried = Some(Instant::now());
+        assert!(matches!(
+            fetch_and_keep(
+                root.path(),
+                ON_REFRESH,
+                &format!("{url}/down"),
+                &http,
+                &mut tried
+            )
+            .await,
+            Fetched::NotDue
+        ));
+    }
+
+    /// The real client refuses plain HTTP, so the catalogue cannot be read
+    /// off an address a network could answer in its place.
+    #[tokio::test]
+    async fn the_real_client_speaks_only_https() {
+        let app = Router::new().route("/api.json", get(|| async { api() }));
+        let (url, _server) = serve(app).await;
+        let error = download(&client(true).unwrap(), &format!("{url}/api.json"))
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("no answer"), "{error}");
+    }
+
+    /// A kept file that does not read, or is not a catalogue, is no file.
+    #[test]
+    fn a_kept_file_that_does_not_read_is_ignored() {
+        let root = tempfile::tempdir().unwrap();
+        let path = paths::models_dev_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{\"fetched_at\": 1, \"catalog\": 7}").unwrap();
+        assert!(read_kept(root.path()).is_none());
+    }
+}

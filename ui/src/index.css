@@ -3723,8 +3723,16 @@
 		pointer-events: none;
 	}
 	.rail-row:hover .face-badge,
+	.rail-pin:hover .face-badge,
+	.rail-tip .face-badge,
 	.name-pill:hover .face-badge {
 		opacity: 1;
+	}
+	/* The faces-only rail's card draws the face again over the row's: its
+	 * badge stands on the card's surface, over the state dot in that corner. */
+	.rail-tip .face-badge {
+		z-index: 1;
+		background: var(--pop);
 	}
 	.name-pill-face .face-badge {
 		right: -5px;

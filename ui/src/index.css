@@ -3704,6 +3704,37 @@
 		border-radius: 50%;
 		box-shadow: 0 0 0 2px var(--well);
 	}
+	/* What runs a teammate, only while the pointer is over it (owner,
+	 * 2026-12-01): its agent's mark on the corner of its face, on a disc of
+	 * what is behind the face, and the model beside its name in softer ink
+	 * (ModelWords). At rest neither shows. */
+	.face-badge {
+		position: absolute;
+		right: -4px;
+		bottom: -4px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 50%;
+		background: var(--well);
+		color: var(--ink);
+		opacity: 0;
+		transition: opacity var(--dur-press) var(--ease-out);
+		pointer-events: none;
+	}
+	.rail-row:hover .face-badge,
+	.name-pill:hover .face-badge {
+		opacity: 1;
+	}
+	.name-pill-face .face-badge {
+		right: -5px;
+		bottom: -3px;
+		background: var(--raised);
+	}
+	.hover-model {
+		font-weight: 400;
+		color: var(--ink-3);
+	}
 	/* The team lead's star rides the shoulder the unread dot and the vital leave free. */
 	.rail-face-lead {
 		position: absolute;

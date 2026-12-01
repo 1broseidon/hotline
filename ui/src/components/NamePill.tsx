@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { faceBlinks, isWorking, shownState } from "../activity";
 import { ArrowLeftIcon } from "../icons";
 import { Avatar } from "../ui/Avatar";
+import { AgentBadge } from "../ui/AgentBadge";
+import type { ConfigChoice } from "../generated/contract";
+import { ModelWords } from "./Pickers";
 import type { Connection, RosterEntry } from "../wire";
 
 /*
@@ -45,6 +48,7 @@ export function NamePill({
 	line,
 	hint,
 	onPress,
+	models,
 }: {
 	/** Whose face it shows; a thread drawn on its own, with no teammate named, has none. */
 	entry?: RosterEntry | undefined;
@@ -54,13 +58,20 @@ export function NamePill({
 	/** Its tooltip, two or three words: what a press does. */
 	hint: string;
 	onPress(): void;
+	/** Hotline Agent's models: given, the pill says what runs the teammate while the pointer is over it. */
+	models?: ConfigChoice[] | undefined;
 }) {
 	const blinking = entry !== undefined && faceBlinks(entry);
 	const working = entry !== undefined && isWorking(entry.session);
+	// As a row of the rail does: the agent's mark on the face and the model beside the name, only while pointed at.
+	const [over, setOver] = useState(false);
+	const tells = entry !== undefined && models !== undefined;
 	return (
 		<button
 			type="button"
 			className="lifted name-pill"
+			onMouseEnter={tells ? () => setOver(true) : undefined}
+			onMouseLeave={tells ? () => setOver(false) : undefined}
 			aria-label={[title, working ? "working" : "", line?.text ?? ""].filter((part) => part !== "").join(", ")}
 			title={hint}
 			onClick={onPress}
@@ -69,10 +80,14 @@ export function NamePill({
 				<span className="name-pill-face">
 					<Avatar id={entry.persona.id} name={entry.persona.name} size={20} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} />
 					{working && !blinking && <span aria-hidden="true" className="name-pill-beat beat" />}
+					{tells && <AgentBadge entry={entry} size={10} />}
 				</span>
 			)}
 			<span className="name-pill-words">
-				<span className="name-pill-title">{title}</span>
+				<span className="name-pill-title">
+					{title}
+					{tells && over && <ModelWords entry={entry} models={models} />}
+				</span>
 				{line !== null && (
 					<span className="name-pill-line" data-tone={line.tone}>
 						{line.text}

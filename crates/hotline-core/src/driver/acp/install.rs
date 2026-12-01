@@ -24,7 +24,8 @@ const SCRATCH: &str = ".fetch-";
 
 /// The most a download may be. The largest archive the registry publishes
 /// today is a few hundred megabytes; one without end would fill the disk the
-/// desk keeps its conversations on before the digest is ever checked.
+/// desk keeps its conversations on before the digest is ever checked. This
+/// caps the download only: what it unpacks to is not capped yet.
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The most redirects a download follows, as many as reqwest's own default.

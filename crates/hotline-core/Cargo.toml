@@ -84,6 +84,8 @@ psl = "2.1"
 # extraction), and only extracting needs a decoder, so zopfli stays out.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = "0.4"
+# An npm agent from the registry runs only at an exact version.
+semver = "1"
 flate2 = "1"
 bzip2 = "0.6"
 # Canonical paths without Windows' \\?\ prefix, for paths a person or a message will show.

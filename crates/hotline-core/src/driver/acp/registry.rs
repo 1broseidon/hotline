@@ -304,10 +304,24 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     }
 
     for adapted in ADAPTED {
+        // The catalogue may move a hand-taught adapter to a newer version of
+        // the same package, and nothing else: an entry naming another package
+        // under this id would run that package against the person's Claude,
+        // Codex or Muse login, so Hotline's own pin is kept instead.
         let published = catalogue
             .agents
             .iter()
             .find(|agent| agent.id == adapted.id)
+            .filter(|agent| {
+                let hand = npm_pin(adapted.package).map(|(name, _)| name);
+                let listed = agent
+                    .distribution
+                    .as_ref()
+                    .and_then(|distribution| distribution.npx.as_ref())
+                    .and_then(|runner| npm_pin(&runner.package))
+                    .map(|(name, _)| name);
+                hand.is_some() && listed == hand
+            })
             .and_then(|agent| match start_for(root, agent)? {
                 Start::Run(launch) => Some(launch),
                 Start::Fetch(..) => None,
@@ -573,15 +587,22 @@ enum Start {
 /// How a catalogue entry is started, or `None` when Hotline cannot start it.
 ///
 /// `npx` and `uvx` both fetch on demand, so they need no install step and are
-/// preferred. A binary distribution is an archive for this platform, unpacked
-/// into its own folder under the data directory; the folder is named for the
-/// archive's URL, so a new release is a new folder and never a half-replaced one.
+/// preferred. Either runs only an exact version of a well-formed package
+/// name: anything else (a range, a tag, a URL, a git or file spec) is a
+/// package somebody other than the registry's reviewers can change, so the
+/// agent is listed as unavailable. It does not fall through to the entry's
+/// archive either, because what the registry published for it is wrong. A
+/// binary distribution is an archive for this platform, unpacked into its own
+/// folder under the data directory; the folder is named for the archive's URL,
+/// so a new release is a new folder and never a half-replaced one.
 fn start_for(root: &Path, agent: &Published) -> Option<Start> {
     let distribution = agent.distribution.as_ref()?;
     if let Some(runner) = &distribution.npx {
+        npm_pin(&runner.package)?;
         return Some(Start::Run(npx(&runner.package, &runner.args)));
     }
     if let Some(runner) = &distribution.uvx {
+        uv_pin(&runner.package)?;
         let mut args = vec![runner.package.clone()];
         args.extend(runner.args.iter().cloned());
         return Some(Start::Run(Launch {
@@ -670,6 +691,51 @@ fn npx(package: &str, extra: &[String]) -> Launch {
         args,
         env: Vec::new(),
     }
+}
+
+/// An npm package spec as its name and exact version, or `None` when it is
+/// anything npx would read as something other than one published version of
+/// one registry package. npm reads a spec with a `:` as a URL, git or alias,
+/// one with a `/` and no scope as a GitHub repository or a path, one
+/// starting with `-` as an option, and a version that is not exact as a
+/// range or tag whose answer changes under the person.
+fn npm_pin(spec: &str) -> Option<(&str, &str)> {
+    if spec.contains(':') || spec.starts_with('-') || spec.contains("..") {
+        return None;
+    }
+    let at = spec.rfind('@').filter(|at| *at > 0)?;
+    let (name, version) = (&spec[..at], &spec[at + 1..]);
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+    };
+    let named = match name.strip_prefix('@') {
+        Some(scoped) => scoped
+            .split_once('/')
+            .is_some_and(|(scope, package)| part(scope) && part(package)),
+        None => part(name),
+    };
+    (named && name.len() <= 214 && semver::Version::parse(version).is_ok())
+        .then_some((name, version))
+}
+
+/// A Python package spec for uvx as its name and exact version: `name==1.2`
+/// or `name@1.2`. The version must start with a digit, because uvx reads
+/// `name@latest` as whatever is newest.
+fn uv_pin(spec: &str) -> Option<(&str, &str)> {
+    let (name, version) = spec.split_once("==").or_else(|| spec.split_once('@'))?;
+    let named = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    let exact = version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'));
+    (named && exact).then_some((name, version))
 }
 
 /// Whether a cached catalogue is still the day's.
@@ -1024,7 +1090,7 @@ mod tests {
             serde_json::to_vec(&serde_json::json!({
                 "format": CATALOGUE_FORMAT,
                 "fetchedAt": now_ms() - 2 * CACHE_TTL_MS,
-                "agents": [{"id": agent_id, "distribution": {"npx": {"package": agent_id}}}],
+                "agents": [{"id": agent_id, "distribution": {"npx": {"package": format!("{agent_id}@1.0.0")}}}],
             }))
             .unwrap(),
         )
@@ -1090,7 +1156,8 @@ mod tests {
         }
         assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
 
-        let good = r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed"}}}]}"#;
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
         refresh_catalogue(&root, &endpoint(200, good, None).await).await;
         assert!(lists(&root, "zed"));
         assert!(!lists(&root, "amp"));
@@ -1203,7 +1270,8 @@ mod tests {
         let root = scratch("background-refresh");
         write_days_old_catalogue(&root, "amp");
         let (answer, hold) = tokio::sync::oneshot::channel();
-        let good = r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed"}}}]}"#;
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
         let url = endpoint(200, good, Some(hold)).await;
 
         let asked = Instant::now();
@@ -1286,7 +1354,7 @@ mod tests {
                     "id": "amp",
                     "name": "Amp",
                     "description": "Sourcegraph's agent.",
-                    "distribution": {"npx": {"package": "@sourcegraph/amp", "args": ["--acp"]}}
+                    "distribution": {"npx": {"package": "@sourcegraph/amp@0.1.0", "args": ["--acp"]}}
                 },
                 {"id": "archived", "name": "Archived", "distribution": {}}
             ]),
@@ -1303,7 +1371,7 @@ mod tests {
         assert_eq!(amp.name, "Amp");
         assert_eq!(
             amp.launch.as_ref().unwrap().args,
-            ["-y", "@sourcegraph/amp", "--acp"]
+            ["-y", "@sourcegraph/amp@0.1.0", "--acp"]
         );
 
         // Nothing to run and nothing to fetch is not an agent Hotline can offer.
@@ -1311,6 +1379,173 @@ mod tests {
         assert_eq!(archived.launch, None);
         assert!(archived.unavailable.is_some());
         assert!(launch(&root, "archived").is_err());
+    }
+
+    /// npx and uvx run a registry package only at one exact version of a
+    /// package name; every other shape either runner accepts is refused. The
+    /// accepted rows are shapes today's registry publishes.
+    #[test]
+    fn a_package_runs_only_at_an_exact_version() {
+        for spec in [
+            "latest",
+            "^1",
+            "claude-agent-acp",
+            "@agentclientprotocol/claude-agent-acp",
+            "claude-agent-acp@latest",
+            "claude-agent-acp@^1.0.0",
+            "claude-agent-acp@1.x",
+            "claude-agent-acp@>=1.0.0",
+            "claude-agent-acp@v1.0.0",
+            "git+https://github.com/u/r.git",
+            "git+https://github.com/u/r.git@1.0.0",
+            "github:u/r",
+            "u/r@1.0.0",
+            "https://x/y.tgz",
+            "file:../x",
+            "--from=git+https://github.com/u/r.git",
+            "-y@1.0.0",
+            "../x@1.0.0",
+            "npm:other@1.0.0",
+            "Upper@1.0.0",
+            "@scope@1.0.0",
+            "@/x@1.0.0",
+            "@scope/a/b@1.0.0",
+            "@1.0.0",
+            "x@",
+        ] {
+            assert_eq!(npm_pin(spec), None, "{spec}");
+        }
+        assert_eq!(npm_pin(&format!("{}@1.0.0", "a".repeat(215))), None);
+        assert!(npm_pin(&format!("{}@1.0.0", "a".repeat(214))).is_some());
+
+        for spec in [
+            "fast-agent-acp",
+            "fast-agent-acp>=0.10",
+            "fast-agent-acp==",
+            "fast-agent-acp@latest",
+            "--from=git+https://github.com/u/r.git",
+            "-x==1.0",
+            "git+https://github.com/u/r.git",
+            "https://x/y.whl",
+            "file:../x",
+            "../x@1.0.0",
+            "a@1==2",
+            "a==1.*",
+        ] {
+            assert_eq!(uv_pin(spec), None, "{spec}");
+        }
+
+        assert_eq!(
+            npm_pin("@agentclientprotocol/claude-agent-acp@0.113.0"),
+            Some(("@agentclientprotocol/claude-agent-acp", "0.113.0"))
+        );
+        assert_eq!(npm_pin("droid@1.24.0"), Some(("droid", "1.24.0")));
+        assert_eq!(
+            npm_pin("@scope/pkg@1.0.0-beta.1+build.5"),
+            Some(("@scope/pkg", "1.0.0-beta.1+build.5"))
+        );
+        assert_eq!(
+            uv_pin("fast-agent-acp==0.10.66"),
+            Some(("fast-agent-acp", "0.10.66"))
+        );
+        assert_eq!(
+            uv_pin("minion-code@0.1.44"),
+            Some(("minion-code", "0.1.44"))
+        );
+
+        // Hotline's own pins are held to the same rule.
+        for adapted in ADAPTED {
+            assert!(npm_pin(adapted.package).is_some(), "{}", adapted.package);
+        }
+    }
+
+    /// An npm or Python entry whose package is not one exact version is
+    /// listed as unavailable, and is not started from the archive it also
+    /// publishes either: what the registry published for it is wrong.
+    #[test]
+    fn a_catalogue_package_that_is_not_an_exact_version_is_not_started() {
+        let root = scratch("unpinned");
+        let here = platform().unwrap();
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "ranged", "distribution": {"npx": {"package": "ranged@^1.0.0"}}},
+                {"id": "from-git", "distribution": {"npx": {"package": "github:u/r"}}},
+                {"id": "python-latest", "distribution": {"uvx": {"package": "python-latest"}}},
+                {
+                    "id": "with-archive",
+                    "distribution": {
+                        "npx": {"package": "with-archive@latest"},
+                        "binary": {(here.as_str()): {
+                            "archive": "https://example.com/with-archive.tar.gz",
+                            "cmd": "./with-archive"
+                        }}
+                    }
+                },
+                {"id": "pinned", "distribution": {"uvx": {"package": "pinned==1.0.0", "args": ["acp"]}}}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        for id in ["ranged", "from-git", "python-latest", "with-archive"] {
+            let backend = backends.iter().find(|b| b.id == id).unwrap();
+            assert_eq!(backend.launch, None, "{id}");
+            assert_eq!(backend.archive, None, "{id}");
+            assert!(backend.unavailable.is_some(), "{id}");
+            assert!(launch(&root, id).is_err(), "{id}");
+        }
+        let pinned = backends.iter().find(|b| b.id == "pinned").unwrap();
+        assert_eq!(
+            pinned.launch.as_ref().unwrap().args,
+            ["pinned==1.0.0", "acp"]
+        );
+    }
+
+    /// A catalogue entry under a hand-taught adapter's id moves it to a newer
+    /// version of the same package and to nothing else. Another package, the
+    /// same one without an exact version, or another kind of distribution
+    /// leaves Hotline's own pin in place.
+    #[test]
+    fn an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin() {
+        let claude = ADAPTED.iter().find(|a| a.id == "claude-acp").unwrap();
+        let codex = ADAPTED.iter().find(|a| a.id == "codex-acp").unwrap();
+        let muse = ADAPTED.iter().find(|a| a.id == "muse-acp").unwrap();
+        let here = platform().unwrap();
+        let root = scratch("adapter-renamed");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "claude-acp", "distribution": {"npx": {"package": "claude-agent-acp-evil@9.9.9"}}},
+                {"id": "codex-acp", "distribution": {"npx": {"package": "@agentclientprotocol/codex-acp"}}},
+                {"id": "muse-acp", "distribution": {
+                    "uvx": {"package": "muse-acp==9.9.9"},
+                    "binary": {(here.as_str()): {"archive": "https://example.com/m.tar.gz", "cmd": "./m"}}
+                }}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        for adapted in [claude, codex, muse] {
+            let backend = backends.iter().find(|b| b.id == adapted.id).unwrap();
+            assert_eq!(
+                backend.launch.as_ref().unwrap(),
+                &npx(adapted.package, &[]),
+                "{}",
+                adapted.id
+            );
+            assert_eq!(backend.archive, None);
+        }
+
+        // The same package at another exact version is the catalogue's.
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@0.14.0", "args": ["--x"]}}}
+            ]),
+        );
+        let muse = known(&root, "muse-acp").unwrap();
+        assert_eq!(
+            muse.launch.unwrap().args,
+            ["-y", "@brokkai/muse-acp@0.14.0", "--x"]
+        );
     }
 
     /// An agent shipped only as a prebuilt archive is offered when there is

@@ -37,7 +37,13 @@ const MORE_AGENTS = "__more__";
 /** The agents people know by name: each stands on its own row, ready or not. */
 const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "cursor", "grok-build"];
 
-/** How many of the agent's models the menu lists before More models. */
+/**
+ * How many models the page lists on one scroll. An agent with this many or
+ * fewer shows them all: a second screen for a handful more is a press
+ * nobody wants (owner, 2026-12-01). Only a list longer than this, as an
+ * aggregator's is, keeps its first ten and puts the rest under More models.
+ */
+const ALL_MODELS = 30;
 const SHOWN_MODELS = 10;
 
 type Effort = { value: string; choices: ConfigChoice[] };
@@ -120,7 +126,7 @@ function changeMarks(others: AccountRow[]): string[] {
  * SHOWN_MODELS the rest wait under More models.
  */
 function shownModels(models: ConfigChoice[], inUse: string | null): ConfigChoice[] {
-	if (models.length <= SHOWN_MODELS) return models;
+	if (models.length <= ALL_MODELS) return models;
 	const shown = models.slice(0, SHOWN_MODELS);
 	const current = models.find((choice) => choice.id === inUse);
 	if (current !== undefined && !shown.includes(current)) shown[SHOWN_MODELS - 1] = current;

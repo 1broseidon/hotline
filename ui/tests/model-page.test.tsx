@@ -188,14 +188,22 @@ test("Escape on a level of the page steps up to the page, before the menu hears 
 	expect(heard).toBe(0);
 });
 
-test("an agent with many models shows the first ten, the one in use among them, and More models lists the rest", async () => {
-	const many = Array.from({ length: 12 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
-	const calls = await page({ choices: many, modelId: "anthropic#work/m10" });
-	expect(names(models())).toEqual(["Model 0", "Model 1", "Model 2", "Model 3", "Model 4", "Model 5", "Model 6", "Model 7", "Model 8", "Model 10"]);
+test("an agent's models are all on the page up to thirty; only a longer list keeps its first ten, the one in use among them, with the rest under More models", async () => {
+	const some = Array.from({ length: 12 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
+	await page({ choices: some, modelId: "anthropic#work/m10" });
+	expect(names(models())).toEqual(some.map((one) => one.name));
+	expect(shown().querySelector(".model-more")).toBeNull();
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+
+	const many = Array.from({ length: 40 }, (_, at) => choice(`anthropic#work/m${at}`, `Model ${at}`, "Anthropic", work));
+	const calls = await page({ choices: many, modelId: "anthropic#work/m20" });
+	expect(names(models())).toEqual(["Model 0", "Model 1", "Model 2", "Model 3", "Model 4", "Model 5", "Model 6", "Model 7", "Model 8", "Model 20"]);
 	await act(async () => shown().querySelector<HTMLButtonElement>(".model-more")!.click());
-	expect(names(models())).toEqual(["Model 9", "Model 11"]);
-	await act(async () => models()[1]!.click());
-	expect(calls).toEqual(["model:anthropic#work/m11"]);
+	expect(names(models()).length).toBe(30);
+	expect(names(models())[0]).toBe("Model 9");
+	await act(async () => models()[29]!.click());
+	expect(calls).toEqual(["model:anthropic#work/m39"]);
 });
 
 const agents = [

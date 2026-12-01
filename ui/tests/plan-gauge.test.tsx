@@ -42,7 +42,8 @@ async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 	return container.querySelector<HTMLButtonElement>("button.plan-bar-key");
 }
 
-const card = () => document.querySelector<HTMLElement>('[role="tooltip"].plan-card');
+/** The plan open in place at the foot, above the bar: never a card over the menu. */
+const card = () => container.querySelector<HTMLElement>(".plan-foot .plan-open");
 /** What the menu's foot says: its share, and how full its bar is. */
 const bar = (button: HTMLElement) => [button.querySelector(".plan-bar-share")?.textContent, button.querySelector<HTMLElement>(".plan-bar-fill")?.style.width];
 
@@ -71,14 +72,22 @@ test("the gauge turns amber when any window is 80% used or warned", async () => 
 	expect((await gauge(warned))!.dataset["near"]).toBe("true");
 });
 
-test("hovered, the card names the agent and plan, with each window's line and its runway; leaving lets it go", async () => {
+test("a press opens the plan in place above the bar: the agent and plan, each window's line and its runway; hovering opens nothing", async () => {
 	let opened = 0;
 	const button = (await gauge(plan(9, 39), () => opened++))!;
 	expect(card()).toBeNull();
 	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
+	await act(async () => button.focus());
+	expect(card()).toBeNull();
+	expect(opened).toBe(0);
+	await act(async () => button.click());
 	expect(opened).toBe(1);
 	const shown = card()!;
-	expect(button.getAttribute("aria-describedby")).toBe(shown.id);
+	// In the foot itself, before the bar, and nothing is drawn outside it.
+	expect(shown.nextElementSibling).toBe(button);
+	expect(document.querySelector(".plan-card")).toBeNull();
+	expect(button.getAttribute("aria-expanded")).toBe("true");
+	expect(button.getAttribute("aria-controls")).toBe(shown.id);
 	expect(shown.querySelector(".model-head-name")?.textContent).toBe("Claude Code");
 	expect(shown.querySelector(".model-head-kind")?.textContent).toBe("Max subscription");
 	const lines = [...shown.querySelectorAll<HTMLElement>(".plan-row")];
@@ -91,30 +100,50 @@ test("hovered, the card names the agent and plan, with each window's line and it
 	const notes = [...shown.querySelectorAll(".plan-runway")].map((line) => line.textContent);
 	expect(notes.length).toBe(2);
 	for (const note of notes) expect(note).toMatch(/^Resets .+ · Runway: lasts past the reset$/);
-	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
-	await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
-	expect(card()).toBeNull();
 });
 
-test("focus shows the card too; a click pins it until a click elsewhere or Escape", async () => {
-	const button = (await gauge(plan(9, 39)))!;
-	await act(async () => button.focus());
-	expect(card()).not.toBeNull();
-	await act(async () => button.blur());
-	expect(card()).toBeNull();
-
+test("it stays open through a press elsewhere, closes on a second press or Escape, and is drawn as it was left", async () => {
+	let opened = 0;
+	const button = (await gauge(plan(9, 39), () => opened++))!;
 	await act(async () => button.click());
-	expect(card()).not.toBeNull();
-	await act(async () => button.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
-	await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
-	expect(card()).not.toBeNull();
 	await act(async () => document.body.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true })));
-	expect(card()).toBeNull();
-
-	await act(async () => button.click());
 	expect(card()).not.toBeNull();
-	await act(async () => button.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	// Left open, the next menu that draws it shows it open and reads the plan again.
+	await act(async () => root.unmount());
+	const { createRoot } = await import("react-dom/client");
+	root = createRoot(container);
+	const again = (await gauge(plan(9, 39), () => opened++))!;
+	expect(card()).not.toBeNull();
+	expect(opened).toBe(2);
+	await act(async () => again.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 	expect(card()).toBeNull();
+	await act(async () => again.click());
+	expect(card()).not.toBeNull();
+	await act(async () => again.click());
+	expect(card()).toBeNull();
+	expect(again.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a model's own window the plan names has a line whenever it is read, long before it nears its limit", async () => {
+	const week = Date.now() + 6 * 24 * hour;
+	const button = (await gauge({
+		at: 1,
+		plan: "Max",
+		windows: [
+			{ kind: "five_hour", usedPercent: 12, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
+			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 31, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			// One the plan does not name, and far from its limit, has no line.
+			{ kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+		],
+	}))!;
+	await act(async () => button.click());
+	const lines = [...card()!.querySelectorAll<HTMLElement>(".plan-row")];
+	expect(lines.map((line) => [line.querySelector(".plan-name")?.textContent, line.querySelector(".plan-use")?.textContent])).toEqual([
+		["5h", "12%"],
+		["Weekly", "22%"],
+		["Fable", "31%"],
+	]);
 });
 
 test("each name stays on one line in a column as wide as the longest, a long one shortened and whole on hover, in the order the reading has them", async () => {
@@ -174,7 +203,7 @@ test("the gauge draws again when a window's reset passes", async () => {
 	expect(bar(button)[0]).toBe("39%");
 });
 
-test("a line's name never wraps onto its neighbours, and the card grows with its lines rather than scrolling the last under its edge", () => {
+test("a line's name never wraps onto its neighbours, and the open plan grows with its lines rather than scrolling the last under an edge", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
 	expect(rule(".plan-row")).toMatch(/grid-template-columns:\s*var\(--plan-name\) 1fr/);
@@ -183,5 +212,7 @@ test("a line's name never wraps onto its neighbours, and the card grows with its
 	expect(name).toMatch(/white-space:\s*nowrap/);
 	expect(name).toMatch(/overflow:\s*hidden/);
 	expect(name).toMatch(/text-overflow:\s*ellipsis/);
-	expect(rule(".plan-card")).toMatch(/max-height:\s*none/);
+	// Open in place it is as tall as its lines: no card, so no cap to scroll under.
+	expect(css).not.toContain(".plan-card");
+	expect(rule(".plan-open")).not.toMatch(/max-height|overflow/);
 });

@@ -1,18 +1,28 @@
-import { type CSSProperties, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import type { PlanUsage, PlanWindow } from "../generated/contract";
 import { gaugeLabel, gaugeWindows, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, rolledOver, shortName, shownWindows, usedShare, windowName, windowNote } from "../plan";
 import { Mark } from "../ui/Mark";
 
+/** Whether the plan was left open at the menu's foot, kept across windows and restarts. */
+const OPEN_KEY = "hotline.planOpen";
+const leftOpen = () => {
+	try {
+		return localStorage.getItem(OPEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+};
+
 /**
  * The plan at the foot of the conversation's menu, as the phone's menu has
  * it: "Plan", one bar as full as the most used window, and its share, the
- * bar amber once any window is near its limit. Hovered or
- * focused it shows the plan as a card: the agent and the plan's name, then
- * a line per window with its bar, pace tick, use and reset, and under each
- * when it resets and its runway. A click pins the card; a click elsewhere or Escape lets it go.
- * Shown only while the teammate's login has a reading. A window whose
- * reset has passed since it was read shows no figure until it is read
+ * bar amber once any window is near its limit. A press opens it in place
+ * (owner, 2026-12-01: no card over the menu): above the bar, in the foot
+ * itself, the agent and the plan's name, then a line per window with its
+ * bar, pace tick, use and reset, and under each when it resets and its
+ * runway. A press again, or Escape on the key, closes it, and it stays as it
+ * was left. Shown only while the teammate's login has a reading. A window
+ * whose reset has passed since it was read shows no figure until it is read
  * again, and the gauge draws again when a reset passes.
  */
 export function PlanGauge({
@@ -22,20 +32,14 @@ export function PlanGauge({
 	onOpen,
 }: {
 	plan: PlanUsage | undefined;
-	/** The agent the plan is for, as the card's head names it. */
+	/** The agent the plan is for, as the open plan's head names it. */
 	agent: string;
 	mark: string | null;
-	/** Each time the card opens, so a stale reading is read again. */
+	/** Each time it opens, and when it is drawn already open, so a stale reading is read again. */
 	onOpen?: (() => void) | undefined;
 }) {
-	const button = useRef<HTMLButtonElement>(null);
-	const card = useRef<HTMLDivElement>(null);
 	const id = useId();
-	const [pinned, setPinned] = useState(false);
-	const [hovered, setHovered] = useState(false);
-	const [focused, setFocused] = useState(false);
-	const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const open = pinned || hovered || focused;
+	const [open, setOpen] = useState(leftOpen);
 	const [, redraw] = useState(0);
 	const now = Date.now();
 	const current = plan === undefined ? undefined : planAsOf(plan, now);
@@ -50,83 +54,55 @@ export function PlanGauge({
 		return () => clearTimeout(timer);
 	}, [plan]);
 
-	const wasOpen = useRef(false);
+	const opened = useRef(onOpen);
+	opened.current = onOpen;
 	useEffect(() => {
-		if (open && !wasOpen.current) onOpen?.();
-		wasOpen.current = open;
-	}, [open, onOpen]);
-	useEffect(() => () => {
-		if (leave.current !== null) clearTimeout(leave.current);
-	}, []);
-	useEffect(() => {
-		if (!open) return;
-		const away = (event: MouseEvent) => {
-			const target = event.target as Node | null;
-			if (button.current?.contains(target) || card.current?.contains(target)) return;
-			setPinned(false);
-			setFocused(false);
-			setHovered(false);
-		};
-		document.addEventListener("mousedown", away, true);
-		return () => document.removeEventListener("mousedown", away, true);
+		if (open) opened.current?.();
 	}, [open]);
 
 	if (current === undefined || rings.length === 0) return null;
 	const near = nearLimit(current);
-	const hover = (on: boolean) => {
-		if (leave.current !== null) clearTimeout(leave.current);
-		leave.current = null;
-		if (on) setHovered(true);
-		// A moment's grace, so the pointer can cross onto the card.
-		else leave.current = setTimeout(() => setHovered(false), 120);
+	const set = (next: boolean) => {
+		setOpen(next);
+		try {
+			if (next) localStorage.setItem(OPEN_KEY, "1");
+			else localStorage.removeItem(OPEN_KEY);
+		} catch {
+			// A window that cannot keep it still opens and closes.
+		}
 	};
-	const shut = () => {
-		setPinned(false);
-		setHovered(false);
-		setFocused(false);
-	};
+	const kind = planAccount(current);
 	return (
-		<>
+		<div className="plan-foot" data-open={open || undefined}>
+			{open && (
+				<div id={id} className="plan-open" role="group" aria-label={`${agent} plan`}>
+					<div className="model-head">
+						<Mark id={mark} size={14} />
+						<span className="model-head-name">{agent}</span>
+						{kind !== "" && <span className="model-head-kind">{kind}</span>}
+					</div>
+					<PlanRows plan={current} />
+				</div>
+			)}
 			<button
-				ref={button}
 				type="button"
 				className="control plan-bar-key"
 				data-near={near ? "true" : undefined}
 				aria-label={gaugeLabel(rings, now)}
 				aria-expanded={open}
-				aria-describedby={open ? id : undefined}
-				onMouseEnter={() => hover(true)}
-				onMouseLeave={() => hover(false)}
-				onFocus={() => setFocused(true)}
-				onBlur={() => {
-					if (!pinned) setFocused(false);
-				}}
+				aria-controls={open ? id : undefined}
 				onKeyDown={(event) => {
 					if (event.key === "Escape" && open) {
 						event.preventDefault();
 						event.stopPropagation();
-						shut();
+						set(false);
 					}
 				}}
-				onClick={() => {
-					if (pinned) shut();
-					else setPinned(true);
-				}}
+				onClick={() => set(!open)}
 			>
 				<PlanBar rings={rings} />
 			</button>
-			{open && button.current && (
-				<PlanCard
-					ref={card}
-					id={id}
-					anchor={button.current}
-					plan={current}
-					agent={agent}
-					mark={mark}
-					onHover={hover}
-				/>
-			)}
-		</>
+		</div>
 	);
 }
 
@@ -141,57 +117,6 @@ function PlanBar({ rings }: { rings: PlanWindow[] }) {
 			</span>
 			<span className="plan-bar-share">{share}%</span>
 		</>
-	);
-}
-
-/** The card the gauge opens: the agent and its plan, then each window's line and runway. */
-function PlanCard({
-	ref,
-	id,
-	anchor,
-	plan,
-	agent,
-	mark,
-	onHover,
-}: {
-	ref: RefObject<HTMLDivElement | null>;
-	id: string;
-	anchor: HTMLElement;
-	plan: PlanUsage;
-	agent: string;
-	mark: string | null;
-	onHover(on: boolean): void;
-}) {
-	const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden" });
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		const at = anchor.getBoundingClientRect();
-		const width = el.offsetWidth;
-		const left = Math.min(Math.max(8, at.right - width), window.innerWidth - width - 8);
-		// At the foot of the menu there is no room under the key: the card stands over it.
-		const below = at.bottom + 6 + el.offsetHeight <= window.innerHeight - 8;
-		setStyle(below ? { top: at.bottom + 6, left } : { top: Math.max(8, at.top - 6 - el.offsetHeight), left });
-	}, [anchor, ref]);
-	const kind = planAccount(plan);
-	return createPortal(
-		<div
-			ref={ref}
-			id={id}
-			role="tooltip"
-			className="menu plan-card"
-			style={style}
-			onMouseEnter={() => onHover(true)}
-			onMouseLeave={() => onHover(false)}
-		>
-			<div className="model-head">
-				<Mark id={mark} size={14} />
-				<span className="model-head-name">{agent}</span>
-				{kind !== "" && <span className="model-head-kind">{kind}</span>}
-			</div>
-			<PlanRows plan={plan} />
-		</div>,
-		document.body,
 	);
 }
 

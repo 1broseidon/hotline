@@ -17,6 +17,7 @@
 //!   ([`grok_cli`]); when it cannot be, xAI's billing endpoint with the
 //!   Grok CLI's sign-in ([`grok_billing`]); its models from the list the
 //!   CLI keeps on disk ([`grok_models`]).
+//! - Muse Code: `muse usage --json`, run and read ([`muse_usage`]).
 //!
 //! Claude Code's adapter also reports one window at a time after a reply,
 //! under `_meta["_claude/rateLimit"]` (the SDK's `rate_limit_event`):
@@ -34,6 +35,7 @@ pub(crate) mod codex_server;
 pub(crate) mod grok_billing;
 pub(crate) mod grok_cli;
 pub(crate) mod grok_models;
+pub(crate) mod muse_usage;
 
 use super::catalog::Catalog;
 use super::registry;
@@ -49,6 +51,8 @@ pub(crate) const CLAUDE_CODE: &str = "claude-acp";
 pub(crate) const CODEX: &str = "codex-acp";
 /// The backend id of Grok Build.
 pub(crate) const GROK_BUILD: &str = "grok-build";
+/// The backend id of Muse Code, run through BrokkAi's adapter.
+pub(crate) const MUSE_CODE: &str = "muse-acp";
 
 pub(crate) const FIVE_HOUR_MINUTES: i64 = 5 * 60;
 pub(crate) const WEEK_MINUTES: i64 = 7 * 24 * 60;
@@ -59,7 +63,7 @@ const READ_BOUND: Duration = Duration::from_secs(15);
 
 /// Whether the desk reads this backend's plan out of band.
 pub(crate) fn readable(backend_id: &str) -> bool {
-    matches!(backend_id, CLAUDE_CODE | CODEX | GROK_BUILD)
+    matches!(backend_id, CLAUDE_CODE | CODEX | GROK_BUILD | MUSE_CODE)
 }
 
 /// Whether the same read lists the backend's models with their levels.
@@ -112,6 +116,13 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
                 catalog: grok_models::read(&lookup),
             }
         }
+        MUSE_CODE => LoginReading {
+            plan: match registry::which("muse") {
+                Some(binary) => muse_usage::read(&binary, &env, &scratch, READ_BOUND, now).await,
+                None => None,
+            },
+            catalog: None,
+        },
         _ => LoginReading::default(),
     }
 }

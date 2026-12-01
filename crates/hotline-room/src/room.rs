@@ -83,6 +83,20 @@ pub fn link_previews(log: &Log) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether the desk reads models.dev while it runs, for the effort levels,
+/// limits and prices of models newer than the build. Off, it reads only the
+/// snapshot the build carries and contacts models.dev not at all. No screen
+/// offers it: it is set with `settings.update` (`{"modelsDev": false}`).
+pub const MODELS_DEV: &str = "modelsDev";
+
+/// The `modelsDev` setting: on unless the person turned it off.
+pub fn models_dev(log: &Log) -> bool {
+    settings(log)
+        .get(MODELS_DEV)
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
     if key == "personName" {
         let name = value.as_str().ok_or("Your name must be text.")?.trim();
@@ -99,6 +113,12 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
             .as_bool()
             .map(Value::Bool)
             .ok_or_else(|| "Link previews are on or off: true or false.".to_string());
+    }
+    if key == MODELS_DEV {
+        return value
+            .as_bool()
+            .map(Value::Bool)
+            .ok_or_else(|| "Reading models.dev is on or off: true or false.".to_string());
     }
     if key == ACCENT {
         let accent = value

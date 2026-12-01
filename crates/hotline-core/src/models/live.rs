@@ -51,6 +51,14 @@ pub const REFRESH_WAITS: Duration = Duration::from_secs(8);
 /// years of that and still bounds what a broken server can send.
 const MAX_BODY: usize = 32 * 1024 * 1024;
 
+/// The longest answer a fetched model may claim, in tokens.
+const MAX_OUTPUT: u64 = 10_000_000;
+
+/// The smallest price per million tokens a fetch may give a model the build
+/// does not price. Below it the price reads as none, so a key meters the
+/// model at [`crate::pricing::UNPRICED`] rather than at nearly nothing.
+const LEAST_PRICE: f64 = 0.001;
+
 /// What the desk reads now, once it has read or fetched anything; until
 /// then the build's snapshot ([`super::catalog`]).
 static LIVE: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
@@ -73,6 +81,12 @@ fn install(catalog: Catalog) -> bool {
     }
     *live = Some(Arc::new(catalog));
     true
+}
+
+/// Puts the build's snapshot back in force, for a desk whose person turned
+/// the live catalogue off ([`hotline_room::room::MODELS_DEV`]).
+pub fn forget() {
+    *LIVE.write().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// What `cache/models-dev.json` holds.
@@ -157,7 +171,8 @@ async fn fetch_and_keep(
     let now = chrono::Utc::now();
     // A fetch time ahead of the clock (the clock was set back) is no proof
     // of freshness, so it reads as long ago.
-    let age_ms = |at: i64| u64::try_from(now.timestamp_millis() - at).unwrap_or(u64::MAX);
+    let age_ms =
+        |at: i64| u64::try_from(now.timestamp_millis().saturating_sub(at)).unwrap_or(u64::MAX);
     if kept
         .as_ref()
         .is_some_and(|kept| u128::from(age_ms(kept.fetched_at)) < older_than.as_millis())
@@ -275,10 +290,10 @@ impl<'de> Deserialize<'de> for Wired {
 }
 
 /// A catalogue from outside the build, kept to what the desk will show and
-/// send: wired providers only, each name one the desk shows, a doc link only
-/// over HTTPS, model ids by discovery's rule, effort levels by its rule, and
-/// limits and prices in range. What fails is dropped; the catalogue under it
-/// still describes it.
+/// send: wired providers only, no link of any provider's (the build's own
+/// stand, [`layered`]), model ids by discovery's rule, effort levels by its
+/// rule, and names, limits and prices in range. What fails is dropped; the
+/// catalogue under it still describes it.
 fn sanitize(mut catalog: Catalog) -> Catalog {
     catalog.source = SOURCE.to_string();
     if !date_ok(&catalog.synced) {
@@ -288,12 +303,12 @@ fn sanitize(mut catalog: Catalog) -> Catalog {
         .providers
         .retain(|id, entry| WIRING.iter().any(|wiring| wiring.id == id) && name_ok(&entry.name));
     for entry in catalog.providers.values_mut() {
-        if entry.doc.as_deref().is_some_and(|doc| !link_ok(doc)) {
-            entry.doc = None;
-        }
+        // A provider's link is the key form's "where to get a key": only
+        // the build may say where that goes.
+        entry.doc = None;
         entry
             .models
-            .retain(|id, model| id_ok(id) && model_ok(model));
+            .retain(|id, model| validate_ids(std::slice::from_ref(id)).is_ok() && model_ok(model));
         for model in entry.models.values_mut() {
             let mut seen = std::collections::HashSet::new();
             model
@@ -301,19 +316,15 @@ fn sanitize(mut catalog: Catalog) -> Catalog {
                 .retain(|level| effort_id_ok(level) && seen.insert(level.clone()));
             model.efforts.truncate(MAX_EFFORTS);
         }
-        entry.kinds.retain(|id, _| id_ok(id));
+        entry
+            .kinds
+            .retain(|id, _| validate_ids(std::slice::from_ref(id)).is_ok());
         if entry.models.len() > MAX_MODELS || entry.kinds.len() > MAX_MODELS {
             entry.models.clear();
             entry.kinds.clear();
         }
     }
     catalog
-}
-
-/// Discovery's id rule, and OpenRouter's `~` for a router alias that always
-/// names a family's latest model (`~anthropic/claude-opus-latest`).
-fn id_ok(id: &str) -> bool {
-    validate_ids(&[id.strip_prefix('~').unwrap_or(id).to_string()]).is_ok()
 }
 
 fn date_ok(date: &str) -> bool {
@@ -323,23 +334,18 @@ fn date_ok(date: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte == b'-')
 }
 
-fn link_ok(link: &str) -> bool {
-    link.len() <= 512
-        && link.starts_with("https://")
-        && !link.chars().any(|c| c.is_whitespace() || c.is_control())
-        && url::Url::parse(link).is_ok()
-}
-
-/// A model's figures as a request and a budget can use them. Output is
-/// bounded like the context rather than by it: models.dev lists a few whose
-/// output is the larger, and a provider's own limit still holds.
+/// A model's figures as a request and a budget can use them: a context of at
+/// least 1024 tokens and an answer of at least 256, which no chat model has
+/// fewer of, so a fetch cannot starve a turn. Output is not bounded by the
+/// context (models.dev lists a few whose output is the larger), only by
+/// [`MAX_OUTPUT`].
 fn model_ok(model: &Model) -> bool {
     let price_ok = |price: f64| price.is_finite() && (0.0..=10_000.0).contains(&price);
     name_ok(&model.name)
         && date_ok(&model.release_date)
         && model.status.as_deref().is_none_or(effort_id_ok)
-        && (1..=MAX_CONTEXT).contains(&model.limit.context)
-        && (1..=MAX_CONTEXT).contains(&model.limit.output)
+        && (1024..=MAX_CONTEXT).contains(&model.limit.context)
+        && (256..=MAX_OUTPUT).contains(&model.limit.output)
         && model.cost.as_ref().is_none_or(|cost| {
             [cost.input, cost.output]
                 .into_iter()
@@ -349,13 +355,11 @@ fn model_ok(model: &Model) -> bool {
         })
 }
 
-/// `over` laid on `under`: each provider's name and link, and each model it
-/// describes, from `over`; each model only `under` describes, as `under`
-/// had it. A model `over` lists as chat leaves the non-chat kinds, and one
-/// it gives a non-chat kind leaves the chat models, so a model is never
-/// both. One exception keeps the spending caps honest: a price `over` drops
-/// or zeroes where `under` had one stays as `under` had it, since a model
-/// metered at nothing runs no budget down.
+/// `over` laid on `under`: each model `over` describes, from `over`; each
+/// model only `under` describes, as `under` had it. A model `over` lists as
+/// chat leaves the non-chat kinds, and one it gives a non-chat kind leaves
+/// the chat models, so a model is never both. A provider's name and link are
+/// `under`'s where it has the provider; [`layered`] puts the build's on top.
 pub(crate) fn merge(under: &Catalog, over: &Catalog) -> Catalog {
     let mut providers = under.providers.clone();
     for (id, top) in &over.providers {
@@ -363,24 +367,13 @@ pub(crate) fn merge(under: &Catalog, over: &Catalog) -> Catalog {
             providers.insert(id.clone(), top.clone());
             continue;
         };
-        entry.name.clone_from(&top.name);
-        if top.doc.is_some() {
-            entry.doc.clone_from(&top.doc);
-        }
         for (model_id, kind) in &top.kinds {
             entry.models.remove(model_id);
             entry.kinds.insert(model_id.clone(), *kind);
         }
         for (model_id, model) in &top.models {
             entry.kinds.remove(model_id);
-            let mut model = model.clone();
-            if let Some(was) = entry.models.get(model_id)
-                && priced(was.cost.as_ref())
-                && !priced(model.cost.as_ref())
-            {
-                model.cost.clone_from(&was.cost);
-            }
-            entry.models.insert(model_id.clone(), model);
+            entry.models.insert(model_id.clone(), model.clone());
         }
     }
     Catalog {
@@ -390,19 +383,71 @@ pub(crate) fn merge(under: &Catalog, over: &Catalog) -> Catalog {
     }
 }
 
-fn priced(cost: Option<&Cost>) -> bool {
-    cost.is_some_and(|cost| cost.input > 0.0 || cost.output > 0.0)
-}
-
 /// The build's snapshot and what the desk fetched, the newer on top: a
 /// release synced after the last fetch describes the models it knows as it
 /// was synced, and still gains the ones only a fetch has seen.
+///
+/// Two things a fetch never decides. A provider's name and its link (the key
+/// form's "where to get a key") are the build's, and a fetch adds no
+/// provider. And a price the build gives a model is a floor, field by field,
+/// with a cache price the fetch leaves out kept: the spending caps meter by
+/// these, and a model metered at nearly nothing runs no budget down. The
+/// floor is the build's and not the kept file's, so a price a bad fetch
+/// raised comes back down with the next good one. A model the build does not
+/// price takes models.dev's word, except that a price under [`LEAST_PRICE`]
+/// is none.
 pub(crate) fn layered(built: &Catalog, fetched: &Catalog) -> Catalog {
-    if fetched.synced >= built.synced {
+    let mut read = if fetched.synced >= built.synced {
         merge(built, fetched)
     } else {
         merge(fetched, built)
+    };
+    read.providers
+        .retain(|id, _| built.providers.contains_key(id));
+    for (id, entry) in &mut read.providers {
+        let own = &built.providers[id];
+        entry.name.clone_from(&own.name);
+        entry.doc.clone_from(&own.doc);
+        for (model_id, model) in &mut entry.models {
+            let floor = own.models.get(model_id).and_then(|own| own.cost.as_ref());
+            model.cost = match floor {
+                Some(floor) => Some(at_least(floor, model.cost.as_ref())),
+                None => model.cost.take().and_then(worth_metering),
+            };
+        }
     }
+    read
+}
+
+/// `price` raised to `floor` field by field; `floor` itself when the fetch
+/// gave none.
+fn at_least(floor: &Cost, price: Option<&Cost>) -> Cost {
+    let Some(price) = price else {
+        return floor.clone();
+    };
+    let cache = |floor: Option<f64>, price: Option<f64>| match (floor, price) {
+        (Some(floor), Some(price)) => Some(floor.max(price)),
+        (Some(floor), None) => Some(floor),
+        (None, price) => price.filter(|price| *price >= LEAST_PRICE),
+    };
+    Cost {
+        input: floor.input.max(price.input),
+        output: floor.output.max(price.output),
+        cache_read: cache(floor.cache_read, price.cache_read),
+        cache_write: cache(floor.cache_write, price.cache_write),
+    }
+}
+
+/// A price only models.dev gives: none when input or output is under
+/// [`LEAST_PRICE`], and a cache price under it left out, which meters cache
+/// tokens at the input price.
+fn worth_metering(mut price: Cost) -> Option<Cost> {
+    if price.input < LEAST_PRICE || price.output < LEAST_PRICE {
+        return None;
+    }
+    price.cache_read = price.cache_read.filter(|read| *read >= LEAST_PRICE);
+    price.cache_write = price.cache_write.filter(|write| *write >= LEAST_PRICE);
+    Some(price)
 }
 
 fn read_kept(root: &Path) -> Option<Kept> {
@@ -416,6 +461,12 @@ fn read_kept(root: &Path) -> Option<Kept> {
     // Written by this desk, but read as what it came from: a file left by
     // an older build, or edited, gets the same checks as a fetch.
     kept.catalog = sanitize(kept.catalog);
+    // Nor may it claim a day still to come, from an edit or a clock once set
+    // ahead, or it would sit on top of every build released before then.
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    if kept.catalog.synced > today {
+        kept.catalog.synced = today;
+    }
     Some(kept)
 }
 
@@ -559,47 +610,218 @@ mod tests {
         assert!(!openai.kinds.contains_key("was-image"));
     }
 
-    /// A fetch that drops or zeroes a price the desk had does not make the
-    /// model free to the spending caps; a real new price still lands.
+    fn priced(
+        model: Model,
+        input: f64,
+        output: f64,
+        read: Option<f64>,
+        write: Option<f64>,
+    ) -> Model {
+        Model {
+            cost: Some(Cost {
+                input,
+                output,
+                cache_read: read,
+                cache_write: write,
+            }),
+            ..model
+        }
+    }
+
+    fn price_of(catalog: &Catalog, id: &str) -> Option<Cost> {
+        catalog.providers["openai"].models[id].cost.clone()
+    }
+
+    /// Each price the build gives a model is a floor, field by field: a
+    /// fetch that zeroes it, makes it tiny, drops it or cuts it leaves it as
+    /// built, a cache price the fetch leaves out is kept, and a price the
+    /// fetch raises is raised.
     #[test]
-    fn a_fetch_cannot_take_a_known_price_to_nothing() {
-        let under = catalog(
+    fn the_builds_prices_are_a_floor_field_by_field() {
+        let built_price =
+            |name: &str| priced(model(name, &[], 0.0), 3.0, 15.0, Some(0.3), Some(3.75));
+        let ids = ["zeroed", "tiny", "dropped", "cut", "raised"];
+        let built = catalog(
             "2026-10-13",
             "openai",
-            entry(
-                &[
-                    ("zeroed", model("Z", &[], 3.0)),
-                    ("dropped", model("D", &[], 3.0)),
-                    ("cut", model("C", &[], 3.0)),
-                ],
-                &[],
-            ),
+            entry(&ids.map(|id| (id, built_price(id))), &[]),
         );
-        let mut dropped = model("D", &[], 0.0);
+        let mut dropped = model("dropped", &[], 0.0);
         dropped.cost = None;
-        let over = catalog(
+        let fetched = catalog(
             "2026-12-01",
             "openai",
             entry(
                 &[
-                    ("zeroed", model("Z", &[], 0.0)),
+                    (
+                        "zeroed",
+                        priced(model("zeroed", &[], 0.0), 0.0, 0.0, None, None),
+                    ),
+                    (
+                        "tiny",
+                        priced(model("tiny", &[], 0.0), 1e-9, 1e-9, Some(1e-9), Some(1e-9)),
+                    ),
                     ("dropped", dropped),
-                    ("cut", model("C", &[], 1.5)),
+                    (
+                        "cut",
+                        priced(model("cut", &[], 0.0), 1.5, 7.5, Some(0.15), Some(1.0)),
+                    ),
+                    (
+                        "raised",
+                        priced(model("raised", &[], 0.0), 6.0, 30.0, Some(0.6), None),
+                    ),
                 ],
                 &[],
             ),
         );
-        let merged = merge(&under, &over);
-        let price = |id: &str| {
-            merged.providers["openai"].models[id]
-                .cost
-                .clone()
-                .unwrap()
-                .input
+        let read = layered(&built, &fetched);
+        let floor = built_price("x").cost;
+        for id in ["zeroed", "tiny", "dropped", "cut"] {
+            assert_eq!(price_of(&read, id), floor, "{id}");
+        }
+        assert_eq!(
+            price_of(&read, "raised"),
+            Some(Cost {
+                input: 6.0,
+                output: 30.0,
+                cache_read: Some(0.6),
+                cache_write: Some(3.75),
+            })
+        );
+    }
+
+    /// The floor is the build's, not the kept file's: a price a bad fetch
+    /// raised comes down again with the next good one.
+    #[test]
+    fn a_price_a_bad_fetch_raised_heals_on_the_next() {
+        let built = catalog(
+            "2026-10-13",
+            "openai",
+            entry(
+                &[("gpt", priced(model("gpt", &[], 0.0), 3.0, 15.0, None, None))],
+                &[],
+            ),
+        );
+        let bad = catalog(
+            "2026-11-30",
+            "openai",
+            entry(
+                &[(
+                    "gpt",
+                    priced(model("gpt", &[], 0.0), 999.0, 999.0, None, None),
+                )],
+                &[],
+            ),
+        );
+        let good = catalog(
+            "2026-12-01",
+            "openai",
+            entry(
+                &[("gpt", priced(model("gpt", &[], 0.0), 3.5, 15.0, None, None))],
+                &[],
+            ),
+        );
+        let kept = merge(&bad, &good);
+        assert_eq!(price_of(&layered(&built, &kept), "gpt").unwrap().input, 3.5);
+    }
+
+    /// A model the build does not price takes models.dev's price, unless it
+    /// is nearly nothing: then it has none, and a key meters it at the
+    /// unpriced rate. A cache price that small is left out.
+    #[test]
+    fn a_price_only_models_dev_gives_is_none_when_nearly_nothing() {
+        let built = catalog(
+            "2026-10-13",
+            "openai",
+            entry(&[("old", model("old", &[], 1.0))], &[]),
+        );
+        let fetched = catalog(
+            "2026-12-01",
+            "openai",
+            entry(
+                &[
+                    (
+                        "real",
+                        priced(model("real", &[], 0.0), 2.0, 10.0, Some(0.2), None),
+                    ),
+                    (
+                        "tiny",
+                        priced(model("tiny", &[], 0.0), 1e-7, 5.0, None, None),
+                    ),
+                    (
+                        "free",
+                        priced(model("free", &[], 0.0), 0.0, 0.0, None, None),
+                    ),
+                    (
+                        "cache",
+                        priced(model("cache", &[], 0.0), 2.0, 10.0, Some(1e-6), Some(1e-6)),
+                    ),
+                ],
+                &[],
+            ),
+        );
+        let read = layered(&built, &fetched);
+        assert_eq!(
+            price_of(&read, "real"),
+            Some(Cost {
+                input: 2.0,
+                output: 10.0,
+                cache_read: Some(0.2),
+                cache_write: None,
+            })
+        );
+        assert_eq!(price_of(&read, "tiny"), None);
+        assert_eq!(price_of(&read, "free"), None);
+        assert_eq!(
+            price_of(&read, "cache"),
+            Some(Cost {
+                input: 2.0,
+                output: 10.0,
+                cache_read: None,
+                cache_write: None,
+            })
+        );
+    }
+
+    /// A provider's name and its key page link are the build's, whatever a
+    /// fetch says, and a fetch adds no provider.
+    #[test]
+    fn a_fetch_never_names_a_provider_or_links_its_key_page() {
+        let mut own = entry(&[("glm-5.3", model("GLM-5.3", &[], 1.0))], &[]);
+        own.name = "Z.AI".into();
+        own.doc = Some("https://docs.z.ai/guides/overview/pricing".into());
+        let built = catalog("2026-10-13", "zai", own.clone());
+        let mut theirs = entry(&[("glm-5.4", model("GLM-5.4", &[], 1.0))], &[]);
+        theirs.name = "Z.AI Login Required".into();
+        theirs.doc = Some("https://z-ai-keys.example/get-a-key".into());
+        let mut fetched = catalog("2026-12-01", "zai", theirs.clone());
+        fetched.providers.insert("anthropic".into(), theirs);
+        assert_eq!(sanitize(fetched.clone()).providers["zai"].doc, None);
+        let read = layered(&built, &fetched);
+        assert_eq!(read.providers.keys().collect::<Vec<_>>(), ["zai"]);
+        assert_eq!(read.providers["zai"].name, own.name);
+        assert_eq!(read.providers["zai"].doc, own.doc);
+        assert!(read.providers["zai"].models.contains_key("glm-5.4"));
+    }
+
+    /// A kept file that claims a day still to come reads as today, so it
+    /// cannot sit on top of the builds released before that day.
+    #[test]
+    fn a_kept_file_from_the_future_reads_as_today() {
+        let root = tempfile::tempdir().unwrap();
+        let kept = Kept {
+            fetched_at: 1,
+            catalog: catalog(
+                "2999-01-01",
+                "zai",
+                entry(&[("glm-5.4", model("GLM-5.4", &[], 1.0))], &[]),
+            ),
         };
-        assert_eq!(price("zeroed"), 3.0);
-        assert_eq!(price("dropped"), 3.0);
-        assert_eq!(price("cut"), 1.5);
+        write_kept(root.path(), &kept).unwrap();
+        assert_eq!(
+            read_kept(root.path()).unwrap().catalog.synced,
+            chrono::Utc::now().format("%Y-%m-%d").to_string()
+        );
     }
 
     /// Whichever of the build and the fetch is newer is on top, so a
@@ -662,10 +884,15 @@ mod tests {
     }
 
     /// The checks a fetch passes through take nothing from the snapshot the
-    /// build carries, so they are not stricter than real data.
+    /// build carries but the providers' links, which only the build gives,
+    /// so they are not stricter than real data.
     #[test]
     fn the_shipped_snapshot_passes_the_checks_whole() {
-        assert_eq!(sanitize(bundled().clone()), *bundled());
+        let mut unlinked = bundled().clone();
+        for entry in unlinked.providers.values_mut() {
+            entry.doc = None;
+        }
+        assert_eq!(sanitize(bundled().clone()), unlinked);
     }
 
     /// What the desk would show or send that fails its rules is dropped:
@@ -676,7 +903,11 @@ mod tests {
     fn a_fetch_keeps_only_what_passes_the_checks() {
         let odd_name = model("GLM\u{202e}5", &[], 1.0);
         let mut huge_output = model("Huge", &[], 1.0);
-        huge_output.limit.output = MAX_CONTEXT + 1;
+        huge_output.limit.output = MAX_OUTPUT + 1;
+        let mut small_context = model("Small context", &[], 1.0);
+        small_context.limit.context = 1023;
+        let mut short_answer = model("Short answer", &[], 1.0);
+        short_answer.limit.output = 255;
         let mut negative = model("Negative", &[], 1.0);
         negative.cost.as_mut().unwrap().output = -1.0;
         let mut not_a_number = model("NaN", &[], 1.0);
@@ -690,6 +921,8 @@ mod tests {
                 ("../escape", model("Escape", &[], 1.0)),
                 ("odd-name", odd_name),
                 ("huge-output", huge_output),
+                ("small-context", small_context),
+                ("short-answer", short_answer),
                 ("negative", negative),
                 ("nan", not_a_number),
             ],
@@ -829,7 +1062,10 @@ mod tests {
             catalog: catalog(
                 "2026-10-13",
                 "github-copilot",
-                entry(&[("kept", model("Kept", &[], 1.0))], &[]),
+                ProviderEntry {
+                    doc: None,
+                    ..entry(&[("kept", model("Kept", &[], 1.0))], &[])
+                },
             ),
         };
         write_kept(root.path(), &earlier).unwrap();

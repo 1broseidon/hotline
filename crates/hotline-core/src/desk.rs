@@ -125,24 +125,39 @@ impl Desk {
     }
 
     /// Brings the models the desk knows up to date as it starts: what it
-    /// kept of models.dev is read at once, then, in the background and only
-    /// when the kept copy is older than [`crate::models::live::AT_START`],
-    /// models.dev is fetched and each account already on its provider's own
-    /// listing is listed again. Teammates at rest are drawn again when
-    /// either changed what their menus offer. Never waited on; a failure is
-    /// a line in the log.
+    /// kept of models.dev is read at once, then, in the background,
+    /// models.dev is fetched when the kept copy is older than
+    /// [`crate::models::live::AT_START`], and each account already on its
+    /// provider's own listing is listed again when the last such listing is
+    /// that old ([`listings_due`]). With the `modelsDev` setting off the desk
+    /// reads the build's snapshot alone and does not contact models.dev.
+    /// Teammates at rest are drawn again when either changed what their
+    /// menus offer. Never waited on; a failure is a line in the log.
     pub(crate) fn refresh_models_in_background(&self) {
         let root = self.log.root().to_path_buf();
-        crate::models::live::load(&root);
+        let live = crate::room::models_dev(&self.log);
+        if live {
+            crate::models::live::load(&root);
+        } else {
+            crate::models::live::forget();
+        }
         let vault = self.vault.clone();
         let room = Arc::downgrade(&self.room);
         tokio::spawn(async move {
             use crate::models::live::{AT_START, Refreshed, refresh};
-            let catalogue = refresh(&root, AT_START).await;
-            if catalogue == Refreshed::NotDue {
-                return;
-            }
-            let listings = refresh_listings(&vault).await;
+            let catalogue = if live {
+                refresh(&root, AT_START).await
+            } else {
+                Refreshed::NotDue
+            };
+            // A test build lists nothing on its own: no test may reach a
+            // provider it did not stand up itself.
+            let listings = if !cfg!(feature = "test-support") && listings_due(&root) {
+                mark_listed(&root);
+                refresh_listings(&vault).await
+            } else {
+                false
+            };
             if (catalogue == Refreshed::Changed || listings)
                 && let Some(room) = room.upgrade()
             {
@@ -1265,7 +1280,17 @@ impl RoomHandle for Desk {
         use crate::models::live::{ON_REFRESH, REFRESH_WAITS, Refreshed, refresh};
         let pressed = tokio::time::Instant::now();
         let root = self.log.root().to_path_buf();
-        let catalogue = tokio::spawn(async move { refresh(&root, ON_REFRESH).await });
+        let live = crate::room::models_dev(&self.log);
+        if !live {
+            crate::models::live::forget();
+        }
+        let catalogue = tokio::spawn(async move {
+            if live {
+                refresh(&root, ON_REFRESH).await
+            } else {
+                Refreshed::NotDue
+            }
+        });
         let discovered = list_account(provider_id, wiring.client, auth).await?;
         let read = tokio::time::timeout_at(pressed + REFRESH_WAITS, catalogue).await;
         if matches!(read, Ok(Ok(Refreshed::Changed))) {
@@ -1807,6 +1832,32 @@ async fn list_account(
     }
 }
 
+/// Whether the start is due to list the accounts again: never yet, or not
+/// within [`crate::models::live::AT_START`], or at a time ahead of the clock.
+/// Its own mark, apart from models.dev's, so a desk where models.dev is
+/// blocked or turned off still lists at most twice a day.
+fn listings_due(root: &Path) -> bool {
+    let at: Option<i64> = std::fs::read(crate::paths::listings_at_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let now = chrono::Utc::now().timestamp_millis();
+    at.and_then(|at| u64::try_from(now.saturating_sub(at)).ok())
+        .is_none_or(|age| u128::from(age) >= crate::models::live::AT_START.as_millis())
+}
+
+/// Marks the start's listing as done now. One that cannot be written is
+/// done again at the next start.
+fn mark_listed(root: &Path) {
+    let path = crate::paths::listings_at_path(root);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, chrono::Utc::now().timestamp_millis().to_string()));
+    if let Err(error) = written {
+        eprintln!("[models] {} could not be written: {error}", path.display());
+    }
+}
+
 /// How long the start's sweep gives one account's listing, the slowest
 /// of them included (a ChatGPT sign-in first asks Codex its version).
 const LISTING_BOUND: Duration = Duration::from_secs(45);
@@ -2324,5 +2375,22 @@ mod tests {
         let _ = server.await;
         assert!(!super::refresh_listings(&vault).await);
         assert_eq!(ids(&vault), ["llama3.1:8b"]);
+    }
+
+    /// The start's listing is due once in half a day, by its own mark:
+    /// never yet, half a day on, and a mark ahead of the clock are due.
+    #[test]
+    fn the_start_lists_at_most_twice_a_day_by_its_own_mark() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(super::listings_due(root.path()));
+        super::mark_listed(root.path());
+        assert!(!super::listings_due(root.path()));
+        let path = crate::paths::listings_at_path(root.path());
+        let now = chrono::Utc::now().timestamp_millis();
+        let half_a_day = i64::try_from(crate::models::live::AT_START.as_millis()).unwrap();
+        std::fs::write(&path, (now - half_a_day - 1).to_string()).unwrap();
+        assert!(super::listings_due(root.path()));
+        std::fs::write(&path, (now + 60_000).to_string()).unwrap();
+        assert!(super::listings_due(root.path()));
     }
 }

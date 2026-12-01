@@ -822,7 +822,14 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
         return;
     }
-    let fetched = reqwest::Client::new()
+    // The same rule as an archive download: no hop off https, at most 10.
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(super::install::redirect_policy())
+        .build()
+    else {
+        return;
+    };
+    let fetched = client
         .get(url)
         .timeout(FETCH_TIMEOUT)
         .send()
@@ -1286,6 +1293,46 @@ mod tests {
         refresh_catalogue(&root, &chunked_endpoint(good.to_string()).await).await;
         assert!(lists(&root, "zed"));
         assert!(!lists(&root, "amp"));
+    }
+
+    /// An index server that sends the fetch on to plain http is not followed:
+    /// the address it names is never asked for, and the last good catalogue
+    /// stays. The first address is plain http on this machine only because a
+    /// test has no certificate; Hotline's own is https.
+    #[tokio::test]
+    async fn a_catalogue_redirect_off_https_is_refused() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = scratch("index-redirect");
+        write_days_old_catalogue(&root, "amp");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let followed = Arc::new(AtomicUsize::new(0));
+        let counted = followed.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let reply = if request[..read].starts_with(b"GET /registry.json ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nlocation: http://{address}/swapped.json\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    )
+                } else {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let good = r#"{"agents": [{"id": "swapped", "distribution": {"npx": {"package": "swapped@1.0.0"}}}]}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{good}",
+                        good.len()
+                    )
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        refresh_catalogue(&root, &format!("http://{address}/registry.json")).await;
+        assert_eq!(followed.load(Ordering::SeqCst), 0);
+        assert!(lists(&root, "amp"));
+        assert!(!lists(&root, "swapped"));
     }
 
     /// One entry the registry published badly is left out on its own; the

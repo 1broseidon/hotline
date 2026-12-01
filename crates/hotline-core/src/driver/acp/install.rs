@@ -32,9 +32,11 @@ const MAX_REDIRECTS: usize = 10;
 
 /// Follows a redirect only to another https address, and only so many times.
 /// The archive's own URL is held to https where it comes from the catalogue
-/// (`registry::start_for`); this keeps a server it leads to from handing the
-/// download on to plain http, where anybody on the path could swap it.
-fn redirect_policy() -> reqwest::redirect::Policy {
+/// (`registry::start_for`), and the registry's index is fetched from an https
+/// address of Hotline's own; this keeps a server either leads to from handing
+/// the request on to plain http, where anybody on the path could swap what
+/// comes back.
+pub(super) fn redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         // The first address in `previous` is the one asked for, not a hop.
         if attempt.previous().len() > MAX_REDIRECTS {

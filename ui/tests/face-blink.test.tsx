@@ -147,7 +147,7 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}
-					onAddDesk={() => {}}
+
 					onNew={() => {}}
 					settings={null}
 					search={null}

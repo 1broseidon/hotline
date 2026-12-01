@@ -2,20 +2,18 @@ import { type ReactNode, type FocusEvent, type MouseEvent, useEffect, useRef, us
 import { chordKeys } from "../chords";
 import { MAX_PINS, movedTo, nudged, shownTeam, teamOrder, type TeamRow } from "../pins";
 import { type DragProps, useRailDrag } from "../railDrag";
-import { ChevronDownIcon, ComputerIcon, LeadIcon, PersonPlusIcon } from "../icons";
+import { LeadIcon, PersonPlusIcon } from "../icons";
 import { openChatWindow } from "../chatWindow";
 import { platform, popupTeammateMenu } from "../native";
 import { faceBlinks, shownState } from "../activity";
 import { glowOf } from "../bubbles";
 import type { ConfigChoice, SessionState } from "../generated/contract";
 import type { Connection, RosterEntry } from "../wire";
-import { Avatar, faceOf, initialOf } from "../ui/Avatar";
+import { Avatar } from "../ui/Avatar";
 import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
-import { MenuButton, type MenuEntry } from "../ui/Menu";
-import { seenOn, useBackgroundUnread } from "../deskWatch";
-import { linkWords, useDeskLinks } from "../deskLinks";
-import { setDeskFilter, useActiveDesk, useDeskFilter, useDesks, type Desk } from "../desks";
+import { seenOn } from "../deskWatch";
+import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
 import { useSaved } from "../useSaved";
 
 /**
@@ -47,7 +45,6 @@ export function Rail({
 	onPin,
 	onArrange,
 	onLead,
-	onAddDesk,
 	onNew,
 	width,
 	compact = false,
@@ -80,7 +77,6 @@ export function Rail({
 	onArrange(personaIds: string[], deskId?: string): void;
 	/** Make the teammate its desk's lead, or with false, leave the desk with none. */
 	onLead(personaId: string, lead: boolean, deskId?: string): void;
-	onAddDesk(): void;
 	/** A new teammate: the list's last row, where the new one will stand. */
 	onNew(): void;
 	/** The dragged width; none in a narrow window, where the rail is the whole window. */
@@ -106,9 +102,10 @@ export function Rail({
 	const filter = useDeskFilter();
 	const here = active?.id ?? "";
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
-	/* Each row's desk is said only when there is more than one to tell apart. */
+	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its
+	 * computer only when it is not the one on screen: "This computer" on every row said nothing. */
 	const deskOf = (row: TeamRow) => desks.find((desk) => desk.id === row.deskId);
-	const shownDesk = (row: TeamRow) => (desks.length > 1 ? shortName(deskOf(row)?.name ?? "") : undefined);
+	const shownDesk = (row: TeamRow) => (desks.length > 1 && row.deskId !== here ? shortName(deskOf(row)?.name ?? "") : undefined);
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
 		return desk?.kind === "remote" && desk.state !== undefined && desk.state !== "open";
@@ -135,7 +132,6 @@ export function Rail({
 			className={`rail flex flex-col ${compact ? "rail-compact" : ""}`}
 			style={width !== undefined ? { width } : undefined}
 		>
-			<DeskFilter compact={compact} onAdd={onAddDesk} />
 			{/* Down only: nothing in the list may make it scroll sideways (a busy face's turning ring did, on Windows). */}
 			<div ref={list} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-2 pt-1" onScroll={() => setTip(null)}>
 				{pinned.length + rest.length === 0 ? (
@@ -755,105 +751,8 @@ export function RailEdge({ size, onSize }: { size: RailSize; onSize(next: RailSi
 	);
 }
 
-/**
- * Which desks' teammates the rail lists, when the window holds more than
- * one desk: this computer's and the remote desks it is paired with
- * (BRO-145). All of them by default, or one. Narrowing the list never swaps
- * the window: what is open stays open. Each desk says how it is doing — and
- * whether this computer's teammates are linked with it (ADR 0003) — the
- * way the phone's desk menu does.
- */
-function DeskFilter({ compact = false, onAdd }: { compact?: boolean | undefined; onAdd(): void }) {
-	const desks = useDesks();
-	if (desks.length < 2) return null;
-	return <DeskFilterMenu desks={desks} compact={compact} onAdd={onAdd} />;
-}
-
-function DeskFilterMenu({ desks, compact, onAdd }: { desks: Desk[]; compact: boolean; onAdd(): void }) {
-	const filter = useDeskFilter();
-	const unread = useBackgroundUnread();
-	// A link's words are read only in the open menu, so the desk is asked
-	// for them only while it is open: a closed menu, which is the window at
-	// rest, asks nothing.
-	const [menuOpen, setMenuOpen] = useState(false);
-	const links = useDeskLinks(menuOpen);
-	const shown = desks.find((desk) => desk.id === filter) ?? null;
-	const away = desks.some((desk) => desk.kind === "remote" && desk.state !== undefined && desk.state !== "open");
-	const elsewhere = desks.some((desk) => desk.id !== shown?.id && (unread[desk.id] ?? 0) > 0);
-	const entries: MenuEntry[] = [{ kind: "item", id: "all", text: "All desks", checked: filter === null, onSelect: () => setDeskFilter(null) }];
-	let group: string | undefined;
-	for (const desk of desks) {
-		const here = desk.kind === "local" ? "On this computer" : "Remote";
-		if (here !== group) {
-			entries.push({ kind: "rule" }, { kind: "heading", text: here });
-			group = here;
-		}
-		const link = links.find((one) => one.deskId === desk.id);
-		entries.push({
-			kind: "item",
-			id: desk.id,
-			text: desk.name,
-			detail: [unread[desk.id] ? `${unread[desk.id]} unread` : undefined, deskDetail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · "),
-			checked: desk.id === filter,
-			onSelect: () => setDeskFilter(desk.id),
-		});
-	}
-	entries.push({ kind: "rule" }, { kind: "item", id: "add-desk", text: "Add a server…", onSelect: onAdd });
-	const name = shown === null ? "All desks" : shown.name;
-	return (
-		<div className={`shrink-0 pt-2 ${compact ? "flex justify-center" : "px-2"}`}>
-			<MenuButton
-				className={compact ? "account account-compact" : "account"}
-				align="start"
-				label={`Desks: ${name}`}
-				title={shown === null ? `All desks${away ? " · one offline" : ""}` : `${shown.name} · ${deskDetail(shown)}`}
-				entries={entries}
-				onOpenChange={setMenuOpen}
-			>
-				{shown === null ? <AllTile away={away} count={desks.length} /> : <DeskTile desk={shown} />}
-				{!compact && <span className="account-name">{shown === null ? name : shortName(name)}</span>}
-				{elsewhere && <span className="account-unread" aria-label="Unread on a desk not shown" />}
-				{!compact && <ChevronDownIcon className="account-chevron" />}
-			</MenuButton>
-		</div>
-	);
-}
-
-/** Every desk at once: how many, and a mark when one of them can't be reached. */
-function AllTile({ away, count }: { away: boolean; count: number }) {
-	return (
-		<span aria-hidden="true" className="account-tile" data-local>
-			{count}
-			{away && <span className="account-state" data-state="unreachable" />}
-		</span>
-	);
-}
-
-/** A desk's face: this computer's is the screen, a remote one its initial, on a rounded square so it never reads as a teammate. */
-function DeskTile({ desk }: { desk: Desk }) {
-	return (
-		<span aria-hidden="true" className="account-tile" style={{ background: desk.kind === "local" ? undefined : faceOf(desk.id) }} data-local={desk.kind === "local" || undefined}>
-			{desk.kind === "local" ? <ComputerIcon /> : initialOf(desk.name)}
-			{desk.state !== undefined && desk.state !== "open" && <span className="account-state" data-state={desk.state} />}
-		</span>
-	);
-}
-
 /** A host name reads by its first label: s223265.example.net is s223265. */
 function shortName(name: string): string {
 	return /^[\w-]+(\.[\w-]+)+$/.test(name) ? (name.split(".")[0] ?? name) : name;
 }
 
-function deskDetail(desk: Desk): string {
-	if (desk.kind === "local") return "This computer";
-	switch (desk.state) {
-		case "unreachable":
-			return "Can't reach it";
-		case "revoked":
-			return "No longer paired";
-		case "connecting":
-			return "Connecting…";
-		default:
-			return "Remote";
-	}
-}

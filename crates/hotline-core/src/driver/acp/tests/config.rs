@@ -127,6 +127,24 @@ fn disposition_keeps_fast_mode_and_its_reason() {
     assert_eq!(codex.configs[0].id, "fast-mode");
     assert_eq!(codex.configs[0].current_id.as_deref(), Some("on"));
     assert_eq!(codex.configs[0].note, None);
+
+    // Codex's adapter from 2.x files it under a category of its own, `speed`.
+    let speed = select_config(
+        "fast-mode",
+        "Fast mode",
+        acp::SessionConfigOptionCategory::Other("speed".to_string()),
+        "off",
+        &[("on", "On"), ("off", "Off")],
+    )
+    .description(Some("1.5x speed, increased usage".to_string()));
+    let codex = Disposition::of(None, Some(&[speed]));
+    assert_eq!(codex.configs.len(), 1);
+    assert_eq!(codex.configs[0].id, "fast-mode");
+    assert_eq!(
+        codex.configs[0].category,
+        Some(crate::contract::SessionConfigCategory::Fast)
+    );
+    assert_eq!(codex.configs[0].current_id.as_deref(), Some("off"));
 }
 
 /// Cursor's parameterized picker: its context is a setting of its own, its

@@ -1141,9 +1141,11 @@ impl Disposition {
                         note: None,
                     });
                 }
-                Some(acp::SessionConfigOptionCategory::ModelConfig)
-                    if is_fast_toggle(&option.id.0, &picker) =>
-                {
+                // Under whatever category the adapter files it: Claude Code's
+                // and older Codex adapters say it is a model setting, Codex's
+                // from 2.x a category of its own (`speed`), which read as no
+                // fast mode at all.
+                Some(_) if is_fast_toggle(&option.id.0, &picker) => {
                     disposition.configs.push(crate::contract::SessionConfig {
                         id: option.id.0.to_string(),
                         name: option.name.clone(),

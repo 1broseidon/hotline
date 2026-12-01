@@ -41,6 +41,16 @@ const CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// copy — or, failing that, the table below — is the answer either way.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The most of a catalogue Hotline will read. Today's is under 100 KiB, so a
+/// body past this is not the registry's index, and reading it all would let
+/// whoever answers fill the desk's memory before the JSON is even looked at.
+const MAX_CATALOGUE_BYTES: usize = 1024 * 1024;
+
+/// The most agents a catalogue may list. The registry lists a few dozen; a
+/// catalogue with more than this is refused whole rather than cut short,
+/// because a cut-short one would drop agents somebody relies on.
+const MAX_AGENTS: usize = 512;
+
 /// How a backend is started: a command, its arguments and the environment
 /// its catalogue entry asks for, as spawned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -685,10 +695,12 @@ fn read_catalogue(root: &Path) -> Option<Catalogue> {
 }
 
 /// Fetches the catalogue when the cached copy is a day old, and says nothing
-/// when it cannot. A fetch that fails, or answers with anything but a list of
-/// agents, writes nothing, so the last good catalogue stays in use however
-/// old it is; with none ever fetched, the cost is the agents Hotline was not
-/// taught by hand, and never the ones it was.
+/// when it cannot. A fetch that fails, answers with anything but a list of
+/// agents, or is larger than a catalogue can be writes nothing, so the last
+/// good catalogue stays in use however old it is; with none ever fetched, the
+/// cost is the agents Hotline was not taught by hand, and never the ones it
+/// was. An entry that does not read is left out on its own, so one agent the
+/// registry published badly does not cost all the others their update.
 async fn refresh_catalogue(root: &Path, url: &str) {
     let cached = read_catalogue(root);
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
@@ -700,15 +712,29 @@ async fn refresh_catalogue(root: &Path, url: &str) {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status);
-    let body = match fetched {
-        Ok(response) => response.json::<serde_json::Value>().await.ok(),
-        Err(_) => None,
+    let Ok(response) = fetched else {
+        return;
     };
-    let agents: Vec<Published> = body
-        .as_ref()
-        .and_then(|body| body.get("agents"))
-        .and_then(|agents| serde_json::from_value(agents.clone()).ok())
-        .unwrap_or_default();
+    let Some(body) = read_capped(response, MAX_CATALOGUE_BYTES).await else {
+        return;
+    };
+    let Ok(mut body) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return;
+    };
+    let Some(entries) = body
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+        .map(std::mem::take)
+    else {
+        return;
+    };
+    if entries.len() > MAX_AGENTS {
+        return;
+    }
+    let agents: Vec<Published> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
     if agents.is_empty() {
         return;
     }
@@ -733,6 +759,30 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
+}
+
+/// The whole body of `response`, or `None` when it is more than `cap` bytes
+/// or breaks off. The length the server announces is refused up front; a
+/// body sent without one, or with one that is wrong, is counted as it
+/// arrives and dropped the moment it passes the cap.
+async fn read_capped(response: reqwest::Response, cap: usize) -> Option<Vec<u8>> {
+    use futures_util::StreamExt;
+    if response
+        .content_length()
+        .is_some_and(|length| length > cap as u64)
+    {
+        return None;
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        if body.len() + chunk.len() > cap {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }
 
 // -- why a command is missing ------------------------------------------------
@@ -1052,6 +1102,95 @@ mod tests {
                 .filter(|name| name.to_string_lossy().contains("partial"))
                 .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// A catalogue endpoint on this machine that answers one request with
+    /// `body` in chunks and no length, so only a count kept while reading can
+    /// tell how big it is.
+    async fn chunked_endpoint(body: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/registry.json", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = socket.read(&mut request).await;
+            let head = "HTTP/1.1 200 Answer\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+            if socket.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            for piece in body.as_bytes().chunks(64 * 1024) {
+                let mut chunk = format!("{:x}\r\n", piece.len()).into_bytes();
+                chunk.extend_from_slice(piece);
+                chunk.extend_from_slice(b"\r\n");
+                if socket.write_all(&chunk).await.is_err() {
+                    return;
+                }
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        url
+    }
+
+    /// A catalogue bigger than one can be, whether it says so up front or
+    /// only as it arrives, or one listing more agents than one can, is not
+    /// read: the last good catalogue stays, and nothing from the big one is
+    /// listed. The big ones are otherwise good, so size is the only reason.
+    #[tokio::test]
+    async fn an_oversized_catalogue_is_refused_and_the_last_good_one_kept() {
+        let root = scratch("oversized");
+        write_days_old_catalogue(&root, "amp");
+        let huge = format!(
+            r#"{{"agents": [{{"id": "huge", "distribution": {{"npx": {{"package": "huge@1.0.0"}}}}}}], "padding": "{}"}}"#,
+            "x".repeat(MAX_CATALOGUE_BYTES)
+        );
+        assert!(huge.len() > MAX_CATALOGUE_BYTES);
+        refresh_catalogue(&root, &endpoint(200, &huge, None).await).await;
+        assert!(lists(&root, "amp"), "said too big up front");
+        assert!(!lists(&root, "huge"));
+
+        refresh_catalogue(&root, &chunked_endpoint(huge).await).await;
+        assert!(lists(&root, "amp"), "too big as it arrived");
+        assert!(!lists(&root, "huge"));
+
+        let crowd: Vec<serde_json::Value> = (0..=MAX_AGENTS)
+            .map(|n| serde_json::json!({"id": format!("crowd-{n}")}))
+            .collect();
+        let crowd = serde_json::json!({ "agents": crowd }).to_string();
+        assert!(crowd.len() < MAX_CATALOGUE_BYTES);
+        refresh_catalogue(&root, &endpoint(200, &crowd, None).await).await;
+        assert!(lists(&root, "amp"), "too many agents");
+        assert!(!lists(&root, "crowd-0"));
+        assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
+
+        // A catalogue under both caps, sent in chunks, still replaces it.
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
+        refresh_catalogue(&root, &chunked_endpoint(good.to_string()).await).await;
+        assert!(lists(&root, "zed"));
+        assert!(!lists(&root, "amp"));
+    }
+
+    /// One entry the registry published badly is left out on its own; the
+    /// agents around it are kept.
+    #[tokio::test]
+    async fn an_unreadable_catalogue_entry_is_skipped_and_the_rest_kept() {
+        let root = scratch("one-bad-entry");
+        let body = serde_json::json!({"agents": [
+            {"id": "before", "distribution": {"npx": {"package": "before@1.0.0"}}},
+            {"id": 7},
+            {"name": "No id at all"},
+            {"id": "bad-binary", "distribution": {"binary": {"linux-x86_64": {"cmd": "./x"}}}},
+            {"id": "after", "distribution": {"uvx": {"package": "after==1.0.0"}}}
+        ]})
+        .to_string();
+        refresh_catalogue(&root, &endpoint(200, &body, None).await).await;
+        let listed: Vec<String> = cached_backends(&root)
+            .into_iter()
+            .map(|backend| backend.id)
+            .filter(|id| !named(id))
+            .collect();
+        assert_eq!(listed, ["after", "before"]);
     }
 
     /// A session start on a day-old catalogue asks for a new one and does not

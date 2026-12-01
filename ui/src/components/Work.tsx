@@ -310,9 +310,11 @@ const WorkBand = memo(function WorkBand({ heading, detail, actions, onClose, onB
 			{onBack !== undefined && <PageBack onBack={onBack} />}
 			{/* The heading is the run's state, so it reads in the instrument face, as states do.
 			 * It is the band's own h2, so a press on it or the space after it drags the window.
-			 * It is never cut: the label beside it gives way first. */}
-			<h2 className="flex min-w-fit flex-1 items-center gap-2 pl-1 font-mono text-sm font-medium text-ink">
-				<span className="whitespace-nowrap">{heading}</span>
+			 * The label beside it gives way first; in a pane too narrow for both it and the
+			 * turn keys the heading shortens, so the keys never run under the menu's key
+			 * (owner, 2026-12-01). */}
+			<h2 className="flex min-w-0 flex-1 items-center gap-2 pl-1 font-mono text-sm font-medium text-ink">
+				<span className="truncate">{heading}</span>
 			</h2>
 			{detail !== undefined && <span className="instrument work-band-detail pr-1">{detail}</span>}
 			{actions}

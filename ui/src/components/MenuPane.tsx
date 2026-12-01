@@ -6,9 +6,7 @@ import { ComputerIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing
 import { type MenuThread, useBrowserLine, useFocusReturn, useMenuThreads } from "../menu";
 import { dmOf, useThread } from "../tape";
 import { Band } from "../ui/Band";
-import { harnessMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
-import { useRoomRead } from "../roomReads";
 import { wire, type RosterEntry } from "../wire";
 import type { ConfigChoice } from "../generated/contract";
 import { modelWords } from "./ModelPicker";
@@ -240,9 +238,6 @@ function MenuRoot({
 	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
 	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
 	const fresh = entry.asidesNew ?? 0;
-	// The plan's card names the agent the login is for; opening it asks for a fresh reading, which the core takes only when it is old.
-	const backends = useRoomRead("backends.list", "", true);
-	const agentName = backends?.find((one) => one.id === persona.backendId)?.name ?? (persona.backendId === "hotline" ? "Hotline Agent" : persona.backendId);
 	return (
 		<>
 			{/* No head: the band's pill names the teammate (owner, 2026-11-30); the band is room to drag, under the menu's key. */}
@@ -323,8 +318,6 @@ function MenuRoot({
 			<div className="menu-foot">
 				<PlanGauge
 					plan={session.planUsage}
-					agent={agentName}
-					mark={harnessMark(persona.backendId)}
 					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
 				/>
 			</div>

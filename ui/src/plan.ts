@@ -242,3 +242,37 @@ export function gaugeLabel(rings: PlanWindow[], now: number = Date.now()): strin
 	});
 	return `Plan usage: ${said.join(", ")}`;
 }
+
+/**
+ * The meters at the menu's foot (owner's pick of three designs, 2026-12-01:
+ * two small meters, nothing to open): the week first (or the month, or the
+ * longest window a login has), then a window the plan names by its model
+ * (Fable's) whenever it is read, the 5-hour window only once it is past
+ * half, and any other only once it nears its limit.
+ */
+export function meterWindows(plan: PlanUsage | undefined): PlanWindow[] {
+	if (plan === undefined) return [];
+	const main = gaugeWindows(plan)[0];
+	if (main === undefined) return [];
+	const near = (window: PlanWindow) => window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
+	const rest = plan.windows.filter((window) => {
+		if (window === main) return false;
+		if (window.kind === "five_hour") return window.status !== "allowed" || (window.usedPercent ?? 0) >= 50;
+		return (window.label !== undefined && window.usedPercent !== undefined) || near(window);
+	});
+	return [main, ...rest];
+}
+
+/** A meter's name, whole and in plain words: "This week", "This month", "5 hours", else the window's own ("Fable"). */
+export function meterName(window: PlanWindow): string {
+	if (window.kind === "seven_day") return "This week";
+	if (window.kind === "monthly") return "This month";
+	if (window.kind === "five_hour") return "5 hours";
+	return windowName(window);
+}
+
+/** Whether a meter is amber: warned, refused, or past 80% used. */
+export function meterNear(window: PlanWindow): boolean {
+	return window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
+}
+

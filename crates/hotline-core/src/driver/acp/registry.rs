@@ -612,6 +612,9 @@ fn start_for(root: &Path, agent: &Published) -> Option<Start> {
         }));
     }
     let target = distribution.binary.as_ref()?.get(&platform()?)?;
+    if !https(&target.archive) {
+        return None;
+    }
     let command = inside(&target.cmd)?;
     let dir = paths::acp_agents_dir(root)
         .join(inside(&agent.id)?)
@@ -662,6 +665,19 @@ fn inside(path: &str) -> Option<PathBuf> {
         }
     }
     (!relative.as_os_str().is_empty()).then_some(relative)
+}
+
+/// Whether an archive's URL is one Hotline will download a program from:
+/// https to a named host, with no user or password in it. Over plain http
+/// anybody on the path could swap the program, and the digest beside it is
+/// optional; credentials in the URL would be sent wherever it leads.
+fn https(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
 }
 
 fn folder_for(url: &str) -> String {
@@ -1579,6 +1595,24 @@ mod tests {
                     "distribution": {"binary": {(here.as_str()): {
                         "archive": "https://example.com/x.tar.gz", "cmd": "../../bin/sh"
                     }}}
+                },
+                {
+                    "id": "plain-http",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "http://example.com/x.tar.gz", "cmd": "./x"
+                    }}}
+                },
+                {
+                    "id": "with-password",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "https://user:secret@example.com/x.tar.gz", "cmd": "./x"
+                    }}}
+                },
+                {
+                    "id": "not-a-url",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "/tmp/x.tar.gz", "cmd": "./x"
+                    }}}
                 }
             ]),
         );
@@ -1600,11 +1634,19 @@ mod tests {
         assert_eq!(started.args, ["--uid="]);
         assert_eq!(started.env, [("AGY_ACP".to_string(), "1".to_string())]);
 
-        // Nothing for this machine, or a command that climbs out of its folder,
-        // is not something Hotline can offer.
-        for id in ["elsewhere", "escapes"] {
+        // Nothing for this machine, a command that climbs out of its folder,
+        // or an archive not fetched over https from a plain host, is not
+        // something Hotline can offer.
+        for id in [
+            "elsewhere",
+            "escapes",
+            "plain-http",
+            "with-password",
+            "not-a-url",
+        ] {
             let backend = backends.iter().find(|b| b.id == id).unwrap();
             assert!(backend.unavailable.is_some(), "{id}");
+            assert_eq!(backend.archive, None, "{id}");
             assert!(launch(&root, id).is_err(), "{id}");
         }
     }

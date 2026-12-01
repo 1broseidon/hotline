@@ -168,8 +168,8 @@ pub(super) async fn open(
 
 /// Answers a card raised in a thread, by the kind's policy: nobody answers one
 /// in a run or a call, and a pair's is a permission the owner answers. A work
-/// thread's request for the person is answered through its teammate, whose
-/// cards it holds along with its work threads'.
+/// thread's or a job's request for the person is answered through its
+/// teammate, whose cards it holds along with its work threads' and jobs'.
 pub(super) async fn answer(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
@@ -225,8 +225,10 @@ pub(super) async fn answer(
             room.job_answer_permission(&thread.key, &request_id, &option_id)
                 .await?;
         }
+        // A job's `request_human` and `ask_question` cards land on its own
+        // thread, and are answered there as a work thread's are.
         (
-            ThreadKind::Dm | ThreadKind::Side | ThreadKind::Call,
+            ThreadKind::Dm | ThreadKind::Side | ThreadKind::Call | ThreadKind::Job,
             ThreadAnswer::Human {
                 action_id,
                 status,
@@ -236,9 +238,8 @@ pub(super) async fn answer(
             let persona_id = owner_of(log, thread)?;
             room.answer_human(&persona_id, &action_id, status, note)?;
         }
-        // A job raises permissions and nothing else, and a pair, which has
-        // no agent of its own, raises none. A run and a call are refused
-        // above, by their policy.
+        // A pair, which has no agent of its own, raises no card. A run is
+        // refused above, by its policy.
         (_, ThreadAnswer::Human { .. }) => {
             return Err(not_here(thread, "A request for the person"));
         }

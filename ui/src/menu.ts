@@ -103,7 +103,8 @@ export function menuThreads({
 }): MenuThreads {
 	const threads = items.filter((item) => item.kind !== "note" && item.open !== undefined);
 	const here = (item: ListItem) => item.id === current;
-	const going = threads.filter((item) => (!item.ended && (item.live || item.waiting)) || here(item));
+	// What waits on the person is listed even once it ended: a job's question outlives its run (threadList.ts, jobItem).
+	const going = threads.filter((item) => item.waiting || (!item.ended && item.live) || here(item));
 	const shown = going.slice(0, cap);
 	// The one on screen is listed even past the cap.
 	const onScreen = going.find(here);

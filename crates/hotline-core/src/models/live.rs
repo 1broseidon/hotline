@@ -293,7 +293,7 @@ fn sanitize(mut catalog: Catalog) -> Catalog {
         }
         entry
             .models
-            .retain(|id, model| id_ok(id) && model_ok(model));
+            .retain(|id, model| validate_ids(std::slice::from_ref(id)).is_ok() && model_ok(model));
         for model in entry.models.values_mut() {
             let mut seen = std::collections::HashSet::new();
             model
@@ -301,19 +301,15 @@ fn sanitize(mut catalog: Catalog) -> Catalog {
                 .retain(|level| effort_id_ok(level) && seen.insert(level.clone()));
             model.efforts.truncate(MAX_EFFORTS);
         }
-        entry.kinds.retain(|id, _| id_ok(id));
+        entry
+            .kinds
+            .retain(|id, _| validate_ids(std::slice::from_ref(id)).is_ok());
         if entry.models.len() > MAX_MODELS || entry.kinds.len() > MAX_MODELS {
             entry.models.clear();
             entry.kinds.clear();
         }
     }
     catalog
-}
-
-/// Discovery's id rule, and OpenRouter's `~` for a router alias that always
-/// names a family's latest model (`~anthropic/claude-opus-latest`).
-fn id_ok(id: &str) -> bool {
-    validate_ids(&[id.strip_prefix('~').unwrap_or(id).to_string()]).is_ok()
 }
 
 fn date_ok(date: &str) -> bool {

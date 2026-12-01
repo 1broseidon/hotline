@@ -74,16 +74,20 @@ pub(crate) fn validate_ids(ids: &[String]) -> Result<Vec<String>, String> {
         return Err("Too many model IDs (maximum 10000).".into());
     }
     for id in ids {
-        if id.is_empty()
+        // OpenRouter names a router alias, which always points at a family's
+        // latest model, with one leading `~` (`~anthropic/claude-opus-latest`).
+        // Only that one place may hold one, so no id reads as a home folder.
+        let rest = id.strip_prefix('~').unwrap_or(id);
+        if rest.is_empty()
             || id.len() > 256
-            || !id
+            || !rest
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/@+".contains(&byte))
-            || id
+            || rest
                 .split('/')
                 .any(|part| part.is_empty() || matches!(part, "." | ".."))
         {
-            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments.".into());
+            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments, and may start with one ~.".into());
         }
     }
     let mut ids = ids.to_vec();
@@ -744,6 +748,7 @@ mod tests {
             {"id": "openai/gpt-5-image", "architecture": {"output_modalities": ["image", "text"]}},
             {"id": "black-forest-labs/flux-new", "architecture": {"output_modalities": ["image"]}},
             {"id": "no-architecture"},
+            {"id": "~anthropic/claude-latest", "architecture": {"output_modalities": ["text"]}},
         ]});
         let ids: Vec<_> = openrouter_listing(body.to_string().as_bytes())
             .unwrap()
@@ -752,7 +757,12 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["anthropic/claude-x", "no-architecture", "openrouter/auto"]
+            [
+                "anthropic/claude-x",
+                "no-architecture",
+                "openrouter/auto",
+                "~anthropic/claude-latest"
+            ]
         );
     }
 
@@ -984,9 +994,16 @@ mod tests {
             "evil\u{202e}id",
             "https://other/model",
             "/absolute",
+            "~",
+            "~~a",
+            "~/a",
+            "a/~b",
+            "~../a",
         ] {
             assert!(validate_ids(&[id.into()]).is_err(), "{id:?}");
         }
+        // A router alias: one leading `~`, then an ordinary id.
+        assert_eq!(validate_ids(&["~a/b".into()]).unwrap(), ["~a/b"]);
         assert!(validate_ids(&["x".repeat(257)]).is_err());
         assert!(validate_ids(&vec!["model".into(); MAX_MODELS + 1]).is_err());
         for model in [

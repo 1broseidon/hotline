@@ -109,9 +109,14 @@ impl Card {
 }
 
 /// Whether an event is a card being raised or settled: either one changes
-/// whether the thread is waiting on the person.
+/// whether the thread is waiting on the person. Only a permission is routed
+/// ([`Card::raised_by`]); the others, whose sessions push them, wake the
+/// roster row alone, so it says the thread waits as the card lands.
 fn is_card(event: &Value) -> bool {
-    event.get("kind").and_then(Value::as_str) == Some("permission")
+    matches!(
+        event.get("kind").and_then(Value::as_str),
+        Some("permission" | "human_action" | "credential_ask" | "cookie_ask")
+    )
 }
 
 impl Threads<'_> {
@@ -272,9 +277,10 @@ impl Threads<'_> {
 
 impl Room {
     /// Whether one of the teammate's threads other than its DM has a card
-    /// waiting on the person, for the roster row.
+    /// waiting on the person, for the roster row: a live work thread's or
+    /// call's, or a job's.
     pub fn threads_waiting(&self, persona_id: &str) -> bool {
-        self.side_cards_waiting(persona_id)
+        self.side_cards_waiting(persona_id) || self.job_cards_waiting(persona_id)
     }
 }
 

@@ -132,6 +132,23 @@ describe("task-437 the count", () => {
 		expect(liveOf(entry(), [{ ...rows[0]!, state: "live", working: true }])).toEqual([]);
 	});
 
+	test("a job's question is in the tree and lights the key, even once the one-time job has ended", () => {
+		const booked: ScheduleEntry = { id: "j-book", personaId: "ada", name: "Book the crane", kind: "schedule", prompt: "Book it", nextAt: NOW - 60_000, endedAt: NOW - 30_000 };
+		const asked = [listed("job", "j-book", { state: "closed", end: "done", waiting: true })];
+		const tree = treeOf(entry(), asked, [booked]);
+		expect(tree.rows.map((one) => [one.key, one.under, one.needs])).toEqual([["job:j-book", "Job · Needs you", true]]);
+		expect(tree.rows[0]?.open).toEqual({ thread: { kind: "job", key: "j-book" }, title: "Book the crane" });
+		expect(tree.waiting).toBe(true);
+		expect(tree.running).toBe(0);
+		// In the Threads list it is under Needs you, where its own keys answer it.
+		const items = listItems({ rows: asked, runs: [], jobs: [booked], asides: [], listedFor: "ada", nameOf: (id) => names[id], personName: "", now: NOW });
+		expect(grouped(items, NOW, true).needs.map((item) => item.id)).toEqual(["job:j-book"]);
+		// Answered, an ended job is not listed.
+		const answered = treeOf(entry(), [{ ...asked[0]!, waiting: false }], [booked]);
+		expect(answered.rows).toEqual([]);
+		expect(answered.waiting).toBe(false);
+	});
+
 	test("a work thread joins the count when a turn of it starts and leaves it when the turn ends", () => {
 		const rows = listOf([idle], []);
 		expect(liveOf(entry({ sides: [idle] }), rows)).toEqual([]);

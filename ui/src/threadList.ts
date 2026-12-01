@@ -193,7 +193,8 @@ function jobItem(job: ScheduleEntry, row: ThreadSummary | undefined, { now }: In
 		line,
 		at: row?.updatedAt ?? job.endedAt ?? job.lastPost?.at ?? job.nextAt,
 		live,
-		waiting: !ended && row?.waiting === true,
+		// Ended or not: a one-time job that asked and then ended still waits on the answer, which reaches the conversation.
+		waiting: row?.waiting === true,
 		ended,
 		// Its latest run posted nothing to the chat: a run that found nothing to say.
 		routine: !live && row?.posted === false,

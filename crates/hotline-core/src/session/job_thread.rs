@@ -68,6 +68,8 @@ use std::sync::{Arc, Mutex};
 
 mod waiting;
 
+/// The cards a job's thread can hold that wait on the person.
+const JOB_CARD_KINDS: &[&str] = &["permission", "human_action", "credential_ask", "cookie_ask"];
 /// How many turns before the latest one a firing is told of.
 const EARLIER_TURNS: usize = 3;
 /// The most of the latest turn's words a firing starts from.
@@ -1460,6 +1462,27 @@ impl Room {
                 }
             }
         }
+    }
+
+    /// Whether a card raised in one of this teammate's jobs still waits on
+    /// the person, for the roster row, as a live work thread's does
+    /// (`side_cards_waiting`): what counts it there also lights the
+    /// conversation's menu key and its Needs you row. A job that has ended
+    /// counts while a card it raised is up, since a one-time job that asked
+    /// and then ended is still waiting for that answer, which comes to the
+    /// main conversation (`hand_over_answer`). No card lives longer than
+    /// [`super::ASK_MAX_HOURS`], so a job that ended before that is not read.
+    pub(in crate::session) fn job_cards_waiting(&self, persona_id: &str) -> bool {
+        let since = now_ms() - i64::from(super::ASK_MAX_HOURS) * 60 * 60_000;
+        room::jobs(&self.log.of_kinds(&StreamId::Room, &["schedule"]))
+            .into_iter()
+            .filter(|job| job.persona_id == persona_id && job.ended_at.is_none_or(|at| at >= since))
+            .any(|job| {
+                crate::store::previews::live::State::of(
+                    &self.log.of_kinds(&StreamId::Job(job.id), JOB_CARD_KINDS),
+                )
+                .thread_waiting()
+            })
     }
 
     /// The human-action cards raised in this teammate's jobs, with the

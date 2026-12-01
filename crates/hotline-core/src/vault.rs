@@ -403,6 +403,11 @@ impl Vault {
         self.connections().remove(provider_id)
     }
 
+    /// Every usable account with its auth, in the order they were created.
+    pub(crate) fn accounts(&self) -> Vec<(Credential, ProviderAuth)> {
+        self.accounts_from(&self.log.load(&StreamId::Room))
+    }
+
     fn connections(&self) -> HashMap<String, (Credential, ProviderAuth)> {
         self.connections_from(&self.log.load(&StreamId::Room))
     }
@@ -1553,7 +1558,7 @@ mod tests {
         reopened
             .cache_discovery(&key.id, &[listed("claude-x")])
             .unwrap();
-        let known = crate::models::catalog().providers["anthropic"]
+        let known = crate::models::bundled().providers["anthropic"]
             .models
             .keys()
             .next()

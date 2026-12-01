@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+pub mod live;
 
 /// Where the snapshot comes from.
 pub const SOURCE: &str = "https://models.dev/api.json";
@@ -284,28 +286,44 @@ fn efforts_of(model: &Value) -> Vec<String> {
 /// that [`CHATGPT_MODELS`] has not caught up with is read from `openai`, with
 /// its price cleared as the sync clears it. Without this, a model ChatGPT adds
 /// arrives with no efforts, limits or name until the list is edited and shipped.
-pub fn model_of(provider_id: &str, model_id: &str) -> Option<Cow<'static, Model>> {
-    let providers = &catalog().providers;
+pub fn model_of(provider_id: &str, model_id: &str) -> Option<Model> {
+    let catalog = catalog();
+    let providers = &catalog.providers;
     if let Some(model) = providers
         .get(provider_id)
         .and_then(|entry| entry.models.get(model_id))
     {
-        return Some(Cow::Borrowed(model));
+        return Some(model.clone());
     }
     if provider_id != "openai-codex" {
         return None;
     }
     let mut model = providers.get("openai")?.models.get(model_id)?.clone();
     model.cost = None;
-    Some(Cow::Owned(model))
+    Some(model)
 }
 
-/// The snapshot this build carries.
-pub fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+/// The catalogue the desk reads now: the snapshot this build carries, with
+/// models.dev's live catalogue layered over it once the desk has read or
+/// fetched one ([`live`]). Each call hands out the catalogue as it is at that
+/// moment, so one listing reads one catalogue even if a fetch lands midway.
+pub fn catalog() -> Arc<Catalog> {
+    live::current().unwrap_or_else(|| bundled_arc().clone())
+}
+
+/// The snapshot this build carries, and nothing fetched: what the sync
+/// compares against, and what a test that checks the shipped file reads.
+pub fn bundled() -> &'static Catalog {
+    bundled_arc()
+}
+
+fn bundled_arc() -> &'static Arc<Catalog> {
+    static CATALOG: OnceLock<Arc<Catalog>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../models.json"))
-            .expect("models.json is written by hotline-models-sync; a test checks it parses")
+        Arc::new(
+            serde_json::from_str(include_str!("../models.json"))
+                .expect("models.json is written by hotline-models-sync; a test checks it parses"),
+        )
     })
 }
 
@@ -362,74 +380,96 @@ fn usable(model: &Value) -> bool {
 /// `openai-codex` is synthesised from openai rather than looked up, because
 /// models.dev has no ChatGPT subscription provider.
 pub fn snapshot(api: &Value, synced: &str) -> Result<Catalog, String> {
-    let mut providers = BTreeMap::new();
-    for wiring in WIRING {
-        if wiring.client == Client::CustomOpenAi {
-            providers.insert(
-                wiring.id.to_string(),
-                ProviderEntry {
-                    name: "OpenAI-compatible".into(),
-                    doc: None,
-                    models: BTreeMap::new(),
-                    kinds: BTreeMap::new(),
-                },
-            );
-            continue;
-        }
-        if wiring.client == Client::Ollama {
-            providers.insert(
-                wiring.id.to_string(),
-                ProviderEntry {
-                    name: "Ollama Local".into(),
-                    doc: Some("https://ollama.com/download".into()),
-                    models: BTreeMap::new(),
-                    kinds: BTreeMap::new(),
-                },
-            );
-            continue;
-        }
-        if wiring.id == "openai-codex" {
-            providers.insert(wiring.id.to_string(), chatgpt_from_openai(api)?);
-            continue;
-        }
-        let provider = api
-            .get(wiring.id)
-            .ok_or_else(|| format!("models.dev has no provider `{}`", wiring.id))?;
-        let name = provider["name"]
-            .as_str()
-            .ok_or_else(|| format!("provider `{}` has no name", wiring.id))?
-            .to_string();
-        let doc = provider["doc"].as_str().map(str::to_string);
-        let mut models = BTreeMap::new();
-        let mut kinds = BTreeMap::new();
-        for (id, model) in provider["models"].as_object().into_iter().flatten() {
-            let kind = catalogued_kind(model);
-            if kind != ModelKind::Chat {
-                kinds.insert(id.clone(), kind);
-            }
-            if !usable(model) {
-                continue;
-            }
-            let model = take_model(wiring.id, id, model)?;
-            models.insert(id.clone(), model);
-        }
-        if models.is_empty() {
-            return Err(format!("provider `{}` has no usable model", wiring.id));
-        }
-        providers.insert(
-            wiring.id.to_string(),
-            ProviderEntry {
-                name,
-                doc,
-                models,
-                kinds,
-            },
-        );
-    }
+    let providers = WIRING
+        .iter()
+        .map(|wiring| Ok((wiring.id.to_string(), entry_of(api, wiring, true)?)))
+        .collect::<Result<_, String>>()?;
     Ok(Catalog {
         source: SOURCE.to_string(),
         synced: synced.to_string(),
         providers,
+    })
+}
+
+/// The same cut as [`snapshot`], forgiving: a provider the catalogue lacks
+/// or empties, or one ChatGPT cannot be read from, is left out rather than
+/// failing the rest, and a model that does not read is skipped rather than
+/// failing its provider. This is what a live fetch keeps; what it leaves
+/// out is still described by the catalogue it is laid over ([`live`]).
+pub(crate) fn snapshot_of_what_reads(api: &Value, synced: &str) -> Catalog {
+    let providers = WIRING
+        .iter()
+        .filter_map(|wiring| match entry_of(api, wiring, false) {
+            Ok(entry) => Some((wiring.id.to_string(), entry)),
+            Err(error) => {
+                eprintln!("[models] models.dev left {} as it was: {error}", wiring.id);
+                None
+            }
+        })
+        .collect();
+    Catalog {
+        source: SOURCE.to_string(),
+        synced: synced.to_string(),
+        providers,
+    }
+}
+
+/// One wired provider's row of the cut. `strict` is the sync's rule, where
+/// a model that does not read fails the provider; otherwise it is skipped.
+fn entry_of(api: &Value, wiring: &Wiring, strict: bool) -> Result<ProviderEntry, String> {
+    if wiring.client == Client::CustomOpenAi {
+        return Ok(ProviderEntry {
+            name: "OpenAI-compatible".into(),
+            doc: None,
+            models: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+        });
+    }
+    if wiring.client == Client::Ollama {
+        return Ok(ProviderEntry {
+            name: "Ollama Local".into(),
+            doc: Some("https://ollama.com/download".into()),
+            models: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+        });
+    }
+    if wiring.id == "openai-codex" {
+        return chatgpt_from_openai(api);
+    }
+    let provider = api
+        .get(wiring.id)
+        .ok_or_else(|| format!("models.dev has no provider `{}`", wiring.id))?;
+    let name = provider["name"]
+        .as_str()
+        .ok_or_else(|| format!("provider `{}` has no name", wiring.id))?
+        .to_string();
+    let doc = provider["doc"].as_str().map(str::to_string);
+    let mut models = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
+    for (id, model) in provider["models"].as_object().into_iter().flatten() {
+        let kind = catalogued_kind(model);
+        if kind != ModelKind::Chat {
+            kinds.insert(id.clone(), kind);
+        }
+        if !usable(model) {
+            continue;
+        }
+        match take_model(wiring.id, id, model) {
+            Ok(model) => {
+                models.insert(id.clone(), model);
+            }
+            Err(error) if strict => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if models.is_empty() {
+        return Err(format!("provider `{}` has no usable model", wiring.id));
+    }
+    Ok(ProviderEntry {
+        name,
+        doc,
+        models,
+        kinds,
     })
 }
 
@@ -471,10 +511,11 @@ fn does(provider_id: &str) -> Vec<crate::contract::ProviderJob> {
 
 /// Every provider Hotline Agent can hold a credential for, wired order.
 pub fn providers() -> Vec<Provider> {
+    let catalog = catalog();
     WIRING
         .iter()
         .filter_map(|wiring| {
-            let entry = catalog().providers.get(wiring.id)?;
+            let entry = catalog.providers.get(wiring.id)?;
             Some(Provider {
                 id: wiring.id.to_string(),
                 name: entry.name.clone(),
@@ -495,7 +536,8 @@ pub fn login_refusal(provider_id: &str) -> Option<String> {
         )),
         Some(wiring) if wiring.credential_kinds.contains(&CredentialKind::Oauth) => None,
         Some(wiring) => {
-            let name = catalog()
+            let catalog = catalog();
+            let name = catalog
                 .providers
                 .get(wiring.id)
                 .map_or(wiring.id, |entry| entry.name.as_str());
@@ -572,10 +614,11 @@ pub fn choices(
     account: &HashMap<String, Vec<String>>,
     metadata: &HashMap<String, CatalogModel>,
 ) -> Vec<ConfigChoice> {
+    let catalog = catalog();
     let mut choices: Vec<_> = WIRING
         .iter()
         .filter(|wiring| keys.contains_key(wiring.id))
-        .filter_map(|wiring| Some((wiring, catalog().providers.get(wiring.id)?)))
+        .filter_map(|wiring| Some((wiring, catalog.providers.get(wiring.id)?)))
         .flat_map(|(wiring, entry)| {
             catalog_models(
                 wiring.id,
@@ -643,7 +686,8 @@ pub fn catalog_models(
     enabled: &HashMap<String, Vec<String>>,
     account: Option<&[String]>,
 ) -> Vec<CatalogModel> {
-    let entry = catalog().providers.get(provider_id);
+    let catalog = catalog();
+    let entry = catalog.providers.get(provider_id);
     let ids: Vec<String> = match account {
         Some(ids) => ids.to_vec(),
         None => entry
@@ -654,7 +698,7 @@ pub fn catalog_models(
         .into_iter()
         .map(|id| {
             let metadata = model_of(provider_id, &id);
-            let metadata = metadata.as_deref();
+            let metadata = metadata.as_ref();
             CatalogModel {
                 name: metadata.map_or_else(|| id.clone(), |model| model.name.clone()),
                 release_date: metadata
@@ -705,7 +749,8 @@ pub fn split_account(model_id: &str) -> (Cow<'_, str>, Option<&str>) {
 /// What a teammate on an account that is no longer there is told: it does
 /// not run on another of the provider's accounts unless the person moves it.
 pub fn account_gone(provider_id: &str) -> String {
-    let name = catalog()
+    let catalog = catalog();
+    let name = catalog
         .providers
         .get(provider_id)
         .map_or(provider_id, |entry| entry.name.as_str());
@@ -731,7 +776,7 @@ pub fn on_account(model_id: &str, account: &str) -> String {
 pub fn label_of(model_id: &str) -> Option<String> {
     let model_id = &*base_id(model_id);
     let (provider, model) = model_id.split_once('/')?;
-    model_of(provider, model).map(|model| model.name.clone())
+    model_of(provider, model).map(|model| model.name)
 }
 
 /// The effort levels the snapshot gives a `provider/model`, empty when the id
@@ -744,7 +789,7 @@ pub fn efforts(model_id: &str) -> Vec<String> {
         return Vec::new();
     };
     model_of(provider, model)
-        .map(|model| model.efforts.clone())
+        .map(|model| model.efforts)
         .unwrap_or_default()
 }
 
@@ -1580,7 +1625,7 @@ mod tests {
     /// An OpenAI model with efforts and a price that the bundled ChatGPT list
     /// does not name, as a model ChatGPT added after the last sync would be.
     fn openai_model_chatgpt_has_not_listed() -> (&'static str, &'static Model) {
-        catalog().providers["openai"]
+        bundled().providers["openai"]
             .models
             .iter()
             .find(|(id, model)| {
@@ -1712,7 +1757,7 @@ mod tests {
 
     #[test]
     fn metadata_joins_only_exact_provider_and_model_ids() {
-        let (id, model) = catalog().providers["anthropic"]
+        let (id, model) = bundled().providers["anthropic"]
             .models
             .iter()
             .next()

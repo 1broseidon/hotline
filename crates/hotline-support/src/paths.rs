@@ -141,6 +141,20 @@ pub fn acp_models_path(root: &Path) -> PathBuf {
     root.join("cache").join("acp-models.json")
 }
 
+/// What models.dev said of the wired providers' models, gathered over every
+/// fetch this desk made, and when it last fetched. A cache: deleting it
+/// leaves the snapshot the build carries until the next fetch.
+pub fn models_dev_path(root: &Path) -> PathBuf {
+    root.join("cache").join("models-dev.json")
+}
+
+/// When the desk last listed its connections' models again as it started,
+/// so it does that at most twice a day whether or not models.dev answers.
+/// A cache: deleting it costs one listing at the next start.
+pub fn listings_at_path(root: &Path) -> PathBuf {
+    root.join("cache").join("listings-at.json")
+}
+
 /// What briefing each reopenable ACP session was last given, one small file
 /// per backend and session, so a session reopened on a new process is not
 /// told it twice. A cache: deleting it costs one briefing per session.

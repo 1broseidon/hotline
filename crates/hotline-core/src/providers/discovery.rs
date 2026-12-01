@@ -14,9 +14,9 @@ use std::sync::{
 use std::time::Duration;
 
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MODELS: usize = 10_000;
-const MAX_CONTEXT: u64 = 100_000_000;
-const MAX_OUTPUT: u64 = 1_000_000;
+pub(crate) const MAX_MODELS: usize = 10_000;
+pub(crate) const MAX_CONTEXT: u64 = 100_000_000;
+pub(crate) const MAX_OUTPUT: u64 = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,7 @@ pub(crate) struct ListedModel {
 }
 
 /// The most effort levels, or speed tiers, one listed model may carry.
-const MAX_EFFORTS: usize = 16;
+pub(crate) const MAX_EFFORTS: usize = 16;
 
 /// Whether a listing's effort level or speed tier is one the desk will show
 /// and send: a short lowercase word, as every provider's levels are. A level
@@ -57,21 +57,37 @@ pub(crate) fn effort_id_ok(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
 }
 
+/// Whether a model's name from outside is one the desk will show: not blank,
+/// not long, and with no control or direction-changing character that could
+/// make it read as something it is not.
+pub(crate) fn name_ok(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 256
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
+}
+
 pub(crate) fn validate_ids(ids: &[String]) -> Result<Vec<String>, String> {
     if ids.len() > MAX_MODELS {
         return Err("Too many model IDs (maximum 10000).".into());
     }
     for id in ids {
-        if id.is_empty()
+        // OpenRouter names a router alias, which always points at a family's
+        // latest model, with one leading `~` (`~anthropic/claude-opus-latest`).
+        // Only that one place may hold one, so no id reads as a home folder.
+        let rest = id.strip_prefix('~').unwrap_or(id);
+        if rest.is_empty()
             || id.len() > 256
-            || !id
+            || !rest
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/@+".contains(&byte))
-            || id
+            || rest
                 .split('/')
                 .any(|part| part.is_empty() || matches!(part, "." | ".."))
         {
-            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments.".into());
+            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments, and may start with one ~.".into());
         }
     }
     let mut ids = ids.to_vec();
@@ -91,16 +107,18 @@ pub(crate) fn validate(models: &[ListedModel]) -> Result<(), String> {
             .collect::<Vec<_>>(),
     )?;
     for model in models {
-        if model.name.as_ref().is_some_and(|name| {
-            name.trim().is_empty() || name.len() > 256 || name.chars().any(|c| {
-                c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-            })
-        }) || model.context_limit.is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
-            || model.output_limit.is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit))
+        if model.name.as_ref().is_some_and(|name| !name_ok(name))
+            || model
+                .context_limit
+                .is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
+            || model
+                .output_limit
+                .is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit))
             || model.efforts.len() > MAX_EFFORTS
             || !model.efforts.iter().all(|level| effort_id_ok(level))
             || model.tiers.len() > MAX_EFFORTS
-            || !model.tiers.iter().all(|tier| effort_id_ok(tier)) {
+            || !model.tiers.iter().all(|tier| effort_id_ok(tier))
+        {
             return Err("The provider returned invalid model metadata.".into());
         }
     }
@@ -730,6 +748,7 @@ mod tests {
             {"id": "openai/gpt-5-image", "architecture": {"output_modalities": ["image", "text"]}},
             {"id": "black-forest-labs/flux-new", "architecture": {"output_modalities": ["image"]}},
             {"id": "no-architecture"},
+            {"id": "~anthropic/claude-latest", "architecture": {"output_modalities": ["text"]}},
         ]});
         let ids: Vec<_> = openrouter_listing(body.to_string().as_bytes())
             .unwrap()
@@ -738,7 +757,12 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["anthropic/claude-x", "no-architecture", "openrouter/auto"]
+            [
+                "anthropic/claude-x",
+                "no-architecture",
+                "openrouter/auto",
+                "~anthropic/claude-latest"
+            ]
         );
     }
 
@@ -970,9 +994,16 @@ mod tests {
             "evil\u{202e}id",
             "https://other/model",
             "/absolute",
+            "~",
+            "~~a",
+            "~/a",
+            "a/~b",
+            "~../a",
         ] {
             assert!(validate_ids(&[id.into()]).is_err(), "{id:?}");
         }
+        // A router alias: one leading `~`, then an ordinary id.
+        assert_eq!(validate_ids(&["~a/b".into()]).unwrap(), ["~a/b"]);
         assert!(validate_ids(&["x".repeat(257)]).is_err());
         assert!(validate_ids(&vec!["model".into(); MAX_MODELS + 1]).is_err());
         for model in [

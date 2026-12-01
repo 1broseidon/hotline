@@ -1023,7 +1023,7 @@ impl RoomHandle for Quiet {
         if let Some(message) = crate::models::login_refusal(provider_id) {
             return Err(message);
         }
-        let name = crate::models::catalog()
+        let name = crate::models::bundled()
             .providers
             .get(provider_id)
             .map_or(provider_id, |entry| entry.name.as_str());

@@ -714,3 +714,42 @@ async fn with_link_previews_off_the_desk_fetches_nothing() {
     assert!(crate::link_preview::contacted(page));
     assert!(crate::link_preview::contacted(icon_at));
 }
+
+/// Reading models.dev is a room setting no screen shows, on by default and
+/// turned off with `settings.update`; anything but true or false is refused.
+#[tokio::test]
+async fn models_dev_is_on_until_turned_off_and_takes_only_a_switch() {
+    let (_root, log, port) = door("models-dev-off");
+    let mut socket = desk(port).await;
+    assert!(room::models_dev(&log), "on until turned off");
+    ask(
+        &mut socket,
+        json!({ "id": 1, "cmd": "settings.update", "params": { "patch": { "modelsDev": "no" } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 1).await["ok"], false);
+    assert!(room::models_dev(&log));
+    ask(
+        &mut socket,
+        json!({ "id": 2, "cmd": "settings.update", "params": { "patch": { "modelsDev": false } } }),
+    )
+    .await;
+    let off = answered(&mut socket, 2).await;
+    assert_eq!(off["result"]["modelsDev"], false, "{off}");
+    assert!(!room::models_dev(&log));
+    // Off at once: a fetch that lands now is not put in force. This is the
+    // one test that turns the switch, so no other sees it off.
+    assert!(crate::models::live::is_off());
+    let mut landed = crate::models::bundled().clone();
+    landed.synced = "2099-01-01".into();
+    assert!(!crate::models::live::try_install(landed));
+    assert_eq!(*crate::models::catalog(), *crate::models::bundled());
+    ask(
+        &mut socket,
+        json!({ "id": 3, "cmd": "settings.update", "params": { "patch": { "modelsDev": null } } }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 3).await["ok"], true);
+    assert!(room::models_dev(&log));
+    assert!(!crate::models::live::is_off());
+}

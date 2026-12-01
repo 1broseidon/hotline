@@ -696,7 +696,6 @@ export function App() {
 				onPin={(id, slot, deskId) => void pinTeammate(id, slot, deskId)}
 				onArrange={(ids, deskId) => void arrangeTeam(ids, deskId)}
 				onLead={(id, lead, deskId) => void leadTeammate(id, lead, deskId)}
-				onAddDesk={() => togglePane("add-desk")}
 				onNew={newTeammate}
 				width={faces ? RAIL_FACES : railSize.width}
 				compact={faces}

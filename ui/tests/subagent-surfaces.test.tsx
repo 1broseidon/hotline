@@ -176,7 +176,7 @@ describe("the rail", () => {
 					onPin={() => {}}
 					onArrange={() => {}}
 					onLead={() => {}}
-					onAddDesk={() => {}}
+
 					onNew={() => {}}
 					settings={null}
 					search={null}

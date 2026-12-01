@@ -4234,6 +4234,14 @@
 		flex-direction: column;
 		padding: 4px 8px 16px;
 	}
+	/* The Model page's head, effort and switches, fixed over the models that scroll under them. */
+	.model-page-fixed {
+		flex-shrink: 0;
+		padding-bottom: 0;
+	}
+	.model-page-fixed + .menu-scroll .model-page-body {
+		padding-top: 0;
+	}
 	/* The agent's mark in the rows' icon column, its name on their words' edge. */
 	.model-page-body > .model-head {
 		padding: 6px 8px 4px;

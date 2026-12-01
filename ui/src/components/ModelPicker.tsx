@@ -469,31 +469,37 @@ export function ModelPage({
 					<span className="menu-back-title">{title}</span>
 				</button>
 			</Band>
+			{/* What runs the teammate and how hard it thinks stay put; only the models under the
+			    "Model" label scroll (owner, 2026-12-01). */}
+			{level.kind === "main" && (
+				<div className="model-page-body model-page-fixed">
+					<div className="model-head">
+						<Mark id={head.mark} size={14} />
+						<span className="model-head-name">{head.name}</span>
+						{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
+					</div>
+					{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
+					{fastShown !== null && (
+						<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>
+							<FastIcon className="model-page-check" />
+							<span className="model-page-name">Fast</span>
+							<span className="model-page-hint">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
+							<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
+						</button>
+					)}
+					{speedShown !== null && (
+						<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
+					)}
+					{contextShown !== null && (
+						<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
+					)}
+					<h3 className="menu-label">Model</h3>
+				</div>
+			)}
 			<Scroll className="menu-scroll">
 				<div className="model-page-body">
 					{level.kind === "main" && (
 						<>
-							<div className="model-head">
-								<Mark id={head.mark} size={14} />
-								<span className="model-head-name">{head.name}</span>
-								{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
-							</div>
-							{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
-							{fastShown !== null && (
-								<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>
-									<FastIcon className="model-page-check" />
-									<span className="model-page-name">Fast</span>
-									<span className="model-page-hint">{fastShown.note !== undefined && !fastShown.on ? "Unavailable" : fastShown.hint}</span>
-									<span aria-hidden="true" className="switch" data-on={fastShown.on ? "true" : undefined} />
-								</button>
-							)}
-							{speedShown !== null && (
-								<Sizes label="Speed" hint={speedShown.hint} value={speedShown.value} choices={speedShown.choices} onChoose={(value) => send(value, speedShown.value, setPaced, onSpeed)} />
-							)}
-							{contextShown !== null && (
-								<Sizes label="Context" value={contextShown.value} choices={contextShown.choices} onChoose={(value) => send(value, contextShown.value, setSized, onContext)} />
-							)}
-							<h3 className="menu-label">Model</h3>
 							<div role="radiogroup" aria-label={`${head.name} models`}>
 								{shown.map((choice) => modelRow(choice))}
 							</div>

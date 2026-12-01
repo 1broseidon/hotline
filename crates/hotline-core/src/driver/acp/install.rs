@@ -22,9 +22,39 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 const SCRATCH: &str = ".fetch-";
 
+/// The most a download may be. The largest archive the registry publishes
+/// today is a few hundred megabytes; one without end would fill the disk the
+/// desk keeps its conversations on before the digest is ever checked.
+const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The most redirects a download follows, as many as reqwest's own default.
+const MAX_REDIRECTS: usize = 10;
+
+/// Follows a redirect only to another https address, and only so many times.
+/// The archive's own URL is held to https where it comes from the catalogue
+/// (`registry::start_for`); this keeps a server it leads to from handing the
+/// download on to plain http, where anybody on the path could swap it.
+fn redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        // The first address in `previous` is the one asked for, not a hop.
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if attempt.url().scheme() != "https" {
+            attempt.error("a redirect left https")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 /// Downloads `archive`, checks it against its published digest, and unpacks it
 /// into `archive.dir`, where `command` must then be.
 pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), String> {
+    fetch_within(archive, command, MAX_DOWNLOAD_BYTES).await
+}
+
+/// [`fetch`], refusing a download of more than `cap` bytes.
+async fn fetch_within(archive: &Archive, command: &Path, cap: u64) -> Result<(), String> {
     let parent = archive
         .dir
         .parent()
@@ -35,7 +65,7 @@ pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), Strin
         .tempdir_in(parent)
         .map_err(|error| error.to_string())?;
     let download = scratch.path().join("download");
-    let digest = download_to(&archive.url, &download).await?;
+    let digest = download_to(&archive.url, &download, cap).await?;
     if let Some(expected) = &archive.sha256
         && !expected.eq_ignore_ascii_case(&digest)
     {
@@ -73,11 +103,16 @@ pub(super) async fn fetch(archive: &Archive, command: &Path) -> Result<(), Strin
     Ok(())
 }
 
-/// Streams `url` into `path`, returning the hex SHA-256 of what arrived.
-async fn download_to(url: &str, path: &Path) -> Result<String, String> {
+/// Streams `url` into `path`, returning the hex SHA-256 of what arrived. A
+/// download that says it is over `cap` bytes is not started, and one that
+/// does not say, or says less than it sends, is stopped as it passes the
+/// cap; what was written of it goes with the scratch folder it is in.
+async fn download_to(url: &str, path: &Path, cap: u64) -> Result<String, String> {
+    let too_large = || "the download is larger than an agent may be".to_string();
     let response = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
+        .redirect(redirect_policy())
         .build()
         .map_err(|error| error.to_string())?
         .get(url)
@@ -85,11 +120,19 @@ async fn download_to(url: &str, path: &Path) -> Result<String, String> {
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|error| format!("the download failed: {error}"))?;
+    if response.content_length().is_some_and(|length| length > cap) {
+        return Err(too_large());
+    }
     let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
+    let mut received: u64 = 0;
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|error| format!("the download failed: {error}"))?;
+        received = received.saturating_add(chunk.len() as u64);
+        if received > cap {
+            return Err(too_large());
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).map_err(|error| error.to_string())?;
     }
@@ -146,6 +189,7 @@ fn unzip(file: std::fs::File, into: &Path) -> Result<(), String> {
             &entry.name().map_err(broken)?,
             entry.enclosed_name().is_some(),
             entry.is_symlink(),
+            entry.unix_mode().is_some_and(special_mode),
             entry.unix_mode(),
         )?;
     }
@@ -165,6 +209,7 @@ fn untar(reader: impl std::io::Read, into: &Path) -> Result<(), String> {
             &path.to_string_lossy(),
             enclosed(&path),
             kind.is_symlink() || kind.is_hard_link(),
+            kind.is_character_special() || kind.is_block_special() || kind.is_fifo(),
             Some(entry.header().mode().map_err(broken)?),
         )?;
         entry.unpack_in(into).map_err(broken)?;
@@ -179,12 +224,28 @@ fn enclosed(path: &Path) -> bool {
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
+/// Whether a Unix mode's file type is a character device, a block device or
+/// a FIFO. A zip keeps the type in the same bits as the permissions.
+fn special_mode(mode: u32) -> bool {
+    matches!(mode & 0o170_000, 0o020_000 | 0o060_000 | 0o010_000)
+}
+
 /// The rules every entry of a registry archive is held to, whatever its
 /// format. A link is refused outright, because where it points is only known
-/// once it is on disk, and a later entry can be written through it. A mode
-/// that is set-id or writable by anyone would hand the host's other users a
-/// way into what the agent runs as.
-fn admit(name: &str, enclosed: bool, link: bool, mode: Option<u32>) -> Result<(), String> {
+/// once it is on disk, and a later entry can be written through it. A device
+/// or a FIFO is never part of a program, and unpacking one would put a
+/// handle to the host's hardware, or a pipe that blocks whoever opens it,
+/// inside the install. Other kinds that are not files are let through,
+/// because `git archive` and others write a PAX header as an entry of its
+/// own. A mode that is set-id or writable by anyone would hand the host's
+/// other users a way into what the agent runs as.
+fn admit(
+    name: &str,
+    enclosed: bool,
+    link: bool,
+    special: bool,
+    mode: Option<u32>,
+) -> Result<(), String> {
     if !enclosed {
         return Err(format!(
             "the archive's entry {name} reaches outside its folder"
@@ -192,6 +253,9 @@ fn admit(name: &str, enclosed: bool, link: bool, mode: Option<u32>) -> Result<()
     }
     if link {
         return Err(format!("the archive's entry {name} is a link"));
+    }
+    if special {
+        return Err(format!("the archive's entry {name} is a device or a pipe"));
     }
     if let Some(mode) = mode {
         if mode & 0o6000 != 0 {
@@ -598,6 +662,186 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&command).unwrap().permissions().mode();
             assert_eq!(mode & 0o6000, 0);
+        }
+    }
+
+    /// A device or a pipe is never part of a program, in a tarball or in a
+    /// zip that marks an entry as one. A PAX global header, which
+    /// `git archive` writes as an entry of its own, is not a file either and
+    /// still installs.
+    #[tokio::test]
+    async fn a_device_entry_is_refused() {
+        for kind in [
+            tar::EntryType::Char,
+            tar::EntryType::Block,
+            tar::EntryType::Fifo,
+        ] {
+            let mut builder = tar::Builder::new(Vec::new());
+            tar_entry(
+                &mut builder,
+                "agent",
+                tar::EntryType::Regular,
+                None,
+                0o755,
+                b"x",
+            );
+            tar_entry(&mut builder, "dev", kind, None, 0o644, b"");
+            refused(
+                builder.into_inner().unwrap(),
+                "agent.tar",
+                "is a device or a pipe",
+            )
+            .await;
+        }
+
+        for kind in [0o020_000, 0o060_000, 0o010_000] {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            writer
+                .start_file("agent", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"x").unwrap();
+            let options = zip::write::SimpleFileOptions::default()
+                .system(zip::System::Unix)
+                .external_attributes((kind | 0o644) << 16);
+            writer.start_file("dev", options).unwrap();
+            refused(
+                writer.finish().unwrap().into_inner(),
+                "agent.zip",
+                "is a device or a pipe",
+            )
+            .await;
+        }
+
+        let mut builder = tar::Builder::new(Vec::new());
+        tar_entry(
+            &mut builder,
+            "pax_global_header",
+            tar::EntryType::XGlobalHeader,
+            None,
+            0o644,
+            b"18 comment=abcdef\n",
+        );
+        tar_entry(
+            &mut builder,
+            "agent",
+            tar::EntryType::Regular,
+            None,
+            0o755,
+            b"x",
+        );
+        let root = tempfile::tempdir().unwrap();
+        let url = format!("{}/agent.tar", serve(builder.into_inner().unwrap()).await);
+        let archive = archive(root.path(), url, None);
+        let command = archive.dir.join("agent");
+        fetch(&archive, &command).await.unwrap();
+        assert_eq!(std::fs::read(&command).unwrap(), b"x".to_vec());
+    }
+
+    /// A server that sends the download on to plain http is not followed:
+    /// the address it names is never asked for, and nothing is left behind.
+    /// The first address here is plain http on this machine only because a
+    /// test has no certificate; a catalogue's own address must be https
+    /// (`registry::start_for`), and the rule here is for the hops after it.
+    #[tokio::test]
+    async fn a_redirect_off_https_is_refused() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let followed = Arc::new(AtomicUsize::new(0));
+        let counted = followed.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let reply = if request[..read].starts_with(b"GET /agent.tar.gz ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{address}/swapped.tar.gz\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let root = tempfile::tempdir().unwrap();
+        let url = format!("http://{address}/agent.tar.gz");
+        let archive = archive(root.path(), url, None);
+        let error = fetch(&archive, &archive.dir.join("agent"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("redirect"), "{error}");
+        assert_eq!(followed.load(Ordering::SeqCst), 0);
+        assert!(!archive.dir.exists());
+        assert_eq!(
+            std::fs::read_dir(root.path().join("agent"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    /// Serves `body` once per connection in chunks and with no length, so
+    /// only a count kept while reading can tell how big it is.
+    async fn serve_chunked(body: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let _ = socket.read(&mut request).await;
+                    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                    if socket.write_all(head.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    for piece in body.chunks(256) {
+                        let mut chunk = format!("{:x}\r\n", piece.len()).into_bytes();
+                        chunk.extend_from_slice(piece);
+                        chunk.extend_from_slice(b"\r\n");
+                        if socket.write_all(&chunk).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// A download over the cap installs nothing and leaves no scratch,
+    /// whether the server says how big it is or only sends it. One at the
+    /// cap still installs, so the cap is not off by one.
+    #[tokio::test]
+    async fn an_oversized_download_installs_nothing() {
+        const CAP: u64 = 1024;
+        let big = b"x".repeat(2 * CAP as usize);
+        for base in [serve(big.clone()).await, serve_chunked(big).await] {
+            let root = tempfile::tempdir().unwrap();
+            let archive = archive(root.path(), format!("{base}/agent"), None);
+            let command = archive.dir.join("agent");
+            let error = fetch_within(&archive, &command, CAP).await.unwrap_err();
+            assert!(error.contains("larger than"), "{base}: {error}");
+            assert!(!archive.dir.exists());
+            assert_eq!(
+                std::fs::read_dir(root.path().join("agent"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+        }
+
+        let exact = b"x".repeat(CAP as usize);
+        for base in [serve(exact.clone()).await, serve_chunked(exact).await] {
+            let root = tempfile::tempdir().unwrap();
+            let archive = archive(root.path(), format!("{base}/agent"), None);
+            let command = archive.dir.join("agent");
+            fetch_within(&archive, &command, CAP).await.unwrap();
+            assert_eq!(std::fs::metadata(&command).unwrap().len(), CAP);
         }
     }
 

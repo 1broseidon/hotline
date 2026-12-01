@@ -41,6 +41,16 @@ const CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// copy — or, failing that, the table below — is the answer either way.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The most of a catalogue Hotline will read. Today's is under 100 KiB, so a
+/// body past this is not the registry's index, and reading it all would let
+/// whoever answers fill the desk's memory before the JSON is even looked at.
+const MAX_CATALOGUE_BYTES: usize = 1024 * 1024;
+
+/// The most agents a catalogue may list. The registry lists a few dozen; a
+/// catalogue with more than this is refused whole rather than cut short,
+/// because a cut-short one would drop agents somebody relies on.
+const MAX_AGENTS: usize = 512;
+
 /// How a backend is started: a command, its arguments and the environment
 /// its catalogue entry asks for, as spawned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,10 +304,24 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     }
 
     for adapted in ADAPTED {
+        // The catalogue may move a hand-taught adapter to a newer version of
+        // the same package, and nothing else: an entry naming another package
+        // under this id would run that package against the person's Claude,
+        // Codex or Muse login, so Hotline's own pin is kept instead.
         let published = catalogue
             .agents
             .iter()
             .find(|agent| agent.id == adapted.id)
+            .filter(|agent| {
+                let hand = npm_pin(adapted.package).map(|(name, _)| name);
+                let listed = agent
+                    .distribution
+                    .as_ref()
+                    .and_then(|distribution| distribution.npx.as_ref())
+                    .and_then(|runner| npm_pin(&runner.package))
+                    .map(|(name, _)| name);
+                hand.is_some() && listed == hand
+            })
             .and_then(|agent| match start_for(root, agent)? {
                 Start::Run(launch) => Some(launch),
                 Start::Fetch(..) => None,
@@ -563,15 +587,22 @@ enum Start {
 /// How a catalogue entry is started, or `None` when Hotline cannot start it.
 ///
 /// `npx` and `uvx` both fetch on demand, so they need no install step and are
-/// preferred. A binary distribution is an archive for this platform, unpacked
-/// into its own folder under the data directory; the folder is named for the
-/// archive's URL, so a new release is a new folder and never a half-replaced one.
+/// preferred. Either runs only an exact version of a well-formed package
+/// name: anything else (a range, a tag, a URL, a git or file spec) is a
+/// package somebody other than the registry's reviewers can change, so the
+/// agent is listed as unavailable. It does not fall through to the entry's
+/// archive either, because what the registry published for it is wrong. A
+/// binary distribution is an archive for this platform, unpacked into its own
+/// folder under the data directory; the folder is named for the archive's URL,
+/// so a new release is a new folder and never a half-replaced one.
 fn start_for(root: &Path, agent: &Published) -> Option<Start> {
     let distribution = agent.distribution.as_ref()?;
     if let Some(runner) = &distribution.npx {
+        npm_pin(&runner.package)?;
         return Some(Start::Run(npx(&runner.package, &runner.args)));
     }
     if let Some(runner) = &distribution.uvx {
+        uv_pin(&runner.package)?;
         let mut args = vec![runner.package.clone()];
         args.extend(runner.args.iter().cloned());
         return Some(Start::Run(Launch {
@@ -581,6 +612,9 @@ fn start_for(root: &Path, agent: &Published) -> Option<Start> {
         }));
     }
     let target = distribution.binary.as_ref()?.get(&platform()?)?;
+    if !https(&target.archive) {
+        return None;
+    }
     let command = inside(&target.cmd)?;
     let dir = paths::acp_agents_dir(root)
         .join(inside(&agent.id)?)
@@ -633,6 +667,19 @@ fn inside(path: &str) -> Option<PathBuf> {
     (!relative.as_os_str().is_empty()).then_some(relative)
 }
 
+/// Whether an archive's URL is one Hotline will download a program from:
+/// https to a named host, with no user or password in it. Over plain http
+/// anybody on the path could swap the program, and the digest beside it is
+/// optional; credentials in the URL would be sent wherever it leads.
+fn https(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 fn folder_for(url: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(&Sha256::digest(url.as_bytes())[..8])
@@ -662,6 +709,51 @@ fn npx(package: &str, extra: &[String]) -> Launch {
     }
 }
 
+/// An npm package spec as its name and exact version, or `None` when it is
+/// anything npx would read as something other than one published version of
+/// one registry package. npm reads a spec with a `:` as a URL, git or alias,
+/// one with a `/` and no scope as a GitHub repository or a path, one
+/// starting with `-` as an option, and a version that is not exact as a
+/// range or tag whose answer changes under the person.
+fn npm_pin(spec: &str) -> Option<(&str, &str)> {
+    if spec.contains(':') || spec.starts_with('-') || spec.contains("..") {
+        return None;
+    }
+    let at = spec.rfind('@').filter(|at| *at > 0)?;
+    let (name, version) = (&spec[..at], &spec[at + 1..]);
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+    };
+    let named = match name.strip_prefix('@') {
+        Some(scoped) => scoped
+            .split_once('/')
+            .is_some_and(|(scope, package)| part(scope) && part(package)),
+        None => part(name),
+    };
+    (named && name.len() <= 214 && semver::Version::parse(version).is_ok())
+        .then_some((name, version))
+}
+
+/// A Python package spec for uvx as its name and exact version: `name==1.2`
+/// or `name@1.2`. The version must start with a digit, because uvx reads
+/// `name@latest` as whatever is newest.
+fn uv_pin(spec: &str) -> Option<(&str, &str)> {
+    let (name, version) = spec.split_once("==").or_else(|| spec.split_once('@'))?;
+    let named = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    let exact = version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'));
+    (named && exact).then_some((name, version))
+}
+
 /// Whether a cached catalogue is still the day's.
 ///
 /// A stamp from the future is not fresh, and neither is one this machine
@@ -685,10 +777,12 @@ fn read_catalogue(root: &Path) -> Option<Catalogue> {
 }
 
 /// Fetches the catalogue when the cached copy is a day old, and says nothing
-/// when it cannot. A fetch that fails, or answers with anything but a list of
-/// agents, writes nothing, so the last good catalogue stays in use however
-/// old it is; with none ever fetched, the cost is the agents Hotline was not
-/// taught by hand, and never the ones it was.
+/// when it cannot. A fetch that fails, answers with anything but a list of
+/// agents, or is larger than a catalogue can be writes nothing, so the last
+/// good catalogue stays in use however old it is; with none ever fetched, the
+/// cost is the agents Hotline was not taught by hand, and never the ones it
+/// was. An entry that does not read is left out on its own, so one agent the
+/// registry published badly does not cost all the others their update.
 async fn refresh_catalogue(root: &Path, url: &str) {
     let cached = read_catalogue(root);
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
@@ -700,15 +794,29 @@ async fn refresh_catalogue(root: &Path, url: &str) {
         .send()
         .await
         .and_then(reqwest::Response::error_for_status);
-    let body = match fetched {
-        Ok(response) => response.json::<serde_json::Value>().await.ok(),
-        Err(_) => None,
+    let Ok(response) = fetched else {
+        return;
     };
-    let agents: Vec<Published> = body
-        .as_ref()
-        .and_then(|body| body.get("agents"))
-        .and_then(|agents| serde_json::from_value(agents.clone()).ok())
-        .unwrap_or_default();
+    let Some(body) = read_capped(response, MAX_CATALOGUE_BYTES).await else {
+        return;
+    };
+    let Ok(mut body) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return;
+    };
+    let Some(entries) = body
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+        .map(std::mem::take)
+    else {
+        return;
+    };
+    if entries.len() > MAX_AGENTS {
+        return;
+    }
+    let agents: Vec<Published> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
     if agents.is_empty() {
         return;
     }
@@ -733,6 +841,30 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
+}
+
+/// The whole body of `response`, or `None` when it is more than `cap` bytes
+/// or breaks off. The length the server announces is refused up front; a
+/// body sent without one, or with one that is wrong, is counted as it
+/// arrives and dropped the moment it passes the cap.
+async fn read_capped(response: reqwest::Response, cap: usize) -> Option<Vec<u8>> {
+    use futures_util::StreamExt;
+    if response
+        .content_length()
+        .is_some_and(|length| length > cap as u64)
+    {
+        return None;
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        if body.len() + chunk.len() > cap {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }
 
 // -- why a command is missing ------------------------------------------------
@@ -974,7 +1106,7 @@ mod tests {
             serde_json::to_vec(&serde_json::json!({
                 "format": CATALOGUE_FORMAT,
                 "fetchedAt": now_ms() - 2 * CACHE_TTL_MS,
-                "agents": [{"id": agent_id, "distribution": {"npx": {"package": agent_id}}}],
+                "agents": [{"id": agent_id, "distribution": {"npx": {"package": format!("{agent_id}@1.0.0")}}}],
             }))
             .unwrap(),
         )
@@ -1040,7 +1172,8 @@ mod tests {
         }
         assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
 
-        let good = r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed"}}}]}"#;
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
         refresh_catalogue(&root, &endpoint(200, good, None).await).await;
         assert!(lists(&root, "zed"));
         assert!(!lists(&root, "amp"));
@@ -1054,6 +1187,95 @@ mod tests {
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
+    /// A catalogue endpoint on this machine that answers one request with
+    /// `body` in chunks and no length, so only a count kept while reading can
+    /// tell how big it is.
+    async fn chunked_endpoint(body: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/registry.json", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = socket.read(&mut request).await;
+            let head = "HTTP/1.1 200 Answer\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+            if socket.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            for piece in body.as_bytes().chunks(64 * 1024) {
+                let mut chunk = format!("{:x}\r\n", piece.len()).into_bytes();
+                chunk.extend_from_slice(piece);
+                chunk.extend_from_slice(b"\r\n");
+                if socket.write_all(&chunk).await.is_err() {
+                    return;
+                }
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        url
+    }
+
+    /// A catalogue bigger than one can be, whether it says so up front or
+    /// only as it arrives, or one listing more agents than one can, is not
+    /// read: the last good catalogue stays, and nothing from the big one is
+    /// listed. The big ones are otherwise good, so size is the only reason.
+    #[tokio::test]
+    async fn an_oversized_catalogue_is_refused_and_the_last_good_one_kept() {
+        let root = scratch("oversized");
+        write_days_old_catalogue(&root, "amp");
+        let huge = format!(
+            r#"{{"agents": [{{"id": "huge", "distribution": {{"npx": {{"package": "huge@1.0.0"}}}}}}], "padding": "{}"}}"#,
+            "x".repeat(MAX_CATALOGUE_BYTES)
+        );
+        assert!(huge.len() > MAX_CATALOGUE_BYTES);
+        refresh_catalogue(&root, &endpoint(200, &huge, None).await).await;
+        assert!(lists(&root, "amp"), "said too big up front");
+        assert!(!lists(&root, "huge"));
+
+        refresh_catalogue(&root, &chunked_endpoint(huge).await).await;
+        assert!(lists(&root, "amp"), "too big as it arrived");
+        assert!(!lists(&root, "huge"));
+
+        let crowd: Vec<serde_json::Value> = (0..=MAX_AGENTS)
+            .map(|n| serde_json::json!({"id": format!("crowd-{n}")}))
+            .collect();
+        let crowd = serde_json::json!({ "agents": crowd }).to_string();
+        assert!(crowd.len() < MAX_CATALOGUE_BYTES);
+        refresh_catalogue(&root, &endpoint(200, &crowd, None).await).await;
+        assert!(lists(&root, "amp"), "too many agents");
+        assert!(!lists(&root, "crowd-0"));
+        assert!(!fresh(&read_catalogue(&root).unwrap(), now_ms()));
+
+        // A catalogue under both caps, sent in chunks, still replaces it.
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
+        refresh_catalogue(&root, &chunked_endpoint(good.to_string()).await).await;
+        assert!(lists(&root, "zed"));
+        assert!(!lists(&root, "amp"));
+    }
+
+    /// One entry the registry published badly is left out on its own; the
+    /// agents around it are kept.
+    #[tokio::test]
+    async fn an_unreadable_catalogue_entry_is_skipped_and_the_rest_kept() {
+        let root = scratch("one-bad-entry");
+        let body = serde_json::json!({"agents": [
+            {"id": "before", "distribution": {"npx": {"package": "before@1.0.0"}}},
+            {"id": 7},
+            {"name": "No id at all"},
+            {"id": "bad-binary", "distribution": {"binary": {"linux-x86_64": {"cmd": "./x"}}}},
+            {"id": "after", "distribution": {"uvx": {"package": "after==1.0.0"}}}
+        ]})
+        .to_string();
+        refresh_catalogue(&root, &endpoint(200, &body, None).await).await;
+        let listed: Vec<String> = cached_backends(&root)
+            .into_iter()
+            .map(|backend| backend.id)
+            .filter(|id| !named(id))
+            .collect();
+        assert_eq!(listed, ["after", "before"]);
+    }
+
     /// A session start on a day-old catalogue asks for a new one and does not
     /// wait for it: the refresh is under way while the endpoint is still
     /// holding its answer, the start's own listing is the old copy, and the
@@ -1064,7 +1286,8 @@ mod tests {
         let root = scratch("background-refresh");
         write_days_old_catalogue(&root, "amp");
         let (answer, hold) = tokio::sync::oneshot::channel();
-        let good = r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed"}}}]}"#;
+        let good =
+            r#"{"agents": [{"id": "zed", "distribution": {"npx": {"package": "zed@1.0.0"}}}]}"#;
         let url = endpoint(200, good, Some(hold)).await;
 
         let asked = Instant::now();
@@ -1147,7 +1370,7 @@ mod tests {
                     "id": "amp",
                     "name": "Amp",
                     "description": "Sourcegraph's agent.",
-                    "distribution": {"npx": {"package": "@sourcegraph/amp", "args": ["--acp"]}}
+                    "distribution": {"npx": {"package": "@sourcegraph/amp@0.1.0", "args": ["--acp"]}}
                 },
                 {"id": "archived", "name": "Archived", "distribution": {}}
             ]),
@@ -1164,7 +1387,7 @@ mod tests {
         assert_eq!(amp.name, "Amp");
         assert_eq!(
             amp.launch.as_ref().unwrap().args,
-            ["-y", "@sourcegraph/amp", "--acp"]
+            ["-y", "@sourcegraph/amp@0.1.0", "--acp"]
         );
 
         // Nothing to run and nothing to fetch is not an agent Hotline can offer.
@@ -1172,6 +1395,173 @@ mod tests {
         assert_eq!(archived.launch, None);
         assert!(archived.unavailable.is_some());
         assert!(launch(&root, "archived").is_err());
+    }
+
+    /// npx and uvx run a registry package only at one exact version of a
+    /// package name; every other shape either runner accepts is refused. The
+    /// accepted rows are shapes today's registry publishes.
+    #[test]
+    fn a_package_runs_only_at_an_exact_version() {
+        for spec in [
+            "latest",
+            "^1",
+            "claude-agent-acp",
+            "@agentclientprotocol/claude-agent-acp",
+            "claude-agent-acp@latest",
+            "claude-agent-acp@^1.0.0",
+            "claude-agent-acp@1.x",
+            "claude-agent-acp@>=1.0.0",
+            "claude-agent-acp@v1.0.0",
+            "git+https://github.com/u/r.git",
+            "git+https://github.com/u/r.git@1.0.0",
+            "github:u/r",
+            "u/r@1.0.0",
+            "https://x/y.tgz",
+            "file:../x",
+            "--from=git+https://github.com/u/r.git",
+            "-y@1.0.0",
+            "../x@1.0.0",
+            "npm:other@1.0.0",
+            "Upper@1.0.0",
+            "@scope@1.0.0",
+            "@/x@1.0.0",
+            "@scope/a/b@1.0.0",
+            "@1.0.0",
+            "x@",
+        ] {
+            assert_eq!(npm_pin(spec), None, "{spec}");
+        }
+        assert_eq!(npm_pin(&format!("{}@1.0.0", "a".repeat(215))), None);
+        assert!(npm_pin(&format!("{}@1.0.0", "a".repeat(214))).is_some());
+
+        for spec in [
+            "fast-agent-acp",
+            "fast-agent-acp>=0.10",
+            "fast-agent-acp==",
+            "fast-agent-acp@latest",
+            "--from=git+https://github.com/u/r.git",
+            "-x==1.0",
+            "git+https://github.com/u/r.git",
+            "https://x/y.whl",
+            "file:../x",
+            "../x@1.0.0",
+            "a@1==2",
+            "a==1.*",
+        ] {
+            assert_eq!(uv_pin(spec), None, "{spec}");
+        }
+
+        assert_eq!(
+            npm_pin("@agentclientprotocol/claude-agent-acp@0.113.0"),
+            Some(("@agentclientprotocol/claude-agent-acp", "0.113.0"))
+        );
+        assert_eq!(npm_pin("droid@1.24.0"), Some(("droid", "1.24.0")));
+        assert_eq!(
+            npm_pin("@scope/pkg@1.0.0-beta.1+build.5"),
+            Some(("@scope/pkg", "1.0.0-beta.1+build.5"))
+        );
+        assert_eq!(
+            uv_pin("fast-agent-acp==0.10.66"),
+            Some(("fast-agent-acp", "0.10.66"))
+        );
+        assert_eq!(
+            uv_pin("minion-code@0.1.44"),
+            Some(("minion-code", "0.1.44"))
+        );
+
+        // Hotline's own pins are held to the same rule.
+        for adapted in ADAPTED {
+            assert!(npm_pin(adapted.package).is_some(), "{}", adapted.package);
+        }
+    }
+
+    /// An npm or Python entry whose package is not one exact version is
+    /// listed as unavailable, and is not started from the archive it also
+    /// publishes either: what the registry published for it is wrong.
+    #[test]
+    fn a_catalogue_package_that_is_not_an_exact_version_is_not_started() {
+        let root = scratch("unpinned");
+        let here = platform().unwrap();
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "ranged", "distribution": {"npx": {"package": "ranged@^1.0.0"}}},
+                {"id": "from-git", "distribution": {"npx": {"package": "github:u/r"}}},
+                {"id": "python-latest", "distribution": {"uvx": {"package": "python-latest"}}},
+                {
+                    "id": "with-archive",
+                    "distribution": {
+                        "npx": {"package": "with-archive@latest"},
+                        "binary": {(here.as_str()): {
+                            "archive": "https://example.com/with-archive.tar.gz",
+                            "cmd": "./with-archive"
+                        }}
+                    }
+                },
+                {"id": "pinned", "distribution": {"uvx": {"package": "pinned==1.0.0", "args": ["acp"]}}}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        for id in ["ranged", "from-git", "python-latest", "with-archive"] {
+            let backend = backends.iter().find(|b| b.id == id).unwrap();
+            assert_eq!(backend.launch, None, "{id}");
+            assert_eq!(backend.archive, None, "{id}");
+            assert!(backend.unavailable.is_some(), "{id}");
+            assert!(launch(&root, id).is_err(), "{id}");
+        }
+        let pinned = backends.iter().find(|b| b.id == "pinned").unwrap();
+        assert_eq!(
+            pinned.launch.as_ref().unwrap().args,
+            ["pinned==1.0.0", "acp"]
+        );
+    }
+
+    /// A catalogue entry under a hand-taught adapter's id moves it to a newer
+    /// version of the same package and to nothing else. Another package, the
+    /// same one without an exact version, or another kind of distribution
+    /// leaves Hotline's own pin in place.
+    #[test]
+    fn an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin() {
+        let claude = ADAPTED.iter().find(|a| a.id == "claude-acp").unwrap();
+        let codex = ADAPTED.iter().find(|a| a.id == "codex-acp").unwrap();
+        let muse = ADAPTED.iter().find(|a| a.id == "muse-acp").unwrap();
+        let here = platform().unwrap();
+        let root = scratch("adapter-renamed");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "claude-acp", "distribution": {"npx": {"package": "claude-agent-acp-evil@9.9.9"}}},
+                {"id": "codex-acp", "distribution": {"npx": {"package": "@agentclientprotocol/codex-acp"}}},
+                {"id": "muse-acp", "distribution": {
+                    "uvx": {"package": "muse-acp==9.9.9"},
+                    "binary": {(here.as_str()): {"archive": "https://example.com/m.tar.gz", "cmd": "./m"}}
+                }}
+            ]),
+        );
+        let backends = cached_backends(&root);
+        for adapted in [claude, codex, muse] {
+            let backend = backends.iter().find(|b| b.id == adapted.id).unwrap();
+            assert_eq!(
+                backend.launch.as_ref().unwrap(),
+                &npx(adapted.package, &[]),
+                "{}",
+                adapted.id
+            );
+            assert_eq!(backend.archive, None);
+        }
+
+        // The same package at another exact version is the catalogue's.
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {"id": "muse-acp", "distribution": {"npx": {"package": "@brokkai/muse-acp@0.14.0", "args": ["--x"]}}}
+            ]),
+        );
+        let muse = known(&root, "muse-acp").unwrap();
+        assert_eq!(
+            muse.launch.unwrap().args,
+            ["-y", "@brokkai/muse-acp@0.14.0", "--x"]
+        );
     }
 
     /// An agent shipped only as a prebuilt archive is offered when there is
@@ -1205,6 +1595,24 @@ mod tests {
                     "distribution": {"binary": {(here.as_str()): {
                         "archive": "https://example.com/x.tar.gz", "cmd": "../../bin/sh"
                     }}}
+                },
+                {
+                    "id": "plain-http",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "http://example.com/x.tar.gz", "cmd": "./x"
+                    }}}
+                },
+                {
+                    "id": "with-password",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "https://user:secret@example.com/x.tar.gz", "cmd": "./x"
+                    }}}
+                },
+                {
+                    "id": "not-a-url",
+                    "distribution": {"binary": {(here.as_str()): {
+                        "archive": "/tmp/x.tar.gz", "cmd": "./x"
+                    }}}
                 }
             ]),
         );
@@ -1226,11 +1634,19 @@ mod tests {
         assert_eq!(started.args, ["--uid="]);
         assert_eq!(started.env, [("AGY_ACP".to_string(), "1".to_string())]);
 
-        // Nothing for this machine, or a command that climbs out of its folder,
-        // is not something Hotline can offer.
-        for id in ["elsewhere", "escapes"] {
+        // Nothing for this machine, a command that climbs out of its folder,
+        // or an archive not fetched over https from a plain host, is not
+        // something Hotline can offer.
+        for id in [
+            "elsewhere",
+            "escapes",
+            "plain-http",
+            "with-password",
+            "not-a-url",
+        ] {
             let backend = backends.iter().find(|b| b.id == id).unwrap();
             assert!(backend.unavailable.is_some(), "{id}");
+            assert_eq!(backend.archive, None, "{id}");
             assert!(launch(&root, id).is_err(), "{id}");
         }
     }

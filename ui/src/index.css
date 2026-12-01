@@ -1109,13 +1109,23 @@
 		line-height: 16px;
 		color: var(--ink-3);
 	}
-	/* As tall as its lines, however many the plan has: the menu's cap would
-	 * scroll the last one under the card's edge. */
-	.plan-card {
-		width: 300px;
-		max-width: 300px;
-		max-height: none;
-		padding-bottom: 6px;
+	/* The plan open in place at the menu's foot (PlanGauge): its head and
+	 * its lines above the bar, in the foot's own surface, as tall as its
+	 * lines however many the plan has. */
+	.plan-open {
+		padding: 2px 0 6px;
+	}
+	.plan-open .model-head {
+		padding-left: 8px;
+		padding-right: 8px;
+	}
+	.plan-foot[data-open] {
+		border-radius: var(--radius-control);
+		background: var(--fill-hover);
+	}
+	.plan-foot[data-open] .plan-bar-key:hover,
+	.plan-foot[data-open] .plan-bar-key[aria-expanded="true"] {
+		background: transparent;
 	}
 	.menu-heading .mark {
 		margin-right: 6px;

@@ -13,9 +13,11 @@
 //!   `model/list` and ended ([`codex_server`]); when it cannot be reached,
 //!   the last reading in Codex's own session logs ([`codex_log`]), which is
 //!   also read after every turn, for nothing.
-//! - Grok Build: xAI's billing endpoint, with the Grok CLI's sign-in
-//!   ([`grok_billing`]); its models from the list the CLI keeps on disk
-//!   ([`grok_models`]).
+//! - Grok Build: `grok agent stdio`, asked `_x.ai/billing` and ended
+//!   ([`grok_cli`]); when it cannot be, xAI's billing endpoint with the
+//!   Grok CLI's sign-in ([`grok_billing`]); its models from the list the
+//!   CLI keeps on disk ([`grok_models`]).
+//! - Muse Code: `muse usage --json`, run and read ([`muse_usage`]).
 //!
 //! Claude Code's adapter also reports one window at a time after a reply,
 //! under `_meta["_claude/rateLimit"]` (the SDK's `rate_limit_event`):
@@ -31,7 +33,9 @@ pub(crate) mod claude_cli;
 pub(crate) mod codex_log;
 pub(crate) mod codex_server;
 pub(crate) mod grok_billing;
+pub(crate) mod grok_cli;
 pub(crate) mod grok_models;
+pub(crate) mod muse_usage;
 
 use super::catalog::Catalog;
 use super::registry;
@@ -47,6 +51,8 @@ pub(crate) const CLAUDE_CODE: &str = "claude-acp";
 pub(crate) const CODEX: &str = "codex-acp";
 /// The backend id of Grok Build.
 pub(crate) const GROK_BUILD: &str = "grok-build";
+/// The backend id of Muse Code, run through BrokkAi's adapter.
+pub(crate) const MUSE_CODE: &str = "muse-acp";
 
 pub(crate) const FIVE_HOUR_MINUTES: i64 = 5 * 60;
 pub(crate) const WEEK_MINUTES: i64 = 7 * 24 * 60;
@@ -57,7 +63,7 @@ const READ_BOUND: Duration = Duration::from_secs(15);
 
 /// Whether the desk reads this backend's plan out of band.
 pub(crate) fn readable(backend_id: &str) -> bool {
-    matches!(backend_id, CLAUDE_CODE | CODEX | GROK_BUILD)
+    matches!(backend_id, CLAUDE_CODE | CODEX | GROK_BUILD | MUSE_CODE)
 }
 
 /// Whether the same read lists the backend's models with their levels.
@@ -82,7 +88,11 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
     if !readable(backend_id) {
         return LoginReading::default();
     }
-    let env = launch_env(root, backend_id);
+    let launch = registry::launch(root, backend_id).ok();
+    let env = launch
+        .as_ref()
+        .map(|launch| launch.env.clone())
+        .unwrap_or_default();
     let scratch = paths::plan_read_dir(root, backend_id);
     let now = crate::session::now_ms();
     match backend_id {
@@ -94,12 +104,51 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
         GROK_BUILD => {
             let lookup = |name: &str| variable(&env, name);
             LoginReading {
-                plan: grok_billing::read(&lookup, now).await,
+                plan: read_grok(
+                    launch.as_ref(),
+                    &lookup,
+                    &scratch,
+                    READ_BOUND,
+                    grok_billing::BILLING_URL,
+                    now,
+                )
+                .await,
                 catalog: grok_models::read(&lookup),
             }
         }
+        MUSE_CODE => LoginReading {
+            plan: match registry::which("muse") {
+                Some(binary) => muse_usage::read(&binary, &env, &scratch, READ_BOUND, now).await,
+                None => None,
+            },
+            catalog: None,
+        },
         _ => LoginReading::default(),
     }
+}
+
+/// Grok Build's plan from the CLI teammates are started with, or, when that
+/// gives none (no CLI, one too old for the method, one that is slow or says
+/// something unreadable), from xAI's billing endpoint at `url`.
+async fn read_grok(
+    launch: Option<&registry::Launch>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    scratch: &Path,
+    bound: Duration,
+    url: &str,
+    now: i64,
+) -> Option<PlanUsage> {
+    if let Some(launch) = launch {
+        let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
+        let binary = Path::new(&launch.command);
+        match grok_cli::read(binary, &args, &launch.env, scratch, bound, now).await {
+            Ok(plan) => return Some(plan),
+            Err(why) => {
+                eprintln!("[plan] the Grok CLI did not say the plan ({why}); asking xAI instead");
+            }
+        }
+    }
+    grok_billing::read_from(env, url, now).await
 }
 
 /// The plan a harness names as its session opens, with no windows: the
@@ -1344,5 +1393,73 @@ mod tests {
         assert_eq!(plan.windows[0].used_percent, Some(81.0));
         assert_eq!(read.catalog.expect("the models").models.len(), 2);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Grok Build's CLI says the plan when it can; one too old for the
+    /// method, a slow one, or none at all leaves it to xAI's endpoint, read
+    /// with the sign-in as before, saying it is the CLI's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn grok_is_read_from_its_cli_and_from_xai_when_the_cli_cannot_say() {
+        use grok_billing::tests::{TOKEN, endpoint, env_of, scratch, signed_in};
+        let home = scratch("plan-grok");
+        signed_in(&home, "oidc");
+        let (url, mut requests) = endpoint(
+            "200 OK",
+            r#"{"config":{"creditUsagePercent":41.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-27T00:00:00Z","end":"2026-11-03T00:00:00Z"}}}"#.to_string(),
+        )
+        .await;
+        let home_text = home.to_string_lossy().into_owned();
+        let env = env_of(&[("GROK_HOME", &home_text), ("HOME", "/nobody")]);
+        let launch = |binary: &Path| registry::Launch {
+            command: binary.to_string_lossy().into_owned(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        };
+        let bound = Duration::from_secs(10);
+        let scratch = home.join("scratch");
+        // A CLI that answers: its reading, and no request to xAI.
+        let cli = home.join("cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        let grok = grok_cli::tests::fake_grok(&cli, grok_cli::tests::BILLING_ANSWER);
+        let plan = read_grok(Some(&launch(&grok)), &env, &scratch, bound, &url, 1)
+            .await
+            .expect("the CLI's reading");
+        assert_eq!(plan.plan.as_deref(), Some("SuperGrok"));
+        assert_eq!(plan.windows[0].used_percent, Some(12.5));
+        assert!(requests.try_recv().is_err(), "xAI was not asked");
+        // One too old for the method (-32601): xAI's reading.
+        let older = home.join("older");
+        std::fs::create_dir_all(&older).unwrap();
+        let grok = grok_cli::tests::fake_grok(&older, grok_cli::tests::NOT_FOUND);
+        let plan = read_grok(Some(&launch(&grok)), &env, &scratch, bound, &url, 2)
+            .await
+            .expect("xAI's reading");
+        assert_eq!(plan.windows[0].used_percent, Some(41.5));
+        assert_eq!(plan.plan, None);
+        let request = requests.recv().await.unwrap().to_ascii_lowercase();
+        assert!(request.contains(&format!(
+            "authorization: bearer {}",
+            TOKEN.to_ascii_lowercase()
+        )));
+        assert!(request.contains("x-xai-token-auth: xai-grok-cli\r\n"));
+        // One that never answers, killed when its time is up: xAI's.
+        let hung = home.join("hung");
+        std::fs::create_dir_all(&hung).unwrap();
+        let grok = grok_cli::tests::fake_grok(&hung, "");
+        let plan = read_grok(
+            Some(&launch(&grok)),
+            &env,
+            &scratch,
+            Duration::from_millis(500),
+            &url,
+            3,
+        )
+        .await;
+        assert_eq!(plan.map(|plan| plan.at), Some(3));
+        // No CLI at all: xAI's.
+        let plan = read_grok(None, &env, &scratch, bound, &url, 4).await;
+        assert_eq!(plan.map(|plan| plan.at), Some(4));
+        let _ = std::fs::remove_dir_all(home);
     }
 }

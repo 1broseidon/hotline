@@ -117,12 +117,13 @@ impl Room {
         true
     }
 
-    /// A line of a call, written as it is said. The person's own is the
-    /// person speaking to the teammate, as a typed line is.
+    /// A line of a call, written as it is said. The calls write it with
+    /// their call list held, so it takes no lock of the room's that the room
+    /// holds while it asks the calls or writes a card they are told of: the
+    /// person's own line counts as hearing from them, as a typed line does,
+    /// once the calls have let go (`CallRoom::person_heard`), since that
+    /// takes the exchange lock.
     pub(crate) fn call_said(&self, thread: &ThreadId, persona: &str, line: &Value) {
-        if line["kind"] == "user" {
-            self.heard_from_person(persona);
-        }
         self.threads().write(thread, persona, line);
     }
 

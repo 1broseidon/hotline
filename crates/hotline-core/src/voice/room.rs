@@ -83,6 +83,11 @@ impl CallRoom for RoomSide {
             }
         }
     }
+    fn person_heard(&self, persona: &str) {
+        if let Ok(room) = self.room() {
+            room.heard_from_person(persona);
+        }
+    }
     fn call_detached(&self, call: &ThreadId) {
         if let Ok(room) = self.room() {
             room.call_detached(call);

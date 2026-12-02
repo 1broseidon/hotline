@@ -95,6 +95,11 @@ impl Record {
         self.line(&line);
     }
 
+    /// The teammate the call is to, unless it is to the desk.
+    pub(super) fn persona(&self) -> Option<&str> {
+        self.persona.as_deref()
+    }
+
     pub(super) fn line(&self, line: &Value) {
         self.room
             .call_said(&self.thread, self.persona.as_deref(), line);

@@ -223,8 +223,9 @@ impl Room {
                 {
                     continue;
                 }
-                // Claim publication atomically with call admission, without holding this
-                // lock across voice lookups (call start holds the voice lock first).
+                // Claim publication atomically with call admission, which takes this
+                // lock in `call_began`. It is let go before anything asks the calls, so
+                // it never waits on the call list.
                 {
                     let mut closings = lock(&room.call_closings);
                     if closings

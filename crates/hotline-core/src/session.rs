@@ -1473,10 +1473,11 @@ impl Room {
 
     /// The desk's calls, while it has them: the one way the room reads its
     /// `voice` slot. The slot's lock is let go as this returns, before
-    /// anything is asked of the calls. Starting a call writes the call's link
-    /// into the teammate's chat while the call list is held, and that write
-    /// reads this slot; a caller that held the slot while asking the calls
-    /// would leave the two waiting on each other for good.
+    /// anything is asked of the calls. The calls write to the room with
+    /// their call list held (a line said on a call is kept as it is said),
+    /// and any write to the room may read this slot; a caller that held the
+    /// slot while asking the calls could leave the two waiting on each other
+    /// for good.
     pub(crate) fn calls(&self) -> Option<Arc<crate::voice::Calls>> {
         lock(&self.voice).upgrade()
     }

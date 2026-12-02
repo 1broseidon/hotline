@@ -8,9 +8,10 @@ const HANG: Duration = Duration::from_secs(10);
 const STARTS: usize = 300;
 
 /// A second call to a teammate never leaves the desk waiting on itself.
-/// Starting a call writes its link into the teammate's chat while the call
-/// list is held, and the room asks the call list about a thread whenever a
-/// turn runs. Here both happen at once and over and over: calls started to
+/// Starting a call writes its link into the teammate's chat, a write that
+/// reads the room's voice slot, and the room reads that slot to ask the
+/// call list about a thread whenever a turn runs. Neither holds what the
+/// other waits on. Here both happen at once and over and over: calls started to
 /// Mack, each replacing the last, while the room keeps asking whether the
 /// lead is on a call. Both sides finish. Each side runs on a thread of its
 /// own and reports back, so a desk stuck on its locks fails this test

@@ -37,9 +37,9 @@ export function secretsSummary(persona: Pick<Persona, "secretGrants" | "secrets"
 	return given === 0 ? "None given" : `${given} given`;
 }
 
-/** "MCP servers all · Skills none", in the words its Tools page's grants use. */
+/** "MCP all · Skills none", in the words its Tools page's grants use; "MCP servers" in full ran past a 300px pane. */
 export const toolsSummary = (persona: Pick<Persona, "mcpPolicy" | "skillPolicy">, servers: McpServer[]): string =>
-	`MCP servers ${mcpValue(persona.mcpPolicy, servers)} · Skills ${skillValue(persona.skillPolicy)}`;
+	`MCP ${mcpValue(persona.mcpPolicy, servers)} · Skills ${skillValue(persona.skillPolicy)}`;
 
 /** "Weekdays at 9:00 AM · 1 more": how often its first job runs, and how many others it has. */
 export function schedulesSummary(jobs: readonly ScheduledJob[]): string {

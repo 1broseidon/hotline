@@ -732,7 +732,7 @@ async fn a_check_is_due_every_six_hours_and_not_while_one_runs() {
 
 // -- Windows: a file in use, and winget without its link ------------------------
 
-const IN_USE_REASON: &str = "claude-acp is in use and could not be replaced. Close anything else running it, or restart Hotline, and update again.";
+const IN_USE_REASON: &str = "claude-acp is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.";
 
 #[test]
 fn a_file_in_use_is_known_by_windows_winget_s_and_npm_s_words() {
@@ -835,72 +835,6 @@ async fn on_windows_a_failure_that_is_not_a_file_in_use_is_not_tried_again() {
     );
 }
 
-/// What lets go of a harness's agents is asked only on Windows, and only
-/// for a CLI a teammate's session runs itself: an adapter started by npx
-/// runs its own copy of the CLI, so nothing is stopped for its update.
-#[tokio::test]
-async fn letting_go_is_asked_only_on_windows_and_only_for_a_cli_sessions_run() {
-    let root = tempfile::tempdir().unwrap();
-    let asked = |world: Scripted, package: Option<&str>| {
-        let root = root.path().to_path_buf();
-        let package = package.map(str::to_string);
-        async move {
-            let updates = Updates::new(Arc::new(world));
-            updates.seed(vec![harness_for_tests(
-                "claude-acp",
-                Some("claude"),
-                package.as_deref(),
-            )]);
-            updates.check_seeded(&root, 1).await;
-            let mut named = None;
-            let done = updates
-                .update_letting_go(&root, "claude-acp", |name| {
-                    named = Some(name.to_string());
-                    Ok(false)
-                })
-                .await
-                .unwrap();
-            assert_eq!(done.state, HarnessUpdateState::Updated);
-            named
-        }
-    };
-    assert_eq!(
-        asked(winget_world().locking(), None).await.as_deref(),
-        Some("claude-acp")
-    );
-    assert_eq!(asked(winget_world(), None).await, None, "not on a Mac");
-    let adapter = "@agentclientprotocol/claude-agent-acp@0.80.1";
-    assert_eq!(
-        asked(winget_world().locking(), Some(adapter)).await,
-        None,
-        "an adapter's sessions run their own copy"
-    );
-}
-
-/// A refusal is the answer: nothing runs, and the harness stands as it was.
-#[tokio::test]
-async fn a_refused_let_go_runs_nothing_and_leaves_the_harness_as_it_was() {
-    let root = tempfile::tempdir().unwrap();
-    let world = Arc::new(winget_world().locking());
-    let updates = Updates::new(world.clone());
-    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
-    let checked = updates.check_seeded(root.path(), 1).await;
-    let refused = updates
-        .update_letting_go(root.path(), "claude-acp", |name| {
-            Err(format!(
-                "{name} is working for Goldie. Update when it is idle."
-            ))
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        refused,
-        "claude-acp is working for Goldie. Update when it is idle."
-    );
-    assert!(!world.ran().contains(&WINGET_UPGRADE.to_string()));
-    assert_eq!(updates.view(), checked);
-}
-
 /// winget's link is not on PATH, and the program is in its packages folder:
 /// the CLI is found there, read and updated by winget.
 #[tokio::test]
@@ -935,11 +869,8 @@ fn winget_s_packages_folder_answers_the_program_of_the_id_it_names() {
         std::fs::write(dir.join(file), b"").unwrap();
     };
     assert_eq!(registry::winget_program_in(packages.path(), "claude"), None);
-    put(
-        "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
-        "claude.exe",
-    );
-    put("Anthropic.ClaudeCode_msstore_9xyz", "claude.exe");
+    put("Anthropic.ClaudeCode_a_first", "claude.exe");
+    put("Anthropic.ClaudeCode_b_second", "claude.exe");
     put("Anthropic.ClaudeCode_zz_empty", "readme.txt");
     put("Other.ClaudeCode_x", "claude.exe");
     assert_eq!(
@@ -947,10 +878,24 @@ fn winget_s_packages_folder_answers_the_program_of_the_id_it_names() {
         Some(
             packages
                 .path()
-                .join("Anthropic.ClaudeCode_msstore_9xyz")
+                .join("Anthropic.ClaudeCode_b_second")
                 .join("claude.exe")
         ),
-        "the last by name of the folders that hold it"
+        "without winget's own source, the last by name of those that hold it"
+    );
+    put(
+        "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        "claude.exe",
+    );
+    assert_eq!(
+        registry::winget_program_in(packages.path(), "claude"),
+        Some(
+            packages
+                .path()
+                .join("Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe")
+                .join("claude.exe")
+        ),
+        "winget's own source first: the one `winget upgrade` replaces"
     );
     assert_eq!(
         registry::winget_program_in(packages.path(), "codex"),

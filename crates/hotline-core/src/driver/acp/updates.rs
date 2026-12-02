@@ -32,19 +32,11 @@
 //! the new one at its next start, and the screen says so.
 //!
 //! Windows will not replace the file of a program that is running, so there
-//! a CLI's update does two more things, and nothing else changes anywhere:
-//!
-//! - When a teammate's session runs that very CLI (a native agent started by
-//!   its own command, such as `cursor-agent acp`), the room first lets go of
-//!   every agent on the harness that is between turns, the way a chapter's
-//!   swap and the idle sweep do, and refuses while any is working. They start
-//!   again at their next message, on the new version. An adapter started by
-//!   `npx` runs its own copy of the CLI, not the one installed (Claude Code's
-//!   adapter runs the Agent SDK's bundled `claude`), so nothing is stopped
-//!   for it.
-//! - A step that fails because the file is in use (a desk helper reading the
-//!   plan, or the person's own terminal) is tried again a few seconds later,
-//!   three times in all, and then said in a sentence that says what to do.
+//! a CLI's step that fails because the file is in use (a desk helper reading
+//! the plan, a teammate's session on an agent that runs the installed
+//! program, or the person's own terminal) is tried again a few seconds
+//! later, three times in all, and then said in a sentence that says what to
+//! do. Nothing is stopped for it.
 //!
 //! A CLI winget installed whose link is not on PATH is found in winget's
 //! packages folder instead.
@@ -64,11 +56,6 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// An install can be large and the line slow, but not this slow.
 const UPDATE_TIMEOUT: Duration = Duration::from_mins(15);
-
-/// How long the agents let go of for a CLI's update on Windows are given to
-/// be gone before it runs. Nothing is left to wait on: the driver that ended
-/// each one dropped its process job, and Windows ends the processes in it.
-const LET_GO: Duration = Duration::from_secs(2);
 
 /// How many times a CLI's step is run on Windows while its file is in use,
 /// and how long apart: long enough for a desk helper that runs the CLI for a
@@ -273,18 +260,6 @@ pub(crate) struct Release {
     pub command: PathBuf,
     /// The folder that release unpacks into; older releases sit beside it.
     pub dir: PathBuf,
-}
-
-impl Harness {
-    /// Whether a teammate's session on this harness runs the very CLI an
-    /// update replaces: a native agent, started by its own command. An
-    /// adapter started by `npx` or `uvx` runs its own copy (Claude Code's
-    /// adapter runs the Agent SDK's bundled `claude` from npm's cache unless
-    /// `CLAUDE_CODE_EXECUTABLE` says otherwise, and Hotline sets nothing
-    /// there), and a fetched release is a file of its own.
-    fn sessions_run_cli(&self) -> bool {
-        self.cli.is_some() && self.package.is_none() && self.release.is_none()
-    }
 }
 
 /// The harnesses this desk runs: the ones Hotline knows by name that are
@@ -965,33 +940,14 @@ impl Updates {
 
     /// Brings every part of one harness that is behind up to date, then
     /// checks it again. Refused while it is being checked or updated, and
-    /// for a harness with nothing to run. The room's update goes through
-    /// [`Self::update_letting_go`].
-    #[cfg(test)]
+    /// for a harness with nothing to run.
     pub(crate) async fn update(
         &self,
         root: &Path,
         backend_id: &str,
     ) -> Result<HarnessUpdate, String> {
-        self.update_letting_go(root, backend_id, |_| Ok(false))
-            .await
-    }
-
-    /// [`Self::update`], with what lets go of the harness's agents on a
-    /// machine that cannot replace a running program's file. `let_go` is
-    /// asked, with the harness's name, only there, and only before a CLI's
-    /// own step that a teammate's session runs (see
-    /// [`Harness::sessions_run_cli`]). It answers whether it stopped
-    /// anything, or a sentence refusing the update, which is then the answer:
-    /// nothing has run, and the harness stands as it was.
-    pub(crate) async fn update_letting_go(
-        &self,
-        root: &Path,
-        backend_id: &str,
-        let_go: impl FnOnce(&str) -> Result<bool, String>,
-    ) -> Result<HarnessUpdate, String> {
         let before: Vec<Part>;
-        let (harness, steps, was) = {
+        let (harness, steps) = {
             let mut state = lock(&self.state);
             let Some((harness, entry)) = state
                 .harnesses
@@ -1021,31 +977,13 @@ impl Updates {
                 .filter(|part| part.behind || !part.known())
                 .filter_map(|part| part.step.clone().map(|step| (part.kind, step)))
                 .collect();
-            let was = std::mem::replace(entry, Entry::Updating(parts));
-            (harness.clone(), steps, was)
+            *entry = Entry::Updating(parts);
+            (harness.clone(), steps)
         };
         let world = self.world();
         // Only where a running program's file cannot be replaced, and only
         // for a CLI's step: everywhere else this is the sequence it was.
         let locks = world.locks_running_programs();
-        let replaces_cli = steps
-            .iter()
-            .any(|(kind, step)| *kind == Kind::Cli && matches!(step, Step::Run { .. }));
-        if locks && replaces_cli && harness.sessions_run_cli() {
-            match let_go(&harness.name) {
-                Ok(true) => world.wait(LET_GO).await,
-                Ok(false) => {}
-                Err(refused) => {
-                    let mut state = lock(&self.state);
-                    if let Some((_, slot)) = state.harnesses.iter_mut().find(|(known, slot)| {
-                        known.id == backend_id && matches!(slot, Entry::Updating(_))
-                    }) {
-                        *slot = was;
-                    }
-                    return Err(refused);
-                }
-            }
-        }
         let mut failure = None;
         let mut held = false;
         for (kind, step) in steps {
@@ -1103,12 +1041,12 @@ impl Updates {
                 ),
             }
         } else if held {
-            // Still in use after every try: something outside what the desk
-            // let go of runs it, or a teammate started on it meanwhile.
+            // Still in use after every try: a teammate's session on an agent
+            // that runs the installed program, or something outside Hotline.
             Entry::Failed {
                 parts,
                 reason: format!(
-                    "{} is in use and could not be replaced. Close anything else running it, or restart Hotline, and update again.",
+                    "{} is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.",
                     harness.name
                 ),
             }

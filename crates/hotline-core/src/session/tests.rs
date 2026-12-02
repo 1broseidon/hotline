@@ -30,7 +30,6 @@ mod chapters;
 mod chat;
 #[cfg(unix)]
 mod computer;
-mod harness_updates;
 mod plan;
 mod posting;
 mod preamble;

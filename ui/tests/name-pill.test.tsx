@@ -129,10 +129,12 @@ describe("the floating band", () => {
 		const lifted = rule(".lifted");
 		expect(lifted).toContain("background: var(--raised);");
 		expect(lifted).not.toContain("backdrop-filter");
-		// One calm strip (owner, 2026-11-30): the band is the window's 40px top line, the pill and the menu's key the height of its keys.
+		// One calm strip (owner, 2026-11-30): the band is the window's 40px top line and the menu's key the height of its keys.
+		// The pill is a pixel more all round (owner, 2026-12-02): at a key's 28 the face sat tight in it.
 		expect(rule(".band-float")).toContain("height: 40px;");
-		expect(rule(".name-pill")).toContain("height: 28px;");
-		expect(rule(".name-pill")).toContain("border-radius: 14px;");
+		expect(rule(".name-pill")).toContain("height: 30px;");
+		expect(rule(".name-pill")).toContain("border-radius: 15px;");
+		expect(rule(".name-pill")).toContain("padding: 0 13px 0 5px;");
 		expect(rule(".menu-key")).toContain("height: 28px;");
 		expect(rule(".menu-key-host > .menu-key")).toContain("top: 6px;");
 	});

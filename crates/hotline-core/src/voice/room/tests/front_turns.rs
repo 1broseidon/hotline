@@ -132,9 +132,10 @@ async fn a_hold_an_interrupt_and_a_dropped_connection_each_end_the_callers_turn(
     }
 }
 
-/// A live call replaced by a newer one keeps the line its front was still
-/// saying, on its thread before its end, and once: ending it again leaves
-/// nothing more to write.
+/// A live call replaced by a newer one hands over the line its front was
+/// still saying, to be written, and once: ending it again leaves nothing
+/// more to write. Where the line lands on the thread is the start's own
+/// order, which the warm-call test pins.
 #[tokio::test]
 async fn a_replaced_front_keeps_the_line_it_was_saying_once() {
     let rig = rig().await;

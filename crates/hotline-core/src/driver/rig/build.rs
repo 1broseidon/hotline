@@ -2,7 +2,7 @@
 //! model on its provider's client, the reasoning effort each client takes,
 //! and the request settings a provider needs.
 
-use crate::contract::SessionConfig;
+use crate::contract::{ConfigChoice, SessionConfig};
 use crate::models::{self, Client};
 use crate::session::ProviderAuth;
 use bytes::Bytes;
@@ -49,9 +49,9 @@ pub(super) fn effort_params(client: Client, effort: &str) -> Option<serde_json::
     }
 }
 
-/// One Effort picker when the model lists any, otherwise none.
-pub(super) fn effort_config(model_id: &str, current: Option<&str>) -> Vec<SessionConfig> {
-    let options = models::effort_choices(model_id);
+/// One Effort picker when the model offers any levels, otherwise none.
+pub(super) fn effort_config(levels: Vec<String>, current: Option<&str>) -> Vec<SessionConfig> {
+    let options = models::effort_choices(levels);
     if options.is_empty() {
         return Vec::new();
     }
@@ -63,6 +63,27 @@ pub(super) fn effort_config(model_id: &str, current: Option<&str>) -> Vec<Sessio
         options,
         note: None,
     }]
+}
+
+/// The Fast row when the model's listing gives it a speed tier: Standard
+/// (`off`), then each speed by the desk's own id ([`SPEEDS`]): `on` for
+/// Fast, `ultrafast` for Ultrafast. With Fast alone it is the menu's Fast
+/// switch, on and off as a harness's is, which the phone's switch reads too;
+/// with Ultrafast as well, the three-way choice. A model with none has no
+/// row. `tiers` are the listing's, `current` the tier asked for now.
+pub(super) fn speed_config(tiers: &[String], current: Option<&str>) -> Option<SessionConfig> {
+    let options = speed_choices(tiers)?;
+    let current_id = current
+        .and_then(|tier| SPEEDS.iter().find(|(_, listed, _)| *listed == tier))
+        .map_or(super::STANDARD, |(id, _, _)| id);
+    Some(SessionConfig {
+        id: super::FAST_CONFIG.to_string(),
+        name: "Fast".to_string(),
+        category: Some(crate::contract::SessionConfigCategory::Fast),
+        current_id: Some(current_id.to_string()),
+        options,
+        note: None,
+    })
 }
 
 /// How often the requests a builder makes go out. A turn resends the tools,
@@ -209,8 +230,8 @@ pub(super) async fn agent_builder(
     output_limit: Option<u64>,
     reuse: Reuse,
 ) -> Result<AgentBuilder, String> {
-    let builder = AgentBuilder::new(completion_model(keys, model_id, reuse).await?);
-    let settings = request_settings(keys, model_id, effort, output_limit, reuse)?;
+    let builder = AgentBuilder::new(completion_model(keys, model_id, None, reuse).await?);
+    let settings = request_settings(keys, model_id, effort, None, output_limit, reuse)?;
     Ok(settings.on_agent(builder))
 }
 
@@ -221,9 +242,13 @@ fn vendor(dialect: &wire::Dialect, key: &str) -> OpenAI {
 
 /// One model on the provider whose credential the desk holds. A turn sends
 /// its own requests to it; an agent wraps it for a single answer.
+///
+/// `tier` is the speed tier its requests ask for, which ChatGPT's transport
+/// names in a header as well as the body ([`request_settings`]).
 pub(super) async fn completion_model(
     keys: &HashMap<String, ProviderAuth>,
     model_id: &str,
+    tier: Option<&str>,
     reuse: Reuse,
 ) -> Result<DynModel<Completion>, String> {
     let (provider, model) = model_id
@@ -257,7 +282,7 @@ pub(super) async fn completion_model(
             return Err("This model needs its saved custom connection.".into());
         }
         (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
-            crate::providers::chatgpt::model(token_dir, model)?
+            crate::providers::chatgpt::model(token_dir, model, tier)?
         }
         (Client::Copilot, ProviderAuth::Login { token_dir }) => {
             crate::providers::copilot::ensure_endpoints(token_dir).await;
@@ -354,10 +379,15 @@ pub(super) fn copilot_responses(
         )
 }
 
+///
+/// `tier` is the speed tier the teammate chose (Fast is `priority`), sent
+/// only to ChatGPT, whose listing is the only one that names tiers; `None`
+/// is Standard, and sends nothing.
 pub(super) fn request_settings(
     keys: &HashMap<String, ProviderAuth>,
     model_id: &str,
     effort: Option<&str>,
+    tier: Option<&str>,
     output_limit: Option<u64>,
     reuse: Reuse,
 ) -> Result<RequestSettings, String> {
@@ -377,6 +407,10 @@ pub(super) fn request_settings(
             effort_params(wiring.client, effort)
         }
     });
+    let params = match tier.filter(|_| wiring.client == Client::ChatGpt) {
+        Some(tier) => Some(with_service_tier(params, tier)),
+        None => params,
+    };
     let cache = (reuse == Reuse::Rounds && caches_when_asked(wiring.client, model))
         .then_some(CacheRetention::Short);
     Ok(RequestSettings {
@@ -384,4 +418,93 @@ pub(super) fn request_settings(
         additional_params: params,
         cache,
     })
+}
+
+/// Each speed Hotline Agent offers on a ChatGPT sign-in besides Standard:
+/// the Fast row's id for it, the tier its request sends, and the menu's
+/// name. The row's ids are the desk's own (`on`, as every harness's Fast
+/// switch says, and `ultrafast`), so a client that knows only an on/off
+/// switch (the phone) turns Fast on and off; the tier is what ChatGPT reads,
+/// mapped here and nowhere else. A speed is offered only where the model's
+/// own account's listing gives its tier, never by plan.
+///
+/// What a request sends was read in openai/codex at tag `rust-v0.169.0`
+/// (d32063f9), the release the desk's `codex --version` said when this was
+/// written:
+///
+/// - `codex-rs/core/src/client.rs`, `build_responses_request`: the tier is
+///   the body's top-level `service_tier`, a string, after
+///   `ModelInfo::service_tier_for_request`
+///   (`codex-rs/protocol/src/openai_models.rs`) keeps it only when it is
+///   one of the model's listed `service_tiers[].id`. So the listing's id is
+///   what goes out: `priority` for Fast (`ServiceTier::Fast.request_value()`
+///   in `codex-rs/protocol/src/config_types.rs`), `ultrafast` for Ultrafast.
+///   `additional_speed_tiers` (`fast`) is marked deprecated there, and is
+///   never sent.
+/// - Standard sends no `service_tier` at all: the field is
+///   `skip_serializing_if = "Option::is_none"` (`codex-rs/codex-api/src/common.rs`),
+///   and the explicit `default` choice is dropped before the request.
+/// - The same endpoint either way. On the ChatGPT backend Codex also sends
+///   `x-codex-routing-hint: model=<slug>;tier=<id>` (`model=<slug>` alone
+///   at Standard; `build_routing_hint_header` in `client.rs`), which
+///   [`crate::providers::chatgpt::model`] puts on a request with a tier.
+pub(crate) const SPEEDS: &[(&str, &str, &str)] = &[
+    ("on", "priority", "Fast"),
+    ("ultrafast", "ultrafast", "Ultrafast"),
+];
+
+/// Those of a listing's tiers Hotline Agent offers, in [`SPEEDS`]' order.
+pub(crate) fn offered_tiers(listed: &[String]) -> Vec<String> {
+    SPEEDS
+        .iter()
+        .filter(|(_, tier, _)| listed.iter().any(|one| one == tier))
+        .map(|(_, tier, _)| tier.to_string())
+        .collect()
+}
+
+/// A model's speeds as its Fast row offers them, for a listing's `tiers`:
+/// Standard, then those of [`SPEEDS`] it gives, by the row's ids. The same
+/// list a teammate at rest is shown (`ConfigChoice::speeds`) and a running
+/// session offers, so the two draw one row. `None` for a model with none.
+pub(crate) fn speed_choices(tiers: &[String]) -> Option<Vec<ConfigChoice>> {
+    models::speed_choices(
+        SPEEDS
+            .iter()
+            .filter(|(_, tier, _)| tiers.iter().any(|listed| listed == tier))
+            .map(|(id, _, name)| (*id, *name)),
+    )
+}
+
+/// Whether a Fast row value is Standard: `off`, `false` (Cursor's word, which
+/// a client may send for any switch), or nothing.
+pub(crate) fn is_standard(value: &str) -> bool {
+    matches!(value, "" | "off" | "false")
+}
+
+/// The tier a Fast row value asks for: `on` (or `true`) is Fast, `ultrafast`
+/// Ultrafast. None for Standard and for anything that is no speed.
+pub(crate) fn tier_of(value: &str) -> Option<&'static str> {
+    let value = if value == "true" { "on" } else { value };
+    SPEEDS
+        .iter()
+        .find(|(id, _, _)| *id == value)
+        .map(|(_, tier, _)| *tier)
+}
+
+/// The Fast row's id for a tier, as the teammate's choice is kept.
+pub(crate) fn choice_of(tier: &str) -> Option<&'static str> {
+    SPEEDS
+        .iter()
+        .find(|(_, listed, _)| *listed == tier)
+        .map(|(id, _, _)| *id)
+}
+
+/// A ChatGPT request at a speed tier, as [`SPEEDS`] says the Codex CLI
+/// sends it: the body's `service_tier`.
+fn with_service_tier(params: Option<Value>, tier: &str) -> Value {
+    let mut params = params.unwrap_or_else(|| serde_json::json!({}));
+    if let Some(body) = params.as_object_mut() {
+        body.insert("service_tier".to_string(), Value::String(tier.to_string()));
+    }
+    params
 }

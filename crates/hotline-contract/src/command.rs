@@ -53,6 +53,11 @@ pub enum Command {
         call_id: String,
         seq: u32,
         text: String,
+        /// How long the client waited after the person stopped speaking
+        /// before it ended the turn, in milliseconds: diagnostics for the
+        /// desk's turn timing line. Older clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silence_ms: Option<u32>,
     },
     /// Negotiated PCM16 little-endian mono, 16 kHz. Empty final commits.
     #[serde(rename = "voice.audio")]
@@ -62,6 +67,11 @@ pub enum Command {
         index: u32,
         data: String,
         r#final: bool,
+        /// On the final chunk: how long the client waited after the person
+        /// stopped speaking before it ended the turn, in milliseconds, for
+        /// the desk's turn timing line. Older clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silence_ms: Option<u32>,
     },
     /// Front call: microphone PCM16 mono at the negotiated input rate, at most
     /// 32 KiB, sequence increasing. A desk that is behind refuses the frame;
@@ -84,17 +94,39 @@ pub enum Command {
         mime_type: String,
         data: String,
         duration_ms: u32,
+        /// How long the client waited after the person stopped speaking
+        /// before it ended the turn, in milliseconds: diagnostics for the
+        /// desk's turn timing line. Older clients omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silence_ms: Option<u32>,
     },
     /// A Turn by turn caller's own capture has the floor before a finalized
     /// clip or text arrives.
     #[serde(rename = "voice.input_state")]
     VoiceInputState { call_id: String, speaking: bool },
+    /// The person cut the call's speech off. `played` says where playback
+    /// stood, so the next turn is told what was heard; older clients omit it.
     #[serde(rename = "voice.interrupt")]
-    VoiceInterrupt { call_id: String },
+    VoiceInterrupt {
+        call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<VoicePlayed>,
+    },
+    /// `played`, on a hold, as on `voice.interrupt`.
     #[serde(rename = "voice.hold")]
-    VoiceHold { call_id: String, hold: bool },
+    VoiceHold {
+        call_id: String,
+        hold: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<VoicePlayed>,
+    },
+    /// `played`, on a hang-up, as on `voice.interrupt`.
     #[serde(rename = "voice.call_end")]
-    VoiceCallEnd { call_id: String },
+    VoiceCallEnd {
+        call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<VoicePlayed>,
+    },
     /// The desk's own speech models and where each stands. Owner only, like
     /// the rest of `voice.*`; a download in progress is polled here.
     #[serde(rename = "voice.models")]
@@ -198,7 +230,9 @@ pub enum Command {
     /// `replyTo` is the id of the message this one answers, as on
     /// `session.prompt`. `thread` says it in one of the teammate's work
     /// threads instead of the main conversation, with the same files and
-    /// replies; absent, it is the main conversation.
+    /// replies; absent, it is the main conversation. `aboutItem` is an inbox
+    /// item the line follows up on, as on `session.prompt`; in the main
+    /// conversation only.
     #[serde(rename = "mobile.prompt")]
     MobilePrompt {
         operation_id: String,
@@ -210,6 +244,8 @@ pub enum Command {
         reply_to: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about_item: Option<String>,
     },
     #[serde(rename = "mobile.attachment")]
     MobileAttachment { upload: MobileAttachmentChunk },
@@ -263,13 +299,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<u32>,
     },
-    /// Draws a picture for a teammate from its name and goal through the
-    /// room's image providers, within the spending cap, and puts it on the
-    /// roster: what setup offers when images are available. Answers `null`
-    /// once the drawing has started, since a socket's commands are answered
-    /// in order and a picture takes up to a minute; the roster carries it
-    /// when it lands. Refused at once when no provider can draw or the
-    /// person chose the current picture.
+    /// Gives a new teammate a face at setup, when the person left Picture on:
+    /// one the desk draws at once from the teammate's id and bubble colour,
+    /// in a creature style, and puts on the roster. No job is made and no
+    /// model turn is spent: the teammate draws a face of its own only when
+    /// the person asks it to. Answers `null` once the seeded face is kept.
+    /// Refused when the person chose the current picture.
     #[serde(rename = "avatar.generate")]
     AvatarGenerate { persona_id: String },
     /// Where to notify this phone: the token its push service issued, and
@@ -368,6 +403,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<u8>,
     },
+    /// Puts the desk's teammates in the order `ids` names, first to last:
+    /// the list under the pins, as the window lists it. A teammate the list
+    /// does not name has no place and is listed after those that do; an
+    /// empty list leaves the desk unarranged. Ids of teammates who are not
+    /// on the desk are dropped. Owners only, as `persona.pin`.
+    #[serde(rename = "persona.arrange")]
+    PersonaArrange { ids: Vec<String> },
     /// Makes `id` the desk's lead, moving the role from whoever had it, or
     /// clears the lead when `id` is absent. A desk has at most one. A desk
     /// of one teammate always has that one as lead, so clearing it there is
@@ -597,12 +639,17 @@ pub enum Command {
     SessionRetry { persona_id: String },
     /// `replyTo` is the id of the message this one answers, and the
     /// attachments are files handed to the teammate alongside the words.
+    /// `aboutItem` is an inbox item the line follows up on: the person's
+    /// Ask a follow-up, which the teammate is told about so it can send the
+    /// line on into the same conversation with its colleague.
     #[serde(rename = "session.prompt")]
     SessionPrompt {
         persona_id: String,
         text: String,
         reply_to: Option<String>,
         attachments: Option<Vec<Attachment>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about_item: Option<String>,
     },
     /// Stops the main conversation's turn in flight and drops what waited
     /// behind it. `interrupt` is the window's Interrupt (and Esc) rather than
@@ -675,6 +722,14 @@ pub enum Command {
     /// Stops a pair's queued automatic exchange without changing its grants.
     #[serde(rename = "teammates.exchange_stop")]
     TeammatesExchangeStop { a: String, b: String },
+    /// Keep going on a teammate paused at its hourly limit on quiet turns:
+    /// its count starts afresh and it hears what waited.
+    #[serde(rename = "teammate.quiet_resume")]
+    TeammateQuietResume { persona_id: String },
+    /// Stop on a teammate paused at its hourly limit on quiet turns: it
+    /// begins none until the person next writes to it.
+    #[serde(rename = "teammate.quiet_stop")]
+    TeammateQuietStop { persona_id: String },
     /// Answers a card the agent posted with `request_human`. Refused when
     /// nothing is waiting any more — the deadline passed, the session
     /// stopped, the room restarted, or somebody else answered first. The
@@ -896,6 +951,14 @@ pub enum Command {
     /// has now, between turns if it is running. The volumes survive.
     #[serde(rename = "computer.restart")]
     ComputerRestart { persona_id: String },
+    /// The person's answer to the upgrade notice's question of what
+    /// becomes of the snapshots from before split mode. Owner or local desk
+    /// only.
+    #[serde(rename = "computer.migration.answer")]
+    ComputerMigrationAnswer {
+        persona_id: String,
+        snapshots: SnapshotAnswer,
+    },
     /// The person's cookies lent to this teammate, one row a site, whether
     /// lent from its pane or on a card it raised. Metadata only. Owner or
     /// local desk only.
@@ -996,8 +1059,30 @@ pub enum Command {
     /// new value to every running computer granted that name. The value goes
     /// to the OS credential store and is never answered back — not by this
     /// command, not by a list, not by a subscription. Owner or local desk only.
+    ///
+    /// `usedWith` is a variable's "Used with"; absent keeps the one it had.
     #[serde(rename = "secrets.set")]
-    SecretsSet { name: String, value: String },
+    SecretsSet {
+        name: String,
+        value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        used_with: Option<UsedWith>,
+    },
+    /// Sets or clears a stored variable's "Used with" without its value
+    /// being typed again, and hands every running computer granted it the
+    /// new set. Owner or local desk only.
+    #[serde(rename = "secrets.used_with.set")]
+    SecretsUsedWithSet {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        used_with: Option<UsedWith>,
+    },
+    /// The services a key can be used with, from `services.json`, with the
+    /// prefixes that suggest each.
+    #[serde(rename = "secrets.services")]
+    SecretsServices {},
     /// Takes a stored secret away, and out of every running computer it was
     /// granted to. Owner or local desk only.
     #[serde(rename = "secrets.delete")]
@@ -1133,8 +1218,27 @@ pub enum Command {
     /// hearing of them is its own and does not change.
     #[serde(rename = "aside.seen")]
     AsideSeen { persona_id: String },
-    /// Loops a colleague into a work thread: it is left a nudge aside from
-    /// the thread, and may answer once there, under its own name.
+    /// A teammate's inbox, as an `InboxView`: its open items, its closed
+    /// ones and the items it sent others, newest first, and how many open
+    /// ones it has not read. The `{"inbox": "<personaId>"}` subscription
+    /// sends the same, again whenever it changes.
+    #[serde(rename = "inbox.list")]
+    InboxList { persona_id: String },
+    /// One inbox item by id, wherever it is kept, as an `InboxItemDetail`:
+    /// the item with its receipts and the work thread it started, and the
+    /// items that answer it.
+    #[serde(rename = "inbox.item")]
+    InboxItem { id: String },
+    /// One teammate's living open loops, as `OpenLoop`s.
+    #[serde(rename = "loops.list")]
+    LoopsList { persona_id: String },
+    /// Archives an open loop on the operator's tap, taking it out of active
+    /// working memory while keeping it searchable.
+    #[serde(rename = "loops.dismiss")]
+    LoopsDismiss { persona_id: String, id: String },
+    /// Loops a colleague into a work thread: an item from the thread's
+    /// teammate lands in the colleague's inbox, and its answer is heard back
+    /// in the thread.
     #[serde(rename = "thread.loop_in")]
     ThreadLoopIn {
         thread: ThreadId,

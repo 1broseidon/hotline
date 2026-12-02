@@ -57,7 +57,7 @@ One family, **Workbench**, for every screen:
 - The **well** is the window's ground. The rail stands directly in it.
 - A **pane** is a rounded canvas set 8px into the well with one hairline
   at its edge and a 1px light along its top: the conversation, the
-  inspector, settings, a thread. Panes sit 8px apart. A pane never has a
+  conversation's menu, settings, a thread. Panes sit 8px apart. A pane never has a
   border-line under its band; what scrolls fades out beneath the band and
   above the composer.
 - The **composer** floats over the conversation on the one shadow in the
@@ -82,18 +82,26 @@ One family, **Workbench**, for every screen:
   way the receiver lifts off into a wave running above the toad, which
   stays and watches it — on the line — and when it lands the line reels
   back into the handset, which hangs up and winks before the mark goes. A
-  press on the mark opens the turn's path in the right-hand pane. The band is
-  the one place that says who this is: the face and the name, nothing
-  more (the goal is on the inspector); then their model and effort and
-  the tools. The name opens the inspector, where
-  everything else about a teammate — its mode included — lives.
-- What a teammate has running stands on the composer's **corner**, its
-  top right, in the row the mark rises into: the mark at the left, the
-  corner at the right. It is the threads count ("2 threads ›"), whose
-  panel lists each thread that runs, its helpers (a subagent is a
-  **helper** wherever the person reads it) and its commands among them,
-  and opens each in the right-hand pane. The conversation's foot keeps
-  the same room for it as for the mark. A helper and a command have no
+  press on the mark opens the turn's path as a page of the conversation's
+  menu. The band floats over the conversation in the phone's shape, the
+  same on every platform (owner, 2026-11-29): a pill centred over the
+  column with the teammate's face and name, and under the name only what
+  must not be missed (the wire not up, a teammate starting or failed),
+  and at its right the round-ended key that opens the conversation's menu,
+  where the model, the computer, the plan and everything else about a
+  teammate — its mode included — live. The pill opens the menu too. In a
+  thread the pill is the thread's title over its kind and standing, a
+  round back key stands at the left, and the pill opens the teammate's
+  Settings page. Both are the raised surface, opaque, with a hairline and
+  the light along the top; the conversation runs under them to the
+  window's top, solid under the window's own controls and thinning across
+  the keys' row.
+- What a teammate has running is counted on the band's **menu key** ("3 ≡",
+  with an amber mark while a thread waits on the person), and the menu
+  lists each thread going now, its helpers (a subagent is a **helper**
+  wherever the person reads it) and the commands it left running among
+  them, and opens each in the conversation's place. The composer has no
+  chip of its own for them. A helper and a command have no
   row in the conversation, running or finished: while they run they are
   in the count, and once the turn is over they are in its path. A turn
   whose reply is said and that is open only for its helpers reads as done
@@ -102,9 +110,7 @@ One family, **Workbench**, for every screen:
   not beat, a line sent goes into the open turn, and the reply is in the
   conversation. The mark stays in the composer at rest, on the cradle,
   with the words the teammate last said it is on beside it, or alone when
-  it said none, and goes to sleep only when the turn ends. Side threads are
-  conversations of their own, not the turn's work, so their chips stay in
-  the band.
+  it said none, and goes to sleep only when the turn ends.
 - Menus and the search panel are pop-plane surfaces that borrow the
   composer's shadow while they are open, and nothing else.
 
@@ -121,12 +127,10 @@ A window narrower than 720px keeps the pane and shows the rail as faces
 only beside it, opened and closed from the same titlebar key; it is
 never dragged there, and there is no view of the rail alone and no back
 key. Settings' sections stand at the rail's narrowest beside their pane.
-The band's schedule line folds into the More menu, one press further
-away, rather than a band that clips it. The inspector has its own, wider
-cut-off, because it needs the conversation beside it and the rail does not:
-it is measured on the room the rail leaves, not the window, so a closed
-rail makes space for both and a wide one hands the inspector the
-conversation's place.
+Under 900px the conversation's menu lies over the conversation at its own
+width, against the window's right edge, with its key in its corner to close
+it, rather than beside it; there a pick puts it away so what was picked is
+seen, and its being open is not remembered.
 
 Providers and Tools are one shape, because they do one job: a list of
 things the room has. An add row heads the list in accent — the one accent
@@ -150,29 +154,51 @@ Settings, New teammate, Keyboard shortcuts and About are panes in the
 conversation's place. Settings also takes the rail: its sections stand
 where the team stood, one row each, and the band carries the way back
 where the team's plus was — it is a place you go, and the room steps
-aside until you return. The inspector is a pane beside the conversation.
+aside until you return.
 
-The **right-hand pane** holds the open teammate's threads, beside the
-conversation: a work thread (a side thread or a handoff), a conversation with
+The **right-hand pane** is the conversation's menu (owner's answers,
+2026-11-29; the phone's menu): a flush, full-height pane in the teammate's
+light, opened and closed by the count key. On a wide window it stays open
+beside the conversation until it is closed, and the window remembers. Its
+head is the teammate; under THREADS the conversation, with its chapter's
+title, and the threads going now hang from it as a quiet tree, a line and a
+dot each and no icon: one working, one waiting on the person in amber, a job
+mid-run, the thread on screen, then the commands left running; parked and
+ended ones are behind All threads. Under a hairline: Computer, while the
+teammate has one; Model, which says once what runs the teammate; Settings;
+and the plan's bar at the foot. A row opens a page in the menu's place, at
+its width, with a screen's header and Back: Model (the model and its effort,
+a slider, together; More models and Change agent are levels of the page),
+Settings (the teammate's own page, below, with its Inbox, New chapter and
+Remove), a turn's path, the inbox, and All threads. A thread picked
+anywhere — the tree, its line in the conversation, a link, All threads, a
+helper's line in a path — takes the conversation's place in one press, with
+Back to the conversation; the conversation comes back the same way, from
+Back, the menu's Conversation row or Escape. While the menu is open a
+thread's verbs (Loop in…, End thread, Stop) stand under its tree; closed,
+they stay in the thread's band.
+
+**All threads** lists the open teammate's threads: a work thread (a side
+thread or a handoff), a conversation with
 another teammate, a helper's run, a command, a call, a job, and the notes
 (asides) the teammate was left (docs/design/threads-list.html, idea A). Its
-band is the title, Threads, and the way out; under it a search field (Search
+header is Back and All threads; under it a search field (Search
 threads and notes) reads every row, the folded ones too, by its title, its
 line, what was said in it or came of it, and a note's words; Escape in it
 clears it. Under the search, chips narrow the list:
 Active, All, Needs you, Live, Threads (work threads, handoffs and commands),
-Helpers, Jobs, Calls, Pairs and Notes, the chip pressed on the pressed
+Helpers, Jobs, Calls, Conversations and Notes, the chip pressed on the pressed
 plane, Needs you in amber while something waits, and only Needs you and Live
 counted. A kind's chip shows all of that kind, live and ended, with an All ·
 Live · Ended switch under the chips. The chip last pressed is kept for each
-teammate, across the pane closing and the app restarting. The rows stand in groups, each headed in the instrument
-face: Needs you, Live, Recent (the last 24 hours) and Earlier, and only Needs you and Live are
+teammate, across the pane closing and the app restarting. The rows stand in groups, each heading in the instrument
+face on a hairline with its count at the rule's end: Needs you, Live, Recent (the last 24 hours) and Earlier, and only Needs you and Live are
 counted. The list opens on Active, where what is older than a day, what is
 routine (a finished command, a job run that posted nothing) and a note already
-read fold into one row, "Earlier and routine · N", that opens in place. Every row is one shape: the kind's mark in the instrument face
-(≡ work thread, ⇄ handoff, ◆ helper, $ command, ◎ pair, ☏ call, ↻ job, ✎
+read fold into one row, "Earlier and routine · N", that opens in place. Every row is one shape: the kind's mark in the gutter in the instrument face
+(≡ work thread, ⇄ handoff, ◆ helper, $ command, ◎ conversation with a teammate, ☏ call, ↻ job, ✎
 note; accent while it runs, amber while it waits on the person), the title
-over one line (its state, its latest step, or what came of it), and the time,
+on the text edge over one line (its state, its latest step, or what came of it), and the time on the right edge,
 the clock today and the day or date before, with the beat beside it while it
 runs. A live row's line is its latest step in the instrument face. A handoff's
 line opens with "from Mack". A note's row is its words, two lines at most,
@@ -185,19 +211,90 @@ waiting with it; a card whose answer is more than a key, a sign-in, a
 credential or a handoff's written answer, has Open there instead. Nothing is folded away by kind. A row, or Open on a thread's line in the
 conversation (a work thread's, a pair's, a call's or a job's: a helper and a
 command have none), or a helper's line in a turn's path, opens the thread in
-the pane under a band of its own with a back arrow, which goes back to the list,
-or to the path it was opened from. Every kind is the same page, the conversation's own transcript and
-cards, and only what can be done in it differs: a work thread has the composer,
+the conversation's place under a band of its own with Back to the
+conversation. Every kind is drawn on the pane's one skeleton (below), and only what it holds and what can be done in it differs: a work thread has the composer,
 Archive in the band and Continue in its place once closed, and a parked one says
-it is parked and that saying something wakes it; a pair reads whole from the one press that opened it: an ask and its answer as plain lines under each speaker's face and name, a handoff as its request with a small Handoff chip by the name, the work thread's steps and words as they happen under it, and its result as that teammate's line with the same chip, with one plain line only if it failed or was stopped, and an aside between the two as a line with an Aside chip; a pair, a run and a call are
-read-only, with no composer. Like the rail, its edge is the gutter beside it,
-dragged between 300 and 560px, remembered, put back to 360px by a double-click,
-and stepped by the arrows. One of it and the inspector stands there at a time,
-and none shows in Settings, as the inspector does not. When the conversation
-would be left under 396px beside it, the pane lies over the conversation at the
-window's right on the menus' float shadow instead of squeezing it. Escape steps
-back to the list, or to the path a helper was opened from, then closes. The work card keeps only the current turn's
+it is parked and that saying something wakes it; a pair reads whole from the one press that opened it: an ask and its answer each a line in a quiet well under the speaker's name, their small face in the gutter, a handoff as its request with a small Handoff chip by the name, the work thread's steps and words as they happen under it, and its result as that teammate's line with the same chip, with one plain line only if it failed or was stopped, and an aside between the two as a line with an Aside chip; a pair, a run and a call are
+read-only, with no composer. Like the rail, the menu's edge is the gutter
+beside it, dragged between 300 and 560px, remembered, put back to 300px by a
+double-click, and stepped by the arrows. It does not show in Settings. When the
+conversation would be left under 396px beside it, or the window is under
+900px, it lies over the conversation instead of squeezing it. Escape steps a
+page back to the menu, then puts the menu away, then brings the conversation
+back in a thread's place. The work card keeps only the current turn's
 steps, read-only, and stays a floating card that moves left of the pane.
+
+**The right-hand pane's skeleton** (`components/thread/Spine.tsx`,
+`pane-spine.css`). Every page of the pane, a thread of any kind, a turn's
+path, the Threads list, the inbox and an item, is drawn from the same parts,
+so the eye learns it once:
+
+- **Two columns.** The pane's column is set in 16px; in it a 20px gutter
+  holds the marks, and every heading, row, paragraph and field starts on
+  one text edge, 36px from the pane's side. Times and counts stand on one
+  right edge, 16px from the other side, in the mono with tabular figures. A
+  row's hover reaches 8px past both edges. Marks are 7px; spacing is on the
+  4px grid.
+- **The band** says the kind's word alone, no icon or dot: Helper, Job,
+  Call, Command, Conversation (one two teammates had before the inbox, its
+  title the other teammate's name), Handoff, Work thread, Inbox, Threads,
+  and a turn's state (Working, Done) over its path. Its word starts on the
+  text edge; a back arrow, when the page has one, sits in the gutter.
+- **The head:** the title, where the page has one (a path's is what the
+  person asked, two lines at most; a quiet turn nobody asked for has
+  none), then one state line in the instrument face: the state in a word or
+  two, a detail after it, and a time at the right edge (when it moved, or
+  how long it ran), with no dot. Waiting on the person the word is amber.
+  Spacing, not a hairline, closes the head.
+- **Facts are rows**, three at most: a mono label in the annotating ink
+  (4.5:1 on the pane in both themes) in an 88px column, its value on one
+  line. A helper has Sent by, Model, Started; a command In, Started; a call
+  With, From, Started; a job Schedule (with what it posts after it, "every
+  30 min · posts each run" or "posts only what is worth posting", the one
+  value that takes a second line rather than lose its end), Next run, Last
+  posted, and while its last run waits on a colleague's reply its state line
+  says so ("Waiting on Huck") and Next run is None; a work thread
+  With, Started; a handoff From, To, Answers. The rest is said by the title
+  and the state line. An inbox item has none: who and what ("Goldie to Huck
+  · wants work done") stands at the end of its Message heading's rule, or
+  under the state line when it has no words.
+- **Sections** are headed in the instrument face, sentence case, never
+  upper case, on a hairline that runs to the right edge with the count at
+  its end, 28px above and 8px below.
+- **The spine.** Things in order (a path's steps, an item's receipts, a
+  job's runs) hang on a thin line down the gutter with a mark each: filled
+  for done (dim on a path, whose words carry it), a ring for waiting, mint
+  for live now, a cross for failed, a dotted ring for expired. Mint is the
+  newest live line only.
+- **One status mark** per page, in the gutter beside the heading of the
+  section that holds its live work (Steps, Activity, Runs, Output,
+  Transcript, Lines, Conversation): mint and breathing while it works, an
+  amber ring while it is blocked on the person, a dim dot once stopped or
+  ended, a red cross when it failed.
+- **Words someone wrote** (an item's message and its replies, a helper's
+  task, a handoff's request, a result) read at the conversation's reading
+  size with a 2px rule down the gutter, real bullets with a hanging indent,
+  six lines at most with Show all and Show less opening them in place. A
+  pair's lines each sit in a quiet well, clamped the same way. A call's
+  transcript is plain lines, the speaker's name over what was said, whole.
+  A work thread's conversation keeps its bubbles and cards, set on the text
+  edge, each time on that edge over what it dates.
+- **Lists.** Threads has its search field straight under the band and no
+  state line; the inbox keeps its count line above its tabs. A row that
+  belongs to the row above it (a send's teammate, a picked-up item's
+  "Work thread") is one line on the text edge with no mark of its own,
+  tucked under its row; the row above wears the mark, in the accent while
+  the thread under it runs. A row that opens nothing (an item a newer
+  Hotline saved) keeps the row's shape with a plain dot in the gutter and
+  lets its line wrap.
+- **A link at a rule's end.** Where the words under a heading came from
+  somewhere the page can open (a work thread's Message, the item it was
+  picked up from), "Open ›" stands at the end of that heading's rule, after
+  who wrote them, in the rule's own face.
+- **A long path** shows its latest eight lines and one "N earlier steps"
+  row, a dotted ring in the gutter, that opens in place.
+- **The foot:** a helper and a command keep their one action, Stop, at the
+  foot beside a line of fact, under a hairline.
 
 ## Theme
 
@@ -222,6 +319,17 @@ Your own words are mint (`--said-me`), the phone's colour for them, not the acce
 and are text or a soft wash, never a fill. Faces are seven hues at one
 lightness and one chroma, kept below the accent's so the working beat is
 the loudest colour in the rail; red is absent.
+
+A conversation stands in **the teammate's light**: a faint light of that
+teammate's own colour falling from the top centre of the pane, so the room
+reads as this teammate's and the desk and the phone are one app. It is the
+bubble's hue at `oklch(62% 0.11 <hue>)` (`--glow-<name>`), gold for a gold
+face, and none for a teammate set to the grey bubble. It is fainter than
+the phone's: 14% at the top centre, 6% part way, gone by 220px down and by
+the pane's side edges, so the small grey times hold 4.5:1 anywhere in it.
+It lies over the transcript and its scroll fade and under the band's keys
+and words. Dark theme only: light draws none. It is the one tint a surface
+takes; every other surface stays grey.
 
 ## Typography
 
@@ -313,7 +421,10 @@ transition and animation, and holds the mark still.
   npm test"), since the conversation has no row for it. Pressed, the line
   opens the path in the pane (in place, in a thread): the pages opened
   first, under Sources, counted in its heading, each a card of its site,
-  its title and a press to the page in the browser, then every step,
+  its title and a press to the page in the browser, then the inbox items
+  it sorted and sent, under Inbox, each a row that opens its item (a quiet
+  turn that posted has them there and no inbox line in the chat), then
+  every step,
   under the teammate's words for what it was on, and the helpers and
   commands the turn started where it started them. Helpers started together are one line, "Started 4
   helpers", with how many still run, else how many failed, else how many
@@ -377,8 +488,8 @@ transition and animation, and holds the mark still.
   is the first thing on the card. The desktop opens in a window of its
   own, one per teammate; the band carries Screen while it runs.
 - Machinery between messages is folded into instrument rows on a 2px rule.
-- The inspector is 320px, so it shows state and folds detail. Its band
-  says only Teammate. It opens on who they are, the way a contact card
+- The teammate's Settings page is the menu's width, so it shows state and
+  folds detail. Its header is Back and Settings. It opens on who they are, the way a contact card
   does: the face, the name at the heading's size and the goal under it
   like a bio, each plain text until pointed at, when it shows the field
   it is. The working directory is a row of its own, the folder's name
@@ -422,10 +533,21 @@ there is one, and never in the row.
   with its buttons in the card's foot; adding is the accent row at a
   list's head. A pane carries no paragraph: a hint is one line, and the
   rest lives in the docs.
-- Nothing may carry an illustration, a gradient other than a scroll fade,
+- Nothing may carry an illustration, a gradient other than a scroll fade
+  and a teammate's light at the top of its conversation (dark theme only),
   or a shadow other than the float.
 
 ## Log
+
+- 2026-11-27 The teammate's light comes to the desk's conversation from the
+  phone, by George's word: dark theme only, fainter than the phone's. It
+  amends the "no gradient other than a scroll fade" rule above and
+  decision-42's "no surface tint, surfaces stay grey".
+
+- 2026-11-16 The right-hand pane on one skeleton (feat/right-pane, from the
+  mock George approved): two columns, the band's word alone, a state line,
+  three facts at most, sections on a rule, things in order on a spine, one
+  status mark, written words at reading size; Taken reads Picked up.
 
 - 2026-11-03 Message objects take one sheet (0.48, docs/design/inline-premium.html
   rows 1-5, signed off by The Dude).

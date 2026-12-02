@@ -13,7 +13,7 @@ Type in the message box and press <kbd>Enter</kbd>
 
 While the teammate is working, its mark in the message box moves with the
 kind of work it is doing, beside the teammate's own words for what it is
-on. Press it to follow the turn's steps in the right-hand pane.
+on. Press it to follow the turn's steps on a page of the conversation's menu.
 
 Once the turn is over, a line under the reply says what the turn left
 behind, then the sites of the web pages the teammate opened for it, as a

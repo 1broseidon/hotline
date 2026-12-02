@@ -1,7 +1,7 @@
 import type { CapabilityJob, CapabilityLiveModel, CapabilityModel, CapabilityOptions, CapabilityPick, CapabilityProvider } from "./generated/contract";
 
 /**
- * What Settings › Providers › Use for needs from `capabilities.options`:
+ * What Settings › Providers › Use for and Settings › Voice need from `capabilities.options`:
  * the picker's choices, the writes a pick makes, and the words for the
  * spending line. Kept apart from the component so the rules can be tested
  * without a window.
@@ -163,6 +163,12 @@ function runsOn(job: CapabilityJob): RunsOn | undefined {
 /** The desk's own models' provider, whose models are named family first ("Parakeet TDT 0.6B"). */
 const ON_THE_DESK = "local";
 
+/** Which of the desk's own models a Transcription or Speech job runs on now, if it runs on one. */
+export function deskModelOf(job: CapabilityJob): string | undefined {
+	const now = runsOn(job);
+	return now?.pick.providerId === ON_THE_DESK ? now.model?.id : undefined;
+}
+
 /**
  * The Transcription row's second line: who hears, and what it costs
  * ("Parakeet · free", "Groq · $0.001 a minute"). A model on the desk is
@@ -176,11 +182,20 @@ export function transcriptionLine(job: CapabilityJob): string {
 	return [who, now.provider?.cost].filter((part) => part !== undefined && part !== "").join(" · ");
 }
 
-/** The Speech row's second line: the model through its provider, and what it costs ("Phonon through Ollama · free"). */
+/**
+ * The Speech row's second line: the model through its provider, and what it
+ * costs ("Phonon through Ollama · free"). The desk's own voice is named by
+ * its model alone ("Phonon · free"), as a model on the desk is under Transcription.
+ */
 export function speechLine(job: CapabilityJob): string {
 	const now = runsOn(job);
 	if (now === undefined) return "";
-	const who = now.model === undefined ? now.pick.providerName : `${speechModelName(now.model)} through ${now.pick.providerName}`;
+	const who =
+		now.model === undefined
+			? now.pick.providerName
+			: now.pick.providerId === ON_THE_DESK
+				? speechModelName(now.model)
+				: `${speechModelName(now.model)} through ${now.pick.providerName}`;
 	return [who, now.provider?.cost].filter((part) => part !== undefined && part !== "").join(" · ");
 }
 
@@ -282,6 +297,22 @@ export function listenForPatch(current: unknown, words: string[]): Record<string
 	if (words.length === 0) delete voice["listenFor"];
 	else voice["listenFor"] = words;
 	return Object.keys(voice).length === 0 ? null : voice;
+}
+
+/**
+ * Whether the desk acknowledges, in the teammate's voice, while the teammate thinks on Turn by turn (`acknowledge`):
+ * on unless the owner switched it off, which is the one `false` (the desk reads it the same way).
+ */
+export function acknowledgeOf(voice: unknown): boolean {
+	return !(voice !== null && typeof voice === "object" && !Array.isArray(voice) && (voice as Record<string, unknown>)["acknowledge"] === false);
+}
+
+/** The voice setting with acknowledging on or off, kept as said: off is `false`, never the key taken away, which reads as on. */
+export function acknowledgePatch(current: unknown, on: boolean): Record<string, unknown> {
+	const voice: Record<string, unknown> =
+		current !== null && typeof current === "object" && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
+	voice["acknowledge"] = on;
+	return voice;
 }
 
 /**
@@ -393,16 +424,17 @@ export function callKind(front: FrontSetting): CallKind {
 }
 
 /**
- * The rows of Settings › Calls for each choice: a live model hears and
+ * The rows of Settings › Voice › Calls for each choice: a live model hears and
  * speaks itself, so it has only its voice; Turn by turn has the desk's
- * Transcription and Speech; Off has nothing to set.
+ * Transcription and Speech, and the call assistant's acknowledgement while
+ * the teammate thinks; Off has nothing to set.
  */
 export function callRows(kind: CallKind): string[] {
 	switch (kind) {
 		case "live":
 			return ["Model", "Voice", "Call assistant"];
 		case "turn-by-turn":
-			return ["Model", "Transcription", "Speech", "Call assistant"];
+			return ["Model", "Transcription", "Speech", "Call assistant", "Acknowledge", "Interrupt"];
 		case "off":
 			return ["Model"];
 	}

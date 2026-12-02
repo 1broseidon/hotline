@@ -2,7 +2,7 @@
 # nothing done in it can reach real data.
 dev: export HOTLINE_DATA_DIR := $(CURDIR)/.hotline-dev
 
-.PHONY: check ui-check deps dev build verify icons tray-icons speech-engine precheck precheck-full hooks hooks-nudge
+.PHONY: check nextest ui-check deps dev build verify icons tray-icons speech-engine precheck precheck-full hooks hooks-nudge secrets-e2e
 
 # What GitHub's runners would fail, caught on this Mac before a push: Windows
 # by cross-compiling, each window test file alone, the workflows linted.
@@ -23,13 +23,30 @@ hooks:
 hooks-nudge:
 	@[ "$$(git config --get core.hooksPath)" = .githooks ] || echo "git hooks are off: make hooks turns them on (docs/development.md#git-hooks)"
 
-check: hooks-nudge ui-check deps speech-engine
+# The Rust tests run under cargo-nextest, each in a process of its own with a
+# time limit (.config/nextest.toml), but for the contract crate's: its export
+# tests write ui/src/generated/contract.ts whole only when one process runs
+# them all, so they run under cargo test, unfiltered and last. The workspace
+# has no doc tests, which nextest does not run. nextest is pinned like the
+# dependency gates' tools, here and in CI.
+check: hooks-nudge nextest ui-check deps speech-engine
 	python3 scripts/security-citations
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 	python3 -m unittest discover -s site/tests -p 'test_*.py'
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
-	cargo test --workspace
+	cargo nextest run --workspace
+	cargo test -p hotline-contract
+
+# The desk against a real Hotline Computer on Apple container, with made-up
+# secrets and no agent: a computer made with today's flags, then updated to
+# the split release candidate, driven through the desk's own paths
+# (session/tests/real_computer.rs says what it needs and what it checks).
+# IMAGE is a probe build of the candidate: its key proxy also trusts the
+# test's CA. It is ignored by `cargo test` and needs a Mac.
+secrets-e2e: speech-engine
+	HOTLINE_E2E_IMAGE=$(or $(IMAGE),hotline-computer:0.13.0-rc.3-probe) \
+	  cargo test -p hotline-core --lib real_computer -- --ignored --nocapture --test-threads=1
 
 # The desk's speech engine is linked from a prebuilt archive the build never
 # downloads itself: this puts it in .speech-engine, checked against its
@@ -72,6 +89,12 @@ ui-check:
 # run, which is the point of the gate.
 MACHETE_VERSION := 0.9.2
 DENY_VERSION := 0.20.2
+# Advisories `bun audit` lets through, each with what brings it in and when
+# it goes. picomatch <= 4.0.7 (GHSA-fc5q-39xc-vjpf, a slow match on a crafted
+# glob): under knip and vite's file globbing, which run on our own files at
+# build time and never in the window; no fixed release exists (2026-11-17).
+# Remove when picomatch publishes one and the lockfile takes it.
+BUN_AUDIT_IGNORE := --ignore=GHSA-fc5q-39xc-vjpf
 deps:
 	@cargo machete --version 2>/dev/null | grep -qx '$(MACHETE_VERSION)' || { \
 		echo "make check needs cargo-machete $(MACHETE_VERSION): cargo install --locked cargo-machete@$(MACHETE_VERSION)"; exit 1; }
@@ -81,7 +104,7 @@ deps:
 	cargo deny --locked check advisories licenses
 	cd ui && bun install --frozen-lockfile
 	python3 scripts/window_licenses.py
-	cd ui && bun audit
+	cd ui && bun audit $(BUN_AUDIT_IGNORE)
 
 # The Tauri CLI is a cargo subcommand (`cargo install tauri-cli --version ^2`).
 # It runs from the shell crate, where tauri.conf.json is, and starts Vite for
@@ -98,6 +121,11 @@ dev: hooks-nudge speech-engine
 # Tauri CLI into target/release/bundle (AppImage, deb and rpm on Linux).
 build: speech-engine
 	cd crates/hotline-app && cargo tauri build
+
+NEXTEST_VERSION := 0.9.152
+nextest:
+	@cargo nextest --version 2>/dev/null | head -n 1 | grep -q '^cargo-nextest $(NEXTEST_VERSION) ' || { \
+		echo "make check needs cargo-nextest $(NEXTEST_VERSION): cargo install --locked cargo-nextest@$(NEXTEST_VERSION)"; exit 1; }
 
 # The headless harnesses under crates/hotline-core/tests drive the real core
 # over the wire.

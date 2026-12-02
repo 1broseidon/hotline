@@ -159,6 +159,53 @@ pub struct ComputerStatus {
     )]
     #[ts(as = "Option<bool>", optional)]
     pub limits_changed: bool,
+    /// What the computer, running or stopped, proved at its last handing
+    /// over about running jobs apart from the values it holds. Absent until
+    /// it has been handed its set since this desk started or it was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<ComputerProtection>,
+    /// The granted names a protected computer said, at that handing over,
+    /// it holds but cannot keep from its programs: a login or passkey for a
+    /// site on the computer itself, a key used with an "Other" service. The
+    /// pane labels them readable as it labels what the desk knows to be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub readable: Vec<String>,
+    /// After a computer's first split boot, while the person has not yet
+    /// said what becomes of the snapshots from before it: the one choice
+    /// the pane's upgrade notice offers. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migration: Option<ComputerMigration>,
+}
+
+/// What a computer's move to split mode left for the person to decide:
+/// the snapshots taken before it, which may hold the old sign-ins and are
+/// not restored until they are cleaned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct ComputerMigration {
+    pub snapshots: Vec<MigrationSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct MigrationSnapshot {
+    pub name: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// What becomes of the snapshots from before split mode: cleaned of the
+/// old sign-ins, deleted, or kept as they are, unrestorable, for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SnapshotAnswer {
+    Clean,
+    Delete,
+    Keep,
 }
 
 /// A browser found on the host, offered to the operator as a source of
@@ -261,6 +308,31 @@ impl From<bool> for SecretUse {
     }
 }
 
+/// One use of a login or passkey an Ask-me card is about: what it does,
+/// where, and for which account. The answer covers this operation only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct SecretOperation {
+    pub kind: SecretOperationKind,
+    pub origin: String,
+    #[serde(default)]
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rp_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum SecretOperationKind {
+    Signin,
+    Passkey,
+    /// Not a use to approve: the computer's own sign-in step could not
+    /// finish, and the person finishes it on the site's screen.
+    Finish,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "contract.ts")]
@@ -312,6 +384,119 @@ pub struct SharedSecret {
     /// The account name the site gave a passkey, when it gave one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_name: Option<String>,
+    /// A variable's "Used with": the service a key is sent to, which a
+    /// protected computer adds it for and nowhere else. Absent on a plain
+    /// variable, which can only be granted as readable. (`use` on this
+    /// record is already a login's or passkey's Automatic or Ask me.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_with: Option<VariableUse>,
+}
+
+/// Where a key goes and how it rides, as the person's "Used with" choice
+/// resolves through `services.json`: the HTTPS origins it is added for, the
+/// header it goes in, the schemes that header may carry it under, and the
+/// paths at those origins it is never added for. This is the `use` a
+/// protected computer is handed beside the value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct VariableUse {
+    /// The `services.json` entry chosen, by id. The rest is read from that
+    /// entry each time the key is listed or handed on, never from what was
+    /// kept when it was stored. None on a record from before ids were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub origins: Vec<String>,
+    pub header: String,
+    /// Empty: the header's whole value is the key, as Anthropic's `x-api-key`.
+    pub schemes: Vec<String>,
+    /// Paths a request with the key is refused on: the service's known
+    /// key-minting routes. `*` stands for one path segment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub refuse: Vec<String>,
+}
+
+/// One entry of `services.json`: a service a key can be used with, the key
+/// prefixes that suggest it, and what its "Used with" resolves to. `other`
+/// has no origins of its own; the person names the host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct SecretService {
+    pub id: String,
+    pub name: String,
+    pub prefixes: Vec<String>,
+    pub origins: Vec<String>,
+    pub header: String,
+    pub schemes: Vec<String>,
+    pub refuse: Vec<String>,
+}
+
+/// The person's "Used with" choice for a key: a service's id, and for
+/// `other` the host they named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct UsedWith {
+    pub service: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// One stored secret granted to a teammate, by name. `readable` is today's
+/// grant, said plainly: the teammate's programs can read the value. Without
+/// it the secret is protected, and goes only where it can stay unread: a
+/// computer that proved it keeps values from its jobs, or a confined desk
+/// shell's key proxy. `on` absent is its computer alone: a grant reaches the
+/// desk shell only when it names it, so no grant made before the desk
+/// shell took secrets lands there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct SecretGrant {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub readable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Vec<GrantPlace>>,
+}
+
+impl SecretGrant {
+    /// Whether the grant reaches `place`.
+    pub fn reaches(&self, place: GrantPlace) -> bool {
+        match &self.on {
+            None => place == GrantPlace::Computer,
+            Some(on) => on.contains(&place),
+        }
+    }
+}
+
+/// A place a teammate's grant can reach: its computer, or the shell it has
+/// on the desk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum GrantPlace {
+    Computer,
+    Desk,
+}
+
+/// What a computer proved about running its jobs apart from the values it
+/// holds: `protected`, it runs them as another user than its broker, and
+/// takes every grant, keys as stand-ins; `legacy`, it does not, and holds
+/// readable variables, logins and passkeys where its programs can read
+/// them; `needsUpdate`, the same, and keys granted to it wait on the desk
+/// until it is updated, or, on a release that splits whose boot's key this
+/// desk does not hold, until it is restarted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum ComputerProtection {
+    Protected,
+    NeedsUpdate,
+    Legacy,
 }
 
 /// Where the making of a passkey stands. `armed` is the ten minutes in

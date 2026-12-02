@@ -7,13 +7,17 @@
 //! It speaks one JSON value per line both ways. When the conversation is
 //! over its stdin is closed, which is how both CLIs are told to exit; one
 //! still running after a short grace is killed, its whole group with it.
+//!
+//! A CLI that answers one command and exits by itself (`muse usage --json`)
+//! is run with [`output`] instead: no stdin at all, its stdout read to the
+//! end, and it and its group killed when its time is up.
 
 #[cfg(unix)]
 use super::super::{GROUPS, lock};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 /// How long a child has to exit by itself once its stdin is closed.
@@ -48,7 +52,7 @@ impl Probe {
         cwd: &Path,
     ) -> std::io::Result<Self> {
         std::fs::create_dir_all(cwd)?;
-        let mut command = tokio::process::Command::new(binary);
+        let mut command = crate::process::command(binary);
         command
             .args(args)
             .envs(env.iter().cloned())
@@ -138,6 +142,79 @@ impl Drop for Probe {
         if !self.reaped {
             kill_group(self.id);
         }
+    }
+}
+
+/// What `binary` with `args` wrote to stdout before it exited, started in
+/// `cwd` with the desk's environment, then `env`, then `extra` over it, and
+/// each of `remove` taken out of it. Its stdin is nothing and its stderr is
+/// dropped. `None` when it could not be started, wrote more than a line's
+/// worth, or had not exited within `bound`, in which case it is killed with
+/// its group. It is always reaped.
+pub(super) async fn output(
+    binary: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    extra: &[(&str, &str)],
+    remove: &[&str],
+    cwd: &Path,
+    bound: Duration,
+) -> Option<Vec<u8>> {
+    std::fs::create_dir_all(cwd).ok()?;
+    let mut command = crate::process::command(binary);
+    command
+        .args(args)
+        .envs(env.iter().cloned())
+        .envs(extra.iter().copied());
+    for name in remove {
+        command.env_remove(name);
+    }
+    command
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    crate::process_windows::prepare(&mut command);
+    let mut child = command.spawn().ok()?;
+    let mut group = Group(child.id());
+    #[cfg(unix)]
+    if let Some(id) = group.0 {
+        lock(&GROUPS).push(id as libc::pid_t);
+    }
+    let stdout = child.stdout.take();
+    let ran = tokio::time::timeout(bound, async {
+        let mut bytes = Vec::new();
+        stdout?
+            .take(LINE_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .ok()?;
+        child.wait().await.ok()?;
+        Some(bytes)
+    })
+    .await;
+    if let Ok(Some(bytes)) = ran {
+        forget(group.0.take());
+        (bytes.len() <= LINE_LIMIT).then_some(bytes)
+    } else {
+        kill_group(group.0.take());
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        None
+    }
+}
+
+/// The group of a child [`output`] started, killed if the caller gives up on
+/// it before it is reaped.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        kill_group(self.0.take());
     }
 }
 

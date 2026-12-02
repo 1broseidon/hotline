@@ -2,10 +2,11 @@
 
 use super::dispatcher::Context;
 use super::duplex::Front;
+use super::heard::{Playback, Stop};
 use super::record::Record;
-use super::{CALLS_OFF, Call, CallSpeech, Calls, Hold, THINKING_AGAIN, lock, paid_kinds};
+use super::{CALLS_OFF, Call, CallSpeech, Calls, Hold, THINKING_AGAIN, Voiced, lock, paid_kinds};
 use hotline_contract::{
-    VoiceCall, VoiceCallMode, VoiceEndReason, VoiceEvent, VoiceInputMode, VoiceState,
+    VoiceCall, VoiceCallMode, VoiceEndReason, VoiceEvent, VoiceInputMode, VoicePlayed, VoiceState,
 };
 use hotline_room::room_handle::RoomHandle;
 use std::collections::{HashMap, VecDeque};
@@ -167,6 +168,11 @@ impl Calls {
             while calls.len() >= 32 {
                 calls.pop_front();
             }
+            // A call to a teammate, not the desk, has its thread's agent
+            // started now, below, when it is Turn by turn.
+            let prepare = (!desk)
+                .then(|| target.clone().zip(thread.clone()))
+                .flatten();
             let (tx, rx) = mpsc::channel(16);
             let cancel = CancellationToken::new();
             calls.push_back(Call {
@@ -191,16 +197,21 @@ impl Calls {
                 events: broadcast::channel(128).0,
                 work: tx,
                 cancel: cancel.clone(),
+                admission: cancel.child_token(),
+                waiting_for_call: None,
                 speech: CancellationToken::new(),
                 deliveries: CancellationToken::new(),
                 utterance_pending: false,
                 first_clip_started: None,
+                turn_timing: None,
                 waiting_sound: false,
+                last_spoken_at: None,
+                overrun_nudged: false,
                 feedback_at: None,
                 answering: None,
                 streams: HashMap::new(),
                 cut: VecDeque::new(),
-                speech_line: super::record::SpeechLine::default(),
+                speech_line: super::heard::SpeechLine::default(),
                 interrupted_through: None,
                 record: Some(Record::open(
                     self.room.clone(),
@@ -208,15 +219,57 @@ impl Calls {
                     target.as_deref(),
                 )),
                 words: String::new(),
+                acknowledging: false,
+                ack_line: None,
+                progress: super::progress::Progress::default(),
+                last_llm_spoken: None,
+                session_ready: Some(None),
                 front: realtime.is_some().then(|| Front::new(mic_rate)),
                 live_error: None,
                 cards: super::cards::Queue::default(),
                 caller_speaking: false,
+                voiced: Voiced::Silent,
             });
             if let Some(realtime) = realtime {
                 tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
             } else {
                 tokio::spawn(self.clone().waiting_sound(id.into(), cancel.clone()));
+                let speech_services = calls
+                    .iter()
+                    .find(|call| call.id == id)
+                    .map(|call| call.speech_services.clone());
+                // The desk's own models are let go when idle and take seconds
+                // to load, so they load now rather than inside the first
+                // utterance or reply, and stay loaded through a long work
+                // turn. Every other provider's ears and voice return at once.
+                if let Some(stt) = speech_services.as_ref().and_then(|s| s.stt.clone()) {
+                    let cancel = cancel.clone();
+                    tokio::spawn(async move { stt.stay_ready(cancel).await });
+                }
+                if let Some(tts) = speech_services.as_ref().map(|s| s.tts.clone()) {
+                    let cancel = cancel.clone();
+                    tokio::spawn(async move { tts.stay_ready(cancel).await });
+                }
+                if let Some((persona, thread)) = prepare {
+                    tokio::spawn(self.clone().prepare_thread(
+                        id.into(),
+                        persona,
+                        thread,
+                        cancel.clone(),
+                    ));
+                }
+                if let Some(tts) = speech_services
+                    .map(|services| services.tts)
+                    .filter(|tts| tts.id().provider_id == super::speech::ollama::PROVIDER_ID)
+                {
+                    let cancel = cancel.clone();
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            () = cancel.cancelled() => {}
+                            _ = tokio::time::timeout(std::time::Duration::from_secs(15), tts.speak("ok")) => {}
+                        }
+                    });
+                }
             }
             self.thinking_again(id, cancel.clone());
             let this = self.clone();
@@ -267,6 +320,47 @@ impl Calls {
                 .output
                 .clone(),
         })
+    }
+
+    /// Starts the teammate's agent for the call's thread while the person is
+    /// still finding their first sentence, so their first turn does not wait
+    /// for a process to start and a session to open (`CallRoom::prepare_call`).
+    /// How long it took is kept for the first turn's timing line.
+    async fn prepare_thread(
+        self: Arc<Self>,
+        id: String,
+        persona: String,
+        thread: hotline_contract::ThreadId,
+        cancel: CancellationToken,
+    ) {
+        let Some(room) = self.live_room() else { return };
+        let placed = Instant::now();
+        eprintln!("[voice] call {id}: preparing the teammate's session");
+        let prepared = tokio::select! {
+            () = cancel.cancelled() => {
+                eprintln!("[voice] call {id}: ended before the teammate's session was ready");
+                return;
+            }
+            prepared = room.prepare_call(&persona, &thread) => prepared,
+        };
+        match prepared {
+            Ok(()) => {
+                let ready = placed.elapsed();
+                eprintln!(
+                    "[voice] call {id}: the teammate's session is ready after {}ms",
+                    ready.as_millis()
+                );
+                let _ = self.change(&id, |call| {
+                    if let Some(first) = &mut call.session_ready {
+                        *first = Some(ready);
+                    }
+                    Ok(())
+                });
+            }
+            Err(why) => {
+                eprintln!("[voice] call {id}: the teammate's session was not prepared: {why}");
+            }
+        }
     }
 
     /// While the call thinks, it says so again every [`THINKING_AGAIN`], so a
@@ -375,7 +469,7 @@ impl Calls {
                     call.speech.cancel();
                     call.deliveries.cancel();
                     call.deliveries = CancellationToken::new();
-                    call.cut_speech(None);
+                    call.cut_speech(Stop::CutIn, Playback::Unreported);
 
                     call.stop_streams(true);
                     call.drop_transport(
@@ -451,7 +545,10 @@ impl Calls {
         })
     }
 
-    pub fn hold(&self, id: &str, hold: bool) -> Result<(), String> {
+    /// The call is held or let go. A hold stops what the call is saying,
+    /// and when the client says where its playback stood, the next turn is
+    /// told what was heard as after a cut-in.
+    pub fn hold(&self, id: &str, hold: bool, played: Option<VoicePlayed>) -> Result<(), String> {
         self.change(id, |call| {
             call.activity = Instant::now();
             if hold {
@@ -460,6 +557,9 @@ impl Calls {
                 call.speech.cancel();
                 call.deliveries.cancel();
                 call.deliveries = CancellationToken::new();
+                if let Some(played) = played.filter(|_| call.front.is_none()) {
+                    call.cut_speech(Stop::Hold, Playback::Clip(played));
+                }
                 call.stop_streams(true);
             }
             call.hold_by_person(hold);
@@ -467,17 +567,37 @@ impl Calls {
         })
     }
 
+    /// The person hung up. When the client says where its playback stood,
+    /// what it never played is noted on the call's thread before the call
+    /// ends, so its closing note does not take it for said.
+    pub fn hang_up(&self, id: &str, played: Option<VoicePlayed>) -> Result<(), String> {
+        if let Some(played) = played {
+            let _ = self.change(id, |call| {
+                if call.front.is_none() {
+                    call.cut_speech(Stop::HungUp, Playback::Clip(played));
+                }
+                Ok(())
+            });
+        }
+        self.end(id)
+    }
+
     /// Stops what the call is saying and gives the person the floor. A
     /// teammate's work goes on, but further speech from its old turn is
     /// muted. The person's next turn receives the playback context.
-    pub fn interrupt(&self, id: &str) -> Result<(), String> {
+    /// `played` is where the client's playback stood; without it, where
+    /// the line stopped is unknown.
+    pub fn interrupt(&self, id: &str, played: Option<VoicePlayed>) -> Result<(), String> {
         self.change(id, |call| {
             call.activity = Instant::now();
             call.input = None;
             call.speech.cancel();
             call.deliveries.cancel();
             call.deliveries = CancellationToken::new();
-            call.cut_speech(None);
+            call.cut_speech(
+                Stop::CutIn,
+                played.map_or(Playback::Unreported, Playback::Clip),
+            );
 
             call.interrupted_through = call.seq;
             call.stop_streams(true);

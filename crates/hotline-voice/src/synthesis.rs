@@ -1,18 +1,30 @@
 //! What a call says: sentences synthesised into clips, in order, and stopped
 //! when the person interrupts.
 
+use super::heard::Words;
 use super::ledger::{self, Kind};
+use super::metering::BUDGET_ERROR;
 use super::record::Speaker;
 use super::settings::{self, VoiceSettings};
-use super::speech::{self, Clip};
-use super::{Call, CallSpeech, Calls, MAX_AUDIO, Origin, Reply, Work, lock, spoken};
+use super::speech::{self, Clip, SpeechError};
+use super::{Call, CallSpeech, Calls, MAX_AUDIO, Origin, Reply, Voiced, Work, lock, spoken};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::StreamExt;
+use futures_util::stream::FuturesOrdered;
 use hotline_contract::{VoiceEvent, VoiceState};
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+
+/// Maximum concurrent whole-clip TTS requests pipelined ahead in `say_reply`.
+/// Keeping 1 sentence in flight behind the current one eliminates inter-sentence
+/// silence gaps on whole-clip providers (e.g. Ollama Phonon, OpenAI) without
+/// over-synthesizing ahead of a barge-in.
+const MAX_TTS_IN_FLIGHT: usize = 2;
 
 /// A line being said on a call: the call, the id its clips are sent under,
 /// and the two things that stop it, being spoken over and the call ending.
@@ -24,35 +36,54 @@ struct Line<'a> {
 }
 
 impl Calls {
+    /// One sentence's clip, from the call's voice or else its fallback. `Err`
+    /// is [`BUDGET_ERROR`], or the voice's refusal as a sentence for the
+    /// person ([`SpeechError::unspoken`]): the voice they chose is the one
+    /// named, even when the fallback failed after it.
     pub(super) async fn synthesize(&self, speech: &CallSpeech, text: &str) -> Result<Clip, String> {
+        let provider = speech.tts.id().provider_id;
+        self.pay(Kind::Tts, ledger::tts_usd(&provider, text.chars().count()))?;
+        let unusable = || {
+            SpeechError::Malformed {
+                provider_id: provider.clone(),
+            }
+            .unspoken(&provider)
+        };
+        let unspoken = match speech.tts.speak(text).await {
+            Ok(clip) if playable(&clip, clip.bytes.len()) => return Ok(clip),
+            Ok(_) => return Err(unusable()),
+            Err(error) => error.unspoken(&provider),
+        };
+        let Some(fallback) = &speech.fallback_tts else {
+            return Err(unspoken);
+        };
+        if speech.tts.is_subscription() || !self.connected(fallback.as_ref()) {
+            return Err(unspoken);
+        }
         self.pay(
             Kind::Tts,
-            ledger::tts_usd(&speech.tts.id().provider_id, text.chars().count()),
+            ledger::tts_usd(&fallback.id().provider_id, text.chars().count()),
         )?;
-        let clip = match speech.tts.speak(text).await {
-            Ok(clip) => Ok(clip),
-            Err(error) => match &speech.fallback_tts {
-                Some(_) if speech.tts.is_subscription() => Err(error.to_string()),
-                Some(fallback) => {
-                    if !self.connected(fallback.as_ref()) {
-                        return Err("The fallback voice provider is no longer connected.".into());
-                    }
-                    self.pay(
-                        Kind::Tts,
-                        ledger::tts_usd(&fallback.id().provider_id, text.chars().count()),
-                    )?;
-                    fallback.speak(text).await.map_err(|e| e.to_string())
-                }
-                None => Err(error.to_string()),
-            },
-        }?;
-        if !matches!(clip.mime.as_str(), "audio/wav" | "audio/mpeg")
-            || clip.bytes.is_empty()
-            || clip.bytes.len() > MAX_AUDIO
-        {
-            return Err("The speech provider returned an unusable sentence clip.".into());
+        match fallback.speak(text).await {
+            Ok(clip) if playable(&clip, clip.bytes.len()) => Ok(clip),
+            Ok(_) | Err(_) => Err(unspoken),
         }
-        Ok(clip)
+    }
+
+    /// Notes what became of a sentence sent to the call's voice, for the turn
+    /// loop to read when the step is over ([`Voiced`]). A refusal stands for
+    /// the rest of the step; the budget is no refusal, since it ends the call.
+    fn voiced<T>(&self, id: &str, result: &Result<T, String>) {
+        let _ = self.change(id, |call| {
+            match result {
+                Ok(_) if matches!(call.voiced, Voiced::Silent) => call.voiced = Voiced::Spoke,
+                Err(error) if error != BUDGET_ERROR => {
+                    call.voiced = Voiced::Refused(error.clone());
+                }
+                _ => {}
+            }
+            Ok(())
+        });
     }
 
     /// Speaks a line at once, kept as the call's own on a direct call's
@@ -127,54 +158,184 @@ impl Calls {
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Result<(), String> {
-        let mut failure = None;
-        let mut speech = None;
-        let mut index = 0;
-        while let Some(sentence) = answers.recv().await {
-            let sentence = sentence.trim();
-            if spoken::speech_text(sentence).is_empty() {
-                continue;
-            }
-            let (line, text) = lock(reply).add(sentence);
-            self.emit(
-                id,
-                VoiceEvent::Said {
-                    id: line.clone(),
-                    text,
-                },
-            );
-            if failure.is_some()
-                || interrupted.is_cancelled()
-                || ended.is_cancelled()
-                || self.fronted(id)
-            {
-                continue;
-            }
-            if speech.is_none() {
-                self.speaking(id, interrupted);
-                let services = self.speech_for(id).and_then(|services| {
-                    Ok((services, self.change(id, |call| Ok(call.stream_audio))?))
-                });
-                match services {
-                    Ok(services) => speech = Some(services),
-                    Err(error) => {
-                        failure = Some(error);
-                        continue;
-                    }
+        type SynthFuture<'a> =
+            Pin<Box<dyn Future<Output = (String, String, Result<Clip, String>)> + Send + 'a>>;
+        let mut failure: Option<String> = None;
+        let mut speech: Option<(CallSpeech, bool)> = None;
+        let mut index = 0u32;
+        let mut in_flight: FuturesOrdered<SynthFuture<'_>> = FuturesOrdered::new();
+        let mut pending_said: VecDeque<Option<(String, String)>> = VecDeque::new();
+        let mut answers_closed = false;
+        // Whether this reply holds the call in `speaking`: from its first
+        // sentence said aloud until it has nothing more in flight ([`Self::paused`]).
+        let mut aloud = false;
+
+        let flush_pending_said = |pending: &mut VecDeque<Option<(String, String)>>| {
+            while let Some(entry) = pending.pop_front() {
+                if let Some((said_id, said_text)) = entry {
+                    self.emit(
+                        id,
+                        VoiceEvent::Said {
+                            id: said_id,
+                            text: said_text,
+                        },
+                    );
                 }
             }
-            let (services, streaming) = speech.as_ref().expect("resolved above");
-            let said = Line {
-                call: id,
-                id: &line,
-                interrupted,
-                ended,
-            };
-            if let Err(error) = self
-                .speak_sentence(&said, services, *streaming, sentence, &mut index, false)
-                .await
-            {
-                failure = Some(error);
+        };
+
+        loop {
+            if interrupted.is_cancelled() || ended.is_cancelled() || failure.is_some() {
+                flush_pending_said(&mut pending_said);
+                in_flight.clear();
+            }
+            if answers_closed && in_flight.is_empty() {
+                break;
+            }
+            // Every sentence the reply had so far is synthesised and sent,
+            // and no more has come: what is left of it may be long in coming.
+            if aloud && in_flight.is_empty() && answers.is_empty() && self.paused(id) {
+                aloud = false;
+            }
+            let can_poll_tts = !in_flight.is_empty();
+            let can_recv = !answers_closed
+                && (in_flight.len() < MAX_TTS_IN_FLIGHT
+                    || failure.is_some()
+                    || interrupted.is_cancelled()
+                    || ended.is_cancelled());
+
+            tokio::select! {
+                biased;
+                () = interrupted.cancelled(), if can_poll_tts => {
+                    flush_pending_said(&mut pending_said);
+                    in_flight.clear();
+                }
+                () = ended.cancelled(), if can_poll_tts => {
+                    flush_pending_said(&mut pending_said);
+                    in_flight.clear();
+                }
+                Some((line, written, result)) = in_flight.next(), if can_poll_tts => {
+                    self.voiced(id, &result);
+                    if let Some(Some((said_id, said_text))) = pending_said.pop_front() {
+                        self.emit(
+                            id,
+                            VoiceEvent::Said {
+                                id: said_id,
+                                text: said_text,
+                            },
+                        );
+                    }
+                    match result {
+                        Ok(clip) => {
+                            if !interrupted.is_cancelled() && !ended.is_cancelled() {
+                                self.clip(id, &line, index, false, &clip, Some(interrupted), Words::sentence(&written));
+                                index += 1;
+                            }
+                        }
+                        Err(error) => {
+                            failure = Some(error);
+                            flush_pending_said(&mut pending_said);
+                            in_flight.clear();
+                        }
+                    }
+                }
+                received = answers.recv(), if can_recv => {
+                    let Some(sentence) = received else {
+                        answers_closed = true;
+                        continue;
+                    };
+                    let sentence = sentence.trim();
+                    if spoken::speech_text(sentence).is_empty() {
+                        continue;
+                    }
+                    let (line, text) = lock(reply).add(sentence);
+                    if failure.is_some()
+                        || interrupted.is_cancelled()
+                        || ended.is_cancelled()
+                        || self.fronted(id)
+                    {
+                        self.emit(
+                            id,
+                            VoiceEvent::Said {
+                                id: line,
+                                text,
+                            },
+                        );
+                        continue;
+                    }
+                    if !aloud {
+                        self.speaking(id, interrupted);
+                        aloud = true;
+                    }
+                    if speech.is_none() {
+                        let services = self.speech_for(id).and_then(|services| {
+                            Ok((services, self.change(id, |call| Ok(call.stream_audio))?))
+                        });
+                        match services {
+                            Ok(services) => speech = Some(services),
+                            Err(error) => {
+                                self.emit(
+                                    id,
+                                    VoiceEvent::Said {
+                                        id: line,
+                                        text,
+                                    },
+                                );
+                                failure = Some(error);
+                                continue;
+                            }
+                        }
+                    }
+                    let (services, streaming) = speech.as_ref().expect("resolved above");
+                    let _ = self.change(id, |call| {
+                        if let Some(timing) = &mut call.turn_timing {
+                            timing.mark_tts_started();
+                        }
+                        Ok(())
+                    });
+                    if *streaming && services.tts.streams_chunks() {
+                        self.emit(
+                            id,
+                            VoiceEvent::Said {
+                                id: line.clone(),
+                                text,
+                            },
+                        );
+                        let said = Line {
+                            call: id,
+                            id: &line,
+                            interrupted,
+                            ended,
+                        };
+                        if let Err(error) = self
+                            .speak_sentence(&said, services, true, sentence, &mut index, false)
+                            .await
+                        {
+                            failure = Some(error);
+                        }
+                    } else {
+                        if in_flight.is_empty() {
+                            self.emit(
+                                id,
+                                VoiceEvent::Said {
+                                    id: line.clone(),
+                                    text,
+                                },
+                            );
+                            pending_said.push_back(None);
+                        } else {
+                            // Keep live transcript aligned with clip order while synthesis overlaps.
+                            pending_said.push_back(Some((line.clone(), text)));
+                        }
+                        let services = services.clone();
+                        let written = sentence.to_string();
+                        let clean = spoken::speech_text(sentence);
+                        in_flight.push_back(Box::pin(async move {
+                            let result = self.synthesize(&services, &clean).await;
+                            (line, written, result)
+                        }));
+                    }
+                }
             }
         }
         if failure.is_none() && index > 0 && !interrupted.is_cancelled() && !ended.is_cancelled() {
@@ -189,6 +350,7 @@ impl Calls {
                     bytes: Vec::new(),
                 },
                 Some(interrupted),
+                Words::None,
             );
         }
         failure.map_or(Ok(()), Err)
@@ -204,6 +366,27 @@ impl Calls {
         });
     }
 
+    /// A teammate's reply on a Turn by turn call has said all it has for
+    /// now: every sentence it had is synthesised and sent, though the reply
+    /// or its turn is still open (a written half, a last tool call, the
+    /// pointer to the chat written once the reply is whole). The call stops
+    /// speaking and rests, `thinking` with `listening: true` while the turn
+    /// is open, so the window listens as soon as what was sent has played;
+    /// more of the reply makes it speak again. Answers whether it did. A
+    /// desk call's reply, which answers the person's own turn, and a live
+    /// call, whose front speaks, are left as they are.
+    fn paused(&self, id: &str) -> bool {
+        self.change(id, |call| {
+            let pause =
+                call.state == VoiceState::Speaking && call.target.is_some() && call.front.is_none();
+            if pause {
+                call.state(call.resting(), None);
+            }
+            Ok(pause)
+        })
+        .unwrap_or(false)
+    }
+
     /// One sentence of `line`, sent as its next clip or clips from `index`.
     async fn speak_sentence(
         &self,
@@ -214,18 +397,25 @@ impl Calls {
         index: &mut u32,
         last: bool,
     ) -> Result<(), String> {
+        let written = sentence;
         let sentence = &spoken::speech_text(sentence);
         if streaming {
             return tokio::select! {
                 () = line.interrupted.cancelled() => Ok(()),
                 () = line.ended.cancelled() => Ok(()),
-                result = self.synthesize_stream(line, speech, sentence, index, last) => result,
+                result = self.synthesize_stream(line, speech, written, index, last) => {
+                    self.voiced(line.call, &result);
+                    result
+                }
             };
         }
         let clip = tokio::select! {
             () = line.interrupted.cancelled() => return Ok(()),
             () = line.ended.cancelled() => return Ok(()),
-            clip = self.synthesize(speech, sentence) => clip?,
+            clip = self.synthesize(speech, sentence) => {
+                self.voiced(line.call, &clip);
+                clip?
+            }
         };
         // A hold/interrupt can arrive at the same time as the provider.
         if line.interrupted.is_cancelled() || line.ended.is_cancelled() {
@@ -238,19 +428,23 @@ impl Calls {
             last,
             &clip,
             Some(line.interrupted),
+            Words::sentence(written),
         );
         *index += 1;
         Ok(())
     }
 
+    /// One sentence, `written` as the reply has it, said as the voice
+    /// streams it.
     async fn synthesize_stream(
         &self,
         line: &Line<'_>,
         services: &CallSpeech,
-        text: &str,
+        written: &str,
         index: &mut u32,
         final_sentence: bool,
     ) -> Result<(), String> {
+        let text = &spoken::speech_text(written);
         let Line {
             call: id,
             id: line,
@@ -260,10 +454,11 @@ impl Calls {
         if interrupted.is_cancelled() {
             return Ok(());
         }
-        self.pay(
-            Kind::Tts,
-            ledger::tts_usd(&services.tts.id().provider_id, text.chars().count()),
-        )?;
+        let provider = services.tts.id().provider_id;
+        self.pay(Kind::Tts, ledger::tts_usd(&provider, text.chars().count()))?;
+        let unusable = || SpeechError::Malformed {
+            provider_id: provider.clone(),
+        };
         let (output, chunks) = mpsc::channel(4);
         let produce = services.tts.speak_chunks(text, output);
         let mut published = false;
@@ -272,17 +467,24 @@ impl Calls {
             let mut bytes = 0;
             let mut finished = false;
             while let Some(chunk) = chunks.recv().await {
-                if finished {
-                    return Err("The speech provider sent audio after its final chunk.".to_string());
-                }
                 let clip = chunk.clip;
                 bytes += clip.bytes.len();
-                if !matches!(clip.mime.as_str(), "audio/wav" | "audio/mpeg")
-                    || clip.bytes.is_empty()
-                    || bytes > MAX_AUDIO
-                {
-                    return Err("The speech provider returned unusable audio.".to_string());
+                // Audio after the final chunk is as unusable as the wrong kind.
+                if finished || !playable(&clip, bytes) {
+                    return Err(unusable());
                 }
+                let words = if published {
+                    Words::More {
+                        ends: chunk.final_chunk,
+                        marks: &chunk.marks,
+                    }
+                } else {
+                    Words::Sentence {
+                        written,
+                        whole: chunk.final_chunk,
+                        marks: &chunk.marks,
+                    }
+                };
                 self.clip(
                     id,
                     line,
@@ -290,64 +492,79 @@ impl Calls {
                     final_sentence && chunk.final_chunk,
                     &clip,
                     Some(interrupted),
+                    words,
                 );
                 *index += 1;
                 published = true;
                 finished = chunk.final_chunk;
             }
-            if finished {
-                Ok(())
-            } else {
-                Err("The speech provider ended before its final audio chunk.".to_string())
-            }
+            if finished { Ok(()) } else { Err(unusable()) }
         };
         let attempted = match tokio::time::timeout(Duration::from_secs(30), async {
             tokio::join!(produce, consume)
         })
         .await
         {
-            Ok((produced, consumed)) => consumed.and(produced.map_err(|e| e.to_string())),
-            Err(_) => Err("The speech provider timed out.".to_string()),
+            // A provider that refused also leaves the sound unfinished: the
+            // refusal is the reason, unless it only stopped because the
+            // unusable sound was turned away.
+            Ok((Err(refused), _)) if refused != SpeechError::Cancelled => Err(refused),
+            Ok((produced, consumed)) => consumed.and(produced),
+            Err(_) => Err(SpeechError::Unreachable {
+                provider_id: provider.clone(),
+            }),
         };
-        if attempted.is_ok() || interrupted.is_cancelled() {
+        let Err(error) = attempted else {
+            return Ok(());
+        };
+        if interrupted.is_cancelled() {
             return Ok(());
         }
+        let unspoken = error.unspoken(&provider);
         // A replacement after audible output would repeat words. Only an attempt
         // that produced no usable chunks may use the configured paid fallback.
-        if !published
-            && !services.tts.is_subscription()
-            && let Some(fallback) = &services.fallback_tts
-        {
-            if interrupted.is_cancelled() {
-                return Ok(());
-            }
-            if !self.connected(fallback.as_ref()) {
-                return Err("The fallback voice provider is no longer connected.".into());
-            }
-            self.pay(
-                Kind::Tts,
-                ledger::tts_usd(&fallback.id().provider_id, text.chars().count()),
-            )?;
-            if interrupted.is_cancelled() {
-                return Ok(());
-            }
-            let clip = tokio::time::timeout(Duration::from_secs(30), fallback.speak(text))
-                .await
-                .map_err(|_| "The fallback speech provider timed out.".to_string())?
-                .map_err(|e| e.to_string())?;
-            if !matches!(clip.mime.as_str(), "audio/wav" | "audio/mpeg")
-                || clip.bytes.is_empty()
-                || clip.bytes.len() > MAX_AUDIO
-            {
-                return Err("The speech provider returned unusable audio.".into());
-            }
-            self.clip(id, line, *index, final_sentence, &clip, Some(interrupted));
-            *index += 1;
+        let Some(fallback) = services
+            .fallback_tts
+            .as_ref()
+            .filter(|_| !published && !services.tts.is_subscription())
+        else {
+            return Err(unspoken);
+        };
+        if !self.connected(fallback.as_ref()) {
+            return Err(unspoken);
+        }
+        self.pay(
+            Kind::Tts,
+            ledger::tts_usd(&fallback.id().provider_id, text.chars().count()),
+        )?;
+        if interrupted.is_cancelled() {
             return Ok(());
         }
-        attempted
+        match tokio::time::timeout(Duration::from_secs(30), fallback.speak(text)).await {
+            Ok(Ok(clip)) if playable(&clip, clip.bytes.len()) => {
+                self.clip(
+                    id,
+                    line,
+                    *index,
+                    final_sentence,
+                    &clip,
+                    Some(interrupted),
+                    Words::sentence(written),
+                );
+                *index += 1;
+                Ok(())
+            }
+            _ => Err(unspoken),
+        }
     }
 
+    /// Sends clip `index` of `line`, carrying `words`, unless the call is
+    /// held or the line was cut; the call keeps what it sent, to place a
+    /// cut in it later ([`super::heard`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a clip is sent from five places, each knowing a different part of it"
+    )]
     pub(super) fn clip(
         &self,
         id: &str,
@@ -356,14 +573,20 @@ impl Calls {
         last: bool,
         clip: &Clip,
         interrupted: Option<&CancellationToken>,
+        words: Words<'_>,
     ) {
-        let _ = self.change(id, |call| {
+        let length = clip
+            .wav_length()
+            .and_then(|length| u32::try_from(length.as_millis()).ok());
+        let telemetry = self.change(id, |call| {
             if call.state != VoiceState::Held
                 && !interrupted.is_some_and(CancellationToken::is_cancelled)
             {
                 if !clip.bytes.is_empty() {
+                    let now = tokio::time::Instant::now();
                     call.waiting_sound = true;
-                    call.feedback_at = Some(tokio::time::Instant::now());
+                    call.last_spoken_at = Some(now);
+                    call.feedback_at = Some(now);
                 }
                 let sent = call.events.send(VoiceEvent::Clip {
                     id: line.into(),
@@ -372,24 +595,67 @@ impl Calls {
                     mime_type: clip.mime.clone(),
                     data: STANDARD.encode(&clip.bytes),
                 });
+                call.speech_line.sent(line, index, last, words, length);
+                // The desk's acknowledgement and its line on what the
+                // teammate is doing are not the teammate's first word, which
+                // the turn's timing line waits for.
                 if sent.is_ok()
+                    && !clip.bytes.is_empty()
+                    && call.ack_line.as_deref() != Some(line)
+                    && call.progress.line.as_deref() != Some(line)
                     && let Some(started) = call.first_clip_started.take()
                 {
-                    eprintln!(
-                        "[voice] utterance to first clip call={} seq={}: {}ms",
-                        call.id,
+                    if let Some(why) = call.progress.unsaid(call.seq) {
+                        super::progress::skipped(&call.id, why);
+                    }
+                    let mut timing = call
+                        .turn_timing
+                        .take()
+                        .unwrap_or_else(|| super::TurnTiming::start(started, None));
+                    if let Some(ready) = call.session_ready.take() {
+                        timing.first_of_call(ready);
+                    }
+                    if let Some(spoken) = timing.llm_spoken() {
+                        call.last_llm_spoken = Some(spoken);
+                    }
+                    return Ok(Some((
+                        call.id.clone(),
                         call.seq.unwrap_or_default(),
-                        started.elapsed().as_millis()
-                    );
+                        timing,
+                        call.target.clone(),
+                        call.speech_services.tts.id(),
+                    )));
                 }
             }
-            Ok(())
+            Ok(None)
         });
+        if let Ok(Some((call_id, seq, timing, target, tts_id))) = telemetry {
+            let model = target.as_deref().map(|persona| self.writer(persona));
+            eprintln!(
+                "{}",
+                timing.format_line(
+                    std::time::Instant::now(),
+                    &call_id,
+                    seq,
+                    model.as_deref(),
+                    &tts_id
+                )
+            );
+        }
     }
 }
 
+/// Whether a clip is one the clients can play: a kind they take, some
+/// sound, and with `bytes` of the line's sound so far, not too much.
+pub(super) fn playable(clip: &Clip, bytes: usize) -> bool {
+    matches!(clip.mime.as_str(), "audio/wav" | "audio/mpeg")
+        && !clip.bytes.is_empty()
+        && bytes <= MAX_AUDIO
+}
+
 /// The call to `persona` a line of its session belongs to: one still going
-/// on which the line's turn, or a later one, was said.
+/// on which the line's turn, or a later one, was said. A live front can
+/// receive work back without ever having started a numbered pipeline turn.
 pub(super) fn calling<'a>(
     calls: &'a mut VecDeque<Call>,
     persona: &str,
@@ -400,7 +666,10 @@ pub(super) fn calling<'a>(
             && call.id == origin.call_id
             && call.state != VoiceState::Ended
             && call.target.as_deref() == Some(persona)
-            && call.seq.is_some_and(|seq| origin.seq <= seq)
+            && call.seq.map_or_else(
+                || origin.front && call.front.is_some() && origin.seq == 0,
+                |seq| origin.seq <= seq,
+            )
     })
 }
 

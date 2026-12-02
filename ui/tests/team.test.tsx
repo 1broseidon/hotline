@@ -74,8 +74,9 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 				onEdit={() => {}}
 				onDelete={() => {}}
 				onPin={() => {}}
+				onArrange={() => {}}
 				onLead={() => {}}
-				onAddDesk={() => {}}
+
 				onNew={() => {}}
 				settings={null}
 				search={null}
@@ -85,21 +86,21 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 	const labels = () => [...container.querySelectorAll("[data-teammate-row]")].map((row) => row.getAttribute("aria-label"));
 	try {
 		await act(async () => render());
-		expect(labels()).toEqual(["LOU · grizzly, unread", "CLEMENTINE · This computer", "WREN · lab, unread, unreachable"]);
+		expect(labels()).toEqual(["LOU · grizzly, unread", "CLEMENTINE", "WREN · lab, unread, unreachable"]);
 		expect(container.querySelector('[aria-label="WREN · lab, unread, unreachable"]')!.hasAttribute("data-offline")).toBe(true);
 		await act(async () => {
 			(container.querySelector('[aria-label="LOU · grizzly, unread"]') as unknown as HTMLElement).click();
-			(container.querySelector('[aria-label="CLEMENTINE · This computer"]') as unknown as HTMLElement).click();
+			(container.querySelector('[aria-label="CLEMENTINE"]') as unknown as HTMLElement).click();
 		});
 		expect(picked).toEqual([
 			["lou", "grizzly"],
 			["clementine", undefined],
 		]);
-		// Narrowed to one desk, the rail lists that desk's teammates alone and never swaps the window.
+		// One list of every computer's teammates, as the phone's is: nothing narrows it to one
+		// computer, a choice an earlier build kept is ignored, and no selector stands over the list.
 		await act(async () => setDeskFilter("grizzly"));
-		expect(labels()).toEqual(["LOU · grizzly, unread"]);
-		await act(async () => setDeskFilter(null));
 		expect(labels()).toHaveLength(3);
+		expect(container.querySelector(".account-name, [aria-label='Desks']")).toBeNull();
 	} finally {
 		await act(async () => {
 			root.unmount();
@@ -134,8 +135,9 @@ test("in the faces-only rail a face grows out over its own row to the right: the
 					onEdit={() => {}}
 					onDelete={() => {}}
 					onPin={() => {}}
+					onArrange={() => {}}
 					onLead={() => {}}
-					onAddDesk={() => {}}
+
 					onNew={() => {}}
 					compact
 					settings={null}

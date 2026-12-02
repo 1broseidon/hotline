@@ -35,7 +35,7 @@ module map itself is [development.md](development.md#layout).
   `cargo test -p hotline-contract` writes.
 - `hotline-support` is the other leaf: the utilities that hold no Hotline
   state (`credentials`, `paths`, `room_lock`, `log_file`, `images`,
-  `thumbs`, `fence`, `process_windows`). It depends on no Hotline crate, not
+  `thumbs`, `fence`, `process`, `process_windows`). It depends on no Hotline crate, not
   even `hotline-contract`, and `hotline-core` re-exports each module under
   its old name, so `crate::paths` still holds there.
 - `hotline-store` is what is kept on disk and rebuilt from it: `log`,
@@ -152,9 +152,10 @@ module map itself is [development.md](development.md#layout).
 - Scratch space is a `tempfile::TempDir`.
 - An opt-in test is `#[ignore = "needs …"]`, never an early return, so a
   skipped test shows as skipped. A missing tool fails by name.
-- `docs/security.md` cites only tests that exist. Renaming a cited test, or
-  changing what it asserts, updates the row in the same commit; precheck
-  refuses a cited test that is not in the file it names.
+- `docs/security.md` and `docs/contract/phone.md` cite only tests that
+  exist. Renaming a cited test, or changing what it asserts, updates the row
+  in the same commit; precheck refuses a cited test that is not in the file
+  it names.
 - In the window, `ui/tests/` stays flat. A `.ts` test is pure and a `.tsx`
   test uses the DOM, through the one `tests/dom.ts`. The tests are
   typechecked.
@@ -207,6 +208,21 @@ module map itself is [development.md](development.md#layout).
   reason goes away. `#[allow(lint, reason = "…")]` is only for code compiled
   into several binaries that use different parts of it, or code whose use
   depends on `cfg`. Every suppression has a reason.
+- A child process is made by `hotline_support::process::command` (tokio) or
+  `std_command` (std), which set `CREATE_NO_WINDOW` on Windows: without it a
+  console program started from the windowed app opens a console window, as
+  the 0.50 update check and ssh pairing did. `clippy.toml` refuses
+  `Command::new` (`disallowed_methods`, denied in the workspace), so this is
+  the compiler's rule, not a convention. A child held in a kill-on-close job
+  is made there too, then given `process_windows::prepare`. Code that never
+  builds for Windows, a build script and the `hotline` CLI (a console
+  program, whose children share its console) carry
+  `#[expect(clippy::disallowed_methods, reason = "…")]`. Tests start
+  processes freely: each crate whose tests spawn has
+  `#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "…"))]` in its
+  root, and each integration-test root that spawns a plain `#![allow]`; an
+  `allow`, because whether a crate's tests spawn at all depends on the
+  platform.
 - `too_many_arguments` is fixed by grouping values that already travel
   together, not by adding a layer.
 - Generated output is never lint-fixed by hand.

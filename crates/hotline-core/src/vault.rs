@@ -3,7 +3,7 @@
 //! login directories, read and written by Rig through Hotline's store
 //! ([`crate::providers::rig_login`]).
 
-use crate::contract::{Credential, CredentialKind};
+use crate::contract::{ConfigChoice, Credential, CredentialKind};
 use crate::credentials::{CredentialFile, CredentialFiles, SecretStore};
 use crate::log::{Log, StreamId};
 use crate::mcp::McpOAuthRegistration;
@@ -24,9 +24,11 @@ use tokio::sync::Mutex as AsyncMutex;
 mod launch;
 mod models;
 use models::ModelSources;
+mod services;
 mod shared;
 mod web_search;
 
+pub use services::{resolve as resolve_used_with, services, stand_in_prefix};
 pub use shared::{StoredSecret, check_rp_id, check_secret_name, check_site};
 
 /// The store a desk and its vault keep secrets in: the OS one, and in this
@@ -401,6 +403,11 @@ impl Vault {
         self.connections().remove(provider_id)
     }
 
+    /// Every usable account with its auth, in the order they were created.
+    pub(crate) fn accounts(&self) -> Vec<(Credential, ProviderAuth)> {
+        self.accounts_from(&self.log.load(&StreamId::Room))
+    }
+
     fn connections(&self) -> HashMap<String, (Credential, ProviderAuth)> {
         self.connections_from(&self.log.load(&StreamId::Room))
     }
@@ -576,10 +583,29 @@ impl Vault {
                 kind: credential.credential_kind,
                 shared,
             };
+            // A model this account's listing gives a speed tier says so,
+            // and which speeds, for the menu of a teammate at rest: the row
+            // its session would offer. Every other says nothing.
+            let speedy: HashMap<String, Vec<ConfigChoice>> = sources
+                .discovered
+                .get(&credential.id)
+                .cloned()
+                .flatten()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|listed| {
+                    let speeds = crate::driver::rig::speed_choices(&listed.tiers)?;
+                    Some((format!("{provider}/{}", listed.id), speeds))
+                })
+                .collect();
             by_provider
                 .entry(provider)
                 .or_default()
                 .extend(choices.into_iter().map(|mut choice| {
+                    if let Some(speeds) = speedy.get(&choice.id) {
+                        choice.fast = Some(true);
+                        choice.speeds = Some(speeds.clone());
+                    }
                     if shared {
                         choice.id = crate::models::on_account(&choice.id, &account.id);
                     }
@@ -625,12 +651,60 @@ impl Vault {
         self.model_sources().model_metadata()
     }
 
+    /// The effort levels a model offers on the account its id names, else
+    /// on its provider's default account: the levels that account's last
+    /// listing gave the model, else the snapshot's
+    /// ([`crate::models::efforts`]). A listing is kept per account, so each
+    /// ChatGPT sign-in offers what its own listing said, and a restart reads
+    /// the kept listing before the next one.
+    pub(crate) fn efforts(&self, model_id: &str) -> Vec<String> {
+        self.listed(model_id)
+            .map(|listed| listed.efforts)
+            .filter(|levels| !levels.is_empty())
+            .unwrap_or_else(|| crate::models::efforts(&crate::models::base_id(model_id)))
+    }
+
+    /// The speed tiers besides Standard a model offers on the account its
+    /// id names, else on its provider's default account, by the ids a
+    /// request sends: those Hotline Agent offers
+    /// ([`crate::driver::rig::offered_tiers`]) of what that account's last
+    /// listing gave the model. The snapshot names none, so a model
+    /// no listing speaks of runs at Standard alone, as does every provider
+    /// but ChatGPT.
+    pub(crate) fn tiers(&self, model_id: &str) -> Vec<String> {
+        self.listed(model_id)
+            .map(|listed| crate::driver::rig::offered_tiers(&listed.tiers))
+            .unwrap_or_default()
+    }
+
+    /// The model as the account its id names, else its provider's default
+    /// account, last listed it.
+    fn listed(&self, model_id: &str) -> Option<ListedModel> {
+        let (base, account) = crate::models::split_account(model_id);
+        let (provider, model) = base.split_once('/')?;
+        let accounts = self.accounts_from(&self.log.load(&StreamId::Room));
+        let (credential, _) = match account {
+            Some(account) => accounts.into_iter().find(|(credential, _)| {
+                credential.id == account && credential.provider_id == provider
+            })?,
+            None => Self::defaults(accounts).remove(provider)?,
+        };
+        self.read_discovery(&credential.id)?
+            .into_iter()
+            .find(|listed| listed.id == model)
+    }
+
     pub(crate) fn read_discovery(&self, credential_id: &str) -> Option<Vec<ListedModel>> {
         let dir = self.checked_model_directory(credential_id).ok()?;
         if let Ok(bytes) = read_model_file(&dir.join("discovery.json"))
-            && let Ok(models) = serde_json::from_slice::<Vec<ListedModel>>(&bytes)
+            && let Ok(mut models) = serde_json::from_slice::<Vec<ListedModel>>(&bytes)
             && discovery::validate(&models).is_ok()
         {
+            for model in &mut models {
+                model
+                    .efforts
+                    .retain(|level| crate::providers::chatgpt::offered_by_hotline(level));
+            }
             return Some(models);
         }
         // Pre-discovery releases wrote only ids. Reading that file never
@@ -645,6 +719,8 @@ impl Vault {
                     name: None,
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 })
                 .collect(),
         )
@@ -1323,6 +1399,8 @@ mod tests {
             name: None,
             context_limit: None,
             output_limit: None,
+            efforts: Vec::new(),
+            tiers: Vec::new(),
         }
     }
 
@@ -1385,6 +1463,233 @@ mod tests {
             vault
                 .cache_discovery(&second.id, &[listed("stale-result")])
                 .is_err()
+        );
+    }
+
+    /// A ChatGPT sign-in's listing names each model's effort levels, and
+    /// those are the levels the desk offers for it: for a model the snapshot
+    /// never heard of, over the snapshot's own when the two differ, on the
+    /// account the id names, and after the desk opens again. A model the
+    /// listing gave no levels keeps the snapshot's.
+    #[test]
+    fn listed_effort_levels_win_per_account_and_survive_a_reopen() {
+        let root = scratch("listed-efforts");
+        let vault = Vault::open(&root, Log::open(&root)).unwrap();
+        let levels = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let with = |id: &str, efforts: Vec<String>| ListedModel {
+            efforts,
+            ..listed(id)
+        };
+        let login = |label: &str| {
+            let (id, _) = vault.begin_login().unwrap();
+            vault.finish_login(&id, "openai-codex", label).unwrap();
+            id
+        };
+        let first = login("Work");
+        let second = login("Personal");
+        let sol = levels(&["low", "medium", "high", "xhigh", "max", "ultra"]);
+        // What Hotline Agent offers of them: `ultra` is the Codex harness's.
+        let offered = levels(&["low", "medium", "high", "xhigh", "max"]);
+        vault
+            .cache_discovery(
+                &first,
+                &[
+                    with("gpt-6.2-sol", sol.clone()),
+                    with("gpt-6-sol", sol),
+                    listed("gpt-6-luna"),
+                ],
+            )
+            .unwrap();
+        vault
+            .cache_discovery(&second, &[with("gpt-6.2-sol", levels(&["low", "high"]))])
+            .unwrap();
+
+        let snapshot_sol = crate::models::efforts("openai-codex/gpt-6-sol");
+        assert!(
+            snapshot_sol.contains(&"none".to_string())
+                && !snapshot_sol.contains(&"ultra".to_string())
+        );
+        assert_eq!(
+            crate::models::efforts("openai-codex/gpt-6.2-sol"),
+            [] as [String; 0]
+        );
+        let expect = |vault: &Vault| {
+            assert_eq!(vault.efforts("openai-codex/gpt-6.2-sol"), offered);
+            assert_eq!(
+                vault.efforts("openai-codex/gpt-6-sol"),
+                offered,
+                "the listing wins, less the harness's own level"
+            );
+            assert_eq!(
+                vault.efforts("openai-codex/gpt-6-luna"),
+                crate::models::efforts("openai-codex/gpt-6-luna"),
+                "no levels listed: the snapshot's"
+            );
+            assert_eq!(
+                vault.efforts(&format!("openai-codex#{first}/gpt-6.2-sol")),
+                offered
+            );
+            assert_eq!(
+                vault.efforts(&format!("openai-codex#{second}/gpt-6.2-sol")),
+                ["low", "high"]
+            );
+            assert_eq!(
+                vault.model_metadata()["openai-codex/gpt-6.2-sol"]
+                    .efforts
+                    .as_ref(),
+                Some(&offered)
+            );
+        };
+        expect(&vault);
+        drop(vault);
+        let reopened = Vault::open(&root, Log::open(&root)).unwrap();
+        expect(&reopened);
+
+        // A listing kept by a desk before levels were listed still reads.
+        fs::write(
+            reopened.login_dir(&first).join("discovery.json"),
+            br#"[{"id":"gpt-6-sol","name":"GPT-6-Sol"}]"#,
+        )
+        .unwrap();
+        assert_eq!(reopened.account_models()["openai-codex"], ["gpt-6-sol"]);
+        assert_eq!(reopened.efforts("openai-codex/gpt-6-sol"), snapshot_sol);
+        // Other providers read the snapshot, as before.
+        let key = reopened.create("anthropic", "Key", "test-key").unwrap();
+        reopened
+            .cache_discovery(&key.id, &[listed("claude-x")])
+            .unwrap();
+        let known = crate::models::bundled().providers["anthropic"]
+            .models
+            .keys()
+            .next()
+            .unwrap();
+        assert_eq!(
+            reopened.efforts(&format!("anthropic/{known}")),
+            crate::models::efforts(&format!("anthropic/{known}"))
+        );
+    }
+
+    /// A ChatGPT sign-in's listing names each model's speed tiers, kept
+    /// with the listing beside its levels: each account offers what its own
+    /// listing said (Ultrafast on one, Fast alone on another), after the
+    /// desk opens again, and the menu of a teammate at rest is told which
+    /// models have one. A file kept with levels alone, or with neither, reads
+    /// as Standard alone; a tier the desk does not offer is kept and not
+    /// offered; another provider has none.
+    #[test]
+    fn listed_speed_tiers_are_per_account_and_survive_a_reopen() {
+        let root = scratch("listed-tiers");
+        let vault = Vault::open(&root, Log::open(&root)).unwrap();
+        let owned = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let with = |id: &str, tiers: &[&str]| ListedModel {
+            efforts: owned(&["low", "high"]),
+            tiers: owned(tiers),
+            ..listed(id)
+        };
+        let login = |label: &str| {
+            let (id, _) = vault.begin_login().unwrap();
+            vault.finish_login(&id, "openai-codex", label).unwrap();
+            id
+        };
+        let big = login("Pro");
+        let small = login("Plus");
+        vault
+            .cache_discovery(
+                &big,
+                &[
+                    with("gpt-6.2-sol", &["priority", "ultrafast"]),
+                    with("gpt-6-sol", &["flex", "priority"]),
+                    with("gpt-daybreak-blue-latest", &[]),
+                ],
+            )
+            .unwrap();
+        vault
+            .cache_discovery(&small, &[with("gpt-6.2-sol", &["priority"])])
+            .unwrap();
+
+        let expect = |vault: &Vault| {
+            let on = |account: &str, model: &str| {
+                vault.tiers(&format!("openai-codex#{account}/{model}"))
+            };
+            assert_eq!(on(&big, "gpt-6.2-sol"), ["priority", "ultrafast"]);
+            assert_eq!(on(&small, "gpt-6.2-sol"), ["priority"]);
+            assert_eq!(on(&big, "gpt-6-sol"), ["priority"], "flex is not offered");
+            assert_eq!(on(&big, "gpt-daybreak-blue-latest"), [] as [String; 0]);
+            assert_eq!(on(&big, "gpt-unlisted"), [] as [String; 0]);
+            assert_eq!(
+                vault.tiers("openai-codex/gpt-6.2-sol"),
+                ["priority", "ultrafast"],
+                "the default account's"
+            );
+            // The levels beside them are read as they were.
+            assert_eq!(
+                vault.efforts(&format!("openai-codex#{small}/gpt-6.2-sol")),
+                ["low", "high"]
+            );
+            // And the row each would offer, by the row's ids.
+            let fast: Vec<(String, Option<bool>, Option<Vec<String>>)> = vault
+                .model_choices()
+                .into_iter()
+                .map(|choice| {
+                    let speeds = choice
+                        .speeds
+                        .map(|speeds| speeds.into_iter().map(|speed| speed.id).collect());
+                    (choice.id, choice.fast, speeds)
+                })
+                .collect();
+            let three = Some(owned(&["off", "on", "ultrafast"]));
+            let two = Some(owned(&["off", "on"]));
+            for (id, said, speeds) in [
+                (format!("openai-codex#{big}/gpt-6.2-sol"), Some(true), three),
+                (
+                    format!("openai-codex#{big}/gpt-6-sol"),
+                    Some(true),
+                    two.clone(),
+                ),
+                (
+                    format!("openai-codex#{big}/gpt-daybreak-blue-latest"),
+                    None,
+                    None,
+                ),
+                (format!("openai-codex#{small}/gpt-6.2-sol"), Some(true), two),
+            ] {
+                assert!(fast.contains(&(id.clone(), said, speeds)), "{id}: {fast:?}");
+            }
+        };
+        expect(&vault);
+        drop(vault);
+        let reopened = Vault::open(&root, Log::open(&root)).unwrap();
+        expect(&reopened);
+
+        // Listings kept by the two releases before tiers still read.
+        for kept in [
+            br#"[{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","efforts":["low","high"]}]"#.as_slice(),
+            br#"[{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol"}]"#.as_slice(),
+        ] {
+            fs::write(reopened.login_dir(&small).join("discovery.json"), kept).unwrap();
+            let on_small = format!("openai-codex#{small}/gpt-6.2-sol");
+            assert!(
+                reopened
+                    .model_choices()
+                    .iter()
+                    .any(|choice| choice.id == on_small
+                        && choice.fast.is_none()
+                        && choice.speeds.is_none())
+            );
+            assert_eq!(reopened.tiers(&on_small), [] as [String; 0]);
+        }
+        // Another provider's models have no tiers, and say nothing of fast.
+        let key = reopened.create("anthropic", "Key", "test-key").unwrap();
+        reopened
+            .cache_discovery(&key.id, &[listed("claude-x")])
+            .unwrap();
+        assert_eq!(reopened.tiers("anthropic/claude-x"), [] as [String; 0]);
+        assert!(
+            reopened
+                .model_choices()
+                .iter()
+                .filter(|choice| choice.id.starts_with("anthropic"))
+                .all(|choice| choice.fast.is_none() && choice.speeds.is_none())
         );
     }
 

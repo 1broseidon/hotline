@@ -16,6 +16,9 @@ code implements them, are [wire.md](wire.md), [log.md](log.md) and
 - cargo-machete 0.9.2 and cargo-deny 0.20.2, for the dependency gates in
   `make check`: `cargo install --locked cargo-machete@0.9.2 cargo-deny@0.20.2`.
   Another version stops `make check` with that line; the Makefile says why.
+- cargo-nextest 0.9.152, which runs the Rust tests in `make check` and CI
+  ([The Rust tests](#the-rust-tests)):
+  `cargo install --locked cargo-nextest@0.9.152`. It is pinned the same way.
 - [Bun](https://bun.sh), for the window's install, typecheck, Vite, and
   production build.
 - On macOS, Xcode or its Command Line Tools: `build.rs` compiles the
@@ -57,6 +60,7 @@ crates/hotline-support/src/   the utilities that hold no Hotline state; a leaf c
   thumbs.rs                  smaller copies of pictures for a phone
   fence.rs                   the one fence around anything quoted out of a conversation
   log_file.rs                where the app's own lines go when nobody reads its output
+  process.rs                 where every child process is made, so none opens a console window on Windows
   process_windows.rs         a Windows child's kill-on-close job
 crates/hotline-store/src/     what is kept on disk and rebuilt from it; on the two leaves and nothing else
   log/                       streams: append, fold, segments, subscribe; tapes and threads
@@ -149,7 +153,7 @@ before anything is served.
 
 ```bash
 make dev        # the Tauri shell, Vite with hot reload, on .hotline-dev
-make check      # the window's typecheck, lint and tests, the dependency gates, the Python tests, cargo fmt, clippy -D warnings, cargo test
+make check      # the window's typecheck, lint and tests, the dependency gates, the Python tests, cargo fmt, clippy -D warnings, the Rust tests under nextest
 make verify     # the headless harnesses, driving the real core over the wire
 make precheck   # what CI's runners would fail, caught here; see Before pushing
 make build      # a release bundle under target/release/bundle (unsigned)
@@ -184,18 +188,27 @@ advisories licenses` (no advisory against `Cargo.lock` that `deny.toml`
 does not list with its review condition, and no crate under a license
 nobody reviewed), `scripts/window_licenses.py` (the same for the window's
 packages; [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) says what was
-reviewed) and `bun audit` in `ui/` (no advisory at all); the speech engine fetched and checked against its pinned hash;
-`scripts/security-citations` (every test `docs/security.md` cites is a `fn` in
+reviewed) and `bun audit` in `ui/` (no advisory at all, but the ones the Makefile's `BUN_AUDIT_IGNORE` names with their reasons); the speech engine fetched and checked against its pinned hash;
+`scripts/security-citations` (every test `docs/security.md` or
+`docs/contract/phone.md` cites is a `fn` in
 the file its row names); the Python tests under `scripts/` and
 `site/tests/`; `cargo fmt --all --check`; `cargo clippy --workspace
---all-targets -- -D warnings`; `cargo test --workspace`. A window that
-does not compile is a broken build however green the Rust is.
+--all-targets -- -D warnings`; `cargo nextest run --workspace`, then
+`cargo test -p hotline-contract` ([The Rust tests](#the-rust-tests)). A
+window that does not compile is a broken build however green the Rust is.
 
 `make verify` is `cargo test --workspace --test '*'`: the integration
 tests under `crates/hotline-core/tests/`, not the unit tests that live beside
-the code. `make check` already runs those unit tests as part of
-`cargo test --workspace`. The tests that talk to a real agent are skipped
-unless you set the env they name — see [The harness](#the-harness).
+the code. `make check` already runs those, and the unit tests, under
+nextest. The tests that talk to a real agent are skipped unless you set the
+env they name — see [The harness](#the-harness).
+
+`HOTLINE_TRACE_SENDS=1` on a desk run from a terminal writes one stderr line
+per person's line said to a teammate, with millisecond stamps from its arrival
+for the start gate (and who held it), a chapter's close and stop, the fresh
+start's parts, the marker and the line itself, and one line for each start no
+message is waiting in. `crates/hotline-core/src/session/send_trace.rs` says
+what each step is. Off, it costs nothing but a flag read.
 
 Two more variables are for development only. `HOTLINE_EXTRA_DESKS` adds
 desks to the window's list by endpoint: a JSON list of `{ "id", "name",
@@ -204,6 +217,47 @@ A malformed entry is skipped and said. `HOTLINE_DEV_SIGN_IDENTITY` picks
 the certificate `make dev` signs the debug binary with on macOS
 (`scripts/cargo-dev-sign`); without it the first "Apple Development"
 identity in the keychain is used, and with none the binary stays unsigned.
+
+## The Rust tests
+
+`make check` and CI run the Rust tests with
+[cargo-nextest](https://nexte.st), configured in `.config/nextest.toml`.
+It runs each test in a process of its own, so a test that passes only
+beside another (a global, a shared temp path) fails here. A test running
+for 60 seconds is reported `SLOW`, and at 180 it is ended and fails as
+`TIMEOUT` with its name, where a hang used to show only as the CI job's
+time limit. On this Mac, four at a time, the slowest test takes 24
+seconds (`session::avatar::face`'s seeded face, measured 2026-12-01), and
+the whole suite three minutes either way.
+
+Two things stay on `cargo test`. The contract crate's export tests write
+`ui/src/generated/contract.ts`, and ts-rs starts that file afresh in each
+process that writes it: under nextest every export test would leave the
+file holding its own type alone ([The generated
+contract](#the-generated-contract)). So the config's `default-filter` leaves
+`hotline-contract` out, and `cargo test -p hotline-contract` runs it, last
+in `make check`. And nextest does not run doc tests; the workspace has none.
+Runs filtered by name, `-- --ignored` runs and the `shuffle` leg are plain
+`cargo test` as before.
+
+```bash
+cargo nextest run --workspace                      # what make check runs
+cargo nextest run -p hotline-voice acknowledge     # a filter, as with cargo test
+cargo nextest run -E 'test(=voice::acknowledge::a_teammate_working_in_silence_is_heard_saying_what_it_is_doing)'
+```
+
+Locally a test runs once: no retries, because a flaky test is fixed at its
+cause. CI runs the `ci` profile, which retries a failed test once, only so
+that nextest can tell a flaky test from a broken one. A test that fails
+twice fails the job. A test that fails and then passes leaves the job
+green and is named as flaky three ways. The test step's log has
+`TRY 1 FAIL` on its line, with that attempt's output, then `TRY 2 PASS`;
+the summary at its end lists it as `FLAKY 2/2`. The run has a warning
+annotation, *Flaky test*. And the job's summary has a table, written by
+`scripts/flaky_tests.py` from `target/nextest/ci/junit.xml`, of the test
+binary, the test and how many attempts failed. A flaky test in that table
+is a task, not a pass: run it alone and under load until it fails, and
+fix the cause.
 
 ## Before pushing
 
@@ -227,8 +281,9 @@ rustup, and announced first.
 | --- | --- | --- |
 | `fmt` | `cargo fmt --all --check` | unformatted Rust |
 | `lockfile` | `cargo metadata --locked`, `bun install --frozen-lockfile` | a `Cargo.lock` or `bun.lock` that CI's `--locked` refuses |
+| `deps` | `make deps`: `cargo machete`, `cargo deny check advisories licenses`, `bun audit` | an advisory published since the lockfile last changed, an unused dependency, an unreviewed licence |
 | `actionlint` | `actionlint` (with shellcheck) | a workflow that reads what is not there, a `run:` script shellcheck faults |
-| `citations` | `scripts/security-citations` | a test `docs/security.md` cites that is renamed or moved without its row |
+| `citations` | `scripts/security-citations` | a test `docs/security.md` or `docs/contract/phone.md` cites that is renamed or moved without its row |
 | `contract` | every ts-rs export test, writing `contract.ts` from nothing | a committed contract that is stale, or that a filtered run truncated; the file you have is put back |
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | the host's lints |
 | `windows` | the same clippy for `x86_64-pc-windows-msvc`, through `cargo xwin` | Windows-only code, and code only Unix uses that is dead on Windows |
@@ -263,6 +318,9 @@ How the less obvious legs work:
   tests, ignored on Linux unless asked for, run here with `--ignored`, as
   in workspace-isolation.yml; ci.yml's Linux job, without the AppArmor
   grant, reports them ignored.
+  The tests run under `cargo test`, not nextest as in CI: the image has no
+  nextest, and one process per binary also catches the test that passes
+  alone and fails beside another, which nextest's process per test hides.
   The container is arm64, this Mac's own architecture, where the runner
   is x86_64: code that differs by architecture rather than by operating
   system is the one thing this leg does not see. `container volume rm`
@@ -537,7 +595,8 @@ From the release branch, with `make precheck` passing:
 2. Set the version and bring the lock file along:
    `python3 scripts/release_version.py X.Y.Z-beta.N --set && cargo update --workspace`.
    That changes `Cargo.toml`, `crates/hotline-app/tauri.conf.json` and the
-   workspace's own entries in `Cargo.lock`.
+   workspace's own entries in `Cargo.lock`. A final also changes the
+   version `site/public/index.html` shows.
 3. Commit it as `Release X.Y.Z-beta.N`, push the branch, and wait for CI on
    that commit.
 4. Tag that commit `desktop-vX.Y.Z-beta.N` and push the tag. Betas count up
@@ -568,12 +627,12 @@ first run must show:
 - [ ] Mac signing and notarization pass with the version `0.49.0-beta.1`.
 - [ ] Each `desktop-*` artifact holds its packages named
       `hotline_0.49.0-beta.1_<platform>…`, each updater package with a
-      `.sig` beside it: nine packages and nine signatures in all, and two
+      `.sig` beside it: eight packages and eight signatures in all, and one
       `.dmg`.
 - [ ] Both `server-*` artifacts hold `hotline-server_0.49.0-beta.1_….tar.gz`.
 - [ ] The `manifest` job is green. Its `release-manifest` artifact holds
       `updater-0.49.0-beta.1.json`, with `"version": "0.49.0-beta.1"` and
-      nine platforms whose URLs are under
+      eight platforms whose URLs are under
       `releases/download/desktop-v0.49.0-beta.1/`, and it holds **no**
       `latest.json`.
 - [ ] `publish` and `beta-track` are skipped. No release, draft or tag was
@@ -684,11 +743,24 @@ roster as `pin`): they leave the list and sit at the top of the rail as larger
 faces with the name under each, stacked above a hairline in the faces-only
 rail, with the same status, unread and busy marks. They reorder by dragging, or
 Move left / right in the row's context menu, and the Teammate 1–9 chords
-count pins first. While Settings is open the rail is its
+count pins first, then the list in the order it is shown. The list under the
+pins is the desk's own order once anyone arranges it, by dragging a row or
+Move up / down in its menu (`persona.arrange`, stored as the room setting
+`teamOrder` and carried on the roster as `place`); every window of the desk
+shows it. Until then it is the roster's order. A teammate the desk has not
+placed, a new one say, goes after the placed ones, and a placed teammate
+waiting on the person keeps its place and shows its mark rather than moving
+to the top (`arranged` in `ui/src/pins.ts`, the one place that rule lives).
+With several desks in the rail, a row moves only among its own desk's rows,
+and the desks' lists interleave by who is waiting, then who spoke last, each
+keeping its own order. The desk filter shows a desk's rows whole or not at
+all, so a move is always made against the whole of its desk's list. Faces and
+rows are dragged with pointer events (`ui/src/railDrag.ts`), not the page's
+drag and drop, which the window keeps for files dropped on it. While Settings is open the rail is its
 sections — General, Providers, Tools, Computer, Updates, Import — with a back key in its band
 where the team's plus was, and the pane shows one section at a time. The
-teammate inspector sits beside the
-conversation; search is a popover that hangs under the band over the
+conversation's menu sits beside the
+conversation, with the teammate's settings a page of it; search is a popover that hangs under the band over the
 conversation already on screen. Band is the chrome strip: it drags the
 window, and a double-click maximises.
 
@@ -800,6 +872,7 @@ re-exports it as `contract`, so `hotline_core::contract::X` names every one;
 the types that belong to Remote, linked desks and the importer are
 re-exported again from those modules. `cargo test -p hotline-contract` runs
 the export tests and writes `ui/src/generated/contract.ts`.
+nextest does not run that crate: see [The Rust tests](#the-rust-tests).
 `.cargo/config.toml` points ts-rs at that directory and tells it a 64-bit
 integer is a JavaScript `number`, because every number on this wire arrives
 as `JSON.parse` produces it.

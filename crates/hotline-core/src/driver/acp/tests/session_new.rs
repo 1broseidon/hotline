@@ -183,7 +183,7 @@ fn agent_that_lists_hotlines_tools_during_session_new(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("eager")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -303,7 +303,7 @@ fn agent_that_uses_hotlines_endpoint(
     let transport = agent_pipes();
     async move {
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("using")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {
@@ -581,10 +581,12 @@ fn acp_callbacks_honour_granted_folders() {
 
     ada.folders = Some(vec![
         crate::contract::FolderGrant {
+            identity: None,
             path: read_only.to_string_lossy().into_owned(),
             writable: false,
         },
         crate::contract::FolderGrant {
+            identity: None,
             path: writable.to_string_lossy().into_owned(),
             writable: true,
         },
@@ -620,6 +622,47 @@ fn acp_callbacks_honour_granted_folders() {
     );
 }
 
+/// Hotline's file callbacks for a harness hold its received folder as the
+/// person's read-only folders are held: a colleague's file there reads, a
+/// write over it, beside it or in a new folder in it is refused, and another
+/// teammate's received folder is not reached. A harness that takes extra
+/// roots is handed the folder; what its own tools then do in it is its own.
+#[test]
+fn acp_callbacks_read_the_received_folder_and_change_nothing_in_it() {
+    let data = scratch("callbacks-received-data");
+    let root = scratch("callbacks-received-root");
+    let grant = crate::session::files_between::received_grant(&data, "ada").unwrap();
+    let received = Path::new(&grant.path).to_path_buf();
+    std::fs::create_dir_all(received.join("bob")).unwrap();
+    std::fs::write(received.join("bob/brief.md"), "from bob\n").unwrap();
+    let carols = crate::session::files_between::received_dir(&data, "carol").join("bob");
+    std::fs::create_dir_all(&carols).unwrap();
+    std::fs::write(carols.join("private.md"), "for carol\n").unwrap();
+    let mut ada = persona(&root.to_string_lossy(), Vec::new());
+    ada.folders = Some(vec![grant]);
+    let workspace = ChildAgent::callback_workspace(&ada, None).unwrap();
+
+    let brief = ReadTextFileRequest::new(SessionId::new("s"), received.join("bob/brief.md"));
+    assert_eq!(read_text_file(&workspace, &brief).unwrap(), "from bob\n");
+    let other = ReadTextFileRequest::new(SessionId::new("s"), carols.join("private.md"));
+    assert!(read_text_file(&workspace, &other).is_err());
+    for path in [
+        received.join("bob/brief.md"),
+        received.join("bob/new.md"),
+        received.join("made/new.md"),
+    ] {
+        let write = WriteTextFileRequest::new(SessionId::new("s"), path, "changed\n");
+        let error = write_text_file(&workspace, &write).unwrap_err();
+        assert!(error.to_string().contains("read but not change"), "{error}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(received.join("bob/brief.md")).unwrap(),
+        "from bob\n"
+    );
+    assert!(!received.join("bob/new.md").exists());
+    assert!(!received.join("made").exists());
+}
+
 /// A harness that says it takes extra roots is opened with the granted
 /// folders, and the session says so; one that does not is not sent them.
 #[tokio::test(flavor = "multi_thread")]
@@ -642,6 +685,7 @@ async fn session_new_hands_the_granted_folders_to_a_harness_that_takes_them() {
         let mut ada = persona(&scratch_cwd(), Vec::new());
         ada.id = "directories".to_string();
         ada.folders = Some(vec![crate::contract::FolderGrant {
+            identity: None,
             path: folder.to_string_lossy().into_owned(),
             writable: false,
         }]);
@@ -656,9 +700,13 @@ async fn session_new_hands_the_granted_folders_to_a_harness_that_takes_them() {
     }
 }
 
+/// A root that is a link is not the workspace's wall: Hotline's callbacks
+/// and its `AGENTS.md` refuse it under workspace reach (a link the person
+/// chose is resolved when they choose it, so one found later was put there
+/// since), while a teammate given the whole machine may keep following it.
 #[cfg(unix)]
 #[test]
-fn callback_workspace_accepts_the_selected_symlinked_root_alias() {
+fn callbacks_and_agents_md_refuse_a_linked_root_unless_the_whole_machine_is_granted() {
     use std::os::unix::fs::symlink;
 
     let parent = scratch("callbacks-alias");
@@ -666,16 +714,45 @@ fn callback_workspace_accepts_the_selected_symlinked_root_alias() {
     let alias = parent.join("alias");
     std::fs::create_dir(&actual).unwrap();
     symlink(&actual, &alias).unwrap();
-    let file = actual.join("inside.txt");
-    std::fs::write(&file, "through alias\n").unwrap();
+    std::fs::write(actual.join("inside.txt"), "through alias\n").unwrap();
 
-    let ada = persona(&alias.to_string_lossy(), Vec::new());
+    let mut ada = persona(&alias.to_string_lossy(), Vec::new());
+    assert!(ChildAgent::callback_workspace(&ada, None).is_err());
+    assert!(materialize_agents_md(&ada).is_err());
+    assert!(!actual.join("AGENTS.md").exists());
+
+    ada.reach = Some(crate::contract::Reach::Machine);
     let workspace = ChildAgent::callback_workspace(&ada, None).unwrap();
     let request = ReadTextFileRequest::new(SessionId::new("s"), alias.join("inside.txt"));
     assert_eq!(
         read_text_file(&workspace, &request).unwrap(),
         "through alias\n"
     );
+}
+
+/// The callbacks and `AGENTS.md` act only in the directory the record says
+/// the workspace is: ordinary reads, writes and the identity file land in
+/// it, and once it is renamed away and another made at its path, both are
+/// refused before anything is read or written there.
+#[cfg(unix)]
+#[test]
+fn callbacks_and_agents_md_act_only_in_the_recorded_workspace() {
+    let parent = scratch("callbacks-bound");
+    let work = parent.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut ada = persona(&work.to_string_lossy(), Vec::new());
+    ada.cwd_identity = crate::tools::path_identity(&work);
+    let workspace = ChildAgent::callback_workspace(&ada, None).unwrap();
+    let write = WriteTextFileRequest::new(SessionId::new("s"), work.join("made.txt"), "made");
+    write_text_file(&workspace, &write).unwrap();
+    materialize_agents_md(&ada).unwrap();
+    assert!(work.join("made.txt").is_file() && work.join("AGENTS.md").is_file());
+
+    std::fs::rename(&work, parent.join("work-was")).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    assert!(ChildAgent::callback_workspace(&ada, None).is_err());
+    assert!(materialize_agents_md(&ada).is_err());
+    assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
 }
 
 #[cfg(unix)]

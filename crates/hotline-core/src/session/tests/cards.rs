@@ -563,6 +563,9 @@ async fn a_card_left_a_day_is_expired_and_the_teammate_told() {
             delivers: Some(true),
             expires_at: None,
             thread: None,
+            desk_only: None,
+            from_item: None,
+            typed_answer: None,
         },
     );
     room.write(
@@ -579,6 +582,9 @@ async fn a_card_left_a_day_is_expired_and_the_teammate_told() {
             delivers: Some(true),
             expires_at: None,
             thread: None,
+            desk_only: None,
+            from_item: None,
+            typed_answer: None,
         },
     );
 
@@ -895,4 +901,55 @@ async fn a_name_approval_cannot_survive_expiry_or_room_restart() {
             .is_err()
     );
     assert!(crate::room::settings(&log).get("personName").is_none());
+}
+
+/// The room's sweeps ask every teammate for its cards and its cookie offers
+/// every minute or few seconds. On a tape too long for the fold cache those
+/// are read from the tape's activity: once the tape has been read, a sweep
+/// parses none of it, and finds what a whole read finds.
+#[tokio::test]
+async fn the_sweeps_read_a_long_tapes_cards_without_reading_it_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let log = Log::open(root.path()).with_fold_budget(0);
+    enrol(&log, &persona("ada"));
+    let tape = StreamId::Tape("ada".into());
+    let mut lines = Vec::new();
+    for n in 0..200 {
+        lines.push(spoken("user", &format!("u{n}"), n, "hi"));
+        lines.push(json!({"kind":"tool","id":format!("t{n}"),"ts":n,"status":"completed"}));
+    }
+    lines.push(
+        json!({"kind":"human_action","id":"human:1","ts":5,"actionId":"1",
+        "reason":"Sign in","status":"pending","delivers":true,"expiresAt":i64::MAX}),
+    );
+    lines.push(
+        json!({"kind":"cookie_offer","id":"offer:1","ts":6,"teammate":"ada",
+        "site":"example.com","browserName":"Chrome","profileName":"Me","login":"chrome-me",
+        "status":"lent"}),
+    );
+    write_tape(&log, "ada", &lines);
+    let room = Room::with_agents(
+        log.clone(),
+        Arc::new(DeskKeys),
+        Fake::new(Scripted::turns(vec![Vec::new()])),
+    );
+    log.chapter_activity(&tape);
+    let offers = room.computer_cookie_offers("ada");
+    let cards = room.cards_of("ada");
+    log.take_parse_counts();
+
+    room.expire_stale_asks(now_ms());
+    assert_eq!(room.computer_cookie_offers("ada"), offers);
+    assert_eq!(room.cards_of("ada"), cards);
+    assert_eq!(
+        log.take_parse_counts().get(&tape),
+        None,
+        "no whole read of the tape"
+    );
+    assert_eq!(cards.len(), 1, "the human action card, from the tape");
+    assert_eq!(offers.len(), 1, "the cookie offer, from the tape");
+    assert_eq!(
+        room.human_card("ada", "1").map(|(_, home)| home),
+        Some(ThreadId::dm("ada"))
+    );
 }

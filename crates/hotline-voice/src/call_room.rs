@@ -7,12 +7,38 @@ use hotline_contract::{ConfigChoice, End, ModelCost, Persona, SessionInfo, Threa
 use hotline_store::log::Log;
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 tokio::task_local! { pub static VOICE_COMMAND: (); }
 tokio::task_local! { pub static PROMPT_CLIENT: hotline_contract::Client; }
 
 pub fn prompt_client() -> Option<hotline_contract::Client> {
     PROMPT_CLIENT.try_with(|client| *client).ok()
+}
+
+/// Where the person's words went in the teammate's session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// They are the turn the session runs now, or first once its agent is up.
+    NewTurn,
+    /// They wait behind the teammate's turn in flight, as its next turn: a
+    /// Turn by turn call's words are never steered into a turn.
+    Waits,
+}
+
+impl std::fmt::Display for Handed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Handed::NewTurn => "a new turn for the teammate",
+            Handed::Waits => "waits behind the teammate's turn in flight, as its next turn",
+        })
+    }
+}
+
+/// A live request saved on the call but not yet admitted to an occupant.
+pub struct WaitingForCall {
+    pub holder: String,
+    pub done: CancellationToken,
 }
 
 #[async_trait]
@@ -40,9 +66,37 @@ pub trait CallRoom: Send + Sync {
     fn call_detached(&self, call: &ThreadId);
     fn call_ended(&self, call: &ThreadId, persona: Option<&str>, end: End, outcome: &str, ts: i64);
     fn validate_call_thread(&self, persona: &str, thread: &ThreadId) -> Result<(), String>;
-    async fn call_prompt(&self, persona: &str, thread: &ThreadId, text: &str)
-    -> Result<(), String>;
-    fn cancel_work(&self, persona: &str, thread: &ThreadId) -> Result<(), String>;
+    /// Starts the agent of a call's thread before anything is said on the
+    /// call, and answers once it is up. Nothing is sent to the agent.
+    async fn prepare_call(&self, persona: &str, thread: &ThreadId) -> Result<(), String>;
+    /// Hands the person's words to the teammate's session on the call's
+    /// thread, and says where they went.
+    async fn call_prompt(
+        &self,
+        persona: &str,
+        thread: &ThreadId,
+        text: &str,
+    ) -> Result<Handed, String>;
+    async fn live_work(
+        &self,
+        persona: &str,
+        thread: &ThreadId,
+        text: &str,
+        origin: &crate::Origin,
+        cancel: &CancellationToken,
+        capability: &hotline_tools::capability::CapabilityLease,
+    ) -> Result<Option<WaitingForCall>, String>;
+    async fn cancel_work(
+        &self,
+        persona: &str,
+        thread: &ThreadId,
+        waiting: bool,
+    ) -> Result<(), String>;
+    /// Nudges a direct call's teammate turn once when it has stayed silent
+    /// far beyond a normal tool run after speaking its opening scope.
+    fn nudge_overrun(&self, _persona: &str, _thread: &ThreadId) -> bool {
+        false
+    }
     /// Model information for reply diagnostics.
     fn info(&self, persona: &str) -> Option<SessionInfo>;
     /// Keeps a Turn by turn reply's spoken version on its own thread.

@@ -18,9 +18,9 @@ use crate::store::{chapters, search};
 use crate::{paths, room};
 use models::{remember_model, set_backend, set_config, set_model, welcome};
 use persona::{
-    MobileDraft, apply_persona_update, create_persona, delete_persona, lead_persona, living,
-    mobile_persona_access, mobile_persona_computer, mobile_persona_create, mobile_persona_patch,
-    pin_persona, set_mode,
+    MobileDraft, apply_persona_update, arrange_personas, create_persona, delete_persona,
+    lead_persona, living, mobile_persona_access, mobile_persona_computer, mobile_persona_create,
+    mobile_persona_patch, pin_persona, set_mode,
 };
 use serde_json::{Map, Value, json};
 use settings::{update_settings, web_search_status};
@@ -119,8 +119,13 @@ pub(crate) async fn run(
             voice(parts)?.front_barge(&call_id, played_ms).await?;
             Ok(Value::Null)
         }
-        Command::VoiceText { call_id, seq, text } => {
-            voice(parts)?.text(&call_id, seq, &text)?;
+        Command::VoiceText {
+            call_id,
+            seq,
+            text,
+            silence_ms,
+        } => {
+            voice(parts)?.text(&call_id, seq, &text, silence_ms)?;
             Ok(Value::Null)
         }
         Command::VoiceAudio {
@@ -129,8 +134,9 @@ pub(crate) async fn run(
             index,
             data,
             r#final,
+            silence_ms,
         } => {
-            voice(parts)?.audio(&call_id, seq, index, &data, r#final)?;
+            voice(parts)?.audio(&call_id, seq, index, &data, r#final, silence_ms)?;
             Ok(Value::Null)
         }
         Command::VoiceUtterance {
@@ -139,24 +145,29 @@ pub(crate) async fn run(
             mime_type,
             data,
             duration_ms,
+            silence_ms,
         } => {
-            voice(parts)?.utterance(&call_id, seq, &mime_type, &data, duration_ms)?;
+            voice(parts)?.utterance(&call_id, seq, &mime_type, &data, duration_ms, silence_ms)?;
             Ok(Value::Null)
         }
         Command::VoiceInputState { call_id, speaking } => {
             voice(parts)?.input_state(&call_id, speaking)?;
             Ok(Value::Null)
         }
-        Command::VoiceInterrupt { call_id } => {
-            voice(parts)?.interrupt(&call_id)?;
+        Command::VoiceInterrupt { call_id, played } => {
+            voice(parts)?.interrupt(&call_id, played)?;
             Ok(Value::Null)
         }
-        Command::VoiceHold { call_id, hold } => {
-            voice(parts)?.hold(&call_id, hold)?;
+        Command::VoiceHold {
+            call_id,
+            hold,
+            played,
+        } => {
+            voice(parts)?.hold(&call_id, hold, played)?;
             Ok(Value::Null)
         }
-        Command::VoiceCallEnd { call_id } => {
-            voice(parts)?.end(&call_id)?;
+        Command::VoiceCallEnd { call_id, played } => {
+            voice(parts)?.hang_up(&call_id, played)?;
             Ok(Value::Null)
         }
         Command::VoiceModels {} => Ok(json!(voice(parts)?.speech_models())),
@@ -266,14 +277,28 @@ pub(crate) async fn run(
         Command::PersonaCreate { draft } => create_persona(log, draft),
         Command::PersonaUpdate { id, patch } => apply_persona_update(log, room, &id, &patch).await,
         Command::PersonaDelete { id } => {
-            let gate = room.policy_update_lock();
-            let _held = gate.lock().await;
-            delete_persona(log, room, &id)
+            let had_computer = {
+                let gate = room.policy_update_lock();
+                let _held = gate.lock().await;
+                delete_persona(log, room, &id)?
+            };
+            // Gone, the teammate's container goes too, before the answer and
+            // with the policy lock let go, as a change's stop does
+            // (`apply_persona_update_locked`).
+            if had_computer {
+                room.computer_taken_away(&id, true).await?;
+            }
+            Ok(Value::Null)
         }
         Command::PersonaPin { id, slot } => {
             let gate = room.policy_update_lock();
             let _held = gate.lock().await;
             pin_persona(log, &id, slot)
+        }
+        Command::PersonaArrange { ids } => {
+            let gate = room.policy_update_lock();
+            let _held = gate.lock().await;
+            arrange_personas(log, &ids)
         }
         Command::PersonaLead { id } => {
             let gate = room.policy_update_lock();
@@ -288,6 +313,7 @@ pub(crate) async fn run(
             secret,
         } => room
             .credential_create(&provider_id, &label, &secret)
+            .await
             .map(|credential| json!(credential)),
         Command::CredentialRevoke { id } => room.credential_revoke(&id).map(|()| Value::Null),
         Command::CredentialRename { id, label } => room
@@ -419,6 +445,7 @@ pub(crate) async fn run(
             text,
             reply_to,
             attachments,
+            about_item,
         } => {
             threads::prompt(
                 log,
@@ -426,6 +453,7 @@ pub(crate) async fn run(
                 &ThreadId::dm(persona_id),
                 &text,
                 reply_to,
+                about_item,
                 attachments,
             )
             .await
@@ -488,6 +516,12 @@ pub(crate) async fn run(
         Command::TeammatesExchangeResume { a, b } => {
             room.resume_exchange(&a, &b).map(|()| Value::Null)
         }
+        Command::TeammateQuietResume { persona_id } => room
+            .answer_quiet_pause(&persona_id, true)
+            .map(|()| Value::Null),
+        Command::TeammateQuietStop { persona_id } => room
+            .answer_quiet_pause(&persona_id, false)
+            .map(|()| Value::Null),
         Command::HumanAnswer {
             persona_id,
             action_id,
@@ -654,6 +688,7 @@ pub(crate) async fn run(
                 &ThreadId::side(side_id),
                 &text,
                 None,
+                None,
                 attachments,
             )
             .await
@@ -701,7 +736,7 @@ pub(crate) async fn run(
             text,
             reply_to,
             attachments,
-        } => threads::prompt(log, room, &thread, &text, reply_to, attachments).await,
+        } => threads::prompt(log, room, &thread, &text, reply_to, None, attachments).await,
         Command::ThreadCancel { thread, interrupt } => threads::cancel(room, &thread, interrupt),
         Command::ThreadPark { thread } => threads::park(room, &thread),
         Command::ThreadClose { thread } => threads::close(room, &thread),
@@ -724,6 +759,19 @@ pub(crate) async fn run(
             room.asides_seen(&persona_id)?;
             Ok(Value::Null)
         }
+        Command::InboxList { persona_id } => {
+            super::inbox::read(log, &persona_id).map(|view| json!(view))
+        }
+        Command::LoopsList { persona_id } => super::loops::read(log, &persona_id)
+            .map(|loops| json!(loops))
+            .map_err(|unreadable| match unreadable {
+                super::loops::Unreadable::NoTeammate(error)
+                | super::loops::Unreadable::Failed(error) => error,
+            }),
+        Command::LoopsDismiss { persona_id, id } => {
+            room.loops_dismiss(&persona_id, &id).map(|item| json!(item))
+        }
+        Command::InboxItem { id } => super::inbox::item(log, &id).map(|item| json!(item)),
         Command::ThreadLoopIn { thread, persona_id } => {
             threads::loop_in(room, &thread, &persona_id).await
         }
@@ -844,6 +892,15 @@ pub(crate) async fn run(
                 .await
                 .map(|()| Value::Null)
         }
+        Command::ComputerMigrationAnswer {
+            persona_id,
+            snapshots,
+        } => {
+            living(log, &persona_id)?;
+            room.computer_migration_answer(&persona_id, snapshots)
+                .await
+                .map(|()| Value::Null)
+        }
         Command::ComputerRestart { persona_id } => {
             living(log, &persona_id)?;
             room.computer_restart(&persona_id)
@@ -944,10 +1001,19 @@ pub(crate) async fn run(
             .await
             .map(|()| Value::Null),
         Command::SecretsList {} => room.secrets_list().map(|secrets| json!(secrets)),
-        Command::SecretsSet { name, value } => room
-            .secrets_set(&name, &value)
+        Command::SecretsSet {
+            name,
+            value,
+            used_with,
+        } => room
+            .secrets_set(&name, &value, used_with.as_ref())
             .await
             .map(|secret| json!(secret)),
+        Command::SecretsUsedWithSet { name, used_with } => room
+            .secrets_used_with_set(&name, used_with.as_ref())
+            .await
+            .map(|secret| json!(secret)),
+        Command::SecretsServices {} => Ok(json!(crate::vault::services())),
         Command::SecretsDelete { name } => room.secrets_delete(&name).await.map(|()| Value::Null),
         Command::SecretsLoginSet {
             r#use,

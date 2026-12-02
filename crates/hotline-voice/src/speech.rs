@@ -17,7 +17,7 @@ mod catalog;
 mod clip;
 mod google;
 pub mod local;
-mod ollama;
+pub(crate) mod ollama;
 mod openai_shape;
 mod providers;
 mod wav;
@@ -27,7 +27,7 @@ pub use clip::{MIN_GOODBYE_MS, billable_ms, plausible_goodbye};
 pub use google::Google;
 pub use openai_shape::{AudioFormat, Endpoint, OpenAiShape};
 pub use providers::{
-    Connected, Options, SignIns, listens_for, live_models, options, resolve, resolve_front,
+    Connected, Options, SignIns, listens_for, live_models, name, options, resolve, resolve_front,
     resolve_output, speaks,
 };
 
@@ -43,12 +43,39 @@ pub struct Clip {
     pub bytes: Vec<u8>,
 }
 
+impl Clip {
+    /// How long the clip plays, when it is the mono 16-bit WAV the desk can
+    /// read; None for any other sound.
+    pub(crate) fn wav_length(&self) -> Option<Duration> {
+        let (rate, samples) = wav::mono_pcm16(&self.bytes)?;
+        let millis = (samples.len() as u64 / 2).saturating_mul(1_000) / u64::from(rate);
+        Some(Duration::from_millis(millis))
+    }
+}
+
 /// One ordered piece of a spoken reply. The final marker lets a caller
 /// publish immediately instead of holding a playable clip for lookahead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpeechChunk {
     pub clip: Clip,
     pub final_chunk: bool,
+    /// The words of the sentence whose sound ends in this chunk, from a
+    /// voice that times its words. None of the voices Hotline speaks with
+    /// does today (Phonon, OpenAI-shaped and Gemini voices return sound
+    /// alone, and xAI's timings come only with `with_timestamps`, which its
+    /// adapter does not ask for), so this is empty and a cut inside a
+    /// sentence is estimated from playback time.
+    pub marks: Vec<WordMark>,
+}
+
+/// When a word of a sentence has finished sounding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordMark {
+    /// Where the word ends in the sentence as spoken
+    /// (`spoken::speech_text`), in bytes.
+    pub end: usize,
+    /// When its sound ends, in ms from the start of the sentence's sound.
+    pub ms: u32,
 }
 
 /// Which provider, model and voice an adapter speaks with. A listening
@@ -140,6 +167,30 @@ impl fmt::Display for SpeechError {
 
 impl std::error::Error for SpeechError {}
 
+impl SpeechError {
+    /// Why `provider_id`'s voice did not speak, as one sentence for the
+    /// person on the call: the provider by name, and a refusal's status by
+    /// what it means. A `SpeechError` holds no key and no response body, so
+    /// neither can reach the sentence.
+    pub(crate) fn unspoken(&self, provider_id: &str) -> String {
+        let name = providers::name(provider_id);
+        let refused = |why: &str| format!("{name} refused to speak ({why}).");
+        match self {
+            SpeechError::Refused { status: 402, .. } => refused("out of credit"),
+            SpeechError::Refused {
+                status: 401 | 403, ..
+            }
+            | SpeechError::SignInRequired { .. } => refused("key or sign-in not accepted"),
+            SpeechError::Refused { status: 429, .. } => refused("rate limited"),
+            SpeechError::Refused { status, .. } => refused(&format!("HTTP {status}")),
+            SpeechError::Entitlement { .. } => refused("the subscription has no voice"),
+            SpeechError::Unreachable { .. } => format!("{name} couldn't speak (no answer)."),
+            SpeechError::Malformed { .. } => format!("{name} couldn't speak (unusable audio)."),
+            other => format!("{name} couldn't speak. {other}"),
+        }
+    }
+}
+
 #[async_trait]
 pub trait Speech: Send + Sync {
     /// Provider, model and voice.
@@ -167,6 +218,18 @@ pub trait Speech: Send + Sync {
     ) -> Result<String, SpeechError> {
         Err(SpeechError::UnsupportedFormat("live PCM".into()))
     }
+    /// Readies what hearing or speaking needs before anyone speaks, and
+    /// keeps it ready until `until` is cancelled; a call holds this open
+    /// while it lasts. It hears and says nothing, so nothing is written or
+    /// charged. Only the desk's own models have anything to load; every
+    /// other adapter returns at once.
+    async fn stay_ready(&self, _until: tokio_util::sync::CancellationToken) {}
+    /// Whether `speak_chunks` yields incremental chunks rather than falling
+    /// back to whole-clip `speak`. Whole-clip providers benefit from 1-deep
+    /// sentence synthesis pipelining in `say_reply`.
+    fn streams_chunks(&self) -> bool {
+        false
+    }
     /// One sentence to one playable clip.
     async fn speak(&self, text: &str) -> Result<Clip, SpeechError>;
     /// Ordered, independently playable clips. A bounded `output` applies
@@ -183,7 +246,7 @@ pub trait Speech: Send + Sync {
         tokio::select! {
             () = output.closed() => Err(SpeechError::Cancelled),
             clip = self.speak(text) => {
-                output.send(SpeechChunk { clip: clip?, final_chunk: true }).await.map_err(|_| SpeechError::Cancelled)
+                output.send(SpeechChunk { clip: clip?, final_chunk: true, marks: Vec::new() }).await.map_err(|_| SpeechError::Cancelled)
             }
         }
     }

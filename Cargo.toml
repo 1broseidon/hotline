@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/hotline-contract", "crates/hotline-support", "crates/hotline-store", "crates/hotline-tools", "crates/hotline-websearch", "crates/hotline-room", "crates/hotline-mcp", "crates/hotline-voice", "crates/hotline-browser-core", "crates/hotline-core", "crates/hotline-app", "crates/hotline-cli", "crates/hotline-browser"]
 
 [workspace.package]
-version = "0.49.2"
+version = "0.50.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.97.1"
@@ -34,6 +34,8 @@ unimplemented = "deny"
 verbose_file_reads = "deny"
 # Every suppression says why, so it can be judged when its reason is gone.
 allow_attributes_without_reason = "warn"
+# Processes are made by hotline_support::process, so none opens a console window on Windows.
+disallowed_methods = "deny"
 # Pedantic and restriction lints the tree was made clean of.
 assert_is_empty = "warn"
 assigning_clones = "warn"
@@ -129,6 +131,25 @@ opt-level = 3
 [profile.dev.package.symphonia-core]
 opt-level = 3
 [profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+
+# The desk's voice runs Phonon in this process. Unoptimised, a 30-word
+# sentence took 26 seconds to say 9 seconds of audio, so a dev build could
+# not speak in time; with these optimised, a dev build says it in under a
+# second (a release build in a quarter of one).
+[profile.dev.package.ptts]
+opt-level = 3
+[profile.dev.package.xn]
+opt-level = 3
+[profile.dev.package.xn-gemm]
+opt-level = 3
+[profile.dev.package.xn-gemm-common]
+opt-level = 3
+[profile.dev.package.xn-gemm-f32]
+opt-level = 3
+[profile.dev.package.xn-gemm-f16]
+opt-level = 3
+[profile.dev.package.pulp]
 opt-level = 3
 
 # sherpa-onnx-sys 1.13.8 as released builds with ZIP 2, which three extraction

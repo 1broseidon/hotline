@@ -90,6 +90,34 @@ export const SearchIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/* The conversation's menu: three lines, the last shorter, as the phone's key
+ * draws it. Each line is its own stroke so the key can fold them into an X
+ * while the menu is open (index.css, `.menu-mark`): the last is drawn full
+ * length and dashed short, so it grows to meet the first. */
+export const MenuIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path className="menu-mark menu-mark-top" d="M2.75 4.25h10.5" />
+		<path className="menu-mark menu-mark-middle" d="M2.75 8h10.5" />
+		<path className="menu-mark menu-mark-bottom" d="M2.75 11.75h10.5" strokeDasharray="6.5 20" />
+	</Icon>
+);
+
+/* The model a teammate runs on: a spark, and a smaller one beside it. */
+export const SparkleIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M6.5 2.75l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1z" />
+		<path d="M11.75 9.75l.5 1.25 1.25.5-1.25.5-.5 1.25-.5-1.25-1.25-.5 1.25-.5z" />
+	</Icon>
+);
+
+/* A teammate's own settings: a person, as a contact card heads with one. */
+export const PersonIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<circle cx="8" cy="5.25" r="2.5" />
+		<path d="M3.25 13.5c0-2.6 2.1-4.5 4.75-4.5s4.75 1.9 4.75 4.5" />
+	</Icon>
+);
+
 /* Settings as two sliders: a cog's rays round a circle read as a sun, a light-mode switch. */
 export const SettingsIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
@@ -121,6 +149,13 @@ export const RevealIcon = ({ className }: IconProps) => (
 export const FolderIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<path d="M2.5 4.75A1.25 1.25 0 0 1 3.75 3.5h2.4l1.2 1.5h4.9A1.25 1.25 0 0 1 13.5 6.25v5.5a1.25 1.25 0 0 1-1.25 1.25H3.75A1.25 1.25 0 0 1 2.5 11.75z" />
+	</Icon>
+);
+
+/* Opens in another app: an arrow out of a box, on a key whose file leaves Hotline. */
+export const OpenOutsideIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M6.5 3.5h-2a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-2M9 3.5h3.5V7M12.5 3.5 7.5 8.5" />
 	</Icon>
 );
 
@@ -216,6 +251,14 @@ export const EyeIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/* A teammate's desk browser, in the menu: a globe, as the phone draws its row. */
+export const GlobeIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<circle cx="8" cy="8" r="5.75" />
+		<path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75M8 2.25C6.4 3.85 5.6 5.75 5.6 8s.8 4.15 2.4 5.75" />
+	</Icon>
+);
+
 export const ComputerIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<rect x="2.25" y="2.75" width="11.5" height="8" rx="1.25" />
@@ -251,6 +294,14 @@ export const ClockIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<circle cx="8" cy="8" r="5.75" />
 		<path d="M8 4.75V8l2.25 1.5" />
+	</Icon>
+);
+
+/** A teammate's inbox: a tray, what was sent to it and what it sent. */
+export const InboxIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M2.75 9.25 4.5 4.25a1 1 0 0 1 .94-.75h5.12a1 1 0 0 1 .94.75l1.75 5v2.5a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1z" />
+		<path d="M2.75 9.25h2.9a2.35 2.35 0 0 0 4.7 0h2.9" />
 	</Icon>
 );
 

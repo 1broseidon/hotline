@@ -20,10 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() != 3 {
         return Err("usage: computer_acceptance URL TOKEN_FILE | --provision IMAGE OUTPUT [PASSIVE_QA_PERSONA_ID]".into());
     }
-    let ready = computer::Ready {
-        url: format!("{}/mcp", args[1].trim_end_matches('/')),
-        token: std::fs::read_to_string(&args[2])?.trim().into(),
-    };
+    let ready = computer::Ready::new(
+        format!("{}/mcp", args[1].trim_end_matches('/')),
+        std::fs::read_to_string(&args[2])?.trim(),
+    );
     let connected = mcp::connect(
         "release-acceptance-hotline",
         &[computer::mcp_server(&ready)],
@@ -87,9 +87,9 @@ async fn provision(
     }))?;
     let computers = computer::Computer::new();
     let ready = computers
-        .ensure_running(
-            &persona,
-            workspace.to_str().ok_or("workspace is not UTF-8")?,
+        .ensure_current(
+            &persona.id,
+            || Ok(persona.clone()),
             Some(computer::runtime::Runtime::Docker),
             None,
             |report| {
@@ -114,9 +114,9 @@ async fn provision(
         .stop(&persona.id, Some(computer::runtime::Runtime::Docker))
         .await?;
     let resumed = computers
-        .ensure_running(
-            &persona,
-            workspace.to_str().ok_or("workspace is not UTF-8")?,
+        .ensure_current(
+            &persona.id,
+            || Ok(persona.clone()),
             Some(computer::runtime::Runtime::Docker),
             None,
             |report| {

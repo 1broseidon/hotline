@@ -125,9 +125,9 @@ fn png() -> Vec<u8> {
 }
 
 /// The temp dir as the desk reports it: resolved, as a saved file's path is
-/// (macOS's `/var` is `/private/var`, Windows adds `\\?\`).
+/// (macOS's `/var` is `/private/var`), and on Windows plain, never `\\?\C:\…`.
 fn real(dir: &tempfile::TempDir) -> std::path::PathBuf {
-    std::fs::canonicalize(dir.path()).unwrap()
+    dunce::canonicalize(dir.path()).unwrap()
 }
 
 fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
@@ -136,6 +136,7 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
     std::fs::create_dir(&workspace).unwrap();
     let log = Log::open(dir.path().join("data"));
     let persona = Persona {
+        cwd_identity: None,
         node: None,
         id: "ada".into(),
         name: "Ada".into(),
@@ -164,6 +165,7 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
         folders: None,
         computer: None,
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
@@ -403,7 +405,10 @@ async fn generation_through_rig_keeps_the_image_in_the_workspace_and_chat_and_ch
     }).to_string(), &mut ToolContext::new()).await;
     assert!(result.is_success(), "{result:?}");
     let result: Value = serde_json::from_str(result.output().as_text().unwrap()).unwrap();
-    assert_eq!(result["path"], json!(real(&dir).join("workspace/hero.png")));
+    assert_eq!(
+        result["path"],
+        json!(real(&dir).join("workspace").join("hero.png"))
+    );
     assert_eq!(result["model"], "fake-image");
     assert_eq!(result["costUsd"], 0.006);
     assert_eq!(result["transparent"], true);
@@ -583,7 +588,7 @@ async fn generated_svg_keeps_the_same_bounded_vector_file_in_workspace_and_chat(
     .unwrap();
     assert_eq!(
         result["path"],
-        json!(real(&dir).join("workspace/diagram.svg"))
+        json!(real(&dir).join("workspace").join("diagram.svg"))
     );
     let attachment = &attachments(&room)[0];
     assert_eq!(attachment["mimeType"], "image/svg+xml");
@@ -846,14 +851,20 @@ async fn a_connected_custom_provider_generates_through_the_real_resolver_and_htt
             },
         )
         .unwrap();
-    let room = Room::new_with_mcp(log, Arc::new(NoKeys), vault, Bounds::default());
+    let room = Room::new_with_mcp(
+        log,
+        Arc::new(NoKeys),
+        vault,
+        Arc::new(crate::credentials::MemoryStore::default()),
+        Bounds::default(),
+    );
     let tools = TeammateTools::new(&room, "ada");
     let result: Value = serde_json::from_str(&tools.call("generate_image", &json!({
         "prompt": "a lighthouse", "aspect": "16:9", "transparent": true, "name": "resolved"
     })).await.unwrap()).unwrap();
     assert_eq!(
         result["path"],
-        json!(real(&dir).join("workspace/resolved.png"))
+        json!(real(&dir).join("workspace").join("resolved.png"))
     );
     assert_eq!(result["model"], "fake-image-model");
     assert_eq!(result["transparent"], false);
@@ -902,7 +913,13 @@ async fn http_400_refusals_leave_the_ledger_unchanged() {
             },
         )
         .unwrap();
-    let room = Room::new_with_mcp(log, Arc::new(NoKeys), vault, Bounds::default());
+    let room = Room::new_with_mcp(
+        log,
+        Arc::new(NoKeys),
+        vault,
+        Arc::new(crate::credentials::MemoryStore::default()),
+        Bounds::default(),
+    );
     let tools = TeammateTools::new(&room, "ada");
     let before = room.spending_summary().unwrap();
     for _ in 0..3 {
@@ -1061,62 +1078,6 @@ async fn acp_mcp_transport_lists_and_executes_the_same_image_tool() {
     client.cancel().await.unwrap();
 }
 
-#[tokio::test]
-async fn setup_draws_a_picture_from_the_name_and_goal_and_charges_it() {
-    let (_dir, room, _tools) = room();
-    let mut fake = Fake::new("avatar-image");
-    let opaque = image::RgbaImage::from_pixel(96, 64, image::Rgba([200, 120, 40, 255]));
-    let mut bytes = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(opaque)
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .unwrap();
-    Arc::get_mut(&mut fake).unwrap().bytes = Some(bytes.into_inner());
-    install(&room, fake.clone(), None);
-
-    let avatar = room.generate_avatar("ada").await.unwrap();
-    assert_eq!(avatar.by, crate::contract::AvatarBy::Own);
-    assert_eq!(
-        room.persona("ada").unwrap().avatar.unwrap().hash,
-        avatar.hash
-    );
-    {
-        let requests = fake.requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].prompt.contains("a teammate called Ada"));
-        assert!(requests[0].prompt.contains("head-and-shoulders bust"));
-        assert!(requests[0].prompt.contains(crate::imagegen::head("ada")));
-        assert_eq!(
-            requests[0].references[0].bytes,
-            include_bytes!("../../imagegen/house-avatar.jpg")
-        );
-        assert!(
-            requests[0]
-                .prompt
-                .contains(crate::imagegen::face("ada").body)
-        );
-        assert_eq!(requests[0].references.len(), 1);
-        assert_eq!(requests[0].aspect, Aspect::Square);
-    }
-    assert_eq!(room.spending_summary().unwrap().day_usd, 0.006);
-
-    // A picture the person chose is theirs: setup never draws over it.
-    let mut persona = room.persona("ada").unwrap();
-    persona.avatar.as_mut().unwrap().by = crate::contract::AvatarBy::Person;
-    crate::room::append_persona(room.log(), &persona).unwrap();
-    let error = room.generate_avatar("ada").await.unwrap_err();
-    assert!(error.contains("you chose"), "{error}");
-    assert_eq!(fake.requests.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn setup_is_told_at_once_when_no_provider_can_draw() {
-    let (_dir, room, _tools) = room();
-    let error = room.can_draw_avatar("ada").unwrap_err();
-    assert!(error.contains("Connect"), "{error}");
-    install(&room, Fake::new("avatar-image"), None);
-    room.can_draw_avatar("ada").unwrap();
-}
-
 /// The roster shows a picture on its way, and stops showing it however the
 /// drawing ends: each change nudges the roster through the teammate's info.
 #[tokio::test]
@@ -1133,6 +1094,15 @@ async fn a_picture_being_drawn_is_on_the_roster_until_it_ends() {
     assert_eq!(infos.recv().await.unwrap().persona_id, "ada");
 
     // A refused drawing ends the same way.
+    let mut persona = room.persona("ada").unwrap();
+    persona.avatar = Some(crate::contract::Avatar {
+        hash: "a".repeat(64),
+        by: crate::contract::AvatarBy::Person,
+        updated_at: "2026-11-13T00:00:00.000Z".into(),
+        recipe: None,
+        poses: None,
+    });
+    crate::room::append_persona(room.log(), &persona).unwrap();
     assert!(room.generate_avatar("ada").await.is_err());
     assert!(!room.drawing("ada"));
 }

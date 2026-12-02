@@ -70,11 +70,22 @@ pub(super) async fn apply_update(
         *value = room.protect_mcp_settings(value)?;
     }
     let servers = patch.contains_key("mcpServers");
+    let models_dev = patch.contains_key(room::MODELS_DEV);
     let before = server_ids(log);
     if servers {
         room.invalidate_all()?;
     }
     let updated = update_settings(log, patch)?;
+    // The live catalogue's switch is in force at once, not at the next start:
+    // off puts the build's snapshot back and stops a fetch under way from
+    // landing; on reads what was kept again.
+    if models_dev {
+        if room::models_dev(log) {
+            crate::models::live::resume(log.root());
+        } else {
+            crate::models::live::forget();
+        }
+    }
     if servers {
         forget_removed_servers(log)?;
         clear_consent_for_new_servers(log, &before)?;

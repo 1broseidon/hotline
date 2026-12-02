@@ -115,9 +115,78 @@ fn the_most_accurate_installed_model_comes_first_and_strangers_last() {
     );
 }
 
+/// Whether `url` is a file on Hugging Face at one commit: an address whose
+/// bytes never change, unlike a branch or a release's file, which can be
+/// uploaded again under the same name.
+fn at_a_commit(url: &str) -> bool {
+    let Some(path) = url.strip_prefix("https://huggingface.co/") else {
+        return false;
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() >= 5
+        && parts[2] == "resolve"
+        && parts[3].len() == 40
+        && parts[3]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        && parts[..2].iter().chain(&parts[4..]).all(|part| {
+            !part.is_empty() && *part != "." && *part != ".." && !part.contains(['?', '#', '%'])
+        })
+}
+
 #[test]
-fn every_offered_model_is_pinned_to_one_https_archive_and_a_sha256() {
-    let models = catalogue();
+fn an_address_is_pinned_only_at_a_commit() {
+    let commit = "2bda32ec70b097a55adaa07d9a7173915b43cc78";
+    assert!(at_a_commit(&format!(
+        "https://huggingface.co/owner/repo/resolve/{commit}/tokens.txt"
+    )));
+    for moving in [
+        "https://huggingface.co/owner/repo/resolve/main/tokens.txt".to_string(),
+        "https://huggingface.co/owner/repo/resolve/v1.0/tokens.txt".to_string(),
+        format!(
+            "https://huggingface.co/owner/repo/resolve/{}/tokens.txt",
+            &commit[..12]
+        ),
+        format!(
+            "https://huggingface.co/owner/repo/resolve/{}/tokens.txt",
+            commit.to_uppercase()
+        ),
+        format!("https://huggingface.co/owner/repo/resolve/{commit}/../main/tokens.txt"),
+        format!("http://huggingface.co/owner/repo/resolve/{commit}/tokens.txt"),
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/model.tar.bz2"
+            .to_string(),
+    ] {
+        assert!(!at_a_commit(&moving), "{moving}");
+    }
+}
+
+/// Every model offered, the voice too where this build has it, is its
+/// engine's files and no other, each pinned by size and SHA-256 at an
+/// address that cannot change: a re-upload upstream can neither break a
+/// download nor change what is installed.
+#[test]
+fn every_offered_model_is_its_engines_files_each_pinned_at_a_commit() {
+    let all = catalogue();
+    for model in &all {
+        let mut names: Vec<&str> = model.files.iter().map(|file| file.name.as_str()).collect();
+        let mut wanted = model.engine.files().to_vec();
+        names.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(names, wanted, "{}", model.id);
+        for file in &model.files {
+            assert!(at_a_commit(&file.url), "{}: {}", model.id, file.url);
+            assert_eq!(file.sha256.len(), 64, "{}", file.url);
+            assert!(
+                file.sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{}",
+                file.url
+            );
+            assert!(file.bytes > 0, "{}", file.url);
+        }
+    }
+    let models: Vec<&Model> = all.iter().filter(|model| !model.engine.speaks()).collect();
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -129,22 +198,6 @@ fn every_offered_model_is_pinned_to_one_https_archive_and_a_sha256() {
         ]
     );
     for model in &models {
-        assert!(
-            model
-                .url
-                .starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"),
-            "{}",
-            model.url
-        );
-        assert!(model.url.ends_with(".tar.bz2"), "{}", model.url);
-        assert_eq!(model.sha256.len(), 64);
-        assert!(
-            model
-                .sha256
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        );
-        assert!(model.download_bytes > 0 && model.disk_bytes > model.download_bytes);
         // The licence asks for credit: who made it, the licence, and where to read it.
         for licence in ["CC BY 4.0", "MIT"] {
             if model.credit.contains(licence) {
@@ -422,4 +475,81 @@ async fn a_damaged_model_is_refused_before_the_engine_could_throw_on_it() {
         matches!(&heard, Err(SpeechError::Engine(sentence)) if sentence.contains("damaged")),
         "{heard:?}"
     );
+}
+
+#[test]
+fn a_model_asked_for_while_it_loads_is_loaded_once_and_shared() {
+    static SLOT: Slot<usize> = Slot::new();
+    static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let slow_load = || {
+        LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(7)
+    };
+    let dir = PathBuf::from("whisper");
+    // The call's start begins the load; the first utterance asks while it runs.
+    let started = std::thread::spawn({
+        let dir = dir.clone();
+        move || SLOT.get(&dir, slow_load).unwrap()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let heard = SLOT.get(&dir, slow_load).unwrap();
+    let started = started.join().unwrap();
+    assert_eq!(LOADS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(Arc::ptr_eq(&started, &heard), "both have the one engine");
+}
+
+#[test]
+fn a_model_an_open_call_keeps_is_not_let_go_however_long_nobody_speaks() {
+    static SLOT: Slot<usize> = Slot::new();
+    let dir = PathBuf::from("whisper");
+    let long_ago = || Instant::now().checked_sub(IDLE * 2).unwrap();
+    let sit = || SLOT.loaded().as_mut().unwrap().used = long_ago();
+    SLOT.get(&dir, || Ok(1)).unwrap();
+
+    // A teammate works for longer than IDLE while the call stays open.
+    let call = SLOT.keep(&dir);
+    sit();
+    assert!(SLOT.let_go_if_idle(&dir));
+    assert!(SLOT.loaded().is_some(), "kept while the call is open");
+
+    // The call ends; the idle time starts then, not at the last utterance.
+    drop(call);
+    assert!(SLOT.let_go_if_idle(&dir));
+    assert!(SLOT.loaded().is_some());
+    sit();
+    assert!(!SLOT.let_go_if_idle(&dir));
+    assert!(SLOT.loaded().is_none(), "let go once idle with no call");
+}
+
+#[tokio::test]
+async fn a_listener_kept_ready_holds_its_model_until_the_call_ends() {
+    let root = tempfile::tempdir().unwrap();
+    // No model files: the load fails reading them, before the engine is reached.
+    let model = Installed {
+        id: "absent".into(),
+        name: "Absent".into(),
+        engine: Engine::Transducer,
+        dir: root.path().join("absent"),
+        files: Vec::new(),
+    };
+    let kept = || LOADED.kept().contains(&model.dir);
+    let local = Arc::new(Local::new(model.clone()));
+    let until = CancellationToken::new();
+    let ready = tokio::spawn({
+        let (local, until) = (local.clone(), until.clone());
+        async move { local.stay_ready(until).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !kept() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("kept once the call starts");
+    tokio::task::yield_now().await;
+    assert!(!ready.is_finished(), "held while the call is open");
+    until.cancel();
+    ready.await.unwrap();
+    assert!(!kept(), "let go of when the call ends");
 }

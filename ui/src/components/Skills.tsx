@@ -130,7 +130,7 @@ export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined })
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Skills</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Skills</h2>
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">
@@ -209,7 +209,7 @@ export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined })
 
 function SkillRow({ entry, onOpen }: { entry: SkillEntry; onOpen(): void }) {
 	return (
-		<button type="button" className="group-row group-row-choice w-full text-left" onClick={onOpen}>
+		<button type="button" className="group-row group-row-choice group-row-page w-full text-left" onClick={onOpen}>
 			<span className="group-row-text">
 				<span className="group-row-title">{entry.name}</span>
 				<span className={entry.invalid !== undefined ? "group-row-detail text-danger" : "group-row-detail"}>
@@ -276,7 +276,7 @@ function SkillPage({
 		<div className="pane">
 			<Band>
 				<BackKey onBack={onBack} />
-				<h2 className="min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{entry.name}</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{entry.name}</h2>
 			</Band>
 			<Scroll>
 				<div className="pane-column flex flex-col gap-6">

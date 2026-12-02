@@ -11,14 +11,314 @@
 //! The values ride desk → container over the container's authenticated
 //! loopback port, bearer in a header, and touch no tape, model or log on
 //! the way.
+//!
+//! What a computer is handed depends on what it proves it is. Each
+//! handing over first asks `GET /capabilities` with a fresh nonce. A
+//! computer that runs split — its jobs a user apart from the broker that
+//! holds values — answers an `attest` only this desk can check, and takes
+//! every grant through the v2 form: readable variables, keys with their
+//! "Used with", logins and passkeys. One that has no such door, or runs as
+//! one user (legacy), is handed what 0.49 handed it — readable variables,
+//! logins and passkeys, in the v1 form every release takes — and a key
+//! granted protected waits on the desk until it is updated, since its
+//! programs could read it there. One whose `attest` is wrong is handed
+//! nothing at all: what answers the port is not this computer.
+//!
+//! The proof is v2 (`protected.v` 2, 0.13.0-rc.3 on). A v1 claim of split
+//! (0.13.0-rc.2 and before) attests with the bearer, which the desk's own
+//! asking carries to whatever answers the port, so it proves nothing and is
+//! handed nothing. A v2 computer attests with a key its door makes at each
+//! boot and hands once, to the
+//! first bearer holder who asks at `POST /capabilities/key`: the desk asks
+//! right after it starts the computer and keeps the key in memory and in
+//! the OS store, bound to the bearer's hash, so a desk restart reads it
+//! back ([`AttestKey`]). A split computer whose boot this desk holds no key
+//! for (the key was taken before the desk asked, or by a desk that did not
+//! keep it) cannot be checked, and is handed what a legacy computer gets.
 
 use super::Ready;
 use crate::vault::StoredSecret;
-use serde_json::Value;
+use base64::Engine;
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The v2 form's media type; a body without it is read as v1.
+const V2: &str = "application/vnd.hotline.secrets.v2+json";
+
+/// What a v2 `attest` is the HMAC of, under the boot's key: every field
+/// the desk relies on, so a proof of one mode, boot, release or nonce is
+/// none of another.
+fn attest_input_v2(boot: &str, mode: &str, version: &str, nonce: &str) -> String {
+    format!("hotline-broker-v2|{boot}|{mode}|{version}|{nonce}")
+}
+
+/// The key a v2 computer attests with, for the boot it was handed on. It
+/// lives beside nothing of the container's: in this process, and, for a
+/// desk given a store ([`super::Computer::with_store`]), in the OS store
+/// under the teammate's id, bound to a hash of the bearer it was taken
+/// with, so a desk restarted beside a running computer reads it back
+/// rather than asking a door that answers each boot once. Never in the
+/// container's settings, an argument, a log, an error or `Debug`, and in
+/// no file except the desk's own secret store when it is served with
+/// `--store file`, where every secret is an owner-only file under
+/// `<data>/secrets`; sent nowhere: the desk only computes with it.
+/// Every [`Ready`] of one running computer shares one, and it is forgotten,
+/// entry and all, when the computer is removed, hibernated or made again;
+/// a key for another boot is never used. The lock is held across taking
+/// it, so two askers at once do not both ask and one get the 409.
+#[derive(Clone, Default)]
+pub struct AttestKey {
+    held: Arc<tokio::sync::Mutex<Held>>,
+    slot: Option<Arc<Slot>>,
+}
+
+#[derive(Default)]
+struct Held {
+    key: Option<BootKey>,
+    /// Whether the store was read, so it is read once, at the first asking.
+    read: bool,
+    /// Forgotten: the computer is gone, and this key never touches its
+    /// teammate's entry again, which may be the next computer's by then.
+    gone: bool,
+}
+
+struct BootKey {
+    boot: String,
+    key: Vec<u8>,
+}
+
+/// Where a computer's key is kept across a desk restart: one entry per
+/// teammate, and the hash of the bearer the record must carry to be used.
+struct Slot {
+    store: Arc<dyn crate::credentials::SecretStore>,
+    persona_id: String,
+    bearer: String,
+}
+
+/// The entry a teammate's computer's attest key is kept under.
+pub(crate) fn entry_name(persona_id: &str) -> String {
+    format!("computer-attest/{persona_id}")
+}
+
+/// The hex SHA-256 of a bearer: what binds a kept key to one container
+/// without the store holding a second copy of the bearer.
+fn bearer_hash(bearer: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(bearer.as_bytes()))
+}
+
+impl Slot {
+    fn name(&self) -> String {
+        entry_name(&self.persona_id)
+    }
+
+    /// The kept key, if the record is one this desk wrote for this
+    /// bearer: `v` 1, the bearer's hash, a boot, and 32 bytes of key.
+    fn read(&self, bytes: &[u8]) -> Option<BootKey> {
+        let record: Value = serde_json::from_slice(bytes).ok()?;
+        if record["v"] != 1 || record["bearer"].as_str() != Some(self.bearer.as_str()) {
+            return None;
+        }
+        let boot = record["boot"].as_str().filter(|boot| !boot.is_empty())?;
+        let key = record["key"]
+            .as_str()
+            .and_then(|key| base64::engine::general_purpose::STANDARD.decode(key).ok())
+            .filter(|key| key.len() == 32)?;
+        Some(BootKey {
+            boot: boot.to_owned(),
+            key,
+        })
+    }
+
+    /// Writes `taken` over whatever was kept. A store that will not take it
+    /// costs only the next restart: the key stays in memory, and the line
+    /// said names the teammate, never the key.
+    fn keep(&self, taken: &BootKey) {
+        let record = json!({
+            "v": 1,
+            "bearer": self.bearer,
+            "boot": taken.boot,
+            "key": base64::engine::general_purpose::STANDARD.encode(&taken.key),
+        });
+        if let Err(error) = self.store.set(&self.name(), record.to_string().as_bytes()) {
+            say(format!(
+                "The attest key of {}'s computer is held for this run only: the OS store would not keep it ({error}). After the desk restarts, the computer is unprotected until it starts again.",
+                self.persona_id
+            ));
+        }
+    }
+
+    fn delete(&self) {
+        let _ = self.store.delete(&self.name());
+    }
+}
+
+/// One line on the desk's stderr about the kept key. A test reads what was
+/// said, so it can show the key is not in it.
+fn say(line: String) {
+    #[cfg(test)]
+    SAID.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(line.clone());
+    eprintln!("{line}");
+}
+
+#[cfg(test)]
+static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+impl std::fmt::Debug for AttestKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("AttestKey(..)")
+    }
+}
+
+impl AttestKey {
+    /// A key for `persona_id`'s computer under `bearer`, kept in `store`
+    /// as well as in memory, and read back from it at the first asking.
+    pub fn kept(
+        store: Arc<dyn crate::credentials::SecretStore>,
+        persona_id: &str,
+        bearer: &str,
+    ) -> Self {
+        Self {
+            held: Arc::default(),
+            slot: Some(Arc::new(Slot {
+                store,
+                persona_id: persona_id.to_owned(),
+                bearer: bearer_hash(bearer),
+            })),
+        }
+    }
+
+    /// Drops the key, so nothing holding this computer's [`Ready`] keeps
+    /// it, and deletes the kept entry, so no later desk reads it back.
+    pub async fn forget(&self) {
+        let mut held = self.held.lock().await;
+        held.key = None;
+        if !held.gone
+            && let Some(slot) = &self.slot
+        {
+            slot.delete();
+        }
+        held.gone = true;
+    }
+
+    /// Whether a key is held for some boot, the kept one read first.
+    pub async fn holds(&self) -> bool {
+        let mut held = self.held.lock().await;
+        self.load(&mut held);
+        held.key.is_some()
+    }
+
+    /// The kept key into memory, the first time this computer is asked
+    /// about with nothing there. A record that is not this bearer's, or not
+    /// one this desk wrote, is deleted; a store that will not answer is no
+    /// record.
+    fn load(&self, held: &mut Held) {
+        if held.read || held.gone {
+            return;
+        }
+        held.read = true;
+        let Some(slot) = &self.slot else {
+            return;
+        };
+        if held.key.is_some() {
+            return;
+        }
+        let Ok(Some(bytes)) = slot.store.get(&slot.name()) else {
+            return;
+        };
+        match slot.read(&bytes) {
+            Some(kept) => held.key = Some(kept),
+            None => slot.delete(),
+        }
+    }
+
+    /// `taken` into memory and into the store, replacing what was there.
+    fn replace(&self, held: &mut Held, taken: BootKey) {
+        if !held.gone
+            && let Some(slot) = &self.slot
+        {
+            slot.keep(&taken);
+        }
+        held.key = Some(taken);
+    }
+
+    /// The key for `boot`: the one held (read from the store if nothing is
+    /// in memory yet), or this boot's, taken now. Only a take that succeeds
+    /// changes what is kept: a 409, or no answer, leaves it as it was, so
+    /// nothing that merely answers the port can erase it.
+    async fn for_boot(
+        &self,
+        client: &reqwest::Client,
+        ready: &Ready,
+        boot: &str,
+    ) -> Option<Vec<u8>> {
+        let mut held = self.held.lock().await;
+        self.load(&mut held);
+        if held.key.as_ref().is_none_or(|held| held.boot != boot)
+            && let Some(taken) = take(client, ready).await
+        {
+            self.replace(&mut held, taken);
+        }
+        held.key
+            .as_ref()
+            .filter(|held| held.boot == boot)
+            .map(|held| held.key.clone())
+    }
+}
+
+/// Takes this boot's attest key, once, as soon as the computer answers:
+/// the desk starting it is the first to ask. A release without the door
+/// (before 0.13.0-rc.3), or a boot whose key was taken already, leaves
+/// what is held, and kept, as it was.
+pub async fn take_attest_key(ready: &Ready) {
+    let Ok(client) = client() else {
+        return;
+    };
+    let mut held = ready.attest.held.lock().await;
+    ready.attest.load(&mut held);
+    if let Some(taken) = take(&client, ready).await {
+        ready.attest.replace(&mut held, taken);
+    }
+}
+
+/// `POST /capabilities/key`, bearer in the header: `{v: 2, boot, key}` the
+/// first time a boot is asked, 409 after. Nothing about the answer is kept
+/// or said but the key and its boot.
+async fn take(client: &reqwest::Client, ready: &Ready) -> Option<BootKey> {
+    let base = ready.url.strip_suffix("/mcp").unwrap_or(ready.url.as_str());
+    let response = client
+        .post(format!("{base}/capabilities/key"))
+        .bearer_auth(&ready.token)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let answer: Value = response.json().await.ok()?;
+    let boot = answer["boot"].as_str().filter(|boot| !boot.is_empty())?;
+    let key = answer["key"]
+        .as_str()
+        .and_then(|key| base64::engine::general_purpose::STANDARD.decode(key).ok())
+        .filter(|key| key.len() == 32)?;
+    (answer["v"] == 2).then(|| BootKey {
+        boot: boot.to_owned(),
+        key,
+    })
+}
+
+/// What is said of a computer that claimed to run split and did not prove
+/// it, after its name.
+pub const UNPROVEN: &str =
+    "did not prove it is this teammate's, so it was handed nothing. Update or restart it.";
 
 /// Why a computer did not take the set.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,16 +330,255 @@ pub enum Refusal {
     Failed(String),
 }
 
-/// The set as the wire carries it. A variable goes as its bare value, which
-/// every computer release with a `/secrets` route takes; a login or a
-/// passkey goes as the record, kind and all, which a release from 0.8 on
-/// takes and an earlier one refuses by name.
+/// What a computer proved about keeping secrets from its jobs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    /// Split, and it answered for the boot it is on under the key that boot
+    /// handed this desk (v2).
+    Protected,
+    /// No `/capabilities` on a release before 0.13, or one that says it runs
+    /// legacy: today's one user, which a job shares with every value; a
+    /// split computer whose key proxy did not start says so too, attested.
+    /// Also a v2 computer whose boot's key this desk does not hold: it
+    /// cannot be checked, so it is handed what a legacy one is.
+    Unprotected,
+    /// It said it runs split but did not prove it: a v1 claim, which only
+    /// the bearer makes; no attest, one for another nonce or boot, or one
+    /// another key made; or it said so from a
+    /// container this desk did not make to split, where a job could say
+    /// anything; or a container made to split has no door, which every
+    /// release made so serves; or it handed this desk a v2 key and now
+    /// answers with less than v2. What answered may not be this computer, so it
+    /// is handed nothing, and it is a computer that needs an update until it
+    /// proves itself.
+    Unproven,
+}
+
+/// Asks the computer what it is, with a nonce of this asking's own. An
+/// answer that says protected but whose `attest` fails is refused, so
+/// nothing is sent to whatever made it.
+pub async fn door(ready: &Ready) -> Result<Door, Refusal> {
+    Ok(door_on(&client()?, ready).await?.0)
+}
+
+fn client() -> Result<reqwest::Client, Refusal> {
+    super::door_client()
+        .timeout(TIMEOUT)
+        .build()
+        .map_err(|error| Refusal::Failed(error.to_string()))
+}
+
+/// [`door`] on `client`, with the answer it was told: the request carries
+/// the bearer and a nonce, and nothing else, so no value leaves before the
+/// answer is verified. A claim of split from a container this desk did not
+/// make to split ([`Ready::made_to_split`]) is unproven whatever it
+/// attests, and so is a v1 claim of split from any container, no door on
+/// one made to split, and anything less than v2 from a computer that handed
+/// this desk a v2 key ([`stepped_down`]). A v2 answer from a container made
+/// to split, split or legacy, is checked under the boot's key
+/// ([`AttestKey`]), taken now if this desk has none for that boot and the
+/// computer still hands it; any other answer is a computer this desk cannot
+/// read, and so unprotected.
+async fn door_on(client: &reqwest::Client, ready: &Ready) -> Result<(Door, Value), Refusal> {
+    let base = ready.url.strip_suffix("/mcp").unwrap_or(ready.url.as_str());
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let response = client
+        .get(format!("{base}/capabilities?nonce={nonce}"))
+        .bearer_auth(&ready.token)
+        .send()
+        .await
+        .map_err(|error| Refusal::Failed(format!("Could not reach the computer: {error}")))?;
+    match response.status() {
+        // Every release a container is made to split on (0.13 on) serves
+        // `/capabilities`, split or legacy, so none of them answers 404.
+        reqwest::StatusCode::NOT_FOUND if ready.made_to_split => {
+            return Ok((Door::Unproven, Value::Null));
+        }
+        reqwest::StatusCode::NOT_FOUND => return Ok((stepped_down(ready).await, Value::Null)),
+        status if !status.is_success() => {
+            return Err(Refusal::Failed(format!(
+                "The computer would not say what it is ({status})."
+            )));
+        }
+        _ => {}
+    }
+    let answer: Value = response
+        .json()
+        .await
+        .map_err(|_| Refusal::Failed("The computer's capabilities could not be read.".into()))?;
+    // A container this desk did not make to split runs everything as one
+    // user, so a job there can hold the bearer, answer the port and serve
+    // a key door of its own: what it says of itself proves nothing, and it
+    // is handed nothing before any key is asked for or taken.
+    let claims_split = matches!(answer["protected"]["v"].as_i64(), Some(1 | 2))
+        && answer["protected"]["mode"] == "split";
+    if claims_split && !ready.made_to_split {
+        return Ok((Door::Unproven, answer));
+    }
+    // A v1 attest is the bearer's MAC, and this asking just handed the
+    // bearer to whatever answered: it proves nothing about what that is.
+    if claims_split && answer["protected"]["v"] == 1 {
+        return Ok((Door::Unproven, answer));
+    }
+    // A split computer whose key proxy did not start says legacy, under the
+    // same proof as split, so either is checked when it can be.
+    let attested = answer["protected"]["v"] == 2
+        && matches!(
+            answer["protected"]["mode"].as_str(),
+            Some("split" | "legacy")
+        )
+        && ready.made_to_split;
+    let door = if attested {
+        let boot = answer["boot"].as_str().unwrap_or_default();
+        match ready.attest.for_boot(client, ready, boot).await {
+            Some(key) => verify_attest_v2(&key, &nonce, &answer),
+            None => Door::Unprotected,
+        }
+    } else if ready.made_to_split {
+        // A container made to split answers v2, split or legacy, every
+        // time: anything else from one (v1 legacy, no `protected`, a
+        // version this desk does not know, a v3 too) is not the honest
+        // computer, and is handed nothing, on the safe side.
+        Door::Unproven
+    } else {
+        stepped_down(ready).await
+    };
+    Ok((door, answer))
+}
+
+/// What an answer this desk cannot check — v1 legacy, a version it does not
+/// know, no `protected` at all, no door — proves of a container not made to
+/// split: that it is unprotected, unless it handed this desk a v2 key, when
+/// it proves nothing. A container made to split never reaches here: it
+/// answers v2 every time, and anything else from one is unproven in
+/// [`door_on`]. A key is only ever taken from one made to split, so the
+/// held-key check is a second wall behind that one.
+async fn stepped_down(ready: &Ready) -> Door {
+    if ready.attest.holds().await {
+        Door::Unproven
+    } else {
+        Door::Unprotected
+    }
+}
+
+/// Whether `attest` is base64 of HMAC-SHA256 under `key` of `input`,
+/// compared in constant time (`verify_slice`).
+fn attests(key: &[u8], input: &str, attest: &Value) -> bool {
+    attest
+        .as_str()
+        .and_then(|attest| {
+            base64::engine::general_purpose::STANDARD
+                .decode(attest)
+                .ok()
+        })
+        .is_some_and(|attest: Vec<u8>| {
+            let Ok(mut mac) = Hmac::<sha2::Sha256>::new_from_slice(key) else {
+                return false;
+            };
+            mac.update(input.as_bytes());
+            mac.verify_slice(&attest).is_ok()
+        })
+}
+
+/// What a v2 answer proves, checked with the key this desk took for the
+/// answer's boot: `attest` must be the MAC of [`attest_input_v2`] over the
+/// answer's own boot, mode and version and this asking's nonce. Then
+/// `split` is [`Door::Protected`] and `legacy` (a split computer whose key
+/// proxy did not start) [`Door::Unprotected`]. Anything else — another
+/// key, a replayed nonce, an altered mode, boot or release, another mode,
+/// or no attest — is [`Door::Unproven`].
+fn verify_attest_v2(key: &[u8], nonce: &str, answer: &Value) -> Door {
+    let boot = answer["boot"].as_str().unwrap_or_default();
+    let mode = answer["protected"]["mode"].as_str().unwrap_or_default();
+    let version = answer["version"].as_str().unwrap_or_default();
+    let door = match mode {
+        "split" => Door::Protected,
+        "legacy" => Door::Unprotected,
+        _ => return Door::Unproven,
+    };
+    let input = attest_input_v2(boot, mode, version, nonce);
+    if boot.is_empty() || !attests(key, &input, &answer["attest"]) {
+        return Door::Unproven;
+    }
+    door
+}
+
+/// The names a protected computer says it holds but cannot keep from its
+/// programs (`protected.readable`: logins and passkeys for a site on the
+/// computer itself, keys used with an "Other" service), for the pane to
+/// label as readable beside what the desk knows to be.
+fn readable_names(answer: &Value) -> Vec<String> {
+    answer["protected"]["readable"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a site is the computer itself (`localhost`, `*.localhost`,
+/// 127.0.0.0/8, `::1`, or IPv4 loopback mapped into IPv6), in any spelling
+/// a URL parser reads as one, as the window's `loopbackSite` reads it. A
+/// program there may serve the page, so a login or passkey for it is
+/// granted only after the person was told it is readable.
+fn loopback_site(site: &str) -> bool {
+    let address = if site.contains("://") {
+        site.to_owned()
+    } else {
+        format!("https://{site}")
+    };
+    match url::Url::parse(&address)
+        .ok()
+        .as_ref()
+        .and_then(url::Url::host)
+    {
+        Some(url::Host::Domain(name)) => {
+            let name = name.to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.octets()[0] == 127,
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.octets()[0] == 127)
+        }
+        None => false,
+    }
+}
+
+/// One granted secret as the desk hands it: the record, and whether the
+/// teammate's programs may read it.
+#[derive(Clone, Debug)]
+pub struct Granted {
+    pub secret: StoredSecret,
+    pub readable: bool,
+}
+
+/// What a handing over came to: what the computer proved, and the names it
+/// was not handed: keys granted protected, which wait on an unprotected
+/// computer for its update, and on a protected one for a "Used with" to
+/// protect them by; every name, on one that did not prove what it said.
+/// `readable` is what a protected computer said, once it took the set, it
+/// holds but cannot keep from its programs (empty on any other).
+/// `restart` is an unprotected one that is a v2 split computer whose boot's
+/// key this desk does not hold: no update helps it, only a new boot, whose
+/// key the desk takes as it starts it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub door: Door,
+    pub waiting: Vec<String>,
+    pub readable: Vec<String>,
+    pub restart: bool,
+}
+
+/// The v1 set: a variable as its bare value, which every computer release
+/// with a `/secrets` route takes; a login or a passkey as the record, kind
+/// and all, which a release from 0.8 on takes.
 pub fn wire_form(secrets: &BTreeMap<String, StoredSecret>) -> BTreeMap<String, Value> {
     secrets
         .iter()
         .map(|(name, secret)| {
             let value = match secret {
-                StoredSecret::Variable { value } => Value::String(value.clone()),
+                StoredSecret::Variable { value, .. } => Value::String(value.clone()),
                 typed => serde_json::to_value(typed).unwrap_or(Value::Null),
             };
             (name.clone(), value)
@@ -47,27 +586,142 @@ pub fn wire_form(secrets: &BTreeMap<String, StoredSecret>) -> BTreeMap<String, V
         .collect()
 }
 
-/// Replaces the computer's whole set with `secrets`, through `PUT /secrets`.
-/// An empty map clears it, which is how a revocation lands.
-pub async fn deliver(
-    ready: &Ready,
-    secrets: &BTreeMap<String, StoredSecret>,
-) -> Result<(), Refusal> {
+/// One entry of the v2 set, or none for a key granted protected that has
+/// no "Used with". A key's stand-in keeps its known prefix and its length,
+/// so a program that checks the token's shape still runs. A login or
+/// passkey for a site on the computer itself says `readable`: the person
+/// was told it is readable when they granted it, and a v2 computer types
+/// or signs with one there only if it says so.
+fn entry_v2(granted: &Granted) -> Option<Value> {
+    match &granted.secret {
+        StoredSecret::Variable { value, .. } if granted.readable => {
+            Some(json!({"kind": "variable", "value": value, "readable": true}))
+        }
+        StoredSecret::Variable {
+            value,
+            r#use: Some(usage),
+        } => {
+            // The refuse list is always sent, empty too: a computer applies
+            // its own shorter built-in list only where it is absent.
+            let usage = json!({
+                "origins": usage.origins,
+                "header": usage.header,
+                "schemes": usage.schemes,
+                "refuse": usage.refuse,
+                "standIn": {
+                    "prefix": crate::vault::stand_in_prefix(value),
+                    "length": value.chars().count(),
+                },
+            });
+            Some(json!({"kind": "variable", "value": value, "use": usage}))
+        }
+        StoredSecret::Variable { r#use: None, .. } => None,
+        typed => {
+            let on_loopback = match typed {
+                StoredSecret::Login { sites, .. } => sites.iter().any(|site| loopback_site(site)),
+                StoredSecret::Passkey { rp_id, .. } => loopback_site(rp_id),
+                StoredSecret::Variable { .. } => false,
+            };
+            let mut entry = serde_json::to_value(typed).ok()?;
+            if granted.readable || on_loopback {
+                entry["readable"] = Value::Bool(true);
+            }
+            Some(entry)
+        }
+    }
+}
+
+/// Each v2 set's generation is past every one this desk sent before, across
+/// a restart too, so a computer can tell the newest set and drop what an
+/// older one gave its jobs.
+fn next_generation() -> i64 {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp_millis();
+    let previous = LAST.fetch_max(now, Ordering::SeqCst);
+    if previous < now {
+        return now;
+    }
+    LAST.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Replaces the computer's whole set with what it can be handed of `set`,
+/// through `PUT /secrets`. An empty set clears it, which is how a
+/// revocation lands.
+pub async fn deliver(ready: &Ready, set: &BTreeMap<String, Granted>) -> Result<Handed, Refusal> {
+    // The set goes only after the proof verified, on the client (and so the
+    // kept-alive connection) that asked for it. SEAM: the request does not
+    // yet name the boot or instance it was proved for, since today's
+    // computer takes no such field; when it does, it is added here and the
+    // computer refuses a set for another.
+    let client = client()?;
+    let (door, answer) = door_on(&client, ready).await?;
+    if door == Door::Unproven {
+        return Ok(Handed {
+            door,
+            waiting: set.keys().cloned().collect(),
+            readable: Vec::new(),
+            restart: false,
+        });
+    }
+    // A split v2 claim is unprotected only for want of its boot's key.
+    let restart = door == Door::Unprotected
+        && answer["protected"]["v"] == 2
+        && answer["protected"]["mode"] == "split";
+    let protected = door == Door::Protected;
+    let mut waiting = Vec::new();
     let base = ready.url.strip_suffix("/mcp").unwrap_or(ready.url.as_str());
-    let client = reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .build()
-        .map_err(|error| Refusal::Failed(error.to_string()))?;
-    let response = client
-        .put(format!("{base}/secrets"))
+    let request = if protected {
+        let mut secrets = serde_json::Map::new();
+        for (name, granted) in set {
+            match entry_v2(granted) {
+                Some(entry) => {
+                    secrets.insert(name.clone(), entry);
+                }
+                None => waiting.push(name.clone()),
+            }
+        }
+        let body = json!({"v": 2, "generation": next_generation(), "secrets": secrets});
+        client
+            .put(format!("{base}/secrets"))
+            .header(reqwest::header::CONTENT_TYPE, V2)
+            .body(body.to_string())
+    } else {
+        let mut today = BTreeMap::new();
+        for (name, granted) in set {
+            match &granted.secret {
+                StoredSecret::Variable { .. } if !granted.readable => waiting.push(name.clone()),
+                secret => {
+                    today.insert(name.clone(), secret.clone());
+                }
+            }
+        }
+        client
+            .put(format!("{base}/secrets"))
+            .json(&wire_form(&today))
+    };
+    let response = request
         .bearer_auth(&ready.token)
-        .json(&wire_form(secrets))
         .send()
         .await
         .map_err(|error| Refusal::Failed(format!("Could not reach the computer: {error}")))?;
     let status = response.status();
     if status.is_success() {
-        return Ok(());
+        // What it cannot keep from its programs is of the set it holds now,
+        // so it is asked again, and believed only from a proven answer.
+        let readable = if protected {
+            match door_on(&client, ready).await {
+                Ok((Door::Protected, answer)) => readable_names(&answer),
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        return Ok(Handed {
+            door,
+            waiting,
+            readable,
+            restart,
+        });
     }
     if status == reqwest::StatusCode::NOT_FOUND {
         return Err(Refusal::TooOld);
@@ -80,152 +734,4 @@ pub async fn deliver(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::extract::State;
-    use axum::http::{HeaderMap, StatusCode, header};
-    use axum::routing::put;
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Clone, Default)]
-    struct Fake {
-        /// Every body that arrived with the right bearer, in order.
-        taken: Arc<Mutex<Vec<BTreeMap<String, Value>>>>,
-    }
-
-    async fn secrets(State(fake): State<Fake>, headers: HeaderMap, body: String) -> StatusCode {
-        let bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "));
-        if bearer != Some("the-token") {
-            return StatusCode::UNAUTHORIZED;
-        }
-        let Ok(set) = serde_json::from_str::<BTreeMap<String, Value>>(&body) else {
-            return StatusCode::BAD_REQUEST;
-        };
-        fake.taken.lock().unwrap().push(set);
-        StatusCode::NO_CONTENT
-    }
-
-    /// A stand-in computer; `with_route` false is a release from before
-    /// secrets, which knows no such path.
-    async fn computer(with_route: bool) -> (Ready, Fake, tokio::task::JoinHandle<()>) {
-        let fake = Fake::default();
-        let mut app = axum::Router::new();
-        if with_route {
-            app = app.route("/secrets", put(secrets));
-        }
-        let app = app.with_state(fake.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let serving = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        let ready = Ready {
-            url: format!("http://127.0.0.1:{port}/mcp"),
-            token: "the-token".to_owned(),
-        };
-        (ready, fake, serving)
-    }
-
-    #[tokio::test]
-    async fn the_set_is_put_whole_with_the_bearer_in_a_header() {
-        let (ready, fake, serving) = computer(true).await;
-        let mut set = BTreeMap::new();
-        set.insert(
-            "GITHUB_TOKEN".to_owned(),
-            StoredSecret::Variable {
-                value: "ghp_notarealtoken0001".to_owned(),
-            },
-        );
-        set.insert(
-            "GITHUB".to_owned(),
-            StoredSecret::Login {
-                r#use: crate::contract::SecretUse::Auto,
-                sites: vec!["https://github.com".to_owned()],
-                username: "george".to_owned(),
-                password: "correct horse battery".to_owned(),
-                totp: None,
-            },
-        );
-        deliver(&ready, &set).await.expect("taken");
-        deliver(&ready, &BTreeMap::new())
-            .await
-            .expect("an empty set clears");
-        let taken = fake.taken.lock().unwrap().clone();
-        // A variable rides as its bare value, the form every release takes;
-        // a login as its record, kind first.
-        assert_eq!(
-            taken,
-            vec![
-                BTreeMap::from([
-                    (
-                        "GITHUB_TOKEN".to_owned(),
-                        Value::String("ghp_notarealtoken0001".to_owned())
-                    ),
-                    (
-                        "GITHUB".to_owned(),
-                        serde_json::json!({"kind": "login", "use": "auto", "sites": ["https://github.com"], "username": "george", "password": "correct horse battery"})
-                    ),
-                ]),
-                BTreeMap::new()
-            ]
-        );
-        serving.abort();
-    }
-
-    #[tokio::test]
-    async fn a_release_from_before_secrets_is_told_apart_from_a_failure() {
-        let (ready, _, serving) = computer(false).await;
-        assert_eq!(
-            deliver(&ready, &BTreeMap::new()).await,
-            Err(Refusal::TooOld)
-        );
-        serving.abort();
-
-        let (ready, fake, serving) = computer(true).await;
-        let wrong = Ready {
-            token: "not-the-token".to_owned(),
-            ..ready
-        };
-        let refused = deliver(&wrong, &BTreeMap::new()).await.unwrap_err();
-        assert!(
-            matches!(&refused, Refusal::Failed(reason) if reason.contains("401")),
-            "{refused:?}"
-        );
-        assert!(fake.taken.lock().unwrap().is_empty());
-        serving.abort();
-    }
-
-    #[tokio::test]
-    async fn capture_delivery_failure_cannot_echo_values_into_the_desk_log() {
-        let app = axum::Router::new().route(
-            "/secrets",
-            put(|body: String| async move { (StatusCode::BAD_REQUEST, body) }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let ready = Ready {
-            url: format!("http://{}/mcp", listener.local_addr().unwrap()),
-            token: "test-token".into(),
-        };
-        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let secret = StoredSecret::Login {
-            r#use: crate::contract::SecretUse::Auto,
-            sites: vec!["https://github.com".into()],
-            username: "capture-private-user".into(),
-            password: "capture-private-password".into(),
-            totp: None,
-        };
-        let debug = format!("{secret:?}");
-        let error = deliver(&ready, &BTreeMap::from([("GITHUB_LOGIN".into(), secret)]))
-            .await
-            .unwrap_err();
-        assert!(matches!(&error, Refusal::Failed(reason) if reason.contains("400")));
-        for sink in [debug, format!("{error:?}")] {
-            assert!(!sink.contains("capture-private-user"));
-            assert!(!sink.contains("capture-private-password"));
-        }
-        serving.abort();
-    }
-}
+mod tests;

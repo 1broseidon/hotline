@@ -9,9 +9,11 @@
 //! handed: each `CALL <tool> <json>` is one call to one of Hotline's tools,
 //! made in order, and the turn's reply is `RESULTS` with what each came back
 //! with, or what follows `SAY`. The first line with `STALL` holds its first
-//! answer back for [`STALL`], and every line with `HOLD` holds its own. Bob is
-//! on ACP, the fixture child playing the same `CALL` lines over the desk's MCP
-//! server.
+//! answer back for [`STALL`], and every line with `HOLD` holds its own. A line
+//! that only woke its teammate for its inbox plays what the test set as
+//! [`Desk::on_wake`], and one that offered it again what it set aside plays
+//! [`Desk::on_pick_up`]. Bob is on ACP, the fixture child playing the same `CALL`
+//! lines over the desk's MCP server.
 
 use crate::common::{self, Client, acp_fixture, until};
 use hotline_core::log::{Log, StreamId};
@@ -65,9 +67,19 @@ fn text_of(message: &Value) -> String {
     }
 }
 
+/// What a line that woke a teammate for its inbox says, whichever thread it
+/// woke.
+const WOKEN: &str = "came into your inbox while you were idle";
+
+/// What a line that offered a teammate again the items it set aside says.
+const PICKED_UP: &str = "You are idle now. These items in your inbox are still open";
+
+/// The inbox's gather delay, which a pick-up waits as well.
+const GATHER: Duration = Duration::from_secs(4);
+
 /// Ada's model: see the module. A subagent's report or the person's answer
 /// coming back is Hotline's data, not a script, so it is never run again.
-async fn model(request: Value, heard: Arc<Mutex<Vec<String>>>) -> String {
+async fn model(request: Value, heard: Arc<Mutex<Vec<String>>>, scripts: Scripts) -> String {
     let messages = request["messages"].as_array().cloned().unwrap_or_default();
     let Some(asked_at) = messages
         .iter()
@@ -75,7 +87,13 @@ async fn model(request: Value, heard: Arc<Mutex<Vec<String>>>) -> String {
     else {
         return said("On it.");
     };
-    let asked = common::asked(&text_of(&messages[asked_at]));
+    let mut asked = common::asked(&text_of(&messages[asked_at]));
+    if asked.contains(WOKEN) {
+        asked = format!("{asked}\n{}", scripts.on_wake.lock().unwrap());
+    }
+    if asked.contains(PICKED_UP) {
+        asked = format!("{asked}\n{}", scripts.on_pick_up.lock().unwrap());
+    }
     let answered: Vec<String> = messages[asked_at + 1..]
         .iter()
         .filter(|message| message["role"] == "tool")
@@ -132,19 +150,29 @@ async fn model(request: Value, heard: Arc<Mutex<Vec<String>>>) -> String {
     said(&words)
 }
 
-/// The model endpoint, and every line it has been handed.
-async fn endpoint() -> (String, Arc<Mutex<Vec<String>>>) {
+/// What the model plays on a line the inbox started: one that woke a
+/// teammate for new items, and one that offered it what it set aside.
+#[derive(Clone, Default)]
+struct Scripts {
+    on_wake: Arc<Mutex<String>>,
+    on_pick_up: Arc<Mutex<String>>,
+}
+
+/// The model endpoint, every line it has been handed, and what it plays on
+/// a line the inbox started.
+async fn endpoint() -> (String, Arc<Mutex<Vec<String>>>, Scripts) {
     let heard: Arc<Mutex<Vec<String>>> = Arc::default();
-    let kept = heard.clone();
+    let scripts = Scripts::default();
+    let (kept, played) = (heard.clone(), scripts.clone());
     let app = axum::Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(move |body: axum::body::Bytes| {
-            let heard = kept.clone();
+            let (heard, scripts) = (kept.clone(), played.clone());
             async move {
                 let request: Value = serde_json::from_slice(&body).unwrap_or_default();
                 (
                     [("Content-Type", "text/event-stream")],
-                    model(request, heard).await,
+                    model(request, heard, scripts).await,
                 )
             }
         }),
@@ -152,7 +180,7 @@ async fn endpoint() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (base, heard)
+    (base, heard, scripts)
 }
 
 struct Desk {
@@ -160,6 +188,7 @@ struct Desk {
     log: Log,
     workspace: String,
     heard: Arc<Mutex<Vec<String>>>,
+    scripts: Scripts,
     _roots: Vec<TempDir>,
 }
 
@@ -176,7 +205,7 @@ async fn door(root: &Path) -> (Client, Log) {
 }
 
 async fn open() -> Desk {
-    let (base, heard) = endpoint().await;
+    let (base, heard, scripts) = endpoint().await;
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -195,6 +224,7 @@ async fn open() -> Desk {
         log,
         workspace: workspace.to_string_lossy().into_owned(),
         heard,
+        scripts,
         _roots: vec![root],
     }
 }
@@ -221,6 +251,27 @@ impl Desk {
             .await;
         assert_eq!(started["ok"], true, "{started}");
         id
+    }
+
+    /// `from` sends with its own `send` tool, as its model would: the item's
+    /// id, read off the result of the call.
+    async fn send(&mut self, from: &str, arguments: Value) -> String {
+        self.ok(
+            "session.prompt",
+            json!({"personaId": from, "text": format!("CALL send {arguments}")}),
+        )
+        .await;
+        let result = self.results(StreamId::Tape(from.to_string()), 0).await;
+        let at = result.find("\"id\":\"").expect("the result names the item") + 6;
+        result[at..at + 36].to_string()
+    }
+
+    /// One item of `persona_id`'s inbox by id, as the room stream keeps it.
+    fn item(&self, persona_id: &str, id: &str) -> Option<Value> {
+        self.log
+            .load(&StreamId::Inbox(persona_id.to_string()))
+            .into_iter()
+            .find(|event| event["id"] == id)
     }
 
     async fn ok(&mut self, cmd: &str, params: Value) -> Value {
@@ -276,13 +327,55 @@ impl Desk {
     fn job_thread(&self, job_id: &str) -> Vec<Value> {
         self.log.load(&StreamId::Job(job_id.to_string()))
     }
+
+    /// What the model plays from here on when a line woke a teammate for
+    /// its inbox: `CALL` and `SAY` lines, as a person's line would carry.
+    fn on_wake(&self, script: &str) {
+        *self.scripts.on_wake.lock().unwrap() = script.to_string();
+    }
+
+    /// What the model plays from here on when a line offered a teammate
+    /// again the items it set aside.
+    fn on_pick_up(&self, script: &str) {
+        *self.scripts.on_pick_up.lock().unwrap() = script.to_string();
+    }
+
+    /// Where an item stands, as `inbox.item` reads it.
+    async fn state_of(&mut self, id: &str) -> String {
+        let detail = self.ok("inbox.item", json!({"id": id})).await;
+        detail["item"]["state"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// The line on `persona_id`'s tape that says `text`, once it is there.
+    async fn line_saying(&self, persona_id: &str, text: &str) -> Value {
+        let found = || {
+            self.log
+                .load(&StreamId::Tape(persona_id.to_string()))
+                .into_iter()
+                .find(|event| event["text"] == text)
+        };
+        until(&format!("{text:?} is on the tape"), || found().is_some()).await;
+        found().unwrap()
+    }
+
+    /// The kinds of the lines on `persona_id`'s tape that say `text`.
+    fn kinds_saying(&self, persona_id: &str, text: &str) -> Vec<String> {
+        self.log
+            .load(&StreamId::Tape(persona_id.to_string()))
+            .into_iter()
+            .filter(|event| event["text"] == text)
+            .filter_map(|event| event["kind"].as_str().map(str::to_string))
+            .collect()
+    }
 }
 
 /// One teammate on each driver, and every thread they post from: the DM may
 /// not, being the chat already, on either driver; a quiet job on ACP posts
 /// once, stamped with its job; a work thread's file and post land stamped
-/// from the thread; a colleague's question is answered by the target's DM,
-/// which may not post either; and a subagent reaches back into the DM with
+/// from the thread; and a subagent reaches back into the DM with
 /// `search_thread` and is refused the chat.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_thread_reaches_the_chat_through_one_door_on_both_drivers() {
@@ -339,27 +432,6 @@ async fn every_thread_reaches_the_chat_through_one_door_on_both_drivers() {
     assert_eq!(file["from"], stamp);
     let post = desk.posted(&ada, "The winch log is in the chat.").await;
     assert_eq!(post["from"], stamp);
-
-    // A colleague's question is answered by the target's main conversation,
-    // whose reply is already the chat: it posts to neither chat.
-    let ask = json!({
-        "to": "Bob", "intent": "ask",
-        "message": "About the crane:\nCALL post_to_chat {\"text\":\"Ada asked me about the crane.\"}",
-    });
-    desk.ok(
-        "session.prompt",
-        json!({"personaId": ada, "text": format!("CALL message_teammate {ask}")}),
-    )
-    .await;
-    let answered = desk.results(StreamId::Tape(bob.clone()), 1).await;
-    assert!(answered.contains("already the chat"), "{answered}");
-    for whose in [&ada, &bob] {
-        assert!(
-            desk.chat(whose)
-                .iter()
-                .all(|event| event["text"] != "Ada asked me about the crane.")
-        );
-    }
 
     // A subagent reaches back into the DM under its lease, and may not post.
     let task = [
@@ -461,6 +533,7 @@ async fn a_recurring_job_and_what_came_back_to_jobs_carry_across_a_restart() {
         log,
         workspace: first.workspace.clone(),
         heard: first.heard.clone(),
+        scripts: first.scripts.clone(),
         _roots: vec![second],
     };
 
@@ -520,139 +593,31 @@ async fn a_recurring_job_and_what_came_back_to_jobs_carry_across_a_restart() {
     drop(first);
 }
 
-/// Every exchange request on the room stream, as its pair last saved it.
-fn requests(log: &Log) -> Vec<Value> {
-    let mut pairs: Vec<Value> = Vec::new();
-    for pair in log
-        .load(&StreamId::Room)
-        .into_iter()
-        .filter(|event| event["kind"] == "exchange_pair")
-    {
-        pairs.retain(|kept| kept["id"] != pair["id"]);
-        pairs.push(pair);
-    }
-    pairs
-        .iter()
-        .flat_map(|pair| pair["requests"].as_array().cloned().unwrap_or_default())
-        .collect()
-}
-
-/// A follow-up handed into the thread a handoff ran in. Ada hands Bob work;
-/// once the result is back she hands him more, naming the thread the first
-/// ran in, and it lands in that same work thread of Bob's, with the first
-/// brief still in it, and its result comes back to her as the first did.
+/// Ada's item that wants work, taken by Bob: the work thread's link carries
+/// the item's words whole, and so does the copy on Ada's DM, so either
+/// conversation says what was asked without opening the thread.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_follow_up_handoff_lands_in_the_thread_the_first_ran_in() {
-    let mut desk = open().await;
-    let ada = desk.teammate("Ada", false).await;
-    desk.teammate("Bob", false).await;
-    let result_for = |desk: &Desk, id: &str| {
-        desk.log
-            .load(&StreamId::Tape(ada.clone()))
-            .into_iter()
-            .find(|event| event["kind"] == "delivery" && event["cause"]["requestId"] == id)
-    };
-
-    let first =
-        json!({"to": "Bob", "intent": "handoff", "message": "SAY The password is hunter2."});
-    desk.ok(
-        "session.prompt",
-        json!({"personaId": ada, "text": format!("CALL message_teammate {first}")}),
-    )
-    .await;
-    let card = || {
-        desk.log
-            .load(&StreamId::Tape(ada.clone()))
-            .into_iter()
-            .find(|event| event["kind"] == "permission" && event.get("decision").is_none())
-            .and_then(|event| event["requestId"].as_str().map(str::to_string))
-    };
-    until("the first handoff asks the person", || card().is_some()).await;
-    let card = card().unwrap();
-    desk.ok(
-        "session.answer_permission",
-        json!({"personaId": ada, "requestId": card, "optionId": "allow_always"}),
-    )
-    .await;
-    until("the first handoff is queued", || {
-        !requests(&desk.log).is_empty()
-    })
-    .await;
-    let first_id = requests(&desk.log)[0]["id"].as_str().unwrap().to_owned();
-    until("the first result is back", || {
-        result_for(&desk, &first_id).is_some()
-    })
-    .await;
-
-    let follow_up = json!({
-        "to": "Bob", "intent": "handoff", "thread": first_id,
-        "message": "SAY Logged in with it.",
-    });
-    desk.ok(
-        "session.prompt",
-        json!({"personaId": ada, "text": format!("CALL message_teammate {follow_up}")}),
-    )
-    .await;
-    until("the follow-up is queued", || requests(&desk.log).len() == 2).await;
-    let second_id = requests(&desk.log)[1]["id"].as_str().unwrap().to_owned();
-    until("the follow-up's result is back", || {
-        result_for(&desk, &second_id).is_some()
-    })
-    .await;
-
-    let saved = requests(&desk.log);
-    assert_eq!(saved[1]["continues"], first_id.as_str());
-    let thread = saved[0]["thread"]
-        .as_str()
-        .expect("a work thread")
-        .to_owned();
-    assert_eq!(saved[1]["thread"], thread.as_str(), "one thread for both");
-    let briefs: Vec<String> = desk
-        .log
-        .load(&StreamId::Side(thread))
-        .into_iter()
-        .filter(|event| event["kind"] == "delivery" && event["cause"]["kind"] == "handoff")
-        .filter_map(|event| event["text"].as_str().map(str::to_string))
-        .collect();
-    assert_eq!(
-        briefs,
-        ["SAY The password is hunter2.", "SAY Logged in with it."]
-    );
-    assert_eq!(
-        result_for(&desk, &second_id).unwrap()["cause"]["status"],
-        "done"
-    );
-}
-
-/// A handoff's words are on its link in both conversations it hangs off. Ada
-/// hands Bob a two-line request; the link on Bob's DM, the receiver's, says
-/// who it came from and carries the request as she sent it, line break and
-/// all, and so does the copy on Ada's DM, so either conversation says what
-/// was asked without opening the thread.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_handoffs_link_carries_its_request_into_the_receivers_dm() {
+async fn taken_works_link_carries_its_request_into_the_receivers_dm() {
     let mut desk = open().await;
     let ada = desk.teammate("Ada", false).await;
     let bob = desk.teammate("Bob", false).await;
-    let message = "SAY Checked the winch.\nThe cable snapped at the drum.";
-    let handoff = json!({"to": "Bob", "intent": "handoff", "message": message});
+    let message = "Check the winch.\nThe cable snapped at the drum.";
+    let item = desk
+        .send(
+            &ada,
+            json!({"to": ["Bob"], "title": "The winch", "message": message, "wants": "work"}),
+        )
+        .await;
+    // Ada and Bob have the same access, so nothing asks the person.
+    until("the item lands", || {
+        desk.item(&bob, &item)
+            .is_some_and(|item| item["held"].is_null())
+    })
+    .await;
+    let take = json!({"items": [{"id": item, "state": "taken"}]});
     desk.ok(
         "session.prompt",
-        json!({"personaId": ada, "text": format!("CALL message_teammate {handoff}")}),
-    )
-    .await;
-    let card = || {
-        desk.log
-            .load(&StreamId::Tape(ada.clone()))
-            .into_iter()
-            .find(|event| event["kind"] == "permission" && event.get("decision").is_none())
-            .and_then(|event| event["requestId"].as_str().map(str::to_string))
-    };
-    until("the handoff asks the person", || card().is_some()).await;
-    let card = card().unwrap();
-    desk.ok(
-        "session.answer_permission",
-        json!({"personaId": ada, "requestId": card, "optionId": "allow_always"}),
+        json!({"personaId": bob, "text": format!("CALL update_inbox {take}")}),
     )
     .await;
     let link_on = |persona_id: &str| {
@@ -662,9 +627,8 @@ async fn a_handoffs_link_carries_its_request_into_the_receivers_dm() {
             .rfind(|event| event["kind"] == "link" && event["openerId"] == ada.as_str())
     };
     // The link is written on Bob's tape and then copied onto Ada's, two
-    // appends one after the other, so both are waited for: the copy can land
-    // a moment after Bob's.
-    until("the handoff's link is on both DMs", || {
+    // appends one after the other, so both are waited for.
+    until("the work's link is on both DMs", || {
         link_on(&bob).is_some() && link_on(&ada).is_some()
     })
     .await;
@@ -673,146 +637,698 @@ async fn a_handoffs_link_carries_its_request_into_the_receivers_dm() {
     assert_eq!(received["threadKind"], "side");
     assert_eq!(received["personaId"], bob.as_str());
     assert_eq!(received["openerName"], "Ada");
-    assert_eq!(received["request"], message, "the request as it was sent");
+    let request = received["request"].as_str().unwrap();
+    assert!(
+        request.starts_with("The winch\n"),
+        "named by its title: {request}"
+    );
+    assert!(
+        request.ends_with(message),
+        "the words as they were sent: {request}"
+    );
     let sent = link_on(&ada).expect("the sender's DM has the link too");
     assert_eq!(sent["thread"], received["thread"]);
-    assert_eq!(sent["request"], message);
+    assert_eq!(sent["request"], received["request"]);
 }
 
-/// A handoff's lines on the pair's own stream name the work thread it runs in,
-/// the request and the result alike, and reading them leaves that so: it is
-/// what lets the pair's pane read the work where the two teammates talk.
+/// The inbox over the wire, end to end: Ada's `send` puts an item in Bob's
+/// inbox and a row on her own conversation; Bob's roster row counts it and
+/// `inbox.list` and the `inbox` subscription show it; Bob's `update_inbox`
+/// answers it, which writes the sorted line on Bob's conversation, pushes
+/// the inbox again, and lands the answer in Ada's inbox naming the item;
+/// and `inbox.item` reads the item with its receipts and its reply.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_handoff_and_its_result_name_their_work_thread_on_the_pair() {
+async fn an_item_crosses_the_wire_from_send_to_sort_and_its_answer_comes_back() {
     let mut desk = open().await;
     let ada = desk.teammate("Ada", false).await;
     let bob = desk.teammate("Bob", false).await;
-    let handoff = json!({"to": "Bob", "intent": "handoff", "message": "SAY Winch checked."});
+    let inbox = desk.client.subscribe(json!({"inbox": bob})).await;
+    desk.client
+        .next_where(common::ANSWER, |frame| {
+            frame["sub"] == inbox && frame["snapshot"]["open"] == json!([])
+        })
+        .await;
+
+    let item = desk
+        .send(&ada, json!({"to": ["Bob"], "title": "Crane permit", "message": "Is it signed?", "waiting": true}))
+        .await;
+    let row = desk
+        .log
+        .load(&StreamId::Tape(ada.clone()))
+        .into_iter()
+        .find(|event| event["kind"] == "inbox_sent")
+        .expect("a row on the sender's conversation");
+    assert_eq!(row["item"], item.as_str());
+    assert_eq!(row["to"], bob.as_str());
+    assert_eq!(row["title"], "Crane permit");
+    let listed = desk.ok("inbox.list", json!({"personaId": bob})).await;
+    assert_eq!(listed["unread"], 1, "{listed}");
+    assert_eq!(listed["open"][0]["id"], item.as_str());
+    assert_eq!(listed["open"][0]["waiting"], true);
+    let sent = desk.ok("inbox.list", json!({"personaId": ada})).await;
+    assert_eq!(sent["sent"][0]["id"], item.as_str(), "{sent}");
+    let pushed = desk
+        .client
+        .next_where(common::ANSWER, |frame| {
+            frame["sub"] == inbox && frame["snapshot"]["open"][0]["id"] == item.as_str()
+        })
+        .await;
+    assert_eq!(pushed["snapshot"]["unread"], 1);
+
+    let answer = json!({"items": [{"id": item, "answer": "Signed this morning."}]});
     desk.ok(
         "session.prompt",
-        json!({"personaId": ada, "text": format!("CALL message_teammate {handoff}")}),
+        json!({"personaId": bob, "text": format!("CALL update_inbox {answer}")}),
     )
     .await;
-    let card = || {
-        desk.log
-            .load(&StreamId::Tape(ada.clone()))
-            .into_iter()
-            .find(|event| event["kind"] == "permission" && event.get("decision").is_none())
-            .and_then(|event| event["requestId"].as_str().map(str::to_string))
-    };
-    until("the handoff asks the person", || card().is_some()).await;
-    let card = card().unwrap();
-    desk.ok(
-        "session.answer_permission",
-        json!({"personaId": ada, "requestId": card, "optionId": "allow_always"}),
-    )
-    .await;
-    let key = hotline_core::paths::thread_key(&ada, &bob).unwrap();
-    let log = desk.log.clone();
-    let pair = || log.load(&StreamId::Pair(key.clone()));
-    until("the result is on the pair", || {
-        pair().iter().any(|line| {
-            line["id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("result:"))
+    let closed = desk
+        .client
+        .next_where(common::ANSWER, |frame| {
+            frame["sub"] == inbox && frame["snapshot"]["closed"][0]["id"] == item.as_str()
         })
+        .await;
+    assert_eq!(closed["snapshot"]["closed"][0]["outcome"], "answered");
+    until("the sorted line on Bob's conversation", || {
+        desk.log
+            .load(&StreamId::Tape(bob.clone()))
+            .iter()
+            .any(|event| {
+                event["kind"] == "inbox_sorted" && event["entries"][0]["item"] == item.as_str()
+            })
     })
     .await;
-
-    let request = requests(&desk.log)[0].clone();
-    let thread = request["thread"].as_str().unwrap().to_owned();
-    let id = request["id"].as_str().unwrap().to_owned();
-    let result_id = format!("result:{id}");
-    let line = |id: &str| pair().into_iter().rfind(|line| line["id"] == id).unwrap();
-    assert_eq!(line(&id)["text"], "SAY Winch checked.");
-    assert_eq!(line(&id)["handoffThread"], thread.as_str());
-    assert_eq!(line(&result_id)["handoffThread"], thread.as_str());
-
-    desk.ok(
-        "peers.mark_read",
-        json!({"key": key, "eventIds": [id.clone(), result_id.clone()]}),
-    )
-    .await;
-    assert_eq!(line(&id)["receipt"], "read");
+    let detail = desk.ok("inbox.item", json!({"id": item})).await;
+    let states: Vec<&str> = detail["item"]["receipts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|receipt| receipt["state"].as_str())
+        .collect();
+    assert_eq!(states.first(), Some(&"new"), "{detail}");
+    assert_eq!(states.last(), Some(&"closed"), "{detail}");
+    assert_eq!(detail["replies"][0]["body"], "Signed this morning.");
+    assert_eq!(detail["replies"][0]["to"], ada.as_str());
+    let ada_inbox = desk.ok("inbox.list", json!({"personaId": ada})).await;
     assert_eq!(
-        line(&id)["handoffThread"],
-        thread.as_str(),
-        "a read receipt keeps it"
+        ada_inbox["open"][0]["replyTo"],
+        item.as_str(),
+        "{ada_inbox}"
     );
-    assert_eq!(line(&result_id)["handoffThread"], thread.as_str());
 }
 
-/// The main conversation's Interrupt, by either command the window sends it
-/// as, reaches the room as the person redirecting the turn: the colleague
-/// whose question that turn was answering is told the person interrupted the
-/// answer and may ask again, never that they stopped it. The same cancel
-/// without `interrupt`, as the phone and an older window send it, is the
-/// person's Stop.
+/// Bob's main conversation, woken by his inbox while he is idle, is quiet
+/// over the wire: nothing he says there is a reply, but thinking on his tape
+/// under the sort's line; his one post is an ordinary message in the chat and
+/// what his roster row shows, and a second is refused. When the person writes
+/// into such a turn, it answers them out loud.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_main_conversations_interrupt_over_the_wire_fails_a_colleagues_answer_as_interrupted() {
+async fn a_turn_the_inbox_woke_reaches_the_person_only_by_its_one_post() {
     let mut desk = open().await;
     let ada = desk.teammate("Ada", false).await;
-    let cy = desk.teammate("Cy", false).await;
-    let interrupted =
-        "The person interrupted the answer to this question. Ask it again if you still need it.";
-    let stopped =
-        "The person stopped the answer to this question. Do not ask it again unless they ask.";
-    let failures = |desk: &Desk| -> Vec<String> {
-        desk.log
-            .load(&StreamId::Tape(ada.clone()))
-            .into_iter()
-            .filter(|event| event["kind"] == "delivery" && event["cause"]["status"] == "failed")
-            .filter_map(|event| event["text"].as_str().map(str::to_string))
-            .collect()
-    };
-    for (n, (cmd, params, told)) in [
-        (
-            "session.cancel",
-            json!({"personaId": cy, "interrupt": true}),
-            interrupted,
-        ),
-        (
-            "thread.cancel",
-            json!({"thread": {"kind": "dm", "key": cy}, "interrupt": true}),
-            interrupted,
-        ),
-        ("session.cancel", json!({"personaId": cy}), stopped),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        // Escaped, so only Cy's turn answering it is held, not Ada's asking.
-        let question = format!(r"Which port, {n}? \u0048OLD");
-        let ask = format!(r#"{{"to":"Cy","intent":"ask","message":"{question}"}}"#);
-        desk.ok(
-            "session.prompt",
-            json!({"personaId": ada, "text": format!("CALL message_teammate {ask}")}),
+    let bob = desk.teammate("Bob", false).await;
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "SAY Morning."}),
+    )
+    .await;
+    desk.posted(&bob, "Morning.").await;
+
+    let item = desk
+        .send(
+            &ada,
+            json!({"to": ["Bob"], "title": "Crane permit", "message": "Is it signed?"}),
         )
         .await;
-        let held = format!("Which port, {n}? HOLD");
-        until("Cy's main conversation is answering", || {
-            desk.heard(&held)
-                .iter()
-                .any(|line| line.contains("asks you"))
-        })
-        .await;
-        desk.ok(cmd, params).await;
-        until(&format!("{cmd}: Ada is told"), || {
-            failures(&desk).len() == n + 1
-        })
-        .await;
-        let said = &failures(&desk)[n];
-        assert!(said.ends_with(told), "{cmd}: {said}");
-    }
-    let tape = desk.log.load(&StreamId::Tape(ada.clone()));
-    let heard: Vec<&Value> = tape
-        .iter()
-        .filter(|event| event["kind"] == "delivery" && event["cause"]["status"] == "failed")
-        .collect();
+    let answer = json!({"items": [{"id": item, "answer": "Not yet: it is the person's to sign."}]});
+    let post = "Ada needs the crane permit: it is yours to sign.";
+    desk.on_wake(&format!(
+        "CALL update_inbox {answer}\nCALL post_to_chat {}\nCALL post_to_chat {}",
+        json!({"text": post, "kind": "decision"}),
+        json!({"text": "Again.", "kind": "decision"}),
+    ));
+    let closing = desk.results(StreamId::Tape(bob.clone()), 0).await;
+    assert!(closing.contains("Posted to the chat."), "{closing}");
+    assert!(closing.contains("Already posted"), "{closing}");
+    assert_eq!(
+        desk.kinds_saying(&bob, &closing),
+        ["thought"],
+        "the turn's words are its path"
+    );
+    let tape = desk.log.load(&StreamId::Tape(bob.clone()));
     assert!(
-        heard[..2]
+        tape.iter().any(|event| event["kind"] == "inbox_sorted"),
+        "the sort is on the conversation"
+    );
+    let replies: Vec<&str> = tape
+        .iter()
+        .filter(|event| event["kind"] == "agent")
+        .filter_map(|event| event["text"].as_str())
+        .collect();
+    assert_eq!(replies, ["Morning.", post], "the post and nothing else");
+    let posted = desk.posted(&bob, post).await;
+    assert!(posted.get("from").is_none(), "{posted}");
+
+    let roster = desk.client.subscribe(json!({"view": "roster"})).await;
+    let rows = desk
+        .client
+        .next_where(common::ANSWER, |frame| {
+            frame["sub"] == roster && frame["snapshot"].is_array()
+        })
+        .await;
+    let row = rows["snapshot"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["persona"]["id"] == bob.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(row["preview"]["text"], post, "{row}");
+
+    // The person writes while the next quiet turn is still thinking: it
+    // answers them.
+    desk.send(
+        &ada,
+        json!({"to": ["Bob"], "title": "Logo colours", "wants": "nothing"}),
+    )
+    .await;
+    desk.on_wake("HOLD SAY Sorted.");
+    until("Bob is woken again", || desk.heard(WOKEN).len() == 2).await;
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "SAY Here now."}),
+    )
+    .await;
+    desk.posted(&bob, "Here now.").await;
+    assert_eq!(desk.kinds_saying(&bob, "Here now."), ["agent"]);
+    assert!(
+        desk.kinds_saying(&bob, "Sorted.").is_empty(),
+        "the person's line joined the quiet turn, which answered them instead"
+    );
+}
+
+/// `read_inbox` reaches past what is open, over the wire: Bob lists what he
+/// closed, with how it ended, and Ada lists what she sent, each with whom it
+/// went to and where it stands now.
+#[tokio::test(flavor = "multi_thread")]
+async fn read_inbox_lists_closed_items_and_what_was_sent_with_where_each_stands() {
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let noted = desk
+        .send(
+            &ada,
+            json!({"to": ["Bob"], "title": "Logo colours", "wants": "nothing"}),
+        )
+        .await;
+    desk.send(&ada, json!({"to": ["Bob"], "title": "Crane permit"}))
+        .await;
+    let close = json!({"items": [{"id": noted, "state": "closed", "outcome": "noted"}]});
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": format!("CALL update_inbox {close}\nCALL read_inbox {}", json!({"list": "closed"}))}),
+    )
+    .await;
+    let closed = desk.results(StreamId::Tape(bob.clone()), 0).await;
+    assert!(
+        closed.contains(r#""title":"Logo colours""#) && closed.contains(r#""outcome":"noted""#),
+        "{closed}"
+    );
+    assert!(
+        !closed.contains("Crane permit"),
+        "only what closed: {closed}"
+    );
+
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": ada, "text": format!("CALL read_inbox {}", json!({"list": "sent"}))}),
+    )
+    .await;
+    let sent = desk.results(StreamId::Tape(ada.clone()), 2).await;
+    let at = |title: &str| {
+        sent.find(title)
+            .unwrap_or_else(|| panic!("{title}: {sent}"))
+    };
+    assert!(
+        at("Crane permit") < at("Logo colours"),
+        "newest first: {sent}"
+    );
+    assert!(sent.contains(r#""to":"Bob""#), "{sent}");
+    assert!(sent.contains(r#""state":"closed""#), "{sent}");
+}
+
+/// One `send` to two colleagues makes an item each, and each says who else
+/// got it: on the item kept and read over the wire, and in `read_inbox`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_sent_to_several_says_who_else_got_it() {
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let cy = desk.teammate("Cy", false).await;
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": ada, "text": format!("CALL send {}", json!({"to": ["Bob", "Cy"], "title": "Release moves to Thursday", "wants": "nothing"}))}),
+    )
+    .await;
+    desk.results(StreamId::Tape(ada.clone()), 0).await;
+    let to_bob = desk.ok("inbox.list", json!({"personaId": bob})).await["open"][0].clone();
+    assert_eq!(to_bob["alsoTo"], json!([cy]), "{to_bob}");
+    let to_cy = desk.ok("inbox.list", json!({"personaId": cy})).await["open"][0].clone();
+    assert_eq!(to_cy["alsoTo"], json!([bob]), "{to_cy}");
+    let detail = desk.ok("inbox.item", json!({"id": to_bob["id"]})).await;
+    assert_eq!(detail["item"]["alsoTo"], json!([cy]), "{detail}");
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "CALL read_inbox {}"}),
+    )
+    .await;
+    let listed = desk.results(StreamId::Tape(bob.clone()), 0).await;
+    assert!(listed.contains(r#""alsoTo":["Cy"]"#), "{listed}");
+}
+
+/// Huck's story over the wire: Bob, at the person's work, leaves Ada's item
+/// for later with why. Idle once that turn ends, he is offered it once, in a
+/// quiet turn whose line gives his reason; he leaves it again, and nothing
+/// more comes, not even after the person's next turn: from here it is the
+/// item's own clock that offers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_left_for_later_is_offered_once_when_idle_and_a_teammate_that_defers_again_settles()
+{
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let item = desk
+        .send(
+            &ada,
+            json!({"to": ["Bob"], "title": "Keyboards", "message": "Which keyboards should we buy?"}),
+        )
+        .await;
+    let later = |reason: &str| json!({"items": [{"id": item, "state": "later", "reason": reason}]});
+    desk.on_pick_up(&format!(
+        "CALL update_inbox {}\nSAY Still later.",
+        later("Still on the research.")
+    ));
+    // The person's line starts a turn before the item's own wake is due.
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": format!(
+            "CALL update_inbox {}\nSAY Research done.",
+            later("Finishing the deep research first; keyboards are a separate task.")
+        )}),
+    )
+    .await;
+    desk.posted(&bob, "Research done.").await;
+    assert!(desk.heard(WOKEN).is_empty(), "{:?}", desk.heard(WOKEN));
+
+    until("one pick-up once Bob is idle", || {
+        desk.heard(PICKED_UP).len() == 1
+    })
+    .await;
+    let line = &desk.heard(PICKED_UP)[0];
+    assert!(line.contains("quiet inbox · "), "{line}");
+    assert!(line.contains("\"Keyboards\" · from Ada"), "{line}");
+    assert!(
+        line.contains("for later")
+            && line.contains(
+                ": \"Finishing the deep research first; keyboards are a separate task.\""
+            ),
+        "with the reason he gave: {line}"
+    );
+    desk.line_saying(&bob, "Still later.").await;
+    assert_eq!(
+        desk.kinds_saying(&bob, "Still later."),
+        ["thought"],
+        "the pick-up is quiet"
+    );
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert_eq!(desk.heard(PICKED_UP).len(), 1, "settled after one");
+    assert_eq!(desk.state_of(&item).await, "later");
+
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "SAY Anything else?"}),
+    )
+    .await;
+    desk.posted(&bob, "Anything else?").await;
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert_eq!(
+        desk.heard(PICKED_UP).len(),
+        1,
+        "the person's turn buys no second pick-up"
+    );
+    assert_eq!(desk.state_of(&item).await, "later");
+}
+
+/// The person's line in the gather delay wins over the pick-up the turn
+/// before it armed: that one does nothing, and the pick-up that comes is
+/// the person's turn's, the whole delay after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_line_in_the_gather_delay_wins_over_the_pick_up() {
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let item = desk
+        .send(&ada, json!({"to": ["Bob"], "title": "Keyboards"}))
+        .await;
+    let later = json!({"items": [{"id": item, "state": "later", "reason": "after this"}]});
+    desk.on_pick_up("SAY Picked up.");
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": format!("CALL update_inbox {later}\nSAY Later, then.")}),
+    )
+    .await;
+    desk.posted(&bob, "Later, then.").await;
+    // Held for most of the delay, so the first turn's pick-up comes due
+    // just after this turn ends.
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "HOLD SAY Here."}),
+    )
+    .await;
+    let here = desk.posted(&bob, "Here.").await;
+    let picked = desk.line_saying(&bob, "Picked up.").await;
+    assert_eq!(picked["kind"], "thought");
+    let waited = picked["ts"].as_i64().unwrap() - here["ts"].as_i64().unwrap();
+    assert!(
+        waited >= i64::try_from(GATHER.as_millis()).unwrap(),
+        "the pick-up followed the person's turn by the delay, not the turn before: {waited} ms"
+    );
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert_eq!(
+        desk.heard(PICKED_UP).len(),
+        1,
+        "{:?}",
+        desk.heard(PICKED_UP)
+    );
+}
+
+/// A turn the person stopped is followed by no pick-up, and neither is the
+/// turn before it whose pick-up it took the place of.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_the_person_stopped_is_followed_by_no_pick_up() {
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let item = desk
+        .send(&ada, json!({"to": ["Bob"], "title": "Keyboards"}))
+        .await;
+    let later = json!({"items": [{"id": item, "state": "later", "reason": "after this"}]});
+    desk.on_pick_up("SAY Picked up.");
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": format!("CALL update_inbox {later}\nSAY Later, then.")}),
+    )
+    .await;
+    desk.posted(&bob, "Later, then.").await;
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": "HOLD SAY Never said."}),
+    )
+    .await;
+    until("the held turn reached the model", || {
+        !desk.heard("Never said.").is_empty()
+    })
+    .await;
+    desk.ok("session.cancel", json!({"personaId": bob})).await;
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert!(
+        desk.heard(PICKED_UP).is_empty(),
+        "{:?}",
+        desk.heard(PICKED_UP)
+    );
+    assert_eq!(desk.state_of(&item).await, "later");
+}
+
+/// The desk restarts with Bob's item still left for later: once it has
+/// opened, Bob, idle and not running, is started and offered it once, in a
+/// quiet turn with his reason, without the person writing to him first; he
+/// leaves it again, and the open desk offers nothing more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desk_that_opens_offers_what_was_left_for_later_once() {
+    let mut first = open().await;
+    let ada = first.teammate("Ada", false).await;
+    let bob = first.teammate("Bob", false).await;
+    let item = first
+        .send(&ada, json!({"to": ["Bob"], "title": "Keyboards"}))
+        .await;
+    let later = |reason: &str| json!({"items": [{"id": item, "state": "later", "reason": reason}]});
+    first.on_pick_up(&format!(
+        "CALL update_inbox {}\nSAY Still later.",
+        later("Still on the research.")
+    ));
+    first
+        .ok(
+            "session.prompt",
+            json!({"personaId": bob, "text": format!(
+                "CALL update_inbox {}\nSAY Research done.",
+                later("Finishing the research first.")
+            )}),
+        )
+        .await;
+    first.posted(&bob, "Research done.").await;
+    first.line_saying(&bob, "Still later.").await;
+    assert_eq!(first.heard(PICKED_UP).len(), 1);
+
+    // The desk stops and opens again on what it kept.
+    let second = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        first.log.root().join("room.jsonl"),
+        second.path().join("room.jsonl"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(second.path().join("inbox")).unwrap();
+    for kept in std::fs::read_dir(first.log.root().join("inbox")).unwrap() {
+        let kept = kept.unwrap();
+        std::fs::copy(
+            kept.path(),
+            second.path().join("inbox").join(kept.file_name()),
+        )
+        .unwrap();
+    }
+    let (client, log) = door(second.path()).await;
+    let desk = Desk {
+        client,
+        log,
+        workspace: first.workspace.clone(),
+        heard: first.heard.clone(),
+        scripts: first.scripts.clone(),
+        _roots: vec![second],
+    };
+    desk.on_pick_up("SAY Not yet.");
+    until("Bob is offered it once the desk has opened", || {
+        desk.heard(PICKED_UP).len() == 2
+    })
+    .await;
+    let line = &desk.heard(PICKED_UP)[1];
+    assert!(
+        line.contains("\"Keyboards\" · from Ada") && line.contains(": \"Still on the research.\""),
+        "{line}"
+    );
+    desk.line_saying(&bob, "Not yet.").await;
+    assert_eq!(desk.kinds_saying(&bob, "Not yet."), ["thought"], "quiet");
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert_eq!(
+        desk.heard(PICKED_UP).len(),
+        2,
+        "{:?}",
+        desk.heard(PICKED_UP)
+    );
+    assert!(desk.heard(WOKEN).is_empty(), "{:?}", desk.heard(WOKEN));
+}
+
+/// One item Bob left for later, as a stopped desk kept it.
+fn left_for_later(
+    id: &str,
+    from: &str,
+    to: &str,
+    title: &str,
+    ts: i64,
+    offer_again: Option<i64>,
+) -> Value {
+    let mut item = json!({
+        "kind": "inbox_item", "id": id, "ts": ts, "from": from,
+        "fromThread": {"kind": "dm", "key": from}, "to": to, "title": title,
+        "body": format!("About {title}."), "wants": "answer", "state": "later",
+        "reason": "after the research",
+        "receipts": [
+            {"state": "new", "at": ts},
+            {"state": "later", "at": ts, "reason": "after the research"},
+        ],
+        "offered": ts, "senderTold": 0,
+    });
+    if let Some(at) = offer_again {
+        item["offerAgain"] = json!(at);
+    }
+    item
+}
+
+/// A desk that opens with one item of Bob's open three days and one due to
+/// be offered again closes the first as expired, once, with its receipt;
+/// Ada, its sender, gets Hotline's marked notice and is woken quietly by it;
+/// Bob is offered the other once and not the expired one; nothing more
+/// follows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desk_that_opens_with_overdue_items_expires_one_once_and_offers_the_other_once() {
+    let mut first = open().await;
+    let ada = first.teammate("Ada", false).await;
+    let bob = first.teammate("Bob", false).await;
+    let second = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        first.log.root().join("room.jsonl"),
+        second.path().join("room.jsonl"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(second.path().join("inbox")).unwrap();
+    let old = "0ld00000-0000-4000-8000-000000000001";
+    let due = "due00000-0000-4000-8000-000000000002";
+    let kept = [
+        left_for_later(
+            old,
+            &ada,
+            &bob,
+            "Old crane",
+            now() - 3 * 86_400_000 - 60_000,
+            None,
+        ),
+        left_for_later(
+            due,
+            &ada,
+            &bob,
+            "Keyboards",
+            now() - 7_200_000,
+            Some(now() - 60_000),
+        ),
+    ];
+    std::fs::write(
+        second.path().join("inbox").join(format!("{bob}.jsonl")),
+        kept.iter()
+            .map(|item| format!("{item}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let (client, log) = door(second.path()).await;
+    let mut desk = Desk {
+        client,
+        log,
+        workspace: first.workspace.clone(),
+        heard: first.heard.clone(),
+        scripts: first.scripts.clone(),
+        _roots: vec![second],
+    };
+    desk.on_pick_up("SAY Not yet.");
+    let bobs = |desk: &Desk| -> Vec<String> {
+        desk.heard(PICKED_UP)
+            .into_iter()
+            .filter(|line| line.contains("from Ada"))
+            .collect()
+    };
+    until("Bob is offered what is still open", || {
+        bobs(&desk).len() == 1
+    })
+    .await;
+    let line = &bobs(&desk)[0];
+    assert!(line.contains("\"Keyboards\""), "{line}");
+    assert!(!line.contains("Old crane"), "not what expired: {line}");
+    let detail = desk.ok("inbox.item", json!({"id": old})).await;
+    assert_eq!(detail["item"]["state"], "closed", "{detail}");
+    assert_eq!(detail["item"]["outcome"], "expired", "{detail}");
+    assert_eq!(
+        detail["item"]["receipts"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["outcome"],
+        "expired"
+    );
+    let adas = desk.ok("inbox.list", json!({"personaId": ada})).await;
+    let notices: Vec<&Value> = adas["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(adas["closed"].as_array().unwrap())
+        .filter(|item| item["notice"] == "expired")
+        .collect();
+    assert_eq!(notices.len(), 1, "{adas}");
+    assert_eq!(notices[0]["replyTo"], old);
+    assert_eq!(notices[0]["wants"], "nothing");
+    assert!(
+        notices[0]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("This is Hotline's notice, not Bob's words."),
+        "{}",
+        notices[0]
+    );
+    // The line that woke her is the inbox's quiet one, and the notice was
+    // in its index, offered to that turn.
+    let notice = notices[0]["id"].as_str().unwrap().to_string();
+    until("Ada is woken by it, quietly", || {
+        !desk.heard(WOKEN).is_empty()
+            && desk
+                .item(&ada, &notice)
+                .is_some_and(|item| item["offered"].is_i64())
+    })
+    .await;
+    assert!(
+        desk.heard(WOKEN)[0].contains("quiet inbox · "),
+        "{:?}",
+        desk.heard(WOKEN)
+    );
+    tokio::time::sleep(GATHER * 2 + Duration::from_secs(1)).await;
+    assert_eq!(bobs(&desk).len(), 1, "{:?}", bobs(&desk));
+    assert_eq!(
+        desk.ok("inbox.list", json!({"personaId": ada})).await["open"]
+            .as_array()
+            .unwrap()
             .iter()
-            .all(|event| !event.to_string().contains("Do not ask it again")),
-        "an Interrupt is never the person's stop: {heard:?}"
+            .chain(
+                desk.ok("inbox.list", json!({"personaId": ada})).await["closed"]
+                    .as_array()
+                    .unwrap()
+            )
+            .filter(|item| item["notice"] == "expired")
+            .count(),
+        1,
+        "one notice"
+    );
+    assert!(
+        desk.chat(&ada).is_empty(),
+        "nothing reached the person's chat"
+    );
+}
+
+/// Over the wire, a teammate cannot close an item as expired, and nothing
+/// it sends carries Hotline's mark.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_cannot_set_expired_or_forge_hotlines_notice() {
+    let mut desk = open().await;
+    let ada = desk.teammate("Ada", false).await;
+    let bob = desk.teammate("Bob", false).await;
+    let item = desk
+        .send(&ada, json!({"to": ["Bob"], "title": "Keyboards"}))
+        .await;
+    let expire = json!({"items": [{"id": item, "state": "closed", "outcome": "expired"}]});
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": bob, "text": format!("CALL update_inbox {expire}")}),
+    )
+    .await;
+    let refused = desk.results(StreamId::Tape(bob.clone()), 0).await;
+    assert!(refused.contains("done, noted or dropped"), "{refused}");
+    assert_ne!(desk.state_of(&item).await, "closed");
+    desk.ok(
+        "session.prompt",
+        json!({"personaId": ada, "text": format!("CALL send {}", json!({"to": ["Bob"], "title": "Expired: Keyboards", "notice": "expired"}))}),
+    )
+    .await;
+    desk.results(StreamId::Tape(ada.clone()), 1).await;
+    let listed = desk.ok("inbox.list", json!({"personaId": bob})).await;
+    assert!(
+        listed["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(listed["closed"].as_array().unwrap())
+            .all(|item| item.get("notice").is_none()),
+        "{listed}"
     );
 }

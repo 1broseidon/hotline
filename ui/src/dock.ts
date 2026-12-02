@@ -1,27 +1,17 @@
 import type { Ability, LinkState, RosterEntry, ThreadId, ThreadKind, ThreadSummary, TranscriptEvent } from "./generated/contract";
-import type { DockState } from "./components/Dock";
 import { sideTitle } from "./links";
 
 /**
- * The right-hand pane: side threads for the open teammate, and settings, one
- * at a time. Like the rail, its width is yours to drag, remembered by this
- * window, and put back to the default by a double-click on its edge.
+ * The right-hand pane, the conversation's menu (owner's answers,
+ * 2026-11-29: 300px, as the phone's menu is). Like the rail, its width is
+ * yours to drag, remembered by this window, and put back to the default by a
+ * double-click on its edge.
  */
-export const DOCK_WIDTH = 360;
+export const DOCK_WIDTH = 300;
 export const DOCK_MIN = 300;
 export const DOCK_MAX = 560;
 export const DOCK_STEP = 16;
 export const DOCK_KEY = "hotline.dock.size";
-/**
- * Escape in the pane: one step back, then out. A thread goes back to the
- * list, or to the turn's path it was opened from, and the list or the path
- * closes.
- */
-export function dockBack(dock: DockState): DockState | null {
-	if (dock.open !== null) return dock.work === undefined ? { open: null } : { open: null, work: dock.work };
-	return null;
-}
-
 /** The narrowest the conversation is left when the pane stands beside it. */
 const CONVERSATION_MIN = 396;
 
@@ -68,7 +58,8 @@ export const dockOverlays = (mainWidth: number, dockWidth: number): boolean => m
 
 /** What came of an ended run, in a line: how it ended, what it reported (a command, what it printed), and how long it took. */
 export function endedWords(row: ThreadSummary, command = false): string {
-	const how = row.end === "failed" ? "Failed" : row.end === "cancelled" || row.end === "stopped" ? "Stopped" : command ? "Done" : "Reported";
+	// Idle: its harness stopped saying anything of it and never said how it ended (Antigravity's helpers), so the line claims no more than that.
+	const how = row.end === "failed" ? "Failed" : row.end === "cancelled" || row.end === "stopped" ? "Stopped" : row.end === "idle" ? "Ended" : command ? "Done" : "Reported";
 	const said = row.outcome ?? row.preview ?? "";
 	return [how, said, stopwatch(row.updatedAt - row.startedAt)].filter((part) => part !== "").join(" · ");
 }
@@ -155,13 +146,20 @@ export function openerWords(row: ThreadSummary, listedFor: string, nameOf: (pers
 /** The other teammate in a pair: its key is the two ids, joined. */
 export const pairWith = (key: string, selfId: string): string | undefined => key.split("~").find((id) => id !== selfId);
 
-/** What a row is called: its own title, else, for a pair, the teammate it is with. */
+/**
+ * What a row is called: its own title, else a work thread's first line. A
+ * pair, a conversation two teammates had before the inbox, is always
+ * "Conversation with" the other teammate.
+ */
 export function rowTitle(row: ThreadSummary, selfId: string, nameOf: (personaId: string) => string | undefined): string {
+	if (row.thread.kind === "pair") return conversationWith(row.withName ?? nameOf(pairWith(row.thread.key, selfId) ?? ""));
 	if (row.title !== undefined && row.title !== "") return row.title;
 	if (row.thread.kind === "side") return sideTitle(row.title);
-	const other = row.thread.kind === "pair" ? pairWith(row.thread.key, selfId) : undefined;
-	return other !== undefined ? `${nameOf(selfId) ?? "A teammate"} ↔ ${nameOf(other) ?? "a teammate"}` : "Conversation";
+	return "Conversation";
 }
+
+/** What a conversation two teammates had before the inbox is called, by the teammate it was with. */
+export const conversationWith = (name: string | undefined): string => `Conversation with ${name ?? "a teammate"}`;
 
 /**
  * What a person can do in a thread, by what it is: only a work thread is
@@ -197,8 +195,8 @@ export function threadOwnerId(row: ThreadSummary | undefined, listedFor: string)
  * Whether a turn of a thread is running, as the roster row of the teammate
  * whose agent it is says. The roster hears a turn start and end first; a list
  * is read at a moment, and in the pane of the teammate who handed a thread
- * over it is not read again when the receiver's turn ends. A pair is on the
- * rows of both its teammates while one answers the other (`workingPairs`).
+ * over it is not read again when the receiver's turn ends. A pair, kept from
+ * before the inbox, never runs.
  */
 export function turnRunning(owner: RosterEntry | undefined, thread: ThreadId, row: ThreadSummary | undefined): boolean {
 	if (owner === undefined) return row?.working === true;
@@ -212,7 +210,7 @@ export function turnRunning(owner: RosterEntry | undefined, thread: ThreadId, ro
 		case "call":
 			return owner.workingCalls?.includes(thread.key) ?? false;
 		case "pair":
-			return owner.workingPairs?.includes(thread.key) ?? false;
+			return false;
 		default:
 			return row?.working === true;
 	}

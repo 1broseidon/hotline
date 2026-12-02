@@ -12,6 +12,8 @@ import {
 	currentId,
 	listenForOf,
 	listenForPatch,
+	acknowledgeOf,
+	acknowledgePatch,
 	parseCap,
 	parseWords,
 	pickId,
@@ -110,6 +112,19 @@ describe("the Speech row", () => {
 		expect(voiceLabel("default", "phonon")).toBe("Phonon");
 		expect(voiceLabel("default")).toBe("Default");
 		expect(voiceLabel("eve", "grok")).toBe("Eve");
+	});
+
+	test("reads the desk's own voice by its model alone, free on this machine", () => {
+		const desk: CapabilityJob = {
+			selected: { providerId: "local", providerName: "On the desk", modelId: "phonon-31m-en", voice: "Edwin" },
+			options: [{ providerId: "local", providerName: "On the desk", onDevice: true, cost: "free", models: [{ id: "phonon-31m-en", label: "Phonon", voices: ["Hadley", "Edwin"] }] }],
+		};
+		const choices = speechChoices(desk);
+		expect(choices.map((one) => one.name)).toEqual(["Automatic", "Phonon · Hadley", "Phonon · Edwin"]);
+		expect(choices[1]?.group).toBe("On the desk");
+		expect(choices.find((one) => one.id === currentVoiceId(desk))?.name).toBe("Phonon · Edwin");
+		expect(speechLine(desk)).toBe("Phonon · free");
+		expect(whereTag(desk, "this Mac")).toBe("on this Mac");
 	});
 });
 
@@ -291,6 +306,25 @@ describe("the words the desk listens for", () => {
 		expect(listenForOf({ listenFor: ["Ophelia", 7, "Groq"] })).toEqual(["Ophelia", "Groq"]);
 		expect(listenForOf({ listenFor: "Ophelia" })).toEqual([]);
 		expect(listenForOf(undefined)).toEqual([]);
+	});
+});
+
+describe("acknowledging while the teammate thinks", () => {
+	test("is on while it was never set, and off only when the setting says false", () => {
+		expect(acknowledgeOf({})).toBe(true);
+		expect(acknowledgeOf(undefined)).toBe(true);
+		expect(acknowledgeOf(null)).toBe(true);
+		expect(acknowledgeOf({ acknowledge: true })).toBe(true);
+		expect(acknowledgeOf({ acknowledge: "false" })).toBe(true);
+		expect(acknowledgeOf({ acknowledge: false })).toBe(false);
+	});
+
+	test("is written beside the voice picks, and off is kept as false rather than taking the key away", () => {
+		const voice = { tts: { provider: "ollama", model: "phonon", voice: "Zoey" } };
+		expect(acknowledgePatch(voice, true)).toEqual({ ...voice, acknowledge: true });
+		expect(acknowledgePatch({ ...voice, acknowledge: true }, false)).toEqual({ ...voice, acknowledge: false });
+		expect(acknowledgePatch(undefined, false)).toEqual({ acknowledge: false });
+		expect(acknowledgeOf(acknowledgePatch(undefined, false))).toBe(false);
 	});
 });
 

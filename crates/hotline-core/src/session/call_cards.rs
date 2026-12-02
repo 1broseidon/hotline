@@ -33,16 +33,16 @@ impl Room {
             });
         }
         if card.kind == "permission" && self.peers.voice_approval(&card.persona, &card.request) {
-            let TranscriptEvent::Permission {
-                title,
-                decision: None,
-                ..
-            } = self.permission_card(&card.persona, &card.request)?
+            let TranscriptEvent::Permission { decision: None, .. } =
+                self.permission_card(&card.persona, &card.request)?
             else {
                 return None;
             };
             return Some(Notice {
-                text: format!("{title} Say yes to allow this session, or no to decline."),
+                text: format!(
+                    "{}. Say yes to allow it this once, or no to decline.",
+                    self.first_contact_said(card, first_person)?
+                ),
                 answerable: true,
             });
         }
@@ -114,10 +114,13 @@ impl Room {
                     title,
                     decision: None,
                     ..
-                }) => format!(
-                    ": {}",
-                    hotline_room::text::clip(&title, 500).trim_end_matches(['.', ' '])
-                ),
+                }) => match self
+                    .first_contact_said(card, first_person)
+                    .unwrap_or_else(|| spoken_title(&title))
+                {
+                    short if short.is_empty() => String::new(),
+                    short => format!(": {short}"),
+                },
                 _ => String::new(),
             },
             _ => String::new(),
@@ -133,6 +136,20 @@ impl Room {
             ),
             answerable: false,
         })
+    }
+
+    /// A first-contact card as a call says it, from the wait behind it
+    /// rather than its title, whose second paragraph explains access to
+    /// someone reading: "Goldie wants to reach Huck", or "I want to reach
+    /// Huck" on a call to Goldie. None for any other card.
+    fn first_contact_said(&self, card: &Card, first_person: bool) -> Option<String> {
+        let (caller, target) = self.peers.waiting_pair(&card.request)?;
+        let target = self.persona(&target).ok()?.name;
+        if first_person && caller == card.persona {
+            return Some(format!("I want to reach {target}"));
+        }
+        let caller = self.participant(&caller).ok()?;
+        Some(format!("{} wants to reach {target}", links::shown(&caller)))
     }
 
     pub(crate) async fn answer_call_card(
@@ -193,11 +210,7 @@ impl Room {
         self.answer_permission(
             &card.persona,
             &card.request,
-            if yes {
-                peers::ALLOW_SESSION
-            } else {
-                peers::DENY
-            },
+            if yes { peers::ALLOW } else { peers::DENY },
         )
         .await?;
         Ok(())
@@ -205,6 +218,66 @@ impl Room {
 }
 
 /// Only cards carry a mirrored status, never arbitrary model output.
+/// How many words of an approval's title a call says.
+const SPOKEN_TITLE_WORDS: usize = 8;
+
+/// An approval's title as a call says it. A driver titles its approval with
+/// the tool's own line, a whole command or a path from the root, which a
+/// voice reads out letter by letter. So a path is said as its last name, a
+/// link as its host, flags and shell punctuation are left out, a command
+/// stops at its first pipe or `&&`, and only the first few words are said:
+/// the full line is on the card at the desk, which is where it is answered.
+/// Whether a word is an id no one can follow by ear: a UUID, a hash, a
+/// long number. A call leaves it out, and says a path that ends in one by
+/// the nearest folder that has a name.
+fn is_id(word: &str) -> bool {
+    let plain: String = word.chars().filter(|ch| *ch != '-' && *ch != '_').collect();
+    let digits = plain.chars().filter(char::is_ascii_digit).count();
+    digits >= 6
+        || (plain.len() >= 8 && digits > 0 && plain.chars().all(|ch| ch.is_ascii_hexdigit()))
+}
+
+pub(super) fn spoken_title(title: &str) -> String {
+    let line = title.lines().next().unwrap_or_default();
+    let mut words: Vec<String> = Vec::new();
+    let mut cut = false;
+    for token in line.split_whitespace() {
+        let token = token.trim_matches(|ch: char| matches!(ch, '`' | '"' | '\'' | '(' | ')' | ','));
+        if matches!(token, "|" | "||" | "&&" | ";" | ">" | ">>" | "<") {
+            cut = true;
+            break;
+        }
+        if token.starts_with('-') || !token.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        let word = if let Some((_, rest)) = token.split_once("://") {
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        } else if token.contains(['/', '\\']) {
+            token
+                .split(['/', '\\'])
+                .rfind(|part| !part.is_empty() && !is_id(part))
+                .unwrap_or_default()
+        } else {
+            token
+        };
+        let word = word.trim_end_matches(['.', ':', ';']);
+        if word.is_empty() || is_id(word) {
+            continue;
+        }
+        if words.len() == SPOKEN_TITLE_WORDS {
+            cut = true;
+            break;
+        }
+        words.push(word.to_string());
+    }
+    let said = words.join(" ");
+    if cut && !said.is_empty() {
+        format!("{said}, and more")
+    } else {
+        said
+    }
+}
+
 pub(super) fn is_card(event: &Value) -> bool {
     matches!(
         event["kind"].as_str(),
@@ -232,5 +305,46 @@ impl Room {
             return std::borrow::Cow::Owned(stamped);
         }
         std::borrow::Cow::Borrowed(event)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spoken_title;
+
+    #[test]
+    fn a_call_says_an_approvals_title_short_with_no_path_flag_or_pipe_read_out() {
+        assert_eq!(
+            spoken_title("Read /Users/ada/Projects/hotline/crates/hotline-voice/src/turn.rs"),
+            "Read turn.rs"
+        );
+        assert_eq!(
+            spoken_title("Run `cargo test -p hotline-voice --lib -- --nocapture | tail -5`"),
+            "Run cargo test hotline-voice, and more"
+        );
+        assert_eq!(
+            spoken_title("Fetch https://www.nhl.com/devils/schedule?month=12"),
+            "Fetch www.nhl.com"
+        );
+        assert_eq!(
+            spoken_title("Edit C:\\Users\\ada\\notes\\plan.md\nsecond line"),
+            "Edit plan.md"
+        );
+        assert_eq!(
+            spoken_title("one two three four five six seven eight nine ten"),
+            "one two three four five six seven eight, and more"
+        );
+        assert_eq!(spoken_title("Search the web."), "Search the web");
+        assert_eq!(
+            spoken_title("ls cb9e5e24-98df-44be-82a8-59bbd8c865c6"),
+            "ls"
+        );
+        assert_eq!(
+            spoken_title("ls /Users/ada/workspaces/cb9e5e24-98df-44be-82a8-59bbd8c865c6/"),
+            "ls workspaces"
+        );
+        assert_eq!(spoken_title("git show 49af8b0f1c2d"), "git show");
+        assert_eq!(spoken_title("Read decade.rs"), "Read decade.rs");
+        assert_eq!(spoken_title(" -- | "), "");
     }
 }

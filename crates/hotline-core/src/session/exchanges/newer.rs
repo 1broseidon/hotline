@@ -18,6 +18,18 @@ pub(super) struct Newer {
     fields: serde_json::Map<String, serde_json::Value>,
     requests: Vec<(usize, serde_json::Value)>,
 }
+impl Newer {
+    /// Whether a newer Hotline wrote anything here: a field on the pair, or
+    /// a request of its own.
+    pub(super) fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.requests.is_empty()
+    }
+}
+/// Fields an older Hotline wrote on a request that this build no longer
+/// reads: the asides crossing a link with it, from before the inbox. A
+/// request with only these besides its own is an older build's, which this
+/// one reads and moves, and they are not written back.
+const OLDER: [&str; 1] = ["crossing"];
 /// A pair as the room stream keeps it.
 #[derive(Serialize, Deserialize)]
 struct PairRecord {
@@ -26,6 +38,10 @@ struct PairRecord {
     b: String,
     exchanges: i64,
     paused: bool,
+    /// Left out while false, so a record from before the person's Stop
+    /// exchange reads as not stopped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stopped: bool,
     requests: Vec<serde_json::Value>,
     #[serde(flatten)]
     newer: serde_json::Map<String, serde_json::Value>,
@@ -49,6 +65,7 @@ impl Serialize for Pair {
             b: self.b.clone(),
             exchanges: self.exchanges,
             paused: self.paused,
+            stopped: self.stopped,
             requests,
             newer: self.newer.fields.clone(),
         }
@@ -64,8 +81,16 @@ impl<'de> Deserialize<'de> for Pair {
         let mut newer = Vec::new();
         for (place, raw) in record.requests.into_iter().enumerate() {
             match Record::deserialize(&raw) {
-                Ok(read) if read.newer.is_empty() => requests.push(Request::from(read)),
-                _ => newer.push((place, raw)),
+                Ok(mut read) => {
+                    read.newer
+                        .retain(|field, _| !OLDER.contains(&field.as_str()));
+                    if read.newer.is_empty() {
+                        requests.push(Request::from(read));
+                    } else {
+                        newer.push((place, raw));
+                    }
+                }
+                Err(_) => newer.push((place, raw)),
             }
         }
         Ok(Pair {
@@ -74,6 +99,7 @@ impl<'de> Deserialize<'de> for Pair {
             b: record.b,
             exchanges: record.exchanges,
             paused: record.paused,
+            stopped: record.stopped,
             requests,
             newer: Newer {
                 fields: record.newer,

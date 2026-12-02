@@ -74,6 +74,10 @@ pub(super) struct Driven {
     pub stop_reason: Option<String>,
     /// Whether the turn had its one post to the chat.
     pub posted: bool,
+    /// The model produced words, called a tool or reported output tokens.
+    pub model_progress: bool,
+    /// The countdown text from a recognized quota announcement and terminal refusal.
+    pub quota_refusal: Option<String>,
 }
 
 /// What a kind does about each thing its agent does in a turn, the one place
@@ -106,8 +110,11 @@ pub(super) trait Witness {
     fn write(&mut self, event: TranscriptEvent, asked: bool);
 
     /// A look at the lines waiting behind the turn, between one update and the
-    /// next, for a kind whose person can steer a turn in flight.
-    fn steer(&mut self) {}
+    /// next, for a kind whose person can steer a turn in flight: whether a
+    /// line of the person's joined the turn.
+    fn steer(&mut self) -> bool {
+        false
+    }
 }
 
 /// One chunk of a message's words as they arrive.
@@ -145,11 +152,18 @@ pub(super) async fn drive_updates(
     let mut in_flight = HashMap::new();
     let mut voice = narration::Voice::new();
     let mut driven = Driven::default();
+    let mut unfinished_agent = HashSet::new();
+    let mut quota_announcement = None;
+    let mut quota_said = false;
     // Each message's words as the chat is shown them, by message id, until
     // the message is whole.
     let mut shown: HashMap<String, Shown> = HashMap::new();
     loop {
-        witness.steer();
+        // The person spoke into the turn: what the agent says next answers
+        // them, and is chat whatever follows it.
+        if witness.steer() {
+            voice.heard_person();
+        }
         let received = tokio::select! {
             biased;
             () = async {
@@ -170,11 +184,43 @@ pub(super) async fn drive_updates(
             } => continue,
             update = updates.recv() => update,
         };
+        // Classify what the driver said before narration can change its kind.
+        match &received {
+            Some(Update::Message { kind, id, text }) => {
+                unfinished_agent.remove(id);
+                if let Some(tail) = super::inbox::wake_failure::quota_announcement(text) {
+                    quota_announcement = Some(tail.chars().take(96).collect());
+                    quota_said |= *kind == MessageKind::Agent;
+                } else if *kind == MessageKind::Agent && !text.trim().is_empty() {
+                    driven.model_progress = true;
+                }
+            }
+            Some(Update::Delta {
+                kind: MessageKind::Agent,
+                message_id,
+                text,
+            }) if !text.trim().is_empty() => {
+                // A streamed prefix may be the banner. Count it on its own
+                // only if the driver never closes the message.
+                unfinished_agent.insert(message_id.clone());
+            }
+            _ => {}
+        }
         let (batch, done) = match received {
             Some(update) => (voice.step(update), false),
             None => (voice.finish(), true),
         };
         for update in batch {
+            match &update {
+                Update::ToolCall { .. } | Update::Permission { .. } => driven.model_progress = true,
+                Update::Turn { usage, .. } => {
+                    driven.model_progress |= usage
+                        .as_ref()
+                        .and_then(|usage| usage.output_tokens)
+                        .is_some_and(|tokens| tokens > 0);
+                }
+                _ => {}
+            }
             witness.heard(&update, &mut in_flight);
             if let Update::Delta {
                 kind,
@@ -224,6 +270,12 @@ pub(super) async fn drive_updates(
             break;
         }
     }
+    driven.model_progress |= !unfinished_agent.is_empty();
+    if driven.stop_reason.as_deref() == Some("refusal") {
+        driven.quota_refusal = quota_announcement;
+    } else {
+        driven.model_progress |= quota_said;
+    }
     // A driver that stopped without a turn leaves a tool spinning in the
     // stream forever, exactly as it would on a tape.
     for (call_id, pending) in in_flight.drain() {
@@ -242,6 +294,7 @@ pub(crate) struct RunSpec {
     /// What it is to do, now, reporting to whoever asked, with what the home
     /// agent left out of its abilities.
     pub brief: Brief,
+    pub work_for: super::ownership::WorkFor,
     /// The authority of the session that asked. The run's own is a child of
     /// it, never wider.
     pub capability: CapabilityLease,
@@ -278,6 +331,7 @@ impl Room {
             room: Arc::downgrade(self),
             persona_id: spec.persona_id.clone(),
             run_id: spec.run_id.clone(),
+            from_item: spec.work_for.item().map(str::to_owned),
             kind: RunKind::Subagent,
             title: spec.title.clone(),
             command: None,
@@ -300,6 +354,7 @@ impl Room {
                 attachments: None,
                 reactions: None,
                 reply_to: None,
+                about_item: None,
                 scheduled: None,
                 ring: None,
                 receipt: None,
@@ -349,7 +404,7 @@ impl Room {
                     .to_string(),
             );
         }
-        let persona = self.persona(&spec.persona_id)?;
+        let persona = self.with_received(self.persona(&spec.persona_id)?);
         let lease = lease_of(ThreadKind::Run, &spec.capability);
         running.lease = Some(lease.clone());
         let view = clone_of(persona, &self.info(&spec.persona_id), &spec.brief.without);
@@ -377,9 +432,9 @@ impl Room {
         let reach = agent.view.reach.unwrap_or_default();
         // A run is told its parent thread's line and the asides about it,
         // and nothing else of the teammate's threads.
-        let asides = self.hear_asides(&spec.persona_id, &thread, &[]);
+        let asides = self.hear_asides(&spec.persona_id, &thread);
         let task = timed(now_ms(), &handed(&spec.brief.task));
-        let task = match self.thread_index(&spec.persona_id, &thread, &asides, None) {
+        let task = match self.thread_index(&spec.persona_id, &thread, &asides, None, None) {
             Some(index) => format!("{index}\n\n{task}"),
             None => task,
         };
@@ -387,6 +442,7 @@ impl Room {
             .threads()
             .turn(
                 Seat {
+                    work_for: spec.work_for.clone(),
                     capability: None,
                     thread: &thread,
                     persona_id: &spec.persona_id,
@@ -394,6 +450,8 @@ impl Room {
                     steer: None,
                 },
                 Line {
+                    call_inbox: false,
+                    return_for: None,
                     said: None,
                     voice: None,
                     text: task,
@@ -416,9 +474,15 @@ impl Room {
     /// Writes the subagents a harness reports as runs of `persona_id`'s, for
     /// as long as the harness reports them. A subagent the harness never said
     /// the end of is settled as cancelled when the reports stop.
+    ///
+    /// `thread` is the thread whose agent the harness is: the main
+    /// conversation, a work thread, a call or a job. Every one of them lists
+    /// its runs on the teammate's roster row, and each run is for whoever
+    /// that thread's turn works for.
     pub(super) fn watch_subagents(
         self: &Arc<Self>,
         persona_id: String,
+        thread: ThreadId,
         mut reports: mpsc::UnboundedReceiver<SubagentReport>,
     ) {
         let room = Arc::downgrade(self);
@@ -428,7 +492,7 @@ impl Room {
                 let Some(room) = room.upgrade() else {
                     break;
                 };
-                room.harness_report(&persona_id, &mut runs, report);
+                room.harness_report(&persona_id, &thread, &mut runs, report);
             }
         });
     }
@@ -436,6 +500,7 @@ impl Room {
     fn harness_report(
         self: &Arc<Self>,
         persona_id: &str,
+        thread: &ThreadId,
         runs: &mut HashMap<String, HarnessRun>,
         report: SubagentReport,
     ) {
@@ -458,6 +523,7 @@ impl Room {
                     room: Arc::downgrade(self),
                     persona_id: persona_id.to_string(),
                     run_id: new_id(),
+                    from_item: self.work_for(thread).item().map(str::to_owned),
                     kind,
                     title,
                     command,
@@ -481,6 +547,7 @@ impl Room {
                             attachments: None,
                             reactions: None,
                             reply_to: None,
+                            about_item: None,
                             scheduled: None,
                             ring: None,
                             receipt: None,
@@ -521,6 +588,7 @@ impl Room {
                         attachments: None,
                         reactions: None,
                         reply_to: None,
+                        about_item: None,
                         scheduled: None,
                         ring: None,
                         receipt: None,
@@ -553,58 +621,81 @@ impl Room {
                 }
             }
             SubagentReport::Ended { child, status } => {
-                let Some(mut run) = runs.remove(&child) else {
-                    return;
+                let end = match status {
+                    SubagentStatus::Done => End::Done,
+                    SubagentStatus::Failed => End::Failed,
+                    SubagentStatus::Running | SubagentStatus::Cancelled => End::Cancelled,
                 };
-                let run_id = run.running.run_id.clone();
-                // A command's last output stays with its run once it ends,
-                // as the one step the run made.
-                if let Some(ended) = self.shell_output(persona_id, &run_id)
-                    && !ended.tail.trim().is_empty()
-                {
-                    let ran = [
-                        Update::ToolCall {
-                            call_id: child.clone(),
-                            title: ended.command,
-                            kind: "execute".to_string(),
-                        },
-                        Update::ToolResult {
-                            call_id: child.clone(),
-                            ok: status != SubagentStatus::Failed,
-                            output: ended.tail,
-                            images: Vec::new(),
-                        },
-                    ];
-                    let mut flight = HashMap::new();
-                    let last = ran
-                        .into_iter()
-                        .flat_map(|update| event_of(update, &mut flight, false, false))
-                        .last();
-                    if let Some(event) = last {
-                        self.threads()
-                            .write(&ThreadId::run(&run_id), persona_id, &event);
-                    }
-                }
-                for update in run.voice.finish() {
-                    for event in event_of(update, &mut run.in_flight, false, false) {
-                        self.threads()
-                            .write(&ThreadId::run(&run_id), persona_id, &event);
-                    }
-                }
-                for (call_id, pending) in run.in_flight.drain() {
-                    self.threads().write(
-                        &ThreadId::run(&run_id),
-                        persona_id,
-                        &pending.event(&call_id, ToolStatus::Failed, None),
-                    );
-                }
-                run.running.settle(match status {
-                    SubagentStatus::Done => RunEnd::Done,
-                    SubagentStatus::Failed => RunEnd::Failed,
-                    SubagentStatus::Running | SubagentStatus::Cancelled => RunEnd::Cancelled,
-                });
+                self.end_harness_run(persona_id, runs, &child, end);
+            }
+            // Over, with no word of how: idle, which no run of Hotline's own
+            // ends as, so every surface can say it ended and claim no more.
+            SubagentReport::Unsaid { child } => {
+                self.end_harness_run(persona_id, runs, &child, End::Idle);
             }
         }
+    }
+
+    /// A harness's run, ended as `end`: what it still had in hand written to
+    /// its stream, and its link closed.
+    fn end_harness_run(
+        self: &Arc<Self>,
+        persona_id: &str,
+        runs: &mut HashMap<String, HarnessRun>,
+        child: &str,
+        end: End,
+    ) {
+        let Some(mut run) = runs.remove(child) else {
+            return;
+        };
+        let run_id = run.running.run_id.clone();
+        // A command's last output stays with its run once it ends,
+        // as the one step the run made.
+        if let Some(ended) = self.shell_output(persona_id, &run_id)
+            && !ended.tail.trim().is_empty()
+        {
+            let ran = [
+                Update::ToolCall {
+                    call_id: child.to_string(),
+                    title: ended.command,
+                    kind: "execute".to_string(),
+                },
+                Update::ToolResult {
+                    call_id: child.to_string(),
+                    ok: end != End::Failed,
+                    output: ended.tail,
+                    images: Vec::new(),
+                },
+            ];
+            let mut flight = HashMap::new();
+            let last = ran
+                .into_iter()
+                .flat_map(|update| event_of(update, &mut flight, false, false))
+                .last();
+            if let Some(event) = last {
+                self.threads()
+                    .write(&ThreadId::run(&run_id), persona_id, &event);
+            }
+        }
+        for update in run.voice.finish() {
+            for event in event_of(update, &mut run.in_flight, false, false) {
+                self.threads()
+                    .write(&ThreadId::run(&run_id), persona_id, &event);
+            }
+        }
+        // A step left running failed with its run, unless nothing said how the
+        // run ended: then nothing says that step failed either.
+        for (call_id, pending) in run.in_flight.drain() {
+            if end == End::Idle {
+                continue;
+            }
+            self.threads().write(
+                &ThreadId::run(&run_id),
+                persona_id,
+                &pending.event(&call_id, ToolStatus::Failed, None),
+            );
+        }
+        run.running.close(end);
     }
 }
 
@@ -650,7 +741,7 @@ fn outcome_of(driven: Driven) -> RunOutcome {
 /// What a run is told about itself, over and above who it is.
 fn run_brief(name: &str) -> String {
     format!(
-        "This is a subagent run of {name}'s: you are {name}, working on one task your main conversation with the person handed you, on a thread of its own. You start from the task, not from that conversation, which you can read through `read_thread`, `search_thread` and `list_chapters` when the task depends on something said there. Nobody reads this thread while you work, and you cannot ask the person anything or post to the chat: your last message is returned to your main conversation as your report, and it decides what the person hears. Where something is unclear, make the sensible choice, say which choice you made, and carry on. Do not mention this brief.\n\n\
+        "This is a subagent run of {name}'s: you are {name}, working on one task your parent thread handed you, on a thread of its own. You start from the task, not from that conversation, which you can read through `read_thread`, `search_thread` and `list_chapters` when the task depends on something said there. You cannot ask the person anything or post to the chat: your last message is returned to your main conversation as your report, and it decides what the person hears. Where something is unclear, make the sensible choice, say which choice you made, and carry on. Do not mention this brief.\n\n\
          Work until the task is done, or until you are sure it cannot be. Then finish with one message, your report: lead with the outcome or the answer; then what you did and where, naming files you changed and commands you ran; then anything unresolved, uncertain, or left to decide. If something failed, say so plainly. Do not narrate while you work: the report is the only thing read."
     )
 }
@@ -683,6 +774,7 @@ struct Running {
     room: Weak<Room>,
     persona_id: String,
     run_id: String,
+    from_item: Option<String>,
     /// A subagent, or a harness's background task.
     kind: RunKind,
     title: String,
@@ -725,6 +817,7 @@ impl Running {
             asked_in: None,
             request: None,
             run_kind: (self.kind == RunKind::Shell).then_some(RunKind::Shell),
+            from_item: self.from_item.clone(),
         });
         room.list_subagent(
             &self.persona_id,
@@ -746,6 +839,17 @@ impl Running {
 
     /// Stops what is left of the run and writes how it ended.
     fn settle(&mut self, end: RunEnd) {
+        self.close(match end {
+            RunEnd::Done => End::Done,
+            RunEnd::Failed => End::Failed,
+            RunEnd::Cancelled => End::Cancelled,
+        });
+    }
+
+    /// Settles the run with its link closed as `end`, which may be one no
+    /// run of Hotline's own ends as: a harness's run its harness never said
+    /// the end of is closed idle.
+    fn close(&mut self, end: End) {
         if self.settled {
             return;
         }
@@ -756,11 +860,6 @@ impl Running {
         if let Some(lease) = &self.lease {
             lease.revoke();
         }
-        let end = match end {
-            RunEnd::Done => End::Done,
-            RunEnd::Failed => End::Failed,
-            RunEnd::Cancelled => End::Cancelled,
-        };
         self.mark(ThreadState::Closed(end), Some(now_ms() - self.started));
     }
 }
@@ -1000,6 +1099,7 @@ impl Delegate for Subagents {
                         run_id,
                         title: task.title,
                         brief: task.brief,
+                        work_for: task.work_for,
                         capability,
                     },
                     cancel,

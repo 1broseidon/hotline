@@ -42,6 +42,8 @@ fn main() {
         "get_update_status",
         "check_update",
         "install_update",
+        "download_update",
+        "restart_update",
         "cancel_update",
         "set_update_track",
         "speech_capability",
@@ -49,6 +51,7 @@ fn main() {
         "speech_start",
         "speech_stop",
         "speech_cancel",
+        "voice_note",
         "window_title",
         "chat_window",
         "browser_pane_open",
@@ -67,6 +70,10 @@ fn main() {
 /// so the Swift in `macos/speech` is compiled here into a static library the
 /// crate links (`src/speech.rs` calls its C entry points). The Swift runtime
 /// itself is the system's, in `/usr/lib/swift` on every macOS this app runs on.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a build script runs on the machine building the app, never in it"
+)]
 fn build_speech() {
     use std::path::PathBuf;
     use std::process::Command;

@@ -5,7 +5,8 @@
 //! verified row when the tool attached, no MCP rows under a policy of none,
 //! and an absent row — with the error as its reason — when the child could
 //! not start. As a server: `post_to_chat`, on both drivers
-//! (`mcp/post_to_chat.rs`), and `activity` and `outcome` (`mcp/outcomes.rs`).
+//! (`mcp/post_to_chat.rs`), `activity` and `outcome` (`mcp/outcomes.rs`),
+//! and `face_options` and `make_face` (`mcp/faces.rs`).
 //! On the same scripted desk, the pages an ACP child's own steps opened are
 //! written on them (`mcp/sources.rs`).
 
@@ -82,6 +83,17 @@ async fn set_policy(client: &mut Client, persona_id: &str, mode: &str, server_id
         )
         .await;
     assert_eq!(patched["ok"], true, "{patched}");
+    back(client, persona_id).await;
+}
+
+/// A change that restarts the teammate is answered once it is saved, and the
+/// restart goes on after it; a start asked for then waits for the restart and
+/// answers the session it brought up (docs/wire.md).
+async fn back(client: &mut Client, persona_id: &str) {
+    let started = client
+        .call("session.start", json!({ "personaId": persona_id }))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
 }
 
 async fn mcp_tools(client: &mut Client, persona_id: &str) -> Vec<String> {
@@ -419,6 +431,7 @@ async fn a_new_teammate_gets_no_gateway_tools_even_with_machine_reach() {
         )
         .await;
     assert_eq!(patched["ok"], true, "{patched}");
+    back(&mut client, &persona_id).await;
     assert_eq!(mcp_tools(&mut client, &persona_id).await, [] as [String; 0]);
 }
 
@@ -742,6 +755,8 @@ fn alive(pid: &str) -> bool {
 // `post_to_chat`'s harness is in `tests/mcp/`: a crate root's own `mod` would
 // look beside it in `tests/`, where Cargo would take each file for a binary of
 // its own.
+#[path = "mcp/faces.rs"]
+mod faces;
 #[path = "mcp/outcomes.rs"]
 mod outcomes;
 #[path = "mcp/post_to_chat.rs"]

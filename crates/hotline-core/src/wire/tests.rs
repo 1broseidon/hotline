@@ -65,6 +65,7 @@ fn idle(persona_id: &str) -> SessionInfo {
         },
         error: None,
         awaiting_subagents: false,
+        quiet_inbox: false,
         processes: Vec::new(),
         plan_usage: None,
         browser: None,
@@ -191,6 +192,7 @@ impl Agents for NoAgents {
         &self,
         _persona: &Persona,
         _preamble: String,
+        _standing: String,
         _said: Vec<crate::driver::rig::Said>,
         _tools: TeammateTools,
         _extra_mcp: Vec<crate::mcp::McpServer>,
@@ -218,10 +220,6 @@ impl ProviderKeys for NoKeys {
 
 #[async_trait]
 impl RoomHandle for CoreHandle {
-    fn working_pairs(&self, persona_id: &str) -> Vec<String> {
-        self.room.working_pairs(persona_id)
-    }
-
     fn harness_updates(&self) -> crate::contract::HarnessUpdates {
         self.room.harness_updates()
     }
@@ -244,6 +242,13 @@ impl RoomHandle for CoreHandle {
         self.room.answer_credential(answer).await
     }
 
+    async fn secrets_capture_answer_from_companion(
+        &self,
+        answer: crate::contract::CredentialAnswer,
+    ) -> Result<(), String> {
+        self.room.answer_credential_from_companion(answer).await
+    }
+
     fn threads_waiting(&self, persona_id: &str) -> bool {
         self.room.threads_waiting(persona_id)
     }
@@ -258,6 +263,14 @@ impl RoomHandle for CoreHandle {
 
     fn asides_seen(&self, persona_id: &str) -> Result<(), String> {
         self.room.mark_asides_seen(persona_id)
+    }
+
+    fn loops_dismiss(
+        &self,
+        persona_id: &str,
+        id: &str,
+    ) -> Result<crate::contract::OpenLoop, String> {
+        self.room.dismiss_loop(persona_id, id)
     }
 
     fn policy_update_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
@@ -284,8 +297,25 @@ impl RoomHandle for CoreHandle {
         self.room.reattach(persona_id).await
     }
 
+    async fn reattach_soon(&self, persona_id: &str) -> Result<(), String> {
+        self.room.reattach_soon(persona_id).await
+    }
+
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
+    }
+
+    async fn computer_taken_away(&self, persona_id: &str, remake: bool) -> Result<(), String> {
+        let taken = if remake {
+            crate::computer::Taken::Remove
+        } else {
+            crate::computer::Taken::Stop
+        };
+        self.room.computer_taken_away(persona_id, taken).await
+    }
+
+    fn computer_still_up(&self, persona_id: &str) -> Result<(), String> {
+        self.room.computer_still_up(persona_id)
     }
 
     /// The room keeps no vault, so there is nothing to forget: the sign-out
@@ -333,7 +363,7 @@ impl RoomHandle for CoreHandle {
     }
 
     fn models_efforts(&self, model_id: &str) -> crate::contract::EffortChoices {
-        crate::models::effort_choices_with_default(model_id)
+        crate::models::effort_choices_with_default(crate::models::efforts(model_id))
     }
 
     async fn answer_permission(
@@ -365,6 +395,10 @@ impl RoomHandle for CoreHandle {
         self.room.resume_exchange(a, b)
     }
 
+    fn answer_quiet_pause(&self, persona_id: &str, keep_going: bool) -> Result<(), String> {
+        self.room.answer_quiet_pause(persona_id, keep_going)
+    }
+
     async fn start_fresh_chapter(
         &self,
         persona_id: &str,
@@ -393,7 +427,7 @@ impl RoomHandle for CoreHandle {
         self.room.subscribe_deltas()
     }
 
-    fn credential_create(
+    async fn credential_create(
         &self,
         _provider_id: &str,
         _label: &str,
@@ -756,7 +790,7 @@ impl RoomHandle for Quiet {
     }
 
     fn models_efforts(&self, model_id: &str) -> crate::contract::EffortChoices {
-        crate::models::effort_choices_with_default(model_id)
+        crate::models::effort_choices_with_default(crate::models::efforts(model_id))
     }
 
     async fn answer_permission(
@@ -786,6 +820,10 @@ impl RoomHandle for Quiet {
         Ok(())
     }
 
+    fn answer_quiet_pause(&self, _persona_id: &str, _keep_going: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     fn info(&self, persona_id: &str) -> SessionInfo {
         self.info_reads.lock().unwrap().push(persona_id.to_string());
         self.states
@@ -804,7 +842,7 @@ impl RoomHandle for Quiet {
         self.deltas.subscribe()
     }
 
-    fn credential_create(
+    async fn credential_create(
         &self,
         provider_id: &str,
         label: &str,
@@ -903,6 +941,7 @@ impl RoomHandle for Quiet {
                 efforts: None,
                 default_effort: None,
                 fast: None,
+                speeds: None,
             },
             ConfigChoice {
                 id: "openai/gpt".to_string(),
@@ -913,6 +952,7 @@ impl RoomHandle for Quiet {
                 efforts: None,
                 default_effort: None,
                 fast: None,
+                speeds: None,
             },
         ]
     }
@@ -983,7 +1023,7 @@ impl RoomHandle for Quiet {
         if let Some(message) = crate::models::login_refusal(provider_id) {
             return Err(message);
         }
-        let name = crate::models::catalog()
+        let name = crate::models::bundled()
             .providers
             .get(provider_id)
             .map_or(provider_id, |entry| entry.name.as_str());
@@ -1036,6 +1076,9 @@ impl RoomHandle for Quiet {
             available: None,
             update_failed: None,
             limits_changed: false,
+            protection: None,
+            readable: Vec::new(),
+            migration: None,
         })
     }
 
@@ -1189,6 +1232,22 @@ async fn hello_threads2(socket: &mut Socket, id: i64) -> Value {
     answered(socket, id).await
 }
 
+/// The owner seat's answer to one command on a real room, through the same
+/// frame reader and seat gate as the sockets: for a session test driving a
+/// real computer that needs the wire's own change path.
+#[cfg(target_os = "macos")]
+pub(crate) async fn owner_answer(room: &Arc<Room>, cmd: &str, params: Value) -> Value {
+    let handle: Arc<dyn RoomHandle> = Arc::new(CoreHandle { room: room.clone() });
+    remote_control_answer(
+        Seat::Owner,
+        &handle,
+        room.log(),
+        &Parts::default(),
+        json!({ "id": 1, "cmd": cmd, "params": params }),
+    )
+    .await
+}
+
 /// Exercise the same frame reader and seat gate as both socket transports.
 async fn remote_control_answer(
     seat: Seat,
@@ -1272,6 +1331,8 @@ mod asks;
 mod browser_drive;
 mod capabilities;
 mod capture;
+#[cfg(unix)]
+mod computer_off;
 mod consent;
 #[cfg(unix)]
 mod cookie_asks;
@@ -1293,6 +1354,7 @@ mod seats;
 mod secret_uses;
 mod settings;
 mod threads;
+mod update_restarts;
 mod windows;
 
 fn snapshot_for_seat(log: &Log, stream: &StreamId, seat: Seat, threads2: bool) -> Vec<Value> {

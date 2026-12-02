@@ -110,6 +110,7 @@ pub(super) struct LiveSide {
     /// The words a colleague's handoff or question opened this thread with,
     /// as its link keeps them ([`crate::thread::request_words`]).
     opened_with: Option<String>,
+    from_item: Option<String>,
     /// The request the turn in flight is answering, a handoff or a question,
     /// until what came of it is saved.
     request: Mutex<Option<String>>,
@@ -152,6 +153,11 @@ pub(super) struct LiveSide {
     saved: Mutex<Option<String>>,
     /// The thread index this agent was last told (`session/index.rs`).
     indexed: super::index::Seen,
+    /// The link the thread had before a call brought its agent up ahead of
+    /// anything said on it ([`Room::prepare_call`]), until a turn begins. A
+    /// call that ends with it still here puts the link back and lets the
+    /// agent go ([`Room::let_go_of_unused_call`]).
+    warm: Mutex<Option<Link>>,
 }
 
 /// How far a thread has gone from open to ended, which only moves forward and
@@ -180,10 +186,14 @@ impl Phase {
         self.0.load(Ordering::SeqCst) == Self::CLOSING
     }
 
-    /// Claims the ending, and says whether this call was the one to.
+    /// Claims the ending, and says whether this call was the one to. A
+    /// thread put back as an open link stays open, as a parked one does.
     fn claim(&self, ending: &Ending) -> bool {
         let to = match ending {
             Ending::Park => Self::PARKING,
+            Ending::Restore(prior) if !matches!(prior.state, ThreadState::Closed(_)) => {
+                Self::PARKING
+            }
             Ending::Close(..) | Ending::Restore(_) => Self::CLOSING,
         };
         self.0
@@ -243,6 +253,21 @@ impl LiveSide {
         &self.persona_id
     }
 
+    /// Whether the line said as `text` waits behind the turn in flight. A
+    /// thread whose agent is still starting has no turn in flight: a line
+    /// waiting for the start is its first turn.
+    pub(super) fn waits_behind_turn(&self, text: &str) -> bool {
+        self.driver().is_some() && {
+            let turns = lock(&self.turns);
+            turns.running && turns.waiting.iter().any(|line| line.text == text)
+        }
+    }
+
+    fn call_slot_name(&self) -> String {
+        // Identify the holder without sharing another call's title with the front.
+        format!("call {}", &self.id[..self.id.floor_char_boundary(8)])
+    }
+
     /// Whether the queue is claimed: a turn is in flight, or the agent is
     /// still starting. Nothing parks the thread meanwhile.
     pub(super) fn working(&self) -> bool {
@@ -286,6 +311,8 @@ impl LiveSide {
 /// it is handed to the driver.
 pub(super) struct WorkTurn {
     line: Option<Line>,
+    offered: Vec<String>,
+    inline: Option<String>,
 }
 
 impl Occupant for LiveSide {
@@ -319,6 +346,11 @@ impl Occupant for LiveSide {
     /// A request's turn is the exchange's: it begins only while the request
     /// is still running, and what came of it is saved when it ends.
     async fn begin(self: &Arc<Self>, room: &Arc<Room>, mut line: Line) -> Begin<WorkTurn> {
+        if !room.can_offer_call_inbox(self, &line) {
+            return Begin::Skip;
+        }
+        // A call's agent that a line has reached is no longer unused.
+        lock(&self.warm).take();
         // A result that came back from a colleague is heard once: it is
         // consumed once its turn is certain to run, and one the exchange has
         // since stopped, or whose authority has been revoked, is never heard,
@@ -363,19 +395,17 @@ impl Occupant for LiveSide {
         if let Some(id) = &line.delivery {
             self.heard(room, id);
         }
-        // Where the teammate's other threads stand, and what they left it about
-        // this one, open the line. A line that only woke it to hear asides is
-        // spent once a turn before it has.
-        let told: Vec<String> = line
-            .from
-            .as_ref()
-            .filter(|from| from.kind == ThreadKind::Side)
-            .and_then(|from| from.request.as_deref())
-            .map(super::asides::result_aside)
-            .into_iter()
-            .collect();
-        let asides = room.hear_asides(&self.persona_id, &self.thread, &told);
-        if asides.is_empty() && line.wake {
+        // Where the teammate's other threads stand, and what came into its
+        // inbox or was left it about this one, open the line. A line that only
+        // woke it is spent once a turn before it has heard what woke it.
+        let asides = room.hear_asides(&self.persona_id, &self.thread);
+        let inbox = room.inbox_told(
+            &self.persona_id,
+            &self.thread,
+            false,
+            line.wake && line.text.ends_with(super::inbox::WAKE_LINE),
+        );
+        if asides.is_empty() && !inbox.news && line.wake {
             return Begin::Skip;
         }
         // What an Interrupt left the thread carrying goes on in the next line
@@ -391,10 +421,23 @@ impl Occupant for LiveSide {
             *lock(&self.request) = Some(carried);
         }
         self.tell_steered(&mut line);
-        if let Some(index) =
-            room.thread_index(&self.persona_id, &self.thread, &asides, Some(&self.indexed))
-        {
+        if let Some(index) = room.thread_index(
+            &self.persona_id,
+            &self.thread,
+            &asides,
+            inbox.text.as_deref(),
+            Some(&self.indexed),
+        ) {
             line.text = format!("{index}\n\n{}", line.text);
+        }
+        // A line that only wakes the thread: nobody waits on its reply, and
+        // Hotline says so with the facts of the moment.
+        if line.wake {
+            line.text = format!(
+                "{}\n\n{}",
+                line.text,
+                room.return_note(&self.persona_id, &self.thread)
+            );
         }
         // Nothing refuses the turn from here: the result it hears is spent.
         if let Some(result) = &result
@@ -404,17 +447,40 @@ impl Occupant for LiveSide {
         }
         // The person's Stop or Interrupt from here on is this turn's.
         lock(&self.cut).take();
-        Begin::Go(WorkTurn { line: Some(line) })
+        Begin::Go(WorkTurn {
+            line: Some(line),
+            offered: inbox.offered,
+            inline: inbox.inline,
+        })
     }
 
     async fn turn(self: &Arc<Self>, room: &Arc<Room>, held: &mut WorkTurn) -> Driven {
         let thread = self.thread();
-        let line = held.line.take().expect("a turn is taken once");
+        let mut line = held.line.take().expect("a turn is taken once");
         let driver = self.driver().expect("turns run only once the agent is up");
         let steer = || room.steer_into_work(self);
+        let work_for = line.return_for.clone().unwrap_or_else(|| {
+            if line.said.is_some() && line.from.is_none() && line.request.is_none() {
+                return super::ownership::WorkFor::Person;
+            }
+            lock(&self.request)
+                .as_deref()
+                .map_or_else(Default::default, |id| room.inbox_request_owner(id))
+        });
+        if line.return_for.is_some() {
+            let opening = room.opening_note(
+                &self.persona_id,
+                &thread,
+                super::returns::Starter::Command,
+                &work_for,
+            );
+            line.text.push_str("\n\n");
+            line.text.push_str(&opening);
+        }
         room.threads()
             .turn(
                 Seat {
+                    work_for,
                     capability: Some(&self.capability),
                     thread: &thread,
                     persona_id: &self.persona_id,
@@ -430,9 +496,16 @@ impl Occupant for LiveSide {
             .await
     }
 
-    fn end(self: &Arc<Self>, room: &Arc<Room>, _held: WorkTurn, driven: Driven) -> Then {
+    fn end(self: &Arc<Self>, room: &Arc<Room>, held: WorkTurn, driven: Driven) -> Then {
         let side = self;
         *lock(&side.last_used) = now_ms();
+        room.settle_inbox_offer(
+            &side.persona_id,
+            &held.offered,
+            held.inline.as_deref(),
+            &driven,
+            *lock(&side.cut),
+        );
         if side.closed.is_set() {
             // A thread ended under a turn still settles the request it
             // answered.
@@ -442,6 +515,9 @@ impl Occupant for LiveSide {
             return Then::Stop;
         }
         let cut = lock(&side.cut).take().filter(|_| cut_short(&driven));
+        // Take back unconsumed input under the same queue lock as the
+        // one-shot call offer, so it cannot be mistaken for a person's line.
+        let mut turns = lock(&side.turns);
         let mut steered = std::mem::take(&mut *lock(&side.steered));
         if let Some(driver) = side.driver() {
             let unconsumed = driver.take_unconsumed();
@@ -453,7 +529,13 @@ impl Occupant for LiveSide {
                     matches!(reason, "cancelled" | "canceled" | "aborted" | "revoked")
                 });
             let mut handed_back = Vec::new();
-            for (text, attachments) in unconsumed.into_iter().rev().filter(|_| !cancelled) {
+            // The overrun note is Hotline's, not the person's: an ACP agent
+            // that refused it hands it back, and it is not said as a prompt.
+            for (text, attachments) in unconsumed
+                .into_iter()
+                .rev()
+                .filter(|(text, _)| !cancelled && text != crate::voice::spoken::OVERRUN_NUDGE)
+            {
                 // A line steered in goes back as it was said, with the request
                 // it carries; matched from the end, as the driver hands them
                 // back last first.
@@ -461,8 +543,14 @@ impl Occupant for LiveSide {
                     .iter()
                     .rposition(|line| line.text == text && line.attachments == attachments)
                 {
+                    Some(index) if steered[index].call_inbox => {
+                        steered.remove(index);
+                        continue;
+                    }
                     Some(index) => steered.remove(index),
                     None => Line {
+                        call_inbox: false,
+                        return_for: None,
                         said: None,
                         voice: room.attached_voice(&side.thread),
                         text,
@@ -476,7 +564,6 @@ impl Occupant for LiveSide {
                 };
                 handed_back.push(line);
             }
-            let mut turns = lock(&side.turns);
             if room.closing() {
                 drop(turns);
                 // Last first, as the driver handed them back.
@@ -486,7 +573,10 @@ impl Occupant for LiveSide {
                 for line in handed_back {
                     turns.waiting.push_front(line);
                 }
+                drop(turns);
             }
+        } else {
+            drop(turns);
         }
         room.remember_session(side, &driven);
         // A card the turn left open is a button nobody is behind.
@@ -499,12 +589,8 @@ impl Occupant for LiveSide {
         if request.is_some() && cut == Some(Cut::Interrupt) {
             // Cut for the person to say something: what the turn was doing
             // stays running on its record, held by no turn, and goes on in
-            // the turn their line starts. Its sender is left a note of what
-            // the cut turn had said, as of any turn that is not the result;
-            // cut for a follow-up, it is that follow-up's turn that is told.
-            if !side.steered(&driven) {
-                room.note_turn(&side.id, false, &driven);
-            }
+            // the turn their line starts.
+            side.steered(&driven);
         } else if let Some(request) = request {
             // A handoff's result is what the teammate said when it was done.
             // The thread closes with it unless the turn stopped to wait for
@@ -520,9 +606,8 @@ impl Occupant for LiveSide {
             });
             match room.finish_request(&request, &driven, cut) {
                 // A turn that stopped to wait on the person is not the
-                // result: its sender is left a note, and the result follows.
-                Finished::Waiting => room.note_turn(&side.id, true, &driven),
-                Finished::Answered(false) => {}
+                // result: the result follows the answer.
+                Finished::Waiting | Finished::Answered(false) => {}
                 // Nor does it close while it still carries other work.
                 Finished::Result | Finished::Gone | Finished::Answered(true) => {
                     if lock(&side.turns).waiting.is_empty()
@@ -538,14 +623,9 @@ impl Occupant for LiveSide {
                     }
                 }
             }
-        } else {
-            // Any other turn of a thread a colleague handed over leaves that
-            // colleague a note of what it came to.
-            room.note_turn(&side.id, false, &driven);
-            if let Some(summary) = said_so {
-                room.finish_side(side, End::Agent, Some(summary));
-                return Then::Stop;
-            }
+        } else if let Some(summary) = said_so {
+            room.finish_side(side, End::Agent, Some(summary));
+            return Then::Stop;
         }
         Then::Next
     }
@@ -647,14 +727,32 @@ impl Sides {
                 .min_by_key(|side| (*lock(&side.last_used), side.started))
                 .cloned()
                 .ok_or_else(|| {
-                    format!(
-                        "That teammate already has {limit} threads working. Let one finish, then try again."
-                    )
+                    if kind == ThreadKind::Call {
+                        let holder = live.first().map_or_else(|| "a call thread starting up".into(), |side| side.call_slot_name());
+                        format!("The teammate's call slot is held by {holder}. Let it finish, then try again.")
+                    } else {
+                        format!("That teammate already has {limit} threads working. Let one finish, then try again.")
+                    }
                 })?;
             return Ok(Place::Evict(idlest));
         }
         *inner.starting.entry(reservation).or_default() += 1;
         Ok(Place::Granted)
+    }
+
+    /// Other call starts and input share `waking`. An idle holder can be
+    /// parked by `reserve`; a busy or ending one keeps its place until then.
+    fn busy_call(&self, persona: &str, requested: &ThreadId) -> Option<String> {
+        lock(&self.inner)
+            .live
+            .values()
+            .find(|side| {
+                side.persona_id == persona
+                    && side.thread.kind == ThreadKind::Call
+                    && side.thread != *requested
+                    && (side.closed.is_set() || side.working())
+            })
+            .map(|side| side.call_slot_name())
     }
 
     /// Whether a thread could be opened for this teammate now: a place is free,
@@ -833,8 +931,9 @@ pub(super) enum Ending {
     /// The thread is over, `by` whom or what, with `outcome` in a line if it
     /// was said.
     Close(End, Option<String>),
-    /// A start that could not come up puts back the link an archived thread
-    /// had before it was continued.
+    /// The link the thread had before its agent was started is put back: an
+    /// archived thread whose continuing could not come up, or a call's thread
+    /// whose agent was started ahead of anything said and never used.
     Restore(Box<Link>),
 }
 
@@ -885,6 +984,7 @@ impl Room {
             },
         )?;
         if !text.is_empty() {
+            self.heard_from_person(persona_id);
             self.say_in_side(&live, text, None, None);
         }
         self.launch(launch);
@@ -925,7 +1025,7 @@ impl Room {
         persona_id: &str,
         start: Start,
     ) -> Result<(Arc<LiveSide>, Launch), String> {
-        let persona = self.persona(persona_id)?;
+        let persona = self.with_received(self.persona(persona_id)?);
         let persona = if start.thread.kind == ThreadKind::Call {
             super::agent::clone_of(persona, &self.info(persona_id), &[])
         } else {
@@ -973,6 +1073,16 @@ impl Room {
         let live = Arc::new(LiveSide {
             roster: Mutex::default(),
             id: start.thread.key.clone(),
+            from_item: self
+                .link_of(&start.thread)
+                .and_then(|link| link.from_item)
+                .or_else(|| {
+                    start.handoff.as_ref().and_then(|handoff| {
+                        self.inbox_request_owner(&handoff.request)
+                            .item()
+                            .map(str::to_owned)
+                    })
+                }),
             thread: start.thread,
             persona_id: persona_id.to_string(),
             title: Mutex::new(start.title),
@@ -1000,6 +1110,7 @@ impl Room {
             reported: Mutex::new(None),
             saved: Mutex::new(kept),
             indexed: Mutex::new(None),
+            warm: Mutex::new(None),
         });
         {
             // Publication and revocation share this lock, so a stop or policy
@@ -1028,6 +1139,16 @@ impl Room {
     /// the lines that waited for it. A start that fails says so in the thread
     /// and puts it away: see [`Room::start_failed`].
     pub(super) fn launch(self: &Arc<Self>, launch: Launch) {
+        self.launch_telling(launch, None);
+    }
+
+    /// [`Room::launch`], telling `ready` how the start went the moment the
+    /// agent is up or could not be, before any line that waited for it runs.
+    pub(super) fn launch_telling(
+        self: &Arc<Self>,
+        launch: Launch,
+        ready: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    ) {
         let room = self.clone();
         let Ok(working) = self.lease() else {
             // The desk is stopping for an update: the thread keeps its place
@@ -1038,10 +1159,13 @@ impl Room {
         tokio::spawn(async move {
             let _working = working;
             let side = launch.side.clone();
-            match room
+            let started = room
                 .start_agent(&side, launch.persona.clone(), launch.requested)
-                .await
-            {
+                .await;
+            if let Some(ready) = ready {
+                let _ = ready.send(started.clone());
+            }
+            match started {
                 Ok(()) => {
                     let first = lock(&side.turns).next_line();
                     match first {
@@ -1117,6 +1241,11 @@ impl Room {
             return;
         }
         eprintln!("{} could not start a thread: {error}", launch.persona.name);
+        // A call's agent started before anything was said goes back unseen:
+        // the first line said starts it again and meets the failure there.
+        if self.let_go_of_unused(side) {
+            return;
+        }
         let reason = format!(
             "{} could not start this thread: {error}",
             launch.persona.name
@@ -1359,6 +1488,7 @@ impl Room {
             request_id,
             title,
             options,
+            from_item,
             ..
         }) = card
         else {
@@ -1379,6 +1509,7 @@ impl Room {
                 options,
                 decision: Some(option_id.to_string()),
                 decided_option_name,
+                from_item,
             },
         );
         Ok(())
@@ -1408,6 +1539,7 @@ impl Room {
             attachments,
             reactions,
             reply_to,
+            about_item,
             scheduled,
             ring,
             receipt,
@@ -1432,6 +1564,7 @@ impl Room {
                 attachments,
                 reactions: Some(reactions),
                 reply_to,
+                about_item,
                 scheduled,
                 ring,
                 receipt,
@@ -1513,13 +1646,14 @@ impl Room {
     }
 
     /// The person's line, written to the thread and handed to its agent.
+    /// Answers whether it waits behind the turn in flight.
     fn say_in_side(
         self: &Arc<Self>,
         side: &Arc<LiveSide>,
         text: &str,
         reply_to: Option<String>,
         attachments: Option<Vec<Attachment>>,
-    ) {
+    ) -> bool {
         let ts = now_ms();
         let client = crate::wire::commands::prompt_client();
         *lock(&side.last_used) = ts;
@@ -1535,6 +1669,7 @@ impl Room {
                 attachments: attachments.clone(),
                 reactions: None,
                 reply_to,
+                about_item: None,
                 scheduled: None,
                 ring: None,
                 receipt: None,
@@ -1569,6 +1704,8 @@ impl Room {
         self.queue_in_side(
             side,
             Line {
+                call_inbox: false,
+                return_for: None,
                 said: Some(said_id),
                 voice,
                 text: text.clone(),
@@ -1582,11 +1719,7 @@ impl Room {
         );
         // Said while a turn runs: it joins that turn now, or says it waits.
         self.steer_into_work(side);
-        // A thread whose agent is still starting has no turn to join yet.
-        let waits = side.driver().is_some() && {
-            let turns = lock(&side.turns);
-            turns.running && turns.waiting.iter().any(|line| line.text == text)
-        };
+        let waits = side.waits_behind_turn(&text);
         if waits && !spoken {
             side.say(
                 self,
@@ -1602,6 +1735,7 @@ impl Room {
                 },
             );
         }
+        waits
     }
 
     /// Hands a line to the thread's agent now, or behind the turn in flight.
@@ -1739,6 +1873,8 @@ impl Room {
             self.queue_in_side(
                 &side,
                 Line {
+                    call_inbox: false,
+                    return_for: None,
                     said: None,
                     voice: None,
                     text: super::timed(ts, &wire),

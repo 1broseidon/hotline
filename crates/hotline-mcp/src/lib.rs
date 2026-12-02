@@ -63,7 +63,6 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
-use tokio::process::Command;
 
 /// How long a server may take to finish the handshake and list its tools
 /// before the row is absent rather than the session hanging.
@@ -503,14 +502,16 @@ async fn connect_one<S: CredentialStore + Clone + 'static>(
             Ok((client, listed, None))
         }
         McpTransport::Stdio { command, args, env } => {
-            let transport = TokioChildProcess::new(Command::new(command).configure(|cmd| {
-                cmd.args(args);
-                cmd.envs(env);
-                #[cfg(windows)]
-                hotline_support::process_windows::prepare(cmd);
-                #[cfg(unix)]
-                cmd.process_group(0);
-            }))
+            let transport = TokioChildProcess::new(
+                hotline_support::process::command(command).configure(|cmd| {
+                    cmd.args(args);
+                    cmd.envs(env);
+                    #[cfg(windows)]
+                    hotline_support::process_windows::prepare(cmd);
+                    #[cfg(unix)]
+                    cmd.process_group(0);
+                }),
+            )
             .map_err(|error| {
                 format!(
                     "{} ({}) could not be started: {error}",

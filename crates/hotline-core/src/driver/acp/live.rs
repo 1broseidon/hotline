@@ -47,18 +47,47 @@ pub(super) struct Live {
     /// ended, by their tool call id: each is reported as a run until its
     /// terminal closes (see [`Live::backgrounded`]).
     tasks: Mutex<std::collections::HashSet<String>>,
+    /// The commands an Antigravity turn has announced and not yet closed, by
+    /// their tool call id (see [`Live::end_commands`]).
+    commands: Mutex<std::collections::HashSet<String>>,
     /// The last title each subagent was announced under, by its session:
     /// one resumed later is announced again, often with no title.
     titles: Mutex<HashMap<String, String>>,
+    /// The helpers Antigravity's steps say its session started, which it
+    /// never announces ([`super::antigravity`]).
+    pub(super) helpers: Mutex<super::antigravity::Helpers>,
+    /// What the running turn has said, while the agent is Antigravity.
+    pub(super) said: Mutex<super::antigravity::Said>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
-    /// `session/load` replays the whole history; nothing is written while it
-    /// does, or every restart would duplicate the conversation onto the tape.
+    /// `session/load` replays the whole history, and `session/resume` may
+    /// speak while it reopens; nothing is written while either runs, or every
+    /// restart would duplicate the conversation onto the tape, or open an
+    /// activity of the agent's own that nothing ends.
     pub(super) replaying: AtomicBool,
-    /// Whether this connection has been told what kind of room it is in.
-    /// Per-connection, so a restarted backend hears it again and a resumed one
-    /// does not hear it twice in the same conversation.
+    /// Whether this connection has been told what kind of room it is in, or
+    /// found the session it reopened already holds it. Per-connection, so a
+    /// restarted backend hears it again unless its session is known to hold
+    /// it, and a resumed one does not hear it twice in the same conversation.
     pub(super) briefed: AtomicBool,
+    /// Whether the agent compacted its context after it was briefed: the
+    /// briefing went with the rest, and the next prompt says its standing
+    /// part again (see [`Live::compacted`]).
+    pub(super) compacted: AtomicBool,
+    /// Where whether the open session holds its briefing is kept, for a
+    /// backend whose compaction Hotline sees (see `briefing::record`).
+    pub(super) record: Mutex<Option<PathBuf>>,
+    /// The backend this connection runs, for the compaction it signals.
+    pub(super) backend_id: String,
+    /// The conversation's own compactions (see `compaction`).
+    pub(super) compaction: Mutex<super::compaction::Compactions>,
+    /// Told when a compaction ends, for whatever waits to be steered in.
+    pub(super) compaction_over: tokio::sync::Notify,
+    /// Where the session writes a row the agent sends with no turn open (see
+    /// [`Driver::subscribe_asides`]).
+    asides: Mutex<Option<mpsc::UnboundedSender<Update>>>,
+    /// The message and tool calls of what is written aside.
+    aside: Scribe,
     /// Where this connection is in its life; see [`Lifecycle`].
     pub(super) state: Mutex<Lifecycle>,
     pub(super) cancelled: AtomicBool,
@@ -173,9 +202,18 @@ pub(super) struct Pen<'a> {
     pub(super) open: &'a Mutex<Option<OpenMessage>>,
     pub(super) tools: &'a Mutex<HashMap<String, ToolLine>>,
     pub(super) child: Option<&'a str>,
+    /// Writes onto the tape outside any turn (see [`Live::write_aside`]).
+    aside: bool,
 }
 
 impl Live {
+    pub(super) fn for_backend(backend_id: &str) -> Self {
+        Self {
+            backend_id: backend_id.to_string(),
+            ..Self::default()
+        }
+    }
+
     /// The message still being said, closed as it stands, for an activity
     /// ended where it cannot be flushed through `emit`: its words are already
     /// on screen, so its line is written as a stopped turn's is.
@@ -366,6 +404,40 @@ impl Live {
             open: &self.open,
             tools: &self.tools,
             child: None,
+            aside: false,
+        }
+    }
+
+    /// The pen for the conversation's rows that belong to no turn.
+    pub(super) fn aside_pen(&self) -> Pen<'_> {
+        Pen {
+            live: self,
+            open: &self.aside.open,
+            tools: &self.aside.tools,
+            child: None,
+            aside: true,
+        }
+    }
+
+    /// How many calls written aside are still open.
+    #[cfg(test)]
+    pub(super) fn aside_calls(&self) -> usize {
+        lock(&self.aside.tools).len()
+    }
+
+    pub(super) fn subscribe_asides(&self) -> mpsc::UnboundedReceiver<Update> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&self.asides) = Some(sender);
+        receiver
+    }
+
+    /// Hands one row to the session to write onto the tape as it is, with no
+    /// turn behind it: no turn opens, no wake, and the teammate is not shown
+    /// working. Only a compaction the agent runs by itself between turns
+    /// writes this way (see `compaction`).
+    pub(super) fn write_aside(&self, update: Update) {
+        if let Some(asides) = lock(&self.asides).as_ref() {
+            let _ = asides.send(update);
         }
     }
 
@@ -442,6 +514,7 @@ impl Live {
             .map(|(child, _)| child)
             .collect();
         children.extend(lock(&self.tasks).drain());
+        *lock(&self.helpers) = super::antigravity::Helpers::default();
         for child in children {
             self.report(SubagentReport::Ended {
                 child,
@@ -498,6 +571,128 @@ impl Live {
         }
     }
 
+    /// The run of the Antigravity helper a step is from, announced as it
+    /// first appears, under the words of the launch that started it and, for
+    /// a launch's second helper on, the words of the step (`words`).
+    /// Antigravity names a helper nowhere but in its steps' ids.
+    pub(super) async fn helper(&self, child: &str, words: Option<String>) -> Arc<Scribe> {
+        if let Some(scribe) = lock(&self.children).get(child).cloned() {
+            return scribe;
+        }
+        let title = clip(&lock(&self.helpers).name(child, words), TITLE_CHARS);
+        self.subagent(Announced::Spawned {
+            child: child.to_string(),
+            title,
+            task: String::new(),
+        })
+        .await;
+        lock(&self.helpers).opened(child);
+        lock(&self.children).get(child).cloned().unwrap_or_default()
+    }
+
+    /// The turn that launched them is over, and nothing will say how the
+    /// Antigravity helpers still open ended: they are ended now, with no word
+    /// of how. A step one of them sends later starts its run again.
+    pub(super) async fn end_helpers(&self) {
+        let open = lock(&self.helpers).take_open();
+        for child in open {
+            let Some(scribe) = lock(&self.children).remove(&child) else {
+                continue;
+            };
+            Pen::child(self, &child, &scribe).flush().await;
+            self.report(SubagentReport::Unsaid { child });
+        }
+    }
+
+    /// An Antigravity update that opens or closes one of the conversation's
+    /// commands, kept so the turn's end knows which are still open: the first
+    /// [`super::antigravity::MOST_COMMANDS`] of a turn, as helpers are capped.
+    /// One past them ends as any open call does.
+    pub(super) fn heard_command(&self, update: &Value) {
+        if let Some((call_id, open)) = super::antigravity::command_state(update) {
+            let mut commands = lock(&self.commands);
+            if !open {
+                commands.remove(call_id);
+            } else if commands.len() < super::antigravity::MOST_COMMANDS {
+                commands.insert(call_id.to_string());
+            }
+        }
+    }
+
+    /// The turn is over and an Antigravity command is still open: the server
+    /// holds its prompt while a command it sent to the background runs, so
+    /// this one was stopped by the agent, and nothing will say how it ended.
+    /// It is a command run that started and ended with no word of how, and its
+    /// step the start of that run, as a background command's is, not a
+    /// failure. A stopped turn's are only forgotten: the server fails them
+    /// itself, and none is left for a later turn's end.
+    pub(super) async fn end_commands(&self) {
+        // Rests on agy-acp-server 1.5.2 holding the prompt until a command ends: recheck on upgrade.
+        let mut open: Vec<String> = lock(&self.commands).drain().collect();
+        if self.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
+        open.sort();
+        for call_id in open {
+            let title = {
+                let mut tools = lock(&self.tools);
+                let Some(line) = tools.get_mut(&call_id) else {
+                    continue;
+                };
+                line.kind = super::translate::BACKGROUND_COMMAND.to_string();
+                line.title.clone()
+            };
+            self.report(SubagentReport::Started {
+                child: call_id.clone(),
+                kind: crate::contract::RunKind::Shell,
+                title: title.clone(),
+                task: title.clone(),
+            });
+            self.emit(Update::ToolCall {
+                call_id: call_id.clone(),
+                title,
+                kind: super::translate::BACKGROUND_COMMAND.to_string(),
+            })
+            .await;
+            self.emit(Update::ToolResult {
+                call_id: call_id.clone(),
+                ok: true,
+                output: String::new(),
+                images: Vec::new(),
+            })
+            .await;
+            self.report(SubagentReport::Unsaid { child: call_id });
+        }
+    }
+
+    /// A turn starts or settles: what the desk's endpoint answered before it
+    /// is no step's of the turn after (see [`super::antigravity::DeskAnswers`]).
+    pub(super) fn forget_desk_answers(&self) {
+        if let Some(used) = lock(&self.hotline_use).clone() {
+            lock(&used.answers).forget();
+        }
+    }
+
+    /// A turn the agent refused: when what it said last is Antigravity's
+    /// message that the plan's quota is used up, the plan's limit is
+    /// published as reached until the reset the message says, the way
+    /// Claude's refusal is. Anything else is the agent's own refusal, said in
+    /// its own words, and changes nothing here.
+    pub(super) fn refused(&self) {
+        let (said, at) = lock(&self.said).take();
+        let Some(resets_at) = super::antigravity::quota_reset(&said, at) else {
+            return;
+        };
+        let mut session = lock(&self.session);
+        session.info.plan_usage = Some(super::plan::with_window(
+            None,
+            super::antigravity::used_up(resets_at),
+            crate::session::now_ms(),
+        ));
+        drop(session);
+        self.publish_info();
+    }
+
     /// The agent closed a cycle while the prompt stays open for subagents it
     /// started. Claude's adapter holds `session/prompt` until its background
     /// subagents finish, and marks the end of each cycle with the usage report
@@ -521,6 +716,19 @@ impl Live {
         }
         self.flush().await;
         self.emit(Update::Parked).await;
+    }
+
+    /// The agent finished compacting its context, which summarised the
+    /// briefing away: the session no longer holds it, and the next prompt
+    /// says its standing part again. A briefing not yet said on this
+    /// connection is still said as it was going to be.
+    pub(super) fn compacted(&self) {
+        if self.briefed.swap(false, Ordering::SeqCst) {
+            self.compacted.store(true, Ordering::SeqCst);
+        }
+        if let Some(record) = lock(&self.record).as_deref() {
+            super::briefing::forget(record);
+        }
     }
 
     /// Answers every permission still waiting, which is what the end of a turn
@@ -555,12 +763,19 @@ impl<'a> Pen<'a> {
             open: &scribe.open,
             tools: &scribe.tools,
             child: Some(child),
+            aside: false,
         }
     }
 
-    /// Hands one update to where this pen writes. A subagent's run keeps only
-    /// whole messages, so its deltas go nowhere.
+    /// Hands one update to where this pen writes. A subagent's run, and what
+    /// is written aside, keep only whole messages, so their deltas go nowhere.
     pub(super) async fn emit(&self, update: Update) {
+        if self.aside {
+            if !matches!(update, Update::Delta { .. }) {
+                self.live.write_aside(update);
+            }
+            return;
+        }
         match self.child {
             None => self.live.emit(update).await,
             Some(_) if matches!(update, Update::Delta { .. }) => {}
@@ -595,6 +810,15 @@ impl<'a> Pen<'a> {
         self.close(closing).await;
         let id = {
             let mut open = lock(self.open);
+            // What the conversation's own turn says, kept for its end: an
+            // Antigravity turn refused for its quota says so in its words.
+            if kind == MessageKind::Agent
+                && self.child.is_none()
+                && !self.aside
+                && self.live.backend_id == super::antigravity::ANTIGRAVITY
+            {
+                lock(&self.live.said).add(text, open.is_none(), crate::session::now_ms());
+            }
             let message = open.get_or_insert_with(|| OpenMessage {
                 id: new_id(),
                 kind,

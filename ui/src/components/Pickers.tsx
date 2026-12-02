@@ -1,53 +1,44 @@
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { plainModel } from "../accounts";
 import type { ConfigChoice, SessionConfig } from "../generated/contract";
 import { landsOn } from "../effortLanding";
 import { lastKnown, rememberKnown } from "../lastKnown";
-import { refreshRoomRead, useRoomRead } from "../roomReads";
+import { useRoomRead } from "../roomReads";
 import { useRawSetting, useRoomSettings } from "../room";
 import { Picker } from "../ui/Menu";
-import { type Fast, type MenuTeammate, ModelPicker } from "./ModelPicker";
+import { modelWords, type Fast, type ModelChoices, type Speed } from "./ModelPicker";
 import { wire, type RosterEntry } from "../wire";
 
 /** Hotline Agent's stored backend id. Any other id is an ACP harness. */
 const HOTLINE_AGENT = "hotline";
 
 /**
- * The open teammate's model and effort, on the window's top strip, in the
- * pill that is the teammate's menu too. They name what a turn would run on
- * whether or not a session is up, and offer the same choices: a harness
- * teammate at rest has what its agent last offered on this desk, filled in
- * by the core, with its own choices current, so nothing goes missing
- * because the agent is not running. Each model carries its own levels, so
- * a switch shows the new model's effort tabs at once, at the effort the
- * core lands it on. Only an
- * agent that has never reported here, and whose models the desk has not
- * read out of band, is sparse: the pill names the harness. Mode is not
- * here: it is the teammate's own and lives in the inspector.
+ * The open teammate's model and effort, for the menu's Model row and its
+ * page. They name what a turn would run on whether or not a session is up,
+ * and offer the same choices: a harness teammate at rest has what its agent
+ * last offered on this desk, filled in by the core, with its own choices
+ * current, so nothing goes missing because the agent is not running. Each
+ * model carries its own levels, so a switch shows the new model's levels at
+ * once, at the effort the core lands it on. Only an agent that has never
+ * reported here, and whose models the desk has not read out of band, is
+ * sparse: the page names the harness. Mode is not here: it is the
+ * teammate's own and lives on its Settings page.
  *
- * A refusal from the core is handed up, not shown: the strip has no room
- * for a sentence, and the conversation says it under its band. Keyed by
- * teammate above, so one teammate's harness name never stands in for
- * another's model.
+ * A refusal from the core is handed up, not shown: the conversation says it
+ * under its band.
  */
-export function SessionPickers({
+export function useModelChoices({
 	entry,
 	models,
 	onSaid,
 	onAddAccount,
-	teammate,
-	compact = false,
 }: {
 	entry: RosterEntry;
 	models: ConfigChoice[];
 	onSaid(said: string | null): void;
 	/** Settings › Providers, where accounts are added. */
 	onAddAccount?: (() => void) | undefined;
-	/** The teammate whose menu the pill is too: face, name, goal and actions. */
-	teammate?: MenuTeammate | undefined;
-	/** A narrow band: the pill is the model's mark and the face. */
-	compact?: boolean;
-}) {
+}): { choices: ModelChoices; extra: ReactNode } {
 	const { persona, session } = entry;
 	const personaId = persona.id;
 	const { defaultModelId, lastModelId } = useRoomSettings();
@@ -69,21 +60,25 @@ export function SessionPickers({
 	const backends = useRoomRead("backends.list", "", true);
 	const harnessName = backends?.find((one) => one.id === persona.backendId)?.name ?? null;
 	const idleEfforts = useRoomRead("models.efforts", currentModel, hotline && currentModel !== "");
+	const resting = session.configs.length === 0 && hotline;
 	const configs: SessionConfig[] =
 		session.configs.length > 0
 			? session.configs
-			: hotline && idleEfforts !== undefined && idleEfforts.choices.length > 0
-				? [
-						{
-							id: "effort",
-							name: "Effort",
-							category: "effort",
-							// The stored effort, else the one the session will run at.
-							currentId: persona.effortId ?? idleEfforts.defaultId ?? "",
-							options: idleEfforts.choices,
-						},
-					]
-				: [];
+			: [
+					...(resting && idleEfforts !== undefined && idleEfforts.choices.length > 0
+						? [
+								{
+									id: "effort",
+									name: "Effort",
+									category: "effort" as const,
+									// The stored effort, else the one the session will run at.
+									currentId: persona.effortId ?? idleEfforts.defaultId ?? "",
+									options: idleEfforts.choices,
+								},
+							]
+						: []),
+					...(resting ? restingSpeed(modelChoices.find((choice) => choice.id === currentModel)?.speeds, persona.configChoices?.["fast"]) : []),
+				];
 	// A model switch lands on an effort the core chooses, the teammate's or
 	// the desk's last for the model, else the nearest level not above the
 	// current one, set after the model: the answer says which.
@@ -171,71 +166,88 @@ export function SessionPickers({
 				: null;
 	// Fast mode is the menu's toggle, not a picker of its own.
 	const fastConfig = configs.find((config) => config.category === "fast");
-	// Claude Code and Codex say on and off; Cursor says true and false.
+	// Claude Code, Codex and Hotline Agent say on and off; Cursor says true and false.
 	const fastOn = fastConfig?.options.find((option) => option.id === "on" || option.id === "true")?.id ?? "on";
 	const fastOff = fastConfig?.options.find((option) => option.id === "off" || option.id === "false")?.id ?? "off";
+	const hint = fastHint(persona.backendId, currentModel);
+	// One rule for every agent, at rest and running: more than one speed
+	// beyond Standard (Fast and Ultrafast) is a choice of speeds in the
+	// switch's place; Fast alone is the switch; none is no row.
+	const faster = fastConfig?.options.filter((option) => option.id !== fastOff) ?? [];
+	const speed: Speed | null =
+		fastConfig !== undefined && faster.length > 1
+			? { value: fastConfig.currentId ?? fastOff, standard: fastOff, choices: fastConfig.options, hint }
+			: null;
 	const fast: Fast | null =
-		fastConfig === undefined
+		fastConfig === undefined || speed !== null
 			? null
 			: {
 					on: fastConfig.currentId === fastOn,
-					hint: fastHint(persona.backendId),
+					hint,
 					...(fastConfig.note !== undefined ? { note: fastConfig.note } : {}),
 				};
 	// So is the context the model may hold, where the agent offers a choice (Cursor's 300K or 1M).
 	const contextConfig = configs.find((config) => config.category === "context");
 	const others = configs.filter((config) => config.category === undefined || config.category === null);
-	return (
-		<>
-			{others.map((config) => (
-				<Picker
-					key={config.id}
-					value={config.currentId ?? ""}
-					choices={config.options}
-					placeholder={config.name}
-					label={config.name}
-					onChange={(value) => void setConfig(config.id, value)}
-				/>
-			))}
-			<ModelPicker
-				choices={hotline ? modelChoices : models}
-				modelId={currentModel}
-				backendId={persona.backendId}
-				agents={agents}
-				onAgent={setBackend}
-				onOpen={() => {
-					refreshRoomRead("backends.list");
-					// The plan named beside the agent is the account's reading;
-					// the core reads it again only when it is a few minutes old.
-					void wire.command("plan.refresh", { personaId }).catch(() => {});
-				}}
-				{...(!hotline && currentModel === "" && harnessName !== null ? { fallbackName: harnessName } : {})}
-				{...(known !== null ? { knownName: known.name } : {})}
-				effort={shownEffort}
-				label={session.modelLabel ?? "Model"}
-				plan={session.planUsage}
-				onModel={setModel}
-				onEffort={(value) => setConfig(effort?.id ?? "effort", value)}
-				fast={fast}
-				onFast={(on) => setConfig(fastConfig?.id ?? "fast", on ? fastOn : fastOff)}
-				context={contextConfig === undefined ? null : { value: contextConfig.currentId ?? "", choices: contextConfig.options }}
-				onContext={(value) => setConfig(contextConfig?.id ?? "context", value)}
-				landsOn={predict}
-				onAddAccount={onAddAccount}
-				teammate={teammate}
-				compact={compact}
-			/>
-		</>
-	);
+	const choices: ModelChoices = {
+		choices: hotline ? modelChoices : models,
+		modelId: currentModel,
+		backendId: persona.backendId,
+		agents,
+		onAgent: setBackend,
+		...(!hotline && currentModel === "" && harnessName !== null ? { fallbackName: harnessName } : {}),
+		...(known !== null ? { knownName: known.name } : {}),
+		effort: shownEffort,
+		plan: session.planUsage,
+		onModel: setModel,
+		onEffort: (value) => setConfig(effort?.id ?? "effort", value),
+		fast,
+		onFast: (on) => setConfig(fastConfig?.id ?? "fast", on ? fastOn : fastOff),
+		speed,
+		onSpeed: (value) => setConfig(fastConfig?.id ?? "fast", value),
+		context: contextConfig === undefined ? null : { value: contextConfig.currentId ?? "", choices: contextConfig.options },
+		onContext: (value) => setConfig(contextConfig?.id ?? "context", value),
+		landsOn: predict,
+		onAddAccount,
+	};
+	// The agent's other choices, each a picker of its own under the models.
+	const extra =
+		others.length === 0 ? null : (
+			<div className="model-page-extra">
+				{others.map((config) => (
+					<div key={config.id} className="model-page-row">
+						<span className="model-page-check" />
+						<span className="model-page-name">{config.name}</span>
+						<Picker value={config.currentId ?? ""} choices={config.options} placeholder={config.name} label={config.name} onChange={(value) => void setConfig(config.id, value)} />
+					</div>
+				))}
+			</div>
+		);
+	return { choices, extra };
+}
+
+/**
+ * Hotline Agent's Fast row at rest: the speeds the desk says the model
+ * runs at, the row its session would offer, at the speed the teammate kept
+ * when the model still has it, else Standard, as its session would start.
+ * None for a model with no speed beyond Standard.
+ */
+function restingSpeed(speeds: ConfigChoice[] | undefined, kept: string | undefined): SessionConfig[] {
+	const standard = speeds?.[0];
+	if (speeds === undefined || standard === undefined || speeds.length < 2) return [];
+	const currentId = kept !== undefined && speeds.some((speed) => speed.id === kept) ? kept : standard.id;
+	return [{ id: "fast", name: "Fast", category: "fast", currentId, options: speeds }];
 }
 
 /**
  * What fast mode costs, in the menu's few words: Claude Code bills it to
- * extra usage only, never the plan; Codex spends the plan faster.
+ * extra usage only, never the plan; Codex, and Hotline Agent on a ChatGPT
+ * sign-in, spend the plan faster.
  */
-function fastHint(backendId: string): string {
+function fastHint(backendId: string, modelId: string): string {
 	if (backendId === "claude-acp") return "Extra usage only";
 	if (backendId === "codex-acp") return "Uses more of plan";
+	if (backendId === HOTLINE_AGENT && plainModel(modelId).startsWith("openai-codex/")) return "Uses more of plan";
 	return "Costs more";
 }
 
@@ -250,3 +262,26 @@ function hotlineModel(
 	if (lastModelId !== null && choices.some((one) => one.id === lastModelId)) return lastModelId;
 	return choices[0]?.id ?? "";
 }
+
+const unsaid = () => {};
+
+/**
+ * What runs a teammate, in the menu's Model row's words ("Opus 5.5 · High"),
+ * for beside its name while the pointer is over it in the rail or on the
+ * conversation's pill (owner, 2026-12-01). Mounted only for that while, so a
+ * rail at rest reads nothing for it.
+ */
+export function ModelWords(props: { entry: RosterEntry; models: ConfigChoice[]; /** Standing alone, not after a name: no dot before it. */ bare?: boolean }) {
+	// A row drawn from an older or partial roster has no session to read: it says nothing.
+	const session = (props.entry as { session?: { models?: unknown; configs?: unknown } }).session;
+	if (!Array.isArray(session?.models) || !Array.isArray(session.configs)) return null;
+	return <SaidModel {...props} />;
+}
+
+function SaidModel({ entry, models, bare = false }: { entry: RosterEntry; models: ConfigChoice[]; bare?: boolean }) {
+	const line = modelWords({ ...useModelChoices({ entry, models, onSaid: unsaid }).choices, fallbackName: "" }).line;
+	// An agent that has not named its model yet says nothing rather than a placeholder.
+	if (line === "" || line === "Model") return null;
+	return <span className="hover-model">{bare ? line : ` · ${line}`}</span>;
+}
+

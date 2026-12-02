@@ -4,12 +4,14 @@ import { DeskRoot } from "./App";
 import { platform } from "./native";
 import { startAccent } from "./accent";
 import { startTheme } from "./theme";
-import { quietTooltipsOnPress } from "./tooltips";
+import { ownTooltips } from "./tooltips";
+import { dropStrayKeyText } from "./strayKeys";
 import "./index.css";
 
 document.documentElement.dataset["platform"] = platform();
-// WebKitGTK leaves a tooltip up after a click (tooltips.ts).
-if (platform() === "linux") quietTooltipsOnPress();
+// WebKitGTK's own tooltip is a large square box over the element (tooltips.ts).
+if (platform() === "linux") ownTooltips();
+dropStrayKeyText();
 startTheme();
 startAccent();
 
@@ -23,6 +25,16 @@ window.addEventListener("mousedown", (event) => {
 	const key = target?.closest("button, [role='button']");
 	if (key && !target?.closest("input, textarea, [contenteditable='true']")) event.preventDefault();
 });
+
+// Which hand moved last, for the focus fill (index.css): a key the window
+// focuses for the keyboard after a click (a menu's first row, a page's Back)
+// shows its place only once the keyboard is used, not as a stuck hover.
+window.addEventListener("pointerdown", () => {
+	document.documentElement.dataset["input"] = "pointer";
+}, true);
+window.addEventListener("keydown", () => {
+	document.documentElement.dataset["input"] = "keys";
+}, true);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("The window has no root to draw into.");

@@ -82,7 +82,7 @@ const row: ThreadSummary = { thread: { kind: "pair", key }, personaId: poe.id, w
 
 async function show(events: TranscriptEvent[], workingSides: string[] = [], asides: Aside[] = []) {
 	await act(async () => {
-		root.render(<PairPane threadKey={key} self={poe} other={mack} row={row} events={events} asides={asides} workingSides={workingSides} people={new Map()} onBack={() => {}} onClose={() => {}} />);
+		root.render(<PairPane threadKey={key} self={poe} other={mack} row={row} events={events} asides={asides} workingSides={workingSides} people={new Map()} onBack={() => {}} />);
 	});
 	await act(async () => {
 		await new Promise((done) => setTimeout(done, 0));
@@ -102,7 +102,7 @@ describe("a pair's pane", () => {
 
 	test("a line written before lines were stamped stays a plain line, in its own words", () => {
 		const lines = pairLines(key, [user("r1", "Fix the badge.")], poe, mack);
-		expect(lines).toEqual([{ kind: "said", id: "r1", who: mack, right: true, text: "Fix the badge." }]);
+		expect(lines).toEqual([{ kind: "said", id: "r1", who: mack, text: "Fix the badge." }]);
 	});
 
 	test("a running handoff is its request in full and its steps as they land, with nothing to press", async () => {

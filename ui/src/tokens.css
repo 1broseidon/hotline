@@ -25,7 +25,7 @@
 	 * are further from you are darker; the well is the floor. */
 	--well: oklch(12% 0.006 250); /* the window's ground: behind the rail, in the gaps */
 	--edge: oklch(30% 0.024 252); /* the window's own outline where the shell draws no frame */
-	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the inspector */
+	--canvas: oklch(16% 0.006 250); /* a pane: the conversation, settings, the menu */
 	--raised: oklch(20% 0.007 250); /* a card, a step's output, a grouped list */
 	--pop: oklch(24% 0.008 250); /* what sits on top: a menu, the composer, a key you press */
 	--pressed: oklch(28% 0.008 250); /* a pop surface under the pointer or the finger */
@@ -90,6 +90,17 @@
 	--bubble-blue: oklch(27% 0.035 242);
 	--bubble-violet: oklch(27% 0.035 285);
 	--bubble-pink: oklch(27% 0.035 328);
+	/* The light a teammate's conversation stands in, as on the phone: its
+	 * bubble's hue, brighter, and gold for a gold face. Teal's chroma is
+	 * pulled in to stay in sRGB. Dark only: the light palette names none and
+	 * index.css draws none there. */
+	--glow-gold: oklch(62% 0.11 70);
+	--glow-lime: oklch(62% 0.11 113);
+	--glow-green: oklch(62% 0.11 156);
+	--glow-teal: oklch(62% 0.106 199);
+	--glow-blue: oklch(62% 0.11 242);
+	--glow-violet: oklch(62% 0.11 285);
+	--glow-pink: oklch(62% 0.11 328);
 	/* An object a message carries (a table, code, a diagram) sits sunk into
 	 * its bubble as one sheet; its head, a callout and an inline code chip
 	 * take the lifted band. Alpha, so they read on grey and on every tint. */
@@ -147,6 +158,8 @@
 	--radius-group: 14px;
 	--radius-chip: 4px;
 	--radius-control: 6px;
+	/* The one height of a key: a button, an icon key, a segmented control. */
+	--key: 28px;
 	--radius-card: 8px;
 	--radius-pane: 10px;
 	--radius-bubble: 12px;
@@ -402,6 +415,30 @@
 [data-bubble="pink"] {
 	--bubble: var(--bubble-pink);
 	--bubble-mark: oklch(var(--face-l) var(--face-c) 328);
+}
+
+/* A teammate's light by name, on its conversation: its bubble's hue, or gold
+ * for a gold face. A teammate set to the grey bubble has none. */
+[data-glow="gold"] {
+	--glow: var(--glow-gold);
+}
+[data-glow="lime"] {
+	--glow: var(--glow-lime);
+}
+[data-glow="green"] {
+	--glow: var(--glow-green);
+}
+[data-glow="teal"] {
+	--glow: var(--glow-teal);
+}
+[data-glow="blue"] {
+	--glow: var(--glow-blue);
+}
+[data-glow="violet"] {
+	--glow: var(--glow-violet);
+}
+[data-glow="pink"] {
+	--glow: var(--glow-pink);
 }
 
 /* A hairline is one device pixel, not one CSS pixel. */

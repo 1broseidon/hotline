@@ -20,6 +20,10 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// What a progress line was asked with: the teammate, the person's words,
+/// what the teammate is doing and what was said aloud before it.
+type ProgressAsked = (String, String, String, Option<String>);
+
 pub(crate) struct Fake {
     pub transcript: Mutex<String>,
     pub answers: AtomicUsize,
@@ -29,8 +33,11 @@ pub(crate) struct Fake {
     pub delay: Mutex<Duration>,
     pub fail: bool,
     pub subscription: bool,
+    pub provider_id: Option<&'static str>,
     pub output_mime: &'static str,
     pub fail_transcription: AtomicBool,
+    /// The HTTP status the voice refuses each sentence with, from now on.
+    pub refuse_speech: Mutex<Option<u16>>,
     pub answer_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     pub narration: Mutex<Option<Result<String, String>>>,
     pub narrations: AtomicUsize,
@@ -43,6 +50,17 @@ pub(crate) struct Fake {
     /// The person's words and the written reply each rewrite was handed.
     pub rewrites: Mutex<Vec<(String, String)>>,
     pub pointer_instructions: Mutex<Vec<String>>,
+    /// What each call that readied this listener holds it ready until.
+    pub readied: Mutex<Vec<CancellationToken>>,
+    /// What the call assistant's acknowledgement comes back with, after
+    /// `ack_delay`, and what each was asked: the teammate and the words.
+    pub ack: Mutex<Result<String, String>>,
+    pub ack_delay: Mutex<Duration>,
+    pub acks: Mutex<Vec<(String, String)>>,
+    /// What the call assistant's progress line comes back with, and what
+    /// each was asked.
+    pub progress: Mutex<Result<String, String>>,
+    pub progresses: Mutex<Vec<ProgressAsked>>,
 }
 impl Default for Fake {
     fn default() -> Self {
@@ -55,8 +73,10 @@ impl Default for Fake {
             delay: Mutex::new(Duration::ZERO),
             fail: false,
             subscription: false,
+            provider_id: None,
             output_mime: "audio/wav",
             fail_transcription: AtomicBool::new(false),
+            refuse_speech: Mutex::new(None),
             answer_gate: Mutex::new(None),
             narration: Mutex::new(None),
             narrations: AtomicUsize::new(0),
@@ -65,6 +85,12 @@ impl Default for Fake {
             rewrite_delay: Mutex::new(Duration::ZERO),
             rewrites: Mutex::new(Vec::new()),
             pointer_instructions: Mutex::new(Vec::new()),
+            readied: Mutex::new(Vec::new()),
+            ack: Mutex::new(Err("No acknowledgement is scripted.".into())),
+            ack_delay: Mutex::new(Duration::ZERO),
+            acks: Mutex::new(Vec::new()),
+            progress: Mutex::new(Err("No progress line is scripted.".into())),
+            progresses: Mutex::new(Vec::new()),
         }
     }
 }
@@ -75,12 +101,14 @@ impl speech::Speech for Fake {
     }
     fn id(&self) -> SpeechId {
         SpeechId {
-            provider_id: if self.subscription {
-                "xai-subscription"
-            } else {
-                "fixture"
-            }
-            .into(),
+            provider_id: self
+                .provider_id
+                .unwrap_or(if self.subscription {
+                    "xai-subscription"
+                } else {
+                    "fixture"
+                })
+                .into(),
             model_id: "fake".into(),
             voice: None,
         }
@@ -99,6 +127,9 @@ impl speech::Speech for Fake {
     }
     fn supports_live_input(&self) -> bool {
         true
+    }
+    async fn stay_ready(&self, until: CancellationToken) {
+        lock(&self.readied).push(until);
     }
     async fn transcribe_live(
         &self,
@@ -120,6 +151,12 @@ impl speech::Speech for Fake {
         if self.fail {
             return Err(speech::SpeechError::Unreachable {
                 provider_id: "fixture".into(),
+            });
+        }
+        if let Some(status) = *lock(&self.refuse_speech) {
+            return Err(speech::SpeechError::Refused {
+                provider_id: speech::Speech::id(self).provider_id,
+                status,
             });
         }
         Ok(Clip {
@@ -177,6 +214,28 @@ impl Dispatcher for Fake {
         let delay = *lock(&self.rewrite_delay);
         tokio::time::sleep(delay).await;
         lock(&self.rewrite).clone()
+    }
+    async fn acknowledge(&self, name: &str, words: &str, _: Arc<Budget>) -> Result<String, String> {
+        lock(&self.acks).push((name.into(), words.into()));
+        let delay = *lock(&self.ack_delay);
+        tokio::time::sleep(delay).await;
+        lock(&self.ack).clone()
+    }
+    async fn progress(
+        &self,
+        name: &str,
+        words: &str,
+        doing: &str,
+        said: Option<&str>,
+        _: Arc<Budget>,
+    ) -> Result<String, String> {
+        lock(&self.progresses).push((
+            name.into(),
+            words.into(),
+            doing.into(),
+            said.map(str::to_string),
+        ));
+        lock(&self.progress).clone()
     }
 }
 pub(crate) fn services() -> Services {
@@ -241,7 +300,7 @@ async fn event(
     .unwrap_or_else(|error| panic!("{error}; preceding voice events: {seen:?}"))
 }
 fn utterance(calls: &Calls, id: &str, seq: u32) -> Result<(), String> {
-    calls.utterance(id, seq, "audio/wav", &STANDARD.encode(wav()), 1000)
+    calls.utterance(id, seq, "audio/wav", &STANDARD.encode(wav()), 1000, None)
 }
 
 fn spending(desk: &crate::desk::Desk, value: Value) {
@@ -365,9 +424,11 @@ fn call_link(desk: &crate::desk::Desk, persona: &str) -> Option<Value> {
         .find(|event| event["kind"] == "link" && event["threadKind"] == "call")
 }
 
+mod acknowledge;
 mod budgets;
 mod cards;
 mod clips;
+mod cuts;
 mod desk_calls;
 mod direct;
 mod failures;
@@ -375,6 +436,7 @@ mod front_calls;
 mod front_turns;
 mod handoffs;
 mod holds;
+mod progress;
 mod streaming;
 mod text;
 

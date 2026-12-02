@@ -22,6 +22,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 mod accounts;
+mod call_turns;
 #[cfg(unix)]
 mod capture;
 mod cards;
@@ -32,7 +33,11 @@ mod computer;
 mod plan;
 mod posting;
 mod preamble;
+mod quiet_returns;
+mod reactions;
 mod reading;
+#[cfg(target_os = "macos")]
+mod real_computer;
 mod run_state;
 mod runs;
 mod scheduled;
@@ -40,6 +45,7 @@ mod sent_files;
 mod subagents;
 mod turns;
 mod voice;
+mod warm_calls;
 
 /// A driver that says what it was told to say.
 ///
@@ -57,7 +63,9 @@ pub(crate) struct Scripted {
     gate: Option<Arc<Semaphore>>,
     /// What a cancel produces, in place of the rest of the script.
     on_cancel: Vec<Update>,
-    cancelled: Arc<Notify>,
+    /// The turn in flight's stop, made new by each prompt as a real driver's
+    /// is: a cancel with no turn running is not carried into the next one.
+    cancelled: Mutex<Arc<Notify>>,
     prompts: Arc<Mutex<Vec<String>>>,
     attachments: Arc<Mutex<Vec<Vec<Attachment>>>>,
     reaches: Arc<Mutex<Vec<Reach>>>,
@@ -77,6 +85,13 @@ pub(crate) struct Scripted {
     room_models: Option<Arc<Mutex<Vec<ConfigChoice>>>>,
     /// Work this agent starts by itself, for the room to take once.
     unprompted: Arc<Mutex<Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>>>>,
+    /// Rows this agent writes with no turn open, for the room to take once.
+    asides: Arc<Mutex<Option<mpsc::UnboundedReceiver<Update>>>>,
+    wakes: Mutex<Option<mpsc::UnboundedReceiver<super::jobs::ProcessReturn>>>,
+    /// Where each agent built on this script reports its subagents, in the
+    /// order they subscribed, when the script stands in for a harness that
+    /// reports them. `None` reports none.
+    reporters: Option<Reporters>,
     /// Accepted steering returned for replay when the activity ends.
     unconsumed: Option<Unconsumed>,
     /// Steering the agent uses in the turn it joined, so nothing comes back.
@@ -87,6 +102,10 @@ pub(crate) struct Scripted {
     heard: Arc<Mutex<Vec<String>>>,
     /// Each retry, by its words, apart from the prompts it also counts as.
     retried: Arc<Mutex<Vec<String>>>,
+    /// Each line said as one nobody waits on (`prompt_unasked`), by its
+    /// words, apart from the prompts it also counts as.
+    unasked: Arc<Mutex<Vec<String>>>,
+    notes: Arc<Mutex<Vec<String>>>,
     /// One permit lets one start finish, so a start can be caught while the
     /// harness is still coming up. `None` starts at once.
     start_gate: Option<Arc<Semaphore>>,
@@ -112,6 +131,10 @@ pub(crate) struct Scripted {
 
 type Unconsumed = Arc<Mutex<Vec<(String, Vec<Attachment>)>>>;
 
+/// Each subscriber's end of a harness's subagent reports, in the order the
+/// room subscribed: one script stands in for every agent a room builds.
+pub(super) type Reporters = Arc<Mutex<Vec<mpsc::UnboundedSender<crate::driver::SubagentReport>>>>;
+
 impl Scripted {
     pub(super) fn new(script: Vec<Update>) -> Self {
         Self::turns(vec![script])
@@ -123,7 +146,7 @@ impl Scripted {
             asked: Arc::new(Mutex::new(0)),
             gate: None,
             on_cancel: Vec::new(),
-            cancelled: Arc::new(Notify::new()),
+            cancelled: Mutex::new(Arc::new(Notify::new())),
             prompts: Arc::new(Mutex::new(Vec::new())),
             attachments: Arc::new(Mutex::new(Vec::new())),
             reaches: Arc::new(Mutex::new(Vec::new())),
@@ -134,11 +157,16 @@ impl Scripted {
             info_changes: None,
             room_models: None,
             unprompted: Arc::new(Mutex::new(None)),
+            asides: Arc::default(),
+            wakes: Mutex::new(None),
+            reporters: None,
             unconsumed: None,
             consumes: false,
             steered: Arc::new(Mutex::new(Vec::new())),
             heard: Arc::new(Mutex::new(Vec::new())),
             retried: Arc::new(Mutex::new(Vec::new())),
+            unasked: Arc::default(),
+            notes: Arc::default(),
             start_gate: None,
             start_error: Mutex::new(None),
             plan: Arc::new(Mutex::new(None)),
@@ -160,7 +188,7 @@ impl Scripted {
 
     /// An agent whose start-up waits for a permit, as a child's does while its
     /// process spawns and handshakes.
-    pub(super) fn slow_to_start(mut self, gate: Arc<Semaphore>) -> Self {
+    pub(crate) fn slow_to_start(mut self, gate: Arc<Semaphore>) -> Self {
         self.start_gate = Some(gate);
         self
     }
@@ -177,6 +205,29 @@ impl Scripted {
         let (sender, receiver) = mpsc::unbounded_channel();
         *lock(&self.unprompted) = Some(receiver);
         (self, sender)
+    }
+
+    /// An agent that writes rows with no turn open, as the ACP driver hands
+    /// over a compaction its harness runs by itself between turns.
+    pub(super) fn with_asides(self) -> (Self, mpsc::UnboundedSender<Update>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&self.asides) = Some(receiver);
+        (self, sender)
+    }
+
+    pub(super) fn with_wakes(self) -> (Self, mpsc::UnboundedSender<super::jobs::ProcessReturn>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&self.wakes) = Some(receiver);
+        (self, sender)
+    }
+
+    /// A harness that reports its own subagents, as Claude's adapter does:
+    /// every agent built on this script subscribes, and the test reports as
+    /// any one of them.
+    pub(super) fn with_subagents(mut self) -> (Self, Reporters) {
+        let reporters = Reporters::default();
+        self.reporters = Some(reporters.clone());
+        (self, reporters)
     }
 
     /// What a cancel produces, in place of the rest of the script.
@@ -222,6 +273,7 @@ impl Scripted {
                 efforts: None,
                 default_effort: None,
                 fast: None,
+                speeds: None,
             }],
             current_model_id: "anthropic/claude".to_string(),
             model_label: Some("Claude".to_string()),
@@ -282,6 +334,16 @@ impl Driver for Scripted {
         self.prompt(text, attachments, reach).await
     }
 
+    async fn prompt_unasked(
+        &self,
+        text: String,
+        attachments: Vec<Attachment>,
+        reach: Reach,
+    ) -> mpsc::Receiver<Update> {
+        lock(&self.unasked).push(words_of(&text));
+        self.prompt(text, attachments, reach).await
+    }
+
     async fn prompt(
         &self,
         text: String,
@@ -296,7 +358,8 @@ impl Driver for Scripted {
         let script = self.next_script();
         let on_cancel = self.on_cancel.clone();
         let gate = self.gate.clone();
-        let cancelled = self.cancelled.clone();
+        let cancelled = Arc::new(Notify::new());
+        *lock(&self.cancelled) = cancelled.clone();
         tokio::spawn(async move {
             for update in script {
                 if let Some(gate) = &gate {
@@ -336,6 +399,11 @@ impl Driver for Scripted {
         true
     }
 
+    fn note(&self, text: String) -> bool {
+        lock(&self.notes).push(text);
+        false
+    }
+
     fn take_unconsumed(&self) -> Vec<(String, Vec<Attachment>)> {
         self.unconsumed
             .as_ref()
@@ -347,7 +415,7 @@ impl Driver for Scripted {
         // A permit, not a wake: the test cancels between updates, and a wake
         // nobody is waiting for yet is a wake that never happened.
         *lock(&self.cancels) += 1;
-        self.cancelled.notify_one();
+        lock(&self.cancelled).notify_one();
     }
 
     async fn set_model(&self, model_id: &str) -> Result<DriverInfo, String> {
@@ -363,8 +431,25 @@ impl Driver for Scripted {
             .map(tokio::sync::watch::Sender::subscribe)
     }
 
+    fn subscribe_wakes(&self) -> Option<mpsc::UnboundedReceiver<super::jobs::ProcessReturn>> {
+        lock(&self.wakes).take()
+    }
+
     fn subscribe_unprompted(&self) -> Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>> {
         lock(&self.unprompted).take()
+    }
+
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        lock(&self.asides).take()
+    }
+
+    fn subscribe_subagents(
+        &self,
+    ) -> Option<mpsc::UnboundedReceiver<crate::driver::SubagentReport>> {
+        let reporters = self.reporters.as_ref()?;
+        let (sender, receiver) = mpsc::unbounded_channel();
+        lock(reporters).push(sender);
+        Some(receiver)
     }
 
     /// A card is answerable exactly once, the way a live request is.
@@ -427,11 +512,16 @@ pub(super) fn words(said: Vec<Said>) -> Vec<Said> {
 pub(crate) struct Fake {
     driver: Arc<Scripted>,
     pub(super) preambles: Arc<Mutex<Vec<String>>>,
+    /// Each preamble's standing part, in the same order.
+    pub(super) standings: Arc<Mutex<Vec<String>>>,
     pub(super) seeds: Arc<Mutex<Vec<Vec<Said>>>>,
     /// Each agent's view of its teammate and the tools it was handed, in the
     /// order the room asked for them.
     views: Arc<Mutex<Vec<Persona>>>,
     tools: Arc<Mutex<Vec<TeammateTools>>>,
+    /// The MCP servers each agent was handed beside Hotline's own, in order:
+    /// a teammate's computer arrives here as its gate.
+    mcps: Arc<Mutex<Vec<Vec<crate::mcp::McpServer>>>>,
     answer: Result<String, String>,
     /// The instructions the summariser was asked each note with, in order.
     pub(super) summarised: Arc<Mutex<Vec<String>>>,
@@ -456,8 +546,12 @@ impl Fake {
     }
 
     /// From now on every start is refused, for a harness that stops coming up.
-    pub(super) fn fail_starts(&self, reason: &str) {
+    pub(crate) fn fail_starts(&self, reason: &str) {
         *lock(&self.driver.start_error) = Some(reason.to_string());
+    }
+
+    pub(crate) fn allow_starts(&self) {
+        *lock(&self.driver.start_error) = None;
     }
 
     /// Makes the agents stand in for a child that issues this session id, and
@@ -468,8 +562,14 @@ impl Fake {
     }
 
     /// The tools each agent was handed, in order.
-    pub(super) fn tools(&self) -> Vec<TeammateTools> {
+    pub(crate) fn tools(&self) -> Vec<TeammateTools> {
         lock(&self.tools).clone()
+    }
+
+    /// The MCP servers the latest agent was handed beside Hotline's own.
+    #[cfg(target_os = "macos")]
+    pub(super) fn latest_mcps(&self) -> Vec<crate::mcp::McpServer> {
+        lock(&self.mcps).last().cloned().unwrap_or_default()
     }
 
     /// Each teammate view an agent was built for, in order.
@@ -501,6 +601,11 @@ impl Fake {
             .collect()
     }
 
+    /// Every line said as one nobody waits on, in order.
+    pub(super) fn unasked(&self) -> Vec<String> {
+        lock(&self.driver.unasked).clone()
+    }
+
     /// Every line steered into a turn in flight, in order.
     pub(super) fn steered(&self) -> Vec<String> {
         lock(&self.driver.steered).clone()
@@ -516,9 +621,11 @@ impl Fake {
         Arc::new(Fake {
             driver: Arc::new(driver),
             preambles: Arc::new(Mutex::new(Vec::new())),
+            standings: Arc::new(Mutex::new(Vec::new())),
             seeds: Arc::new(Mutex::new(Vec::new())),
             views: Arc::new(Mutex::new(Vec::new())),
             tools: Arc::new(Mutex::new(Vec::new())),
+            mcps: Arc::new(Mutex::new(Vec::new())),
             answer,
             summarised: Arc::new(Mutex::new(Vec::new())),
             hold_note: Arc::new(tokio::sync::Notify::new()),
@@ -533,11 +640,14 @@ impl Agents for Fake {
         &self,
         persona: &Persona,
         preamble: String,
+        standing: String,
         said: Vec<Said>,
         tools: TeammateTools,
-        _extra_mcp: Vec<crate::mcp::McpServer>,
+        extra_mcp: Vec<crate::mcp::McpServer>,
     ) -> Result<Arc<dyn Driver>, String> {
         lock(&self.preambles).push(preamble);
+        lock(&self.standings).push(standing);
+        lock(&self.mcps).push(extra_mcp);
         lock(&self.seeds).push(said);
         lock(&self.views).push(persona.clone());
         lock(&self.tools).push(tools);
@@ -615,6 +725,7 @@ pub(super) fn scratch(name: &str) -> Log {
 
 pub(crate) fn persona(id: &str) -> Persona {
     Persona {
+        cwd_identity: None,
         node: None,
         id: id.to_string(),
         name: "Ada".to_string(),
@@ -645,6 +756,7 @@ pub(crate) fn persona(id: &str) -> Persona {
         folders: None,
         computer: None,
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
@@ -660,6 +772,51 @@ pub(crate) fn enrol(log: &Log, persona: &Persona) {
         .unwrap()
         .insert("kind".into(), "persona".into());
     log.append(&StreamId::Room, &event).unwrap();
+}
+
+/// `send` as `from` calls it, for a test that answers the first-contact card
+/// it raises itself: the call's result when it needs no card, else, once its
+/// items are kept, their ids and receivers, the call left waiting on the
+/// card in a task of its own as the agent's call would be.
+pub(crate) async fn send_past_card(
+    room: &Arc<Room>,
+    from: &str,
+    arguments: Value,
+) -> Result<Value, String> {
+    let sender = room.teammate_named(from)?.id;
+    let receivers = arguments["to"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|to| room.teammate_named(to.as_str()?).ok())
+        .collect::<Vec<_>>();
+    let mut before = std::collections::HashSet::new();
+    for receiver in &receivers {
+        for item in crate::store::inbox::of(&room.log, &receiver.id) {
+            before.insert(item.id);
+        }
+    }
+    let tools = TeammateTools::new(room, from);
+    let sending = tokio::spawn(async move { tools.call("send", &arguments).await });
+    loop {
+        if sending.is_finished() {
+            let sent = sending.await.expect("the send ran")?;
+            return Ok(serde_json::from_str(&sent).unwrap());
+        }
+        let made: Vec<_> = receivers
+            .iter()
+            .filter_map(|receiver| {
+                crate::store::inbox::of(&room.log, &receiver.id)
+                    .into_iter()
+                    .find(|item| item.from == sender && !before.contains(&item.id))
+                    .map(|item| json!({ "id": item.id, "to": receiver.name, "held": item.held }))
+            })
+            .collect();
+        if made.len() == receivers.len() && made.iter().any(|item| item["held"] == true) {
+            return Ok(json!({ "sent": made }));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// A room with one teammate enrolled, on scripted agents, no session started.
@@ -837,12 +994,43 @@ async fn until_state(room: &Room, persona_id: &str, want: SessionState) {
 pub(crate) struct ComputerRoom {
     pub(crate) room: Arc<Room>,
     pub(crate) agents: Arc<Fake>,
-    root: std::path::PathBuf,
-    cwd: std::path::PathBuf,
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) cwd: std::path::PathBuf,
     /// How often the releases endpoint was asked.
     asked: Arc<std::sync::atomic::AtomicUsize>,
     /// Every set of secrets the fake computer was handed, in order.
     pub(crate) taken: crate::computer::guide::fake::Taken,
+    /// The store the vault keeps its secrets in, and, for a room made
+    /// with [`kept_computer_room`], its computers their attest keys.
+    pub(crate) store: Arc<crate::credentials::MemoryStore>,
+    /// Where the room asks for releases.
+    releases_url: String,
+}
+
+/// The desk started again over `fixture`'s data root, store and runtime,
+/// as a desk restart finds them: the same container running with the same
+/// bearer, and nothing this process held in memory.
+#[cfg(unix)]
+pub(crate) fn reopened(fixture: &ComputerRoom) -> Arc<Room> {
+    let log = Log::open(fixture.room.log.root());
+    let vault =
+        Arc::new(Vault::open_with_store(log.root(), log.clone(), fixture.store.clone()).unwrap());
+    Room::with_agents_computers_and_vault(
+        log,
+        Arc::new(DeskKeys),
+        fixture.agents.clone(),
+        crate::computer::Computer::with_path(fixture.root.as_os_str())
+            .with_releases(&fixture.releases_url)
+            .with_store(fixture.store.clone()),
+        Some(vault),
+    )
+}
+
+/// [`computer_room`], its computers keeping their attest keys in the
+/// room's store, as the desk's own do.
+#[cfg(unix)]
+pub(crate) async fn kept_computer_room(name: &str, release: Option<&str>) -> ComputerRoom {
+    computer_room_with(name, release, TWO_RELEASES, true, true).await
 }
 
 /// `release` is what the fake computer claims to be (`None`: too old to
@@ -855,6 +1043,21 @@ async fn computer_room(
     releases: &'static str,
     pinned: bool,
 ) -> ComputerRoom {
+    computer_room_with(name, release, releases, pinned, false).await
+}
+
+/// `kept` gives the room's computers the room's store for their attest
+/// keys. A pinned image is named for the release when that release splits
+/// its users, as the desk makes a computer that splits, and `test` when
+/// not.
+#[cfg(unix)]
+async fn computer_room_with(
+    name: &str,
+    release: Option<&str>,
+    releases: &'static str,
+    pinned: bool,
+    kept: bool,
+) -> ComputerRoom {
     use crate::computer::{Computer, fixtures, guide, releases as published};
     let root = fixtures::scratch(name);
     let cwd = root.join("work");
@@ -866,31 +1069,32 @@ async fn computer_room(
     let log = scratch(name);
     // A vault of the test's own, so a granted secret has somewhere to be
     // read from on its way to the machine.
-    let vault = Arc::new(
-        Vault::open_with_store(
-            log.root(),
-            log.clone(),
-            Arc::new(crate::credentials::MemoryStore::default()),
-        )
-        .unwrap(),
-    );
+    let store = Arc::new(crate::credentials::MemoryStore::default());
+    let vault = Arc::new(Vault::open_with_store(log.root(), log.clone(), store.clone()).unwrap());
+    let tag = release
+        .filter(|release| crate::computer::splits_users(release))
+        .unwrap_or("test");
     let mut ada = persona("ada");
     ada.cwd = cwd.to_string_lossy().into_owned();
     ada.computer = Some(PersonaComputer {
         cpus: None,
         enabled: true,
-        image: pinned.then(|| "hotline-computer:test".to_string()),
+        image: pinned.then(|| format!("hotline-computer:{tag}")),
         memory: None,
         pids: None,
         mounts: None,
     });
     enrol(&log, &ada);
     let agents = Fake::new(Scripted::new(Vec::new()));
+    let mut computers = Computer::with_path(root.as_os_str()).with_releases(&url);
+    if kept {
+        computers = computers.with_store(store.clone());
+    }
     let room = Room::with_agents_computers_and_vault(
         log,
         Arc::new(DeskKeys),
         agents.clone(),
-        Computer::with_path(root.as_os_str()).with_releases(&url),
+        computers,
         Some(vault),
     );
     ComputerRoom {
@@ -900,6 +1104,8 @@ async fn computer_room(
         cwd,
         asked,
         taken,
+        store,
+        releases_url: url,
     }
 }
 

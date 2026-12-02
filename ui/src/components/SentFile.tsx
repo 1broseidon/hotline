@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Attachment, FileChunk } from "../generated/contract";
-import { FolderIcon, SaveIcon } from "../icons";
+import { FolderIcon, OpenOutsideIcon, SaveIcon } from "../icons";
 import { openSentFile } from "../native";
 import { onServer, openSent, saveSent, showPath, type Sent } from "../serverFiles";
 import { sizeText } from "../sizes";
 import { Viewer } from "../ui/Viewer";
 import { wire } from "../wire";
-import { SentPreview, isMarkdown } from "./SentPreview";
+import { SentPreview, isMarkdown, opensIn } from "./SentPreview";
 
 /** One file a message carried: the message, its place in it, and the file. */
 export type SentItem = { eventId: string; index: number; file: Attachment };
@@ -19,10 +19,13 @@ export type SentItem = { eventId: string; index: number; file: Attachment };
  *
  * A teammate's file is read over the wire by its message, the way a phone
  * reads it, and nothing opens on its own: a picture opens in the window's own
- * viewer when pressed, a PDF in the system's, anything else in the window's
- * preview; any of them can be saved where the person chooses or shown in its
- * folder. On a desk on a server the file is brought down to open or save it,
- * and its folder is the server's (serverFiles.ts).
+ * viewer when pressed, text in the window's preview, and a PDF, a web page
+ * or a Word, Excel or PowerPoint file in its own app outside Hotline (a page
+ * in the default browser), which its Open
+ * key's arrow says; anything else has no Open (`opensIn`). Any of them can
+ * be saved where the person chooses or shown in its folder. On a desk on a
+ * server the file is brought down to open or save it, and its folder is the
+ * server's (serverFiles.ts).
  *
  * Yours (`mine`) is read back from the copy the desk kept when it was sent,
  * at the phone's size, and full size on a press; a file that is not a
@@ -39,6 +42,65 @@ export function SentFiles({ personaId, items, mine = false }: { personaId: strin
 			{files.length > 0 && <FileBlock personaId={personaId} items={files} mine={mine} />}
 		</>
 	);
+}
+
+/**
+ * How a file opens when pressed away from its message (the menu's Files and
+ * links), as its message's own key opens it: a picture in the window's
+ * viewer (`picture`), text in the window's preview (`viewer`), a PDF or the
+ * like in its own app (`outside`), and a file you sent from where it was on
+ * this computer (`own`). Null when its message has no Open for it: a file
+ * you sent on a desk on a server, or one no viewer reads.
+ */
+export function openWayOf(file: Attachment, mine: boolean): "picture" | "viewer" | "outside" | "own" | null {
+	if (file.kind === "image") return "picture";
+	if (mine) return onServer() ? null : "own";
+	return opensIn(file);
+}
+
+/**
+ * Opens a file the way its message does (`openWayOf`): what opens in the
+ * window is drawn here until it is closed, and what opens outside is handed
+ * on at once, a refusal said through `onRefused`.
+ */
+export function SentOpened({ personaId, item, mine, onClose, onRefused }: { personaId: string; item: SentItem; mine: boolean; onClose(): void; onRefused(said: string): void }) {
+	const way = openWayOf(item.file, mine);
+	const outside = way === "outside" || way === "own";
+	// biome-ignore lint/correctness/useExhaustiveDependencies: one file, opened once, as it is pressed.
+	useEffect(() => {
+		if (!outside) return;
+		(way === "own" ? openSentFile(item.file.path) : openSent({ personaId, ...item })).catch((failed: unknown) => onRefused(failed instanceof Error ? failed.message : String(failed)));
+		onClose();
+	}, []);
+	const [error, act] = useRefusal();
+	if (way === "picture") return <PictureOpened personaId={personaId} item={item} mine={mine} onClose={onClose} onRefused={onRefused} />;
+	if (way !== "viewer") return null;
+	const sent = { personaId, ...item };
+	return (
+		<SentPreview
+			sent={sent}
+			actions={
+				<>
+					<SentKeys sent={sent} act={act} />
+					{error !== null && <span className="sent-error">{error}</span>}
+				</>
+			}
+			onClose={onClose}
+		/>
+	);
+}
+
+/** A picture opened full size, once the conversation's size of it is read to show first. */
+function PictureOpened({ personaId, item, mine, onClose, onRefused }: { personaId: string; item: SentItem; mine: boolean; onClose(): void; onRefused(said: string): void }) {
+	const url = usePicture(personaId, item, mine);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: said once, when the read fails.
+	useEffect(() => {
+		if (url !== null) return;
+		onRefused(`${item.file.name} could not be read.`);
+		onClose();
+	}, [url]);
+	if (typeof url !== "string") return null;
+	return <PictureViewer personaId={personaId} item={item} mine={mine} preview={url} onClose={onClose} />;
 }
 
 /** "PDF", "HTML", "MD": what kind of file a row is, from its name, in a few letters. */
@@ -120,15 +182,17 @@ function FileBlock({ personaId, items, mine }: { personaId: string; items: SentI
 								)
 							) : (
 								<>
-									<button
-										type="button"
-										className="line-key"
-										onClick={() =>
-											item.file.mimeType === "application/pdf" ? act(() => openSent(sent(item))) : setPreviewing(sent(item))
-										}
-									>
-										Open
-									</button>
+									{opensIn(item.file) === "outside" && (
+										<button type="button" className="line-key" title="Opens outside Hotline" onClick={() => act(() => openSent(sent(item)))}>
+											<OpenOutsideIcon />
+											Open
+										</button>
+									)}
+									{opensIn(item.file) === "viewer" && (
+										<button type="button" className="line-key" onClick={() => setPreviewing(sent(item))}>
+											Open
+										</button>
+									)}
 									<SentKeys sent={sent(item)} act={act} />
 								</>
 							)}

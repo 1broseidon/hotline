@@ -268,11 +268,13 @@ export async function popupTeammateMenu(actions: {
 	onDelete(): void;
 	/** Pin or unpin, and while pinned, move along the row. Pin is disabled when the desk has its three. */
 	pin: { pinned: boolean; full: boolean; onToggle(): void; onLeft?(): void; onRight?(): void };
+	/** One place up or down the list under the pins; either is absent at that end of it. */
+	move?: { onUp?(): void; onDown?(): void };
 	/** Make team lead, or Remove as lead on the lead; the only teammate on a desk leads it, so it cannot be removed there. */
 	lead: { lead: boolean; alone: boolean; onToggle(): void };
 }): Promise<void> {
 	try {
-		const { pin, lead } = actions;
+		const { pin, move, lead } = actions;
 		const menu = await Menu.new({
 			items: [
 				{ id: "open", text: "Open", action: actions.onOpen },
@@ -282,6 +284,8 @@ export async function popupTeammateMenu(actions: {
 				{ id: "pin", text: pin.pinned ? "Unpin" : "Pin to top", enabled: pin.pinned || !pin.full, action: pin.onToggle },
 				...(pin.onLeft !== undefined ? [{ id: "pin-left", text: "Move left", action: pin.onLeft }] : []),
 				...(pin.onRight !== undefined ? [{ id: "pin-right", text: "Move right", action: pin.onRight }] : []),
+				...(move?.onUp !== undefined ? [{ id: "move-up", text: "Move up", action: move.onUp }] : []),
+				...(move?.onDown !== undefined ? [{ id: "move-down", text: "Move down", action: move.onDown }] : []),
 				{ id: "lead", text: lead.lead ? "Remove as lead" : "Make team lead", enabled: !(lead.lead && lead.alone), action: lead.onToggle },
 				{ item: "Separator" as const },
 				{ id: "delete", text: "Delete", action: actions.onDelete },
@@ -336,7 +340,11 @@ export type UpdateStatus = {
 	track: UpdateTrack;
 	available: { version: string; notes: string } | null;
 	checkedAt: number | null;
-	phase: "idle" | "checking" | "downloading" | "installing" | "restarting";
+	/**
+	 * `ready`: downloaded and verified, held until Restart. `waiting`: Restart
+	 * was pressed while teammates work; it installs as soon as none is.
+	 */
+	phase: "idle" | "checking" | "downloading" | "ready" | "waiting" | "installing" | "restarting";
 	downloaded: number;
 	total: number | null;
 	/** A few words of the updater's, with what refused it behind them. */
@@ -346,7 +354,7 @@ export type UpdateStatus = {
 
 /**
  * A dev build never checks for updates, so `VITE_PREVIEW_UPDATE=0.35.1 make dev`
- * pretends that version is out: the corner card and Settings › Updates show
+ * pretends that version is out: the rail's updates and Settings › Updates show
  * it, with notes in the changelog's shape. Installing it fails, as it should.
  */
 export const PREVIEW_UPDATE = import.meta.env.DEV ? (import.meta.env["VITE_PREVIEW_UPDATE"] as string | undefined) : undefined;
@@ -402,10 +410,16 @@ export async function setUpdateTrack(track: UpdateTrack): Promise<void> {
 	if (PREVIEW_UPDATE) { previewTrack = track; return; }
 	await invoke("set_update_track", { track });
 }
+/** Downloads and then restarts (Settings' "Update and restart"); the restart waits for teammates to finish. */
 export async function installUpdate(version: string): Promise<void> { await invoke("install_update", { version }); }
+/** Downloads and verifies `version` and holds it: the phase ends `ready`. */
+export async function downloadUpdate(version: string): Promise<void> { await invoke("download_update", { version }); }
+/** Installs the held download and restarts, at once or, while teammates work, when none is (`waiting`). */
+export async function restartUpdate(): Promise<void> { await invoke("restart_update"); }
+/** Stops a download, or a restart waiting on teammates (the download is kept). */
 export async function cancelUpdate(): Promise<void> { await invoke("cancel_update"); }
 
-/** Opens a PDF or a picture a teammate sent in the system's own viewer. The shell opens nothing else. */
+/** Opens a PDF, a picture, a web page or a Word, Excel or PowerPoint file a teammate sent in its own app. The shell opens nothing else. */
 export async function openSentFile(path: string): Promise<void> {
 	if (!isDesktop()) throw new Error("Open the desktop application to open this.");
 	await invoke("open_sent_file", { path });

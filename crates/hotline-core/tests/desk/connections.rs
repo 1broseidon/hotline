@@ -148,7 +148,7 @@ async fn ollama_local_discovers_custom_models_and_runs_through_rig() {
                     "message":{"role":"assistant", "content":"Hello from Ollama."}, "done":false});
                 let done = json!({"model":"custom/coder:latest", "created_at":"2026-09-09T00:00:00Z",
                     "message":{"role":"assistant", "content":""}, "done":true, "done_reason":"stop",
-                    "prompt_eval_count":10, "eval_count":4});
+                    "prompt_eval_count":16_000, "eval_count":4});
                 ([("Content-Type", "application/x-ndjson")], format!("{chunk}\n{done}\n"))
             }
         }));
@@ -880,7 +880,7 @@ async fn native_connection_metadata_and_account_restrictions_survive_reopening_o
     vault
         .finish_login(&copilot_id, "github-copilot", "Copilot")
         .unwrap();
-    let known = hotline_core::models::catalog().providers["anthropic"]
+    let known = hotline_core::models::bundled().providers["anthropic"]
         .models
         .keys()
         .next()
@@ -1041,7 +1041,7 @@ async fn hotline_agent_with_no_provider_says_so_before_the_first_turn() {
                     "message":{"role":"assistant", "content":"Connected now."}, "done":false});
                 let done = json!({"model":"coder", "created_at":"2026-10-18T00:00:00Z",
                     "message":{"role":"assistant", "content":""}, "done":true, "done_reason":"stop",
-                    "prompt_eval_count":10, "eval_count":3});
+                    "prompt_eval_count":16_000, "eval_count":3});
                 (
                     [("Content-Type", "application/x-ndjson")],
                     format!("{chunk}\n{done}\n"),
@@ -1227,4 +1227,654 @@ async fn a_lagging_client_recovers_its_window_and_keeps_receiving_the_core() {
     assert_eq!(after["event"]["id"], "after");
     assert_eq!(client.call("ping", json!({})).await["ok"], true);
     serving.abort();
+}
+
+/// The levels a ChatGPT sign-in's listing gives a model are what Hotline
+/// Agent offers and sends for it, over the wire the window uses: the idle
+/// picker, the running session's Effort picker and the request, for a model
+/// the bundled snapshot never heard of and over the snapshot's levels where
+/// the two differ. A teammate with no effort starts at high, not at the
+/// listing's own default; a stored effort the model no longer offers gives
+/// way to high, as it always has. The listing is the one the desk kept, so
+/// none of this waits on a fresh one.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_listed_effort_levels_reach_both_pickers_and_the_request() {
+    use axum::{Router, body::Bytes};
+    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+    use hotline_core::{log::Log, provider_fixture::Origin};
+    let root = scratch("chatgpt-listed-efforts");
+    let vault = common::open_vault(&root, Log::open(&root)).unwrap();
+    let (login, dir) = vault.begin_login().unwrap();
+    let expires = chrono::Utc::now().timestamp() + 3600;
+    let claims = BASE64_URL_SAFE_NO_PAD.encode(
+        json!({"exp":expires,"https://api.openai.com/auth":{"chatgpt_account_id":"effort-account"}})
+            .to_string(),
+    );
+    std::fs::write(
+        dir.join("auth.json"),
+        json!({"access_token":format!("e30.{claims}.effort-access"),"refresh_token":"effort-refresh",
+               "id_token":null,"expires_at":expires,"account_id":"effort-account"})
+        .to_string(),
+    )
+    .unwrap();
+    let sol = ["low", "medium", "high", "xhigh", "max", "ultra"];
+    // What Hotline Agent offers of them: `ultra` is the Codex harness's.
+    let offered = ["low", "medium", "high", "xhigh", "max"];
+    std::fs::write(
+        dir.join("discovery.json"),
+        json!([
+            {"id":"gpt-6-luna","name":"GPT-6-Luna"},
+            {"id":"gpt-6-sol","name":"GPT-6-Sol","efforts":sol},
+            {"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","context_limit":500_000,"efforts":sol},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    vault
+        .finish_login(&login, "openai-codex", "ChatGPT")
+        .unwrap();
+    drop(vault);
+
+    let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let app = Router::new().fallback(move |body: Bytes| {
+        let sent = sent.clone();
+        async move {
+            sent.send(serde_json::from_slice(&body).unwrap()).unwrap();
+            let item = json!({"type":"message","id":"msg_effort","status":"completed","role":"assistant",
+                "content":[{"type":"output_text","text":"Thought about it.","annotations":[]}]});
+            let events = [
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                json!({"type":"response.completed","response":{"id":"resp_effort","status":"completed",
+                    "output":[item],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}),
+            ];
+            let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+            body.push_str("data: [DONE]\n\n");
+            ([("content-type", "text/event-stream")], body)
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let _origin = Origin::new(dir.to_string_lossy(), &url);
+    let mut client = Client::connect(open_at(&root), TOKEN).await;
+    let ids = |levels: &Value| -> Vec<String> {
+        levels
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|level| level["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // The idle picker.
+    let idle = client
+        .call(
+            "models.efforts",
+            json!({"modelId":"openai-codex/gpt-6.2-sol"}),
+        )
+        .await;
+    assert_eq!(ids(&idle["result"]["choices"]), offered, "{idle}");
+    assert_eq!(idle["result"]["choices"][3]["name"], "Extra high");
+    assert_eq!(idle["result"]["defaultId"], "high");
+    let differs = client
+        .call(
+            "models.efforts",
+            json!({"modelId":"openai-codex/gpt-6-sol"}),
+        )
+        .await;
+    assert_eq!(
+        ids(&differs["result"]["choices"]),
+        offered,
+        "ChatGPT's win: {differs}"
+    );
+    let unsaid = client
+        .call(
+            "models.efforts",
+            json!({"modelId":"openai-codex/gpt-6-luna"}),
+        )
+        .await;
+    assert_eq!(
+        ids(&unsaid["result"]["choices"]),
+        hotline_core::models::efforts("openai-codex/gpt-6-luna"),
+        "no levels listed: the snapshot's"
+    );
+    let catalog = client
+        .call("models.catalog", json!({"providerId":"openai-codex"}))
+        .await;
+    let listed = catalog["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "gpt-6.2-sol")
+        .unwrap();
+    assert_eq!(listed["efforts"], json!(offered));
+
+    // A teammate whose stored effort the listing no longer offers.
+    let workspace = root.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let made = client
+        .call(
+            "persona.create",
+            json!({"draft":{"name":"Sol", "cwd":workspace, "modelId":"openai-codex/gpt-6.2-sol",
+                            "effortId":"none"}}),
+        )
+        .await;
+    assert_eq!(made["ok"], true, "{made}");
+    let persona = made["result"]["id"].as_str().unwrap().to_string();
+    let tape = client.subscribe(json!({"tape": persona})).await;
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let picker = started["result"]["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|config| config["category"] == "effort")
+        .unwrap_or_else(|| panic!("no Effort picker: {started}"));
+    // Kept as ChatGPT lists them, offered without `ultra`, which is the
+    // Codex harness's own setting and is refused from Hotline Agent.
+    assert_eq!(ids(&picker["options"]), offered);
+    assert_eq!(picker["currentId"], "high", "{picker}");
+
+    // The effort each request carries.
+    for (chosen, expected) in [(None, "high"), (Some("max"), "max")] {
+        if let Some(level) = chosen {
+            let set = client
+                .call(
+                    "session.set_config",
+                    json!({"personaId": persona, "configId": "effort", "value": level}),
+                )
+                .await;
+            assert_eq!(set["ok"], true, "{set}");
+        }
+        let prompt = client
+            .call(
+                "session.prompt",
+                json!({"personaId": persona, "text": "Think it over."}),
+            )
+            .await;
+        assert_eq!(prompt["ok"], true, "{prompt}");
+        let turn = client
+            .next_where(common::ANSWER, |frame| {
+                is_sub(frame, tape, "event") && frame["event"]["kind"] == "turn"
+            })
+            .await;
+        assert_eq!(turn["event"]["stopReason"], "end_turn", "{turn}");
+        let request = tokio::time::timeout(common::ANSWER, requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(request["model"], "gpt-6.2-sol");
+        assert_eq!(request["reasoning"]["effort"], expected, "{request}");
+    }
+    server.abort();
+}
+
+/// A ChatGPT sign-in whose kept listing gives `gpt-6.2-sol` the tiers asked
+/// for, `gpt-6-sol` Fast alone and `gpt-daybreak-blue-latest` none, and the
+/// backend its requests reach, each as the backend saw it: the routing
+/// hint, and the body.
+struct ChatGptTiers {
+    root: PathBuf,
+    dir: PathBuf,
+    requests: tokio::sync::mpsc::UnboundedReceiver<(Option<String>, Value)>,
+    server: tokio::task::AbortHandle,
+    _origin: hotline_core::provider_fixture::Origin,
+}
+
+fn tier_listing(sol_tiers: &[&str]) -> String {
+    json!([
+        {"id":"gpt-daybreak-blue-latest","name":"Daybreak Blue"},
+        {"id":"gpt-6-sol","name":"GPT-6-Sol","efforts":["low","high"],"tiers":["priority"]},
+        {"id":"gpt-6.2-sol","name":"GPT-6.2-Sol","efforts":["low","high"],"tiers":sol_tiers},
+    ])
+    .to_string()
+}
+
+async fn chatgpt_tiers(name: &str, sol_tiers: &[&str]) -> ChatGptTiers {
+    use axum::{Router, body::Bytes, http::HeaderMap};
+    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+    use hotline_core::{log::Log, provider_fixture::Origin};
+    let root = scratch(name);
+    let vault = common::open_vault(&root, Log::open(&root)).unwrap();
+    let (login, dir) = vault.begin_login().unwrap();
+    let expires = chrono::Utc::now().timestamp() + 3600;
+    let claims = BASE64_URL_SAFE_NO_PAD.encode(
+        json!({"exp":expires,"https://api.openai.com/auth":{"chatgpt_account_id":"tier-account"}})
+            .to_string(),
+    );
+    std::fs::write(
+        dir.join("auth.json"),
+        json!({"access_token":format!("e30.{claims}.tier-access"),"refresh_token":"tier-refresh",
+               "id_token":null,"expires_at":expires,"account_id":"tier-account"})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("discovery.json"), tier_listing(sol_tiers)).unwrap();
+    vault
+        .finish_login(&login, "openai-codex", "ChatGPT")
+        .unwrap();
+    drop(vault);
+
+    let (sent, requests) = tokio::sync::mpsc::unbounded_channel::<(Option<String>, Value)>();
+    let app = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
+        let sent = sent.clone();
+        async move {
+            let hint = headers
+                .get("x-codex-routing-hint")
+                .map(|value| value.to_str().unwrap().to_string());
+            sent.send((hint, serde_json::from_slice(&body).unwrap()))
+                .unwrap();
+            let item = json!({"type":"message","id":"msg_tier","status":"completed","role":"assistant",
+                "content":[{"type":"output_text","text":"Quick.","annotations":[]}]});
+            let events = [
+                json!({"type":"response.output_item.done","output_index":0,"item":item}),
+                json!({"type":"response.completed","response":{"id":"resp_tier","status":"completed",
+                    "output":[item],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}),
+            ];
+            let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+            body.push_str("data: [DONE]\n\n");
+            ([("content-type", "text/event-stream")], body)
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let origin = Origin::new(dir.to_string_lossy(), &url);
+    ChatGptTiers {
+        root,
+        dir,
+        requests,
+        server: server.abort_handle(),
+        _origin: origin,
+    }
+}
+
+/// A desk on `root` that can be closed, so the next one opens on what it kept.
+fn serve_closable(root: &Path) -> (u16, tokio::task::AbortHandle) {
+    let desk = Arc::new(common::open_desk(root).unwrap());
+    let door = Door::bind(desk.log.clone(), TOKEN.into(), desk.clone(), desk.parts()).unwrap();
+    (door.port(), tokio::spawn(door.run()).abort_handle())
+}
+
+/// A Hotline Agent teammate on `model`, at rest.
+async fn tier_teammate(client: &mut Client, root: &Path, model: &str) -> String {
+    let workspace = root.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let made = client
+        .call(
+            "persona.create",
+            json!({"draft":{"name":"Sol", "cwd":workspace, "modelId":format!("openai-codex/{model}")}}),
+        )
+        .await;
+    assert_eq!(made["ok"], true, "{made}");
+    made["result"]["id"].as_str().unwrap().to_string()
+}
+
+/// The Fast row of a session's answer, as `id:name` options and the one in use.
+fn fast_row(info: &Value) -> Option<(Vec<String>, String)> {
+    let config = info["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|config| config["category"] == "fast")?;
+    assert_eq!(config["id"], "fast", "{config}");
+    let options = config["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            format!(
+                "{}:{}",
+                one["id"].as_str().unwrap(),
+                one["name"].as_str().unwrap()
+            )
+        })
+        .collect();
+    Some((options, config["currentId"].as_str().unwrap().to_string()))
+}
+
+/// One turn of the teammate's, and the request it sent.
+async fn quick_turn(
+    client: &mut Client,
+    tape: i64,
+    persona: &str,
+    requests: &mut tokio::sync::mpsc::UnboundedReceiver<(Option<String>, Value)>,
+) -> (Option<String>, Value) {
+    let prompt = client
+        .call(
+            "session.prompt",
+            json!({"personaId": persona, "text": "Quickly."}),
+        )
+        .await;
+    assert_eq!(prompt["ok"], true, "{prompt}");
+    let turn = client
+        .next_where(common::ANSWER, |frame| {
+            is_sub(frame, tape, "event") && frame["event"]["kind"] == "turn"
+        })
+        .await;
+    assert_eq!(turn["event"]["stopReason"], "end_turn", "{turn}");
+    tokio::time::timeout(common::ANSWER, requests.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn owned(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(ToString::to_string).collect()
+}
+
+/// The speed tiers a ChatGPT sign-in's listing gives a model are what Hotline
+/// Agent offers and sends for it, over the wire the window uses: the idle
+/// menu is told which models have one, the running session's Fast row is
+/// `off` and `on` (Standard, Fast) on a model that lists Fast alone, with
+/// `ultrafast` too on one that lists Ultrafast, and absent on one with
+/// none. The teammate's choice, made at rest or live, is kept on it and
+/// comes back after the desk restarts; each request carries it as the Codex
+/// CLI sends it (the body's `service_tier`, `priority` for Fast, and the
+/// routing hint with the tier), and Standard sends neither. A choice the
+/// model, or later the account's listing, no longer gives falls back to
+/// Standard, quietly.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_listed_speed_tiers_reach_both_pickers_and_the_request() {
+    let ChatGptTiers {
+        root,
+        dir,
+        mut requests,
+        server,
+        _origin,
+    } = chatgpt_tiers("chatgpt-listed-tiers", &["priority", "ultrafast"]).await;
+    let (port, serving) = serve_closable(&root);
+    let mut client = Client::connect(port, TOKEN).await;
+    let three = owned(&["off:Standard", "on:Fast", "ultrafast:Ultrafast"]);
+    let two = owned(&["off:Standard", "on:Fast"]);
+
+    // The idle menu: which models have a speed tier.
+    let listed = client.call("models.list", json!({})).await;
+    let fast = |id: &str| {
+        listed["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|choice| choice["id"] == format!("openai-codex/{id}"))
+            .unwrap_or_else(|| panic!("no {id}: {listed}"))["fast"]
+            .clone()
+    };
+    assert_eq!(fast("gpt-6.2-sol"), true);
+    assert_eq!(fast("gpt-6-sol"), true);
+    assert_eq!(fast("gpt-daybreak-blue-latest"), Value::Null);
+
+    // A teammate at rest chooses Ultrafast; a speed the model lacks, or a
+    // request's own tier id, is refused.
+    let persona = tier_teammate(&mut client, &root, "gpt-6.2-sol").await;
+    let set = |value: &str| json!({"personaId": persona, "configId": "fast", "value": value});
+    for refused in ["flex", "priority"] {
+        let refused = client.call("session.set_config", set(refused)).await;
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    let chosen = client.call("session.set_config", set("ultrafast")).await;
+    assert_eq!(chosen["ok"], true, "{chosen}");
+
+    let mut tape = client.subscribe(json!({"tape": persona})).await;
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(
+        fast_row(&started["result"]),
+        Some((three.clone(), "ultrafast".into()))
+    );
+    assert!(
+        started["result"]["configs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|config| config["category"] == "effort"),
+        "the Effort picker stands beside it: {started}"
+    );
+
+    // The tier each request carries, and Standard's none.
+    let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert_eq!(body["model"], "gpt-6.2-sol");
+    assert_eq!(body["service_tier"], "ultrafast", "{body}");
+    assert_eq!(body["reasoning"]["effort"], "high", "{body}");
+    assert_eq!(hint.as_deref(), Some("model=gpt-6.2-sol;tier=ultrafast"));
+    for (value, tier) in [("on", "priority"), ("off", "")] {
+        let live = client.call("session.set_config", set(value)).await;
+        assert_eq!(live["ok"], true, "{live}");
+        assert_eq!(fast_row(&live["result"]).unwrap().1, value);
+        let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+        if tier.is_empty() {
+            assert!(body.get("service_tier").is_none(), "Standard: {body}");
+            assert_eq!(hint, None, "Standard");
+            assert_eq!(body["reasoning"]["effort"], "high", "{body}");
+        } else {
+            assert_eq!(body["service_tier"], tier, "{body}");
+            assert_eq!(hint, Some(format!("model=gpt-6.2-sol;tier={tier}")));
+        }
+    }
+
+    // A model with Fast alone has the switch; one with none has no row.
+    let fast_on = client.call("session.set_config", set("on")).await;
+    assert_eq!(fast_on["ok"], true, "{fast_on}");
+    let switch =
+        |model: &str| json!({"personaId": persona, "modelId": format!("openai-codex/{model}")});
+    let moved = client.call("session.set_model", switch("gpt-6-sol")).await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(fast_row(&moved["result"]), Some((two.clone(), "on".into())));
+    let refused = client.call("session.set_config", set("ultrafast")).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert_eq!(body["service_tier"], "priority", "{body}");
+    assert_eq!(hint.as_deref(), Some("model=gpt-6-sol;tier=priority"));
+    let moved = client
+        .call("session.set_model", switch("gpt-daybreak-blue-latest"))
+        .await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(fast_row(&moved["result"]), None, "{moved}");
+    let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert!(body.get("service_tier").is_none(), "{body}");
+    assert_eq!(hint, None);
+
+    // Ultrafast, then a model that lists Fast alone: Standard, not Fast.
+    let moved = client
+        .call("session.set_model", switch("gpt-6.2-sol"))
+        .await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(
+        fast_row(&moved["result"]).unwrap().1,
+        "off",
+        "Daybreak took Fast away"
+    );
+    let chosen = client.call("session.set_config", set("ultrafast")).await;
+    assert_eq!(chosen["ok"], true, "{chosen}");
+    let moved = client.call("session.set_model", switch("gpt-6-sol")).await;
+    assert_eq!(
+        fast_row(&moved["result"]),
+        Some((two.clone(), "off".into()))
+    );
+    let (_, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert!(body.get("service_tier").is_none(), "{body}");
+
+    // Back on Ultrafast, the desk closes and opens again on what it kept.
+    let moved = client
+        .call("session.set_model", switch("gpt-6.2-sol"))
+        .await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    let chosen = client.call("session.set_config", set("ultrafast")).await;
+    assert_eq!(chosen["ok"], true, "{chosen}");
+    let stopped = client
+        .call("session.stop", json!({"personaId": persona}))
+        .await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    drop(client);
+    serving.abort();
+    let (port, serving) = serve_closable(&root);
+    let mut client = Client::connect(port, TOKEN).await;
+    tape = client.subscribe(json!({"tape": persona})).await;
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(
+        fast_row(&started["result"]),
+        Some((three, "ultrafast".into()))
+    );
+    let (_, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert_eq!(body["service_tier"], "ultrafast", "{body}");
+
+    // The account's listing stops giving Ultrafast: the kept choice is not
+    // sent, and the row stands at Standard, with no word about it.
+    let stopped = client
+        .call("session.stop", json!({"personaId": persona}))
+        .await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    std::fs::write(dir.join("discovery.json"), tier_listing(&["priority"])).unwrap();
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(fast_row(&started["result"]), Some((two, "off".into())));
+    let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert!(body.get("service_tier").is_none(), "{body}");
+    assert_eq!(hint, None);
+    serving.abort();
+    server.abort();
+}
+
+/// A teammate at rest is shown the Fast row its session would offer: the
+/// idle menu's models carry their speeds (`speeds`, by the row's ids, with
+/// names), Standard, Fast and Ultrafast on the model whose listing gives
+/// Ultrafast, Standard and Fast on the one with Fast alone, and none on the
+/// one with neither, while `fast` says what it always said. A running
+/// session's row on each model is the same list.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_models_at_rest_carry_the_speeds_their_session_offers() {
+    let ChatGptTiers {
+        root,
+        server,
+        _origin,
+        ..
+    } = chatgpt_tiers("chatgpt-resting-speeds", &["priority", "ultrafast"]).await;
+    let (port, serving) = serve_closable(&root);
+    let mut client = Client::connect(port, TOKEN).await;
+    let listed = client.call("models.list", json!({})).await;
+    let resting = |id: &str| {
+        let choice = listed["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|choice| choice["id"] == format!("openai-codex/{id}"))
+            .unwrap_or_else(|| panic!("no {id}: {listed}"))
+            .clone();
+        let speeds = choice.get("speeds").map(|speeds| {
+            speeds
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|one| {
+                    format!(
+                        "{}:{}",
+                        one["id"].as_str().unwrap(),
+                        one["name"].as_str().unwrap()
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        (choice["fast"].clone(), speeds)
+    };
+    let three = owned(&["off:Standard", "on:Fast", "ultrafast:Ultrafast"]);
+    let two = owned(&["off:Standard", "on:Fast"]);
+    assert_eq!(resting("gpt-6.2-sol"), (json!(true), Some(three.clone())));
+    assert_eq!(resting("gpt-6-sol"), (json!(true), Some(two.clone())));
+    assert_eq!(resting("gpt-daybreak-blue-latest"), (Value::Null, None));
+
+    let persona = tier_teammate(&mut client, &root, "gpt-6.2-sol").await;
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(fast_row(&started["result"]).map(|row| row.0), Some(three));
+    for (model, row) in [("gpt-6-sol", Some(two)), ("gpt-daybreak-blue-latest", None)] {
+        let moved = client
+            .call(
+                "session.set_model",
+                json!({"personaId": persona, "modelId": format!("openai-codex/{model}")}),
+            )
+            .await;
+        assert_eq!(moved["ok"], true, "{moved}");
+        assert_eq!(fast_row(&moved["result"]).map(|row| row.0), row, "{model}");
+    }
+    serving.abort();
+    server.abort();
+}
+
+/// What the phone does, which knows Fast only as an on/off switch: it reads
+/// the row's `on` and `off` (or `true` and `false`) and sends them back. On
+/// a model with Fast alone, `on` is Fast, reads back as `on`, and the next
+/// request asks for `priority`; `off` asks for nothing. On a model with
+/// Ultrafast chosen the phone shows its switch off, since the row's current
+/// value is `ultrafast` and not `on`: accepted until the phone knows the
+/// three-way choice. Its `on` from there is Fast.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_fast_works_from_an_on_off_switch() {
+    let ChatGptTiers {
+        root,
+        mut requests,
+        server,
+        _origin,
+        ..
+    } = chatgpt_tiers("chatgpt-fast-switch", &["priority", "ultrafast"]).await;
+    let (port, serving) = serve_closable(&root);
+    let mut client = Client::connect(port, TOKEN).await;
+    let persona = tier_teammate(&mut client, &root, "gpt-6-sol").await;
+    let set = |value: &str| json!({"personaId": persona, "configId": "fast", "value": value});
+    let tape = client.subscribe(json!({"tape": persona})).await;
+    let started = client
+        .call("session.start", json!({"personaId": persona}))
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(
+        fast_row(&started["result"]),
+        Some((owned(&["off:Standard", "on:Fast"]), "off".into()))
+    );
+
+    for (value, current, tier) in [
+        ("on", "on", Some("priority")),
+        ("off", "off", None),
+        ("true", "on", Some("priority")),
+        ("false", "off", None),
+    ] {
+        let flipped = client.call("session.set_config", set(value)).await;
+        assert_eq!(flipped["ok"], true, "{value}: {flipped}");
+        assert_eq!(fast_row(&flipped["result"]).unwrap().1, current, "{value}");
+        let (hint, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+        assert_eq!(body["model"], "gpt-6-sol");
+        if let Some(tier) = tier {
+            assert_eq!(body["service_tier"], tier, "{value}: {body}");
+            assert_eq!(hint, Some(format!("model=gpt-6-sol;tier={tier}")));
+        } else {
+            assert!(body.get("service_tier").is_none(), "{value}: {body}");
+            assert_eq!(hint, None, "{value}");
+        }
+    }
+
+    // On Ultrafast the phone's switch reads off; its on is Fast.
+    let moved = client
+        .call(
+            "session.set_model",
+            json!({"personaId": persona, "modelId": "openai-codex/gpt-6.2-sol"}),
+        )
+        .await;
+    assert_eq!(moved["ok"], true, "{moved}");
+    let chosen = client.call("session.set_config", set("ultrafast")).await;
+    assert_eq!(fast_row(&chosen["result"]).unwrap().1, "ultrafast");
+    let flipped = client.call("session.set_config", set("on")).await;
+    assert_eq!(flipped["ok"], true, "{flipped}");
+    assert_eq!(fast_row(&flipped["result"]).unwrap().1, "on");
+    let (_, body) = quick_turn(&mut client, tape, &persona, &mut requests).await;
+    assert_eq!(body["service_tier"], "priority", "{body}");
+    serving.abort();
+    server.abort();
 }

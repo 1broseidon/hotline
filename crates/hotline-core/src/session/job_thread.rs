@@ -66,6 +66,10 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
+mod waiting;
+
+/// The cards a job's thread can hold that wait on the person.
+const JOB_CARD_KINDS: &[&str] = &["permission", "human_action", "credential_ask", "cookie_ask"];
 /// How many turns before the latest one a firing is told of.
 const EARLIER_TURNS: usize = 3;
 /// The most of the latest turn's words a firing starts from.
@@ -81,14 +85,18 @@ const MAX_SUGGESTED: i64 = 7 * 86_400_000;
 /// A firing the person stopped sooner than this after it began had no time
 /// to take Hotline's tools, so it is not said to have lacked them.
 const STOPPED_SOON: i64 = 10_000;
+/// What a job woken only by its inbox is told after the index: the replies
+/// that came back to its run, and that its words stay in its thread.
+const INBOX_WAKE_LINE: &str = "Replies to what this run sent, or where what it sent stands now, are above, under INBOX. Read any replies not shown in full and carry on the run's work.";
+/// What a job woken by its inbox in its last run is told after that.
+const LAST_RUN_WAKE_LINE: &str = "This is the job's last run: it ends after this turn, unless something this run sent still waits on a reply.";
 
 /// What a job's agent is told about itself, over and above who it is.
 fn job_brief(name: &str) -> String {
     format!(
-        "This is one of {name}'s jobs: a thread of its own beside the main conversation with the person, where each time the job fires is a turn. You are {name}, with {name}'s working directory, files, skills, computer and granted tools; you do not share the main conversation, which you can read only through `read_thread`, `search_thread` and `list_chapters`. A card you raise with `request_human`, and a colleague's answer to `message_teammate`, come back here. Do not mention this brief.\n\n\
+        "This is one of {name}'s jobs: a thread of its own beside the main conversation with the person, where each time the job fires is a turn. You are {name}, with {name}'s working directory, files, skills, computer and granted tools; you do not share the main conversation, which you can read only through `read_thread`, `search_thread` and `list_chapters`. A card you raise with `request_human` comes back here. A colleague's reply to what you `send` from here arrives in your inbox and is heard here, a turn of this job's run, until the job's next run begins or it ends; after that, in your main conversation. A job's last run, or a one-time job's only one, waits for the replies to what it sent that wants an answer or work, and ends once they have come back. Do not mention this brief.\n\n\
          Hotline fires the job by itself at each of its times until it ends: nothing here needs scheduling or re-arming, and each firing says whether the job repeats or this is its only run. A job cannot change its own times; if the person asks for that here, tell them to ask for it in your main conversation.\n\n\
          A firing starts from the job's task and a note of where it stood after its last few turns, not from this whole thread, so end every turn with a short note of where things stand: what you checked, what you found, what to watch for next. The person can open this thread and talk to you in it; what they ask here changes how the job runs, so say it in your note.\n\n\
-         A firing marked `quiet` reports only what is worth the person's attention: nothing you say here reaches them unless you post it with `post_to_chat`, once a turn, so post when something is worth telling and not otherwise. Any other firing's last words are posted to the person's chat as its report, unless you post one yourself. `send_file` and `generate_image` post to the chat too.\n\n\
          When the job's goal is met, or it has nothing left to do, end it with `cancel_schedule` and a `report` of what came of it: the report is posted to the person as the job's last word, so do not post it as well."
     )
 }
@@ -287,6 +295,8 @@ pub(super) struct JobLine {
 /// What a job's turn keeps from its door to its end.
 pub(super) struct JobTurn {
     line: Option<Line>,
+    offered: Vec<String>,
+    inline: Option<String>,
     firing: Option<ScheduledRun>,
     last: bool,
     /// The job as its posts are stamped.
@@ -547,6 +557,15 @@ impl Occupant for LiveJob {
         {
             return Begin::Skip;
         }
+        // A line that only woke it for its inbox is spent once a turn before
+        // it has heard what woke it: no agent is built for nothing.
+        let thread = Occupant::thread(&**self);
+        if line.line.wake
+            && room.unoffered(&self.persona_id, &thread).is_empty()
+            && !room.sent_news(&self.persona_id, &thread)
+        {
+            return Begin::Skip;
+        }
         // A firing is running from here, its agent's start included: the
         // next one due meanwhile is skipped, not queued behind it.
         let now = now_ms();
@@ -572,6 +591,13 @@ impl Occupant for LiveJob {
                         NoticeLevel::Error,
                         format!("This job could not start its agent: {error}"),
                     );
+                    if line.line.wake {
+                        room.defer_inbox_start(
+                            &self.persona_id,
+                            &room.unoffered(&self.persona_id, &thread),
+                            &error,
+                        );
+                    }
                     self.mark(room, ThreadState::Parked, None);
                     return Begin::Skip;
                 }
@@ -589,24 +615,24 @@ impl Occupant for LiveJob {
         if let Some(id) = &line.line.delivery {
             self.heard(room, id);
         }
-        // The job's parent thread, and what other threads left the teammate
-        // about this job, open the line: a job hears nothing of the rest.
-        let told: Vec<String> = line
-            .line
-            .from
-            .as_ref()
-            .filter(|from| from.kind == ThreadKind::Side)
-            .and_then(|from| from.request.as_deref())
-            .map(super::asides::result_aside)
-            .into_iter()
-            .collect();
-        let thread = Occupant::thread(&**self);
-        let asides = room.hear_asides(&self.persona_id, &thread, &told);
-        if let Some(index) = room.thread_index(&self.persona_id, &thread, &asides, None) {
+        // The job's parent thread, what other threads left the teammate about
+        // this job, and the replies that came back to its run, open the line:
+        // a job hears nothing of the rest.
+        let asides = room.hear_asides(&self.persona_id, &thread);
+        let inbox = room.inbox_told(&self.persona_id, &thread, false, line.line.wake);
+        if let Some(index) = room.thread_index(
+            &self.persona_id,
+            &thread,
+            &asides,
+            inbox.text.as_deref(),
+            None,
+        ) {
             line.line.text = format!("{index}\n\n{}", line.line.text);
         }
         Begin::Go(JobTurn {
             line: Some(line.line),
+            offered: inbox.offered,
+            inline: inbox.inline,
             firing: line.firing,
             last: line.last,
             run: run_of(&job),
@@ -629,6 +655,7 @@ impl Occupant for LiveJob {
         room.threads()
             .turn(
                 Seat {
+                    work_for: crate::session::ownership::WorkFor::Person,
                     capability: None,
                     thread: &thread,
                     persona_id: &self.persona_id,
@@ -646,6 +673,13 @@ impl Occupant for LiveJob {
 
     fn end(self: &Arc<Self>, room: &Arc<Room>, held: JobTurn, driven: Driven) -> Then {
         *lock(&self.last_used) = now_ms();
+        room.settle_inbox_offer(
+            &self.persona_id,
+            &held.offered,
+            held.inline.as_deref(),
+            &driven,
+            lock(&self.life).halted().then_some(Cut::Stop),
+        );
         lock(&self.life).firing_over();
         if let Some(request) = &held.request {
             // The person's cancel of a job's turn is their Stop.
@@ -662,22 +696,34 @@ impl Occupant for LiveJob {
                 .expire_asked(&Occupant::thread(&**self), &self.persona_id);
         }
         let done = matches!(*lock(&self.life), Life::Ending { .. });
+        let job = room::all_jobs(&room.log)
+            .into_iter()
+            .find(|job| job.id == self.job_id);
         // The job ran out of its count or date with this turn, or while it
-        // ran; a firing still waiting is its last, and ends it instead.
+        // ran, or this turn is of its last run; a firing still waiting is its
+        // last, and ends it instead.
         let ended = held.last
-            || room::all_jobs(&room.log)
-                .into_iter()
-                .find(|job| job.id == self.job_id)
-                .is_none_or(|job| job.ended_at.is_some());
+            || job
+                .as_ref()
+                .is_none_or(|job| job.ended_at.is_some() || job.final_firing.is_some());
         let firing_waits = lock(&self.turns)
             .waiting
             .iter()
             .any(|line| line.firing.is_some());
         let ran_out = !done && ended && !firing_waits;
         // A loop that ran out says what came of it, as an end the person or
-        // the job made does; a one-shot's one report is its end.
+        // the job made does; a one-shot's one report is its end. A run that
+        // waited said it when its firing's turn ended.
         let closing = ran_out && held.run.kind == ScheduleKind::Loop;
+        let waited = job.as_ref().is_some_and(|job| job.awaiting.is_some());
         let halted = lock(&self.life).take_halted();
+        // A last run that sent a colleague something still waiting on its
+        // reply is not over: it waits for it (`job_thread/waiting.rs`),
+        // unless the person stopped it.
+        let awaits = match &job {
+            Some(job) if ran_out && !halted => room.run_awaits(job, now_ms()),
+            _ => Vec::new(),
+        };
         if halted {
             let said = if ran_out {
                 "Stopped. That was the job's last run, so it has ended."
@@ -687,7 +733,7 @@ impl Occupant for LiveJob {
             self.notice(room, NoticeLevel::Info, said.to_string());
         }
         if held.firing.is_some() && !(halted && now_ms() - held.began < STOPPED_SOON) {
-            self.say_if_without_tools(room, !(done || ran_out));
+            self.say_if_without_tools(room, !(done || ran_out) || !awaits.is_empty());
         }
         if let Some(firing) = &held.firing
             && !done
@@ -699,13 +745,23 @@ impl Occupant for LiveJob {
         {
             self.post_as_job(room, firing, &report);
         }
+        if !awaits.is_empty() {
+            if closing
+                && !waited
+                && let Some(final_word) = self.final_word(room, &driven, halted)
+            {
+                self.post_as_job(room, &held.run, &final_word);
+            }
+            room.wait_for_replies(self, &awaits);
+            return Then::Next;
+        }
         if done || ran_out {
             // Its last firing is over, or it ended itself: nothing more is
             // taken, and the thread is kept to read.
             let final_word = closing
                 .then(|| self.final_word(room, &driven, halted))
                 .flatten();
-            if let Some(final_word) = &final_word {
+            if let Some(final_word) = final_word.as_ref().filter(|_| !waited) {
                 self.post_as_job(room, &held.run, final_word);
             }
             self.drop_waiting(room);
@@ -723,8 +779,8 @@ impl Occupant for LiveJob {
         lock(&self.turns).running = false;
         lock(&self.life).rest();
         // A last firing that never became a turn (skipped, or its agent did
-        // not start) is over too.
-        room.end_final_firing(&self.job_id);
+        // not start) is over too, unless its run waits on a reply.
+        room.last_run_rested(&self.job_id);
         let _ = room.info_changes.send(room.info(&self.persona_id));
     }
 }
@@ -870,10 +926,18 @@ pub(super) fn firing_text(
     }
     if last {
         text.push_str(match run.kind {
-            ScheduleKind::Loop => "\n\nThis is the job's last run: it ends after this turn, so do not end it with `cancel_schedule`. End your turn with what came of the job across its runs: your last words are posted to the person as its final post, so do not post them with `post_to_chat` as well.",
-            ScheduleKind::Schedule => "\n\nThis is the job's only run: it ends after this turn, so do not end it with `cancel_schedule`.",
+            ScheduleKind::Loop => "\n\nThis is the job's last run: it ends after this turn, or once the replies to what it sends a colleague have come back here, so do not end it with `cancel_schedule`. End your turn with what came of the job across its runs:.",
+            ScheduleKind::Schedule => "\n\nThis is the job's only run: it ends after this turn, or once the replies to what it sends a colleague have come back here, so do not end it with `cancel_schedule`.",
         });
     }
+    let opening = super::returns::opening(
+        super::returns::Starter::Job {
+            quiet: run.quiet == Some(true),
+            final_run: last && run.kind == ScheduleKind::Loop,
+        },
+        &crate::session::ownership::WorkFor::Person,
+    );
+    let _ = write!(text, "\n\n{opening}");
     if let Some(standing) = standing {
         text.push_str("\n\n");
         text.push_str(&standing);
@@ -970,7 +1034,7 @@ impl Room {
     /// the agent is let go of.
     async fn job_agent(self: &Arc<Self>, live: &LiveJob, job: &ScheduledJob) -> Result<Up, String> {
         let persona = clone_of(
-            self.persona(&job.persona_id)?,
+            self.with_received(self.persona(&job.persona_id)?),
             &self.info(&job.persona_id),
             job.without.as_deref().unwrap_or_default(),
         );
@@ -987,6 +1051,11 @@ impl Room {
             })
             .await?;
         agent.keep();
+        // The subagents its harness starts are the teammate's runs, as the
+        // main conversation's and its other threads' are.
+        if let Some(reports) = agent.driver.subscribe_subagents() {
+            self.watch_subagents(job.persona_id.clone(), ThreadId::job(&job.id), reports);
+        }
         *lock(&live.holder) = agent.holder.clone();
         Ok(Up {
             driver: agent.driver.clone(),
@@ -1026,16 +1095,22 @@ impl Room {
                 attachments: None,
                 reactions: None,
                 reply_to: None,
+                about_item: None,
                 scheduled: Some(run.clone()),
                 ring: None,
                 receipt: None,
                 client: None,
             },
         );
+        // The run before is over: what came back to it and was never heard
+        // is the main conversation's now.
+        self.inbox_left_job(&job.persona_id);
         self.queue_job(
             &live,
             JobLine {
                 line: Line {
+                    call_inbox: false,
+                    return_for: None,
                     said: None,
                     voice: None,
                     text: timed(now, &firing_text(job, &run, last, standing)),
@@ -1147,6 +1222,7 @@ impl Room {
             return Err("This job has ended. Its thread is kept to read.".to_string());
         }
         self.capability_lease(&job.persona_id).check()?;
+        self.heard_from_person(&job.persona_id);
         let live = self.live_job(&job);
         let fresh = lock(&live.up).is_none();
         let standing = fresh
@@ -1165,6 +1241,7 @@ impl Room {
                 attachments: attachments.clone(),
                 reactions: None,
                 reply_to: None,
+                about_item: None,
                 scheduled: None,
                 ring: None,
                 receipt: None,
@@ -1179,6 +1256,8 @@ impl Room {
             &live,
             JobLine {
                 line: Line {
+                    call_inbox: false,
+                    return_for: None,
                     said: None,
                     voice: None,
                     text: timed_from(ts, client, &heard),
@@ -1201,6 +1280,56 @@ impl Room {
             let turns = lock(&live.turns);
             !turns.running && turns.waiting.is_empty()
         })
+    }
+
+    /// Whether the run of a job that was going at `since` still is: the job
+    /// lives, and no firing of it has begun since. A reply to an item a run
+    /// sent is heard in the job while this holds (`inbox/heard.rs`); a turn
+    /// the person or a reply starts in the job between two firings is the
+    /// earlier run's, and a job's last run lives on while it waits on a
+    /// reply (`job_thread/waiting.rs`).
+    pub(in crate::session) fn job_run_open(&self, job_id: &str, since: i64) -> bool {
+        self.job_lives(job_id) && self.run_began(job_id).is_none_or(|began| began <= since)
+    }
+
+    /// Wakes a job's thread for replies that came into its run, when the
+    /// thread is idle; one mid-turn hears them when its turn ends.
+    pub(in crate::session) fn wake_job_for_inbox(self: &Arc<Self>, job_id: &str) {
+        let Some(job) = room::all_jobs(&self.log)
+            .into_iter()
+            .find(|job| job.id == job_id && job.ended_at.is_none())
+        else {
+            return;
+        };
+        let live = self.live_job(&job);
+        if lock(&live.life).shut() || lock(&live.turns).running {
+            return;
+        }
+        let text = if job.final_firing.is_some() {
+            format!("{INBOX_WAKE_LINE} {LAST_RUN_WAKE_LINE}")
+        } else {
+            INBOX_WAKE_LINE.to_string()
+        };
+        let line = JobLine {
+            line: Line {
+                call_inbox: false,
+                return_for: None,
+                said: None,
+                voice: None,
+                text: timed(now_ms(), &text),
+                attachments: Vec::new(),
+                request: None,
+                from: None,
+                delivery: None,
+                wake: true,
+                steer: false,
+            },
+            firing: None,
+            last: false,
+        };
+        if let Err(error) = self.queue_job(&live, line) {
+            eprintln!("a job could not be woken for its inbox: {error}");
+        }
     }
 
     /// Whether a job is still on the room stream and has not ended: what it
@@ -1269,6 +1398,8 @@ impl Room {
             &live,
             JobLine {
                 line: Line {
+                    call_inbox: false,
+                    return_for: None,
                     said: None,
                     voice: None,
                     text: timed(ts, &wire),
@@ -1333,6 +1464,27 @@ impl Room {
         }
     }
 
+    /// Whether a card raised in one of this teammate's jobs still waits on
+    /// the person, for the roster row, as a live work thread's does
+    /// (`side_cards_waiting`): what counts it there also lights the
+    /// conversation's menu key and its Needs you row. A job that has ended
+    /// counts while a card it raised is up, since a one-time job that asked
+    /// and then ended is still waiting for that answer, which comes to the
+    /// main conversation (`hand_over_answer`). No card lives longer than
+    /// [`super::ASK_MAX_HOURS`], so a job that ended before that is not read.
+    pub(in crate::session) fn job_cards_waiting(&self, persona_id: &str) -> bool {
+        let since = now_ms() - i64::from(super::ASK_MAX_HOURS) * 60 * 60_000;
+        room::jobs(&self.log.of_kinds(&StreamId::Room, &["schedule"]))
+            .into_iter()
+            .filter(|job| job.persona_id == persona_id && job.ended_at.is_none_or(|at| at >= since))
+            .any(|job| {
+                crate::store::previews::live::State::of(
+                    &self.log.of_kinds(&StreamId::Job(job.id), JOB_CARD_KINDS),
+                )
+                .thread_waiting()
+            })
+    }
+
     /// The human-action cards raised in this teammate's jobs, with the
     /// thread each is on.
     pub(super) fn cards_in_jobs(&self, persona_id: &str) -> Vec<(Value, ThreadId)> {
@@ -1384,6 +1536,7 @@ impl Room {
             request_id,
             title,
             options,
+            from_item,
             ..
         }) = card
         {
@@ -1402,6 +1555,7 @@ impl Room {
                     options,
                     decision: Some(option_id.to_string()),
                     decided_option_name,
+                    from_item,
                 },
             );
         }
@@ -1411,15 +1565,21 @@ impl Room {
     /// Stops the turn in flight in a job's thread, a firing's or the
     /// person's, and drops what waited behind it, a colleague's question
     /// included, which fails to its asker. The job goes on firing: its next
-    /// time is the one it already had.
-    pub fn cancel_job_turn(&self, job_id: &str) -> Result<(), String> {
+    /// time is the one it already had. A last run waiting on a reply has no
+    /// turn, and Stop ends it.
+    pub fn cancel_job_turn(self: &Arc<Self>, job_id: &str) -> Result<(), String> {
         let live = lock(&self.job_threads)
             .get(job_id)
             .cloned()
-            .filter(|live| lock(&live.life).halt())
-            .ok_or_else(|| "That job has no turn running.".to_string())?;
-        live.interrupt(self);
-        Ok(())
+            .filter(|live| lock(&live.life).halt());
+        if let Some(live) = live {
+            live.interrupt(self);
+            return Ok(());
+        }
+        if self.stop_waiting_job(job_id) {
+            return Ok(());
+        }
+        Err("That job has no turn running.".to_string())
     }
 
     /// The jobs of this teammate with a turn running, by id, for its roster
@@ -1496,13 +1656,16 @@ impl Room {
     /// A job whose last firing is over, or which ended itself, lets go of its
     /// agent and closes its thread with what came of it, unless the end
     /// already closed it.
-    fn close_job(&self, live: &LiveJob, end: End, outcome: Option<String>) {
+    fn close_job(self: &Arc<Self>, live: &LiveJob, end: End, outcome: Option<String>) {
         let closed = lock(&live.life).close();
         live.release(self);
         lock(&self.job_threads).remove(&live.job_id);
         if !closed {
             self.mark_job(live, ThreadState::Closed(end), outcome);
         }
+        // Its run is over: what came back to it and was never heard is the
+        // main conversation's now.
+        self.inbox_left_job(&live.persona_id);
     }
 
     /// The job's link, at the head of its own stream.
@@ -1542,6 +1705,7 @@ impl Room {
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         });
     }
 
@@ -1606,9 +1770,10 @@ impl Room {
     /// button nobody is behind.
     pub(super) fn settle_jobs(&self, now: i64) {
         for job in room::all_jobs(&self.log) {
-            // Its last firing died with the process: the job is over.
+            // Its last firing died with the process: the job is over, unless
+            // its run waits on a reply, which can still come.
             if job.final_firing.is_some() && job.ended_at.is_none() {
-                self.end_final_firing(&job.id);
+                self.settle_last_run(&job);
             }
             let thread = ThreadId::job(&job.id);
             let Some(link) = self.link_of(&thread) else {
@@ -1734,6 +1899,8 @@ mod tests {
             last_post: None,
             ended_at: None,
             final_firing: None,
+            awaiting: None,
+            from_item: None,
             skipped: None,
         };
         let text = firing_text(

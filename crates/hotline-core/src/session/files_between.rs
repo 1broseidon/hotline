@@ -1,35 +1,37 @@
 //! Files between teammates (`docs/design/thread-awareness.md` §3).
 //!
-//! A message or an aside may carry files. The sender's are read where its
-//! read tools find them, by the check `send_file` makes
+//! An inbox item may carry files. The sender's are read where its read
+//! tools find them, by the check `send_file` makes
 //! ([`super::files::from_workspace`]): its working directory and the folders
-//! granted it, or anywhere under whole-machine reach. They are read when the
-//! teammate sends them, and a message's are held on the desk
-//! (`files-between/<request id>/`) until the message is let in, once the
-//! grant an ask needs allows it; an aside's go as it is left, past the same
-//! grant. Then each is copied into the recipient's working directory under
-//! `inbox/<sender>/`, never over a file there, and the message or the aside
-//! says where. To a teammate on a linked desk they cross the link inside the
-//! message's or aside's one frame, so together they are at most
-//! [`LINKED_FILES_MAX`]; the desk there checks, holds and copies them the
-//! same way. Nothing new is approved: a file goes only where the message or
-//! aside carrying it may.
+//! granted it, or anywhere under whole-machine reach, and from a job's
+//! thread only within what the job was narrowed to
+//! ([`Room::reaching_from`]). They are read when the
+//! teammate sends them, and land as the item does: at once when the two may
+//! already reach each other, else held on the desk (`files-between/<key>/`)
+//! until the person's first-contact card lets the item in. Then each is
+//! copied, never over a file there, into a folder Hotline keeps on the desk
+//! for the recipient, `received/<recipient>/<sender>/`, outside its working
+//! directory, and the item says where. An inbound source's files arrive the
+//! same way. Nothing new is approved: a file goes only where the item
+//! carrying it may.
+//!
+//! The recipient reads them there and changes nothing: its sessions and read
+//! tools are given `received/<recipient>/` as one more extra folder, read
+//! only ([`Room::with_received`]), so a file it wants in its project it
+//! copies there itself, with its own reach. A file a tool picks up by its
+//! name (a test runner's config, an instructions file) is never put in a
+//! project by a colleague.
 
 use super::Room;
-use crate::contract::{LinkedFile, Persona, Reach};
+use crate::contract::{FolderGrant, Persona, Reach, ThreadId};
 use crate::driver::CapabilityLease;
 use crate::tools::Workspace;
-use base64::{Engine, engine::general_purpose::STANDARD};
+use hotline_support::plain_path::plain;
 use std::path::{Path, PathBuf};
 
 /// The most a message's or an aside's files come to together on one desk:
 /// what `send_file` sends the person.
 pub(crate) const FILES_MAX: u64 = crate::sent::MAX_BYTES;
-
-/// The most they come to across a link. They cross in the frame of the
-/// message or aside they ride on, and a link's frame is 1 MiB: this much,
-/// grown by a third as base64, leaves room for the longest message.
-pub(crate) const LINKED_FILES_MAX: u64 = 512 * 1024;
 
 /// The most files one message or aside carries.
 pub(crate) const FILES_COUNT_MAX: usize = 10;
@@ -37,32 +39,9 @@ pub(crate) const FILES_COUNT_MAX: usize = 10;
 /// Where the desk holds a message's files until it is let in.
 const HELD: &str = "files-between";
 
-/// How the folder of files read for a message not yet queued begins; once
-/// queued, the folder is named by its request's id.
-const UNQUEUED: &str = "held-";
-
-/// The folder of the recipient's working directory they are copied into.
-const INBOX: &str = "inbox";
-
-/// Files read for a message, held on the desk under `key` until the message
-/// is queued, and then under its request id ([`Held::file_under`]).
-pub(crate) struct Held {
-    key: String,
-    pub(crate) names: Vec<String>,
-}
-
-impl Held {
-    /// Moves the held files under the request that carries them.
-    pub(crate) fn file_under(&self, root: &Path, id: &str) -> Result<(), String> {
-        std::fs::rename(held_dir(root, &self.key), held_dir(root, id))
-            .map_err(|error| format!("The files could not be kept for the message: {error}"))
-    }
-
-    /// Lets go of files a message that was never queued would have carried.
-    pub(crate) fn discard(&self, root: &Path) {
-        let _ = std::fs::remove_dir_all(held_dir(root, &self.key));
-    }
-}
+/// Where on the desk each teammate's received files are kept, a folder for
+/// each recipient.
+const RECEIVED: &str = "received";
 
 fn held_dir(root: &Path, id: &str) -> PathBuf {
     root.join(HELD).join(id)
@@ -74,14 +53,23 @@ pub(super) fn inbound_dir(root: &Path, source_id: &str) -> PathBuf {
     root.join("inbound").join(source_id)
 }
 
-/// The folder under `inbox/` a sender's files land in: its id, or for a
-/// teammate on a linked desk `personaId@deskId`.
+/// The folder a teammate's received files are kept in on the desk, and the
+/// folder it is granted read-only: `received/<its id>`, the id made one
+/// plain name.
+pub(crate) fn received_dir(root: &Path, persona_id: &str) -> PathBuf {
+    root.join(RECEIVED)
+        .join(crate::paths::encode_file_component(persona_id))
+}
+
+/// The folder in the recipient's received folder a sender's files land in:
+/// its id, or for a teammate on a linked desk `personaId@deskId`, made one
+/// plain name, so no id can name a folder above it.
 fn sender_folder(from: &str) -> PathBuf {
     let folder = match crate::linked::split(from) {
         Some((desk, persona)) => format!("{persona}@{desk}"),
         None => from.to_string(),
     };
-    Path::new(INBOX).join(folder)
+    PathBuf::from(crate::paths::encode_file_component(&folder))
 }
 
 /// A name a file may be written under: one plain component, which a linked
@@ -95,90 +83,55 @@ fn plain_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// What the message or the aside says of the files: where each now is in
-/// the recipient's working directory, written with `/` on every platform, as
-/// the recipient may be on another desk's.
+/// What the message or the aside says of the files: where each now is, by
+/// its whole path as people write it (never Windows' `\\?\` form), and that
+/// the recipient reads them there and copies one into its working directory
+/// to work on it.
 pub(super) fn files_line(sender: &str, paths: &[PathBuf]) -> String {
     let paths: Vec<String> = paths
         .iter()
-        .map(|path| {
-            path.components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
+        .map(|path| plain(path).display().to_string())
         .collect();
     format!(
-        "Files from {sender}, now in your working directory: {}",
+        "Files from {sender}, kept outside your working directory for you to read, not change; copy one into your working directory to work on it: {}",
         paths.join(", ")
     )
 }
 
-/// Files a linked desk sent, decoded and checked: as many, as large and as
-/// plainly named as this desk would send.
-pub(super) fn from_link(files: &[LinkedFile]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if files.len() > FILES_COUNT_MAX {
-        return Err(format!(
-            "At most {FILES_COUNT_MAX} files go with one message."
-        ));
-    }
-    let mut taken: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut total = 0u64;
-    for file in files {
-        if !plain_name(&file.name) || taken.iter().any(|(name, _)| *name == file.name) {
-            return Err("Each file needs a plain name of its own.".into());
-        }
-        let bytes = STANDARD
-            .decode(&file.data)
-            .map_err(|_| format!("{} is not base64.", file.name))?;
-        total += bytes.len() as u64;
-        if total > LINKED_FILES_MAX {
-            return Err(over_the_link());
-        }
-        taken.push((file.name.clone(), bytes));
-    }
-    Ok(taken)
-}
-
-/// Files as they cross a link.
-pub(super) fn to_link(files: Vec<(String, Vec<u8>)>) -> Vec<LinkedFile> {
-    files
-        .into_iter()
-        .map(|(name, bytes)| LinkedFile {
-            name,
-            data: STANDARD.encode(bytes),
-        })
-        .collect()
-}
-
-fn over_the_link() -> String {
-    format!(
-        "Files to a teammate on a linked desk come to at most {} together, and these come to more. Send fewer or smaller files, or put them where both desks can reach.",
-        crate::sent::size_text(LINKED_FILES_MAX)
-    )
+/// The grant a teammate's sessions are given for its received folder
+/// ([`received_dir`], made if missing): read only, spelled as the directory
+/// it is, as a folder the person grants is. No folder the person grants can
+/// be inside the data directory, so this one is never theirs. None when the
+/// desk cannot make it.
+pub(crate) fn received_grant(root: &Path, persona_id: &str) -> Option<FolderGrant> {
+    let dir = received_dir(root, persona_id);
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dunce::canonicalize(&dir).ok()?;
+    Some(FolderGrant {
+        identity: None,
+        path: path.to_str()?.to_string(),
+        writable: false,
+    })
 }
 
 impl Room {
-    /// Reads the files `from` asks to send `to`, at `paths`, as `send_file`
-    /// reads one, and answers each by name with its bytes. Refused, with
-    /// why: a path its read tools cannot reach, more than
+    /// Reads the files `from` asks to send from `thread`, at `paths`, as
+    /// `send_file` reads one there, and answers each by name with its bytes:
+    /// a job's thread reads only within what its job was narrowed to.
+    /// Refused, with why: a path its read tools cannot reach, more than
     /// [`FILES_COUNT_MAX`] files, two of one name, and files that come to
-    /// more than [`FILES_MAX`], or [`LINKED_FILES_MAX`] to a teammate on a
-    /// linked desk.
+    /// more than [`FILES_MAX`].
     pub(crate) async fn take_files(
         &self,
         from: &str,
-        to: &Persona,
+        thread: &ThreadId,
         paths: &[String],
         capability: Option<CapabilityLease>,
     ) -> Result<Vec<(String, Vec<u8>)>, String> {
         if paths.len() > FILES_COUNT_MAX {
-            return Err(format!(
-                "At most {FILES_COUNT_MAX} files go with one message or aside."
-            ));
+            return Err(format!("At most {FILES_COUNT_MAX} files go with one item."));
         }
-        let persona = self.persona(from)?;
-        let linked = to.node.is_some();
+        let persona = self.reaching_from(from, thread)?;
         let mut taken: Vec<(String, Vec<u8>)> = Vec::new();
         let mut total = 0u64;
         for path in paths {
@@ -197,9 +150,6 @@ impl Room {
                 ));
             }
             total += file.bytes.len() as u64;
-            if linked && total > LINKED_FILES_MAX {
-                return Err(over_the_link());
-            }
             if total > FILES_MAX {
                 return Err(format!(
                     "Files to a teammate come to at most {} together, and these come to more.",
@@ -209,25 +159,6 @@ impl Room {
             taken.push((file.name, file.bytes));
         }
         Ok(taken)
-    }
-
-    /// Reads the files a message carries and holds them on the desk until it
-    /// is queued. None when it carries none.
-    pub(crate) async fn hold_files(
-        &self,
-        from: &str,
-        to: &str,
-        paths: &[String],
-        capability: Option<CapabilityLease>,
-    ) -> Result<Option<Held>, String> {
-        if paths.is_empty() {
-            return Ok(None);
-        }
-        let to = self.teammate_named(to)?;
-        let files = self.take_files(from, &to, paths, capability).await?;
-        let key = format!("{UNQUEUED}{}", super::new_id());
-        let names = self.hold(&key, &files)?;
-        Ok(Some(Held { key, names }))
     }
 
     /// Holds files under `id`, and answers their names.
@@ -276,22 +207,42 @@ impl Room {
         let _ = std::fs::remove_dir_all(held_dir(self.log.root(), id));
     }
 
-    /// Lets go of the files this build held that nothing will carry: those
-    /// of each request in `spent` (one that carries none any more, a message
-    /// stopped before it was let in among them), and a `held-` folder, left
-    /// by a send cut off between reading its files and queueing it. A folder
-    /// named anything else is a newer Hotline's, which this build cannot
-    /// tell is spent, and is left as found. Run as the desk starts.
+    /// Lets go of the files held under each key in `spent`: a request's or
+    /// an inbox item's that nothing will let in any more. Any other folder
+    /// here is left as found, since a newer Hotline's is one this build
+    /// cannot tell is spent. Run as the desk starts.
     pub(super) fn sweep_held(&self, spent: &[String]) {
         let Ok(entries) = std::fs::read_dir(self.log.root().join(HELD)) else {
             return;
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(UNQUEUED) || spent.contains(&name) {
+            if spent.contains(&name) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
+    }
+
+    /// Lets go of the folders that hold nothing as the desk starts: the
+    /// held-files folder once every item's are let go of, and each received
+    /// folder, a teammate's or a sender's in it, that no file ever landed in
+    /// or that its teammate emptied. A folder with anything in it is left as
+    /// it is, whoever put it there; a teammate's own is made again as its
+    /// session starts.
+    pub(super) fn sweep_empty_folders(&self) {
+        let root = self.log.root();
+        if let Ok(teammates) = std::fs::read_dir(root.join(RECEIVED)) {
+            for teammate in teammates.flatten().map(|entry| entry.path()) {
+                if let Ok(senders) = std::fs::read_dir(&teammate) {
+                    for sender in senders.flatten().map(|entry| entry.path()) {
+                        let _ = std::fs::remove_dir(sender);
+                    }
+                }
+                let _ = std::fs::remove_dir(teammate);
+            }
+        }
+        let _ = std::fs::remove_dir(root.join(RECEIVED));
+        let _ = std::fs::remove_dir(root.join(HELD));
     }
 
     /// Reads the files a transport staged for an inbound source, at
@@ -348,10 +299,9 @@ impl Room {
         Ok(taken)
     }
 
-    /// Copies files from `from` into `to`'s working directory, under
-    /// `inbox/<sender>/`, under `to`'s own lease, and answers where each
-    /// landed, relative to that directory. A teammate of any reach gets them
-    /// in its working directory, and nowhere else.
+    /// Copies files from `from` into `to`'s received folder, under its
+    /// sender's own folder, under `to`'s own lease, and answers where each
+    /// landed. A teammate of any reach gets them there, and nowhere else.
     pub(super) fn deliver_files(
         &self,
         from: &str,
@@ -361,18 +311,23 @@ impl Room {
         self.deliver_into(&sender_folder(from), to, files)
     }
 
-    /// Copies an inbound source's files into `to`'s working directory, under
-    /// `inbox/inbound-<source id>/`, as a colleague's are.
+    /// Copies an inbound source's files into `to`'s received folder, under
+    /// `inbound-<source id>/`, as a colleague's are.
     pub(super) fn deliver_inbound(
         &self,
         source_id: &str,
         to: &str,
         files: &[(String, Vec<u8>)],
     ) -> Result<Vec<PathBuf>, String> {
-        let folder = Path::new(INBOX).join(format!("inbound-{source_id}"));
+        let folder = PathBuf::from(crate::paths::encode_file_component(&format!(
+            "inbound-{source_id}"
+        )));
         self.deliver_into(&folder, to, files)
     }
 
+    /// Writes each file into `folder` of `to`'s received folder through a
+    /// handle confined to that folder, so no name and no link in it reaches
+    /// anywhere else, and answers each file's whole path.
     fn deliver_into(
         &self,
         folder: &Path,
@@ -380,27 +335,60 @@ impl Room {
         files: &[(String, Vec<u8>)],
     ) -> Result<Vec<PathBuf>, String> {
         let target = self.persona(to)?;
-        let workspace = Workspace::open_with_capability(
-            PathBuf::from(&target.cwd),
+        let could_not = |error: &dyn std::fmt::Display| {
+            format!("The files could not be kept for {}: {error}", target.name)
+        };
+        let received = received_dir(self.log.root(), &target.id);
+        std::fs::create_dir_all(&received).map_err(|error| could_not(&error))?;
+        let kept = Workspace::open_with_capability(
+            received,
             Reach::Workspace,
             self.log.root().join("tool-output").join(&target.id),
             &[],
+            None,
             Some(self.capability_lease(&target.id)),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| could_not(&error))?;
         files
             .iter()
             .map(|(name, bytes)| {
-                workspace
-                    .receive_file(folder, name, bytes)
+                kept.receive_file(folder, name, bytes)
+                    .map(|landed| kept.display_root().join(landed))
                     .map_err(|error| {
-                        format!(
-                            "{name} could not be put in {}'s working directory: {error}",
-                            target.name
-                        )
+                        format!("{name} could not be kept for {}: {error}", target.name)
                     })
             })
             .collect()
+    }
+
+    /// The teammate as its sessions and its read tools are given it: its
+    /// record with its received folder as one more extra folder, read only
+    /// ([`received_grant`]). The record is the person's and is not changed.
+    /// A job or run made `without` folders is narrowed after this
+    /// (`agent::clone_of`), and loses it with the rest.
+    pub(super) fn with_received(&self, mut persona: Persona) -> Persona {
+        if let Some(grant) = received_grant(self.log.root(), &persona.id) {
+            persona.folders.get_or_insert_with(Vec::new).push(grant);
+        }
+        persona
+    }
+
+    /// `persona` without the grant [`Room::with_received`] added: what its
+    /// computer is made with and its preamble lists, both of which hold the
+    /// person's folders alone. A computer is the teammate's across its
+    /// threads and is made again whenever its folders differ, so a folder
+    /// some of its threads have and others lack would remake it between
+    /// them; and each item names where its files are.
+    pub(super) fn without_received(&self, mut persona: Persona) -> Persona {
+        let dir = received_dir(self.log.root(), &persona.id);
+        let received = dunce::canonicalize(&dir).unwrap_or(dir);
+        if let Some(folders) = persona.folders.as_mut() {
+            folders.retain(|folder| Path::new(&folder.path) != received);
+            if folders.is_empty() {
+                persona.folders = None;
+            }
+        }
+        persona
     }
 
     /// Copies the files held for request `id` to its recipient and lets go
@@ -427,42 +415,28 @@ impl Room {
 mod tests {
     use super::*;
 
+    /// Each sender's files land in a folder of its own, one plain name
+    /// whatever its id says, in a folder of the recipient's own.
     #[test]
-    fn a_linked_desks_files_are_checked_as_this_desk_sends_them() {
-        let file = |name: &str, bytes: &[u8]| LinkedFile {
-            name: name.into(),
-            data: STANDARD.encode(bytes),
-        };
-        let taken = from_link(&[file("q3.csv", b"a,b")]).unwrap();
-        assert_eq!(taken, [("q3.csv".to_string(), b"a,b".to_vec())]);
-        for bad in ["../q3.csv", "a/b", "..", "", "a\\b", "a\nb"] {
-            assert!(from_link(&[file(bad, b"x")]).is_err(), "{bad:?}");
-        }
-        assert!(from_link(&[file("a", b"x"), file("a", b"y")]).is_err());
-        let half = vec![0u8; LINKED_FILES_MAX as usize / 2 + 1];
-        assert_eq!(
-            from_link(&[file("a", &half), file("b", &half)]).unwrap_err(),
-            over_the_link()
-        );
-        let many: Vec<LinkedFile> = (0..=FILES_COUNT_MAX)
-            .map(|n| file(&format!("{n}"), b"x"))
-            .collect();
-        assert!(from_link(&many).is_err());
-        assert!(
-            from_link(&[LinkedFile {
-                name: "a".into(),
-                data: "not base64!".into()
-            }])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn a_senders_files_land_in_a_folder_of_its_own_under_inbox() {
-        assert_eq!(sender_folder("pork-chop"), Path::new("inbox/pork-chop"));
+    fn a_senders_files_land_in_a_folder_of_its_own_that_no_id_can_leave() {
+        assert_eq!(sender_folder("pork-chop"), Path::new("pork-chop"));
         assert_eq!(
             sender_folder("laptop-desk/clementine"),
-            Path::new("inbox/clementine@laptop-desk")
+            Path::new("clementine@laptop-desk")
         );
+        for id in ["..", ".", "../bob", "a/../../b", "..\\x"] {
+            let folder = sender_folder(id);
+            assert_eq!(folder.components().count(), 1, "{id}: {folder:?}");
+            assert!(
+                matches!(
+                    folder.components().next(),
+                    Some(std::path::Component::Normal(_))
+                ),
+                "{id}: {folder:?}"
+            );
+        }
+        let root = Path::new("/data");
+        assert_eq!(received_dir(root, "bob"), Path::new("/data/received/bob"));
+        assert_eq!(received_dir(root, ".."), Path::new("/data/received/%2E%2E"));
     }
 }

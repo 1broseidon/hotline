@@ -37,6 +37,12 @@ pub enum TranscriptEvent {
         reactions: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
+        /// The inbox item this line follows up on (the person's Ask a
+        /// follow-up), whose conversation the bubble quotes and opens.
+        /// Absent on every other line, and on one written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        about_item: Option<String>,
         /// Nobody typed this: a schedule fired. The text stays the prompt in
         /// full; this is what lets the transcript draw one line and keep the
         /// prompt behind an expander.
@@ -93,11 +99,26 @@ pub enum TranscriptEvent {
         /// A post from a scheduled run: which job it came from.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scheduled: Option<ScheduledRun>,
+        /// A post from a quiet turn of the main conversation that one inbox
+        /// item woke: that item's id, so a client says whose message
+        /// prompted it and opens it. Absent from any other message, and from
+        /// a quiet turn several items woke.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        from_item: Option<String>,
     },
     Thought {
         id: String,
         ts: i64,
         text: String,
+        /// Words the teammate wrote as its message in a quiet turn, which
+        /// reached nobody: kept as the turn's path like its thinking, and
+        /// drawn there as what it said, so a message the person needed is
+        /// not lost when the teammate wrote it rather than posting it. Absent
+        /// on thinking, and on a line written before it was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        said: Option<bool>,
     },
     Tool {
         id: String,
@@ -146,6 +167,12 @@ pub enum TranscriptEvent {
         decision: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         decided_option_name: Option<String>,
+        /// The inbox item that woke the quiet turn this card was raised in,
+        /// when one alone did: a colleague's message, not the person, is
+        /// behind it, and a client says so in one line over the card ("From
+        /// Goldie's message · title"). Absent on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_item: Option<String>,
     },
     Plan {
         id: String,
@@ -222,6 +249,27 @@ pub enum TranscriptEvent {
         /// stay on their thread. Absent on the tape's own cards.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<String>,
+        /// Only the desk answers it: its yes adds a standing outside source,
+        /// which a paired phone may not (`wire/seat.rs`). A phone shows the
+        /// card and says to answer it at the desk; its `human.answer` is
+        /// refused with that reason. Absent on every other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        desk_only: Option<bool>,
+        /// The inbox item that woke the quiet turn this card was raised in,
+        /// when one alone did: a colleague's message, not the person, is
+        /// behind it, and a client says so in one line over the card ("From
+        /// Goldie's message · title"). Absent on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_item: Option<String>,
+        /// The person's typed words may answer it: in a thread a teammate
+        /// handed over, a line said while the handoff waits on it is its
+        /// "Done", the words its note. Set only on a `request_human` card,
+        /// which asks the person to do something and say how it went.
+        /// Absent on every other card, which asks a yes or a no and is
+        /// answered only by its own buttons, and on any card written before
+        /// cards carried it, which is answered by its buttons too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        typed_answer: Option<bool>,
     },
     /// A secure request for one origin. Typed values have no event field.
     CredentialAsk {
@@ -243,6 +291,12 @@ pub enum TranscriptEvent {
         /// The first answer armed a passkey; only its site's approval remains.
         #[serde(default)]
         armed: bool,
+        /// The inbox item that woke the quiet turn this card was raised in,
+        /// when one alone did: a colleague's message, not the person, is
+        /// behind it, and a client says so in one line over the card ("From
+        /// Goldie's message · title"). Absent on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_item: Option<String>,
     },
     /// A teammate asks to be signed in to one site, in its own words. The
     /// card answers with the person's cookies from one of `sources`, a login
@@ -282,6 +336,12 @@ pub enum TranscriptEvent {
         #[ts(as = "Option<bool>", optional)]
         desk_browser: bool,
         expires_at: i64,
+        /// The inbox item that woke the quiet turn this card was raised in,
+        /// when one alone did: a colleague's message, not the person, is
+        /// behind it, and a client says so in one line over the card ("From
+        /// Goldie's message · title"). Absent on any other card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_item: Option<String>,
     },
     /// A lend record: one site's cookies copied from a host browser into a
     /// teammate's browser, kept so the lend can be listed and removed. No
@@ -302,6 +362,16 @@ pub enum TranscriptEvent {
         asked_at: i64,
         expires_at: i64,
         status: SecretUseStatus,
+        /// What the use is, as a protected computer's broker saw it: a
+        /// sign-in or a passkey, on which origin, as which account. Absent
+        /// from a computer that cannot say, whose card names the site.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<SecretOperation>,
+        /// The broker's own sign-in step asked, not some program on the
+        /// computer: only then may the answer cover ten minutes of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        attested: bool,
     },
     /// A site asked the teammate's browser to make a passkey, under an
     /// arming the person started for that site: the request waits in the
@@ -376,12 +446,32 @@ pub enum TranscriptEvent {
         exchanges: i64,
         status: ExchangePauseStatus,
     },
+    /// A teammate began as many quiet turns in an hour as the person allows
+    /// (`quietTurnsPerHour`), and is paused before the next: no quiet turn
+    /// begins until the person says Keep going (`teammate.quiet_resume`) or
+    /// Stop (`teammate.quiet_stop`), which holds it until they next write to
+    /// it. `turns` is how many it began in the hour. The card a pair gets
+    /// (`ExchangePaused`), for one teammate.
+    QuietPaused {
+        id: String,
+        ts: i64,
+        turns: u32,
+        status: ExchangePauseStatus,
+    },
     Turn {
         id: String,
         ts: i64,
         stop_reason: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<TokenUsage>,
+        /// The turn was quiet to its end: the inbox or work coming back woke
+        /// it, or it went on after its reply when a helper or a command came
+        /// back, and the person never spoke into it since, so a client says
+        /// it worked quietly. Absent on every other turn, and on one written
+        /// before it was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        quiet: Option<bool>,
     },
     /// A subagent this teammate started: one line on the teammate's tape,
     /// written again under the same id as the run goes, that opens the run's
@@ -543,12 +633,39 @@ pub enum TranscriptEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         run_kind: Option<RunKind>,
+        /// The inbox item this thread was started for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        from_item: Option<String>,
     },
     /// An aside this thread's teammate left a colleague: written on the
     /// thread it was said from, so the thread's record shows what it said.
     /// A quiet line, never a bubble; clients that do not know the kind skip
     /// it.
     Aside(Aside),
+    /// An item this thread's teammate sent a colleague's inbox, written on
+    /// the thread it was sent from. `item` is the item's id: its live state
+    /// is the receiver's (`inbox.item`). A quiet row, never a bubble;
+    /// clients that do not know the kind skip it.
+    InboxSent {
+        id: String,
+        ts: i64,
+        item: String,
+        /// The teammate it went to.
+        to: String,
+        title: String,
+    },
+    /// The teammate sorted its inbox with `update_inbox`, written on its main
+    /// conversation each time it does: the items in the order it means to
+    /// work them, each with the state it moved to, and how many items are
+    /// open and unread after it. Clients that do not know the kind skip it.
+    InboxSorted {
+        id: String,
+        ts: i64,
+        entries: Vec<InboxSortedEntry>,
+        open: u32,
+        unread: u32,
+    },
     /// What the teammate says it is on now, with its `activity` tool: a kind
     /// that moves the mark and a few words of its own beside it. The newest
     /// in a turn stands until another replaces it, and none stands once the
@@ -587,6 +704,10 @@ pub enum TranscriptEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         closed_at: Option<i64>,
+        /// The inbox item this work was for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        from_item: Option<String>,
     },
     /// A chapter boundary: one working context of the agent, marked in the
     /// tape it belongs to. Written once when the chapter opens and superseded
@@ -999,6 +1120,17 @@ pub struct ScheduledJob {
     /// more, but it has not ended: it ends (`endedAt`) when that firing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_firing: Option<i64>,
+    /// Whom the job's last run is waiting on, by teammate id: its turn has
+    /// ended, but it sent each of them an item that wants an answer or work
+    /// whose reply has not come back, and the job ends once it has. Absent
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaiting: Option<Vec<String>>,
+    /// The inbox item that woke the quiet turn the teammate made this job
+    /// in, when one alone did: a colleague's message, not the person, is
+    /// where it came from, and its row says so. Absent on any other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_item: Option<String>,
     /// The latest run of a loop that was skipped for being too late: by the
     /// time the desk could start it, more than two hours had passed since
     /// its time, so the loop moved on to its next. None until that happens.

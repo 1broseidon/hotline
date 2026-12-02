@@ -7,7 +7,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use hotline_voice::{
-    call_room::CallRoom,
+    call_room::{CallRoom, Handed, WaitingForCall},
     front_tools::{DeskTools, FrontReach},
 };
 use serde_json::{Map, Value};
@@ -98,20 +98,45 @@ impl CallRoom for RoomSide {
     fn validate_call_thread(&self, persona: &str, thread: &ThreadId) -> Result<(), String> {
         self.room()?.validate_call_thread(persona, thread)
     }
+    async fn prepare_call(&self, persona: &str, thread: &ThreadId) -> Result<(), String> {
+        self.room()?.prepare_call(persona, thread).await
+    }
     async fn call_prompt(
         &self,
         persona: &str,
         thread: &ThreadId,
         text: &str,
-    ) -> Result<(), String> {
+    ) -> Result<Handed, String> {
         let room = self.room()?;
         room.validate_call_thread(persona, thread)?;
         room.prompt_call_work(persona, thread, text).await
     }
-    fn cancel_work(&self, persona: &str, thread: &ThreadId) -> Result<(), String> {
-        let room = self.room()?;
-        room.validate_call_thread(persona, thread)?;
-        room.cancel_side(&thread.key)
+    async fn live_work(
+        &self,
+        persona: &str,
+        thread: &ThreadId,
+        text: &str,
+        origin: &crate::voice::Origin,
+        cancel: &tokio_util::sync::CancellationToken,
+        capability: &crate::driver::CapabilityLease,
+    ) -> Result<Option<WaitingForCall>, String> {
+        self.room()?
+            .start_live_call_work(persona, thread, text, origin, cancel, capability)
+            .await
+    }
+    async fn cancel_work(
+        &self,
+        persona: &str,
+        thread: &ThreadId,
+        waiting: bool,
+    ) -> Result<(), String> {
+        self.room()?
+            .stop_live_call_work(persona, thread, waiting)
+            .await
+    }
+    fn nudge_overrun(&self, persona: &str, thread: &ThreadId) -> bool {
+        self.room()
+            .is_ok_and(|room| room.nudge_call_overrun(persona, thread))
     }
     fn info(&self, persona: &str) -> Option<SessionInfo> {
         self.room.upgrade().map(|room| room.info(persona))
@@ -184,7 +209,7 @@ impl CallRoom for RoomSide {
         )
     }
     fn model_efforts(&self, model: &str) -> Vec<String> {
-        crate::models::efforts(model)
+        self.vault.efforts(model)
     }
     async fn completion_builder(
         &self,

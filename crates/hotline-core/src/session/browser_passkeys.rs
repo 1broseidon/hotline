@@ -15,7 +15,7 @@ use crate::browser::authenticator::{self, Key, Refusal, Request, refuse};
 use crate::contract::{PasskeyAsk, PasskeyRegistration, PasskeyRegistrationState};
 
 /// How long the desk browser is armed to make one passkey, as a computer is.
-const ARMED_MS: i64 = 10 * 60_000;
+pub(super) const ARMED_MS: i64 = 10 * 60_000;
 
 impl Room {
     /// Answers a page's passkey call in `persona_id`'s desk browser, or
@@ -92,8 +92,13 @@ impl Room {
                 .map_err(|error| refuse("NotAllowedError", error))?;
             let page = url::Url::parse(origin)
                 .map_err(|_| refuse("SecurityError", format!("{origin} is not an origin")))?;
-            let doing = format!("sign in to {rp_id} with it on {origin}");
-            self.ask_for_key(persona_id, &persona.name, &key.name, &doing, &page)
+            let operation = crate::contract::SecretOperation {
+                kind: crate::contract::SecretOperationKind::Passkey,
+                origin: origin.to_owned(),
+                account: String::new(),
+                rp_id: Some(rp_id.clone()),
+            };
+            self.ask_for_key(persona_id, &persona.name, &key.name, &operation, &page)
                 .await
                 .map_err(|error| refuse("NotAllowedError", error))?;
         }
@@ -110,7 +115,7 @@ impl Room {
         rp_id: &str,
     ) -> PasskeyRegistration {
         self.drop_passkey_arming(persona_id);
-        let expires_at = now_ms() + ARMED_MS;
+        let expires_at = self.passkey_now() + ARMED_MS;
         lock(&self.passkey_armings).insert(
             persona_id.to_owned(),
             PasskeyArming {
@@ -119,9 +124,13 @@ impl Room {
                 name: name.to_owned(),
                 rp_id: rp_id.to_owned(),
                 expires_at,
+                computer_expires_at: None,
                 asked: None,
                 answered: false,
                 operator_approved: false,
+                approved_ask: None,
+                answering: false,
+                generation: super::secrets::next_passkey_generation(),
                 storing: false,
                 stored: None,
             },
@@ -161,7 +170,7 @@ impl Room {
             .filter(|arming| {
                 arming.desk
                     && arming.rp_id == creation.rp_id
-                    && arming.expires_at > now_ms()
+                    && arming.expires_at > self.passkey_now()
                     && !arming.storing
                     && arming.stored.is_none()
             })
@@ -197,9 +206,10 @@ impl Room {
             live.asked = Some(ask.clone());
             live.answered = false;
             live.operator_approved = false;
+            live.approved_ask = None;
         }
         self.raise_passkey_card(persona_id, &arming, &ask);
-        let left = u64::try_from(arming.expires_at - now_ms()).unwrap_or_default();
+        let left = u64::try_from(arming.expires_at - self.passkey_now()).unwrap_or_default();
         match tokio::time::timeout(std::time::Duration::from_millis(left), answered).await {
             Ok(Ok(true)) => {}
             Ok(Ok(false)) => {

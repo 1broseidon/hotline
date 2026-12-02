@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 fn spec(room: &Room, run_id: &str, task: &str) -> RunSpec {
     RunSpec {
+        work_for: crate::session::ownership::WorkFor::Person,
         persona_id: "ada".to_string(),
         run_id: run_id.to_string(),
         title: "Check the crane".to_string(),
@@ -258,7 +259,7 @@ async fn a_run_the_person_stops_ends_cancelled_and_a_harness_subagent_is_refused
     assert!(gone.ends_with('.'), "{gone}");
 
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(crate::driver::SubagentReport::Started {
             child: "child-1".to_string(),
@@ -296,7 +297,8 @@ async fn a_runs_tools_read_the_conversation_and_die_with_the_teammates_session()
     for refused in [
         "react",
         "request_human",
-        "message_teammate",
+        "send",
+        "update_inbox",
         "schedule",
         "activity",
         "outcome",
@@ -392,6 +394,7 @@ async fn a_run_has_the_computer_unless_the_home_agent_leaves_it_out() {
     let whole = room
         .run(
             RunSpec {
+                work_for: crate::session::ownership::WorkFor::Person,
                 capability: home.clone(),
                 ..spec(&room, "r9", "Look at the screen.")
             },
@@ -415,6 +418,7 @@ async fn a_run_has_the_computer_unless_the_home_agent_leaves_it_out() {
     let stale = room
         .run(
             RunSpec {
+                work_for: crate::session::ownership::WorkFor::Person,
                 capability: home,
                 ..spec(&room, "r11", "Anything.")
             },
@@ -463,7 +467,7 @@ async fn a_harness_subagent_is_written_as_a_run() {
     use crate::driver::SubagentReport;
     let room = room("harness-run", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     let child = || "child-1".to_string();
     reports
         .send(SubagentReport::Started {
@@ -540,7 +544,7 @@ async fn a_harness_subagent_nobody_heard_end_is_cancelled() {
     use crate::driver::SubagentReport;
     let room = room("harness-gone", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(SubagentReport::Started {
             child: "child-1".to_string(),
@@ -572,6 +576,121 @@ async fn a_harness_subagent_nobody_heard_end_is_cancelled() {
     panic!("the run was left running: {:?}", tape(&room, "ada"));
 }
 
+/// A harness run its harness never said the end of (Antigravity's helpers)
+/// is closed idle: not done, failed or stopped, off the roster, with no Stop
+/// while it ran, and its step still open left as it was rather than failed.
+#[tokio::test]
+async fn a_harness_subagent_that_ended_unsaid_is_closed_idle() {
+    use crate::driver::SubagentReport;
+    let room = room("harness-unsaid", Fake::new(Scripted::new(Vec::new())));
+    let (reports, received) = tokio::sync::mpsc::unbounded_channel();
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
+    let child = || "87f1074a2b69ed68c4e454c0b7e2fb99".to_string();
+    reports
+        .send(SubagentReport::Started {
+            child: child(),
+            kind: crate::contract::RunKind::Subagent,
+            title: "Launch directory listing subagent".to_string(),
+            task: String::new(),
+        })
+        .unwrap();
+    reports
+        .send(SubagentReport::Update {
+            child: child(),
+            update: Update::ToolCall {
+                call_id: format!("{}:2", child()),
+                title: "ls -la".to_string(),
+                kind: "execute".to_string(),
+            },
+        })
+        .unwrap();
+    for _ in 0..500 {
+        if room.subagents("ada").len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let listed = room.subagents("ada");
+    assert_eq!(listed.len(), 1);
+    assert!(
+        !listed[0].stoppable,
+        "nothing can stop one of a harness's runs"
+    );
+    reports
+        .send(SubagentReport::Unsaid { child: child() })
+        .unwrap();
+    for _ in 0..500 {
+        let stored = room.log.load(&StreamId::Tape("ada".to_string()));
+        if stored.first().is_some_and(|line| line["state"] == "closed") {
+            assert_eq!(stored[0]["end"], "idle");
+            assert_eq!(
+                room.subagents("ada"),
+                [] as [crate::contract::RunningSubagent; 0]
+            );
+            let run_id = tape(&room, "ada")[0]["runId"].as_str().unwrap().to_string();
+            let stream = run_stream(&room, &run_id);
+            let steps: Vec<&Value> = stream
+                .iter()
+                .filter(|line| line["kind"] == "tool")
+                .collect();
+            assert!(
+                steps.iter().all(|step| step["status"] != "failed"),
+                "{stream:?}"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("the run was left running: {:?}", tape(&room, "ada"));
+}
+
+/// An Antigravity command that never reported its end is a command run under
+/// its command line, closed idle: ended, with no claim of how, and nothing
+/// in it failed.
+#[tokio::test]
+async fn an_antigravity_command_that_never_reports_its_end_ends_as_result_unknown() {
+    use crate::contract::RunKind;
+    use crate::driver::SubagentReport;
+    let room = room(
+        "harness-command-unsaid",
+        Fake::new(Scripted::new(Vec::new())),
+    );
+    let (reports, received) = tokio::sync::mpsc::unbounded_channel();
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
+    let child = || "9fb5c6b85188436391aa5ef2bfd6b565".to_string();
+    reports
+        .send(SubagentReport::Started {
+            child: child(),
+            kind: RunKind::Shell,
+            title: "cat".to_string(),
+            task: "cat".to_string(),
+        })
+        .unwrap();
+    reports
+        .send(SubagentReport::Unsaid { child: child() })
+        .unwrap();
+    until("the command's run is closed", || {
+        room.log
+            .load(&StreamId::Tape("ada".to_string()))
+            .first()
+            .is_some_and(|line| line["state"] == "closed")
+    })
+    .await;
+    let stored = room.log.load(&StreamId::Tape("ada".to_string()));
+    assert_eq!(stored[0]["end"], "idle");
+    assert_eq!(stored[0]["runKind"], "shell");
+    assert_eq!(
+        room.subagents("ada"),
+        [] as [crate::contract::RunningSubagent; 0]
+    );
+    let run_id = tape(&room, "ada")[0]["runId"].as_str().unwrap().to_string();
+    let stream = run_stream(&room, &run_id);
+    assert!(
+        stream.iter().all(|line| line["status"] != "failed"),
+        "{stream:?}"
+    );
+}
+
 /// A command the harness left running past its turn is on the roster as a
 /// background run, said apart from a subagent, for as long as it runs; its
 /// end takes it off and leaves what came of it in the run.
@@ -581,7 +700,7 @@ async fn a_harness_background_task_is_listed_by_its_kind_while_it_runs() {
     use crate::driver::SubagentReport;
     let room = room("harness-background", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(SubagentReport::Started {
             child: "t1".to_string(),
@@ -648,7 +767,7 @@ async fn a_background_commands_output_is_read_while_it_runs_and_kept_when_it_end
     use crate::driver::SubagentReport;
     let room = room("harness-output", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(SubagentReport::Started {
             child: "c1".to_string(),
@@ -728,7 +847,7 @@ async fn a_runs_roster_row_follows_its_latest_step_and_words() {
     let room = room("harness-steps", Fake::new(Scripted::new(Vec::new())));
     let mut told = room.subscribe_info();
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     let send = |update: Update| {
         reports
             .send(SubagentReport::Update {
@@ -839,7 +958,7 @@ async fn a_subagents_task_said_after_its_start_opens_its_run() {
     use crate::driver::SubagentReport;
     let room = room("harness-told", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(SubagentReport::Started {
             child: "child-1".to_string(),
@@ -874,7 +993,7 @@ async fn a_subagents_prompt_told_twice_in_a_row_is_written_once() {
     use crate::driver::SubagentReport;
     let room = room("harness-told-twice", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     let told = |text: &str| SubagentReport::Told {
         child: "child-1".to_string(),
         text: text.to_string(),
@@ -926,7 +1045,7 @@ async fn a_subagents_prompt_said_at_its_spawn_and_told_again_is_written_once() {
     use crate::driver::SubagentReport;
     let room = room("harness-spawn-told", Fake::new(Scripted::new(Vec::new())));
     let (reports, received) = tokio::sync::mpsc::unbounded_channel();
-    room.watch_subagents("ada".to_string(), received);
+    room.watch_subagents("ada".to_string(), ThreadId::dm("ada"), received);
     reports
         .send(SubagentReport::Started {
             child: "child-1".to_string(),

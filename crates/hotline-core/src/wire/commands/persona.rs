@@ -2,6 +2,7 @@
 //! removed.
 
 use super::{append, now};
+use crate::computer::Taken;
 use crate::contract::SkillPolicy;
 use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
@@ -69,13 +70,14 @@ pub(crate) fn drafted_persona(
         }
         crate::models::preferred_model(&room::settings(log))
     });
-    let cwd = given(draft.cwd).unwrap_or_else(|| {
+    let (cwd, cwd_identity) = kept_cwd(given(draft.cwd).unwrap_or_else(|| {
         paths::default_workspace(log.root(), &id)
             .to_string_lossy()
             .into_owned()
-    });
+    }))?;
     let folders = checked_folders(draft.folders, &cwd, log.root())?;
     let persona = Persona {
+        cwd_identity,
         node: None,
         id,
         name: given(Some(draft.name)).unwrap_or_else(|| "Untitled".to_string()),
@@ -107,6 +109,7 @@ pub(crate) fn drafted_persona(
         web_search_policy: None,
         computer: draft.computer,
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
@@ -248,6 +251,12 @@ pub(super) async fn mobile_persona_access(
     if mode_id.is_some() && hotline {
         return Err("A Hotline Agent teammate has no mode; its access is its reach.".to_string());
     }
+    // The mode first: it switches on the session running now, and the
+    // restart background work asks for comes back in it. After that
+    // restart, the mode would meet a session already revoked.
+    if let Some(mode_id) = mode_id {
+        set_mode(log, room, id, &mode_id).await?;
+    }
     let mut patch = Map::new();
     if let Some(reach) = reach {
         patch.insert("reach".into(), json!(reach));
@@ -257,9 +266,6 @@ pub(super) async fn mobile_persona_access(
     }
     if !patch.is_empty() {
         apply_persona_update(log, room, id, &Value::Object(patch)).await?;
-    }
-    if let Some(mode_id) = mode_id {
-        set_mode(log, room, id, &mode_id).await?;
     }
     living(log, id).map(|persona| json!(persona))
 }
@@ -408,7 +414,10 @@ pub(super) async fn set_mode(
 }
 
 /// `persona.update` and `mobile.persona_update` both land here, under the
-/// policy gate, restarting a live session when the patch asks for it.
+/// policy gate, restarting a live session when the patch asks for it. The
+/// answer is the change saved: what it took away is already revoked and the
+/// record is written, and the restart goes on after it (see
+/// [`apply_persona_update_locked`]).
 pub(super) async fn apply_persona_update(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
@@ -421,10 +430,44 @@ pub(super) async fn apply_persona_update(
 
 /// The caller hands over its held `policy_update_lock` guard. The read, merge
 /// and write run under it (the invalidate and the durable append), and then
-/// it is dropped before the reattach or computer rebuild, which take the start
-/// gate. The one lock order is `start_gate -> policy_update_lock`, so those
-/// effects run with the policy lock let go: a chapter close takes the two in
-/// that order and would deadlock against this otherwise.
+/// it is dropped before the computer's stop, the reattach or the computer
+/// rebuild, which take the teammate's container lock and its start gate. The
+/// one lock order is `start_gate -> policy_update_lock`, so those effects run
+/// with the policy lock let go: a chapter close takes the two in that order
+/// and would deadlock against this otherwise.
+///
+/// The answer does not wait for the restart. By the time the guard drops,
+/// the old session's handles, its threads and its peers' grants are revoked
+/// (`update_persona` invalidates before it appends) and the record is
+/// durable. A change that took something from the teammate's computer
+/// ([`computer_taken`]) then stops its container before it is answered
+/// ([`RoomHandle::computer_taken_away`]), so what the change took away is no
+/// longer in a running container when the person is told it is saved. The
+/// ordering against everything that could bring the container back up:
+///
+/// - The stop is queued on the container's lock after the append, and every
+///   start reads the record under that lock (`Computer::ensure_current`). A
+///   start, a job, a thread or a cookie import that read the teammate before
+///   the change either got the lock first, and what it brought up is stopped
+///   here after it, or gets it after, and reads the record this change wrote.
+/// - The restart is placed only once the stop is queued, so its own start
+///   comes after the stop and makes the computer from the new record (or
+///   none, turned off). `Room::reattach_open` also takes the policy lock,
+///   which waits out an append still being written.
+/// - A turn in flight was revoked by the invalidate before the append; the
+///   computer's gate refuses its lease, and nothing on the gate starts a
+///   container.
+///
+/// The stop waits a short while at most (`Room::computer_taken_away`); one
+/// still going then keeps its place and goes on, and the change is answered
+/// as saved. One that failed is the answer's error and is said on the
+/// conversation, and so is any later failure; while it stays failed, a
+/// change to the teammate's computer, folders or secrets answers that error. Bringing the teammate back up — a computer turned on is made
+/// and started in it, a harness answers its handshake — is the room's own
+/// work after the answer ([`RoomHandle::reattach_soon`]), told on the
+/// teammate's session as any start is, a failure included. A phone gives up
+/// on an answer after twenty seconds, and a computer coming up takes longer
+/// than that.
 async fn apply_persona_update_locked(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
@@ -432,14 +475,122 @@ async fn apply_persona_update_locked(
     patch: &Value,
     held: tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<Value, String> {
-    let (updated, reattaches) = update_persona(log, room, id, patch)?;
+    let Updated {
+        record,
+        reattaches,
+        taken,
+    } = update_persona(log, room, id, patch)?;
     drop(held);
+    let touches_computer = ["computer", "folders", "secrets", "secretGrants"]
+        .iter()
+        .any(|key| patch.get(key).is_some());
+    let stopped = match taken {
+        Some(taken) => room.computer_taken_away(id, taken == Taken::Remove).await,
+        None => Ok(()),
+    }
+    // A stop an earlier change asked for that failed, and that nothing has
+    // done since, is still this change's to say: a second "off" that finds
+    // nothing new to take must not answer as though the container were down.
+    .and_then(|()| {
+        if touches_computer {
+            room.computer_still_up(id)
+        } else {
+            Ok(())
+        }
+    });
     if reattaches {
-        room.reattach(id).await?;
-    } else if patch.get("computer").is_some() || patch.get("secrets").is_some() {
+        room.reattach_soon(id).await?;
+    } else if patch.get("computer").is_some()
+        || patch.get("secrets").is_some()
+        || patch.get("secretGrants").is_some()
+    {
         room.computer_settings_changed(id).await;
     }
-    Ok(updated)
+    stopped?;
+    Ok(record)
+}
+
+/// What a saved change of a teammate leaves to do after its write.
+pub(super) struct Updated {
+    /// The record as written.
+    pub(super) record: Value,
+    /// A live session restarts for it ([`persona_update_reattaches`]).
+    pub(super) reattaches: bool,
+    /// It took something from the teammate's computer ([`computer_taken`]).
+    pub(super) taken: Option<Taken>,
+}
+
+/// What a change does to the teammate's container, if it took something
+/// from a computer that was on: the computer turned off; a granted folder
+/// or a declared mount taken away or made read-only; the workspace moved; a
+/// secret granted to the computer ungranted, kept off it or made protected
+/// after being readable; or the teammate coming to run as the person, which
+/// holds back the protected keys it was handed. What a change only adds
+/// needs nothing: the next start or handing over brings it.
+///
+/// A folder is recorded by the container, and the next start makes a
+/// container recorded with others again, so a stop is enough. The workspace
+/// and the declared mounts are recorded nowhere, so the container is
+/// removed: on Docker and Podman its named volumes (home, store, scratch)
+/// stay, and Apple `container` keeps nothing but its rw layer, the same as
+/// a folder change's remake. Secrets are held in the container's memory and
+/// in the environment of the jobs it started, and a stop ends both; the
+/// next start hands it the set granted then.
+pub(super) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
+    let on = |persona: &Persona| {
+        persona
+            .computer
+            .as_ref()
+            .is_some_and(|computer| computer.enabled)
+    };
+    if !on(previous) {
+        return None;
+    }
+    if !on(updated) {
+        return Some(Taken::Stop);
+    }
+    let mounts = |persona: &Persona| {
+        persona
+            .computer
+            .as_ref()
+            .and_then(|computer| computer.mounts.clone())
+            .unwrap_or_default()
+    };
+    let (had, has) = (mounts(previous), mounts(updated));
+    let mount_taken = had.iter().any(|old| {
+        !has.iter().any(|new| {
+            new.host.trim() == old.host.trim()
+                && new.path.trim() == old.path.trim()
+                && (old.readonly || !new.readonly)
+        })
+    });
+    if previous.cwd != updated.cwd || mount_taken {
+        return Some(Taken::Remove);
+    }
+    let folder_taken = previous.folders.iter().flatten().any(|old| {
+        !updated
+            .folders
+            .iter()
+            .flatten()
+            .any(|new| new.path == old.path && (new.writable || !old.writable))
+    });
+    let on_computer = |persona: &Persona| -> Vec<crate::contract::SecretGrant> {
+        persona
+            .grants()
+            .into_iter()
+            .filter(|grant| grant.reaches(crate::contract::GrantPlace::Computer))
+            .collect()
+    };
+    let (handed, handing) = (on_computer(previous), on_computer(updated));
+    let secret_taken = handed.iter().any(|old| {
+        !handing
+            .iter()
+            .any(|new| new.name == old.name && (new.readable || !old.readable))
+    });
+    let held_back = !crate::session::grants::runs_as_the_person(previous)
+        && crate::session::grants::runs_as_the_person(updated)
+        && handed.iter().any(|grant| !grant.readable);
+    (folder_taken || secret_taken || held_back).then_some(Taken::Stop)
 }
 
 /// The patch over the record, and the whole record written again: a stream
@@ -450,7 +601,7 @@ pub(super) fn update_persona(
     room: &Arc<dyn RoomHandle>,
     id: &str,
     patch: &Value,
-) -> Result<(Value, bool), String> {
+) -> Result<Updated, String> {
     let previous = living(log, id)?;
     if patch.get("avatar").is_some_and(|avatar| !avatar.is_null()) {
         return Err("A picture can only be cleared here, with `avatar: null`.".into());
@@ -469,6 +620,9 @@ pub(super) fn update_persona(
         .as_object()
         .ok_or("A patch is an object of fields to change.")?
         .clone();
+    // Which directory the workspace is, is the desk's to read when the
+    // person sets it, never a client's to say.
+    changes.remove("cwdIdentity");
     // A client from before secrets were the teammate's own ticks them on
     // the computer; that tick is the teammate's grant.
     if let Some(names) = changes
@@ -490,12 +644,31 @@ pub(super) fn update_persona(
 
     let mut updated: Persona = serde_json::from_value(record)
         .map_err(|error| format!("That patch does not leave a teammate behind: {error}."))?;
+    if patch.get("cwd").is_some() {
+        (updated.cwd, updated.cwd_identity) = kept_cwd(std::mem::take(&mut updated.cwd))?;
+    }
+    // Grants and the names they cover are written together: a client
+    // that sends grants has the names follow; one from before grants had
+    // options sends names, and each new one gets today's grant.
+    if changes.contains_key("secretGrants") || changes.contains_key("secrets") {
+        let stored = room.secrets_list().unwrap_or_default();
+        if changes.contains_key("secretGrants") {
+            let grants = updated.secret_grants.take().unwrap_or_default();
+            crate::session::grants::apply(&mut updated, grants, &stored)?;
+        } else {
+            updated.secret_grants = crate::session::grants::settled(&updated, &stored);
+        }
+    }
     // Checked here, before anything is revoked or written, so a refused
     // folder leaves the teammate exactly as it was.
     if patch.get("folders").is_some() {
         updated.folders = checked_folders(updated.folders.take(), &updated.cwd, log.root())?;
     }
-    let reattaches = persona_update_reattaches(patch, &previous, &updated);
+    // What the computer had taken away restarts a live session too, so its
+    // handles end before the write, the same as for a folder taken away, and
+    // the restart is handed the computer made from the new record.
+    let taken = computer_taken(&previous, &updated);
+    let reattaches = persona_update_reattaches(patch, &previous, &updated) || taken.is_some();
     if reattaches {
         room.invalidate(id)?;
     }
@@ -509,13 +682,19 @@ pub(super) fn update_persona(
     if updated.avatar.is_none() {
         crate::session::avatar::remove_except(log.root(), id, None);
     }
-    Ok((json!(updated), reattaches))
+    Ok(Updated {
+        record: json!(updated),
+        reattaches,
+        taken,
+    })
 }
 
 /// Whether this update restarts a live session. The computer's own
 /// settings do not, short of turning it on or off: its limits, mounts and
 /// image take effect when the container is next made, and the teammate's
-/// secrets are handed to it where it runs. A turn in flight is not cut short for them.
+/// secrets are handed to it where it runs. A turn in flight is not cut short
+/// for them, unless they take something from the computer
+/// ([`computer_taken`], which `update_persona` adds to this).
 fn persona_update_reattaches(patch: &Value, previous: &Persona, updated: &Persona) -> bool {
     let enabled = |persona: &Persona| {
         persona
@@ -637,6 +816,7 @@ fn checked_folders(
             ));
         }
         checked.push(FolderGrant {
+            identity: crate::tools::path_identity(&path),
             path: spelled,
             writable: grant.writable,
         });
@@ -647,6 +827,32 @@ fn checked_folders(
         ));
     }
     Ok(Some(checked))
+}
+
+/// A working directory as it is kept, with which directory it is now
+/// (`cwdIdentity`), read when the person chooses it: as given, unless the
+/// folder it names is itself a link, which is resolved now. Under workspace
+/// reach every holder of the workspace later refuses a root that is a link
+/// or another directory than this one (H-64). Folders above it are left as
+/// spelled, links or not (`/tmp`, a linked projects folder); a folder not
+/// made yet is kept as given with no identity, and its first start adopts
+/// the one it makes.
+fn kept_cwd(cwd: String) -> Result<(String, Option<String>), String> {
+    let linked = std::fs::symlink_metadata(&cwd).is_ok_and(|found| found.file_type().is_symlink());
+    let cwd = if linked {
+        let resolved = dunce::canonicalize(&cwd)
+            .ok()
+            .filter(|path| path.is_dir())
+            .ok_or_else(|| format!("{cwd} is a link to no folder; choose the folder itself."))?;
+        resolved
+            .to_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("{cwd} leads to a path Hotline can't spell."))?
+    } else {
+        cwd
+    };
+    let identity = crate::tools::path_identity(Path::new(&cwd));
+    Ok((cwd, identity))
 }
 
 /// `~` and `~/…` as the home directory, as a person types a folder.
@@ -661,31 +867,38 @@ fn expand_home(path: &str) -> String {
 
 /// The tombstone is the same kind and id again, so the fold finds it instead
 /// of the teammate and a mirror has a line to ship rather than an absence to
-/// notice.
+/// notice. Answers whether the teammate had its computer on, whose
+/// container the caller removes once the policy lock is let go.
 pub(super) fn delete_persona(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
     id: &str,
-) -> Result<Value, String> {
-    living(log, id)?;
+) -> Result<bool, String> {
+    let had_computer = living(log, id)?
+        .computer
+        .is_some_and(|computer| computer.enabled);
     room.invalidate(id)?;
     append(
         log,
         &json!({ "kind": "persona", "id": id, "deleted": true }),
     )?;
-    // The roster already ignores a pin on a teammate who is gone; settling
-    // the stored list keeps it honest and frees the slot.
-    let settled = room::pinned_teammates(log);
-    let stored = room::settings(log).remove("pinnedTeammates");
-    if stored.unwrap_or_else(|| json!([])) != json!(settled) {
-        write_pins(log, &settled)?;
+    // The roster already ignores a pin or a place of a teammate who is
+    // gone; settling the stored lists keeps them honest and frees the slot.
+    for (setting, settled) in [
+        ("pinnedTeammates", room::pinned_teammates(log)),
+        (room::TEAM_ORDER, room::team_order(log)),
+    ] {
+        let stored = room::settings(log).remove(setting);
+        if stored.unwrap_or_else(|| json!([])) != json!(settled) {
+            write_ids(log, setting, &settled)?;
+        }
     }
     // A lead who has gone is no lead, and the one teammate left, if one is,
     // leads.
     room::settle_lead(log)?;
     crate::session::ledger::forget(id);
     room.forget(id);
-    Ok(Value::Null)
+    Ok(had_computer)
 }
 
 /// Pins `id` at `slot`, or unpins it. The list is the setting's whole value,
@@ -701,8 +914,18 @@ pub(super) fn pin_persona(log: &Log, id: &str, slot: Option<u8>) -> Result<Value
         }
         pins.insert(usize::from(slot).min(pins.len()), id.to_string());
     }
-    write_pins(log, &pins)?;
+    write_ids(log, "pinnedTeammates", &pins)?;
     Ok(json!(pins))
+}
+
+/// Puts the desk's teammates in the order `ids` names. The list is the
+/// setting's whole value, settled against who is on the team, so a window
+/// that had not yet heard of a removal still arranges the rest; the answer
+/// is the order as it now stands.
+pub(super) fn arrange_personas(log: &Log, ids: &[String]) -> Result<Value, String> {
+    let order = room::settled_order(Some(&json!(ids)), &room::roster(log));
+    write_ids(log, room::TEAM_ORDER, &order)?;
+    Ok(json!(order))
 }
 
 /// Makes `id` the desk's lead, which moves the role from whoever had it,
@@ -723,11 +946,12 @@ pub(super) fn lead_persona(log: &Log, id: Option<&str>) -> Result<Value, String>
     Ok(Value::Null)
 }
 
-fn write_pins(log: &Log, pins: &[String]) -> Result<(), String> {
-    let event = if pins.is_empty() {
-        json!({ "kind": "setting", "id": "pinnedTeammates", "deleted": true })
+/// A setting that is a list of teammate ids; an empty list is no setting.
+fn write_ids(log: &Log, setting: &str, ids: &[String]) -> Result<(), String> {
+    let event = if ids.is_empty() {
+        json!({ "kind": "setting", "id": setting, "deleted": true })
     } else {
-        json!({ "kind": "setting", "id": "pinnedTeammates", "value": pins })
+        json!({ "kind": "setting", "id": setting, "value": ids })
     };
     append(log, &event)
 }

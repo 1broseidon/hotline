@@ -16,12 +16,9 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, ResumeThread, THREAD_SUSPEND_RESUME,
 };
 
-/// A console program started by the windowed app gets a console window of its
-/// own unless told not to: every `docker ps` would flash one on screen.
-pub fn quiet(command: &mut tokio::process::Command) {
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
+/// Starts a command made by [`crate::process::command`] suspended, so
+/// [`Job::attach`] can put it in its job before it runs, and keeps it free of
+/// a console window: these flags replace the ones it was made with.
 pub fn prepare(command: &mut tokio::process::Command) {
     command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
     command.kill_on_drop(true);

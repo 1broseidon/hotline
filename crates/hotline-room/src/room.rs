@@ -17,6 +17,10 @@
 //! - `exchange_pair` carries the durable queue and message brake for two
 //!   teammates. `session::exchanges` owns its transitions.
 //!
+//! - `quiet_limit` says a teammate is held at its hourly limit on quiet
+//!   turns, by an id of its own (`quiet-limit:<personaId>`).
+//!   `session::inbox::limit` owns it.
+//!
 //! - `models` says the room's model choices changed where no other event
 //!   shows it: a discovery refresh, a manual model id, a sign-in's account
 //!   list. It carries no data. It always has the same id, so the stream
@@ -47,6 +51,11 @@ fn defaults() -> Map<String, Value> {
     let mut settings = Map::new();
     settings.insert("defaultBackendId".into(), Value::from("hotline"));
     settings.insert("chapterIdleHours".into(), Value::from(8));
+    settings.insert(INBOX_KEEP_DAYS.into(), Value::from(DEFAULT_KEEP_DAYS));
+    settings.insert(
+        QUIET_TURNS_PER_HOUR.into(),
+        Value::from(DEFAULT_QUIET_TURNS),
+    );
     settings.insert(LINK_PREVIEWS.into(), Value::Bool(true));
     settings.insert("mcpServers".into(), Value::Array(Vec::new()));
     settings.insert("enabledModels".into(), json!({}));
@@ -74,6 +83,20 @@ pub fn link_previews(log: &Log) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether the desk reads models.dev while it runs, for the effort levels,
+/// limits and prices of models newer than the build. Off, it reads only the
+/// snapshot the build carries and contacts models.dev not at all. No screen
+/// offers it: it is set with `settings.update` (`{"modelsDev": false}`).
+pub const MODELS_DEV: &str = "modelsDev";
+
+/// The `modelsDev` setting: on unless the person turned it off.
+pub fn models_dev(log: &Log) -> bool {
+    settings(log)
+        .get(MODELS_DEV)
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
     if key == "personName" {
         let name = value.as_str().ok_or("Your name must be text.")?.trim();
@@ -91,6 +114,12 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
             .map(Value::Bool)
             .ok_or_else(|| "Link previews are on or off: true or false.".to_string());
     }
+    if key == MODELS_DEV {
+        return value
+            .as_bool()
+            .map(Value::Bool)
+            .ok_or_else(|| "Reading models.dev is on or off: true or false.".to_string());
+    }
     if key == ACCENT {
         let accent = value
             .as_str()
@@ -103,6 +132,26 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
                     "{accent} is not an accent. Choose one of {}.",
                     ACCENTS.join(", ")
                 )
+            });
+    }
+    if key == INBOX_KEEP_DAYS {
+        return value
+            .as_i64()
+            .filter(|days| (1..=MAX_KEEP_DAYS).contains(days))
+            .map(Value::from)
+            .ok_or_else(|| {
+                format!(
+                    "Closed messages are kept a whole number of days, from 1 to {MAX_KEEP_DAYS}."
+                )
+            });
+    }
+    if key == QUIET_TURNS_PER_HOUR {
+        return value
+            .as_i64()
+            .filter(|turns| (1..=MAX_QUIET_TURNS).contains(turns))
+            .map(Value::from)
+            .ok_or_else(|| {
+                format!("The times a teammate may work an hour without you are a whole number from 1 to {MAX_QUIET_TURNS}.")
             });
     }
     if matches!(key, "images" | "spending") && !value.is_object() {
@@ -134,24 +183,47 @@ pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
             Ok(json!(settings))
         }
         "pinnedTeammates" => {
-            let ids = value
-                .as_array()
-                .and_then(|ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-                .filter(|ids| ids.iter().all(|id| !id.is_empty()))
-                .ok_or("Pinned teammates must be a list of teammate ids.")?;
-            let mut unique: Vec<&str> = Vec::new();
-            for id in ids {
-                if !unique.contains(&id) {
-                    unique.push(id);
-                }
-            }
+            let unique = unique_ids(value, "Pinned teammates")?;
             if unique.len() > MAX_PINS {
                 return Err(too_many_pins());
             }
             Ok(json!(unique))
         }
+        TEAM_ORDER => Ok(json!(unique_ids(value, "The team's order")?)),
         _ => Ok(value.clone()),
     }
+}
+
+/// How many days a message between teammates is kept once it has closed,
+/// before Hotline removes it from the inbox (`inboxKeepDays`, the person's to
+/// change in Settings): [`DEFAULT_KEEP_DAYS`] until they do, at most
+/// [`MAX_KEEP_DAYS`].
+pub const INBOX_KEEP_DAYS: &str = "inboxKeepDays";
+pub const DEFAULT_KEEP_DAYS: i64 = 30;
+pub const MAX_KEEP_DAYS: i64 = 3650;
+
+/// How many quiet turns a teammate may begin in an hour before it is paused
+/// with a card (`quietTurnsPerHour`, the person's to change in Settings):
+/// [`DEFAULT_QUIET_TURNS`] until they do, at most [`MAX_QUIET_TURNS`]. The
+/// default is a placeholder until desks say how many a teammate needs.
+pub const QUIET_TURNS_PER_HOUR: &str = "quietTurnsPerHour";
+pub const DEFAULT_QUIET_TURNS: i64 = 20;
+pub const MAX_QUIET_TURNS: i64 = 1000;
+
+/// A setting that is a list of teammate ids, each once, in the order given.
+fn unique_ids<'a>(value: &'a Value, what: &str) -> Result<Vec<&'a str>, String> {
+    let ids = value
+        .as_array()
+        .and_then(|ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+        .filter(|ids| ids.iter().all(|id| !id.is_empty()))
+        .ok_or_else(|| format!("{what} must be a list of teammate ids."))?;
+    let mut unique: Vec<&str> = Vec::new();
+    for id in ids {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    Ok(unique)
 }
 
 /// How many teammates a desk can pin. Three faces fit a phone's header and
@@ -163,21 +235,40 @@ pub fn too_many_pins() -> String {
 }
 
 /// The pinned teammates, in order, out of the `pinnedTeammates` setting's
-/// stored value.
-///
-/// Read leniently and settled against who is on the team, so a stored list
-/// that names a teammate who is gone, repeats one, or runs long (an older
-/// or hand-edited stream) still reads as pins that can be shown.
+/// stored value, read as [`settled_order`] reads and cut at three, so a
+/// stored list that runs long still reads as pins that can be shown.
 pub fn settled_pins(value: Option<&Value>, team: &[Persona]) -> Vec<String> {
-    let mut pins: Vec<String> = Vec::new();
-    for id in value.and_then(Value::as_array).into_iter().flatten() {
-        let Some(id) = id.as_str() else { continue };
-        if team.iter().any(|persona| persona.id == id) && !pins.iter().any(|pin| pin == id) {
-            pins.push(id.to_string());
-        }
-    }
+    let mut pins = settled_order(value, team);
     pins.truncate(MAX_PINS);
     pins
+}
+
+/// The setting holding the desk's own order of its team: the teammates
+/// the person has put in place, first to last. A teammate it does not name
+/// has no place yet, and the window lists it after those that have one.
+pub const TEAM_ORDER: &str = "teamOrder";
+
+/// A stored list of teammate ids, read leniently and settled against who is
+/// on the team, so a list that names a teammate who is gone or repeats one
+/// (an older or hand-edited stream) still reads as one that can be shown.
+pub fn settled_order(value: Option<&Value>, team: &[Persona]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in value.and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = id.as_str() else { continue };
+        if team.iter().any(|persona| persona.id == id) && !ids.iter().any(|known| known == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// The desk's order of its team, as it stands.
+pub fn team_order(log: &Log) -> Vec<String> {
+    let events = log.load(&StreamId::Room);
+    settled_order(
+        settings_from_events(&events).get(TEAM_ORDER),
+        &personas(&events),
+    )
 }
 
 /// The desk's pinned teammates, in the order they sit.
@@ -304,8 +395,11 @@ pub fn room_event(kind: &str, body: Value) -> Value {
 /// its own teammate and not the whole roster. A record whose `id` is empty is
 /// one of those: an id with no characters in it cannot name the files that
 /// hold a tape, so a teammate that has one could never be opened at all.
+/// Read in place: the room's fold is cached, and the watches that ask this
+/// every few seconds for every teammate would otherwise copy every line the
+/// room holds each time.
 pub fn roster(log: &Log) -> Vec<Persona> {
-    personas(&log.load(&StreamId::Room))
+    log.read(&StreamId::Room, personas)
 }
 
 pub fn personas(events: &[Value]) -> Vec<Persona> {
@@ -532,6 +626,13 @@ fn job_from_event(event: &Value) -> Option<ScheduledJob> {
             .get("lastPost")
             .and_then(|post| serde_json::from_value(post.clone()).ok()),
         ended_at: event.get("endedAt").and_then(Value::as_i64),
+        awaiting: event
+            .get("awaiting")
+            .and_then(|whom| serde_json::from_value(whom.clone()).ok()),
+        from_item: event
+            .get("fromItem")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         final_firing: event.get("finalFiring").and_then(Value::as_i64),
         skipped: event
             .get("skipped")
@@ -553,18 +654,20 @@ fn without_of(value: &Value) -> Vec<hotline_contract::Ability> {
 /// since the stream folds by teammate and a line carrying one import would
 /// leave the fold holding one import. Nothing recorded is an empty list.
 pub fn cookie_imports(log: &Log, persona_id: &str) -> Vec<hotline_contract::CookieImport> {
-    log.load(&StreamId::Room)
-        .into_iter()
-        .filter(|event| is_kind(event, "cookie-imports"))
-        .filter(|event| event.get("personaId").and_then(Value::as_str) == Some(persona_id))
-        .filter_map(|event| {
-            serde_json::from_value::<Vec<hotline_contract::CookieImport>>(
-                event.get("imports").cloned().unwrap_or(Value::Null),
-            )
-            .ok()
-        })
-        .next_back()
-        .unwrap_or_default()
+    log.read(&StreamId::Room, |events| {
+        events
+            .iter()
+            .filter(|event| is_kind(event, "cookie-imports"))
+            .filter(|event| event.get("personaId").and_then(Value::as_str) == Some(persona_id))
+            .filter_map(|event| {
+                serde_json::from_value::<Vec<hotline_contract::CookieImport>>(
+                    event.get("imports").cloned().unwrap_or(Value::Null),
+                )
+                .ok()
+            })
+            .next_back()
+    })
+    .unwrap_or_default()
 }
 
 /// Folds one import into the record: the same browser and profile again
@@ -774,6 +877,7 @@ mod tests {
 
     fn persona(id: &str, name: &str) -> Persona {
         Persona {
+            cwd_identity: None,
             node: None,
             id: id.to_string(),
             name: name.to_string(),
@@ -802,6 +906,7 @@ mod tests {
             folders: None,
             computer: None,
             secrets: None,
+            secret_grants: None,
             voice: None,
             session_checkpoints: Vec::new(),
             last_session_id: None,
@@ -899,6 +1004,41 @@ mod tests {
         assert_eq!(log.load(&StreamId::Room), [written]);
     }
 
+    /// Closed messages are kept 30 days until the person says otherwise, a
+    /// whole number of days from 1 to ten years.
+    #[test]
+    fn the_days_closed_messages_are_kept_are_a_setting_with_a_default() {
+        let log = Log::open(
+            std::env::temp_dir().join(format!("hotline-room-keep-days-{}", std::process::id())),
+        );
+        assert_eq!(settings(&log)[INBOX_KEEP_DAYS], DEFAULT_KEEP_DAYS);
+        assert_eq!(
+            normalize_setting(INBOX_KEEP_DAYS, &json!(7)).unwrap(),
+            json!(7)
+        );
+        for bad in [json!(0), json!(MAX_KEEP_DAYS + 1), json!(7.5), json!("7")] {
+            assert!(normalize_setting(INBOX_KEEP_DAYS, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn quiet_turns_an_hour_are_a_setting_with_a_default() {
+        let log = Log::open(
+            std::env::temp_dir().join(format!("hotline-room-quiet-turns-{}", std::process::id())),
+        );
+        assert_eq!(settings(&log)[QUIET_TURNS_PER_HOUR], DEFAULT_QUIET_TURNS);
+        assert_eq!(
+            normalize_setting(QUIET_TURNS_PER_HOUR, &json!(5)).unwrap(),
+            json!(5)
+        );
+        for bad in [json!(0), json!(MAX_QUIET_TURNS + 1), json!(2.5), json!("5")] {
+            assert!(
+                normalize_setting(QUIET_TURNS_PER_HOUR, &bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
     #[test]
     fn pins_are_validated_as_a_setting_and_settled_against_the_team() {
         assert_eq!(
@@ -920,6 +1060,22 @@ mod tests {
             vec!["b".to_string(), "a".to_string()]
         );
         assert_eq!(settled_pins(None, &team), [] as [String; 0]);
+    }
+
+    #[test]
+    fn the_team_order_is_a_list_of_ids_of_any_length_settled_against_the_team() {
+        assert_eq!(
+            normalize_setting(TEAM_ORDER, &json!(["a", "b", "c", "d", "a"])).unwrap(),
+            json!(["a", "b", "c", "d"])
+        );
+        for bad in [json!("a"), json!([1]), json!([""])] {
+            assert!(normalize_setting(TEAM_ORDER, &bad).is_err(), "{bad}");
+        }
+        let team = [persona("a", "A"), persona("b", "B")];
+        assert_eq!(
+            settled_order(Some(&json!(["x", "b", "b", "a"])), &team),
+            vec!["b".to_string(), "a".to_string()]
+        );
     }
 
     #[test]
@@ -1200,6 +1356,8 @@ mod tests {
             last_post: None,
             ended_at: None,
             final_firing: None,
+            awaiting: None,
+            from_item: None,
             skipped: None,
         }
     }

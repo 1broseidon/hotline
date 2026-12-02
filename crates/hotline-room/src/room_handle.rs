@@ -123,6 +123,22 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// effect when the container is next made, and a running computer is
     /// handed the secrets it is granted now.
     async fn computer_settings_changed(&self, _persona_id: &str) {}
+    /// A teammate's change, already durable, took something away from its
+    /// computer: turned it off, took a folder, mount or secret from it, or
+    /// removed the teammate. Its container is stopped (`remake`: removed,
+    /// for what a container records nowhere and for a teammate who is gone)
+    /// before the change is answered, waiting a short while at most; the
+    /// error is for a stop that failed or is still going, in words for the
+    /// person. A room with no computers under it has nothing to stop.
+    async fn computer_taken_away(&self, _persona_id: &str, _remake: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// The error a change to a teammate's computer, folders or secrets
+    /// answers while a stop an earlier change asked for has failed and no
+    /// later try has done it: the container may still have what was taken.
+    fn computer_still_up(&self, _persona_id: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Serializes policy persistence and reattachment across client sockets.
     fn policy_update_lock(&self) -> Arc<tokio::sync::Mutex<()>>;
     async fn agent_auth_start(
@@ -173,6 +189,14 @@ pub trait RoomHandle: Send + Sync + 'static {
     fn invalidate_all(&self) -> Result<(), String>;
     /// Rebuilds a live session from the teammate's current record.
     async fn reattach(&self, persona_id: &str) -> Result<(), String>;
+    /// [`Self::reattach`] left running, for a command that answers once its
+    /// change is saved: answers when the restart is placed behind the
+    /// teammate's start gate, not when the teammate is back, and a restart
+    /// that fails says so on the teammate's session. A room with no session
+    /// to bring back answers as `reattach` does.
+    async fn reattach_soon(&self, persona_id: &str) -> Result<(), String> {
+        self.reattach(persona_id).await
+    }
     /// Every live session: a change to the room's servers reaches all of them.
     async fn reattach_all(&self) -> Result<(), String>;
     async fn prompt(
@@ -182,6 +206,20 @@ pub trait RoomHandle: Send + Sync + 'static {
         reply_to: Option<String>,
         attachments: Option<Vec<hotline_contract::Attachment>>,
     ) -> Result<(), String>;
+    /// [`Self::prompt`], for a line that follows up on an inbox item: the
+    /// teammate is told which of its conversations with a colleague it is
+    /// about. A room that keeps no inbox hears the words alone.
+    async fn prompt_about(
+        &self,
+        persona_id: &str,
+        text: &str,
+        reply_to: Option<String>,
+        about_item: Option<String>,
+        attachments: Option<Vec<hotline_contract::Attachment>>,
+    ) -> Result<(), String> {
+        let _ = about_item;
+        self.prompt(persona_id, text, reply_to, attachments).await
+    }
     fn cancel(&self, persona_id: &str) -> Result<(), String>;
     /// Cuts the main conversation's turn for the person to say something
     /// instead: an answer it was giving a colleague ends as interrupted,
@@ -202,6 +240,13 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// the one a teammate with none stored runs at.
     fn models_efforts(&self, model_id: &str) -> hotline_contract::EffortChoices;
 
+    /// The speed tiers besides Standard a Hotline Agent model offers, by
+    /// the ids a request sends (ChatGPT's listing names them). A room with
+    /// no listings has none.
+    fn models_tiers(&self, _model_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Answers a permission the agent is waiting behind, refusing when there
     /// is nothing left to answer.
     async fn answer_permission(
@@ -216,6 +261,10 @@ pub trait RoomHandle: Send + Sync + 'static {
 
     /// Resumes a pair its message cap paused.
     fn resume_exchange(&self, a: &str, b: &str) -> Result<(), String>;
+
+    /// Answers the card of a teammate paused at its hourly limit on quiet
+    /// turns: Keep going, or Stop until the person next writes to it.
+    fn answer_quiet_pause(&self, persona_id: &str, keep_going: bool) -> Result<(), String>;
 
     /// Answers a `request_human` card, refusing when nothing is waiting.
     fn answer_human(
@@ -286,12 +335,6 @@ pub trait RoomHandle: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// The pairs this teammate is in with a request being answered now, by
-    /// key, for the roster row.
-    fn working_pairs(&self, _persona_id: &str) -> Vec<String> {
-        Vec::new()
-    }
-
     /// Whether one of this teammate's threads other than its DM has a card
     /// waiting on the person, for the roster row.
     fn threads_waiting(&self, _persona_id: &str) -> bool {
@@ -310,13 +353,28 @@ pub trait RoomHandle: Send + Sync + 'static {
         0
     }
 
+    /// How many open items in this teammate's inbox it has not read, for
+    /// the roster row.
+    fn inbox_unread(&self, _persona_id: &str) -> usize {
+        0
+    }
+
     /// The person has seen this teammate's asides.
     fn asides_seen(&self, _persona_id: &str) -> Result<(), String> {
         Err("Asides are unavailable on this room.".to_string())
     }
 
-    /// Loops a colleague into a work thread: a nudge aside, and one answer
-    /// written in the thread.
+    /// Marks one open loop archived from the person's UI.
+    fn loops_dismiss(
+        &self,
+        _persona_id: &str,
+        _id: &str,
+    ) -> Result<hotline_contract::OpenLoop, String> {
+        Err("Open loops are unavailable on this room.".to_string())
+    }
+
+    /// Loops a colleague into a work thread: an item in its inbox, whose
+    /// answer is heard in the thread.
     async fn side_loop_in(&self, _side_id: &str, _persona_id: &str) -> Result<(), String> {
         Err("Side threads are unavailable on this room.".to_string())
     }
@@ -417,7 +475,7 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// written to a tape: the durable line lands when the message is whole.
     fn subscribe_deltas(&self) -> broadcast::Receiver<StreamDelta>;
 
-    fn credential_create(
+    async fn credential_create(
         &self,
         provider_id: &str,
         label: &str,
@@ -665,6 +723,14 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn computer_remove(&self, persona_id: &str) -> Result<(), String>;
     async fn computer_update(&self, persona_id: &str) -> Result<(), String>;
     async fn computer_restart(&self, persona_id: &str) -> Result<(), String>;
+    /// What becomes of the snapshots a computer's move to split mode left.
+    async fn computer_migration_answer(
+        &self,
+        _persona_id: &str,
+        _snapshots: hotline_contract::SnapshotAnswer,
+    ) -> Result<(), String> {
+        Err("This room has no computers.".to_string())
+    }
 
     /// The person's cookies shared with a teammate, a row a site.
     async fn cookie_lends(
@@ -750,6 +816,16 @@ pub trait RoomHandle: Send + Sync + 'static {
         &self,
         _name: &str,
         _value: &str,
+        _used_with: Option<&hotline_contract::UsedWith>,
+    ) -> Result<hotline_contract::SharedSecret, String> {
+        Err("Stored secrets are unavailable on this room.".to_string())
+    }
+    /// Sets or clears a variable's "Used with", and hands every running
+    /// computer granted it the new set.
+    async fn secrets_used_with_set(
+        &self,
+        _name: &str,
+        _used_with: Option<&hotline_contract::UsedWith>,
     ) -> Result<hotline_contract::SharedSecret, String> {
         Err("Stored secrets are unavailable on this room.".to_string())
     }
@@ -774,6 +850,15 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// Arms a teammate's computer to make one passkey, to be stored under
     /// `name` and ticked for that teammate.
     async fn secrets_capture_answer(
+        &self,
+        _answer: hotline_contract::CredentialAnswer,
+    ) -> Result<(), String> {
+        Err("Credential capture is unavailable on this room.".into())
+    }
+    /// A companion phone's answer to a credential card: as
+    /// `secrets_capture_answer`, but it never grants a key the desk already
+    /// holds, only declines, stores a new login or names a new passkey.
+    async fn secrets_capture_answer_from_companion(
         &self,
         _answer: hotline_contract::CredentialAnswer,
     ) -> Result<(), String> {

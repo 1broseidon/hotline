@@ -1,31 +1,93 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext } from "react";
+import { createPortal } from "react-dom";
 import type { PaneKind } from "../../threadKinds";
 import { Avatar } from "../../ui/Avatar";
+import { Band } from "../../ui/Band";
+import type { RosterEntry } from "../../wire";
+import { PillRow, ThreadCrumb } from "../NamePill";
 import { FollowWindow } from "../FollowWindow";
 import { Markdown } from "../Markdown";
+import { Clamped, type FactRows, Facts, SectionRule, SpineHead } from "./Spine";
 
 /*
- * The frame every thread's pane is drawn in (docs/design/thread-panes.html):
- * a head that says what the thread is and what the person is to it, the task
- * or request it was handed, its work as it happens, and what came of it. Each
- * kind's pane is these parts in its own order; none of them knows the kind.
+ * The frame every thread's pane is drawn in (docs/design/thread-panes.html),
+ * on the pane's one skeleton (./Spine.tsx): a head that says what the thread
+ * is and how it stands, the task or request it was handed, its work as it
+ * happens, and what came of it. Each kind's pane is these parts in its own
+ * order; none of them knows the kind.
  */
 
 /**
- * The band's heading on a pane of its own: the kind, glyph and word, in the
- * place the state used to stand, with the dot saying the state (beating while
- * it runs, quiet once it rests, red when it failed). The band's instrument
- * already says how long and how much, so the word is the kind, and the state
- * is kept for a reader in the heading's name.
+ * Where a thread stands when it is open in the conversation's place (owner's
+ * answer 3, 2026-11-29): the menu's place for its verbs (End thread, Loop in…, Stop), under the menu's tree
+ * while the menu is open. With the menu closed the verbs stay in the band.
  */
-export function BandKind({ kind, live, tone, state }: { kind: PaneKind; live: boolean; tone?: "done" | "quiet" | "failed" | undefined; state: string }) {
+export const ThreadPlace = createContext<{ verbs: HTMLElement | null }>({ verbs: null });
+
+/** Whose thread is on screen, as `ThreadPage` says it: the face in the band's pill. */
+export const ThreadNamed = createContext<{ entry: RosterEntry } | null>(null);
+
+/** A thread's standing as the pill says it under its title, from the word the pane gives its state. */
+const STANDING: Record<string, string> = { live: "Open", closed: "Ended", earlier: "Earlier" };
+export const standingOf = (state: string): string => STANDING[state] ?? `${state[0]?.toUpperCase() ?? ""}${state.slice(1)}`;
+
+/**
+ * A thread's band in the conversation's place, floating as the
+ * conversation's is: the pill centred as a crumb, the teammate's face and
+ * name the way back to the conversation, then the thread's title and where
+ * it stands (`ThreadCrumb`), and at the right its verbs (`children`, wherever the menu keeps
+ * them), clear of the count key that stands over its right end (MenuKey).
+ * The kind's word stays the band's heading for a
+ * reader, unseen, since the pill says it.
+ */
+export function ThreadBand({
+	title,
+	kind,
+	state,
+	standing,
+	onBack,
+	children,
+}: {
+	/** What the thread is called: its task, a call's title, who a pair is with. */
+	title: string;
+	kind: PaneKind;
+	state: string;
+	/** Where it stands, said under its title; else the state's own word. */
+	standing?: string | undefined;
+	onBack(): void;
+	children?: ReactNode;
+}) {
+	const place = useContext(ThreadPlace);
+	const named = useContext(ThreadNamed);
+	const said = standing ?? standingOf(state);
 	return (
-		<h2 className="flex min-w-0 flex-1 items-center gap-2 truncate pl-1 font-mono text-sm font-medium text-ink" aria-label={`${kind.word}, ${state}`}>
-			<span aria-hidden="true" className={`run-dot ${live ? "beat" : ""}`} data-tone={live ? "live" : (tone ?? "done")} />
-			<span className="band-kind truncate">
-				{kind.glyph !== "" && <span aria-hidden="true">{kind.glyph} </span>}
-				{kind.word}
-			</span>
+		<Band floating>
+			<PillRow
+				left={<BandKind kind={kind} state={state} unseen />}
+				pill={
+					<ThreadCrumb
+						entry={named?.entry}
+						title={title}
+						standing={{ text: said, tone: said === "Needs you" ? "needs" : said === "Failed" ? "danger" : undefined }}
+						onBack={onBack}
+					/>
+				}
+				right={place.verbs === null ? children : createPortal(children, place.verbs)}
+			/>
+		</Band>
+	);
+}
+
+/**
+ * The band's heading on a page: the kind's word alone, starting on the text
+ * edge; on a thread, for a reader only (`unseen`), the crumb saying the
+ * thread's title and where it stands. The state is kept for a reader in the heading's
+ * name.
+ */
+export function BandKind({ kind, state, unseen = false }: { kind: PaneKind; state: string; unseen?: boolean }) {
+	return (
+		<h2 className={unseen ? "band-kind sr-only" : "band-kind min-w-0 flex-1 truncate pl-1 font-mono text-sm font-medium text-ink"} aria-label={`${kind.word}, ${state}`}>
+			{kind.word}
 		</h2>
 	);
 }
@@ -34,71 +96,66 @@ export function BandKind({ kind, live, tone, state }: { kind: PaneKind; live: bo
 export type From = { personaId: string; name: string; hash?: string | undefined };
 
 /**
- * Under the band, on every thread's pane: the title, then one line of facts
- * joined by " · ", empty ones left out, led by the kind's own fact where it
- * has one ("Read only", "Started by Poe"). The band says the kind
- * ([`BandKind`]) and keeps the state and the keys.
+ * Under the band, on every thread's pane: the state line (`StateLine`), then
+ * at most three facts as rows of a label and its value; on an inbox item, its
+ * title on the text edge over them (a thread's is its band's pill). Spacing,
+ * not a hairline, closes the head.
  */
-export function PaneHead({
-	kind,
-	family,
-	title,
-	meta = [],
-}: {
-	kind: PaneKind;
-	/** Said in place of the kind's own fact: a job's "Loop", a run's nothing. */
-	family?: string | undefined;
-	title: string;
-	meta?: ReadonlyArray<string | false | null | undefined>;
-}) {
-	const facts = [family ?? kind.family, ...meta].filter((part): part is string => typeof part === "string" && part !== "");
+export function PaneHead({ title, line, facts = [] }: { title?: string; line: ReactNode; facts?: FactRows }) {
 	return (
-		<header className="pane-head">
-			<h3 className="pane-title selectable">{title}</h3>
-			{facts.length > 0 && <p className="pane-meta selectable">{facts.join(" · ")}</p>}
-		</header>
+		<>
+			<SpineHead title={title} state={line} />
+			<Facts rows={facts} />
+		</>
 	);
 }
 
 /**
  * What the thread was handed, and by whom: a subagent's task, a handoff's
- * request. Three lines of it, with Show all only when there is more.
+ * request, an item's message, the inbox message a work thread was picked up
+ * from, which `onOpen` opens in the pane. Its words at reading size on a
+ * rule, real bullets where it has a list; six lines of it, with Show all
+ * only when there is more (`Clamped`).
  */
-export function TaskCard({ eyebrow, from, text }: { eyebrow: string; from?: From | undefined; text: string }) {
-	const body = useRef<HTMLParagraphElement>(null);
-	const [open, setOpen] = useState(false);
-	const [clipped, setClipped] = useState(false);
-	// Measured while clamped, and again when the pane's width moves the lines.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: new words are new lines to measure.
-	useLayoutEffect(() => {
-		const el = body.current;
-		if (el === null || open) return;
-		const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const resized = new ResizeObserver(measure);
-		resized.observe(el);
-		return () => resized.disconnect();
-	}, [text, open]);
+export function TaskCard({
+	eyebrow,
+	from,
+	text,
+	aside,
+	onOpen,
+}: {
+	eyebrow: string;
+	from?: From | undefined;
+	text: string;
+	/** Said at the rule's end in place of the face: an item's who and what. */
+	aside?: ReactNode;
+	/** Opens what the words came from, by "Open ›" at the rule's end: a work thread's message. */
+	onOpen?: (() => void) | undefined;
+}) {
 	return (
 		<section className="pane-task" aria-label={eyebrow}>
-			<p className="pane-task-head">
-				<span className="eyebrow">{eyebrow}</span>
-				{from !== undefined && (
-					<span className="pane-task-from">
-						<Avatar id={from.personaId} name={from.name} size={16} hash={from.hash} />
-						from {from.name}
-					</span>
-				)}
-			</p>
-			<p ref={body} className="pane-task-body selectable" data-open={open || undefined}>
-				{text}
-			</p>
-			{clipped && (
-				<button type="button" className="pane-task-more" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-					{open ? "Show less" : "Show all"}
-				</button>
-			)}
+			<SectionRule
+				title={eyebrow}
+				aside={
+					<>
+						{aside ??
+							(from !== undefined && (
+								<span className="pane-task-from">
+									<Avatar id={from.personaId} name={from.name} size={16} hash={from.hash} />
+									{from.name}
+								</span>
+							))}
+						{onOpen !== undefined && (
+							<button type="button" className="pane-task-open" title="Open the message" onClick={onOpen}>
+								Open ›
+							</button>
+						)}
+					</>
+				}
+			/>
+			<Clamped className="spine-said" watch={text}>
+				<Markdown text={text} />
+			</Clamped>
 		</section>
 	);
 }
@@ -130,15 +187,12 @@ export function LiveStream({
 	);
 }
 
-/** What came of the work, closing the stream: an eyebrow ("Result · sent to Poe"), and the words. */
+/** What came of the work, closing the stream: a section ("Result", how long at the rule's end), and the words on a rule. */
 export function ResultCard({ eyebrow, aside, text }: { eyebrow: string; aside?: string | undefined; text: string }) {
 	return (
 		<section className="pane-result" aria-label={eyebrow}>
-			<p className="pane-result-head eyebrow">
-				<span>{eyebrow}</span>
-				{aside !== undefined && <span>{aside}</span>}
-			</p>
-			<div className="pane-result-body selectable">
+			<SectionRule title={eyebrow} count={aside} />
+			<div className="spine-said selectable">
 				<Markdown text={text} />
 			</div>
 		</section>

@@ -47,6 +47,9 @@ hotline-mcp = { path = "../hotline-mcp" }
 hotline-voice = { path = "../hotline-voice" }
 hotline-browser-core = { path = "../hotline-browser-core" }
 rig.workspace = true
+# Directory handles for writing skills into a workspace the teammate can
+# change, so a link it planted cannot lead a desk write outside it.
+cap-std = "4.0.3"
 gethostname = "1.1"
 portable-pty = "0.9"
 async-trait = "0.1.92"
@@ -62,9 +65,10 @@ futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 uuid = { version = "1.26.0", features = ["v4", "serde"] }
 # Pinned: these features are the SDK's own "unstable", and a minor release
-# may change them. They expose turn token counts, session fork capability,
-# and v1 authentication methods (still feature-gated despite protocol stability).
-agent-client-protocol = { version = "=2.0.0", features = ["unstable_end_turn_token_usage", "unstable_session_fork", "unstable_auth_methods"] }
+# may change them. They expose turn token counts and the session fork
+# capability. Authentication methods are stable in the schema this pins and
+# need no feature.
+agent-client-protocol = { version = "=5.6.1", features = ["unstable_end_turn_token_usage", "unstable_session_fork"] }
 # `compat` bridges ACP futures-io; `io` streams staged computer uploads.
 tokio-util = { version = "0.7", features = ["compat", "io"] }
 # Keep TLS explicit rather than inheriting it from Rig. Computer file uploads
@@ -80,6 +84,8 @@ psl = "2.1"
 # extraction), and only extracting needs a decoder, so zopfli stays out.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = "0.4"
+# An npm agent from the registry runs only at an exact version.
+semver = "1"
 flate2 = "1"
 bzip2 = "0.6"
 # Canonical paths without Windows' \\?\ prefix, for paths a person or a message will show.
@@ -104,7 +110,10 @@ ring = "0.17"
 snow = "0.10"
 rcgen = "0.14"
 tokio-rustls = "0.26"
-hyper = { version = "1", features = ["server", "http1"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+# The desk shell's key proxy checks an upstream against the web roots built
+# into the binary, never the machine's own store (`keyproxy`).
+webpki-roots = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 if-addrs = "0.14"
@@ -135,6 +144,20 @@ hex = "0.4"
 # a ceiling below that, so an attached picture is decoded and shrunk before
 # it is inlined. Only the formats a phone or a screenshot produces.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# A teammate's face without an image provider: DiceBear's styles, drawn on
+# this machine from a recipe. Both crates are release candidates, so they are
+# pinned exactly. Only styles whose artwork is CC0 1.0 are enabled (each
+# style's licence is in the crate's LICENSE.md and the style's `meta`), so
+# nothing has to be credited where a picture is shown; deny.toml says so.
+dicebear-core = "=11.0.0-rc.2"
+dicebear-styles = { version = "=11.0.0-rc.3", default-features = false, features = [
+    "moods",
+    "pixelbot",
+    "sprouts",
+] }
+# DiceBear answers SVG and a kept picture is a PNG. No text or fonts: none of
+# the enabled styles writes text, and a system font lookup is not wanted.
+resvg = { version = "0.50", default-features = false }
 
 # `test-util`: a test whose time the code controls runs on a paused clock, so
 # waiting out a 30 s token lifetime or a 10 s deadline costs nothing.

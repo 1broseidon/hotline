@@ -192,6 +192,10 @@ pub enum SubagentReport {
         child: String,
         status: SubagentStatus,
     },
+    /// The subagent is over and its harness never said how: Antigravity's,
+    /// which it stops sending steps of and never ends. Neither done nor
+    /// failed nor stopped.
+    Unsaid { child: String },
 }
 
 #[derive(Clone, Debug)]
@@ -323,12 +327,24 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// Rows the agent writes into the conversation with no turn open, which
+    /// the session writes onto the tape as they come and nothing more: no
+    /// turn, no wake, no working state. An ACP agent's compaction between
+    /// turns is the one: taken as a turn, its note cut the compaction short
+    /// and the agent took the note up as a request (`driver/acp/compaction.rs`).
+    /// A driver whose agent writes nothing outside a turn answers `None`.
+    fn subscribe_asides(&self) -> Option<mpsc::UnboundedReceiver<Update>> {
+        None
+    }
+
     /// Lines the agent is to be woken with between turns: a command a turn
     /// of its left running ended on its own. The session takes each as a
     /// turn of its own, queued behind any in flight. Subscribing is what lets
     /// the driver leave commands running past a turn, so only the session
     /// that can be woken does; a driver that never leaves one answers `None`.
-    fn subscribe_wakes(&self) -> Option<mpsc::UnboundedReceiver<String>> {
+    fn subscribe_wakes(
+        &self,
+    ) -> Option<mpsc::UnboundedReceiver<crate::session::jobs::ProcessReturn>> {
         None
     }
 
@@ -367,6 +383,20 @@ pub trait Driver: Send + Sync {
         reach: Reach,
     ) -> mpsc::Receiver<Update>;
 
+    /// Runs one turn on a line of Hotline's own rather than the person's:
+    /// work that came back, or a line that only wakes the agent. Nobody is
+    /// waiting on a reply, so an agent that answers it with nothing has ended
+    /// the turn rather than failed it. A driver that cannot tell an answer of
+    /// nothing from a failed one runs it as any line, which is the default.
+    async fn prompt_unasked(
+        &self,
+        text: String,
+        attachments: Vec<Attachment>,
+        reach: Reach,
+    ) -> mpsc::Receiver<Update> {
+        self.prompt(text, attachments, reach).await
+    }
+
     /// Runs the turn that just failed again, for the person's Retry. The
     /// words and attachments are the line that started it, already on the
     /// tape. A driver that keeps its own history re-runs it without adding
@@ -386,6 +416,20 @@ pub trait Driver: Send + Sync {
     /// the message in its queue. This never means Stop.
     fn steer(&self, _text: String, _attachments: Vec<Attachment>) -> bool {
         false
+    }
+
+    /// Hands the current activity a line of Hotline's own for the model to
+    /// read at its next step, without interrupting it: nothing running is
+    /// cut short and nothing queued is skipped. False means the activity
+    /// already ended or this driver has no such channel; the line is dropped.
+    fn note(&self, _text: String) -> bool {
+        false
+    }
+
+    /// Offers a note to an activity the agent started itself. A refusal is
+    /// final: this is never a reason to send a new prompt.
+    async fn note_unprompted(&self, text: String) {
+        self.note(text);
     }
 
     /// Input admitted just before a failed activity closed, but never used in a request.

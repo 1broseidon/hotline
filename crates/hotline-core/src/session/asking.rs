@@ -23,11 +23,9 @@ impl Room {
             let Some(wait) = self.take_collaboration_wait(request_id, persona_id) else {
                 return Err("That request is no longer waiting for an answer.".to_string());
             };
-            let Some((decision, option_name)) =
-                peers::collaboration_decision(option_id, &wait.caller_name)
-            else {
+            let Some((decision, option_name)) = peers::collaboration_decision(option_id) else {
                 self.write_collaboration_decision(&wait, "expired", "Invalid answer");
-                let _ = wait.sender.send(peers::CollaborationDecision::Deny);
+                let _ = wait.sender.send(peers::CollaborationDecision::Expired);
                 return Err("That collaboration card has no such answer.".to_string());
             };
 
@@ -39,7 +37,7 @@ impl Room {
                 || wait.sender.is_closed()
             {
                 self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-                let _ = wait.sender.send(peers::CollaborationDecision::Deny);
+                let _ = wait.sender.send(peers::CollaborationDecision::Expired);
                 return Err("That request is no longer waiting for an answer.".to_string());
             }
 
@@ -54,12 +52,12 @@ impl Room {
                     || wait.sender.is_closed()
                 {
                     self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-                    let _ = wait.sender.send(peers::CollaborationDecision::Deny);
+                    let _ = wait.sender.send(peers::CollaborationDecision::Expired);
                     return Err("That request is no longer waiting for an answer.".to_string());
                 }
                 if let Err(error) = self.allow_sender(&wait.target_id, &wait.caller_id) {
                     self.write_collaboration_decision(&wait, "expired", "Grant failed");
-                    let _ = wait.sender.send(peers::CollaborationDecision::Deny);
+                    let _ = wait.sender.send(peers::CollaborationDecision::Expired);
                     return Err(error);
                 }
             }
@@ -107,6 +105,7 @@ impl Room {
             request_id,
             title,
             options,
+            from_item,
             ..
         } = card
         else {
@@ -127,6 +126,7 @@ impl Room {
                 options,
                 decision: Some(option_id.to_string()),
                 decided_option_name,
+                from_item,
             },
         );
         Ok(())
@@ -195,6 +195,10 @@ impl Room {
             matches!(home.kind, ThreadKind::Side | ThreadKind::Call).then_some(home.key.as_str());
         self.link_handoff_human(work, &action_id)?;
         let informational = question.is_some();
+        // Only a `request_human` card takes the person's typed words as its
+        // answer; every card with a question asks a yes or a no.
+        let typed_answer = question.is_none();
+        let desk_only = action_id.starts_with(INBOUND_SOURCE_CARD);
         if let Some(question) = question {
             let mut questions = lock(&self.voice_questions);
             questions.retain(|_, question| question.capability.is_current());
@@ -215,8 +219,13 @@ impl Room {
                 delivers: Some(true),
                 expires_at: Some(ts + i64::from(hours) * 60 * 60_000),
                 thread: work.map(str::to_string),
+                desk_only: desk_only.then_some(true),
+                from_item: self.prompted_by(home),
+                typed_answer: typed_answer.then_some(true),
             },
         );
+        // A card only the desk answers is told to the phone as news, with no
+        // keys on the notification that would only be refused.
         self.push.notify_in(
             Some(&if home.kind == ThreadKind::Call {
                 ThreadId::dm(persona_id)
@@ -226,7 +235,7 @@ impl Room {
             &self.needs_you(persona_id),
             &reason,
             persona_id,
-            Some(crate::push::Waiting::Human {
+            (!desk_only).then(|| crate::push::Waiting::Human {
                 action_id: action_id.clone(),
             }),
         );
@@ -496,9 +505,12 @@ impl Room {
         });
     }
 
+    /// Only the cards still live are read, never the whole tape: this runs
+    /// on every stop, and a chapter's swap is a stop under a waiting line.
     fn expire_open_cards(&self, persona_id: &str, expiring: impl Fn(&Value) -> bool) {
         let home_cards: Vec<_> = self
-            .tape(persona_id)
+            .log
+            .live_cards(&StreamId::Tape(persona_id.to_string()))
             .into_iter()
             .filter(|event| event["from"]["kind"] != "call" && expiring(event))
             .collect();
@@ -524,6 +536,9 @@ impl Room {
             delivers,
             expires_at,
             thread,
+            desk_only,
+            from_item,
+            typed_answer,
             ..
         } = card
         else {
@@ -545,6 +560,9 @@ impl Room {
                 delivers,
                 expires_at,
                 thread,
+                desk_only,
+                from_item,
+                typed_answer,
             },
         );
     }
@@ -564,10 +582,20 @@ impl Room {
             .and_then(|(event, home)| Some((serde_json::from_value(event).ok()?, home)))
     }
 
-    /// Every human-action card of the teammate's, with the thread it is on.
+    /// The teammate's `human_action`, `credential_ask` and `cookie_ask`
+    /// cards ([`CARD_KINDS`]) and only those, each with the thread it is on.
+    /// A secret-use, passkey, permission or exchange-pause card is not in
+    /// it: a caller that needs one of those asks the log for its kind (all
+    /// of them are in `KEPT_KINDS`) rather than widening this list unseen.
+    ///
+    /// The tape is asked for those kinds alone ([`CARD_KINDS`]), as the work
+    /// threads and jobs are filtered to them, so the minute's sweep and every
+    /// cookie or credential check read a long tape's cards from its activity
+    /// and not the whole tape.
     pub(super) fn cards_of(&self, persona_id: &str) -> Vec<(Value, ThreadId)> {
         let dm = ThreadId::dm(persona_id);
-        self.tape(persona_id)
+        self.log
+            .of_kinds(&StreamId::Tape(persona_id.to_string()), CARD_KINDS)
             .into_iter()
             .map(|event| {
                 let home = if event["from"]["kind"] == "call"
@@ -589,6 +617,10 @@ impl Room {
     }
 }
 
+/// The cards [`Room::cards_of`] lists: what a person answers by doing
+/// something, by handing a value or by sharing cookies.
+const CARD_KINDS: &[&str] = &["human_action", "credential_ask", "cookie_ask"];
+
 /// Authority held by the core, never reconstructed from card prose or saved flags.
 pub(super) struct Question {
     pub capability: CapabilityLease,
@@ -603,8 +635,29 @@ pub(super) enum Approves {
     InboundSource(Box<crate::contract::InboundSource>),
 }
 
+/// Whether the person's typed words may answer this `human_action` card, as
+/// its "Done" with the words as the note: in a thread a teammate handed over,
+/// a line said while the handoff waits on a card there is that card's answer
+/// (`Room::prompt_side_replying`). Ordinary text is never consent, so this
+/// names the kinds that take words rather than the kinds that do not, and a
+/// kind added later is answered only by its own buttons until it is named
+/// here.
+///
+/// The card says so itself: `typedAnswer` is written `true` where the card
+/// is made, on a `request_human` card alone, which asks the person to do
+/// something and say how it went. Every other card asks a yes or a no, which
+/// a typed "no" must never settle as yes: `ask_question`'s, and the proposals
+/// whose yes writes something (a name, a teammate, an outside source). A
+/// card without the mark, including one written before cards carried it, or
+/// with any other value, is answered only by its buttons.
+pub(super) fn takes_typed_answer(card: &Value) -> bool {
+    card.get("typedAnswer") == Some(&Value::Bool(true))
+}
+
 /// The action-id prefixes of the cards whose yes writes something, so an
 /// answer finds its settlement before the card is superseded.
 const PERSON_NAME_CARD: &str = "person-name:";
 const NEW_TEAMMATE_CARD: &str = "new-teammate:";
-const INBOUND_SOURCE_CARD: &str = "inbound-source:";
+/// A standing outside source's card: answered at the desk only
+/// (`wire/seat.rs`).
+pub(crate) const INBOUND_SOURCE_CARD: &str = "inbound-source:";

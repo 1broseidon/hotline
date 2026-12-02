@@ -12,10 +12,13 @@ impl ChildAgent {
         persona: &Persona,
         launch: &registry::Launch,
     ) -> Result<DriverInfo, String> {
-        let mut command = tokio::process::Command::new(&launch.command);
+        let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)
             .envs(launch.env.iter().cloned())
+            // The readable variables its desk shell is granted: a harness
+            // runs as the person, so it is never handed a protected key.
+            .envs(self.teammate.desk_readable())
             .current_dir(&persona.cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -229,15 +232,19 @@ impl ChildAgent {
     /// the folders the person granted, read-only unless a grant says it may be
     /// changed, for every ACP persona, including records that still carry the
     /// old machine reach value. Runtime ACP mode names never affect this choice.
+    /// The root is the directory the person chose: a link there, or another
+    /// directory than the recorded one, is refused, unless the teammate has
+    /// the whole machine.
     pub(super) fn callback_workspace(
         persona: &Persona,
         capability: Option<CapabilityLease>,
     ) -> Result<Workspace, String> {
-        Workspace::open_with_capability(
+        crate::session::root_opener(persona)(
             PathBuf::from(&persona.cwd),
             Reach::Workspace,
             PathBuf::from(&persona.cwd).join(".hotline-tool-output"),
             persona.folders.as_deref().unwrap_or_default(),
+            crate::session::bound_identity(persona),
             capability,
         )
         .map_err(|error| format!("The ACP callback workspace could not be opened: {error}"))
@@ -273,6 +280,12 @@ impl ChildAgent {
         if let Some(previous) = previous {
             let id = SessionId::new(previous.as_str());
             if capabilities.resume {
+                // What the agent says while it reopens the session is no work
+                // it took up by itself: Codex warns here that the session was
+                // recorded under another model, and taken as an activity that
+                // never reports its end, it held the conversation as working,
+                // with its inbox waiting, for five minutes.
+                let reopening = Replay::begin(&self.live.replaying);
                 let resumed = connection
                     .send_request(
                         ResumeSessionRequest::new(id.clone(), cwd.clone())
@@ -281,6 +294,7 @@ impl ChildAgent {
                     )
                     .block_task()
                     .await;
+                drop(reopening);
                 if let Ok(response) = resumed {
                     self.adopt(
                         id,
@@ -348,6 +362,10 @@ impl ChildAgent {
     async fn open_hotline_endpoint(&self) -> Result<(), String> {
         match mcp::server::serve(self.teammate.clone()).await {
             Ok(served) => {
+                // Only an Antigravity step takes what the endpoint answered, so no other's keeps it.
+                if self.backend_id == super::antigravity::ANTIGRAVITY {
+                    lock(&served.used().answers).keep();
+                }
                 *lock(&self.live.hotline_use) = Some(served.used());
                 *lock(&self.live.served) = Some(served);
                 Ok(())
@@ -534,7 +552,18 @@ impl ChildAgent {
         self.live.forget_subagents();
         let mut disposition = Disposition::of(modes.as_ref(), configs.as_deref());
         super::modes::add(&self.backend_id, &mut disposition.modes);
+        // Kept for the agent at Auto: the level is this teammate's launch's.
+        super::efforts::add(&self.backend_id, &mut disposition.configs, None);
         super::models::remember(&self.root, &self.backend_id, &disposition.offer());
+        if let Some(launched) =
+            super::efforts::launched_at(&self.backend_id, lock(&self.launch).as_ref())
+            && let Some(config) = disposition
+                .configs
+                .iter_mut()
+                .find(|config| super::efforts::relaunches(&self.backend_id, &config.id))
+        {
+            config.current_id = Some(launched.to_string());
+        }
         // A mode the launch says, which the session cannot: Cursor's Run
         // Everything is its Agent mode started with --force. A session
         // reopened in another of its modes says that one.
@@ -544,6 +573,7 @@ impl ChildAgent {
         {
             disposition.current_mode_id = Some(launched.to_string());
         }
+        *lock(&self.live.record) = super::briefing::record(&self.root, &self.backend_id, &id.0);
         let mut session = lock(&self.live.session);
         session.id = Some(id.clone());
         session.model_config = disposition.model_config;
@@ -657,11 +687,13 @@ impl ChildAgent {
                     .map(|(id, value)| (id.clone(), value.clone())),
             )
             .filter(|(id, value)| {
-                configs.iter().any(|config| {
-                    config.id == *id
-                        && config.current_id.as_ref() != Some(value)
-                        && config.options.iter().any(|option| option.id == *value)
-                })
+                // A launch effort is already the launch's (`efforts.rs`).
+                !super::efforts::relaunches(&self.backend_id, id)
+                    && configs.iter().any(|config| {
+                        config.id == *id
+                            && config.current_id.as_ref() != Some(value)
+                            && config.options.iter().any(|option| option.id == *value)
+                    })
             })
             .collect()
     }
@@ -698,7 +730,7 @@ impl ChildAgent {
 
     fn apply_configs(&self, configs: &[acp::SessionConfigOption]) {
         let mut session = lock(&self.live.session);
-        apply_configs_to_session(&mut session, configs);
+        apply_configs_to_session(&mut session, &self.backend_id, configs);
     }
 }
 
@@ -726,7 +758,7 @@ async fn connect(
     let task_live = live.clone();
     let task = tokio::spawn(async move {
         let running = Client
-            .builder()
+            .v1()
             .name("Hotline")
             .on_receive_notification(
                 move |notification: RawSessionUpdate, _cx| {
@@ -791,9 +823,10 @@ async fn connect(
 }
 
 /// `session/update` as it comes off the wire, before it is read as one of the
-/// updates the SDK knows. Subagents arrive as ACP's draft subagent updates
-/// (agent-client-protocol#1992), which the SDK does not carry yet, and as
-/// ordinary updates on sessions of their own.
+/// updates the SDK knows. Subagents arrive as ACP's subagent updates
+/// (agent-client-protocol#1992), and from older adapters and Codex's as that
+/// RFD's earlier draft, which the SDK has no type for, and as ordinary
+/// updates on sessions of their own.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, JsonRpcNotification)]
 #[notification(method = "session/update")]
 #[serde(rename_all = "camelCase")]
@@ -801,11 +834,6 @@ pub(super) struct RawSessionUpdate {
     pub(super) session_id: String,
     pub(super) update: Value,
 }
-
-/// `initialize`, with the capabilities the SDK has no field for yet.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, JsonRpcRequest)]
-#[request(method = "initialize", response = acp::InitializeResponse)]
-pub(super) struct RawInitialize(pub(super) Value);
 
 /// A subagent's comings and goings, as the agent announces them on the
 /// session that started it.
@@ -953,8 +981,8 @@ pub(super) fn client_meta() -> acp::Meta {
     meta
 }
 
-fn initialize_request() -> RawInitialize {
-    let request = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+pub(super) fn initialize_request() -> InitializeRequest {
+    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
         // Hotline answers file reads and writes on the agent's behalf
         // so an agent that expects an editor to own the files gets
         // one. Login's PTY is desktop-owned, not an agent terminal tool.
@@ -963,19 +991,19 @@ fn initialize_request() -> RawInitialize {
                 .read_text_file(true)
                 .write_text_file(true))
             .auth(acp::AuthCapabilities::new().terminal(cfg!(unix)))
+            // Subagents shown as sessions of their own, which each become a
+            // run with its own transcript. An agent that does not know the
+            // field keeps showing them as tool calls.
+            .subagents(acp::SubagentCapabilities::new())
+            // ACP's own compaction signal, which says a compaction the agent
+            // runs by itself between turns for what it is (see `compaction`).
+            // An agent that does not know it reports one as a tool call.
+            .session(
+                acp::ClientSessionCapabilities::new()
+                    .compaction(acp::CompactionCapabilities::new()),
+            )
             .meta(client_meta()),
-    );
-    let mut request = serde_json::to_value(request).unwrap_or_default();
-    // Subagents shown as sessions of their own, which each become a run with
-    // its own transcript. An agent that does not know the field keeps
-    // showing them as tool calls.
-    if let Some(capabilities) = request
-        .get_mut("clientCapabilities")
-        .and_then(Value::as_object_mut)
-    {
-        capabilities.insert("subagents".into(), serde_json::json!({}));
-    }
-    RawInitialize(request)
+    )
 }
 
 /// The teammate's granted folders as ACP `additionalDirectories`: absolute
@@ -1073,6 +1101,7 @@ impl Disposition {
                     efforts: None,
                     default_effort: None,
                     fast: None,
+                    speeds: None,
                 })
                 .collect();
             disposition.current_mode_id = Some(state.current_mode_id.0.to_string());
@@ -1125,9 +1154,11 @@ impl Disposition {
                         note: None,
                     });
                 }
-                Some(acp::SessionConfigOptionCategory::ModelConfig)
-                    if is_fast_toggle(&option.id.0, &picker) =>
-                {
+                // Under whatever category the adapter files it: Claude Code's
+                // and older Codex adapters say it is a model setting, Codex's
+                // from 2.x a category of its own (`speed`), which read as no
+                // fast mode at all.
+                Some(_) if is_fast_toggle(&option.id.0, &picker) => {
                     disposition.configs.push(crate::contract::SessionConfig {
                         id: option.id.0.to_string(),
                         name: option.name.clone(),
@@ -1158,6 +1189,7 @@ impl Disposition {
 /// reflected without disturbing a dedicated runtime mode or model picker.
 pub(super) fn apply_configs_to_session(
     session: &mut Session,
+    backend_id: &str,
     configs: &[acp::SessionConfigOption],
 ) {
     let disposition = Disposition::of(None, Some(configs));
@@ -1187,7 +1219,8 @@ pub(super) fn apply_configs_to_session(
         session.info.current_mode_id = None;
         session.info.mode_label = None;
     }
-    session.info.configs = disposition.configs;
+    let before = std::mem::replace(&mut session.info.configs, disposition.configs);
+    super::efforts::keep(backend_id, &before, &mut session.info.configs);
 }
 
 /// A model setting that is fast mode, as the adapters offer it to a client
@@ -1237,6 +1270,7 @@ fn choices_of(select: &acp::SessionConfigSelect) -> Vec<crate::contract::ConfigC
             efforts: None,
             default_effort: None,
             fast: None,
+            speeds: None,
         })
         .collect()
 }

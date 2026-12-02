@@ -269,6 +269,8 @@ fn agent_loop(id: &str, next_at: i64) -> ScheduledJob {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     }
 }

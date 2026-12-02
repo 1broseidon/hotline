@@ -92,6 +92,7 @@ impl Room {
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         });
     }
 
@@ -118,7 +119,12 @@ impl Room {
         true
     }
 
+    /// A line of a call, written as it is said. The person's own is the
+    /// person speaking to the teammate, as a typed line is.
     pub(crate) fn call_said(&self, thread: &ThreadId, persona: &str, line: &Value) {
+        if line["kind"] == "user" {
+            self.heard_from_person(persona);
+        }
         self.threads().write(thread, persona, line);
     }
 
@@ -145,6 +151,8 @@ impl Room {
         _ts: i64,
     ) {
         let Some(room) = self.this() else { return };
+        self.let_go_of_unused_call(thread);
+        self.post_ended_call_inbox(persona);
         let ticket = new_id();
         {
             let mut closings = lock(&self.call_closings);
@@ -196,6 +204,8 @@ impl Room {
                         note: "The calls ended, but I could not prepare their summary. Open the linked calls for the conversation and finished work.".into(),
                         status: crate::contract::ChapterStatus::InProgress,
                         tags: Vec::new(),
+                        loop_updates: Vec::new(),
+                        resolved_loops: Vec::new(),
                     });
                     // A model cannot infer missing work from an interrupted spoken rendition.
                     if !posted.is_empty() && claims_missing_result(&note.note) {
@@ -365,9 +375,13 @@ fn short_call_post(text: &str) -> bool {
             <= 3
 }
 
-/// Finished work belongs in the closing account even when no voice read it aloud.
+/// Finished work belongs in the closing account even when no voice read it
+/// aloud, and so does what a cut says was never heard: a spoken line kept
+/// whole on the thread is not proof it was said to its end.
 fn call_content(event: &Value) -> bool {
-    crate::store::chapters::is_message(event) || event["toolKind"] == "work_result"
+    crate::store::chapters::is_message(event)
+        || event["toolKind"] == "work_result"
+        || event["interrupted"] == true
 }
 
 fn claims_missing_result(note: &str) -> bool {

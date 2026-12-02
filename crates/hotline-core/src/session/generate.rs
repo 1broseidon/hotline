@@ -81,7 +81,10 @@ impl Room {
         let name = image_name(args.name.as_deref(), &args.prompt)?;
         let styled =
             imagegen::styled(args.style.as_deref(), &args.prompt, args.aspect, persona_id)?;
-        self.may_send(thread)?;
+        let attach = self.attach_to_answer(thread);
+        if attach.is_none() {
+            self.may_send(thread)?;
+        }
         let persona = self.persona(persona_id)?;
         let settings = crate::room::try_settings(self.log())?;
         let spending: SpendingSettings = serde_json::from_value(
@@ -97,6 +100,7 @@ impl Room {
             persona.reach.unwrap_or_default(),
             self.log.root().join("tool-output").join(persona_id),
             persona.folders.as_deref().unwrap_or_default(),
+            crate::session::bound_identity(&persona),
             capability.clone(),
         )
         .map_err(|error| error.to_string())?;
@@ -117,7 +121,7 @@ impl Room {
             spent_usd,
             subscription,
         } = self
-            .draw_for(&request, capability.as_ref(), Some(&persona))
+            .draw_for(&request, capability.as_ref(), &persona)
             .await?;
         if let Some(capability) = &capability {
             capability.check()?;
@@ -135,11 +139,15 @@ impl Room {
         .await
         .map_err(|_| "The generated image could not be prepared.".to_string())??;
         // Output lands in the workspace whatever else the teammate reaches.
-        let output = Workspace::open_with_capability(
+        // A linked root is refused as the teammate's own tools refuse it; with
+        // whole-machine reach there is no wall for it to move, so it is
+        // followed as before.
+        let output = crate::session::root_opener(&persona)(
             PathBuf::from(&persona.cwd),
             Reach::Workspace,
             self.log.root().join("tool-output").join(persona_id),
             &[],
+            crate::session::bound_identity(&persona),
             capability.clone(),
         )
         .map_err(|error| error.to_string())?;
@@ -149,22 +157,27 @@ impl Room {
                 .await
                 .map_err(|_| "The generated image could not be written.".to_string())?
                 .map_err(|error| error.to_string())?;
-        self.send_file(
-            persona_id,
-            Source::GeneratedImage(file_name),
-            "",
-            capability,
-            thread,
-        )
-        .await?;
+        if attach.is_none() {
+            self.send_file(
+                persona_id,
+                Source::GeneratedImage(file_name),
+                "",
+                capability,
+                thread,
+            )
+            .await?;
+        }
         let mut result = json!({
-            "path": path,
+            "path": hotline_support::plain_path::plain(&path),
             "model": model,
             "costUsd": spent_usd,
             "seconds": started.elapsed().as_secs_f64(),
             "transparent": transparent,
-            "inConversation": true,
+            "inConversation": attach.is_none(),
         });
+        if let Some(instruction) = attach {
+            result["instruction"] = json!(instruction);
+        }
         if subscription {
             result["costUsd"] = Value::Null;
             result["billing"] = json!("subscription");
@@ -173,23 +186,14 @@ impl Room {
     }
 
     /// One image from the room's image providers, the owner's pick first and
-    /// then the fallback, each paid attempt within the spending cap. A
-    /// subscription that fails never falls back to a paid provider.
-    pub(crate) async fn draw(
-        &self,
-        request: &ImageRequest,
-        capability: Option<&CapabilityLease>,
-    ) -> Result<Drawn, String> {
-        self.draw_for(request, capability, None).await
-    }
-
-    /// [`Self::draw`] for a teammate, on the account its model runs on when
-    /// that account's provider draws.
+    /// then the fallback, each paid attempt within the spending cap, on the
+    /// account the teammate's model runs on when that account's provider
+    /// draws. A subscription that fails never falls back to a paid provider.
     pub(crate) async fn draw_for(
         &self,
         request: &ImageRequest,
         capability: Option<&CapabilityLease>,
-        persona: Option<&Persona>,
+        persona: &Persona,
     ) -> Result<Drawn, String> {
         let generators = self.image_generators_for(persona)?;
         let mut spent_usd = 0.0;
@@ -275,20 +279,16 @@ impl Room {
         Err(failure.unwrap_or_else(|| "No connected provider could make this image.".into()))
     }
 
-    /// The providers the room's image settings name, the owner's pick first.
-    pub(crate) fn image_generators(&self) -> Result<ImageSet, String> {
-        self.image_generators_for(None)
-    }
-
-    /// The same, on the teammate's own account for its model's provider.
-    fn image_generators_for(&self, persona: Option<&Persona>) -> Result<ImageSet, String> {
+    /// The providers the room's image settings name, the owner's pick first,
+    /// on the teammate's own account for its model's provider.
+    fn image_generators_for(&self, persona: &Persona) -> Result<ImageSet, String> {
         let settings = crate::room::try_settings(self.log())?;
         let images: ImageSettings = serde_json::from_value(crate::room::normalize_setting(
             "images",
             settings.get("images").unwrap_or(&json!({})),
         )?)
         .map_err(|_| "The room's image settings could not be read.".to_string())?;
-        self.resolve_images(&images, &persona.map(accounts_of).unwrap_or_default())
+        self.resolve_images(&images, &accounts_of(persona))
     }
 
     fn resolve_images(

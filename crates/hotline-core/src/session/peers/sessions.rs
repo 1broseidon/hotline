@@ -92,8 +92,11 @@ impl Room {
     ///
     /// A delivery on a tape that the agent never read is handed to it again,
     /// so an answer that landed as the desk went down is still heard, once.
+    /// Inbox items no turn was offered wake their receivers, and what each
+    /// teammate set aside is offered to it once (`inbox/pick_up.rs`).
     pub(in crate::session) async fn recover_exchanges(self: &Arc<Self>) {
         self.recover_queued_exchanges();
+        self.recover_inbox();
         for persona in room::roster(&self.log) {
             let tape = self.tape(&persona.id);
             for (id, _ts, cause, text) in unheard(&tape) {
@@ -115,12 +118,15 @@ impl Room {
                 }
             }
         }
+        // With all that handed on, what expired while the desk was closed
+        // closes, what each teammate set aside in its inbox is offered to it
+        // once, and the inbox's clock starts.
+        self.inbox_at_start();
     }
 
-    /// What follows every sweep: temporary grants whose leases have gone are
-    /// dropped, and the cards waiting to give one with nobody behind them.
+    /// What follows every sweep: the cards waiting on the person with nobody
+    /// behind them any more are settled.
     pub(in crate::session) fn tidy_grants(&self) {
-        self.peers.prune_grants();
         self.settle_invalid_collaboration();
     }
 

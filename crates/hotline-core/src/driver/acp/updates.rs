@@ -10,7 +10,11 @@
 //! - A CLI under an npm prefix (`…/lib/node_modules/<package>`) is checked
 //!   with that prefix's own `npm view` and updated with its `npm install -g`.
 //!   One under a Homebrew `Cellar` or `Caskroom` is checked with `brew info`
-//!   and updated with `brew upgrade`. A mise shim is followed to the real
+//!   and updated with `brew upgrade`. One under winget's packages on Windows
+//!   is checked with `winget show --versions` and updated with `winget
+//!   upgrade`, by the id its folder names: winget's source trails npm, and a
+//!   CLI told to update itself there refuses and still exits 0. A mise shim
+//!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
 //!   has one (`claude update`, `cursor-agent update`, `opencode upgrade`),
 //!   and compared with the npm package it is published as when there is one.
@@ -21,8 +25,21 @@
 //! - A fetched release is behind when the catalogue names one not on disk
 //!   while an older one is; an update downloads it ([`registry::install`]).
 //!
+//! An update that ran cleanly and left a part at the version it had is said
+//! to have changed nothing, not to have updated.
+//!
 //! A running session keeps the version it started with. Its teammate gets
 //! the new one at its next start, and the screen says so.
+//!
+//! Windows will not replace the file of a program that is running, so there
+//! a CLI's step that fails because the file is in use (a desk helper reading
+//! the plan, a teammate's session on an agent that runs the installed
+//! program, or the person's own terminal) is tried again a few seconds
+//! later, three times in all, and then said in a sentence that says what to
+//! do. Nothing is stopped for it.
+//!
+//! A CLI winget installed whose link is not on PATH is found in winget's
+//! packages folder instead.
 
 use super::registry;
 use crate::contract::{HarnessUpdate, HarnessUpdateState, HarnessUpdates};
@@ -40,12 +57,47 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An install can be large and the line slow, but not this slow.
 const UPDATE_TIMEOUT: Duration = Duration::from_mins(15);
 
+/// How many times a CLI's step is run on Windows while its file is in use,
+/// and how long apart: long enough for a desk helper that runs the CLI for a
+/// moment (the plan's read) to be done.
+const IN_USE_TRIES: usize = 3;
+const IN_USE_WAIT: Duration = Duration::from_secs(5);
+
+/// What a step says, in any case, when Windows would not replace a file that
+/// is in use: Windows' own words and codes (access denied, sharing and lock
+/// violations), winget's "application is currently running" and "file is
+/// being used" codes, and npm's.
+const IN_USE: &[&str] = &[
+    "access is denied",
+    "being used by another process",
+    "currently running",
+    "file is being used",
+    "resource busy or locked",
+    "ebusy",
+    "0x80070005",
+    "0x80070020",
+    "0x80070021",
+    "0x8a150101",
+    "0x8a150103",
+];
+
+/// Whether a step's failure is a file it could not replace because it is in
+/// use.
+fn in_use(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    IN_USE.iter().any(|words| said.contains(words))
+}
+
 /// CLIs that update themselves, and the words that do it.
 const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
     ("cursor-agent", &["update"]),
     ("opencode", &["upgrade"]),
 ];
+
+/// The winget id a CLI is published under, for an install whose link into
+/// winget's packages could not be followed to the folder that names it.
+pub(super) const WINGET_IDS: &[(&str, &str)] = &[("claude", "Anthropic.ClaudeCode")];
 
 /// The npm package a CLI is published as, to read its newest version from
 /// when it was installed some other way.
@@ -75,6 +127,13 @@ pub(crate) trait World: Send + Sync {
     ) -> Result<String, String>;
     async fn refresh_catalogue(&self, root: &Path);
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String>;
+    /// Whether a running program's file cannot be replaced here: Windows.
+    fn locks_running_programs(&self) -> bool;
+    /// `command` in winget's packages folder, for a CLI winget installed
+    /// whose link is not on PATH. Nothing off Windows.
+    fn winget_program(&self, command: &str) -> Option<PathBuf>;
+    /// Lets `how_long` pass.
+    async fn wait(&self, how_long: Duration);
 }
 
 /// This machine.
@@ -100,14 +159,19 @@ impl World for System {
         args: &[String],
         timeout: Duration,
     ) -> Result<String, String> {
-        let child = tokio::process::Command::new(program)
+        // Every check runs `npm view` and `<cli> --version` from the windowed
+        // app, and on Windows `npm.cmd` goes through cmd.exe: a command made
+        // anywhere but `process` would flash a console window for each one.
+        let mut command = crate::process::command(program);
+        command
             .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             // A run that times out is dropped, and dropping it ends the one
             // process it started, by that process's handle.
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        let child = command
             .spawn()
             .map_err(|error| format!("{} could not start: {error}", shown(program)))?;
         let output = tokio::time::timeout(timeout, child.wait_with_output())
@@ -118,9 +182,23 @@ impl World for System {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let said = String::from_utf8_lossy(&output.stderr);
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
+        let last = said
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_string());
+        // winget writes everything to standard output, its errors too
+        // ("Access is denied."), over a progress bar redrawn with `\r`.
+        #[cfg(windows)]
+        let last = last.or_else(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .rev()
+                .map(|line| line.rsplit('\r').next().unwrap_or(line).trim().to_string())
+                .find(|line| !line.is_empty())
+        });
         Err(match last {
-            Some(line) => line.trim().to_string(),
+            Some(line) => line,
             None => format!("{} exited with {}", shown(program), output.status),
         })
     }
@@ -131,6 +209,18 @@ impl World for System {
 
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String> {
         registry::install(root, backend_id).await
+    }
+
+    fn locks_running_programs(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn winget_program(&self, command: &str) -> Option<PathBuf> {
+        registry::winget_program(command)
+    }
+
+    async fn wait(&self, how_long: Duration) {
+        tokio::time::sleep(how_long).await;
     }
 }
 
@@ -299,6 +389,14 @@ pub(crate) enum Method {
         name: String,
         cask: bool,
     },
+    /// Installed with Windows' own package manager. A CLI's own updater
+    /// refuses there ("managed by winget") and still exits 0, and winget's
+    /// source trails npm by a version or two, so both the newest version and
+    /// the update are winget's.
+    Winget {
+        winget: PathBuf,
+        id: String,
+    },
     Own {
         command: PathBuf,
         args: Vec<String>,
@@ -363,6 +461,39 @@ pub(crate) fn method_for(world: &dyn World, command: &str, found: &Path, real: &
             }
         }
     }
+    // winget keeps a package under `…/WinGet/Packages/<id>_<source>/`, with
+    // a link to its program in `…/WinGet/Links`. The folder names the id; a
+    // link that could not be followed still says winget, and the id is then
+    // the one the CLI is known to be published under.
+    let under_winget = |folder: &str| {
+        parts.windows(2).position(|pair| {
+            pair[0].eq_ignore_ascii_case("WinGet") && pair[1].eq_ignore_ascii_case(folder)
+        })
+    };
+    let winget_id = under_winget("Packages")
+        .and_then(|at| parts.get(at + 2))
+        .and_then(|folder| folder.split('_').next())
+        .filter(|id| winget_id_ok(id))
+        .map(str::to_string)
+        .or_else(|| {
+            let linked = found
+                .components()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| {
+                    pair[0].as_os_str().eq_ignore_ascii_case("WinGet")
+                        && pair[1].as_os_str().eq_ignore_ascii_case("Links")
+                });
+            (linked || under_winget("Links").is_some())
+                .then(|| WINGET_IDS.iter().find(|(name, _)| *name == command))
+                .flatten()
+                .map(|(_, id)| (*id).to_string())
+        });
+    if let Some(id) = winget_id
+        && let Some(winget) = world.which("winget")
+    {
+        return Method::Winget { winget, id };
+    }
     OWN_UPDATERS
         .iter()
         .find(|(name, _)| *name == command)
@@ -370,6 +501,34 @@ pub(crate) fn method_for(world: &dyn World, command: &str, found: &Path, real: &
             command: found.to_path_buf(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
         })
+}
+
+/// A winget package id as it may stand on a command line: `Publisher.Name`,
+/// letters, digits, dots, dashes and plus signs, never an option.
+fn winget_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.contains('.')
+        && !id.starts_with('-')
+        && id
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '+'))
+}
+
+/// The newest version `winget show --versions` lists: the first line under
+/// the rule of dashes, the same in every language Windows speaks. A build
+/// that lists none falls back to a `Version: 1.2.3` line.
+fn winget_version(said: &str) -> Option<String> {
+    let mut lines = said.lines().map(str::trim);
+    if lines.any(|line| line.len() >= 3 && line.chars().all(|letter| letter == '-'))
+        && let Some(version) = lines.find(|line| !line.is_empty()).and_then(version_in)
+    {
+        return Some(version);
+    }
+    said.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(label, _)| label.trim().eq_ignore_ascii_case("version"))
+        .and_then(|(_, version)| version_in(version))
 }
 
 /// Whether `path` is a mise shim, which is not the command but mise itself.
@@ -392,7 +551,10 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         behind: false,
         step: None,
     };
-    let Some(found) = world.which(command) else {
+    let Some(found) = world
+        .which(command)
+        .or_else(|| world.winget_program(command))
+    else {
         return part;
     };
     let mut real = world.real_path(&found);
@@ -424,6 +586,23 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
                 .ok()
                 .and_then(|said| brew_version(&said, *cask))
         }
+        Method::Winget { winget, id } => world
+            .run(
+                winget,
+                &args(&[
+                    "show",
+                    "--id",
+                    id,
+                    "--exact",
+                    "--versions",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ]),
+                CHECK_TIMEOUT,
+            )
+            .await
+            .ok()
+            .and_then(|said| winget_version(&said)),
         Method::Own { .. } | Method::Unknown => match (
             PUBLISHED_AS.iter().find(|(name, _)| *name == command),
             world.which("npm"),
@@ -449,6 +628,19 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
                 args: words,
             })
         }
+        Method::Winget { winget, id } => Some(Step::Run {
+            program: winget,
+            args: args(&[
+                "upgrade",
+                "--id",
+                &id,
+                "--exact",
+                "--silent",
+                "--accept-source-agreements",
+                "--accept-package-agreements",
+                "--disable-interactivity",
+            ]),
+        }),
         Method::Own { command, args } => Some(Step::Run {
             program: command,
             args,
@@ -754,6 +946,7 @@ impl Updates {
         root: &Path,
         backend_id: &str,
     ) -> Result<HarnessUpdate, String> {
+        let before: Vec<Part>;
         let (harness, steps) = {
             let mut state = lock(&self.state);
             let Some((harness, entry)) = state
@@ -778,18 +971,39 @@ impl Updates {
             if !fold(&parts).can_update {
                 return Err(format!("{} has nothing to update.", harness.name));
             }
-            let steps: Vec<Step> = parts
+            before = parts.clone();
+            let steps: Vec<(Kind, Step)> = parts
                 .iter()
                 .filter(|part| part.behind || !part.known())
-                .filter_map(|part| part.step.clone())
+                .filter_map(|part| part.step.clone().map(|step| (part.kind, step)))
                 .collect();
             *entry = Entry::Updating(parts);
             (harness.clone(), steps)
         };
         let world = self.world();
+        // Only where a running program's file cannot be replaced, and only
+        // for a CLI's step: everywhere else this is the sequence it was.
+        let locks = world.locks_running_programs();
         let mut failure = None;
-        for step in steps {
+        let mut held = false;
+        for (kind, step) in steps {
             let ran = match &step {
+                Step::Run { program, args } if locks && kind == Kind::Cli => {
+                    let mut tries = 1;
+                    loop {
+                        match world.run(program, args, UPDATE_TIMEOUT).await {
+                            Ok(_) => break Ok(()),
+                            Err(error) if in_use(&error) && tries < IN_USE_TRIES => {
+                                tries += 1;
+                                world.wait(IN_USE_WAIT).await;
+                            }
+                            Err(error) => {
+                                held = in_use(&error);
+                                break Err(error);
+                            }
+                        }
+                    }
+                }
                 Step::Run { program, args } => {
                     world.run(program, args, UPDATE_TIMEOUT).await.map(|_| ())
                 }
@@ -801,7 +1015,42 @@ impl Updates {
             }
         }
         let parts = parts_of(world.as_ref(), root, &harness).await;
-        let entry = if let Some(error) = failure {
+        // A step that exits 0 has not thereby updated anything: a CLI told to
+        // update itself under a package manager says so and exits 0 (Claude
+        // Code under winget, 2026-12-01). A part that was behind, ran its
+        // step and reads the same version as before did not move, and saying
+        // "updated" over the old version would be a lie.
+        let unmoved = failure.is_none().then(|| {
+            before.iter().find_map(|was| {
+                let now = parts.iter().find(|part| part.kind == was.kind)?;
+                (was.behind
+                    && was.step.is_some()
+                    && now.behind
+                    && now.installed.is_some()
+                    && now.installed == was.installed)
+                    .then(|| now.installed.clone())
+                    .flatten()
+            })
+        });
+        let entry = if let Some(Some(version)) = unmoved {
+            Entry::Failed {
+                parts,
+                reason: format!(
+                    "Updating {} changed nothing: it is still {version}.",
+                    harness.name
+                ),
+            }
+        } else if held {
+            // Still in use after every try: a teammate's session on an agent
+            // that runs the installed program, or something outside Hotline.
+            Entry::Failed {
+                parts,
+                reason: format!(
+                    "{} is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.",
+                    harness.name
+                ),
+            }
+        } else if let Some(error) = failure {
             Entry::Failed {
                 parts,
                 reason: format!(

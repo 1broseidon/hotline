@@ -22,11 +22,13 @@ through — Hotline Agent's own tool closures, the in-process MCP server an ACP
 child calls, the file callbacks Hotline performs for that child, the scheduler,
 and the wire.
 
-Two things are deliberately not defended against. The person: whoever holds
+Three things are deliberately not defended against. The person: whoever holds
 the desk token may do anything the desk may do, and the phone seat is a
-smaller fixed set, not a policy engine. And the workspace: a teammate can
+smaller fixed set, not a policy engine. The workspace: a teammate can
 read and change everything in its working directory, including any secret
-the person left there.
+the person left there. And a teammate with whole-machine reach, or a harness
+with its own shell: it is trusted as the person is, since it can change the
+desk's own records (Accepted risks, below).
 
 ## Standing consent
 
@@ -40,11 +42,11 @@ it.
 | --- | --- | --- | --- |
 | Reach | `reach` | `workspace` | Hotline Agent's workspace tools and shell. `workspace`: the working directory is a wall; the shell runs confined (bubblewrap on Linux, Seatbelt on macOS, not offered on Windows) with selected host toolchains read-only, a private `HOME` and scratch, no host environment, and the host network. `machine`: the same tools with no wall. |
 | MCP gateway | `mcpPolicy` | `none` | Each selected server's own capabilities, wherever it reaches. Hotline connects it as the client; it is not inside the shell sandbox. `all` includes servers added later. An imported or invalid policy grants nothing. |
-| Collaboration | `allowedSenders` on the recipient, and the caller's reach | empty | Asking another teammate to use its workspace and tools. A `machine` Hotline Agent caller has this implicitly. A `workspace` caller needs the operator's first-contact decision per direction: a session grant bound to both live leases, or a standing grant recorded by the sender's stable id. Discovery gives any caller a colleague's public profile, never its paths, policies or servers' addresses ([What a colleague sees](#what-a-colleague-sees)). A teammate on a linked desk is never implicit, whatever its reach there: it is granted by its qualified id or decided on the recipient's desk ([Linked desks](#linked-desks-bro-177-adr-0003)). |
+| Collaboration | `allowedSenders` on the recipient, and both teammates' reach | empty | Asking another teammate to use its workspace and tools. Between equals in reach, or down, nothing is asked. A `workspace` caller asking a `machine` recipient needs the person's card each time: Allow for that request, or Always, a standing grant recorded by the sender's stable id until the recipient's access grows. So does any caller without the whole machine asking a recipient on another agent (an ACP harness), whose access Hotline cannot see; that Always also ends when the recipient moves to another agent. Discovery gives any caller a colleague's public profile, never its paths, policies or servers' addresses ([What a colleague sees](#what-a-colleague-sees)). A teammate on a linked desk is never implicit, whatever its reach there: it is granted by its qualified id or decided on the recipient's desk ([Linked desks](#linked-desks-bro-177-adr-0003)). |
 | Background work | `backgroundWork` | `false`, including on older records | Creating its own schedules and loops. Jobs the person creates over the desk wire carry `operatorCreated` and run without it; an agent tool cannot set that flag. |
 | Computer | `computer.enabled` | off | A containerized desktop, `--cap-drop=ALL`, `no-new-privileges`, with the workspace and the teammate's declared mounts bound in. It is a per-teammate capability, not a gateway server, and does not widen reach. Its threads share it through an exclusive lease, below. |
-| Secrets | `secrets` | none | Named values from the operator's store (see below), granted to the teammate and used by whichever shell and browser it has: today, in the environment of every job its computer runs. The computer redacts each value from what its tools answer and nothing returns one. A record from before secrets were the teammate's own keeps the names its computer was granted, read as the teammate's; a name nobody ticked grants nothing. |
-| Extra folders | `folders` | none, including on older records | Folders besides the workspace, each read-only unless `writable`. Under `workspace` reach Hotline Agent's file tools open each through its own cap-std handle and the confined shell binds or allows it (read-only or read-write) at its own path; nothing else outside the wall opens. `machine` reach makes them moot. Hotline's ACP file callbacks honour them the same way; a harness that advertises `additionalDirectories` is handed them, and its own reach stays its own. A computer mounts each at `/home/agent/folders/<name>`, `:ro` unless writable. Set only through `persona.create`/`persona.update`, which refuse `/`, the home directory or anything holding it, Hotline's data directory (other than a teammate's workspace inside it), the teammate's own workspace, overlapping folders and more than 16. |
+| Secrets | `secrets` | none | Named values from the operator's store (see below), granted to the teammate and used by whichever shell and browser it has: in the environment of every job its computer runs, and, for a grant that names its desk shell, of its desk shell's commands, a protected key there as a stand-in its key proxy swaps for the value on the way to the key's service. The computer redacts each value from what its tools answer and nothing returns one. A record from before secrets were the teammate's own keeps the names its computer was granted, read as the teammate's; a name nobody ticked grants nothing. |
+| Extra folders | `folders` | none, including on older records | Folders besides the workspace, each read-only unless `writable`. Under `workspace` reach Hotline Agent's file tools open each through its own cap-std handle and the confined shell binds or allows it (read-only or read-write) at its own path; nothing else outside the wall opens. `machine` reach makes them moot. Hotline's ACP file callbacks honour them the same way; a harness that advertises `additionalDirectories` is handed them, and its own reach stays its own. A computer mounts each at `/home/agent/folders/<name>`, `:ro` unless writable. Set only through `persona.create`/`persona.update`, which refuse `/`, the home directory or anything holding it, Hotline's data directory (other than a teammate's workspace inside it), the teammate's own workspace, overlapping folders and more than 16. Hotline adds one folder of its own to what a teammate's sessions are given, never to the record: its received folder, read-only ([Received files](#received-files-task-467)). |
 | ACP harness | `backendId` other than `hotline` | Hotline Agent | Trust in that harness: its process, tools, configuration and permission policy are its own, outside Hotline's sandbox. Hotline's file callbacks for it stay in the workspace and its granted folders whatever its saved `reach` or advertised mode says. Its runtime mode is shown as *Externally managed*. |
 
 Reach, gateway, collaboration, background work, extra folders and the
@@ -78,7 +80,11 @@ computer counts as `machine` reach for collaboration.
   with the old set refuses its next call, and the restarted session opens
   the new set. A computer records the folders it was made with
   (`HOTLINE_FOLDERS`) and is removed and made again at the next start when
-  they differ, so a folder taken away is no longer mounted.
+  they differ, so a folder taken away is no longer mounted. A folder taken
+  away or made read-only while the computer stays on also stops its
+  running container before the change is answered, whether the teammate is
+  running or not, so no process left in there keeps the old mount (see
+  Policy change below).
 - **What Hotline does not enforce:** whole-machine reach already opens
   everything, so its folders are advice in the preamble. An ACP harness is
   handed the folders as `additionalDirectories` when it advertises them, and
@@ -109,11 +115,143 @@ decision for George, not a bug fix.
   not pretend otherwise.
 - **The workspace is the agent's**, along with `.hotline-home/` inside it and
   the private caches there. Teammates sharing a working directory share
-  those.
+  those. The folder itself stays the one the person chose (H-64), because
+  every tool and the desk's own writers open it again by its path:
+  - **Recorded identity.** When the person sets `cwd` or grants a folder,
+    the desk records which directory it is (`cwdIdentity`, and `identity`
+    on each grant), read from the open handle as `<volume>:<inode>`
+    (`hotline-tools/src/identity.rs`). The volume part outlives a restart
+    where the system keeps a name for the volume: macOS `uuid:` and the
+    volume UUID from `fgetattrlist` (`snapshot:` for a volume mounted from
+    a snapshot, which answers its source's UUID), or for a volume with
+    none (devfs, a FAT disk whose serial is 0, some network shares)
+    `mount:` and the file system and what it was mounted from (`fstatfs`);
+    Linux `fsid:` and `f_fsid` on ext4, which folds its UUID into it,
+    otherwise `dev:` and `st_dev` (btrfs mixes the device number into its
+    `f_fsid`, and xfs derives it from that); Windows the volume serial
+    number and file index from `GetFileInformationByHandle`. A client
+    never sets either. Choosing the same folder again reads it anew.
+  - **Across a restart.** `st_dev` is not kept across one: macOS numbers
+    volumes as it mounts them, and Linux does for loop and device-mapper
+    minors and every btrfs subvolume's anonymous device. The 0.50 betas
+    recorded `dev:ino`, so a restart made every holder refuse the
+    person's folder.
+    A record in a form that does not outlive a restart (`dev:ino`, `dev:`,
+    `mount:`) is rebound by a session start, and written as a new choice
+    is, only when the directory there has the recorded inode and a
+    confined teammate cannot have put it there: no confined teammate could
+    replace it or a folder leading to it (the rule an unbound record is
+    first bound by), or else it is on the volume of the nearest folder
+    above it none could replace, so no link a teammate made led to another
+    volume, and that volume never reuses an inode number (APFS) or the
+    record's device still matches. Until then every other holder compares
+    such a record as before, by the handle's device and inode, and a
+    computer start on one whose inode still matches says to start the
+    teammate first rather than to choose the folder again. A record
+    that outlives a restart is never rebound. The confined shell's own
+    check compares `dev:ino` from `stat` with the handle opened in the
+    same boot, not the record. What this does not tell apart: two
+    volumes with the same UUID or `f_fsid` mounted at once (a cloned
+    disk), and two volumes without a UUID mounted from the same device
+    node at different times; neither can be set up by a confined teammate,
+    which can mount nothing. A volume that gives a removed directory's
+    inode number to a new one (ext4, FAT; never APFS) leaves the weakness
+    `dev:ino` always had there, and a rebind on one adds nothing to it.
+  - **Checked on the handle.** Under workspace reach each holder compares
+    the directory it actually opened, read from its own handle, with the
+    record, and refuses another before it acts: the file tools
+    and `send_file`, generated images and faces (`tools::Workspace`), the
+    skills writer (`skills.rs` `open_skills`), the desk's skill listing
+    and the preamble's index (`skills.rs` `read_workspace`,
+    `computer_entry`), ACP callbacks and `AGENTS.md`. A granted folder that
+    opens as another directory is left out of the tools. The confined
+    shell checks, inside its sandbox and before it writes anything, that
+    the root and each folder at the paths it was granted are still the
+    directories its workspace handle opened, with the system `stat`, and
+    runs nothing otherwise; under bubblewrap that is after the mounts are
+    made, so it binds them. A session start refuses a changed workspace,
+    or a granted folder that is now a link or another directory, before
+    anything is written (`session/workspace_root.rs`).
+  - **The computer.** Its runtime binds the workspace and folders by path,
+    so its start compares each path's directory just before (a workspace
+    not bound yet is not mounted until the teammate has started once), and
+    a computer is not made or started at all while a confined teammate
+    could replace the workspace, a granted folder, or a folder leading to
+    one: the teammate's own writable folder holding its workspace, or
+    another workspace-reach teammate's workspace or writable folder
+    (`overlapping_roots`). Folders are compared by directory identity, not
+    by spelling, so another spelling of the same folder (a case-insensitive
+    volume, a link) is caught, and a folder whose identity cannot be read
+    counts as replaceable. A teammate refused one starts without it and is
+    told why.
+  - **Links.** A working directory that is itself a link is refused under
+    workspace reach (`tools::linked_root`), by ACP callbacks and
+    `AGENTS.md` too; one the person chooses is kept as the folder it leads
+    to. Folders above it may be links, as the person laid them out. Only
+    a teammate given the whole machine keeps following a linked root.
+  - **Binding at a start.** A bound workspace that is missing, unreadable
+    or another directory stops the start before anything is made, and the
+    person chooses it again; it is never made again in its place. A
+    workspace or grant without an identity (a record from before the
+    field, or a new teammate whose folder is not made yet) is bound at its
+    first start only when no confined teammate could replace it or any
+    folder leading to it: no directory holding a step of its path, as
+    spelled or as resolved, is or lies inside a workspace-reach teammate's
+    workspace or writable grant, compared by identity. That is decided
+    conservatively, without crediting the Seatbelt and bubblewrap
+    protections, so a folder inside such a folder is always chosen again.
+    Only then is a missing workspace made. An older grant that is now a
+    link refuses the start until the person grants it again. The binding
+    runs under the policy lock, reads the latest record there, and writes
+    the identity to the record before the session goes on; a newer choice
+    of the same path made meanwhile is what the session uses, and a
+    session that would reach further than the record now allows (a folder
+    taken away or made read-only, whole-machine reach narrowed while it
+    waited) does not start, while a thread's own narrower access stays as
+    it is. Ancestry that cannot be read (a folder there but unreadable, an
+    area whose identity cannot be read) counts as replaceable, never as
+    safe; only a step that is not there at all holds nothing. This keeps
+    every existing teammate whose folders no confined teammate can reach
+    starting on upgrade; requiring every older record to be chosen again
+    instead is George's call.
+  - **The platform layer.** On macOS the Seatbelt profile denies removing,
+    renaming or replacing the workspace, a writable folder, or any folder
+    above one (`file-write-unlink` and `file-write-create` on each literal
+    path), and Seatbelt checks the path a name resolves to, so a link put
+    above a granted path by another teammate opens nothing. bubblewrap
+    binds the workspace as a mount point on a read-only root; a folder
+    above it inside a writable granted folder can still be renamed there,
+    which the identity checks then refuse.
+  - **Residual risk.** A workspace deleted and made again at its path by
+    the person or a tool (a fresh clone) is another directory, so the
+    teammate is refused until the folder is chosen again (the desk's
+    folder picker saves the same folder chosen again for this). On macOS a
+    real directory another teammate moves into place above a granted path
+    after the shell's check is reached by that shell; it holds only what
+    that teammate could already write.
 - **Dispatched side effects survive revocation.** Revocation refuses the
   next call; it cannot recall a remote tool call already in flight or undo
   a file already written.
-- **Platform differences.** Linux has mount, PID and IPC namespaces. macOS
+- **Platform differences.** Linux has mount, PID and IPC namespaces but
+  shares the host's network namespace, so the shell has the network and,
+  with it, the host's abstract Unix sockets, which have no file to leave
+  unmounted: an X11 display (`@/tmp/.X11-unix/X0`, open without a cookie
+  where the server trusts its own user, as GNOME's Xwayland does), a D-Bus
+  bus `dbus-launch` started on one, and through that the Secret Service.
+  From Linux 6.12 (Landlock ABI 6) the launcher puts bubblewrap in a
+  Landlock domain scoped against abstract sockets bound outside it, so a
+  connection to one is refused (`EPERM`) while TCP and the sockets the
+  command binds itself work; the shell's description says which applies.
+  On an older kernel (Ubuntu 22.04's 5.15 and 24.04's 6.8 without the HWE
+  kernel) nothing closes them: seccomp cannot read the address `connect`
+  is given, refusing every `AF_UNIX` socket would break the command's own,
+  and a private network namespace would need pasta or slirp4netns, which a
+  desk cannot count on. Path sockets stay unreachable on every kernel:
+  `/run`, `XDG_RUNTIME_DIR` and the host's `/tmp` (with `.X11-unix`) are
+  not mounted, and the session's addresses (`DISPLAY`, `WAYLAND_DISPLAY`,
+  `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`) are cleared
+  with the rest of the environment. The host's loopback TCP services stay
+  reachable on Linux and macOS alike. macOS
   has default-deny Seatbelt with an enforcement probe, private `TMPDIR`,
   and denied AppleEvents, LaunchServices, launchd and Unix control sockets,
   but no namespaces: root directory names and ancestor metadata can remain
@@ -139,6 +277,63 @@ decision for George, not a bug fix.
 - **The person is asked nothing at call time.** There are no approval cards
   for Hotline Agent's tools and no per-path ACLs. A capability is standing or
   it is absent.
+- **A whole-machine teammate is trusted as the person is.** Grants bind only
+  teammates whose tools stay behind Hotline's wall: workspace reach on
+  Hotline Agent. A teammate with whole-machine reach, or any harness that
+  runs its own shell (an ACP harness, whatever its saved reach), can read and
+  write the desk's own files under the data directory, so nothing Hotline
+  records there binds it: it can read another teammate's inbox and threads on
+  disk, add itself to a colleague's `allowedSenders`, add or widen an inbound
+  source, and on a served desk read the local door's token. The collaboration,
+  inbound and folder grants, the first-contact card and the brake hold for
+  what it asks through Hotline's tools, not for what it does to the files.
+  Give that reach only to a teammate you would trust with the desk itself.
+- **A colleague's item acts with the receiver's reach.** An item is data,
+  fenced and labelled as its sender's words, but a receiver that takes it
+  into work does that work with everything the receiver can reach: a
+  workspace teammate that read a hostile page can ask a whole-machine
+  teammate to act, and the card such a request up in access raises, each
+  time unless the person chose Always, is the only gate, as it is for a
+  request to a teammate on another agent, whose reach Hotline cannot see
+  and so always asks about unless the sender has the whole machine; between
+  equals there is none, and a teammate signed in to a site or given a secret but
+  not the whole machine counts as its peers' equal. Only the
+  person's own lines carry the person's authority, and teammates are told
+  so; that is guidance to the model, not enforcement.
+- **A quiet turn does real work unseen.** A turn the inbox starts, or one
+  work coming back starts or carries on after the reply
+  ([sessions.md](sessions.md#a-quiet-return)), keeps
+  every tool the teammate has, and Hotline Agent has no per-action cards, so
+  shell, files, browser and network run without the person's attention. Its
+  trail is kept on the tape and in the work pane (for a turn that posted,
+  the Inbox section of the path its post's time opens), but a turn that
+  posted nothing draws nothing in the chat, so nothing points the person
+  at it. What it puts in front of the person (a post, a file, a card,
+  a job) says which colleague's message prompted it, in one line, when one
+  item alone woke the turn; a turn several woke
+  names none, and the browser's own cards never do (`docs/design/agent-inbox.md`, What a
+  colleague's message prompted).
+- **Cost has no desk-wide ceiling.** The brake is twelve items and replies
+  per pair, counted afresh when the person says Keep going, or writes to
+  either teammate, in any of its threads, while the two are not paused.
+  Each teammate's main conversation may begin the person's
+  `quietTurnsPerHour` quiet turns an hour (20 by default) before it is
+  paused with a card, but nothing limits a teammate's work threads, its
+  jobs or the desk as a whole, the count starts afresh when the desk
+  restarts, and the Chat budget meters only turns on a model billed per
+  token; a harness on its own account is not counted.
+- **A received file is read-only only behind Hotline's wall.** A file a
+  colleague or an inbound source sends lands outside the receiver's working
+  directory, in its received folder on the desk, granted it read-only
+  ([Received files](#received-files-task-467)). That holds for Hotline
+  Agent under workspace reach and for Hotline's ACP file callbacks. It does
+  not protect a receiver with whole-machine reach or a harness's own tools,
+  which can change or move the file, or copy it into the project, as they
+  can anything; nor against something outside Hotline, or such a teammate,
+  writing into the received folder or the inbox's files on disk. A
+  whole-machine sender can still send anything it can read, and a receiver
+  that copies a file into its project brings whatever it holds there.
+  George's caveat on decision-47, kept for a later pass.
 
 ## Voice calls
 
@@ -193,7 +388,10 @@ reads to the call thread and the teammate's current capability lease; writes,
 MCP calls and shell work run on the call's independently leased clone. The
 front has no direct posting or raw MCP tools. A policy change revokes both
 paths. `validate_call_thread` checks ownership and lifecycle before work or
-cancellation; `work_on_it` refuses a held or non-live call. The clone uses the
+cancellation; `work_on_it` refuses a held or non-live call. Live work waiting
+on another call thread reserves no occupant and keeps its original capability
+generation. Admission rechecks the thread and lease under the same gate that
+starts a call thread; hold, hang-up and Stop withdraw work not yet admitted. The clone uses the
 teammate's own model and harness without steering the home session.
 Its starting prompt is a scrubbed, budgeted slice of the DM and identity, never credentials. Mid-call instruction updates add bounded scrubbed speech, interruption notices, running work and confirmed posts from the same call. Speech-to-speech audio cannot be filtered before it is heard: the identity prompt, tool framing and opt-in live scripted-front regression deck enforce phrasing, rather than a runtime audio filter.
 The work brief includes the whole call transcript, including tools. Hanging
@@ -421,7 +619,11 @@ Some things the person does from the desk are one-shot transfers, not standing
 grants: attaching a file to a prompt, adding a mount, and importing a host
 browser's cookies into a teammate's computer. They use the person's own
 authority through the authenticated desk wire, are gated to owner or local desk authority, and
-add nothing to what the agent may reach on its own. They are not a call-time
+add nothing to what the agent may reach on its own. A companion phone attaches
+only files it uploaded, named by id in `mobile.prompt` and resolved among that
+phone's own uploads; `side.prompt` and `thread.prompt` naming a path on the
+desk are refused it before any handler runs (`attaches_by_path` in
+`wire/seat.rs`). They are not a call-time
 approval prompt, which the standing-consent rule forbids, because the person
 initiates them. Cookie asks below are a separate path: a teammate may ask,
 and only the person's answer shares; the agent has no tool that selects or
@@ -471,7 +673,15 @@ retained-image budget or cleanup, so repeated messages consume additional disk.
 
 The operator keeps three kinds of secret in the vault, each under a name.
 A variable — a GitHub PAT, an npm token, a Stripe test key — is a value
-that becomes an environment variable: `secrets.set {name, value}`. A login
+that becomes an environment variable: `secrets.set {name, value}`. A
+variable may be "Used with" a service: GitHub, OpenAI, Anthropic, or Other
+with an `https` host the person names, from
+`crates/hotline-core/src/vault/services.json`, which gives the origins, the
+header and its schemes, and a short list of paths that mint keys (none for
+Other). A key's start suggests one in the window and the person confirms it
+by storing; it is metadata in the sidecar, set by `secrets.set {usedWith}`
+or `secrets.used_with.set` without the value being read, and a new value
+keeps it. A login
 is one or more sites, a username, a password and optionally a TOTP seed:
 `secrets.login.set`. A passkey is a WebAuthn credential of the teammate's
 own, which is never sent in but made (below). Every record is written to
@@ -486,10 +696,88 @@ require owner or local desk authority. The bounded
 `secrets.capture.answer` flow below also allows the phone seat.
 
 A teammate gets a secret only by the operator ticking its name on that
-teammate, `secrets`, a standing choice like a folder, nothing pre-ticked.
-The grant is the teammate's, not its computer's: whichever shell and
-browser it has uses the one list, and a record from before kept it as
-`computer.secrets`, which is read as the teammate's. `persona.update` changes that set from the desk;
+teammate, a standing choice like a folder, nothing pre-ticked. The grant is
+the teammate's, not its computer's: whichever shell and browser it has uses
+the one list, and a record from before kept it as `computer.secrets`, which
+is read as the teammate's. Each grant in `secretGrants` is readable or
+protected, and may name where it goes (`on`: its computer, its desk shell);
+`secrets` holds the names in step, for a client from before. A readable
+grant is today's grant said plainly: the pane labels it "Readable by this
+teammate's programs", and the teammate's programs can read the value. A
+variable with no "Used with" can only be granted readable, and the pane asks
+before it is; a login or a passkey is never granted readable. The pane says
+"Readable by this teammate's programs", and asks before the tick, wherever
+the value reaches the teammate's programs whatever the grant says: a key used
+with Other, whose replies no reviewed rule checks; a login or passkey for a
+site on this machine (`localhost`, `*.localhost`, 127.0.0.0/8, `::1`) and a
+cookie share for one, since a program of the teammate's own can serve that
+site; and a login or passkey given to a computer that has not shown, at its
+last handing over, that it runs its programs apart from what it is handed
+(legacy, needing an update, or not yet asked). For that last, the list first
+says: "Granting a secret to this computer trusts the teammate and its
+programs: they can read and send out granted variables, passwords, sign-in
+codes and sessions, and can use a granted passkey to sign in." The pane makes
+no other promise about a secret: it says where a key is used, and that a
+login is typed only on its sites (`ui/tests/teammate-secrets.test.tsx`,
+`secret-use.test.tsx`, `cookie-lends.test.tsx`). At upgrade
+every granted variable became readable, so it is handed over where it was
+before. A teammate that runs as the person — whole-machine reach, or any ACP
+harness — can read the desk's data and reach the container runtime, its own
+computer included, so every key it is granted is readable and every grant on
+it carries the label; a key granted to it protected (from before it ran so) is
+never handed over (`session/grants.rs`). A grant with no `on` is its
+computer's: every grant made before the desk shell took secrets stays
+there, and none reaches the desk shell until the person names it there
+(`SecretGrant::reaches`). With a computer the pane offers Computer and Shell
+for a variable; with none, a variable ticked goes to the desk shell, and a
+login or passkey to the desk browser.
+
+On the desk shell (`session/desk_shell.rs`), a readable variable is in the
+environment of each command the teammate's shell runs, confined or whole
+machine, and of an ACP harness when it starts. A key granted protected
+reaches only a confined Hotline Agent shell. Each command gets a stand-in
+for it, made for that command, and `HTTPS_PROXY` naming a proxy user and
+password of its own on the desk's key proxy on `127.0.0.1`
+(`crates/hotline-core/src/keyproxy`, the computer's proxy with run users
+added); the proxy's CA is added, inside the sandbox, to the bundle the
+common clients read (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`,
+`REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `NIX_SSL_CERT_FILE`), and Node
+is told to use the proxy. The proxy refuses a connection without a live
+run's credential and tunnels, unread, every host it holds no key of that
+run's teammate for. For a key's origin it ends TLS with a leaf from a CA
+made when it started, whose key never leaves the process, and opens the
+upstream itself, which must prove its name against the web roots compiled
+into the binary before anything is added. The value goes only in the key's
+header, under one of its schemes, in place of that run's own stand-in;
+another run's stand-in, another teammate's included, stays a string. It
+follows no redirect, writes the stand-in back over the value in replies,
+and refuses a request carrying the key to the service's key-minting paths:
+the routes that make or list keys, add an SSH, GPG or deploy key, mint an
+installation, runner or ephemeral token, or read and write a store of
+secrets (`vault/services.json`). That list is read from the service's
+definition by its id each time the key is handed on, never from what the
+vault kept when it was stored, so a list made longer reaches every key
+stored before it; it covers the computer's own shorter built-in list
+(`vault/services.rs` `the_desks_lists_cover_the_computers_built_in_one`).
+The desk shell's proxy refuses its built-in list whatever the desk sends,
+and the desk's list only adds to it (`keyproxy/tests.rs`
+`the_desks_refuse_list_adds_to_the_built_in_one`).
+A command's stand-ins and proxy user end with it. The grants are read from
+the vault when the teammate's session starts and again whenever a grant or
+a stored value changes, so a revoked key's stand-ins stop working at once,
+in commands still running too; a readable value already in a running
+command stays there. A teammate that runs as the person is never handed a
+protected key on the desk either (`session/desk_shell/tests.rs`,
+`keyproxy/tests.rs`). What remains: a client that ignores the proxy sends
+the stand-in and fails; one with its own roots (Go on macOS, `gh` among
+them, verifies with the system keychain) fails TLS to the key's origin, and
+neither gets the key. No value, stand-in or proxy password is on a command
+line another account could list: on macOS they are `env`'s arguments only
+until it starts the shell, and on Linux bubblewrap reads them from a private
+unlinked file it is handed open (`--args`).
+
+`persona.update` changes the grants from the desk (an older
+client's names are settled into grants, a plain variable readable);
 answering a credential card also ticks its one key for its bound requester. At every grant — session start, reattach, and whenever a stored
 value is replaced or deleted — the desk reads the granted values from the
 vault and hands the computer the whole set through `PUT /secrets` on its
@@ -508,8 +796,130 @@ still read its service's environment, so holding the bearer must never be
 worth a value. The agent is told the names and kinds, in the preamble and
 by `state info`, and told it will never see a value.
 
-A login goes to the computer as a record with its sites, and is typed only
-there. The agent asks `browser fill` for `NAME.username`, `NAME.password`
+What a computer is handed depends on what it proves it is. Before every
+handing over the desk asks `GET /capabilities` with a fresh nonce. A
+computer that says it runs split (0.13 and later, booted with the flags
+only that release is made with) and proves it is protected, and takes
+every grant: a readable variable as readable, a key granted protected with
+its "Used with" and a stand-in's shape, logins and passkeys, a login or
+passkey for a site on the computer itself marked `readable` (the person
+was told so at the tick, and the computer types or signs with one there
+only if it is). The proof is v2, the answer's `protected.v`. A v1 claim of
+split (0.13.0-rc.2 and before), an `attest` that is the HMAC the bearer
+makes over its boot and the nonce, proves nothing: the desk's own asking
+carries the bearer to whatever answers the port, so anything there can make
+it. Such a computer is handed nothing and needs an update, however good its
+attest (`a_v1_claim_of_split_is_handed_nothing_whatever_it_attests`). A v2
+computer (0.13.0-rc.3 on) makes a 32-byte key at each boot and hands it once, to the
+first bearer holder who asks at `POST /capabilities/key` (409 after); the
+desk asks as soon as the computer it started answers, before any session
+is handed it, and keeps the key beside nothing of the container's: in its
+own memory, and in the OS store (`SecretStore`, the one every other secret
+is in) under `computer-attest/<teammate id>`, as the boot it is for and
+the SHA-256 of the bearer it was taken with, never the bearer itself. A
+desk restarted beside a running computer reads it back at its first
+asking, so the computer stays protected and its door is not asked again;
+a record under another bearer's hash (a container made again) or one
+this desk did not write is never used, and is deleted when met. The
+entry is deleted when the computer is removed, hibernated or made again.
+The key is never in the container's settings, an argument, a log, an
+error or `Debug`, and in no file except the desk's own secret store when
+it is served with `--store file`, where every secret is an owner-only
+file under `<data>/secrets`. A store that will not take it
+leaves the key in memory for this run, says so in one line that names
+the teammate and not the key, and costs only the next restart. The desk
+checks an `attest` that is the HMAC under that key of
+`hotline-broker-v2|<boot>|<mode>|<version>|<nonce>`, in constant time. A
+boot it holds no key for is asked once more, and a key taken then
+replaces the one kept; one whose key someone else took first cannot be
+checked, and is handed what a legacy computer is, below, while the kept
+entry stays as it was: only a take that succeeds or the
+computer going changes it, so nothing that merely answers the port can
+erase it. A computer whose key an earlier desk took and did not keep is
+such a boot until it starts again; one left by a desk that never asked
+still hands its key, and is protected at the first asking. After a v2 handing over the desk
+asks once more and keeps the names the computer says it holds but cannot
+keep from its programs (`protected.readable`: loopback logins and
+passkeys, keys used with an "Other" service), which `computer.status`
+gives the pane as `readable`, labelled readable beside what the desk
+knows to be. Trust in a v2 key is first use: a process that held the
+bearer could take it before the desk does. A container made again gets a
+new bearer, which no program of the one it replaces ever saw, and the
+desk takes the key before handing the computer to any session, so only a
+holder of the new bearer on the host (the person's own account, or a
+teammate that runs as them) could take it first. What it does with them —
+keeping them from its jobs, adding a key only to its service's requests —
+is that computer release's claim, documented and tested there; this desk
+claims only that it hands a key to no computer that has not proved it
+supports that. A release before 0.13, with no such door, or one that says
+legacy, is handed exactly what 0.49 handed it: readable variables, logins and
+passkeys, everything readable by its programs as described below, and
+never a key granted protected, which waits on the desk while
+`computer.status` says `needsUpdate`; with nothing waiting it says
+`legacy`, and the pane says that once per teammate. A split computer whose
+key proxy did not start says legacy under its boot's key, as v2, and that
+answer is checked like split before it is handed what a legacy one is. A
+computer that says split but whose `attest` fails — made under another key, for another
+nonce, or over another boot, mode or release than it names — is handed
+nothing at all (`computer/secrets.rs`, `session/tests/computer.rs`). So is
+a container made to split that answers anything but v2, split or legacy:
+a 404 at `/capabilities`, `legacy` under the bearer's older proof, no
+`protected`, or a proof version this desk does not know. Every release
+made to split serves `/capabilities` and answers v2 every time, so that is
+not the computer the desk made, whether or not a key is held, and nothing
+it says steps the desk down to an older proof
+(`a_computer_made_to_split_that_says_plain_legacy_with_no_key_is_handed_nothing`,
+`a_computer_stepped_down_from_v2_is_not_protected_and_is_handed_nothing`).
+A later computer with a v3 proof is, under this desk, one that needs an
+update and is handed nothing: the safe side. What is left is narrower: a
+container made to split that claims v2 split whose boot's key the desk
+cannot get (the key was taken already and the kept entry is lost, or the
+OS store does not answer) cannot be checked, and is unprotected: it is
+handed logins, passkeys and readable variables, never a key granted
+protected, and the pane says to restart it. That is accepted for
+0.50.0-beta.2, because the honest case of it is a keychain entry lost. So is
+one that says split, v1 or v2, from a container this desk did not make to
+split: a release before 0.13, or a tag that is not a release number,
+which the runtime's `hotline.release` label says and nothing inside the
+container can change. Such a container runs everything as one user, so a
+job there can read the bearer, take the port, and answer with any boot,
+an attest of its own and a key door that hands its own key; the desk asks
+it for no key, takes none, and hands it nothing, before checking any
+proof. An honest one says `legacy` or has no door, and is unaffected. Use Cookies follows
+the same answer: a protected computer takes a share through `/sessions`
+(`{sites, cookies, storage}`, storage by origin) into its signed-in
+browser, any other as the saved login it always took.
+
+On a protected computer, Open Browser and a sign-in its broker could not
+finish show the person one site of the signed-in browser, its `/sites/ws`
+in the computer viewer's protocol, never the whole computer. The window on
+this desk reaches it as it reaches the computer's own screen: the
+container's loopback port, with the bearer the desk already hands the
+window for that screen. A window or phone elsewhere reaches it only through
+the remote listener's sealed door `/v2/sites/{persona}/ws`, which an owner
+or companion grant opens, binds the site inside the authenticated Noise
+payload (`{purpose: "sites", personaId, site}`, a host and nothing else),
+opens nothing for a computer that has not proved itself, and carries no
+files (`remote/tests/sealed_network.rs`
+`sealed_sites_door_opens_one_site_of_a_protected_computer_only`). The
+bridge's viewer token for a site opens that one site once. The agent's
+gate in front of the computer is unchanged: it forwards the MCP path alone
+(`computer/gate.rs`), so no agent opens a site's screen. A sign-in to finish
+is listed by its own bearer-only door, `GET /signin/pending`, as `{kind:
+"finish", name, origin, account, since}` (a 404 is none); the desk shows it as one card, for any login policy,
+that opens the site and takes no answer, and folds it away, telling the
+agent, when the computer stops listing it
+(`a_sign_in_to_finish_is_one_card_until_the_computer_clears_it`). After a
+computer's first split boot, `GET /migration` may say snapshots from before
+it are pending; the pane's one upgrade notice asks the person to clean,
+delete or keep them and says once that passwords the computer had before
+may have been read and should be changed, and nothing is sent to the
+computer until they answer (`POST /migration/answer`;
+`the_snapshots_from_before_split_mode_wait_for_the_persons_answer`).
+
+On a computer that does not protect them, which is every computer before
+0.13, the rest of this section is what holds. A login goes to the computer
+as a record with its sites, and is typed only there. The agent asks `browser fill` for `NAME.username`, `NAME.password`
 or `NAME.code` — the six TOTP digits of this moment, computed in the
 container from the seed — by name, in place of text; the computer types it
 into the referenced field only when the page's origin is one of the login's
@@ -561,7 +971,32 @@ computer's own check on every look removes from the authenticator any
 credential that is neither in the delivered set nor minted under an
 approved request of the current arming, so a teammate cannot give itself
 a passkey, keep one made for another site, or keep one after the ten
-minutes. The look that finds the credential minted stores it in the
+minutes. The desk does not take the computer's word for any of it: the
+computer's bearer is readable inside the container, so whatever runs there
+can answer a request or re-arm the computer itself. The desk keeps a
+reported passkey only for the arming it made (the same site and end, not
+one the computer was re-armed with since) and only past the card the person
+approved here: the request it reports must be the one whose card the
+person answered on the tape, with the site and origin the card showed, and
+the approval must be the desk's own, counted only once the computer has
+taken it. The request that reaches the card may be for the armed site, a
+name under it or one it is under, as the computer holds them, but the
+credential must be for exactly the site of the request the person approved,
+and is stored and granted only within the arming's ten minutes as the desk
+counts them: its own deadline, set before the computer is asked to arm, or
+the end the computer answers if that is earlier. The computer's end is kept
+apart, only to tell its replies about this arming from another's, and a
+later one it reports extends nothing.
+One answer is in flight at a time, and a look while it is out changes
+nothing, so an answer the computer refuses leaves nothing approved here.
+Each arming is counted by the desk, and a look that began under one arming
+acts on nothing once it has been cancelled or replaced, so it never ends
+the arming that took its place. A computer that reports an
+approval or a passkey without that, for another site, or for no request at
+all has its arming ended and its card expired, nothing is stored or ticked,
+and the tape says so (`session/tests/computer.rs`
+`a_pane_armed_passkey_without_approval_or_with_another_rp_is_not_stored`).
+The look that finds the credential minted stores it in the
 vault, ticks the name on `persona.secrets` for that teammate —
 the same tick the pane makes for any secret, made for the operator because
 they asked for this passkey for this teammate — hands the computer the set
@@ -575,9 +1010,9 @@ without it and the authenticator drops it on the next look; or delete the
 passkey in the site's own security settings, after which the credential
 the computer holds signs nothing. The desk's floor for a new computer is
 0.9.0, the first release that asks before it mints; a 0.8.x computer mints
-under the arming without asking and the room stores what it minted as
-before, an older one refuses a login record with 400 and has no passkey
-door, and the pane says so and points at Update.
+under the arming without asking, so nothing it mints is stored and the tape
+points at Update, an older one refuses a login record with 400 and has no
+passkey door, and the pane says so and points at Update.
 
 What this enforces: no agent tool reads, sets or grants a secret; a value
 passes host keyring → desk memory → container memory → job environment and
@@ -596,8 +1031,20 @@ cannot be told of a change keeps its set until it is stopped, and the
 teammate's tape says so. A release from before `/secrets` answers 404: the
 teammate starts, the tape names what is not in its shell, and the pane's
 Update is the fix. Network-layer injection, where a proxy adds the header
-and the value never exists in the sandbox, is the stronger follow-up for
-HTTP APIs and is not built.
+and the value never exists where the agent's programs run, is the stronger
+follow-up for HTTP APIs: the desk side of it is the "Used with" above, and
+the proxy is the 0.13 computer's, so a key is protected only when the
+computer supports it, and only for that key's service.
+
+In the desk browser (below), a login is typed by the core itself. From a
+typed password or code to the next page nothing of the page reaches the
+agent: `text`, `links`, a picture, a full-page look, `send_file` with
+source `browser` and `wait_for` are refused until the agent reloads,
+navigates or goes back, or an act takes the page to another address where
+no granted value shows (`mcp/server/tests/desk_browser.rs`
+`no_observation_between_a_desk_secret_fill_and_the_next_page`). A username
+leaves the page readable: it is who signs in, as the pane lists it. Passkey
+arming is offered only on the Mac app, the one desk browser with a signer.
 
 ## The method for a new capability
 
@@ -668,7 +1115,87 @@ capture, scope, tie and revoke a lease but never forge or revive one.
   before the reattach, which takes each teammate's start gate: the one lock
   order is `start_gate -> policy_update_lock`. `Room::reattach_held` takes
   the policy lock again under the gate for its own invalidate and
-  activation, so it waits out an update still being written.
+  activation, so it waits out an update still being written. The wire
+  answers a teammate's change once the invalidate and the append are done,
+  and the reattach goes on after the answer (`Room::reattach_soon`), so the
+  person is told a change is saved only when every handle Hotline gave out
+  on the old record is already revoked (the session's, its threads', its
+  helpers' and its peers' grants), and never waits on a computer being made
+  to be told.
+- **The computer's container.** A change that takes something from a
+  computer that was on stops its container before the answer
+  (`wire/commands/persona.rs` `computer_taken`,
+  `Room::computer_taken_away`): the computer turned off, from the pane or
+  the phone (`mobile.persona_computer`); a granted folder or a declared
+  mount taken away or made read-only; the workspace moved; a secret granted
+  to the computer ungranted, kept off it or made protected after being
+  readable; the teammate coming to run as the person (whole-machine reach,
+  or a move to a harness), which holds back its protected keys. Such a
+  change also restarts a live session, like any narrowing. Turned off, the container is stopped, never removed, so its
+  home, rw layer and bearer stay and turning it on again starts the same
+  one. A folder change's stop is followed at the next start by the remake
+  `HOTLINE_FOLDERS` asks for; the workspace and declared mounts are recorded
+  nowhere, so a change to them removes the container instead (named
+  volumes stay on Docker and Podman; Apple `container` keeps nothing). A
+  deleted teammate's container is removed before `persona.delete` answers.
+  Secrets live in the container's memory and its jobs' environment, which a
+  stop ends; the next start hands the set granted then, read from the
+  record when the handing over begins, not when the start began. The stop
+  is queued on the teammate's container lock after the durable append, and
+  every start of a computer (a session, a thread, a job, a cookie import, a
+  passkey arming) reads the record under that lock
+  (`Computer::ensure_current`), so one that read the teammate before the
+  change either ran first and is stopped after it, or reads the new record:
+  a computer turned off is refused, one changed is made from what it has
+  now. The change's restart is placed only once the stop is queued. The
+  answer waits for the stop twelve seconds at most, under the phone's
+  twenty; on Apple `container` the stop measured 5.2 to 5.4 s, its full
+  five-second grace (`session/tests/real_computer/off.rs`), and Docker's
+  and Podman's grace is ten. A stop still going at twelve keeps its place
+  in the queue, goes on, and the change is answered as saved: an error
+  there would have a phone call a saved change not done, and a retried
+  delete answer that the teammate does not exist. A stop that fails within
+  the wait is the answer's error; a failure at any time is said on the
+  teammate's conversation, and the container is marked so the next start,
+  and every sweep, stops or removes it again first and refuses it while
+  that fails. While it stays marked, any later change that touches the
+  teammate's computer, folders or secrets answers the same error, so a
+  second "off" that finds nothing new to take does not answer clean. The
+  room's sweep counts no teammate whose computer is off as using it, and
+  stops such a container within a minute even while its session runs: the
+  backstop for a desk that went down between the write and the stop, and
+  for containers an older build left running. Cookies lent into a
+  computer that was turned off stay at rest in its stopped container,
+  which nothing runs in, and are taken out at its next start, before the
+  teammate is handed it, if the share has ended or moved by then.
+  What is not covered:
+  1. A desk that goes down between the write and a remove (a moved
+     workspace or a declared mount taken away) leaves the old container
+     with the old workspace or mount for good: nothing records either, so
+     its next start reuses it as it is. Removing the computer from the pane
+     is the way out.
+  2. A secret deleted from the vault or replaced there, rather than
+     ungranted, is handed to a running computer again without a stop, so a
+     job already running keeps the old value in its environment.
+  3. A deleted teammate's container that a crash left behind is never
+     adopted, because the teammate is no longer on the roster, and stays
+     until it is removed by hand. This must not be fixed by sweeping every
+     `hotline-computer-*` container: a development build and the installed
+     app share the runtime, and such a sweep would stop the other's
+     teammates.
+  4. A desk that goes down between the write and the stop, with a folder or
+     a secret taken and the computer staying on, is bounded: a folder is
+     gone at the next start, which makes the container again; a secret is
+     replaced at the next handing over, but jobs already running keep it
+     until the container next stops: the idle sweep, thirty minutes after
+     the teammate last used it, or a restart from its pane.
+  5. A value or file a job already copied out (into the workspace, a
+     granted folder or the network) stays where it went. A stop queued
+     behind a computer still downloading its image waits for the download;
+     the change is answered as saved and the container, which does not
+     exist yet, is stopped as soon as it is made. And at its next boot,
+     before the desk hands it over, a stopped computer runs whatever its
+     own image starts.
 - **Stop.** Advances the generation and the authority and leaves the epoch
   open: old handles, lasting ones included, are permanently dead, a later
   explicit start uses the current policy. A stop also invalidates a
@@ -1211,7 +1738,9 @@ themselves are compiled and linted for Windows from the Mac
     ran out, at the time it would have, so it cannot spell a value out a
     guess at a time. A `screenshot`, a full-page look and `send_file` with
     source `browser` are refused while a value shows on the page outside a
-    masked password field: the page answers its rendered text (with open
+    masked password field, and every read, picture and wait is refused from
+    a typed password or code to the next page (above, Secrets a teammate
+    uses without seeing): the page answers its rendered text (with open
     shadow roots and frames of its own origin) and the value of every field
     but a hidden one and a password field it keeps masked
     (`browser/showing.js`), the core looks for the values in that before
@@ -1549,16 +2078,20 @@ extend; when a change adds a boundary, it adds a row.
 | --- | --- | --- |
 | Finalized device text uses the existing owner/local desk call authority; companions cannot start, commit or subscribe; duplicate commits and mixed input modes are refused; disconnect cancels further input; direct replies stay on the call thread and retain their spoken version, with no new grants or remote STT spend | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler`; `tests/voice/direct.rs` `device_text_uses_the_call_thread_and_preserves_its_spoken_reply`; `voice/room/tests/text.rs` `finalized_text_skips_stt_and_cannot_replay_or_overtake_a_pending_turn`, `text_and_audio_calls_enforce_the_negotiated_mode_and_transcript_bounds`, `canceled_text_is_not_dispatched_and_disconnect_ends_its_bound_call`; `voice/room/tests/budgets.rs` `text_input_keeps_budget_gating_before_dispatch` | — |
 | Agent harness updates are the owner's: a companion can neither list, check nor update them; an update runs only the command that belongs to where the harness is installed, never a guessed package manager | `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`; `driver/acp/updates/tests.rs` `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all` | — |
-| The desk's speech models are installed only when an owner or the desk asks: a companion can neither list, fetch, cancel, remove nor transcribe; an archive that is not the pinned one is deleted before it is unpacked; only a model's own files are taken, whatever paths and links the archive holds; a cancelled download leaves nothing; an installed model is offered and chosen for hearing, a removed one is not; a damaged model is refused before the engine loads it | `wire/tests/owner_handler.rs` `the_desks_speech_models_are_the_owners_through_the_real_handler`; `tests/local_speech.rs` `a_model_is_downloaded_verified_unpacked_offered_and_removed_only_when_the_owner_asks`; `hotline-voice/src/speech/local/tests.rs` `a_damaged_model_is_refused_before_the_engine_could_throw_on_it`, `a_model_is_installed_only_whole_and_under_its_own_name` | — |
-| Running processes: a command still running when the teammate replies ends the turn at once and outlives it; a later turn is told of it and stops it; one that ends on its own wakes the teammate once, and on a live call the front says that turn's reply; a session stop and a grant change kill it; a fifth command is refused naming the four; a process is never waited on and a stop asked for wakes nobody, taking its whole process group; a call goes listening at the reply and is given no progress line while a process runs | `tests/processes.rs` `running_process_a_server_left_running_ends_the_turn_and_a_later_turn_stops_it`, `running_process_that_ends_on_its_own_wakes_the_teammate_once`, `running_process_dies_with_its_stopped_session`, `running_process_dies_when_its_grant_is_revoked`; `running_process_serve_open_and_stop_end_to_end`; `tests/voice/processes.rs` `running_process_that_ends_during_a_call_is_said_on_the_call`, `running_process_a_server_started_on_a_call_leaves_the_call_listening`; `session/jobs.rs` `running_process_a_fifth_command_is_refused_naming_the_four`, `running_process_is_inspected_and_cancelled_later_but_never_waited_on`, `running_process_that_ends_before_its_route_moves_still_wakes_once`; `tests/processes.rs` `process_chip_a_process_is_on_the_session_until_the_person_stops_it`, `process_chip_stop_is_refused_for_a_teammate_that_does_not_hold_it`, `process_chip_output_is_the_latest_of_what_it_wrote`; `wire/tests/seats.rs` `process_chip_only_the_desk_and_the_owner_reach_a_process` | Unix |
+| The desk's speech models are installed only when an owner or the desk asks: a companion can neither list, fetch, cancel, remove nor transcribe; every file is fetched at one commit and pinned by size and SHA-256, and a file that is not the pinned one throws the whole model away; a file is kept only under one of its engine's names, never a path the catalogue or download chooses; a cancelled download leaves nothing; an installed model is offered and chosen for hearing, a removed one is not; a damaged model is refused before the engine loads it | `wire/tests/owner_handler.rs` `the_desks_speech_models_are_the_owners_through_the_real_handler`; `tests/local_speech.rs` `a_model_is_downloaded_verified_offered_and_removed_only_when_the_owner_asks`; `hotline-voice/src/speech/local/tests.rs` `every_offered_model_is_its_engines_files_each_pinned_at_a_commit`; `hotline-voice/src/speech/local/tests.rs` `a_damaged_model_is_refused_before_the_engine_could_throw_on_it`, `a_model_is_installed_only_whole_and_under_its_own_name` | — |
+| Running processes: a command still running when the teammate replies ends the turn at once and outlives it; a later turn is told of it and stops it; one that ends on its own wakes the teammate once, and on a live call the front says that turn's reply; a wake answered with nothing leaves no bubble, no notice and the teammate at rest; a session stop and a grant change kill it; a fifth command is refused naming the four; a process is never waited on and a stop asked for wakes nobody, taking its whole process group; a call goes listening at the reply and is given no progress line while a process runs | `tests/processes.rs` `running_process_a_server_left_running_ends_the_turn_and_a_later_turn_stops_it`, `running_process_that_ends_on_its_own_wakes_the_teammate_once`, `running_process_whose_end_is_answered_with_nothing_leaves_no_bubble`, `running_process_dies_with_its_stopped_session`, `running_process_dies_when_its_grant_is_revoked`; `running_process_serve_open_and_stop_end_to_end`; `tests/voice/processes.rs` `running_process_that_ends_during_a_call_is_said_on_the_call`, `running_process_a_server_started_on_a_call_leaves_the_call_listening`; `session/jobs.rs` `running_process_a_fifth_command_is_refused_naming_the_four`, `running_process_is_inspected_and_cancelled_later_but_never_waited_on`, `running_process_that_ends_before_its_route_moves_still_wakes_once`; `tests/processes.rs` `process_chip_a_process_is_on_the_session_until_the_person_stops_it`, `process_chip_stop_is_refused_for_a_teammate_that_does_not_hold_it`, `process_chip_output_is_the_latest_of_what_it_wrote`; `wire/tests/seats.rs` `process_chip_only_the_desk_and_the_owner_reach_a_process` | Unix |
 | ChatGPT and Copilot sign-ins migrate to the vault without signing out; failed writes preserve plaintext; deletion removes chunks; concurrent refresh spends a token once; missing sign-ins never start device flow | `providers/rig_login/tests.rs` `rig_login_a_0_42_copilot_dir_migrates_to_copilot_json_and_stays_signed_in`, `rig_login_a_failed_copilot_write_keeps_the_0_42_files`, `rig_login_a_0_42_chatgpt_auth_json_keeps_its_tokens`, `rig_login_two_clients_refreshing_at_once_spend_the_refresh_token_once`; `providers/rig_login/tests/vault.rs` `rig_vault_plaintext_auth_becomes_a_reference_on_first_read`, `rig_vault_keychain_failure_keeps_plaintext_and_asks_to_unlock`, `rig_vault_delete_removes_every_chunk`, `rig_vault_abandon_removes_copilot_chunks_and_reference`, `rig_vault_0_42_copilot_migrates_straight_into_the_keychain`, `rig_vault_s1_plaintext_copilot_migrates_into_the_keychain`, `rig_vault_failed_legacy_copilot_migration_keeps_both_files`; `tests/rig_upgrade.rs` `rig_upgrade_a_042_profile_keeps_both_signins_and_leaves_no_plaintext_tokens`; `tests/desk/logins.rs` `rig_vault_deleting_a_login_over_the_wire_removes_its_chunks`; `vault.rs` `a_copilot_login_begins_with_no_record`; `driver/rig/tests.rs` `a_chatgpt_turn_without_a_login_refuses_instead_of_starting_one`, `a_copilot_turn_without_a_login_refuses_instead_of_starting_one` | file-permission failure: Unix; native macOS keychain: manual before release |
 | Workspace reach keeps another project's `.env` out of the read tool and the shell, over the wire, and the ledger says what is offered | `tests/desk/workspace.rs` `workspace_reach_keeps_another_projects_env_out_of_the_tools` | Linux with bubblewrap |
 | Extra folders: granted and checked over the real wire, every refusal leaving the record as it was; in a real Hotline Agent turn a read-only folder is read and not changed, a writable one is changed, a path outside every grant and a link out of a folder are refused, and the confined shell is held the same way; narrowing or removing them over the wire is in force at the next tool call; a teammate without the field reaches none; a folder swapped for a link after it was granted opens nothing; a revoked handle refuses its folders; Seatbelt and bubblewrap grant each folder with its mode; Hotline's ACP callbacks honour the grants and a harness that takes `additionalDirectories` is handed them; a computer mounts them `:ro` unless writable, cannot have them covered by a declared mount, and is made again when the set changes; the preamble names them and who enforces them | `tests/folders.rs` `granted_folders_hold_the_real_tools_and_a_change_takes_them_back`, `a_folder_that_cannot_be_granted_is_refused_and_changes_nothing`; `hotline-tools/src/workspace/tests.rs` `a_granted_folder_is_read_by_absolute_path_and_changed_only_when_writable`, `a_path_outside_every_grant_or_out_through_a_link_is_refused`, `a_folder_swapped_for_a_link_or_never_granted_opens_nothing`, `a_revoked_handle_refuses_its_folders_too`, `whole_machine_reach_keeps_no_folder_wall`; `hotline-tools/src/shell/macos.rs` `granted_folders_are_in_the_profile_with_their_modes`, `granted_folders_are_open_to_the_shell_as_granted`; `hotline-tools/src/shell/linux.rs` `granted_folders_are_bound_with_their_modes_before_the_workspace`, `granted_folders_are_open_to_the_shell_as_granted`; `driver/acp/tests/session_new.rs` `acp_callbacks_honour_granted_folders`, `session_new_hands_the_granted_folders_to_a_harness_that_takes_them`; `computer/tests.rs` `granted_folders_are_mounted_read_only_unless_writable_and_cannot_be_covered`, `a_computer_made_with_other_folders_is_made_again`; `session/tests/preamble.rs` `the_preamble_names_the_granted_folders_and_who_enforces_them` | the shell rows: a Mac, or Linux with bubblewrap |
 | Workspace tools refuse parent paths and a path outside the wall; machine reach resolves them; the overflow directory is the one read outside | `hotline-tools/src/workspace/tests.rs` `parent_paths_are_rejected`, `reaching_the_machine_resolves_absolute_paths_and_parents`, `workspace_reach_can_read_the_teammates_overflow_directory`, `machine_reach_ignores_the_overflow_root` | — |
+| A teammate draws only its own face: `make_face` writes its picture through the policy lock, refuses an unknown style, part, variant or slot and any colour but a `#rrggbb`, refuses over a picture the person chose, and is offered to neither a subagent run nor a voice front, on both drivers | `tests/mcp/faces.rs` `hotline_agent_makes_and_changes_its_own_face`, `an_acp_child_makes_and_changes_its_own_face`; `session/avatar/tests.rs` `only_the_teammates_own_threads_make_its_face`, `make_face_refuses_unknown_names_bad_colours_and_the_persons_choice` | — |
 | A revoked workspace handle refuses reads and writes | `hotline-tools/src/workspace/tests.rs` `a_revoked_workspace_handle_refuses_reads_and_writes` | — |
 | Confined shell: writes inside, refuses writes and reads outside including from child processes, private `/tmp`, private persistent home, no host environment, a home symlink cannot escape, synthetic parents read-only | `hotline-tools/src/shell/tests.rs` `workspace_reach_*`, `workspace_shell_*`, `a_private_home_symlink_cannot_create_files_outside`, `synthetic_parent_directories_are_read_only` | Linux with bubblewrap |
+| Linux: the host's abstract Unix sockets are refused from Linux 6.12 and reported reachable before it; a path socket outside the workspace, `/run`, the host's `/tmp` and the desktop session's variables are not in the shell; TCP and the sockets a command binds itself still work | `hotline-tools/src/shell/linux.rs` `host_unix_sockets_and_the_desktop_session_are_out_of_reach`, `the_shell_keeps_tcp_and_the_sockets_it_makes_itself` | Linux with bubblewrap; the abstract check needs 6.12 and says so when skipped |
 | Linux runtime exceptions expose executables, not neighbours, credentials or a redirected project | `hotline-tools/src/shell/linux.rs` `arbitrary_path_directories_do_not_grant_read_access`, `a_path_program_does_not_expose_its_neighbors_or_symlink_target_directory`, `home_toolchains_are_read_only_and_do_not_expose_credentials`, `redirected_installations_do_not_expose_other_projects` | Linux |
 | macOS: availability requires real enforcement; aliases, symlinks and children cannot reach host data; no host environment or signals; hostile setup symlinks; helper services and control sockets denied; runtime exceptions exclude credentials and neighbours | `hotline-tools/src/shell/macos.rs` `availability_requires_real_enforcement`, `aliases_symlinks_and_children_cannot_access_host_data`, `host_process_environment_and_signals_are_not_available`, `private_scratch_and_hostile_setup_symlinks`, `host_helper_services_and_unix_control_sockets_are_denied`, `home_runtime_exceptions_do_not_include_credentials_or_neighbors`, `redirected_installations_never_grant_the_target` | a real Mac; these fail, not skip, without Seatbelt |
+| A recorded workspace or granted folder survives a restart that renumbers volumes and still names only its directory: the identity of one directory is the same on every open, names a macOS volume by its UUID, and a volume without one by what it was mounted from, never the bare device number; a 0.50 beta's `dev:ino` record still opens what it opened and, with its device changed but its inode the same, is rebound by a start and rewritten for the record and the session, workspace and grant alike, and until then a computer start asks for that start; another directory at the recorded path is refused in either form and the record left as it was; where a teammate may write a folder above it, a link to another volume holding the recorded inode is refused | `hotline-tools/src/identity.rs` `one_directory_has_the_same_identity_on_every_open`, `a_record_in_the_older_form_is_compared_as_before`, `a_volume_without_a_uuid_is_named_by_what_it_was_mounted_from`; `hotline-support/src/file_identity_macos.rs` `a_directory_answers_its_volumes_uuid_and_devfs_none`; `hotline-support/src/file_identity_linux.rs` `the_same_directory_answers_the_same_id_and_procfs_none`; `hotline-tools/src/workspace/tests.rs` `a_record_in_the_older_form_opens_what_it_always_opened`; `session/agent.rs` `a_record_from_before_a_restart_opens_and_is_rewritten`, `another_directory_at_a_recorded_path_is_refused_in_either_form`, `a_record_inside_a_teammates_folder_is_rebound_only_on_its_own_volume`; `session/workspace_root.rs` `a_computer_waits_for_a_start_to_rebind_a_record_from_before_a_restart` | no test restarts a machine: the restart is planted as a device number one off; a FAT disk with serial 0 was checked by hand with `hdiutil` |
+| A workspace stays the directory the person chose: on macOS the confined shell cannot remove, rename or replace its workspace, a writable folder or a folder above one, while everything inside stays changeable; under workspace reach a working directory that has become a link, or another directory than the recorded one (renamed away and remade, or reached through a folder above it renamed and replaced), is refused by the file tools, the shell, the skills writer and readers, ACP callbacks and `AGENTS.md`, a session start and a computer start before any of them acts, and a granted folder remade at its path is left out; a folder above it that is a link is followed; the person's choice records which directory it is and a client cannot set that; a workspace or grant not bound yet is bound and recorded at its first start, under the policy lock and before the session goes on, only when no confined teammate could replace it or a folder leading to it, and a newer choice made meanwhile wins; a bound workspace that is gone is not made again; an older grant that is now a link refuses the start; a computer is not made while its workspace or a folder sits inside a folder a confined teammate may change | `hotline-tools/src/shell/macos.rs` `writable_roots_cannot_be_removed_renamed_or_replaced`, `granted_folders_are_in_the_profile_with_their_modes`; `hotline-tools/src/shell/tests.rs` `the_shell_runs_nothing_in_a_root_changed_after_it_was_opened`, `a_directory_the_shell_cannot_check_refuses_the_launch`; `hotline-tools/src/workspace/tests.rs` `a_working_directory_replaced_by_a_link_is_not_opened_as_the_wall`, `a_changed_root_or_folder_is_refused_before_any_tool_acts`; `session/agent.rs` `a_teammate_whose_workspace_became_a_link_does_not_start_through_it`, `a_teammate_starts_only_in_the_directory_its_record_names`, `a_start_waits_for_a_grant_change_and_the_newer_choice_wins`, `a_start_does_not_go_on_with_access_taken_away_while_it_waited`, `a_threads_own_narrower_access_survives_the_binding`; `skills.rs` `skills_are_written_only_into_the_recorded_workspace`, `skills_are_read_only_from_the_recorded_workspace`; `driver/acp/tests/session_new.rs` `callbacks_and_agents_md_act_only_in_the_recorded_workspace`, `callbacks_and_agents_md_refuse_a_linked_root_unless_the_whole_machine_is_granted`; `computer/tests.rs` `a_computer_is_not_made_on_a_changed_workspace_or_folder`; `session/workspace_root.rs` `a_computer_is_not_started_on_a_changed_workspace`, `a_computer_is_not_made_inside_a_folder_a_teammate_can_change`, `unknown_ancestry_is_never_read_as_safe`; `wire/tests/personas.rs` `a_chosen_working_directory_that_is_a_link_is_kept_as_its_folder` | the Seatbelt test: a real Mac; the shell test: a Mac, or Linux with bubblewrap |
 | macOS network stays available and package downloads land in private caches | `hotline-tools/src/shell/macos.rs` `ip_networking_still_works`, `public_dns_and_https_remain_available`, `package_downloads_use_private_caches` | a Mac and public registries; `--ignored` |
 | Cancellation reaches the sandbox and everything it started; a deadline takes the whole tree; cancelling during sleep cannot run the next statement (50 repetitions) | `hotline-tools/src/shell/tests.rs` `cancellation_reaches_a_started_sandbox_and_its_children`, `a_deadline_takes_the_command_and_everything_it_started`, `cancellation_during_sleep_never_runs_the_next_statement`; `tests/steering.rs` `an_operator_cancels_a_running_shell_before_its_ninety_second_wait_finishes` | macOS and Linux; sandbox test on Linux needs bubblewrap |
 | A new teammate gets no gateway server even with machine reach; grant changes rebuild the live tools; a revoked MCP tool refuses before calling its server | `tests/mcp.rs` `a_new_teammate_gets_no_gateway_tools_even_with_machine_reach`, `gateway_access_is_explicit_and_changes_rebuild_the_live_tools`; `hotline-mcp/src/lib.rs` `a_revoked_mcp_tool_refuses_before_calling_its_server` | — |
@@ -1577,29 +2110,37 @@ extend; when a change adds a boundary, it adds a row.
 | A stdio server's children die with the connection | `tests/mcp.rs` `a_stdio_servers_own_children_die_with_the_connection` | Unix |
 | A reach update reattaches the session and a name patch does not; an MCP settings update reattaches every live session; an unfinished policy update refuses work; stop cannot revive the old generation | `wire/tests/personas.rs` `persona_update_of_reach_reattaches_and_a_name_patch_does_not`; `wire/tests/settings.rs` `settings_update_of_mcp_servers_reattaches_every_live_session`; `session/tests/chapters.rs` `an_unfinished_policy_update_refuses_work_until_reattached`, `stop_revokes_a_replacement_before_its_startup_begins`, `stop_during_policy_quarantine_cannot_revive_the_old_generation`, `reattach_during_a_turn_cancels_the_old_queue_before_rebuilding` | — |
 | `persona.update`, `settings.update` and `mcp.auth_sign_out` let go of the policy lock before the reattach that waits on a start gate, so a message closing a quiet chapter (start gate, then policy lock) and a policy update or an MCP sign-in never wait on each other | `wire/tests/lock_order.rs` `a_persona_update_lets_go_of_the_policy_lock_before_its_reattach`, `a_settings_update_lets_go_of_the_policy_lock_before_its_reattach`, `an_mcp_sign_out_lets_go_of_the_policy_lock_before_its_reattach`; `session/tests/chapters.rs` `a_sign_in_and_a_message_closing_a_quiet_chapter_both_finish`, `a_policy_update_and_a_message_closing_a_quiet_chapter_both_finish` | — |
+| A teammate's change that restarts it is answered once it is saved, before the restart: at the answer the old session's lease is already dead and the record durable, a start asked for after it waits for the restart and is not refused, a restart that fails says why on the teammate's session, a second change during a restart brings the teammate back on both, and a stop during one is not undone | `wire/tests/update_restarts.rs` `a_computer_turned_on_or_off_is_answered_saved_before_the_teammate_is_back`, `a_restart_that_fails_after_the_answer_says_why_on_the_teammate`, `a_second_change_during_a_restart_brings_the_teammate_back_on_both`, `a_stop_during_a_restart_is_not_undone_by_the_next_change` | — |
+| A change that takes something from a teammate's computer stops its container before it is answered: turned off from the pane or the phone it is stopped, not removed, and on again it is the same container with its bearer; removing the teammate removes it; a folder or a secret taken from a computer that stays on stops it, the teammate running or not, and the next start makes it again with what it has now; the sweep stops a turned-off computer while its teammate's session runs, and one an older build left running; a stop that fails is said in the answer and on the conversation, the container is not used until a later try stops it, and a second change to the computer meanwhile answers the same error; a stop past the answer's wait is answered as saved, goes on, and a late failure is said; on a real computer, a loop holding a granted file open with a secret in its environment is gone after off and on, the runtime reports the container stopped at the answer, a secret ungranted is in no new job, and a folder taken is not mounted after the remake; a start already making the computer is stopped after it, and a caller that read the teammate before the change starts nothing | `wire/tests/computer_off.rs` `turning_a_computer_off_stops_it_before_the_answer_and_on_brings_the_same_one_back`, `the_phones_switch_and_removing_the_teammate_take_the_container_before_the_answer`, `a_folder_taken_from_a_computer_that_stays_on_stops_it_before_the_answer`, `a_secret_taken_from_a_computer_that_stays_on_stops_it_before_the_answer`, `the_sweep_stops_a_turned_off_computer_even_while_its_teammate_runs`, `a_stop_that_fails_is_told_and_tried_again_before_use_and_at_the_sweep`, `a_stop_past_the_answers_wait_goes_on_and_a_late_failure_is_told`, `a_second_change_while_a_stop_has_failed_answers_the_same_error`, `nothing_racing_a_change_brings_the_old_container_back`; on a real Apple `container` computer, `session/tests/real_computer/off.rs` `turning_a_real_computer_off_stops_it_before_the_answer_and_on_brings_the_same_one_back` | the scripted runtime: Unix; the real one: a Mac, ignored, run by hand |
 | A lasting lease outlives a session replacement and not a stop or a policy update; a request outlives either teammate's chapter turning over, and Stop exchange, a stop, a policy change or a room-wide invalidation still end it | `hotline-tools/src/capability.rs` `a_lasting_lease_outlives_a_session_replacement_but_not_a_stop_or_a_policy_update`, `replacing_a_session_during_quarantine_does_not_reopen_it`; `session/exchanges/tests/lasting.rs` `a_handoff_outlives_either_teammates_chapter_turning_over`, `each_explicit_end_still_ends_a_request_a_chapter_left_standing` | — |
 | A computer joining once downloaded, a computer made again between turns and an MCP sign-in completing rebuild the running main session the way a chapter's swap does (`Room::rebuild`), ending none of the teammate's threads or requests, so a handoff at work goes on to its result; the sign-in's rebuild waits for the turn in flight; a job's stale agent is rebuilt for its next line | `session/exchanges/tests/lasting.rs` `a_request_outlives_its_recipients_session_rebuilt_for_a_computer_or_a_sign_in`, `an_mcp_sign_in_rebuilds_a_main_conversation_only_once_its_turn_is_over`; `session/tests/scheduled.rs` `a_stale_job_agent_is_rebuilt_for_the_next_line_whatever_waits_behind_it` | the computer's own runtime path: Unix (`session/tests/computer.rs`) |
-| Standing collaboration consent is cleared only by the recipient's access growing, each widening named and nothing else (goal, model, agent, narrowing) counting; clearing takes the caller off `allowedSenders` too, counts at once and after compaction, and the next card says what grew; it survives reattaches, a room-wide reattach and a restart with the room stream compacted | `session/consent/tests.rs` `each_widening_of_the_recipients_access_is_named`, `nothing_that_leaves_the_recipient_reaching_as_far_clears_consent`, `a_cleared_consent_counts_at_once_and_after_compaction`, `a_cleared_grant_asks_again_and_the_card_says_why`, `an_always_grant_survives_reattaches_a_sign_out_and_a_restart`; `wire/tests/consent.rs` `a_persona_update_clears_always_only_when_the_recipients_access_grows`, `a_server_added_to_the_desk_clears_always_for_a_teammate_granted_all` | — |
-| Asides: a colleague may aside a teammate only as it may ask it (card, `allowedSenders`, implicit Whole machine Hotline Agent), and a denied card leaves nothing; an aside is kept on the recipient's stream and the sender's thread and found by `search_thread`, heard once at the next turn as fenced data and never written to the person's chat; a nudge wakes an idle teammate once for many and counts on the pair's brake, and wakes nobody at the brake or mid-turn; a `person` aside raises the person's card; a handed-over thread's notes carry the colleague's words, never the person's, and say what a waiting turn waits on, the card up named in its own words and where it is | `session/asides/tests.rs` `an_aside_needs_the_grant_an_ask_needs`, `an_aside_is_kept_on_its_teammates_stream_and_the_senders_thread_and_search_finds_it`, `a_note_waits_for_the_next_turn_and_opens_its_line_never_the_chat`, `nudges_wake_an_idle_teammate_once_and_count_once_on_the_brake`, `a_nudge_at_the_brake_or_to_a_busy_teammate_waits_for_the_next_turn`, `a_person_aside_raises_a_card_on_the_teammates_conversation_and_is_heard_too`, `the_block_says_who_where_and_fences_their_words_as_data`; `session/exchanges/tests/asides.rs` `a_persons_turn_in_a_handed_over_thread_leaves_its_opener_the_colleagues_words`, `a_turn_that_waits_on_the_person_leaves_its_opener_a_note_and_no_message`, `a_turn_waiting_on_a_question_the_person_must_allow_names_the_card`, `a_turn_waiting_on_a_question_its_paused_pair_holds_names_the_pause`, `a_turn_waiting_on_a_colleagues_answer_says_so`, `a_turn_waiting_only_on_a_question_to_its_sender_leaves_no_note`; `wire/tests/asides.rs` `aside_list_reads_a_teammates_asides_newest_first_and_the_row_counts_the_unheard` | — |
-| Loop in… and End thread: the person may loop any colleague on this desk into an open work thread, which leaves it a nudge aside the thread draws and asks it once with no card, its answer delivered into the thread; never the thread's own teammate or an ended thread; the phone may loop in on a work thread only, and mark asides seen; the person's End thread on a handed-over thread releases and stops its handoff with no result and no failure, and tells the opener once by a note aside, never a wake | `session/exchanges/tests/loop_in.rs` `a_looped_in_colleague_is_nudged_and_answers_once_in_the_thread`, `loop_in_is_refused_for_the_threads_own_teammate_and_an_ended_thread`, `the_persons_end_thread_releases_the_handoff_and_tells_its_opener_once_by_a_note`; `wire/tests/asides.rs` `aside_seen_marks_the_persons_reading_and_the_row_counts_the_new` | — |
-| Stop and Interrupt: the person's Stop on a handoff's turn, on a handoff's line it drops, or on what an Interrupt left a thread carrying ends that handoff for good, released and stopped with its leases revoked, never handed over or run again, and tells its sender once by a note aside, never a wake and nothing delivered; Interrupt only cuts the turn and the person's next line there carries the handoff to its result; an answer either cuts fails to its asker in the person's words, never followed by "send it again", and only Stop says not to ask again; a restart's cut is not the person's; the main conversation's Interrupt leaves a first-contact card up and the Stop expires it; a colleague's follow-up joins a work thread's turn in flight, or cuts it as an Interrupt where the driver cannot take it, only while that turn does its own earlier handoff, and its sender hears one result; `session.cancel` and `thread.cancel` are the Stop without `interrupt`, as the phone and an older window send them, and the Interrupt with it, over the wire | `session/exchanges/tests/stops.rs` `the_persons_stop_on_a_handoffs_turn_ends_it_for_good_and_tells_its_sender_once_by_a_note`, `the_persons_stop_while_a_handoffs_agent_starts_ends_it_and_it_never_runs`, `the_persons_stop_that_drops_a_cards_answer_ends_the_handoff_waiting_on_it`, `the_persons_interrupt_only_cuts_a_handoffs_turn_and_their_next_line_carries_it_on`, `the_persons_stop_after_an_interrupt_ends_the_handoff_the_thread_carried`, `a_follow_up_into_a_running_handoff_steers_it_and_its_sender_hears_one_result`, `a_follow_up_into_a_running_handoff_joins_its_turn_when_the_agent_takes_input`, `a_follow_up_into_an_idle_thread_interrupts_nothing`, `the_persons_stop_or_interrupt_of_a_main_conversations_answer_fails_it_in_their_words`, `a_restart_cutting_a_main_conversations_answer_is_not_the_persons_stop`, `send_it_again_is_never_said_after_the_persons_word`; `session/peers/tests.rs` `an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up`; `hotline-contract/src/tests.rs` `a_cancel_is_a_stop_unless_it_says_it_interrupts`; `tests/threads/together.rs` `the_main_conversations_interrupt_over_the_wire_fails_a_colleagues_answer_as_interrupted` | — |
-| Threads, asides and files across a link: a thread on a linked desk is named with its `desk` and resolved only there, among the sender's own handoffs; an aside crosses only to a desk whose roster takes asides and lands there only under that desk's grant for an ask, never a card; a handed-over thread's note and question back reach a sender on another desk only for a handoff that desk sent that teammate and that still stands, a note as a note; an older desk keeps its messages and results and only loses asides; the person's Stop of a linked colleague's handoff crosses as theirs with the cut turn's words, told once by a note and never a wake, even to a desk still holding it queued; a file is sent only from where the sender's read tools reach, at most 25 MB together on one desk and 512 KB across a link, each refused with why, lands only once its message is let in or its aside's grant holds, under `inbox/<sender>/` in the recipient's working directory and never over a file or out through a link, and a linked desk's file names are checked as this desk's are | `hotline-contract/src/tests.rs` `a_thread_names_its_desk_only_when_it_is_on_a_linked_one`, `what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out`; `session/links/tests/across.rs` `a_work_threads_note_crosses_as_an_aside_and_its_thread_is_named_back_across_the_link`, `an_aside_crosses_only_under_the_grant_an_ask_needs_there_and_raises_no_card`, `an_older_desk_keeps_its_messages_and_only_loses_asides`, `files_cross_the_link_into_the_recipients_inbox_and_over_the_cap_are_refused`, `the_persons_stop_on_a_linked_handoff_reaches_its_sender_as_a_note_without_waking_it`, `the_persons_stop_reaches_a_sender_still_holding_its_request_as_queued`, `a_linked_desk_asks_back_and_notes_only_by_this_desks_own_handoffs`; `session/exchanges/tests/files.rs` `a_message_carries_files_into_the_recipients_inbox_once_it_is_let_in`, `an_aside_carries_files_into_the_recipients_inbox_and_names_where`, `files_outside_the_senders_reach_or_over_the_cap_are_refused_with_a_reason`; `session/files_between.rs` `a_linked_desks_files_are_checked_as_this_desk_sends_them`; `hotline-tools/src/workspace/tests.rs` `a_received_file_lands_in_the_working_directory_and_overwrites_nothing`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_and_messages_both_ways`; `ui/tests/asides.test.ts` | — |
+| Standing collaboration consent is cleared only by the recipient's access growing or its moving to another agent, each widening named and nothing else (goal, model, narrowing) counting; clearing takes the caller off `allowedSenders` too, counts at once and after compaction, and the next request that needs the card asks again; it survives reattaches, a room-wide reattach and a restart with the room stream compacted | `session/consent/tests.rs` `each_widening_of_the_recipients_access_is_named`, `nothing_that_leaves_the_recipient_reaching_as_far_clears_consent`, `a_cleared_consent_counts_at_once_and_after_compaction`, `always_asks_no_more_until_the_receivers_access_grows_and_then_asks_again`, `an_always_grant_survives_reattaches_a_sign_out_and_a_restart`; `wire/tests/consent.rs` `a_persona_update_clears_always_only_when_the_recipients_access_grows`, `a_server_added_to_the_desk_clears_always_for_a_teammate_granted_all`; `wire/tests/models.rs` `session_set_backend_takes_away_always_for_the_agent_it_left`; `session/peers/tests.rs` `always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another` | — |
+| The inbox (`docs/design/agent-inbox.md`): `send`, `read_inbox` and `update_inbox` are a teammate's only way to reach a colleague, and `message_teammate` and `aside` are offered to no thread; an item lands in a colleague's inbox at once when the colleague has no more access than its sender, and up in access only by the person's Always (`allowedSenders`, and the informed record for an item that wants work) or their Allow on the card that item raised, and one the card has yet to allow is held where its receiver cannot read it and is dropped unseen on a no; the receiver is told titles, never bodies, fenced as data, each title and reason one plain line quoted with its quotes escaped, so none can end its quote or fence or speak as Hotline, and reads and sorts them itself, told that a colleague's word for the person is the colleague's claim; taking work starts the receiver's own work thread, never the sender's send, and an item is taken into one work thread only, however many takes race; every item and reply counts on the pair's brake, and nothing is sent at it; a pause waits for its card whatever else the person says, and after the person's Stop nothing is sent, answered or taken into work between the two until the person writes to one of them, in its main conversation, a work thread, a call or a chat reply that goes to a work thread, while a line in a work thread leaves a pause to its card; a linked teammate is refused, and a linked desk's message or aside is refused at the door | `session/inbox/tests.rs` `agents_reach_a_colleague_only_by_send`, `first_contact_holds_an_item_until_the_card_and_a_no_drops_it_unseen`, `items_that_land_together_wake_an_idle_receiver_once_with_titles_never_bodies`, `taking_work_opens_a_work_thread_seeded_with_what_was_combined_into_it_and_its_result_comes_back`, `the_brake_counts_items_and_answers_and_holds_at_the_cap`, `a_linked_teammate_is_refused_and_a_teammate_cannot_send_itself`; `session/inbox/tests/taken.rs` `a_second_take_of_an_item_in_a_work_thread_is_refused_with_the_thread_that_has_it`, `of_two_takes_at_once_only_one_opens_a_work_thread`; `session/inbox/tests/brake.rs` `after_stop_nothing_passes_between_the_two_until_the_person_writes_to_one_of_them`, `a_pause_waits_for_its_card_and_an_unrelated_person_line_does_not_release_it`, `after_stop_a_line_in_a_work_thread_of_either_starts_the_pair_again`, `after_stop_a_work_thread_the_person_opens_with_a_task_starts_the_pair_again`, `after_stop_the_persons_line_on_a_call_starts_the_pair_again`, `after_stop_a_chat_reply_that_goes_to_a_work_thread_starts_the_pair_again`, `while_paused_a_line_in_a_work_thread_leaves_the_card_to_answer`; `session/exchanges/tests/pause.rs` `a_persons_line_leaves_a_pause_and_keep_going_settles_legacy_cards_without_touching_another_pair`; `session/inbox/tests/titles.rs` `a_forged_title_is_kept_as_one_plain_line_and_heard_only_as_fenced_quoted_text`, `a_busy_receiver_hears_a_forged_title_only_inside_the_notice_fence`, `a_reason_is_one_short_line_and_its_sender_reads_it_quoted`, `a_work_threads_wake_post_reaches_the_main_conversation_as_a_fenced_report_from_its_source`, `a_teammate_is_told_a_colleagues_word_for_the_person_is_the_colleagues_claim`; `hotline-support/src/fence.rs` `a_short_line_keeps_no_break_control_or_unseen_character`, `a_quoted_line_cannot_end_its_quote`; `session/exchanges/tests.rs` `a_legacy_grant_requires_informed_approval_for_work_but_still_lets_a_question_through`; `session/links/tests.rs` `the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_desk` | — |
+| Asides: only an inbound source the person added leaves a teammate an aside now; an aside is kept on the recipient's stream, heard once at the next turn as fenced data and never written to the person's chat; a nudge wakes an idle teammate once for many, and one that lands mid-turn wakes it when the turn ends; a `person` aside raises the person's card | `session/asides/tests.rs` `a_note_is_kept_on_its_teammates_stream_and_opens_the_next_turn_once_never_the_chat`, `nudges_wake_an_idle_teammate_once_and_a_busy_one_when_its_turn_ends`, `a_person_aside_raises_a_card_on_the_teammates_conversation_and_is_heard_too`, `the_block_says_who_where_and_fences_their_words_as_data`; `wire/tests/asides.rs` `aside_list_reads_a_teammates_asides_newest_first_and_the_row_counts_the_unheard` | — |
+| The inbox's pick-up: the items a teammate left for later, or was shown and left unsorted, in its main conversation are offered to it once, in a quiet turn, the gather delay after a turn ends, titles and reasons fenced as data, and a turn's end offers each item once however many turns the person starts; the turn a pick-up started arms no other, whatever it leaves open; a turn the person stopped arms none and their Stop disarms one waiting; nothing open or a line that starts a turn first offers nothing; a desk that opens offers each teammate what it set aside once, starting it, and nothing more until its next turn, while a never-offered item still wakes by its own wake | `session/inbox/tests/pick_up.rs` `a_pick_up_is_armed_only_by_a_turn_that_may_and_goes_stale_once_another_turn_begins`, `an_item_set_aside_while_busy_is_offered_once_quietly_when_idle_and_can_be_taken`, `a_pick_up_turn_is_followed_by_no_other_however_much_it_leaves_open`, `ten_turns_of_the_persons_bring_one_pick_up_of_an_item_set_aside`, `a_teammate_with_nothing_open_gets_no_pick_up`, `the_persons_line_in_the_gather_delay_wins_and_the_pick_up_follows_its_turn_instead`, `a_stopped_turn_is_followed_by_no_pick_up`, `a_desk_that_opens_offers_what_was_set_aside_once_quietly_and_nothing_more`, `at_start_an_item_never_offered_wakes_by_its_own_wake_and_the_pick_up_follows_that_turn`; `tests/threads/together.rs` `a_desk_that_opens_offers_what_was_left_for_later_once`, `an_item_left_for_later_is_offered_once_when_idle_and_a_teammate_that_defers_again_settles`, `the_persons_line_in_the_gather_delay_wins_over_the_pick_up`, `a_turn_the_person_stopped_is_followed_by_no_pick_up` | — |
+| The inbox's clock: what stays set aside is offered again, quietly, an hour after its first pick-up and then daily, by the items' own times alone, only while the conversation is idle (a busy one is offered it at the clock's next look once idle, never by a turn's end); an item open three days closes as `expired` with its receipt, its sender alone gets one notice marked as Hotline's (a reply that wants nothing, with the receiver's last reason) that wakes it quietly, a notice that expires sends none, and a `taken` item never expires; no teammate can set `expired`, forge the mark through `send` or `update_inbox`, or answer a notice; a desk that opens with overdue items makes one expiry and one offer, not a burst | `session/inbox/tests/clock.rs` `a_set_aside_item_is_offered_again_an_hour_after_its_first_pick_up_then_daily`, `items_due_together_are_offered_in_one_turn_and_one_not_due_waits`, `a_timed_offer_that_finds_the_conversation_busy_is_made_by_the_clocks_next_look_once`, `an_item_open_three_days_expires_and_its_sender_alone_gets_one_marked_notice`, `an_expired_notice_sends_no_notice_of_its_own`, `a_taken_item_never_expires`, `a_teammate_can_neither_set_expired_nor_forge_hotlines_notice`, `a_desk_that_opens_with_overdue_items_makes_one_expiry_and_one_offer_not_a_burst`; `session/inbox/clock.rs` `a_notice_says_a_span_in_the_largest_whole_unit`; `tests/threads/together.rs` `a_desk_that_opens_with_overdue_items_expires_one_once_and_offers_the_other_once`, `a_teammate_cannot_set_expired_or_forge_hotlines_notice`; `ui/tests/inbox.test.tsx` | — |
+| The hourly limit on quiet turns: a teammate whose main conversation has begun the room's `quietTurnsPerHour` quiet turns (20 by default, 1 to 1000) in the last hour is paused before the next with the pair's card for one teammate, and begins no quiet turn while it waits; Keep going counts afresh and wakes it for what waited, Stop holds it until the person next writes to it, a card answered is answered, and each pause is a line in `brakes.jsonl` | `session/inbox/tests/limit.rs` `a_teammate_past_its_hourly_limit_is_paused_with_the_card_and_keep_going_counts_afresh`, `stop_holds_a_teammate_at_its_limit_until_the_person_writes_to_it`; `session/inbox/limit.rs` `the_limit_counts_the_last_hours_quiet_turns`; `hotline-room/src/room.rs` `quiet_turns_an_hour_are_a_setting_with_a_default`; `ui/tests/quiet-limit.test.tsx`, `ui/tests/commit-on-leave.test.tsx` | — |
+| What the inbox keeps: a closed item is removed once it has been kept the room's `inboxKeepDays` (30 unless the person changes it, a whole number of days from 1 to 3650), counted from when it closed, and an open, taken or held one never is; the desk's opening writes each inbox again with each item's latest line, lets go of finished work whose items are gone and of the leases finished work held, and of empty folders, keeping every file; `read_inbox` lists the newest 50 open items and the window the newest 200 closed and sent; nothing a newer Hotline wrote is rewritten, removed or swept, a line it wrote kept byte for byte, a field inside a thread an item names kept while the item names it, and an item it saved listed in the pane as one that cannot be changed here | `session/inbox/tests/retention.rs` `a_closed_item_is_removed_once_kept_as_long_as_the_desk_keeps_it`, `the_desk_opening_writes_each_inbox_again_with_each_items_latest_line`, `finished_work_leaves_the_record_once_its_item_is_gone`, `the_desk_opening_lets_go_of_empty_folders_and_keeps_every_file`, `read_inbox_lists_the_newest_fifty_open_items`; `session/inbox/tests/newer.rs` `the_notice_the_failed_take_and_the_persons_stop_keep_the_fields_a_newer_build_wrote`; `hotline-store/src/log.rs` `a_tidy_keeps_each_ids_latest_line_as_written_and_leaves_out_what_it_is_told_to`; `hotline-store/src/inbox.rs` `a_field_inside_a_thread_an_item_names_is_kept_while_it_names_that_thread`, `the_view_caps_what_is_closed_and_sent_and_lists_what_a_newer_build_saved`; `hotline-room/src/room.rs` `the_days_closed_messages_are_kept_are_a_setting_with_a_default`; `ui/tests/inbox.test.tsx` | — |
+| Loop in… and End thread: the person may loop any colleague on this desk into an open work thread, which puts an item from the thread in the colleague's inbox with no card, its answer heard back in the thread; never the thread's own teammate or an ended thread; the phone may loop in on a work thread only, and mark asides seen; the person's End thread on a taken item's thread releases and stops its handoff with no result and no failure, and closes the item as dropped once, never a wake | `session/inbox/tests.rs` `loop_in_puts_an_item_in_the_colleagues_inbox_whose_answer_is_heard_in_the_thread`; `session/exchanges/tests/loop_in.rs` `loop_in_is_refused_for_the_threads_own_teammate_and_an_ended_thread`, `the_persons_end_thread_releases_the_handoff_and_drops_its_item_once`; `wire/tests/asides.rs` `aside_seen_marks_the_persons_reading_and_the_row_counts_the_new` | — |
+| Stop and Interrupt: the person's Stop on a taken item's turn, on its line it drops, or on what an Interrupt left a thread carrying ends that handoff for good, released and stopped with its leases revoked, never handed over or run again, and closes its item as dropped with the cut turn's words and the person's sentence, told to the sender once and never a wake; Interrupt only cuts the turn and the person's next line there carries the work to its result; the main conversation's Interrupt leaves a first-contact card up and the Stop expires it; `session.cancel` and `thread.cancel` are the Stop without `interrupt`, as the phone and an older window send them, and the Interrupt with it | `session/exchanges/tests/stops.rs` `the_persons_stop_on_a_handoffs_turn_ends_it_for_good_and_tells_its_sender_once`, `the_persons_stop_while_a_handoffs_agent_starts_ends_it_and_it_never_runs`, `the_persons_stop_that_drops_a_cards_answer_ends_the_handoff_waiting_on_it`, `the_persons_interrupt_only_cuts_a_handoffs_turn_and_their_next_line_carries_it_on`, `the_persons_stop_after_an_interrupt_ends_the_handoff_the_thread_carried`, `send_it_again_is_never_said_after_the_persons_word`; `session/peers/tests.rs` `an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up`; `hotline-contract/src/tests.rs` `a_cancel_is_a_stop_unless_it_says_it_interrupts` | — |
+| Files and links: a file is sent only from where the sender's read tools reach, from a job's thread only within the job's narrowing, at most 25 MB together, each refused with why, lands only once its item is let in, under `received/<recipient>/<sender>/` on the desk, outside the recipient's working directory, never over a file, a name or id that would climb out of it refused or made one plain name; nothing of the inbox crosses a link, and the link still carries rosters | `hotline-contract/src/tests.rs` `a_thread_names_its_desk_only_when_it_is_on_a_linked_one`, `what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out`; `session/exchanges/tests/files.rs` `an_item_carries_files_into_the_recipients_inbox_once_it_is_let_in`, `an_allowed_items_files_land_at_once_and_never_over_another`, `files_outside_the_senders_reach_or_over_the_cap_are_refused_with_a_reason`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`, `a_name_or_a_sender_that_would_leave_the_received_folder_is_refused_or_kept_inside`; `session/tests/sent_files.rs` `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `hotline-tools/src/workspace/tests.rs` `a_received_file_lands_under_its_handle_and_overwrites_nothing`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_item`; `ui/tests/asides.test.ts` | — |
+| Received files (task-467): a teammate's sessions and its `send`/`send_file` reads are given its received folder read-only, the record unchanged; in a real Hotline Agent turn under workspace reach a received file is read, a write or edit there is refused, the confined shell copies it into the workspace but deletes, moves and writes nothing there, and another teammate's received folder is not reached; whole-machine reach reads it; Hotline's ACP callbacks read it and refuse a write over, beside or under it and another's folder; a job made `without` folders sends nothing from it while the home conversation forwards it; the preamble and the computer get the person's folders alone; a file an older build put in the working directory stays | `tests/folders.rs` `received_files_are_read_only_to_the_real_tools_and_another_teammates_are_hidden`; `session/exchanges/tests/files.rs` `a_receiver_reads_what_it_was_sent_and_changes_nothing_there`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `driver/acp/tests/session_new.rs` `acp_callbacks_read_the_received_folder_and_change_nothing_in_it`; `session/files_between.rs` `a_senders_files_land_in_a_folder_of_its_own_that_no_id_can_leave` | — |
 | The thread index: a turn is told only its own teammate's threads, fenced and labelled as Hotline's note with each title, last line and aside quoted as data; a job's firing and a run are told only their parent thread and the asides about them; work handed to a colleague is quoted to its sender in the colleague's words, never the person's | `session/index/tests.rs` `the_main_conversation_opens_each_turn_with_the_index_of_its_threads`, `a_jobs_firing_hears_only_its_parent_thread_and_the_asides_about_it`, `a_run_hears_only_its_parent_thread`, `handed_over_work_is_listed_for_its_sender_in_the_colleagues_words_only` | — |
-| Inbound sources: nothing outside Hotline reaches a teammate but through a source the person added; a muted or removed source delivers nothing, a teammate it does not name is refused, the level is lowered to the source's highest, its hourly rate holds, files are refused unless allowed and then meet a colleague's cap and path rules, taken only from the source's own staging folder and landing under `inbox/inbound-<source>/`, its words are one line with no control characters or tokens, fenced as untrusted data from outside Hotline and never among a colleague's, and found by search under the source's name; a nudge's wake counts on its brake, which mutes it at the cap; a teammate adds none but by the person's yes on its card, which names no secret; only the owner adds, widens or removes one, a phone only lists and mutes, and a secret is held by the name of a stored one, never its value | `session/inbound/tests.rs` `a_muted_or_missing_source_delivers_nothing`, `a_teammate_the_source_does_not_name_is_refused`, `the_level_is_lowered_to_the_sources_highest`, `the_rate_limit_holds_for_the_hour`, `files_are_refused_unless_the_source_allows_them_and_then_meet_the_file_rules`, `inbound_words_are_fenced_as_untrusted_data_from_outside_and_searchable`, `a_sources_nudges_wake_an_idle_teammate_and_its_brake_mutes_it_at_the_cap`, `a_teammate_adds_no_source_without_the_persons_yes`; `wire/tests/inbound.rs` `only_the_owner_adds_widens_and_removes_a_source_and_a_phone_only_mutes_it`, `a_source_names_a_stored_secret_and_never_holds_a_value`, `the_phone_seat_reads_and_mutes_sources_and_nothing_more`; `hotline-room/src/inbound.rs` `untrusted_text_is_one_line_with_no_control_characters_or_keys` | — |
-| Collaboration: a machine caller needs no card; reach is re-read after discovery; session consent is directional and expires with either side; a standing grant survives restart and uses the stable id; removing it revokes queued work; a dropped wait cannot be answered later | `session/peers/tests.rs` `explicit_whole_machine_hotline_agent_can_collaborate_without_a_card`, `collaboration_rechecks_reach_after_discovery`, `session_consent_is_directional_and_expires_when_a_side_stops`, `permanent_consent_survives_peer_restart_and_uses_stable_sender_id`, `removing_a_permanent_grant_revokes_cached_work_and_requires_consent_again`, `a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later` | — |
-| A colleague's question is answered where the memory is, by a turn of the recipient's own threads under that thread's lease, and no session or agent of the pair's own is built: an idle main conversation answers it in a turn that takes in nothing the person says; a busy one is answered for at once by a work thread of the recipient's, seeded with its tail, its recent asides and its thread index, which closes with its answer and leaves the main conversation a note aside, nothing in the person's chat; an ask names only a thread its sender's handoff opened on that recipient and is answered there, which stays open; a question back from a handed-over thread to the teammate that handed it over needs no card while the delegation stands, and meets the ordinary grant once it has ended; a question stopped before its answer, or whose teammate was deleted or unlinked, hands its failure to the thread that asked it and a handoff waiting on it carries on; the person's Stop fails a question waiting behind the turn at once and once; a question a chapter's swap dropped is answered in the next chapter | `session/exchanges/tests/questions.rs` `an_ask_to_an_idle_main_conversation_is_answered_there`, `no_peer_session_or_peer_agent_is_built_for_an_ask`, `a_busy_main_conversation_is_answered_for_by_a_seeded_work_thread_that_asides_back`, `the_persons_line_waits_behind_a_question_turn_and_is_answered_on_its_own`, `an_ask_naming_a_thread_is_answered_in_it_and_leaves_it_open`, `an_ask_naming_a_thread_not_its_own_is_refused`, `a_delegated_threads_question_to_its_opener_reaches_the_dm_without_a_card`, `the_persons_cancel_fails_a_question_still_waiting_behind_the_turn`, `a_question_waiting_behind_a_turn_outlives_a_chapter_swap`; `session/exchanges/tests/gates.rs` `a_handoff_that_asks_a_colleague_waits_for_the_answer_and_carries_on_with_it`, `a_question_stopped_before_its_answer_carries_the_handoff_on_with_the_failure`, `a_question_to_a_deleted_teammate_carries_the_handoff_on_with_the_failure`, `a_question_to_a_desk_that_unlinks_carries_the_handoff_on_with_the_failure`; `session/agent.rs` `a_pair_has_no_agent_of_its_own` | — |
-| The collaboration card is answered over the real wire before the peer starts; the phone seat can answer for the person — a permission card, a `request_human` card, a passkey card — but a companion can never grant a standing one | `wire/tests/door.rs` `the_wire_answers_a_core_owned_collaboration_card_before_peer_start`; `wire/tests/seats.rs` `the_phone_seat_answers_for_the_person_but_never_grants_a_standing_one` | — |
+| Inbound sources: nothing outside Hotline reaches a teammate but through a source the person added; a muted or removed source delivers nothing, a teammate it does not name is refused, the level is lowered to the source's highest, its hourly rate holds, files are refused unless allowed and then meet a colleague's cap and path rules, taken only from the source's own staging folder and landing in the teammate's received folder under `inbound-<source>/`, its words are one line with no control characters or tokens, fenced as untrusted data from outside Hotline and never among a colleague's, and found by search under the source's name; a nudge's wake counts on its brake, which mutes it at the cap; a teammate adds none but by the person's yes on its card, which names no secret and which only the desk answers, a paired phone's answer refused with where to give it; through `inbound.*` only the owner adds, widens or removes one, a phone only lists and mutes, and a secret is held by the name of a stored one, never its value | `session/inbound/tests.rs` `a_muted_or_missing_source_delivers_nothing`, `a_teammate_the_source_does_not_name_is_refused`, `the_level_is_lowered_to_the_sources_highest`, `the_rate_limit_holds_for_the_hour`, `files_are_refused_unless_the_source_allows_them_and_then_meet_the_file_rules`, `inbound_words_are_fenced_as_untrusted_data_from_outside_and_searchable`, `a_sources_nudges_wake_an_idle_teammate_and_its_brake_mutes_it_at_the_cap`, `a_teammate_adds_no_source_without_the_persons_yes`; `wire/tests/inbound.rs` `only_the_owner_adds_widens_and_removes_a_source_and_a_phone_only_mutes_it`, `a_source_names_a_stored_secret_and_never_holds_a_value`, `the_phone_seat_reads_and_mutes_sources_and_nothing_more`; `wire/tests/asks.rs` `a_source_proposal_is_seen_on_the_phone_and_approved_at_the_desk_only`; `hotline-room/src/inbound.rs` `untrusted_text_is_one_line_with_no_control_characters_or_keys` | — |
+| Collaboration: only a request up in access, or one to a teammate on another agent from a sender without the whole machine, raises a card, in the approved words with Allow, Always and Deny, and Deny drops the item unseen; between equals or down nothing asks; reach is re-read after discovery; Allow lets one request through and the next asks again; a standing grant survives restart and uses the stable id; removing it revokes queued work; a dropped wait cannot be answered later | `session/peers/tests.rs` `a_request_up_in_access_asks_the_person_and_deny_drops_it_unseen`, `explicit_whole_machine_hotline_agent_can_collaborate_without_a_card`, `between_equals_or_down_in_access_nothing_asks`, `collaboration_rechecks_reach_after_discovery`, `allow_lets_one_request_through_and_the_next_asks_again`, `permanent_consent_survives_peer_restart_and_uses_stable_sender_id`, `removing_a_permanent_grant_revokes_cached_work_and_requires_consent_again`, `a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later`, `asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_has_the_whole_machine` | — |
+| The collaboration card is answered over the real wire before the peer starts; the phone seat can answer for the person — a permission card, a `request_human` card, a passkey card — but a companion can never grant a standing one | `wire/tests/door.rs` `the_wire_answers_a_core_owned_collaboration_card_before_peer_start`; `wire/tests/seats.rs` `the_phone_seat_answers_for_the_person_but_never_grants_a_standing_one`; `wire/tests/capture.rs` `a_companion_cannot_grant_a_saved_key` | — |
 | A linked desk's channel runs a ping and the `federation.*` commands for the desk its key proved, and every other command and subscription is forbidden before it runs; the desk and owner seats cannot speak for a linked desk; only the linked desk's own key opens `/v2/link`, not a stranger's, not the owner device's, not under another desk's id; its frames are at most 1 MiB and read no faster than its budget; a frame racing the link's end never writes its record back | `wire/tests/linked.rs` `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`; `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`, `a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_its_budget`; `hotline-room/src/linked.rs` `a_record_written_back_as_its_link_ends_stays_ended` | — |
-| A linked sender is never implicitly trusted: the recipient's `allowedSenders` by qualified id or the person's card on the recipient's desk decide it, the sender's desk cannot answer the card, a denial runs nothing, and ending the link fails waiting work with a sentence and withdraws the card; only roster-row fields cross | `session/links/tests.rs` `an_ask_crosses_the_link_waits_for_the_recipients_person_and_its_answer_comes_back`, `a_standing_grant_is_kept_by_the_qualified_id_and_a_handoff_runs_in_the_recipients_work_thread`, `a_denied_linked_sender_hears_so_and_nothing_ran`, `ending_the_link_withdraws_the_card_a_linked_sender_was_waiting_on`, `an_ended_link_fails_what_waited_on_it_and_its_teammates_are_gone`, `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
+| A linked sender reaches nobody here: a message or an aside from a linked desk is refused at the door and runs nothing; only roster-row fields cross | `session/links/tests.rs` `the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_desk`, `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A colleague sees a teammate's roster state, goal, agent, model and effort, and capabilities as switches, words and granted MCP servers' names; never its workspace path, `mcpPolicy`, a server's address, login header or environment, an ungranted server, `node` or `backendId`; no computer reads `none`; a linked desk's row is cut to the same fields and words | `mcp/server.rs` `a_colleague_sees_a_teammates_goal_agent_model_and_capabilities_and_no_more`, `a_teammate_without_a_computer_or_grants_shows_none_of_them`, `list_teammates_never_carries_a_colleagues_message_text`; `hotline-room/src/linked.rs` `a_published_roster_is_cut_down_to_what_a_roster_row_holds`; `session/links/tests.rs` `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A teammate withdraws only its own `request_human` card: another teammate's id is refused, a withdrawn card stops reading as waiting for the desk and phone seats and delivers nothing, and an answer to it is refused; a card expires at its lifetime, two hours unless `wait_hours` asks for up to a day, and tells the teammate once; a handoff's waiting result is never released by a withdrawal | `wire/tests/asks.rs` `a_withdrawn_card_is_gone_for_the_desk_and_the_phone`, `a_card_past_its_lifetime_expires_and_tells_the_teammate_once`, `a_longer_wait_is_honoured_up_to_a_day`; `session/exchanges/tests.rs` `a_withdrawn_card_lets_a_running_handoff_finish_and_a_waiting_one_keeps_its_card` | — |
 | A permission card nobody answers within the driver's wait (ten minutes) is closed to answers first, then settled as expired on its thread in the turn that raised it, and stops that thread reading as waiting; the agent is told once that nobody answered; an answer that comes after is refused with the reason, over `thread.answer` and `session.answer_permission`, and is applied to no other request, each having its own id; a card answered in time does not expire afterwards; a card the tape shows settled is refused before the driver is asked | `driver/acp/tests/turns.rs` `a_card_nobody_answers_in_time_expires_in_its_turn_and_takes_no_late_answer`, `a_card_answered_in_time_does_not_expire_afterwards`; `session/tests/cards.rs` `a_card_nobody_answered_in_time_expires_while_its_turn_runs_and_refuses_a_late_answer`, `a_card_the_tape_has_settled_is_not_answered_whatever_the_driver_holds`; `session/sides/tests.rs` `a_permission_card_in_a_thread_that_nobody_answers_expires_there_and_stops_waiting`; `tests/permission_cards.rs` `a_card_nobody_answers_expires_where_it_stands_and_a_late_answer_is_refused` | work an agent takes up by itself can end (a new message, five quiet minutes) and expire its cards on the tape while the driver still holds the request, until its turn ends or its ten minutes run out: the agent waits that long on a card nobody can answer, and an answer naming it is refused at the room |
 | Background work: scheduling requires the grant, operator jobs do not; a due agent job waits for the grant then fires once; a queued firing is dropped on revocation; an old job on the wire requires the grant; `list_schedules`, `cancel_schedule` and `update_schedule` stay own-teammate | `mcp/server.rs` `scheduling_requires_background_work_but_operator_jobs_do_not`, `list_schedules_lists_the_callers_jobs`, `cancel_schedule_refuses_another_teammates_job`; `mcp/server/tests/schedules.rs` `update_schedule_refuses_another_teammates_job`, `update_schedule_turns_quiet_on_and_off_as_the_desk_does`; `session/tests/scheduled.rs` `a_due_agent_job_waits_for_a_grant_then_fires_once`, `a_due_operator_job_runs_without_a_background_grant`, `a_queued_firing_is_dropped_when_background_work_is_revoked`; `session/schedule/tests.rs` `scheduled_run_authority_reads_the_live_grant_and_trusted_source`; `tests/schedule.rs` `an_old_job_on_the_wire_requires_the_background_grant` | — |
-| ACP callbacks stay in the workspace for legacy `machine` personas; a symlinked root alias is accepted; `AGENTS.md` leaves external and dangling symlinks alone, writing through neither; runtime mode is separate from effort and other configs stay hidden | `driver/acp/tests/session_new.rs` `acp_callbacks_stay_in_workspace_for_legacy_machine_personas`, `callback_workspace_accepts_the_selected_symlinked_root_alias`, `agents_md_leaves_external_and_dangling_symlinks_alone`; `driver/acp/tests/config.rs` `disposition_separates_runtime_mode_from_effort_and_hides_other_configs` | — |
+| ACP callbacks stay in the workspace for legacy `machine` personas; a root that is a link is refused by the callbacks and `AGENTS.md` unless the teammate has the whole machine; `AGENTS.md` leaves external and dangling symlinks alone, writing through neither; runtime mode is separate from effort and other configs stay hidden | `driver/acp/tests/session_new.rs` `acp_callbacks_stay_in_workspace_for_legacy_machine_personas`, `callbacks_and_agents_md_refuse_a_linked_root_unless_the_whole_machine_is_granted`, `callbacks_and_agents_md_act_only_in_the_recorded_workspace`, `agents_md_leaves_external_and_dangling_symlinks_alone`; `driver/acp/tests/config.rs` `disposition_separates_runtime_mode_from_effort_and_hides_other_configs` | — |
+| Skills written into a workspace stay in it (H-01): a `SKILL.md` or marker the teammate swapped for a link to a file outside, or to nothing, is replaced and never written through, and nothing is created where it pointed; a linked marker makes the entry the teammate's, so the file it names is never emptied and the entry is not removed; `.agents`, `.agents/skills` or a skill's folder that is a link refuses the write, and one swapped for a link after it was opened leads nowhere outside; a granted skill's copy and a revoked one's removal follow no link the teammate planted; a file or folder in the skill being copied (a gateway entry, the person's own skill, or a folder the person adds) swapped for a link while the copy runs refuses the copy and brings no outside byte in; the computer's guide is held the same way | `skills.rs` `a_linked_file_inside_a_managed_skill_is_never_written_through`, `a_linked_marker_is_not_hotlines_and_is_never_truncated`, `a_linked_folder_at_any_level_above_a_skill_is_refused_not_followed`, `a_parent_swapped_for_a_link_after_it_was_opened_leads_nowhere_outside`, `a_granted_skill_is_copied_and_removed_without_following_a_planted_link`, `a_source_swapped_for_a_link_while_it_is_copied_brings_no_outside_bytes` | Unix |
 | An agent from the ACP registry is unpacked only whole: a link, an entry out of its folder, or a set-id or world-writable mode installs nothing and leaves no scratch, in zip and tar; a checksum mismatch is never unpacked; ordinary archives and bare binaries still install | `driver/acp/install.rs` `a_symlink_out_of_the_scratch_folder_is_refused`, `a_write_through_a_symlink_lands_nowhere`, `an_entry_that_climbs_out_of_its_folder_is_refused`, `a_set_id_or_world_writable_mode_is_refused`, `a_checksum_mismatch_installs_nothing`, `a_zip_without_modes_still_starts`, `a_tarball_is_unpacked_into_place_and_its_command_made_runnable` | — |
 | Subagents: a run's lease depends on its teammate's session, so stopping the teammate revokes the run's tools; a run is offered only the reading tools, starts no runs of its own and never reopens the teammate's session; a teammate whose authority is gone starts no run; a cancelled run stops its agent; a run left running by a dead process is settled at startup | `session/tests/runs.rs` `a_runs_tools_read_the_conversation_and_die_with_the_teammates_session`, `a_run_is_on_its_teammates_live_model_with_no_session_to_reopen`, `a_run_for_a_teammate_whose_authority_is_gone_never_starts`, `a_cancelled_run_stops_its_agent_and_its_line_says_so`, `a_run_the_last_process_left_running_is_cancelled_when_the_room_opens`; `session/jobs.rs` `a_cancelled_subagent_ends_cancelled_and_a_fifth_is_refused` | — |
 | Clones: a subagent and a job each reach back into the home thread with `search_thread` and `list_chapters` and read the granted folder, and one the home agent made `without` folders cannot read it; a run is not offered the doors to the person; a job's card is raised on its own thread, not the DM, and the answer comes back to it as a turn; a job's thread is found by `search_thread` after the index is rebuilt; a clone is built with the computer unless it was left out, on the model the home session is on, and on its teammate's own harness, ACP included; a run whose home lease is revoked never starts; a job is offered the home thread's tools but `JOB_WITHOUT`, and `schedule` writes what was left out on the job | `tests/schedule/clones.rs` `a_subagent_is_a_clone_that_reaches_back_and_is_narrowed_when_asked`, `a_job_is_a_clone_on_its_own_thread_and_reaches_back_after_a_restart`; `session/tests/runs.rs` `a_run_has_the_computer_unless_the_home_agent_leaves_it_out`, `a_run_is_a_clone_on_its_teammates_own_harness`, `a_run_refuses_a_brief_that_is_a_jobs`; `session/tests/scheduled.rs` `a_jobs_card_is_raised_and_answered_on_its_own_thread`, `a_job_has_the_computer_unless_it_was_made_without_it`; `session/agent.rs` `a_clone_is_narrowed_by_what_the_home_agent_left_out`, `a_clone_is_on_the_model_and_effort_its_home_session_is_on`; `session/tests/posting.rs` `a_jobs_thread_posts_where_a_run_may_not`; `hotline-store/src/search.rs` `a_rebuild_keeps_what_the_teammates_jobs_said`; `tests/threads/together.rs` `every_thread_reaches_the_chat_through_one_door_on_both_drivers`, `a_recurring_job_and_what_came_back_to_jobs_carry_across_a_restart` | Unix for the computer rows |
-| `post_to_chat`: a quiet job posts once from its own thread, stamped with the job and from the thread, while a DM turn, a second post and a `to` are refused and land nowhere; `wake` from the DM is refused; a work thread posts once a turn, stamped from the thread, wakes the DM once and is clipped at 2,000 characters; a question answered in the target's main conversation may not post, its reply being the chat already, and lands in neither chat; each on Hotline Agent and on an ACP child. A file from a work thread lands in the chat stamped from it and leaves the thread's post; a job's file is its turn's one post, stamped with the job, and a post after it is refused; a file sent on a call is stamped from the call. A run is refused and not offered it, nor `send_file` or `generate_image`, while a job's thread is offered and let through; a revoked lease refuses in process and over the served endpoint; nothing posts between turns | `tests/mcp/post_to_chat.rs` `hotline_agent_dm_may_not_post_and_a_quiet_job_posts_once`, `an_acp_quiet_job_posts_and_a_loud_turn_may_not`, `hotline_agent_work_thread_posts_once_a_turn_and_wakes_its_home`, `an_acp_work_thread_posts_once_a_turn_and_wakes_its_home`, `a_hotline_agent_question_turn_may_not_post`, `an_acp_question_turn_may_not_post`, `hotline_agent_work_threads_file_lands_in_the_chat`, `an_acp_work_threads_file_lands_in_the_chat`, `hotline_agent_quiet_jobs_file_is_its_one_post`, `an_acp_quiet_jobs_file_is_its_one_post`; `session/tests/sent_files.rs` `a_jobs_file_is_its_one_post`, `a_file_sent_on_a_call_is_posted_from_the_call`; `session/tests/posting.rs` `a_subagent_run_may_not_post`, `a_jobs_thread_posts_where_a_run_may_not`, `the_dms_own_turn_may_not_post`, `a_revoked_lease_refuses_a_post_in_process_and_over_the_endpoint`, `a_post_between_turns_is_refused`; `tests/schedule.rs` `a_quiet_job_is_heard_only_when_it_posts` | — |
+| `post_to_chat`: a quiet job posts once from its own thread, stamped with the job and from the thread, while a DM turn, a second post and a `to` are refused and land nowhere; a DM turn the inbox woke is quiet and posts once, unstamped, its words kept as thinking and pushed nowhere, an inbox notice steered into it leaves it quiet and one its driver did not take starts a quiet turn, never a loud one, and once the person's line joins it, it answers out loud and its post is refused; `wake` from the DM is refused; a work thread posts once a turn, stamped from the thread, wakes the DM once and is clipped at 2,000 characters; each on Hotline Agent and on an ACP child. A file from a work thread lands in the chat stamped from it and leaves the thread's post; a job's file is its turn's one post, stamped with the job, and a post after it is refused; a file sent on a call is stamped from the call. A run is refused and not offered it, nor `send_file` or `generate_image`, while a job's thread is offered and let through; a revoked lease refuses in process and over the served endpoint; nothing posts between turns | `tests/mcp/post_to_chat.rs` `hotline_agent_dm_may_not_post_and_a_quiet_job_posts_once`, `an_acp_quiet_job_posts_and_a_loud_turn_may_not`, `hotline_agent_work_thread_posts_once_a_turn_and_wakes_its_home`, `an_acp_work_thread_posts_once_a_turn_and_wakes_its_home`, `hotline_agent_work_threads_file_lands_in_the_chat`, `an_acp_work_threads_file_lands_in_the_chat`, `hotline_agent_quiet_jobs_file_is_its_one_post`, `an_acp_quiet_jobs_file_is_its_one_post`; `session/tests/sent_files.rs` `a_jobs_file_is_its_one_post`, `a_file_sent_on_a_call_is_posted_from_the_call`; `session/inbox/tests/quiet.rs` `a_turn_the_inbox_woke_keeps_its_words_as_thinking_and_tells_no_phone`, `a_quiet_turn_posts_to_the_chat_once_and_a_turn_the_person_started_may_not`, `the_persons_line_steered_into_a_quiet_turn_is_answered_out_loud`, `a_notice_steered_into_a_quiet_turn_leaves_it_quiet`, `a_notice_its_driver_did_not_take_mid_turn_starts_a_quiet_turn_with_no_bubble_unread_or_push`; `tests/threads/together.rs` `a_turn_the_inbox_woke_reaches_the_person_only_by_its_one_post`; `session/tests/posting.rs` `a_subagent_run_may_not_post`, `a_jobs_thread_posts_where_a_run_may_not`, `the_dms_own_turn_may_not_post`, `a_revoked_lease_refuses_a_post_in_process_and_over_the_endpoint`, `a_post_between_turns_is_refused`; `tests/schedule.rs` `a_quiet_job_is_heard_only_when_it_posts` | — |
 | `activity` and `outcome`: each writes one line on the calling thread, at once, on Hotline Agent and an ACP child; an unknown kind is kept and said to be shown plainly, an overlong message is refused and lands nowhere; an open outcome is updated, closed or `ended` by its `id` in place, from its thread or a work thread of the same teammate, and an `id` with nothing open is refused; a subagent run is refused both | `tests/mcp/outcomes.rs` `hotline_agent_says_what_it_is_on_and_what_it_left`, `an_acp_child_says_what_it_is_on_and_what_it_left`, `hotline_agent_closes_an_open_outcome_by_its_id`, `an_acp_child_closes_an_open_outcome_by_its_id`; `session/tests/runs.rs` `a_runs_tools_read_the_conversation_and_die_with_the_teammates_session` | — |
 | A receipt cannot move machinery | `session/peers/tests.rs` `a_receipt_cannot_move_machinery` | — |
 | The desk restart lease refuses new wire work and keeps saved data | `tests/desk/teammates.rs` `the_desktop_restart_lease_refuses_new_wire_work_and_keeps_saved_data` | — |
@@ -1613,15 +2154,17 @@ extend; when a change adds a boundary, it adds a row.
 | An owner device moves its own grant to a relay grant in place (same id, key, name, pairing time) and the move ignores any device it names; the device is then refused `/v2` with `role_not_permitted`, cannot move again, and stands in again so a phone still reaches its desk; a desktop pairs with a relay's invitation only as a relay, kept beside the desks and not listed as one | `remote/tests/relay.rs` `an_owner_moves_its_own_grant_to_relay_in_place_and_keeps_standing_in`, `a_relay_grant_stands_in_and_carries_a_visit_and_opens_no_desk_door`; `desks.rs` `a_relay_is_kept_beside_the_desks_and_never_listed_as_one`; `wire/tests/seats.rs` `remote_controls_are_denied_to_companions`; `ui/tests/relay-picker.test.tsx` `a relay-only server is never a desk in the window` and the offer's `never shows when …` cases; `ui/tests/add-desk.test.ts` `a relay link says it added a relay, chooses it when none is chosen, and never lists a desk` | — |
 | A server answers a door only when it runs that door's capability: relay-only has no `/v2`, `/v2/computer/…` or `/v2/link` (404 before Noise), pairs relay grants only, opens no room and still carries a visit; without relay, `/v2/relay`, `/v2/relay/accept` and visitor routes are 404 and no relay is invited; switching modes keeps every grant and its role, and a relay grant made on one boot stands in on the next | `remote/tests/relay.rs` `a_relay_only_server_stands_a_desktop_in_and_opens_no_desk_door`, `a_server_that_runs_no_relay_has_no_relay_door`; `tests/serve.rs` `a_relay_only_server_opens_no_room_and_carries_a_desktops_visitors`, `serving_in_another_mode_keeps_every_pairing_and_its_role` | — |
 | End to end with real processes: a relay-only server opens no room and starts no process; a desktop pairs from `hotline pair --link` as a relay and stands in, and a phone paired with the desktop reaches it only through the relay; a phone-shaped claim makes no grant; served again with agents, the same grant stands in without re-pairing and its key, knocking with a hand-written handshake, is answered `role_not_permitted` at `/v2`, `/v2/computer/…` and `/v2/link` | `tests/relay.rs` `a_relay_only_server_relays_for_a_desktop_that_can_do_nothing_else_there` | — |
-| A teammate sends the person only what its own read reach opens and what its own computer holds, under the session's lease; nothing is sent past the caps or by a subagent run, a job's file takes the turn's one post, and a refusal leaves no message and no kept copy; `file.read` names a message and never a path, serves only that message's one kept file for teammate messages, and refuses a path-like id, an unknown teammate and an offset outside the file; the phone may read it; the shell opens only a kept copy, and only a PDF or a picture whose name and first bytes agree, so a script that starts like a PDF is never run | `session/tests/sent_files.rs` `a_picture_reaches_the_person_as_a_jpeg_with_its_caption`, `what_cannot_be_sent_is_refused_and_leaves_nothing_behind`, `a_jobs_file_is_its_one_post`, `a_file_and_the_screen_come_off_the_computer`; `sent.rs` `a_kept_file_reads_back_a_part_at_a_time_and_only_by_its_message`; `wire/tests/files.rs` `a_sent_file_is_read_by_its_message_a_part_at_a_time`, `the_phone_seat_reads_a_sent_file_by_its_message`; `sent.rs` `anything_else_is_kept_as_it_is_and_told_by_its_bytes_before_its_name`; `hotline-app` `files.rs` `only_a_kept_copy_is_touched`, `only_a_pdf_or_a_picture_opens_and_only_when_name_and_bytes_agree` | Unix for the computer row |
+| A teammate sends the person only what its own read reach opens and what its own computer holds, under the session's lease; nothing is sent past the caps or by a subagent run, a job's file takes the turn's one post, and a refusal leaves no message and no kept copy; `file.read` names a message and never a path, serves only that message's one kept file for teammate messages, and refuses a path-like id, an unknown teammate and an offset outside the file; the phone may read it; the shell opens only a kept copy, and only a PDF, a picture, a `.html` or `.htm` page, or a `.docx`, `.xlsx` or `.pptx` whose name and contents agree (a page is text by the rule the desk types text with, its first 8 KB UTF-8 without a NUL; an Office file is a ZIP whose central directory names that kind's parts, read without extracting anything; a macro-enabled kind or a package carrying `vbaProject.bin` never opens), so a script that starts like a PDF is never run, a program named `.html` is never handed to the browser and an archive named `.docx` is never handed to Word; a page opens in the default browser, apart from Hotline, and is never drawn in the window, where a scripted page in a frame can send data out | `session/tests/sent_files.rs` `a_picture_reaches_the_person_as_a_jpeg_with_its_caption`, `what_cannot_be_sent_is_refused_and_leaves_nothing_behind`, `a_jobs_file_is_its_one_post`, `a_file_and_the_screen_come_off_the_computer`; `sent.rs` `a_kept_file_reads_back_a_part_at_a_time_and_only_by_its_message`; `wire/tests/files.rs` `a_sent_file_is_read_by_its_message_a_part_at_a_time`, `the_phone_seat_reads_a_sent_file_by_its_message`; `sent.rs` `anything_else_is_kept_as_it_is_and_told_by_its_bytes_before_its_name`; `hotline-app` `files.rs` `only_a_kept_copy_is_touched`, `only_a_pdf_or_a_picture_opens_and_only_when_name_and_bytes_agree`, `a_word_excel_or_powerpoint_file_opens_when_its_zip_says_it_is_that_kind`, `a_macro_enabled_office_file_is_refused`, `a_zip_renamed_docx_is_refused`, `a_docx_that_is_not_a_zip_is_refused`, `a_web_page_opens_in_the_browser`, `a_web_page_named_htm_opens_in_the_browser`, `a_binary_named_html_is_refused`; `sent/office.rs` `a_word_excel_or_powerpoint_file_is_one_by_its_name_and_its_entries`, `a_macro_enabled_kind_is_never_one`, `a_zip_renamed_docx_is_not_one`, `a_docx_that_is_not_a_zip_is_not_one`; `sent.rs` `text_is_told_by_its_bytes_and_so_is_an_office_file` | Unix for the computer row |
 | User image readback uses a send-time copy at the original attachment index; default zero, mixed attachments, chunk continuation, real MIME and no transcoding; source replacement/deletion cannot change it, missing/legacy copies never reopen paths; non-image, invalid index/offset, wrong teammate/message, planted file link and over-cap copy are refused; a paired phone can refetch its image but not a user text file | `tests/desk/teammates.rs` `user_images_read_back_by_original_index_without_reopening_the_source`; `sent.rs` `user_image_copies_keep_their_bytes_and_cannot_be_replaced`; `remote/tests/phone.rs` `a_phone_sees_the_real_roster_and_tape_but_cannot_administer_the_desk`; `wire/tests/files.rs` `a_sent_file_is_read_by_its_message_a_part_at_a_time` | Unix for planted link |
 | A secret's name is an environment variable, never Hotline's own or the shell's; a value is at least eight characters; the disk holds a reference and the room stream nothing; the directory and its records are private and a planted link is refused | `vault/shared/tests.rs` `a_name_is_an_environment_variable_and_hotlines_own_are_refused`, `a_value_is_at_least_eight_characters`, `a_shared_secret_is_listed_by_name_and_never_by_value`, `the_shared_directory_and_its_records_are_private_and_a_planted_link_is_not_a_secret` | Unix for the last |
 | A login needs an `https://` site of its own (or `http://` on localhost) and a password of eight characters; a passkey needs a host name and a key; a login and a passkey are listed by what they are for and never by password, seed or key, and the sidecar carries none either | `vault/shared/tests.rs` `a_login_needs_a_site_of_its_own_and_a_passkey_a_key`, `a_login_and_a_passkey_are_listed_by_what_they_are_for_and_never_by_value` | — |
 | A computer is handed only what its teammate is granted and what is stored, and a grant a record from before kept on the computer is the teammate's; the tape names what is not; the preamble names what the computer has, by kind; no tape, room event or preamble carries a value; a replaced or deleted value reaches every running computer and no stopped one; a release from before secrets is told apart, and the conversation says nothing; a login travels as one record beside a variable's bare value | `session/tests/computer.rs` `a_computers_granted_secrets_are_handed_to_it_at_start_by_name_and_never_seen`, `a_changed_secret_is_handed_again_to_every_running_computer`, `a_computer_from_before_secrets_leaves_the_conversation_alone`, `a_login_is_handed_to_the_computer_as_a_record_and_named_by_its_sites`; `hotline-room/src/room.rs` `secrets_granted_on_a_computer_before_read_as_the_teammates` | Unix for the session tests |
-| A passkey is made only under an arming for one teammate and one site, and only once the person approves the site's request: a bad site or name is refused before the computer is touched, arming starts the computer, the site's request raises a `passkey_ask` card on the tape with the site, origin and account, nothing is stored while the card waits, an answer must name the request, one answer per request, an approval lets the browser mint and the look that finds it made stores it, ticks it for the teammate, hands the computer the set and ends the arming; a denial ends the arming with nothing stored and the card says so; a request that left with its page expires its card and the next request is a new card; a cancel stores nothing and expires a waiting card; the room's own watch does all of this with no pane polling, and the pane is told once when it next asks; the private key is on no tape and in no room event; a release from before passkeys is named | `session/tests/computer.rs` `a_passkey_is_made_under_an_arming_stored_and_ticked_for_the_teammate`, `a_passkey_made_while_no_pane_is_looking_is_stored_by_the_room`, `a_passkey_request_denied_on_the_tape_ends_the_arming_and_a_lost_one_expires` | Unix |
+| A passkey is made only under an arming for one teammate and one site, and only once the person approves the site's request: a bad site or name is refused before the computer is touched, arming starts the computer, the site's request raises a `passkey_ask` card on the tape with the site, origin and account, nothing is stored while the card waits, an answer must name the request, one answer per request, an approval lets the browser mint and the look that finds it made stores it, ticks it for the teammate, hands the computer the set and ends the arming; a denial ends the arming with nothing stored and the card says so; a request that left with its page expires its card and the next request is a new card; a cancel stores nothing and expires a waiting card; the room's own watch does all of this with no pane polling, and the pane is told once when it next asks; the private key is on no tape and in no room event; a release from before passkeys is named; a passkey the computer reports approved or made without the person's approval on the tape, for another site or another name under it than the card showed, under an arming re-armed on the computer, or with no request at all is not stored, ticked or handed back, the arming ends, its card expires and the tape says why; an answer the computer refuses while a look is out approves and stores nothing; a look begun under a cancelled arming leaves its replacement armed; a computer that says its arming ends later than the desk's ten minutes cannot have a passkey stored or granted after them, and one made in time is stored | `session/tests/computer.rs` `a_passkey_is_made_under_an_arming_stored_and_ticked_for_the_teammate`, `a_passkey_made_while_no_pane_is_looking_is_stored_by_the_room`, `a_passkey_request_denied_on_the_tape_ends_the_arming_and_a_lost_one_expires`, `a_pane_armed_passkey_without_approval_or_with_another_rp_is_not_stored`, `an_answer_the_computer_refuses_while_a_look_is_out_approves_and_stores_nothing`, `a_look_begun_under_a_cancelled_arming_leaves_its_replacement_armed`, `a_passkey_for_another_name_under_the_site_than_the_card_showed_is_not_stored`, `a_computer_that_says_its_arming_ends_later_cannot_have_a_passkey_kept_after_the_desks_ten_minutes` | Unix |
 | In the desk browser, a login's part is typed only into a field made for it (a password into a password field, a code into a one-time-code or password field, a username into a username or email field, never a search box, text area or editable area), and a refused field types nothing and raises no card; no value comes back in a page line's address or title, an act's note or an error, as it is, percent-encoded or as the code its seed makes; no picture is taken while a value shows outside a masked password field; `wait_for` finds no text inside a value | `hotline-browser-core/src/tests.rs` `a_login_part_goes_only_into_a_field_made_for_it`, `a_secrets_fill_never_shows_its_text_in_debug`; `session/browser.rs` `a_value_is_hidden_as_it_is_and_as_a_link_writes_it`; `mcp/server/tests/desk_browser.rs` `a_secret_goes_only_into_a_field_made_for_its_part`, `a_value_never_comes_back_in_a_page_line_a_note_or_an_error`, `no_picture_is_taken_while_a_secret_shows_outside_a_password_field`, `wait_for_never_finds_text_inside_a_value`, `a_login_fills_on_its_own_site_and_never_comes_back` | the page scripts (`field.js`, `act.js`, `showing.js`) in WebKit: by hand in the Mac app |
 | In the desk browser, a passkey signs only for the origin WebKit reports for the calling frame, never one the page writes, and never for a frame of another site, plain HTTP or a teammate not granted it; an ask-me passkey waits on the card; one is made only under the pane's arming for its one site and the person's approval, goes to the vault and is ticked for the teammate, and the page gets its public key only | `mcp/server/tests/desk_browser/passkeys.rs` `a_passkey_signs_for_the_origin_webkit_reports_never_the_one_the_page_claims`, `an_ask_me_passkey_holds_on_the_card_until_the_person_answers`, `a_passkey_is_made_only_under_an_arming_for_its_site_and_lands_in_the_vault`; `browser/authenticator.rs` `a_passkey_is_never_offered_to_another_site_or_an_insecure_page`; `hotline-app/src/browser/passkeys.rs` `a_frames_origin_is_built_from_what_webkit_reports` | a real site (webauthn.io): manual in the Mac app |
-| Delivery puts the bearer in a header, replaces the whole set, and tells an old release apart from a refusal; the arming is put, polled, answered and ended over the bearer door, the request's site, origin and account are read as the computer answers them, an answer to a request that is not waiting is a refusal that says so, a bad site is a 400, a release before the answer door mints without asking and refuses an answer as too old, and an old release has no door | `computer/secrets.rs` `the_set_is_put_whole_with_the_bearer_in_a_header`, `a_release_from_before_secrets_is_told_apart_from_a_failure`; `computer/passkeys.rs` `an_arming_is_put_polled_answered_and_ended_over_the_bearer_door` | — |
+| The computer's gate forwards only the MCP transport's `POST`, `GET` and `DELETE` on its path and refuses every other door and method before the computer is reached; the desk's and the gate's requests to a computer follow no redirect; the bearer is on no `create` command line and reaches the runtime in its environment | `computer/gate.rs` `the_gate_forwards_only_the_mcp_path`; `computer/tests.rs` `desk_clients_to_the_computer_do_not_follow_redirects`, `no_create_argument_contains_the_token_and_the_runtime_has_it_in_its_environment` | the runtime path: Unix; Docker's reading of a bare `-e NAME` from its own environment is its documented behaviour, Podman's and Apple `container`'s checked by hand |
+| The desk shell gets only grants that name it: a readable variable in the environment of every kind of teammate's commands and of an ACP harness, a protected key only in a confined Hotline Agent shell and only as a stand-in made for one command, with a proxy user of its own; the audit's shell probes (base64, rev, fold, a substring) see the stand-in while curl through the proxy reaches the service with the key; a revoke stops the stand-in mid-command; the preamble names the variables and never a value; the proxy refuses a connection without a live run's credential, swaps only the run's own stand-in, only in the key's header and schemes, after the upstream proves its name against the compiled-in roots, follows no redirect, writes the stand-in back over the value in replies and refuses key-minting paths; no value, stand-in or proxy password is on bubblewrap's command line | `session/desk_shell/tests.rs` `nothing_reaches_the_desk_shell_without_on_desk`, `a_readable_desk_grant_reaches_every_kind_of_teammate`, `a_protected_desk_key_is_a_stand_in_for_a_confined_teammate_only`, `the_audit_probes_see_only_the_stand_in_in_a_real_confined_shell`, `revoking_stops_the_stand_in_mid_run`, `the_teammate_is_told_its_desk_shells_variables_by_name_only`; `hotline-tools/src/shell/linux.rs` `no_value_is_on_bubblewraps_command_line`, `the_command_has_what_it_was_handed`; `keyproxy/tests.rs` `another_teammates_desk_run_cannot_use_this_stand_in`, `a_connection_without_a_runs_credential_is_refused`, `a_stand_in_from_a_finished_run_is_dead`, `j1_curl_bearer_reaches_the_service_with_the_value`, `j3_git_basic_through_a_credential_helper`, `j7_node_fetch_through_the_env_proxy`, `the_value_goes_only_in_its_header_and_schemes`, `an_upstream_the_roots_do_not_vouch_for_gets_nothing`, `a_redirect_is_handed_back_not_followed`, `the_value_is_scrubbed_from_a_reply`, `a_key_minting_request_is_refused` | the real-shell tests on macOS; on Linux by hand |
+| Delivery puts the bearer in a header, replaces the whole set, and tells an old release apart from a refusal; it first asks `/capabilities` with a fresh nonce: a split computer whose `attest` the key its boot handed this desk once made (v2) takes every grant in the v2 form, a loopback login or passkey readable; an older or legacy one, one whose key proxy did not start, or a v2 one whose boot's key this desk does not hold, what 0.49 handed it in the v1 form but never a key granted protected; a v1 claim of split however good its attest, a forged, replayed or altered `attest`, a claim of split from a container not made to split, or anything but v2 from a container made to split, nothing at all; every way a computer is made again gives it a bearer the old ones do not open, and an update that fails part way keeps the label right and the key back; the key is never in a log or an error, and in no file but the `--store file` store's own under `<data>/secrets`, is kept in the OS store bound to the bearer's hash so a desk restart reads it back, and goes, entry and all, with the computer; what a protected computer says it cannot keep from its programs is labelled readable; a teammate that runs as the person is given every key readable; only a release from 0.13 is made as root with SETUID and SETGID alone; Use Cookies goes to a protected computer's `/sessions` and never to a file; at upgrade every granted variable is readable, a plain variable is granted only as readable and a login never is; the arming is put, polled, answered and ended over the bearer door, the request's site, origin and account are read as the computer answers them, an answer to a request that is not waiting is a refusal that says so, a bad site is a 400, a release before the answer door mints without asking and refuses an answer as too old, and an old release has no door | `computer/secrets/tests.rs` `an_old_or_legacy_computer_is_handed_what_it_was_and_no_protected_key`, `a_v1_claim_of_split_is_handed_nothing_whatever_it_attests`, `a_split_computer_that_attests_is_handed_every_grant_in_the_v2_form`, `a_forged_attest_gets_nothing`, `a_computer_that_handed_this_desk_a_v2_key_cannot_be_stepped_down`, `a_split_computer_whose_key_proxy_did_not_start_is_handed_what_a_legacy_one_is`, `a_computer_made_to_split_with_no_key_held_is_believed_only_on_v2`, `a_release_from_before_secrets_is_told_apart_from_a_failure`, `a_v2_attest_is_the_boots_keys_mac_of_the_boot_mode_release_and_nonce`, `a_v2_computer_proves_itself_with_the_key_its_boot_handed_once`, `a_v2_computer_this_desk_holds_no_key_for_is_not_protected`, `a_v2_proof_that_fails_under_the_key_held_gets_nothing`, `a_split_claim_from_a_computer_not_made_to_split_gets_nothing`, `the_attest_key_is_never_said_and_goes_with_the_computer`, `the_attest_key_is_kept_in_the_os_store_and_a_new_desk_reads_it_back`, `a_kept_key_is_used_only_under_the_bearer_it_was_taken_with`, `a_new_boots_key_replaces_the_kept_one_and_a_boot_whose_key_is_gone_leaves_it`, `a_proof_that_fails_under_a_kept_key_gets_nothing_and_keeps_the_key`, `forgetting_the_key_removes_it_from_the_store`, `a_store_that_fails_costs_only_the_next_restart`; `session/tests/computer.rs` `a_v1_claim_of_split_is_handed_nothing_whatever_it_attests`, `a_computer_made_to_split_without_a_capabilities_door_is_handed_nothing`, `a_computer_made_to_split_that_says_plain_legacy_with_no_key_is_handed_nothing`, `a_computer_stepped_down_from_v2_is_not_protected_and_is_handed_nothing`, `every_way_a_computer_is_made_again_gives_it_a_bearer_the_old_ones_do_not_open`, `an_update_that_fails_part_way_keeps_the_label_right_and_the_key_back`, `a_v2_computer_proves_itself_with_its_boots_key_and_one_taken_first_does_not`, `a_desk_restart_keeps_a_v2_computer_protected_and_its_key_is_used_without_waiting`, `a_computer_left_by_a_desk_that_never_took_its_key_is_protected_at_the_first_asking`, `a_computer_made_again_forgets_the_kept_key`, `an_old_computer_that_claims_to_split_is_handed_nothing`, `a_protected_key_never_reaches_an_old_computer`, `a_login_reaches_a_legacy_computer_as_before_and_is_marked_unprotected`, `a_whole_machine_teammates_protected_key_is_held_back`, `a_split_computer_that_proves_itself_takes_every_grant_and_a_forged_one_none`, `shared_cookies_go_to_a_protected_computers_sessions_and_never_to_a_file`; `computer/tests.rs` `only_a_release_that_splits_is_made_as_root_with_setuid_and_setgid_alone`, `hibernating_a_computer_deletes_its_kept_attest_key`; `session/grants.rs` `existing_variable_grants_become_readable_at_upgrade`, `a_plain_variable_is_granted_only_as_readable_and_a_login_never_is`, `a_whole_machine_teammate_never_gets_a_protected_key`; `computer/passkeys.rs` `an_arming_is_put_polled_answered_and_ended_over_the_bearer_door` | — |
 | Inside the computer: `/secrets` wants the bearer and has no GET, every job sees the variables under the agent's own `env`, a login is typed only on its own sites and refused elsewhere, the TOTP digits are computed from the seed, every tool answer has the values redacted; a passkey is minted only while armed, only for the armed site, and only under a request the person approved — the site's request is parked and answered as `asked` with what the site asked for, a denial rejects the site's call and ends the arming, an answer to a request that is not waiting is a 409, one request is before the person at a time — a credential outside an approved request is removed on the next look, a granted one signs a site's challenge, and a revoked one is gone | Hotline Computer's `src/secrets.rs`, `src/passkeys.rs` and `src/browser.rs` tests and `tests/contract.rs`, run by that repository's `make check` and `make contract` | the computer repository |
 | The app updates itself only from one of two addresses fixed in the build, and the desk stores only which: Stable is offered a final release and never a pre-release, Beta also a `beta.N` and no other pre-release, and neither is ever offered a version that is not newer than the one running, so leaving Beta keeps the build until a final release passes it; a track file that names anything else is Stable; an offer found on one track is not shown on the other; only the main window may change the track | `hotline-app/src/updater.rs` `a_track_is_offered_only_its_releases_and_never_an_older_one`, `stable_reads_the_latest_final_release_and_beta_one_fixed_address`, `each_track_checks_its_own_manifest`, `a_beta_is_offered_its_final_and_later_betas`, `a_desk_back_on_stable_keeps_its_beta_until_a_final_release_passes_it`, `the_track_is_stored_with_the_desk_and_anything_unreadable_is_stable`, `changing_track_forgets_the_other_tracks_offer`, `downloads_are_verified_by_tauri_and_never_installed_by_tests`; `hotline-app/tests/window_capabilities.rs` `main_can_invoke_every_manifest_command_at_the_permission_layer`, `computer_viewers_can_invoke_only_the_four_viewer_commands` | the release workflow's own steps run only on GitHub (`docs/development.md`, The first dry run) |
 
@@ -1651,83 +2194,113 @@ or in this document's present tense. When a row in the matrix stops being
 true, this document is wrong, and fixing it is part of the change that
 made it so.
 
-## Ask and handoff collaboration (BRO-123)
+## The inbox (task-455)
 
-- **Default and old records:** `intent` defaults to Ask. No standing sender
-  grant is the default. Missing informed-consent records on legacy grants do
-  not authorize Handoff. Old `link` records grant nothing and are ignored.
-- **Grant source:** the existing directional collaboration permission card,
-  answered by the person over `permission.answer`, explains main-context
-  handoffs as well as workspace/tool delegation. Session consent is bound to
-  both live leases; a standing approval records the sender's stable id and an
-  informed-consent room record. A standing approval is cleared, both records
-  together, only when the recipient's access grows (whole-machine reach, a
-  new workspace, a folder or mount added or made writable, a computer secret,
-  the computer turned on, an MCP server granted); the next card names what
-  grew. A reattach, a restart or a sign-out does not clear it, and the check
-  reads the room fold by id, so a clearing counts at once. Phone seats may
-  answer session consent but not standing consent. Keep going and Stop exchange are person-seat commands,
-  not teammate tools, and do not grant collaboration authority.
-- **Enforcement:** `session/exchanges.rs` persists acceptance and checks live
-  leases and `authorize_collaboration` before starting either intent, except
-  for a question a handed-over thread asks the teammate that handed it over,
-  whose standing delegation (`Room::about_live`, read off this desk's own
-  record) is its grant. Handoff runs in a work thread of the recipient's own;
-  Ask is answered by a turn of the recipient's own threads
-  (`exchanges/questions.rs`): its main conversation when idle, claimed under
-  the start gate, with no line of the person's steered into it, else a work
-  thread opened for it under the recipient's current authority, or the thread
-  it names, validated against the pair's record (`Pair::place`). There is no
-  session of the pair's own and no delegated lease. `invalidate`, stop and
-  grant revocation settle queued work; turn dispatch (`Room::begin_request`)
-  rejects stopped handoffs, questions and results. A cap counts requests and
-  automatic replies together, never receipts, and survives restart.
-- **Tests:** `session/exchanges/tests.rs` covers main
-  context Handoff and automatic request correlation, cross-intent counting,
-  a held twelfth-message reply, paused restart, started-work crash settlement,
-  Stop/revocation and legacy informed approval. `wire/tests.rs` covers both
-  person seats' resume/stop authority and existing permission-card handling.
-- **Residual risk:** a recipient may use every permission it already has and
-  disclose context in its answer, and since an ask is answered from the
-  recipient's main conversation, or a thread seeded with its tail and asides,
-  that context is what the person said there; the card says so, but a standing
-  grant given before this version was given when an ask had none of it and is
-  not asked again. A crash after work starts but before its
-  result is saved produces an explicit uncertain failure, not replayed work;
-  inspect side effects before retrying. Stopping a handoff cancels its active
-  turn but cannot undo completed effects.
+Teammates reach each other one way: an item in the colleague's inbox
+(`docs/design/agent-inbox.md`). It replaced `message_teammate` (ask and
+handoff) and a colleague's `aside`; neither is offered to any thread.
 
-### Continuing a handoff's work thread
-
-- **Default:** a handoff without `thread` opens a new work thread, as before.
-  Old requests have no `continues` and old desks ignore it, so a continuation
-  sent to an older desk opens a new thread there.
-- **Grant source:** none new. A continuation is a handoff and passes the same
-  directional collaboration check, against the same live leases, before it
-  runs.
-- **Enforcement:** `send_intent` refuses a `thread`, on a handoff or an ask,
-  that names no handoff from the same sender to the same recipient in the
-  pair's record, by its request id or its work thread's id (`Pair::thread_named`);
-  `list_teammates` lists to a caller only the threads its own handoffs opened. On the recipient's desk `Pair::place` resolves the name
-  against that desk's own record, scoped to the request's sender and
-  recipient, and fails the request when it names none; a linked desk's id is
-  never used as a thread id or a path. The thread is brought back under the
-  recipient's current authority (`Room::bring_up`), never the one it had
-  before.
-- **Tests:** `session/exchanges/tests.rs`
-  `a_handoff_naming_its_thread_continues_it_and_one_without_opens_another`,
-  `only_the_teammate_that_opened_a_thread_continues_it`,
-  `a_follow_up_cut_off_by_a_restart_carries_on_in_its_thread`;
-  `session/exchanges/tests/threads.rs`
-  `a_handoffs_thread_is_listed_for_its_sender_and_named_by_its_own_id_too`;
-  `session/links/tests.rs`
-  `a_handoff_naming_its_thread_continues_it_on_the_recipients_desk`; over the
-  wire, `tests/threads/together.rs`
-  `a_follow_up_handoff_lands_in_the_thread_the_first_ran_in`.
-- **Residual risk:** the recipient hears everything said in the thread before,
-  including what an earlier brief carried (a password, say), for as long as
-  the thread lasts; that is the point of continuing it, and a sender that wants
-  a clean context opens a new one.
+- **Default and old records:** nobody has an inbox item. An item is a line on
+  the receiver's own stream, `inbox/<id>.jsonl`, rewritten under its id as it
+  moves, with any field a newer Hotline wrote on it kept; an item in a state
+  or with an outcome this build does not know is listed as written and never
+  moved, expired or swept ([log.md](log.md#the-room-stream)). An exchange
+  request saved before the inbox still loads: an ask still open when this
+  version starts is ended, and its sender told by Hotline's notice in its
+  inbox, never in the colleague's voice, to send it again; a handoff runs as
+  it did, a follow-up in the thread it continues, and its result comes back
+  as a turn of the thread that sent it, as in 0.49. No standing sender grant is the
+  default, and missing informed-consent records on legacy grants still do not
+  let work through.
+- **Grant source:** none between equals or down in access; up in access,
+  or to a receiver on another agent from a sender without the whole machine,
+  the directional card, answered by the person over `permission.answer`:
+  Allow for this request only, Always a standing grant by the sender's stable
+  id and an informed-consent record, cleared only when the receiver's access
+  grows or it moves to another agent, Deny dropping the item unseen. It is checked when the item is sent: as an ask
+  was for an item that wants an answer or nothing, as a handoff was (informed
+  consent) for one that wants work. The receiver may take an item that
+  wanted an answer into work too, and the card that let it in stands for
+  that work: the informed card is asked of what the sender says it wants,
+  not of what the receiver does with it. The lead's front on a desk call sends
+  named work by the call's grant, as its handoffs did. Loop in… is the
+  person's grant for its item. A reply rides on the item it answers and asks
+  nothing. Keep going and Stop stay person-seat commands.
+- **Enforcement points:** `session/inbox.rs` `Room::send_items`: the
+  recipients (never the sender, never a teammate on a linked desk), the title
+  and length caps, `about` resolved only to a thread of the receiver's own,
+  `reply_to` only to an item in the sender's own inbox, the brake (nothing is
+  sent while two teammates are paused, or after the person's Stop
+  until the person writes to one of them, in any of its threads:
+  `Room::brake`, which
+  `Room::update_inbox` also checks for an answer and, after Stop, for work
+  taken into a thread; `Room::heard_from_person` leaves a paused pair
+  alone), and `collaboration_granted`. The existing answer grant also covers
+  `send` with `reply_to` only for a text-only answer to the sole asker of an
+  open question in the caller's inbox, with `wants: nothing`. Its destination
+  is the same as for `update_inbox`'s `answer`; the brake and lease still
+  apply. An item that is not granted yet is kept `held`, outside everything
+  its receiver can read (`store::inbox::received`), its files held on the desk, while
+  `Room::await_consent` waits on `authorize_collaboration` with the two
+  lasting leases: a yes lets it in, a no, an expiry or the person's Stop
+  exchange (`Room::settle_pair_collaboration`) closes it `dropped`, unseen.
+  `Room::update_inbox` moves only the caller's own open items, checks every
+  entry before any moves, and takes work only into the caller's own work
+  thread (`exchanges/inbox.rs` `Room::take_into_work`): the sender never
+  starts work on the receiver. That request needs no card of its own
+  (`authorize_exchange` passes a request that carries items, its leases still
+  checked at admission and at each turn), and its result and any answer are
+  items in the sender's inbox, counted on the pair's brake. `Room::deliver`
+  persists new colleague items after their callers' checks. It does not
+  grant access: consent updates a held item in place, and work results are
+  already counted by the exchange. Hotline's notices keep their own writer.
+  `Sending::from_arguments` and `Sorting::from_arguments` keep a title and a
+  reason as one plain line (`fence::one_line`: no control character, line
+  break, direction override, zero-width or tag character; 80 and 200
+  characters) and refuse an answer longer than a message.
+  `inbox/heard.rs` usually tells a turn titles, senders and waiting marks.
+  An inbox wake that offers one new quick item includes its whole message
+  as a JSON string inside the same `hotline_inbox` fence and labels it as
+  untrusted sender data. The fence escapes `<` so a message cannot close it.
+  Titles and reasons use `fence::quoted`, as in the pick-up's line, the
+  expired notice and the thread index; a taken item's work
+  thread hears its title only inside the colleague's fence
+  (`peers::delivery_wire` names no colleague's words outside it). `inbox/pick_up.rs`
+  offers an idle main conversation what it set aside the same way, with its
+  own `later` reasons: each item once at the end of a turn something else
+  started (the first after it was set aside; `PickUp` and `Due::After` offer
+  only items with no `offerAgain` yet), once when the desk opens, and then
+  only on each item's own `offerAgain` time (an hour, then daily), so the
+  person's turns never buy a pick-up each: a pick-up's own turn arms none, so the inbox cannot keep a
+  teammate turning by itself; `inbox/clock.rs` closes an item open three
+  days as `expired` and tells its sender with Hotline's notice, an item whose
+  `notice` mark only the clock sets: `Sorting::from_arguments` refuses the
+  `expired` outcome, `Room::update_inbox` refuses to answer a notice or take
+  it into a thread, and `send` and every reply build items through
+  `inbox::item` with no mark, whatever arguments a teammate adds, so no
+  teammate can close an item as expired or speak as Hotline; an expired
+  notice sends no notice, so they cannot chain; `read_inbox` returns bodies
+  under a line saying they are the sender's words and data. A linked desk's
+  message or aside is refused at `Room::federation_deliver`.
+- **Tests:** the regression matrix row for the inbox, and the collaboration
+  rows, which drive the same card through `send`.
+- **Residual risk:** an item's words are whatever the sender chose to say,
+  including what the person told it; the receiver may act on them with every
+  permission it already has once it reads them. Only the person's own lines
+  carry the person's authority: a colleague's "the person asked for this" is
+  the colleague's claim, and the receiver is told so (`inbox::PERSONS_WORD`
+  in `read_inbox`'s note and a taken item's delivery, the work thread's
+  brief, the tool text and the room skill). That is guidance to the model,
+  not enforcement. The mid-turn notice is
+  steered into the turn in flight as a line of input, so a driver hears it as
+  it hears the person's words mid-turn; it carries titles only, fenced, and
+  it never makes a turn loud. An
+  item held for the card keeps its files on the desk until the card is
+  answered or the desk restarts and asks again. Taken work that a restart
+  resumes after a card in its thread is not asked the first-contact card
+  again, because the receiver took it; the item's grant was checked when it
+  was sent. A crash after work starts but before its result is saved produces
+  an explicit uncertain failure, not replayed work.
 
 ### The person in a handed-over thread
 
@@ -1740,12 +2313,25 @@ made it so.
   set by the exchange, never read off the person's words) returns a result to
   the opener; a turn the person's line starts keeps its reply in the thread. A
   line said during the handoff's turn waits behind it. While the handoff
-  waits on a card in the thread, the person's words are that card's answer,
+  waits on a card in the thread that asks the person to do something
+  (`request_human`'s), the person's words are that card's answer,
   with no files (`Room::prompt_side_replying`), checked as any answer is
-  (`resume_handoff_answer`).
+  (`resume_handoff_answer`). Ordinary words are never consent: a card that
+  asks a yes or a no (`ask_question`, and the proposals whose yes writes
+  something: `set_person_name`, `add_teammate`, `propose_inbound`) is
+  answered only by its own buttons, and the words stay a line in the
+  thread. A card takes words only when it says so: `request_human` writes
+  `typedAnswer` on its card where it makes it, and `takes_typed_answer` in
+  `session/asking.rs` reads that mark and nothing else, never the card's id.
+  A card without it, or with any other value, is answered by its buttons
+  alone: so is a card kind added later, and so is a pending `request_human`
+  card written before the mark existed (after an upgrade the person answers
+  that one with its Done button; their words go into the thread as a line).
 - **Tests:** `session/exchanges/tests/handed_over.rs`
   `the_persons_line_in_a_handed_over_thread_never_reaches_its_opener`,
   `the_persons_words_answer_the_card_a_handoff_waits_on`,
+  `typed_words_in_a_handed_over_thread_never_settle_an_approval_card`,
+  `a_card_without_the_typed_answer_mark_waits_for_its_buttons`,
   `words_in_a_continued_thread_are_a_line_once_its_handoff_is_over`;
   `session/sides/tests.rs`
   `a_handed_over_thread_takes_the_persons_words_and_their_end_and_continues`.
@@ -1781,85 +2367,60 @@ made it so.
 
 ## Asides (epic-28, task-320)
 
-An aside is a short line one thread leaves in a teammate's context, heard at
-the start of its next turn, never a message in the person's chat
-(`docs/design/thread-awareness.md` §2). It informs; it is no reach.
+An aside is a short line left in a teammate's context, heard at the start of
+its next turn, never a message in the person's chat
+(`docs/design/thread-awareness.md` §2). It informs; it is no reach. A
+teammate no longer leaves a colleague one (The inbox, above): what leaves
+asides is an inbound source the person added (Inbound sources, below).
 
 - **Default and old records:** nobody has any. A teammate's asides are its own
-  stream (`asides/<id>.jsonl`); the line on the sender's thread is an
-  `aside` event clients that predate it skip. An aside from an inbound
-  source passes that source's grant instead (Inbound sources, below).
-- **Grant source:** a colleague's `aside` passes exactly the check an ask
-  does, `authorize_collaboration` with the same two live leases: the
-  recipient's `allowedSenders`, the person's first-contact card, implicit
-  for a Whole machine Hotline Agent on this desk. A denied or expired card
-  leaves nothing. A teammate on a linked desk is decided by its own desk
-  ([Threads, asides and files across a link](#threads-asides-and-files-across-a-link-epic-28-task-325)).
-  What a handed-over thread leaves its opener (a note per turn, a nudge
-  beside the result) rides on the handoff the opener sent, as the result
-  does, and stops once that handoff no longer stands (stopped, revoked,
-  unlinked); an opener on another desk is sent its notes there.
-- **Enforcement points:** `session/asides.rs` `Room::aside_from` (the grant,
-  the length cap, `about` resolved only to a thread of the recipient's own,
-  the sender's lease checked after the card); `Room::keep_aside` is the one
-  writer of both copies; `Room::hear_asides` hands each one to one turn,
-  fenced as its sender's words and labelled data, never an instruction. An
-  aside carries only the sender's words: the tool's `text`, or what a
-  handed-over thread's turn last said (`exchanges/asides.rs` `turn_note`),
-  never the person's line. A `nudge` wakes only an idle thread, once for any
-  number that arrive together, and counts each wake on the pair's brake; at
-  the brake it wakes nobody. A `person` aside raises the same card as
-  `request_human`, on the recipient's own conversation. `aside.list` and the
-  roster's count are reads the phone seat may make, as it reads threads.
+  stream (`asides/<id>.jsonl`); one a colleague left before the inbox is still
+  heard and listed.
+- **Grant source:** the inbound source's grant.
+- **Enforcement points:** `session/asides.rs` `Room::keep_aside` is the one
+  writer; `Room::hear_asides` hands each one to one turn, fenced as its
+  sender's words and labelled data, never an instruction. A `nudge` wakes
+  only an idle thread, once for any number that arrive together, and one that
+  landed mid-turn wakes it when that turn ends. A `person` aside raises the
+  same card as `request_human`, on the recipient's own conversation.
+  `aside.list` and the roster's count are reads the phone seat may make.
 - **Tests:** the regression matrix row for asides.
-- **Residual risk:** an aside's text is whatever the sender chose to say, and
-  a sender that was told something by the person can repeat it; what is
-  enforced is that Hotline never forwards the person's words itself. A
-  recipient hears an aside in its next turn's context and may act on it with
-  every permission it already has, as with an ask's answer. The person sees
-  them as the window draws them: quiet lines in the recipient's main
-  conversation, read from `aside.list` and never written there, and note
-  rows in its Threads list (a phone's Noted page). `aside.seen` only marks the person's reading, on the desk, owner and
-  phone seats, and changes nothing a turn hears.
+- **Residual risk:** as Inbound sources, below.
 
 ## Loop in… and End thread (epic-28, task-323)
 
 The person's two acts on a work thread from its header
 (`docs/design/thread-awareness.md`, decision 5).
 
-- **Default and old records:** nothing is looped in, and a request saved
-  before carries no `looped_in` and is granted as it always was. A thread a
-  teammate handed over was refused the person's Archive before; End thread now
-  closes it.
+- **Default and old records:** nothing is looped in. End thread closes a
+  thread a teammate's taken item opened, as the person's Archive closes any.
 - **Grant source:** the person's seat, the desk's, an owner's or the phone's
   (`thread.loop_in` on a work thread only). Loop in… is the person's grant for
-  one question from the thread's teammate to the colleague, so it asks no card
-  and passes neither `allowedSenders` nor the first-contact consent. End thread
-  is the person ending a request, which phase 1 says only someone does.
+  one item from the thread's teammate to the colleague, so it asks no card.
+  End thread is the person ending a request, which phase 1 says only someone
+  does.
 - **Enforcement points:** `session/exchanges/loop_in.rs` `Room::loop_in` (an
   open work thread, a colleague on this desk that is not its own teammate);
-  the ask is an ordinary request marked `looped_in`, and `authorize_exchange`
-  still checks both teammates' lasting leases before it is granted, so a
-  revoked or removed teammate is not asked. It carries the thread's title and
-  last eight lines, the person's among them: the person chose to show the
-  colleague the thread. The pair's brake counts it and its answer. The
-  colleague is left a `nudge` aside, kept and searchable, which wakes nothing
-  by itself: the question does. `session/exchanges/ended.rs`
-  `Room::person_ended`, run by `Room::archive_side` only when the person's
-  close actually closed the thread: every handoff into it is released, one
-  still queued, running or waiting on the person is stopped with its leases
-  revoked and nothing owed anywhere, and the opener standing there is left one
-  `note` aside, not a wake and nothing in its chat.
+  `session/inbox.rs` `Room::loop_in_item` puts the item in the colleague's
+  inbox, marked `looped_in`, carrying the thread's title and last eight
+  lines, the person's among them: the person chose to show the colleague the
+  thread. Its answer is an item in the thread's teammate's inbox, heard in
+  the thread while it is live. The pair's brake counts it and its answer. The
+  thread's own record gains a looped-in `aside` line, written on the thread
+  only. `session/exchanges/ended.rs` `Room::person_ended`, run by
+  `Room::archive_side` only when the person's close closed the thread: every
+  handoff into it is released, one still queued, running or waiting on the
+  person is stopped with its leases revoked and nothing owed anywhere, and its
+  item closes `dropped`, which its sender is told at its next turn's start;
+  nothing wakes and nothing is written in its chat.
 - **Tests:** the regression matrix row for Loop in… and End thread.
 - **Residual risk:** the colleague reads what the thread's tail says, which
-  may include something the person said there; the colleague's answer goes to
-  the thread's teammate as any answer does. A question in flight when the
-  person ends the thread still brings its answer back, which reopens the
-  thread as any delivery to a closed work thread does.
+  may include something the person said there; its answer goes to the
+  thread's teammate as any reply does.
 
 ## Stop and Interrupt (epic-28, task-324)
 
-The person cutting a turn that was doing a colleague's work (#203 group E;
+The person cutting a turn that was doing work taken from the inbox (#203 group E;
 `docs/sessions.md`, "Stop and Interrupt").
 
 - **Default and old records:** `session.cancel` and `thread.cancel` without
@@ -1874,9 +2435,8 @@ The person cutting a turn that was doing a colleague's work (#203 group E;
   had, checked again as its next turn begins (`begin_request`).
 - **Enforcement points:** `session/exchanges/stops.rs`
   `Room::stop_handoff_for_the_person` (stopped, released, the request's leases
-  revoked, a note aside to a sender on this desk, and to one on a linked
-  desk the same words as its result with `stoppedByPerson`, which
-  `Room::stop_linked_request` ends there as the person's stop) and
+  revoked, and its item closed `dropped` with the cut turn's words and the
+  person's sentence, through `end_request`) and
   `Room::carried_into`; `session/sides/input.rs`
   `Room::cancel_side` and `Room::interrupt_side`; `session/prompt.rs`
   `Room::cancel`, `Room::interrupt` and `Room::cut_turn`, where only the
@@ -1884,19 +2444,6 @@ The person cutting a turn that was doing a colleague's work (#203 group E;
   expires the other open cards only (`settle_permissions_of_a_redirect`);
   `Room::finish_request` reads the person's cut only when the turn ended
   because it was cut. A restart's cut is never the person's.
-- **A follow-up steers:** a colleague's handoff naming a work thread, let in
-  under the ordinary grant (`admit_request`), joins that thread's turn in
-  flight, or where the driver cannot take it cuts the turn, only while the
-  turn does another handoff of that same colleague's, from this desk, and a
-  cut only as an Interrupt cuts it (`Room::steer_work` in
-  `session/sides/input.rs`): nothing is stopped, released or revoked, and a
-  cut the person already made stands. The person's own line joins a work
-  thread's turn the same way, except one answering a colleague's question,
-  whose whole reply is theirs; it adds words to the turn and no authority.
-  The handoff it took over is settled as done with its result consumed
-  (`Room::fold_carried`), never delivered, so its sender hears the
-  follow-up's result alone. A colleague gains no cut over work it did not
-  hand over.
 - **Tests:** the regression matrix row for Stop and Interrupt.
 - **Residual risk:** a turn the person cuts may already have had effects,
   which the Stop does not undo; the sender is told the person stopped it,
@@ -1906,9 +2453,7 @@ The person cutting a turn that was doing a colleague's work (#203 group E;
   handoff an Interrupt left carried stands until the person's next line, a
   Stop, a close or a restart, and a parked thread keeps it meanwhile. A
   first-contact card left up by an Interrupt can still be answered, which is
-  the person's decision as any answer to it is. Across a link, the person's
-  stop of a linked colleague's handoff reaches that desk as their stop and is
-  told there by a note; a desk older than that tells it as a failure.
+  the person's decision as any answer to it is.
 
 ## The thread index (epic-28, task-321)
 
@@ -1950,14 +2495,19 @@ its checks exist: no webhook endpoint, mailbox or GitHub poller is built.
   adds one, and nothing outside reaches any teammate. A new source asides only
   the teammates it names, at `note`, ten an hour, with no files, unmuted.
 - **Grant source:** the person alone: `inbound.add`, `inbound.update` and
-  `inbound.remove` from the desk or owner seat, and a phone may only list them
-  and mute or unmute one (`wire/seat.rs`). A teammate's `propose_inbound`
-  only raises a card showing the source as it would be added, bound to a
-  core-generated `inbound-source:` id and the session's lease; the person's
-  yes writes exactly that record (`Room::settle_inbound_source`, which checks
+  `inbound.remove` from the desk or owner seat, and through those commands a
+  phone may only list them and mute or unmute one (`wire/seat.rs`). A
+  teammate's `propose_inbound` only raises a card showing the source as it
+  would be added, bound to a core-generated `inbound-source:` id and the
+  session's lease, and marked `deskOnly`; the person's yes, from the desk or
+  owner seat (`human.answer`, or `thread.answer` on its thread), writes
+  exactly that record (`Room::settle_inbound_source`, which checks
   the lease, the expiry and that its teammates are still here), and a no, a
-  stale card or a revoked session writes nothing. The proposal cannot name a
-  secret, and is not offered to a job, a run or a voice front. A source keeps
+  stale card or a revoked session writes nothing. A paired phone sees the
+  card and may answer it neither way: its answer is refused with "A new
+  outside source is approved at your desk. Answer this card there."
+  (`wire/seat.rs`), and the card's push carries no keys. The proposal cannot
+  name a secret, and is not offered to a job, a run or a voice front. A source keeps
   a transport's secret only as the name of a secret stored under Settings →
   Secrets, checked against the vault's list when it is added, never a value.
 - **Enforcement points:** `session/inbound.rs` `Room::inbound_aside`, the one
@@ -1969,9 +2519,9 @@ its checks exist: no webhook endpoint, mailbox or GitHub poller is built.
   (`files_between.rs` `take_staged`, `deliver_inbound`): only plain files of
   plain names directly in the source's own staging folder on the desk
   (`inbound/<source id>/`), never through a link, at most 10 coming to at
-  most 25 MB together, landing in the teammate's working directory under
-  `inbox/inbound-<source id>/` only once nothing else refuses the aside, which
-  names where. The words are
+  most 25 MB together, landing in the teammate's received folder under
+  `inbound-<source id>/` ([Received files](#received-files-task-467)) only
+  once nothing else refuses the aside, which names where. The words are
   made one line, every control character a space, with tokens and keys cut
   (`hotline_room::inbound::untrusted_text`), clipped to an aside, and heard
   in their own `hotline_inbound` fence headed as untrusted data from outside
@@ -2028,9 +2578,9 @@ it lets a colleague use another's tools.
   seat the person already holds there. Both are owner or local desk commands.
   The grant is the other desk's own Noise key, kept on the dialled desk's
   record; it is not a device grant and an owner pairing does not open it.
-  What a linked sender may then ask of a teammate here is the ordinary
-  collaboration grant: `allowedSenders` by its qualified id
-  (`deskId/personaId`), or the person's first-contact card.
+  A linked sender may ask nothing of a teammate here: the inbox does not
+  cross a link (The inbox, above), so the link carries rosters, and the
+  answer to a request an older version forwarded.
 - **Enforcement points:** `remote/link.rs` `answer` admits `/v2/link` only for
   a key a link record names, under the desk id bound in the authenticated
   Noise payload, and under the existing admission limits; any other key gets
@@ -2040,12 +2590,9 @@ it lets a colleague use another's tools.
   desk the channel proved; every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
   command. A published roster is cut to `LinkedTeammate`'s fields
-  (`linked::plausible`), and its `features` to the words this desk knows. A delivered request is checked for size and a known
-  recipient (`session/links.rs`), queued in `exchange_pair`, and decided by
-  `authorize_collaboration` like a local one — except that a linked caller
-  is never implicitly trusted (`caller.node.is_none()`), and its card is on
-  the recipient's tape. The sender's desk neither holds nor answers it.
-  Both drivers reach the same queue. The channel reads and sends frames of
+  (`linked::plausible`), and its `features` to the words this desk knows. A
+  delivered request or aside is refused at `Room::federation_deliver`
+  (`session/links.rs`) and nothing is queued or kept. The channel reads and sends frames of
   at most 1 MiB, as a phone's wire does, and reads a linked desk's frames no
   faster than its budget (`linked::Links::frame_wait`). A link's record is
   read and written back (`linked::update`) under the lock its removal takes,
@@ -2054,117 +2601,120 @@ it lets a colleague use another's tools.
   authenticated refusal at the next dial, runs `Room::unlinked`: the record
   goes, the channel and dialing stop, waiting requests to or from that desk
   fail with a sentence, every capability epoch of that desk's teammates is
-  invalidated — which withdraws their pending cards, ends session grants and
-  stops their requests — and they leave `list_teammates`.
+  invalidated — which withdraws their pending cards and stops their
+  requests — and they leave `list_teammates`.
   The standing grants the person gave them here end too: their qualified ids
   leave every `allowedSenders` and their informed consent is withdrawn, so a
   link made again starts from nothing.
 - **Tests:** `wire/tests.rs`
   `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`;
   `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`,
-  `a_link_made_over_the_owner_seat_carries_rosters_and_messages_both_ways`,
+  `a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_item`,
   `a_link_outlasts_either_desk_going_away_and_ends_on_both_from_either_side`,
   `a_desk_reachable_only_through_its_relay_is_linked_through_it`,
   `a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_its_budget`;
-  `session/links/tests.rs` (cards on the recipient's desk, standing grants
-  by qualified id, a denied linked sender, offline queueing both ways, an
-  ended link failing and withdrawing what waited, ambiguous names, and the
-  roster carrying no field but a roster row's); the tests of `linked.rs` in
+  `session/links/tests.rs` (a linked desk's message and aside refused at the
+  door, `send` refusing a linked teammate, ambiguous names, and the roster
+  carrying no field but a roster row's); the tests of `linked.rs` in
   `hotline-room`, among them `a_record_written_back_as_its_link_ends_stays_ended` and
   `a_linked_desk_may_send_a_burst_and_then_only_so_many_frames_a_second`.
-- **Residual risk:** a compromised linked desk can publish any roster and
-  send any message under any of its teammates' names; each still meets the
-  recipient's grants and the person's card, and is quoted as a colleague's
-  data; its names and roster text are made plain lines first
-  (`linked::plain`), because a name stands outside the quote. It can fill
-  the person's view with first-contact cards, but only from the at most 200
-  teammates it publishes, with at most 48 of its messages waiting here at
-  once, and this desk writes its names down at most twice a minute whatever
-  it sends. Each of its frames is at most 1 MiB; it may send 200 at once and
+- **Residual risk:** a compromised linked desk can publish any roster, at
+  most 200 teammates, whose names and roster text are made plain lines first
+  (`linked::plain`); this desk writes its names down at most twice a minute
+  whatever it sends, and refuses every message it sends. Each of its frames is at most 1 MiB; it may send 200 at once and
   20 a second after that, and past that it is read more slowly rather than
   refused, the budget kept per link so dialing again does not refill it. A
-  roster whose names have not moved reads nothing from disk, but each
-  delivered message still reads the room stream, so the frame budget is
-  what bounds that work. Ending the link stops all of it. A recipient answering it uses its own reach and tools and may
-  disclose what it would to a local colleague. Ending a link from the
+  roster whose names have not moved reads nothing from disk. Ending the link
+  stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too.
-  Stopping an exchange on the sender's desk does not stop work already
-  running for it on the other.
 
-## Threads, asides and files across a link (epic-28, task-325)
+## Files between teammates (epic-28, task-325)
 
-What crosses a link besides messages and their answers
-(`docs/design/thread-awareness.md` §3, #203 group H): asides, a handed-over
-thread's notes, the person's stop, threads named by a desk, and files sent
-with a message or an aside, on one desk or across a link.
+What an inbox item may carry (`docs/design/thread-awareness.md` §3). Nothing
+of the inbox crosses a link.
 
-- **Default and old records:** a `ThreadId` without `desk` is a thread of this
-  desk's, as every one written before; a request record without `files`,
-  `stopped_by_person` or `crossing` carries no file, no stop of the person's
-  and no note to send. A desk names what it takes in its roster's `features`;
-  one older than that names nothing and is sent no aside, while every request,
-  result and stop still crosses as before, a stop as a failure. Nothing is
-  sent to an inbox unless a teammate names the file.
-- **Grant source:** the grant an ask needs, and nothing new to approve. An
-  aside across a link is decided on the recipient's desk by that desk's grant
-  for an ask from that sender, `allowedSenders` by its qualified id or a
-  session grant the person gave there, never implicit and never a card. A
-  handoff's note and a question back ride on the handoff that desk sent and
-  need no other grant, and are honoured only for a handoff that desk sent to
-  that very teammate and that still stands. A file goes only where the
-  message or aside carrying it goes: a message's files reach the recipient
-  only once the message is let in, past `authorize_exchange` and the person's
-  first-contact card; an aside's only past the aside's grant.
+- **Default and old records:** nothing is sent to an inbox folder unless a
+  teammate names the file. A `ThreadId` without `desk` is a thread of this
+  desk's, as every one written before.
+- **Grant source:** the item's grant, and nothing new to approve. A file goes
+  only where the item carrying it goes: at once to a colleague the sender may
+  already reach, else held until the person's first-contact card lets the
+  item in.
 - **What may be sent:** only what the sender's own read tools reach, by the
   check `send_file` makes (`session/files.rs` `from_workspace`,
   `Workspace::open_to_send`): its working directory and the folders granted
-  it, or anywhere under whole-machine reach. Anything else is refused with
+  it, or anywhere under whole-machine reach; from a job's thread, only what
+  the job's narrowed view reaches (`Room::reaching_from`, the job's
+  `without` applied by `agent::clone_of`; a job whose record cannot be read
+  is left every ability out), for `send` and `send_file` alike, and a job
+  made without the computer sends nothing from it. Anything else is refused with
   the tool's reason. At most 10 files of plain names, coming to at most 25 MB
-  together on one desk (`files_between::FILES_MAX`) and 512 KB across a link
-  (`files_between::LINKED_FILES_MAX`, so they cross in the one frame of what
-  carries them), each refused over its cap with why, before anything is held,
-  queued or sent.
-- **Where it lands:** in the recipient's working directory under
-  `inbox/<sender id>/` (`personaId@deskId` for a linked sender), through
-  `Workspace::receive_file`: confined to that directory by its own handle
-  whatever the recipient's reach, through no symbolic link out, under a plain
-  name, never over a file there, under the recipient's live lease. A message's
-  files wait on the desk, `files-between/<request id>/`, until then, and are let
-  go of once copied or forwarded, or at the next start for one stopped first.
+  together (`files_between::FILES_MAX`), each refused over its cap with why,
+  before anything is held or kept.
+- **Where it lands:** outside the recipient's working directory, in its
+  received folder on the desk under its sender's own folder,
+  `received/<recipient id>/<sender id>/`, through `Workspace::receive_file`
+  on a handle opened on the received folder: confined to it whatever the
+  recipient's reach, through no symbolic link out, under a plain name (each
+  id is made one too), never over a file there, under the recipient's live
+  lease. The recipient reads it there ([Received files](#received-files-task-467)).
+  A held item's files wait on the desk, `files-between/inbox-<item id>/`,
+  until the card is answered, and are let go of once copied, or dropped with
+  the item on a no.
 - **Enforcement points:** `session/files_between.rs` (`take_files`,
-  `from_link`, `deliver_files`, `deliver_held`); `exchanges/handover.rs`
-  `Room::admit_request` copies a request's files only after its grant;
-  `session/asides/across.rs` `Room::aside_across` (sent only to a desk whose
-  roster named `asides`, while the channel is open) and
-  `Room::receive_linked_aside` (sender on the published roster, length cap,
-  `collaboration_granted`, `about` resolved among the recipient's own
-  threads, kept under `deskId:id` so a desk cannot reach this desk's asides by
-  id); `exchanges/across.rs` `Room::receive_linked_note` (a handoff this
-  desk sent to that teammate, standing, kept as a note), `send_crossing`,
-  `stop_linked_request` (a handoff this desk sent that desk, including one
-  still held as queued; said of an ask it is only the failure) and
-  `accept_linked_request`, which resolves a thread a desk names (`side:<id>`)
-  only among that sender's own handoffs; `session/links.rs`
-  `receive_linked_request` checks `continues`, `about` and `files`. A thread
-  on another desk is only a name here: `keep_aside` writes no line to a
-  thread with `desk` set, and refuses an aside for a linked teammate, which
-  has no stream here.
-- **Tests:** the regression matrix row for threads, asides and files across a
-  link.
+  `deliver_files`, `deliver_into`, `hold`, `held`); `session/inbox.rs`
+  `Room::send_items` and `Room::consent_decided`.
+- **Tests:** the regression matrix row for files and links.
 - **Residual risk:** a file is whatever the sender could read, and the
   recipient may read it with every permission it has, as it would a file the
-  sender pasted into a message; the person sees the message or aside that
-  names it, not the bytes. A linked desk can send files only with a request
-  or an aside it is allowed, at most 512 KB in each, and at most 48 of its
-  requests wait here at once, so it holds at most 24 MB of this desk's disk
-  until they are let in or the desk restarts. A compromised linked desk can
-  say the person there stopped a handoff this desk sent it, which ends it as
-  such a stop does here and tells the sender its words once; it can send a
-  standing handoff's notes as often as its frame budget allows, each a note
-  that wakes nobody. An aside's words, files and paths are the sender's data,
-  heard fenced as such. A note or aside cut off while crossing may be sent
-  again; the receiving desk keeps one per id.
+  sender pasted into a message; the person sees the item that names it, not
+  the bytes.
+
+## Received files (task-467)
+
+Where a teammate reads what colleagues and inbound sources sent it
+(decision-47): a folder Hotline keeps for it on the desk, outside its working
+directory, granted to it as one more read-only extra folder.
+
+- **Default and old records:** every teammate has one, `received/<its
+  id>/` in the data directory, made when a session of its first needs it.
+  Nothing is migrated: files an older build copied into a working directory
+  under `inbox/<sender id>/` stay there, named by the items that carried them,
+  and nothing is moved or deleted.
+- **Grant source:** Hotline's own, implied by the inbox and its files'
+  rules, never a field on the record and never shown among the folders the
+  person granted. No folder the person grants can be inside the data
+  directory, so this one is never theirs. It widens nothing a colleague
+  could not already hand over: a file arrives only where its item could.
+- **Enforcement points:** `session/files_between.rs` `received_grant` and
+  `Room::with_received` add it, read-only, to the teammate as its sessions
+  are started (`start.rs`, `sides.rs`, `job_thread.rs`, `runner.rs`) and as
+  `send` and `send_file` read for it (`Room::reaching_from`); from there the
+  existing folder boundary holds it: `tools::Workspace`'s own cap-std handle
+  for Hotline Agent's file tools, refusing a write or an edit; the confined
+  shell's Seatbelt `subpath` without `file-write*` and bubblewrap
+  `--ro-bind`, so nothing in it is written, deleted or moved; and the ACP
+  callback workspace. Another teammate's received folder is in none of
+  those lists, so under workspace reach it is as hidden as any path outside
+  the wall. A job or run made `without` folders is narrowed after the grant
+  is added (`agent::clone_of`) and has none of it. A computer is made with
+  the person's folders alone, and the preamble lists them alone
+  (`Room::without_received`): a computer is the teammate's across its
+  threads and is made again whenever its folders differ, so a folder some
+  threads lack would remake it between them.
+- **Revocation:** every handle that holds the folder carries the session's
+  lease, as every folder's does; the grant itself never changes.
+- **What Hotline does not enforce:** whole-machine reach reads and changes
+  the folder as anything else. A harness that takes `additionalDirectories`
+  is handed it; ACP cannot say it is read-only, so a harness's own tools
+  change it as their own policy allows, and only Hotline's callbacks refuse.
+  A teammate's computer does not see it: one that wants a file there copies
+  it into the workspace.
+- **Tests:** the regression matrix row for received files.
+- **Residual risk:** see Accepted risks. Nothing cleans up or caps what a
+  received folder holds over time; each item's own limits (10 files, 25 MB)
+  are the only ones.
 
 ## Add a teammate from the phone (BRO-127)
 
@@ -2300,28 +2850,68 @@ with a message or an aside, on one desk or across a link.
 
 ### An agent installed from the ACP registry
 
-- **Default:** an agent the ACP registry ships as a prebuilt archive is
+- **Default:** the registry's index is fetched over https once a day, and
+  again when a check for harness updates runs, and cached. A fetch that
+  fails, is over 1 MiB, lists more than 512 agents or is redirected off
+  https writes nothing, and the last good copy stays in use. An entry that
+  does not read is left out on its own. An agent the registry ships as an
+  npm or Python package is run with `npx` or `uvx` when a session starts it
+  and when the daily model check looks at it, which is when the runner
+  downloads the package. An agent shipped as a prebuilt archive is
   downloaded only when a session starts it and its command is not on disk
-  yet (`driver::acp::registry::install`). It is unpacked into a scratch
+  yet (`driver::acp::registry::install`); it is unpacked into a scratch
   folder beside its install folder and renamed into place, so an install
   that exists is whole.
 - **Grant source:** the person's choice of that ACP backend for a teammate.
-  The archive's URL and optional SHA-256 come from the registry; when the
-  registry publishes a digest, a download that does not match it is never
-  unpacked.
-- **Enforcement:** in `driver::acp::install::unpack`, outside the model, for
-  zip and tar alike. Every entry is admitted before it is written: a link of
-  any kind, an entry whose path leaves the folder, and a set-id or
-  world-writable mode are each refused, and the refusal drops the scratch
-  folder with whatever was already written into it. The zip reader is
-  version 9, the first with RUSTSEC-2026-0367..0369 fixed, and it clears
-  set-id bits itself. The command must then be a regular file inside the
-  install folder.
-- **Tests:** `driver::acp::install::tests` refuses
+  The package, or the archive's URL and optional SHA-256, come from the
+  registry.
+- **Enforcement:** outside the model, in `driver::acp::registry::start_for`
+  and `driver::acp::install`.
+  - An npm package runs only as one exact version of a well-formed name:
+    `name@1.2.3` or `@scope/name@1.2.3`, lower-case letters, digits, `.`,
+    `_` and `-`, no part starting with `.` or `_`, no name ending `.tgz`,
+    `.tar` or `.tar.gz`, at most 214 characters, and a version that is
+    exact semver. A Python package runs only as `name==1.2` or `name@1.2`
+    with a version that opens as digits, a dot and digits. A range, a tag
+    such as `latest`, a URL, a git, GitHub or file spec, or anything
+    starting with `-` is refused, and the agent is listed as unavailable
+    rather than started any other way.
+  - Claude Code and Codex run through adapters Hotline pins by hand.
+    (Muse Code ran through a third party's adapter until 0.50; it now runs
+    as the person's own installed `muse`, which speaks ACP itself.)
+    Hotline's pin is a floor, the oldest version it will run. The
+    registry's entry under that id is used only when it names the same npm
+    package, at an exact version at or above the pin, with no arguments.
+    An entry naming another package, a version below the pin or not exact,
+    or any arguments is ignored, and Hotline's own pin is kept.
+  - A prebuilt archive's URL must be https to a named host with no
+    credentials in it, or the agent is unavailable. The download follows at
+    most 10 redirects, each of them https, and stops at 2 GiB, whether the
+    server announces the size or not. When the registry publishes a digest,
+    a download that does not match it is never unpacked.
+  - Every archive entry, zip and tar alike, is admitted before it is
+    written: a link of any kind, a device file, a FIFO, an entry whose path
+    leaves the folder, and a set-id or world-writable mode are each
+    refused, and the refusal drops the scratch folder with whatever was
+    already written into it. The zip reader is version 9, the first with
+    RUSTSEC-2026-0367..0369 fixed, and it clears set-id bits itself. The
+    command must then be a regular file inside the install folder.
+- **Tests:** `driver::acp::registry::tests`
+  `an_oversized_catalogue_is_refused_and_the_last_good_one_kept`,
+  `an_unreadable_catalogue_entry_is_skipped_and_the_rest_kept`,
+  `a_catalogue_redirect_off_https_is_refused`,
+  `a_package_runs_only_at_an_exact_version`,
+  `a_catalogue_package_that_is_not_an_exact_version_is_not_started`,
+  `an_adapter_the_catalogue_names_as_another_package_keeps_hotlines_pin` and
+  `a_prebuilt_archive_for_this_machine_is_offered_and_started_from_hotlines_folder`
+  (an http, credentialed or path URL is unavailable).
+  `driver::acp::install::tests` refuses
   `a_symlink_out_of_the_scratch_folder_is_refused`,
   `a_write_through_a_symlink_lands_nowhere`,
-  `an_entry_that_climbs_out_of_its_folder_is_refused` and
-  `a_set_id_or_world_writable_mode_is_refused`, each installing nothing and
+  `an_entry_that_climbs_out_of_its_folder_is_refused`,
+  `a_set_id_or_world_writable_mode_is_refused`,
+  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused` and
+  `an_oversized_download_installs_nothing`, each installing nothing and
   leaving no scratch, and still installs
   `a_tarball_is_unpacked_into_place_and_its_command_made_runnable`,
   `a_zip_without_modes_still_starts`,
@@ -2331,10 +2921,24 @@ with a message or an aside, on one desk or across a link.
 - **Revocability:** an install is a file on disk, not a lease. Choosing
   another backend removes the reason to run it, and a new release removes the
   older ones beside it.
-- **Residual risk:** with no published digest the archive is trusted as
-  served. An archive that needs a link inside itself does not install. The
-  installed agent runs with the host's permissions, the accepted risk of any
-  ACP harness. The updater's and the speech engine build's copies of ZIP are
+- **Residual risk:** not yet done. npm lifecycle scripts still run when
+  `npx` installs a package, with the host's permissions. A prebuilt archive
+  with no published digest is trusted as served; in today's registry 37 of
+  143 archive targets publish no sha256. A package at its pinned version is
+  trusted as its registry serves it. A session starts `npx` in the
+  teammate's working folder, where a `.npmrc` or a `node_modules` copy
+  matching the name and version can supply the package instead of the
+  registry; the daily model check runs in Hotline's own empty folder and is
+  not affected. The fix is the managed install planned next, which installs
+  into a folder Hotline owns and starts the installed program directly, not
+  `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
+  not capped yet. The registry's arguments and environment are passed as
+  published to every agent other than the two hand-pinned adapters. The
+  registry's index is not signed: it is trusted as the https host serves
+  it, so whoever controls that host chooses which exact versions and
+  archives are offered. These checks have not been run on Windows. An archive that needs a link inside itself does not install. The installed
+  agent runs with the host's permissions, the accepted risk of any ACP
+  harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
 
 ### Harness updates (task-341)
@@ -2351,15 +2955,26 @@ with a message or an aside, on one desk or across a link.
 - **Enforcement:** the command that updates a part is read off where that
   part really lives, never guessed: the npm beside the npm prefix the CLI is
   installed under (`npm install -g <package>@latest`), the `brew` of the
-  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`), or
+  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`),
+  the `winget` on PATH for a CLI under winget's packages on Windows
+  (`winget upgrade --id <id> --exact`, the id read from the package's folder
+  and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
-  `opencode upgrade`). An npm package with no npm beside it is given no
-  other. An adapter is fetched at the exact version the registry pins
-  (`npm cache add <package>@<version>`); a release goes through the
-  registry install path above, with its digest check. Commands run with the
+  `opencode upgrade`). A step that exits cleanly but leaves the version
+  where it was is reported as having changed nothing. On Windows, which
+  will not replace a running program's file, a CLI's step that fails
+  because the file is in use is run again after five seconds, three times
+  in all, and then reported as in use with what to do; nothing is stopped
+  for it. A winget install whose link is not on PATH is found under
+  winget's packages folder by the ids Hotline knows, preferring the folder
+  from winget's own source. An npm package with no npm beside it is given no
+  other. An adapter is fetched into npm's cache (`npm cache add`) at the
+  exact pinned version its launch runs, which passed the package checks in
+  the registry section above; a release goes through the registry install
+  path above, with its digest check. Commands run with the
   desk's own environment, outside the model, each bounded in time, and are
   ended by their own handle if they overrun.
-- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
+- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`, `on_windows_a_cli_in_use_three_times_says_what_to_do`, `on_windows_a_failure_that_is_not_a_file_in_use_is_not_tried_again`, `a_winget_install_whose_link_is_missing_is_found_in_its_packages`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
 - **Revocability:** an update is a new version on disk, as if the person
   had run the same command in a terminal. A running session keeps the
   version it started with; its teammate gets the new one at its next start.
@@ -2431,7 +3046,8 @@ seat reaches it, only the main window's own commands.
   for a harness teammate and a mode for a Hotline Agent teammate, and an
   empty change. Reach and background work go through `apply_persona_update`
   under the policy gate, so a live session is invalidated and reattached and
-  its tool handles are revoked exactly as from the desk. A mode is checked
+  its tool handles are revoked exactly as from the desk, before the answer;
+  the restart follows it. A mode named beside them is set first. A mode is checked
   against the modes a running teammate advertises and switched live; a
   resting teammate's choice is kept and offered to the harness at its next
   start, which refuses one it does not have.
@@ -2468,7 +3084,8 @@ seat reaches it, only the main window's own commands.
   as `4608m`. An empty change is refused. Updates use the desk's existing
   persona-update path and preserve image, process limit, mounts and secrets.
   Enabling or disabling follows the same session reattachment rules as the
-  desk. Limit changes do not interrupt a turn: a container records the
+  desk, and disabling stops the container before the answer, as there
+  (Policy change, above). Limit changes do not interrupt a turn: a container records the
   limits it was made with (`HOTLINE_LIMITS`) and the next start makes it
   again when they differ. `computer.restart` brings that forward from the
   desk, between turns; the phone can stop a computer but not ask for it.
@@ -2630,7 +3247,11 @@ seat reaches it, only the main window's own commands.
   against the saved pin before accepting application data. TLS certificates
   can rotate: TLS signatures are verified, while Noise supplies desk identity.
   `Seat::permits` and `permits_sub` admit owners and refuse companion admin
-  before dispatch. Revocation still cancels live remote calls and sockets.
+  before dispatch. Revocation still cancels live remote calls and sockets,
+  and a change a device's wire took and is still finishing after that wire
+  closed; only `remote.configure`, which ends every pairing itself, is not
+  tied to the pairing. A taken change runs under the seat and the checks it
+  was taken with.
   Remote output remains bounded; owner frames may be up to 32 MiB.
 - **Tests:** `rust_client_pairs_pins_and_recovers_subscriptions_without_replaying_commands`
   and `rust_client_companion_cannot_change_settings_or_subscribe_to_room`
@@ -2833,7 +3454,18 @@ seat reaches it, only the main window's own commands.
 
 `voice.*` commands and `{"call":"id"}` subscriptions are restricted to the local
 desk and owner seats in `wire::Seat`; companions receive `forbidden`. The hidden
-historical `voice-dispatcher` tape is also refused as a companion subscription.
+historical `voice-dispatcher` tape is also refused to a companion, subscribed
+to or paged (`{"tape"}`, `{"threadId"}` on a DM, `tape.page`, `thread.page`,
+one rule for all four), under any spelling a disk would open as it: a
+companion opens only a tape whose name a teammate's id could be (ASCII
+letters, digits, `-` and `_`), checked against the dispatcher's without case,
+so `Voice-Dispatcher` on a case-insensitive disk, `voice-dispatcher.` or an
+8.3 short name on Windows, and `.` or `..` are refused. A teammate on a
+linked desk has no tape here, so its node-qualified `deskId/personaId` names
+nothing a companion reads and its `/` is refused like any other
+(`wire/tests/seats.rs`
+`a_companion_cannot_reach_the_dispatcher_tape_by_another_spelling`,
+`a_companion_pages_no_tape_it_could_not_subscribe_to`).
 New calls never write it. No microphone audio is stored: calls keep only
 transcriptions, spoken text and tool events.
 
@@ -2896,18 +3528,28 @@ thread it came from.
   is heard through it.
 - **Grant source:** the thread's kind, read by the handler. A work thread, a
   pair (into the target's own chat) and a job's thread (stamped with the
-  job) may post. Refused: the DM's own turn ("your reply is already the
-  chat"); a subagent run, which reports to the teammate that launched it; a call that lands while no turn of its thread is in flight; a
+  job) may post, and so may the DM's quiet turn: one the inbox woke while the
+  teammate was idle (`Wired::quiet`), until the person's own line is steered
+  into it, unstamped, as an ordinary message in the chat. Refused: the DM's
+  own turn ("your reply is already the chat"), and a quiet one once the
+  person has spoken into it; a subagent run, which reports to the teammate that launched it; a call that lands while no turn of its thread is in flight; a
   second post in a turn, and so a second wake; `wake` from the DM itself; any
   argument but `text` and `wake`, so no other teammate's chat can be named;
   and a revoked lease. A voice front's `post_to_chat` is the call's own
   (`hotline-voice/src/front_tools.rs`), under the teammate's current lease.
 - **Enforcement:** `TeammateTools::call` checks the session's capability
   lease first, as for every tool, and refuses a run `post_to_chat`,
-  `send_file` and `generate_image` by name. A job's file
-  (`session/files.rs`) takes the turn's one post through the same
+  `send_file` and `generate_image` by name. A job's file, and a quiet DM
+  turn's (`session/files.rs`), takes the turn's one post through the same
   `Room::take_post` that `post_to_chat` does, and `Room::may_send` refuses a
-  file or image before it is fetched once the job's turn has posted.
+  file or image before it is fetched once that turn has posted. The DM's
+  turn is quiet only when the inbox started it (`inbox/heard.rs`): its idle
+  wake, the pick-up, or a mid-turn notice its driver did not take, which is
+  queued marked quiet and begins the idle wake's quiet turn (`dm.rs`), so a
+  notice alone never makes a turn loud; its `Posting.quiet` is set as the turn opens and cleared by
+  `Room::steer_waiting` when a line other than an inbox notice joins it, and
+  the DM's witness writes the agent's words as thinking only while it is set,
+  so the gate and what the person reads are one fact.
   `Room::post_to_chat` (`session/post.rs`) applies the rest against the
   `Posting` the turn opened: `Room::open_posting` is held by the DM's turn,
   by `Threads::turn` for work threads, runs and jobs (with the job, which
@@ -2916,7 +3558,12 @@ thread it came from.
   clipped to 2,000 characters and written through `Room::post`, the chat's
   one door; a write that fails gives the turn its post back. `wake` brings
   the DM up, posts into its chapter and queues one line on the DM carrying
-  the posts, and the DM's reply is what the person hears.
+  the posts, fenced as data (`hotline_posted`, `post::posted_since`) under
+  where each came from, and a line saying the last is that thread's report,
+  not an order, and, for a work thread a colleague's item opened, that what
+  it asks is the colleague's (`Room::woken_by`); the posts a live DM is
+  handed before the person's next line are fenced the same way. The DM's
+  reply is what the person hears.
 - **Tests:** the `post_to_chat` row of the matrix: every refusal through the
   real handler on both drivers, Hotline Agent in process and ACP through a
   real child over the served endpoint, and the posts that land read off the
@@ -2968,6 +3615,57 @@ teammate's own threads.
   in the teammate's words, and the path one press away is the check on it. An
   `ended` or rewritten outcome replaces the line by id, so the earlier words
   are on disk but no longer drawn.
+
+## A teammate's face
+
+`face_options(style?)` and `make_face(style, parts?, colors?, seed?)` are two
+of Hotline's own tools. A teammate draws its own picture from one of
+DiceBear's styles, on the desk: the core renders the SVG DiceBear writes from
+an embedded style definition and rasterises it with resvg. Neither tool reads
+a file, starts a process or makes a network call; the style definitions are
+compiled into the binary and resvg is given no way to load an image a
+drawing might name. `make_face` writes one thing, the teammate's own picture,
+which `set_avatar` already lets it write, with that picture's eyes-shut pose
+beside it when the style blinks: drawn from the same recipe by the same
+renderer, with DiceBear's blink held still, and removed with the picture.
+
+- **Default and old records:** nothing is granted per teammate. The tools are
+  on the desk's MCP server and among Hotline Agent's in-process tools in the
+  teammate's main conversation, its work threads, its call threads and its
+  jobs. An `Avatar` written before faces has no `recipe` and reads as it did.
+- **Grant source:** none: the teammate's own session. A subagent run has
+  neither (`RUN_TOOLS`), because it reports to the teammate that launched it;
+  a voice front has neither (`FRONT_TOOLS`).
+- **Setup:** `avatar.generate`, the owner's setup command, draws a face at
+  once from the teammate's id and bubble colour, on the desk, and does
+  nothing more: it makes no job and starts no turn, so no model sees or
+  spends anything on a face the person did not ask for.
+- **Enforcement:** `TeammateTools::answer` checks the session's capability
+  lease first, as for every tool; `Room::make_face`
+  (`session/avatar.rs`) checks it again after drawing, refuses over a
+  picture the person chose, before drawing and again under the room's
+  policy lock, and writes through `write_avatar`, the path `set_avatar`
+  uses. Every name is checked against the style (an unknown style, part,
+  variant or colour slot is refused, naming the valid ones), every colour
+  is a `#rrggbb`, a seed is at most 200 characters, and a refusal repeats
+  at most 64 characters of what it was sent. The tool's schema has no SVG
+  and the handler reads none.
+- **Tests:** `tests/mcp/faces.rs`
+  `hotline_agent_makes_and_changes_its_own_face`,
+  `an_acp_child_makes_and_changes_its_own_face`, through the real handler
+  on both drivers, read back off the disk; `session/avatar/tests.rs`
+  `only_the_teammates_own_threads_make_its_face` refuses a run, a voice
+  front and a revoked lease and lets a job through,
+  `make_face_refuses_unknown_names_bad_colours_and_the_persons_choice`;
+  `tests/desk/avatars.rs`
+  `setup_gives_a_seeded_face_and_no_job` over the wire, and
+  `session/avatar/tests.rs` `setup_seeds_a_face_and_makes_no_job`.
+- **Residual risk:** the face is the model's choice within the style; it can
+  draw itself as anything a style draws. That it changes its picture only
+  when the person asks, and first asks which kind when it can also generate
+  one, is what its tools and preamble tell it, not something the core
+  enforces; either way it writes only its own picture. The pictures handed
+  back to the model enter its context like a browser screenshot.
 
 ## Jobs on their own threads (ADR 0008 §7)
 
@@ -3034,7 +3732,9 @@ thread, and reaching back into it with the home agent's own reading tools.
   agent from that view (the computer is granted only to a view that has it,
   the MCP servers are the view's policy's, Hotline Agent's file tools and
   shell take the view's reach and folders, and ACP file callbacks the view's
-  folders), and a job's turns are reached from the view's reach. The lease
+  folders), and a job's turns are reached from the view's reach;
+  `Room::reaching_from` (`session/files.rs`) makes the same view for what a
+  job's `send` and `send_file` read. The lease
   is the home thread's: a run's is `scoped()` from the asking session's, a
   job's from the teammate's authority, so a stop, a policy change or a
   deletion revokes every clone, and `Room::run_to_end` checks the
@@ -3044,10 +3744,15 @@ thread, and reaching back into it with the home agent's own reading tools.
   to the person; a job has the teammate's tools less `JOB_WITHOUT` (the
   chapter moves, `react`, `open_link`, `schedule`, `loop`,
   `update_schedule`, `propose_inbound`). A job's
-  `request_human` card is written on its own thread (`Room::ask_human`), a
-  colleague's answer to its `message_teammate` is routed by
-  `Request::reply_job`, and both come back through
-  `Room::deliver_into_job` while the job lives, else to the DM; one the
+  `request_human` card is written on its own thread (`Room::ask_human`), and
+  its answer, like a colleague's answer to a request the job made before the
+  inbox (`Request::reply_job`), comes back through
+  `Room::deliver_into_job` while the job lives, else to the DM; a reply to
+  an item a job `send`s is an item in the teammate's inbox, heard in the
+  job's thread while the run that sent it is still going (the job lives and
+  no later firing has begun, `Room::job_run_open`, a last run living on
+  while it waits on such a reply, at most three days an item), else in its
+  main conversation; one the
   last process wrote and had not handed over is handed over at start the
   same way (`Room::resume_job_deliveries`), so a restart neither drops it
   nor hands it to a job that has ended. A run
@@ -3084,11 +3789,11 @@ thread, and reaching back into it with the home agent's own reading tools.
 
   | verb | companion may | because |
   | --- | --- | --- |
-  | `thread.prompt` | a work thread only | it speaks to a teammate with `mobile.prompt`, and `session.prompt` is refused it; `side.prompt` is not |
+  | `thread.prompt` | a work thread only, and in words: never with `attachments`, as `side.prompt` is never | it speaks to a teammate with `mobile.prompt`, and `session.prompt` is refused it; `side.prompt` is not. A file goes by `mobile.prompt`, from the phone's own uploads, because the desk opens an attachment's path itself |
   | `thread.answer` | anything but a pair | `side.answer_permission`, `session.answer_permission` and `human.answer` are allowed, and a pair raises no card |
   | `thread.cancel`, `thread.park`, `thread.close`, `thread.continue`, `thread.open` | yes, but never `thread.cancel` or `thread.close` on a job | `session.cancel`, `side.*` and the exchange stop and resume are allowed; parking is less than `side.archive`; closing a job cancels it and stopping its firing is the same owner's call, and `schedule.cancel` is refused it |
   | `thread.list` | only what it may read: no calls | a call summary's `preview` is what was spoken in it, which a companion may not subscribe to or page; a pair is listed (since 0.49, George's call that a DM between teammates is a thread on the phone too), as it already subscribes to and pages one, though `peers.list` stays refused it |
-  | `thread.page`, `{"threadId": …}` | any kind but a call, and never the voice dispatcher's tape | what `tape.page` and the old targets reached; a call is `Target::Call`'s, which a phone is not seated on |
+  | `thread.page`, `{"threadId": …}` | any kind but a call, and never the voice dispatcher's tape under any spelling, nor a DM by a name no teammate's id could be (the same rule holds `tape.page` and `{"tape"}`) | what `tape.page` and the old targets reached; a call is `Target::Call`'s, which a phone is not seated on |
   | `client.hello` | yes | it only chooses the shapes this socket is sent |
 
 - **Enforcement:** the seat check is on the command, in the core, before any
@@ -3106,7 +3811,12 @@ thread, and reaching back into it with the home agent's own reading tools.
   `a_companions_thread_list_leaves_out_calls_and_lists_pairs`,
   `a_thread_subscription_by_id_reads_the_stream_its_kind_keeps`,
   `a_threads2_client_is_sent_every_link_as_the_link_itself`, and the delta tests
-  that send each shape; `remote/tests/phone.rs` for the hello a phone is sent;
+  that send each shape; `wire/tests/seats.rs`
+  `a_companion_names_no_desk_path_as_an_attachment` and
+  `a_companion_cannot_reach_the_dispatcher_tape_by_another_spelling` and
+  `a_companion_pages_no_tape_it_could_not_subscribe_to`;
+  `remote/tests/phone.rs` for the hello a phone is sent, and
+  `a_companion_attaches_only_its_own_uploads_in_a_work_thread`;
   `tests/threads.rs` `a_work_thread_is_one_conversation_to_old_and_threads2_clients`
   runs one conversation through the real core for an old and a `threads2` client.
 - **Residual risk:** `thread.list` with no `personaId` reads every teammate's
@@ -3143,6 +3853,44 @@ upstream operation is still driving it. Tests: `computer/gate.rs`
 `a_release_while_a_call_is_in_flight_keeps_the_computer_until_it_ends`. The gate forwards only to the URL the thread was already
 granted, so a thread never has a computer wider than the teammate's grants, and a
 teammate's lease never covers another teammate's computer.
+
+The gate forwards the MCP transport and nothing else: `POST`, `GET` and
+`DELETE` on the computer's MCP path, with no query. The computer's other
+doors take the same bearer the gate adds, and they are the desk's, which
+talks to them directly: answering a held secret use or a passkey request,
+arming a passkey, replacing the secrets, forgetting a login, its pages and
+its file downloads. Through the gate any other path is answered `404`, and
+any other method on the MCP path `405`, before the lease is asked for and
+before anything reaches the computer, so an agent's gate token is never the
+desk's key to those doors. Test: `computer/gate.rs`
+`the_gate_forwards_only_the_mcp_path`.
+
+None of the desk's own requests to a computer, nor the gate's, follows a
+redirect (`computer::door_client`): every door answers on the computer's
+loopback port, so a redirect means something else is answering there, and
+following it would carry the bearer, the secrets set or a passkey answer to
+wherever it points. Test: `computer/tests.rs`
+`desk_clients_to_the_computer_do_not_follow_redirects`.
+
+The computer's bearer is on no command line. The container is created with
+`-e HOTLINE_COMPUTER_TOKEN` bare and the value in the runtime CLI's own
+environment, which Docker, Podman and Apple `container` each read a bare
+`-e NAME` from, so another process, and on Linux another user reading
+`/proc/*/cmdline`, never sees it in the `create` arguments. Test:
+`computer/tests.rs`
+`no_create_argument_contains_the_token_and_the_runtime_has_it_in_its_environment`.
+
+Each container gets its own bearer. One made again, for other folders or
+limits (`a_computer_made_again_for_its_limits_or_folders_gets_a_new_bearer`)
+or after an update (`a_computer_made_after_an_update_gets_a_new_bearer`),
+is made with a new one: the computer it replaces may have been an older,
+unprotected one whose programs read its bearer, and that bearer would
+otherwise answer the new computer's attest, approve its own key-use asks
+and drive its signed-in browser. A container the runtime will not remove
+is stopped, never adopted or started again with its bearer, and removed
+before the next is made (`a_computer_that_would_not_go_is_never_used_again_with_its_bearer`).
+The desk keeps a bearer only in memory and in the container's own
+environment; no snapshot, volume or log of the desk's carries one.
 
 
 ## Call-thread agents (S5 and S6)
@@ -3209,7 +3957,11 @@ teammate's lease never covers another teammate's computer.
   exchange records carry none.
 - **Enforcement:** `Calls::lead_call` checks target, live call and current lead.
   `TeammateTools::call` checks the capability lease and limits the front to
-  lookups plus `message_teammate` with `handoff` on that desk call. The exchange
+  lookups plus `send` of named work on that desk call. `FrontWork` supplies
+  the front's schema and checks the same fields in the handler: named recipients
+  (not broadcast aliases), a title, the person's words and `wants: work`.
+  Valid front sends still use `Room::send_items`, including its brake and
+  call-grant checks. The exchange
   records the source call only for a local recipient and rechecks both leases
   and the lead/call before starting or resuming the handoff. A queued request
   whose call or lead ended fails explicitly, including after restart. Stop,
@@ -3218,8 +3970,10 @@ teammate's lease never covers another teammate's computer.
 - **Proof:** `tests/voice/lead.rs`
   `the_desk_lead_looks_up_the_roster_and_hands_named_words_straight_on` proves
   roster lookup without a working-model request, unchanged named handoff
-  without a first-contact card or dispatcher call, and denied ask, stop and
-  former-lead use through the real handlers;
+  without a first-contact card or dispatcher call, the front's narrowed `send`,
+  one sent row on the call, and denied ask, note, untitled work, broadcast,
+  unadvertised send fields, stop and former-lead use through the real handlers,
+  with nothing delivered;
   `a_direct_call_to_the_lead_does_not_get_the_desks_handoff_grant` proves the
   direct-call refusal; `a_no_lead_front_knows_the_person_and_roster` proves
   fallback context; `session/exchanges/tests.rs`
@@ -3280,6 +4034,13 @@ Residual risk: classification is syntactic; a model can mislabel or omit useful
 content, and its spoken wording can ignore an instruction. A missing or failed
 narrator leaves the written result available without a new spoken pointer.
 
+An inbox result goes to the local asker after their originating call ends.
+The origin is captured from the desk's live call, not supplied by `send`.
+Only results admitted through the normal inbox gates take this route: it
+adds no send grant, file access, destination, brake exemption or quiet DM
+turn. The optional live offer fences the colleague's words as data;
+recovering the chat copy never starts a session or speaks it again.
+
 ## Cards answered on a call
 
 - **Default and grant source:** a card is desk-only. A live core-owned
@@ -3312,7 +4073,7 @@ narrator leaves the written result available without a new spoken pointer.
 - **Proof:** `tests/call_threads/cards.rs`
   `turn_by_turn_answers_a_question_once_and_records_yes_and_no_from_the_call`,
   `live_cards_wait_for_the_caller_and_desk_actions_refuse_spoken_yes`, and
-  `spoken_collaboration_approval_is_only_for_this_session`, and
+  `spoken_collaboration_approval_is_only_for_this_request`, and
   `a_home_answer_settles_the_call_question_and_removes_its_voice_notice` drive the real
   wire and handlers, with both drivers and the three live provider seams.
   `session/threads.rs` `a_call_permission_is_pushed_and_answered_in_home_chat`
@@ -3439,7 +4200,7 @@ narrator leaves the written result available without a new spoken pointer.
 - **Proof:** `tests/call_threads/new_teammate.rs`
   `the_leads_card_makes_the_teammate_only_on_yes_with_the_rooms_defaults`
   drives one card, decline, approve, a repeated approval and a
-  `message_teammate` to the new teammate through both real drivers and the
+  `send` to the new teammate through both real drivers and the
   wire, and checks the record against the pane's own defaults.
   `a_teammate_that_does_not_lead_has_no_add_teammate` proves a non-lead's
   ledger lacks it, its call raises no card, and a lead demoted mid-session is
@@ -3452,7 +4213,7 @@ narrator leaves the written result available without a new spoken pointer.
   sensitive directory; the card shows the path, as the pane's own folder
   field would. The new teammate is a fresh session with its own lease and
   nothing beyond the defaults; the lead gains no reach over it beyond
-  `message_teammate`, which is checked as for any colleague.
+  `send`, which is checked as for any colleague.
 
 ## Credential capture in the chat (task-266)
 
@@ -3463,7 +4224,10 @@ narrator leaves the written result available without a new spoken pointer.
   store or grant a value. Only the authenticated owner/desk or phone can
   answer `secrets.capture.answer`. Missing name declines; supplied values
   create a new login; a matching existing name grants that key without
-  replacing it. New and old keys default to `use: auto`. Capture persists
+  replacing it. Granting a key the desk already holds is a standing grant,
+  so only the desk and an owner give it: a companion phone's answer naming
+  an existing key is refused in the core ("Grant a saved key at your desk"),
+  and a companion may still decline, type a new login or name a new passkey. New and old keys default to `use: auto`. Capture persists
   and delivers the Ask me setting; use-time approval is described below.
 - **Enforcement:** both agent drivers reach the same MCP handler. The card
   binds origin, teammate and lease before publication; the command accepts
@@ -3493,9 +4257,10 @@ narrator leaves the written result available without a new spoken pointer.
 
 | Must hold | Proof | Needs |
 | --- | --- | --- |
-| Capture stores the requested origin, grants and delivers once, survives phone disconnect, and no typed value reaches tape, agent output, Debug or delivery errors | `session/tests/capture.rs` `capture_stores_grants_and_delivers_without_values_in_any_sink`, `capture_an_accepted_answer_finishes_when_its_phone_disconnects`; `computer/secrets.rs` `capture_delivery_failure_cannot_echo_values_into_the_desk_log` | Unix for the session tests |
+| Capture stores the requested origin, grants and delivers once, survives phone disconnect, and no typed value reaches tape, agent output, Debug or delivery errors | `session/tests/capture.rs` `capture_stores_grants_and_delivers_without_values_in_any_sink`, `capture_an_accepted_answer_finishes_when_its_phone_disconnects`; `computer/secrets/tests.rs` `capture_delivery_failure_cannot_echo_values_into_the_desk_log` | Unix for the session tests |
 | Decline, expiry, withdrawal and lease revocation store and grant nothing; repeated same-turn requests are refused; existing keys cannot be overwritten or granted for another origin; narrowed jobs, runs and voice fronts gain no computer access | `session/tests/capture.rs` `capture_decline_expiry_withdrawal_and_revocation_store_nothing`, `capture_existing_key_is_offered_only_for_its_origin_and_cannot_be_replaced`, `capture_cannot_widen_a_job_without_a_computer_or_a_voice_front_or_run` | Unix |
 | A captured passkey requires the specific operator-approved request and origin, preserves the chosen name and Ask me setting, declines with a denied approval, and expires with unused arming | `session/tests/capture.rs` `capture_passkey_keeps_approval_origin_name_and_ask_setting`, `capture_passkey_unused_arming_expires_and_call_card_stays_on_the_desk`, `capture_passkey_refuses_another_origin_and_minting_without_operator_approval`, `capture_passkey_denial_is_declined_and_tells_the_agent_why_it_stopped` | Unix |
+| A companion phone cannot grant a login or passkey the desk already holds: its answer naming one is refused, the teammate's keys and the card are unchanged, and the owner's same answer grants it | `wire/tests/capture.rs` `a_companion_cannot_grant_a_saved_key` | — |
 | The phone can answer only the bound capture command; both seats see one settlement; malformed input never echoes values; a saved request cannot revive its lease after restart | `wire/tests/capture.rs` `capture_phone_answer_settles_both_seats_once_and_other_value_commands_are_refused`, `capture_malformed_values_and_debug_never_echo_typed_values`; `tests/desk/capture.rs` `capture_restart_refuses_saved_cards_and_never_stores_submitted_values` | — |
 | A call announces the card once, accepts neither yes nor done, and announces storage only by the key's name | `voice/room/tests/cards.rs` `credential_cards_are_said_once_on_a_call_and_spoken_yes_or_done_never_answers` | — |
 | Save sends one command and clears secure fields; decline, dismissal, remote settlement and local expiry clear without sending values; passkeys have no value fields | `ui/tests/asks-credential.test.tsx` | — |
@@ -3519,7 +4284,9 @@ narrator leaves the written result available without a new spoken pointer.
 - **Residual risk:** a trusted computer supplies site/path metadata and enforces
   actual browser use; the desk does not independently inspect the page. An
   older computer returning 404 explicitly receives Automatic policy and logs
-  that compatibility limitation once. Network errors leave a card pending only
+  that compatibility limitation once. A split computer's card carries the
+  operation it reports, and there Allow 10 min is refused unless its
+  broker's own sign-in step asked; an older computer's card is as it was. Network errors leave a card pending only
   until its deadline and do not become approvals. Actual browser holds and
   allow-window enforcement are tested by task-268 in the computer repository;
   this tree tests the agreed door with a fake computer.
@@ -3528,7 +4295,7 @@ narrator leaves the written result available without a new spoken pointer.
 | --- | --- | --- |
 | One shared card and one answer across desk and phone; a page disappearing expires both seats; decline and lapse reach the agent | `wire/tests/secret_uses.rs` `ask_me_use_has_one_card_on_desk_and_phone_and_one_answer_reaches_the_computer`, `denying_a_secret_use_tells_the_agent_the_person_declined`, `a_page_that_stops_waiting_expires_both_seats_and_tells_the_agent_it_lapsed` | Unix |
 | Allow is key/site/computer specific and lapses; Automatic raises no card; a policy change reaches a running computer | `wire/tests/secret_uses.rs` `allow_ten_minutes_is_one_key_one_site_one_teammate_and_lapses`, `automatic_keys_are_not_held_and_policy_changes_reach_the_next_use_without_restart` | Unix |
-| Wrong, revoked, unknown and expired requests cannot approve; old computers receive Automatic without changing the vault | `wire/tests/secret_uses.rs` `use_answers_refuse_unknown_wrong_teammate_revoked_and_page_expired_requests`, `an_older_computer_gets_automatic_keys_without_changing_the_vault_choice` | Unix |
+| Wrong, revoked, unknown and expired requests cannot approve; old computers receive Automatic without changing the vault, and their Allow is as it was; on a split computer an unattested use is one approval, never ten minutes | `wire/tests/secret_uses.rs` `use_answers_refuse_unknown_wrong_teammate_revoked_and_page_expired_requests`, `an_older_computer_gets_automatic_keys_without_changing_the_vault_choice`, `an_older_computers_allow_is_as_it_was`, `an_unattested_use_is_one_approval_never_ten_minutes` | Unix |
 | Policy persists without rewriting values; old records are Automatic; saved cards cannot answer after restart | `vault/shared/tests.rs` `secret_use_changes_survive_restart_without_rewriting_values`, `keys_stored_before_use_policy_are_automatic`; `tests/desk/secret_uses.rs` `secret_use_policy_survives_a_real_desk_restart_and_saved_cards_cannot_answer` | — |
 | Voice cannot answer a secret-use card | `voice/room/tests/cards.rs` `the_card_handler_refuses_actions_forged_questions_and_stale_authority` | — |
 | Settings saves each choice; card buttons send the three exact answers once and disappear on settlement or expiry | `ui/tests/secret-use.test.tsx` | — |
@@ -3642,7 +4409,25 @@ holding any in Settings › Secrets › In Use.
   (`Source::read`), keeps only the registrable site and its subdomains, and
   writes its record before any value leaves, so after a crash mid-copy Remove
   still works; a copy that fails is taken out again. Error bodies from either
-  browser are replaced by fixed messages.
+  browser are replaced by fixed messages. A Chromium source is read by the
+  browser itself, launched headless on a copy of the profile in a directory
+  made 0700 by the call that creates it (`computer/cookies.rs` `Staging`),
+  and asked for its jar over DevTools on a pipe between the desk and that
+  browser (`--remote-debugging-pipe`, its descriptors 3 and 4). It opens no
+  debugging port and gets no `--remote-allow-origins`, so no other local
+  process, a teammate's own shell included, can connect to the instance
+  while it holds the decrypted jar; Keep fresh reads the same way. Every
+  end of the two pipes is close-on-exec from the call that opens it
+  (`pipe2` on Linux; on macOS, which has no `pipe2`, a FIFO in a fresh
+  0700 directory opened `O_CLOEXEC` and unlinked at once), so no other
+  process the desk starts meanwhile inherits one. The browser's ends at 3
+  and 4 survive its exec on purpose, and processes the browser itself
+  starts may inherit them: that is the browser's own process tree, running
+  as the person. A read that times out or is dropped leaves no browser
+  process and no staged copy behind. Windows
+  has no such pipe yet: there a Chromium browser is listed as one Hotline
+  cannot read, saying so, and only Firefox can be shared; no port is opened
+  instead.
 - **Cookie Sources:** Settings › Secrets lists each browser and profile on this
   machine with a switch. The off set is one live gate the room hands every
   source it discovers (`computer/cookies/lending.rs` `Gate`): a source
@@ -3701,6 +4486,8 @@ holding any in Settings › Secrets › In Use.
 | Ends takes a share back on time, across a restart | `session/cookie_lends/tests.rs` `ends_takes_a_share_back_on_time_even_across_a_restart`; `tests/desk/cookie_lends.rs` `shares_survive_real_desk_restarts_and_one_whose_end_came_meanwhile_is_taken_back` | Unix |
 | Shares move into the computer when it turns on and back when it turns off | `session/cookie_lends/tests.rs` `shares_move_into_the_computer_when_it_turns_on_and_back_when_it_turns_off` | Unix |
 | A switched-off source is read by no path, even one discovered before | `session/cookie_lends/tests.rs` `a_switched_off_source_is_never_read_by_any_path` | Unix |
+| A Chromium source is read over a DevTools pipe, never a debugging port, from a copy only the person's user can open; where the pipe is not wired (Windows) a Chromium browser is listed as unreadable and no source | `computer/cookies.rs` `read_chromium_opens_no_debugging_port`, `staging_dir_is_private`, `a_chromium_browser_is_blocked_where_its_pipe_is_not_wired`; `computer/cookies/devtools.rs` `a_pipe_message_is_its_json_ended_by_one_nul_and_reads_back_however_it_is_cut`, `an_answer_of_exactly_the_limit_is_read_and_one_byte_more_is_refused`, `every_pipe_end_is_close_on_exec_from_the_call_that_opens_it` | Unix but the third |
+| Against a real Chromium on a jar of its own (never the person's), only the chosen site's cookies are kept, and a read that times out or is dropped leaves no browser process or staged copy | `computer/cookies/lending/tests.rs` `a_real_chromium_jar_gives_only_the_chosen_site_and_leaves_nothing_behind` (ignored; run by hand with `HOTLINE_COOKIE_PIPE_BROWSER`) | Unix |
 | In Use lists every holder and its sites | `session/cookie_lends/tests.rs` `in_use_lists_every_teammate_holding_cookies_with_its_sites`; `ui/tests/cookie-lends.test.tsx` | Unix |
 | Only the desk and owner seats share, list, switch sources or see holders | `wire/tests/seats.rs` `only_the_desk_seat_may_share_host_cookies` | — |
 | An old import reads as a row a site, and Remove names its exact domains | `session/tests/computer.rs` `an_old_import_is_a_row_a_site_and_remove_takes_its_domains_back` | Unix |
@@ -3750,10 +4537,13 @@ secret in the same places, never a copy of the first.
 
 `session.set_backend` moves a teammate to another agent (Hotline Agent or an
 installed harness), with a model when one is named. It is an owner action on
-the desk and on the owner phone, the same reach as `session.set_model`; a
-harness that is not installed or not signed in is refused with what is
-missing, and the phone sees only that it is not ready (`backends.list`
-already hides the reason from it).
+the desk and on the owner phone: a harness runs its own shell outside the
+wall, so moving a teammate onto one widens what it reaches. A companion phone
+is refused it (`forbidden`, with where to do it), and only the desk's and the
+owner's hello offer `agentSwitch`, so a companion's picker keeps to the
+models of the agent the teammate runs on now. A harness that is not installed
+or not signed in is refused with what is missing, and the phone sees only
+that it is not ready (`backends.list` already hides the reason from it).
 
 - The record changes at once; a turn in progress is not cut short. The live
   session restarts on the new agent only when the teammate is idle (waiting
@@ -3769,6 +4559,7 @@ already hides the reason from it).
 | An idle teammate moves at once; the agent's old session is withdrawn; nothing is cut short | `wire/tests/models.rs` `session_set_backend_moves_an_idle_teammate_and_withdraws_the_agents_old_session` |
 | A busy teammate restarts on the new agent only once idle | `wire/tests/models.rs` `session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn` |
 | An agent not ready, or not there, is refused and nothing changes | `wire/tests/models.rs` `session_set_backend_refuses_an_agent_that_is_not_ready_or_not_there` |
+| A companion phone cannot move a teammate to another agent, and its hello does not offer it; the desk and the owner can | `wire/tests/seats.rs` `a_companion_may_not_move_a_teammate_to_another_agent`; `remote/tests/phone.rs` `the_owner_hello_says_what_kind_of_desk_and_which_version` |
 
 The picker lists each agent's models before a teammate runs on it. The
 list is the one the agent last reported here (`cache/acp-models.json`): a

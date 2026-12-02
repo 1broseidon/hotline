@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Aside, DeliveryCause, ThreadId, ThreadSummary, TranscriptEvent } from "../../generated/contract";
 import type { Person } from "../../avatars";
-import type { LinkEvent } from "../../dock";
-import { ArrowLeftIcon } from "../../icons";
-import { startedWords, threadFamily } from "../../threadKinds";
+import { conversationWith, type LinkEvent } from "../../dock";
+import { clockWords, threadFamily } from "../../threadKinds";
 import { useThread } from "../../tape";
 import { toBlocks, withStreaming } from "../../transcriptFolds";
-import { wire } from "../../wire";
 import { Avatar } from "../../ui/Avatar";
-import { Band } from "../../ui/Band";
-import { PaneClose } from "../../ui/PaneClose";
 import { Markdown } from "../Markdown";
-import { ExchangePaused } from "../transcript/Asks";
-import { BandKind, LiveStream, PaneHead } from "./Pane";
+import { ThreadBand, LiveStream, PaneHead } from "./Pane";
+import { Clamped, SectionRule, StateLine } from "./Spine";
 import { WorkBlocks } from "./WorkStream";
 
 type Teammate = { id: string; name: string; hash?: string | undefined };
@@ -24,7 +20,7 @@ type HandedWork = { thread: string; receiver: Teammate; latest: boolean; result:
 
 /** One line of a pair: who said it, on which side, and what; or the card its exchange paused on. */
 export type PairLine =
-	| { kind: "said"; id: string; who: Teammate; right: boolean; text: string; chip?: "Handoff" | "Aside"; work?: HandedWork }
+	| { kind: "said"; id: string; who: Teammate; text: string; chip?: "Handoff" | "Aside"; work?: HandedWork }
 	| { kind: "paused"; id: string; event: Paused };
 
 /**
@@ -41,15 +37,15 @@ function betweenThem(aside: Aside, self: Teammate, other: Teammate): boolean {
  * A pair's lines, oldest first, each with the teammate who said it. A pair's
  * key is its two ids, and its stream writes the first's lines as `user` and
  * the second's as `agent`; a colleague's delivery into it is its sender's.
- * `self` is on the left, the teammate it is with on the right. A line the desk
- * stamped with a work thread is a handoff or its result (`result:<request>`);
- * the last request into a thread is the one still going on in it. The asides
- * between the two stand among the lines at their times.
+ * A line the desk stamped with a work thread is a handoff or its result
+ * (`result:<request>`); the last request into a thread is the one still
+ * going on in it. The asides between the two stand among the lines at their
+ * times.
  */
 export function pairLines(key: string, events: readonly TranscriptEvent[], self: Teammate, other: Teammate, asides: readonly Aside[] = []): PairLine[] {
 	const first = key.split("~")[0];
 	const whose = (id: string | undefined) => (id === self.id ? self : other);
-	const saidBy = (who: Teammate) => ({ who, right: who.id !== self.id });
+	const saidBy = (who: Teammate) => ({ who });
 	const left = asides.filter((aside) => betweenThem(aside, self, other)).sort((one, two) => one.ts - two.ts);
 	const lines: PairLine[] = [];
 	const asidesBefore = (ts: number) => {
@@ -82,6 +78,23 @@ export function pairLines(key: string, events: readonly TranscriptEvent[], self:
 	}
 	asidesBefore(Number.POSITIVE_INFINITY);
 	return lines;
+}
+
+/**
+ * A pause card the two met in this conversation, as a settled line: the
+ * conversation is read only, so a card still waiting here has no Keep going
+ * or Stop and says it was not answered.
+ */
+function pausedWords(event: Paused): string {
+	const paused = `Paused after ${event.exchanges} ${event.exchanges === 1 ? "message" : "messages"}`;
+	switch (event.status) {
+		case "pending":
+			return `${paused}, not answered`;
+		case "resumed":
+			return `${paused}, then kept going`;
+		case "stopped":
+			return `${paused}, then stopped`;
+	}
 }
 
 /**
@@ -150,14 +163,17 @@ function HandoffWork({ request, work, running, onGrew }: { request: string; work
 }
 
 /**
- * A pair open in the pane (docs/design/thread-panes.html, Pair): two
- * teammates talking, read along as it happens. Each line on its speaker's
- * side under their face and name; a teammate on a linked desk by the name
- * that says so ("Lou on grizzly"). A handoff between them is its request, the
- * work it became as it happens, and its result, and an aside between them is
- * a line too, each with a small chip by the name: one press opened this, and
- * nothing here needs another to be read. While the exchange stands the band
- * says they are talking and offers Stop exchange, which is the person's to end.
+ * A pair open in the pane (docs/design/thread-panes.html, Pair): a
+ * conversation two teammates had before the inbox, kept to read, with
+ * Conversation in its band and the other teammate's name for its title. Each line in a quiet well on the text edge, the
+ * speaker's name over it and their small face in the gutter, six lines of it
+ * until Show all; a teammate on a linked desk by the name that says so ("Lou
+ * on grizzly"). A handoff between them is its request, the work it became,
+ * and its result, and an aside between them is a line too, each with a small
+ * chip by the name: one press opened this, and nothing here needs another to
+ * be read. It is read only: nothing here writes to it or starts it again,
+ * since teammates reach each other through the inbox now, and a pause card
+ * met in it is a settled line with no keys.
  */
 export function PairPane({
 	threadKey,
@@ -170,7 +186,6 @@ export function PairPane({
 	people,
 	handoff,
 	onBack,
-	onClose,
 }: {
 	threadKey: string;
 	/** The teammate whose pane it is open in. */
@@ -188,7 +203,6 @@ export function PairPane({
 	/** The handoff it was opened from, whose request it carries. */
 	handoff?: Extract<DeliveryCause, { kind: "handoff" }> | undefined;
 	onBack(): void;
-	onClose(): void;
 }) {
 	const lines = useMemo(() => pairLines(threadKey, events, self, other, asides), [threadKey, events, self, other, asides]);
 	// A handoff's work grows under its line without the pair's own lines moving.
@@ -197,49 +211,37 @@ export function PairPane({
 	const shown = useMemo(() => ({ lines, grew }), [lines, grew]);
 	const working = lines.some((line) => line.kind === "said" && line.work?.latest === true && workingSides.includes(line.work.thread));
 	const said = lines.filter((line) => line.kind === "said").length;
-	// A pair is live in the desk's record while a request of it is being answered: the exchange stands.
-	const talking = row?.state === "live";
-	const state = talking ? "Talking" : row?.state === "closed" ? "Ended" : "Idle";
-	const [refused, setRefused] = useState<string | null>(null);
-	const stop = () => {
-		setRefused(null);
-		void wire.command("thread.cancel", { thread: { kind: "pair", key: threadKey } }).catch((error: unknown) => setRefused(error instanceof Error ? error.message : String(error)));
-	};
 	return (
-		<section className="dock-page" aria-label={`Pair: ${self.name} and ${other.name}`}>
-			<Band>
-				<button type="button" className="control btn-icon -ml-1" title="Back" aria-label="Back" onClick={onBack}>
-					<ArrowLeftIcon />
-				</button>
-				<BandKind kind={threadFamily("pair")} live={talking} state={state.toLowerCase()} tone="quiet" />
-				<span className="instrument shrink-0 pr-1">{said === 1 ? "1 line" : `${said} lines`}</span>
-				{talking && (
-					<button type="button" className="control btn-quiet px-2 text-sm" title="Stop the exchange" onClick={stop}>
-						Stop exchange
-					</button>
-				)}
-				<PaneClose onClose={onClose} />
-			</Band>
+		<section className="dock-page" aria-label={conversationWith(other.name)}>
+			{/* The pill says Conversation under whom it was with. */}
+			<ThreadBand title={other.name} kind={threadFamily("pair")} state="earlier" onBack={onBack} />
 			<PaneHead
-				kind={threadFamily("pair")}
-				title={`${self.name} ↔ ${other.name}`}
-				meta={[handoff !== undefined && `handed off by ${handoff.name}`, row !== undefined && startedWords(row.startedAt)]}
+				line={<StateLine word="Earlier" detail="read only" time={row !== undefined ? clockWords(row.updatedAt) : undefined} />}
+				facts={[
+					["Handed off by", handoff?.name],
+					["Started", row !== undefined ? clockWords(row.startedAt) : undefined],
+				]}
 			/>
-			<LiveStream following={threadKey} count={lines.length} content={shown} live={talking || working}>
+			<SectionRule title="Lines" count={said} status={working ? "live" : "stopped"} />
+			<LiveStream following={threadKey} count={lines.length} content={shown} live={working}>
 				{lines.map((line) =>
 					line.kind === "paused" ? (
-						<ExchangePaused key={line.id} personaId={self.id} ownerName={self.name} event={line.event} />
+						<p key={line.id} className="rule-line rule-line-plain pair-paused">
+							{pausedWords(line.event)}
+						</p>
 					) : (
 						<div key={line.id}>
-							<div className="pair-line" data-right={line.right || undefined}>
-								<Avatar id={line.who.id} name={line.who.name} size={22} hash={line.who.hash ?? people.get(line.who.id)?.hash} />
+							<div className="pair-line">
+								<Avatar id={line.who.id} name={line.who.name} size={16} hash={line.who.hash ?? people.get(line.who.id)?.hash} />
 								<div className="pair-line-body">
 									<p className="said-name pair-line-name">
 										{line.who.name}
 										{line.chip !== undefined && <span className="pair-chip">{line.chip}</span>}
 									</p>
-									<div className="pair-line-said selectable">
-										<Markdown text={line.text} />
+									<div className="pair-line-said">
+										<Clamped watch={line.text}>
+											<Markdown text={line.text} />
+										</Clamped>
 									</div>
 								</div>
 							</div>
@@ -248,7 +250,6 @@ export function PairPane({
 					),
 				)}
 			</LiveStream>
-			{refused !== null && <p className="dock-note selectable" style={{ color: "var(--warn)" }}>{refused}</p>}
 		</section>
 	);
 }

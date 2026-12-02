@@ -9,7 +9,7 @@
 use crate::contract::{
     Attachment, BackendChoice, CatalogModel, ChapterClose, ChapterSummary, ConfigChoice,
     Credential, CredentialKind, ImageSettings, ImagesStatus, LoginPrompt, LoginState, LoginStatus,
-    SessionInfo, SkillEntry, SkillSource, StreamDelta,
+    SessionInfo, SkillEntry, StreamDelta,
 };
 use crate::driver::{HOTLINE_BACKEND_ID, acp};
 use crate::log::{Log, StreamId};
@@ -63,6 +63,14 @@ impl ProviderKeys for DeskCredentials {
         self.vault.account_models()
     }
 
+    fn efforts(&self, model_id: &str) -> Vec<String> {
+        self.vault.efforts(model_id)
+    }
+
+    fn tiers(&self, model_id: &str) -> Vec<String> {
+        self.vault.tiers(model_id)
+    }
+
     fn web_search_keys(&self) -> crate::websearch::Keys {
         self.vault.web_search_keys()
     }
@@ -88,6 +96,11 @@ enum LoginOutcome {
     Failed(String),
 }
 
+/// Why [`Desk::prepare_restart`] refused: work still holds the room. Any
+/// other refusal is a failure, not a wait.
+pub const TEAMMATES_WORKING: &str =
+    "Teammates are still working. Wait for them to finish or stop their turns, then try again.";
+
 /// Everything that runs behind one data directory.
 pub struct Desk {
     voice: Arc<crate::voice::Calls>,
@@ -107,6 +120,48 @@ impl Desk {
         acp::models::refresh_in_background(self.log.root(), move |backend_id| {
             if let Some(room) = room.upgrade() {
                 room.redraw_resting(backend_id);
+            }
+        });
+    }
+
+    /// Brings the models the desk knows up to date as it starts: what it
+    /// kept of models.dev is read at once, then, in the background,
+    /// models.dev is fetched when the kept copy is older than
+    /// [`crate::models::live::AT_START`], and each account already on its
+    /// provider's own listing is listed again when the last such listing is
+    /// that old ([`listings_due`]). With the `modelsDev` setting off the desk
+    /// reads the build's snapshot alone and does not contact models.dev.
+    /// Teammates at rest are drawn again when either changed what their
+    /// menus offer. Never waited on; a failure is a line in the log.
+    pub(crate) fn refresh_models_in_background(&self) {
+        let root = self.log.root().to_path_buf();
+        let live = crate::room::models_dev(&self.log);
+        if live {
+            crate::models::live::load(&root);
+        } else {
+            crate::models::live::forget();
+        }
+        let vault = self.vault.clone();
+        let room = Arc::downgrade(&self.room);
+        tokio::spawn(async move {
+            use crate::models::live::{AT_START, Refreshed, refresh};
+            let catalogue = if live {
+                refresh(&root, AT_START).await
+            } else {
+                Refreshed::NotDue
+            };
+            // A test build lists nothing on its own: no test may reach a
+            // provider it did not stand up itself.
+            let listings = if !cfg!(feature = "test-support") && listings_due(&root) {
+                mark_listed(&root);
+                refresh_listings(&vault).await
+            } else {
+                false
+            };
+            if (catalogue == Refreshed::Changed || listings)
+                && let Some(room) = room.upgrade()
+            {
+                room.redraw_resting(HOTLINE_BACKEND_ID);
             }
         });
     }
@@ -274,7 +329,12 @@ impl Desk {
         // A desk from before the lead, with one teammate, gets that one as
         // its lead here, by the rule creating and deleting follow.
         room::settle_lead(&log).map_err(io::Error::other)?;
-        let vault = Arc::new(Vault::open_with_store(root, log.clone(), store)?);
+        // A face kept before poses gets its eyes-shut picture now, before the
+        // room has a writer of its own. One that cannot is only still.
+        if let Err(error) = crate::session::avatar::give_faces_their_poses(&log) {
+            eprintln!("Faces were not given their poses: {error}");
+        }
+        let vault = Arc::new(Vault::open_with_store(root, log.clone(), store.clone())?);
         // One budget for the desk: voice, the call assistant and teammates'
         // turns all reserve through it, so none can spend what another did.
         let budget = Arc::new(crate::voice::metering::Budget::open(log.clone()));
@@ -283,7 +343,7 @@ impl Desk {
             log: log.clone(),
             budget: budget.clone(),
         });
-        let room = Room::new_with_mcp(log.clone(), keys, vault.clone(), acp_bounds);
+        let room = Room::new_with_mcp(log.clone(), keys, vault.clone(), store, acp_bounds);
         let mcp_oauth = Arc::new(McpOAuth::new(vault.clone()));
         let room_for_oauth = Arc::downgrade(&room);
         mcp_oauth.set_on_complete(Arc::new(move || {
@@ -318,6 +378,8 @@ impl Desk {
     }
 
     /// Hold through installation and restart; release on failure to allow work again.
+    /// Refused with [`TEAMMATES_WORKING`] while work holds the room, which a
+    /// caller that waits for the room to go idle tries again.
     pub fn prepare_restart(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
         self.room.prepare_restart()
     }
@@ -400,15 +462,7 @@ impl RoomHandle for Desk {
     }
 
     async fn generate_avatar(&self, persona_id: &str) -> Result<(), String> {
-        self.room.can_draw_avatar(persona_id)?;
-        let room = self.room.clone();
-        let persona_id = persona_id.to_string();
-        tokio::spawn(async move {
-            if let Err(error) = room.generate_avatar(&persona_id).await {
-                eprintln!("the picture for {persona_id} could not be drawn: {error}");
-            }
-        });
-        Ok(())
+        self.room.generate_avatar(persona_id).await.map(|_| ())
     }
 
     async fn capability_options(&self) -> Result<crate::contract::CapabilityOptions, String> {
@@ -480,8 +534,11 @@ impl RoomHandle for Desk {
         self.room.policy_update_lock()
     }
 
+    /// A client's start, for a person waiting on it (the window's send or
+    /// Start, a phone's message, a call's handoff): a refusal is said in the
+    /// conversation too.
     async fn start(&self, persona_id: &str) -> Result<SessionInfo, String> {
-        self.room.start(persona_id).await
+        self.room.start_for_person(persona_id).await
     }
 
     fn stop(&self, persona_id: &str) -> Result<(), String> {
@@ -520,6 +577,10 @@ impl RoomHandle for Desk {
         self.room.reattach(persona_id).await
     }
 
+    async fn reattach_soon(&self, persona_id: &str) -> Result<(), String> {
+        self.room.reattach_soon(persona_id).await
+    }
+
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
     }
@@ -533,6 +594,19 @@ impl RoomHandle for Desk {
     ) -> Result<(), String> {
         self.room
             .prompt(persona_id, text, reply_to, attachments)
+            .await
+    }
+
+    async fn prompt_about(
+        &self,
+        persona_id: &str,
+        text: &str,
+        reply_to: Option<String>,
+        about_item: Option<String>,
+        attachments: Option<Vec<Attachment>>,
+    ) -> Result<(), String> {
+        self.room
+            .prompt_about(persona_id, text, reply_to, about_item, attachments)
             .await
     }
 
@@ -574,7 +648,11 @@ impl RoomHandle for Desk {
     }
 
     fn models_efforts(&self, model_id: &str) -> crate::contract::EffortChoices {
-        crate::models::effort_choices_with_default(model_id)
+        crate::models::effort_choices_with_default(self.vault.efforts(model_id))
+    }
+
+    fn models_tiers(&self, model_id: &str) -> Vec<String> {
+        self.vault.tiers(model_id)
     }
 
     async fn answer_permission(
@@ -604,6 +682,10 @@ impl RoomHandle for Desk {
 
     fn resume_exchange(&self, a: &str, b: &str) -> Result<(), String> {
         self.room.resume_exchange(a, b)
+    }
+
+    fn answer_quiet_pause(&self, persona_id: &str, keep_going: bool) -> Result<(), String> {
+        self.room.answer_quiet_pause(persona_id, keep_going)
     }
 
     fn info(&self, persona_id: &str) -> SessionInfo {
@@ -648,10 +730,6 @@ impl RoomHandle for Desk {
         self.room.working_calls(persona_id)
     }
 
-    fn working_pairs(&self, persona_id: &str) -> Vec<String> {
-        self.room.working_pairs(persona_id)
-    }
-
     fn threads_waiting(&self, persona_id: &str) -> bool {
         self.room.threads_waiting(persona_id)
     }
@@ -666,6 +744,18 @@ impl RoomHandle for Desk {
 
     fn asides_seen(&self, persona_id: &str) -> Result<(), String> {
         self.room.mark_asides_seen(persona_id)
+    }
+
+    fn loops_dismiss(
+        &self,
+        persona_id: &str,
+        id: &str,
+    ) -> Result<crate::contract::OpenLoop, String> {
+        self.room.dismiss_loop(persona_id, id)
+    }
+
+    fn inbox_unread(&self, persona_id: &str) -> usize {
+        self.room.inbox_unread(persona_id)
     }
 
     async fn side_loop_in(&self, side_id: &str, persona_id: &str) -> Result<(), String> {
@@ -762,7 +852,7 @@ impl RoomHandle for Desk {
         self.room.subscribe_deltas()
     }
 
-    fn credential_create(
+    async fn credential_create(
         &self,
         provider_id: &str,
         label: &str,
@@ -778,6 +868,10 @@ impl RoomHandle for Desk {
         }
         if secret.trim().is_empty() {
             return Err("Enter an API key.".into());
+        }
+        // A key its provider refuses fails every turn, so it is not kept.
+        if crate::providers::discovery::key_refused(wiring.client, secret.trim()).await {
+            return Err("The provider refused this key. Check it and add it again.".into());
         }
         self.vault
             .create(provider_id, label, secret.trim())
@@ -961,12 +1055,14 @@ impl RoomHandle for Desk {
                 .into_iter()
                 .find(|persona| persona.id == persona_id)
                 .ok_or_else(|| "There is no such teammate in this room.".to_string())?;
-            entries.extend(skills::read_folder(
-                &Path::new(&persona.cwd).join(skills::DIRECTORY),
-                SkillSource::Workspace,
-                true,
-            ));
-            entries.extend(skills::computer_entry(Path::new(&persona.cwd)));
+            // Read only from the directory the person chose: a workspace
+            // that is now a link or another directory lists nothing.
+            if crate::session::moved_workspace(&persona, &persona.cwd).is_none() {
+                let cwd = Path::new(&persona.cwd);
+                let identity = crate::session::bound_identity(&persona);
+                entries.extend(skills::read_workspace(cwd, identity, true));
+                entries.extend(skills::computer_entry(cwd, identity));
+            }
         }
         Ok(entries)
     }
@@ -1179,44 +1275,27 @@ impl RoomHandle for Desk {
             .vault
             .connection(provider_id)
             .ok_or_else(|| format!("There is no connection for {provider_id}."))?;
-        let discovered = match (wiring.client, auth) {
-            (_, ProviderAuth::Unavailable(error)) => return Err(error),
-            (Client::Ollama, ProviderAuth::Local { base_url }) => {
-                crate::providers::discovery::ollama_models("ollama", &base_url, "").await?
+        // models.dev is read alongside, so a model the provider just added
+        // shows its levels in this same list rather than on the next press.
+        use crate::models::live::{ON_REFRESH, REFRESH_WAITS, Refreshed, refresh};
+        let pressed = tokio::time::Instant::now();
+        let root = self.log.root().to_path_buf();
+        let live = crate::room::models_dev(&self.log);
+        if !live {
+            crate::models::live::forget();
+        }
+        let catalogue = tokio::spawn(async move {
+            if live {
+                refresh(&root, ON_REFRESH).await
+            } else {
+                Refreshed::NotDue
             }
-            (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::ollama_models(
-                    "ollama-cloud",
-                    crate::providers::OLLAMA_CLOUD_URL,
-                    &key,
-                )
-                .await?
-            }
-            (Client::Copilot, ProviderAuth::Login { token_dir }) => {
-                crate::providers::discovery::copilot_models(&token_dir).await?
-            }
-            (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
-                let key = crate::providers::openrouter_key(&tokens)?;
-                crate::providers::discovery::api_models(Client::OpenRouter, &key).await?
-            }
-            (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
-                crate::providers::chatgpt::list_models(&token_dir).await?
-            }
-            (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
-                crate::providers::xai::list_models(&tokens).await?
-            }
-            (Client::XAi, ProviderAuth::ApiKey(key)) => {
-                crate::providers::discovery::xai_models(&key).await?
-            }
-            (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
-                crate::providers::discovery::api_models(client, &key).await?
-            }
-            _ => {
-                return Err(format!(
-                    "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
-                ));
-            }
-        };
+        });
+        let discovered = list_account(provider_id, wiring.client, auth).await?;
+        let read = tokio::time::timeout_at(pressed + REFRESH_WAITS, catalogue).await;
+        if matches!(read, Ok(Ok(Refreshed::Changed))) {
+            self.room.redraw_resting(HOTLINE_BACKEND_ID);
+        }
         self.vault
             .cache_discovery(&credential.id, &discovered)
             .map_err(|error| error.to_string())?;
@@ -1358,12 +1437,35 @@ impl RoomHandle for Desk {
         self.room.computer_update(persona_id).await
     }
 
+    async fn computer_migration_answer(
+        &self,
+        persona_id: &str,
+        snapshots: crate::contract::SnapshotAnswer,
+    ) -> Result<(), String> {
+        self.room
+            .computer_migration_answer(persona_id, snapshots)
+            .await
+    }
+
     async fn computer_restart(&self, persona_id: &str) -> Result<(), String> {
         self.room.computer_restart(persona_id).await
     }
 
     async fn computer_settings_changed(&self, _persona_id: &str) {
         self.room.secrets_changed().await;
+    }
+
+    async fn computer_taken_away(&self, persona_id: &str, remake: bool) -> Result<(), String> {
+        let taken = if remake {
+            crate::computer::Taken::Remove
+        } else {
+            crate::computer::Taken::Stop
+        };
+        self.room.computer_taken_away(persona_id, taken).await
+    }
+
+    fn computer_still_up(&self, persona_id: &str) -> Result<(), String> {
+        self.room.computer_still_up(persona_id)
     }
 
     async fn cookie_lends(
@@ -1461,11 +1563,36 @@ impl RoomHandle for Desk {
         &self,
         name: &str,
         value: &str,
+        used_with: Option<&crate::contract::UsedWith>,
     ) -> Result<crate::contract::SharedSecret, String> {
         let updates = self.room.policy_update_lock();
         let held = updates.lock().await;
+        // A new value keeps the "Used with" the key had, so replacing it
+        // from a client that does not offer the choice leaves its teammates'
+        // protected grants as they were.
+        let usage = match used_with {
+            Some(choice) => {
+                Some(crate::vault::resolve_used_with(choice).map_err(|error| error.to_string())?)
+            }
+            None => self
+                .vault
+                .shared_secrets()
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .find(|secret| {
+                    secret.name == name
+                        && secret.kind == crate::contract::SharedSecretKind::Variable
+                })
+                .and_then(|secret| secret.used_with),
+        };
         self.vault
-            .set_shared_secret(name, value)
+            .set_shared(
+                name,
+                crate::vault::StoredSecret::Variable {
+                    value: value.to_owned(),
+                    r#use: usage,
+                },
+            )
             .map_err(|error| error.to_string())?;
         let stored = self
             .vault
@@ -1477,6 +1604,32 @@ impl RoomHandle for Desk {
         drop(held);
         self.room.secrets_changed().await;
         Ok(stored)
+    }
+
+    async fn secrets_used_with_set(
+        &self,
+        name: &str,
+        used_with: Option<&crate::contract::UsedWith>,
+    ) -> Result<crate::contract::SharedSecret, String> {
+        let usage = used_with
+            .map(crate::vault::resolve_used_with)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        let updates = self.room.policy_update_lock();
+        let held = updates.lock().await;
+        self.vault
+            .set_secret_used_with(name, usage)
+            .map_err(|error| error.to_string())?;
+        let secret = self
+            .vault
+            .shared_secrets()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|secret| secret.name == name)
+            .ok_or("The secret is no longer stored.")?;
+        drop(held);
+        self.room.secrets_changed().await;
+        Ok(secret)
     }
 
     async fn secrets_delete(&self, name: &str) -> Result<(), String> {
@@ -1594,6 +1747,12 @@ impl RoomHandle for Desk {
     ) -> Result<(), String> {
         self.room.answer_credential(answer).await
     }
+    async fn secrets_capture_answer_from_companion(
+        &self,
+        answer: crate::contract::CredentialAnswer,
+    ) -> Result<(), String> {
+        self.room.answer_credential_from_companion(answer).await
+    }
     async fn secrets_passkey_register(
         &self,
         name: &str,
@@ -1626,6 +1785,146 @@ impl RoomHandle for Desk {
     async fn secrets_passkey_cancel(&self, persona_id: &str) -> Result<(), String> {
         self.room.secrets_passkey_cancel(persona_id).await
     }
+}
+
+/// One account's models, as its provider lists them now: the call the
+/// Refresh key makes, and the start's sweep ([`refresh_listings`]).
+async fn list_account(
+    provider_id: &str,
+    client: Client,
+    auth: ProviderAuth,
+) -> Result<Vec<crate::providers::discovery::ListedModel>, String> {
+    match (client, auth) {
+        (_, ProviderAuth::Unavailable(error)) => Err(error),
+        (Client::Ollama, ProviderAuth::Local { base_url }) => {
+            crate::providers::discovery::ollama_models("ollama", &base_url, "").await
+        }
+        (Client::OllamaCloud, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::ollama_models(
+                "ollama-cloud",
+                crate::providers::OLLAMA_CLOUD_URL,
+                &key,
+            )
+            .await
+        }
+        (Client::Copilot, ProviderAuth::Login { token_dir }) => {
+            crate::providers::discovery::copilot_models(&token_dir).await
+        }
+        (Client::OpenRouter, ProviderAuth::StoredLogin { tokens }) => {
+            let key = crate::providers::openrouter_key(&tokens)?;
+            crate::providers::discovery::api_models(Client::OpenRouter, &key).await
+        }
+        (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
+            crate::providers::chatgpt::list_models(&token_dir).await
+        }
+        (Client::XAi, ProviderAuth::StoredLogin { tokens }) => {
+            crate::providers::xai::list_models(&tokens).await
+        }
+        (Client::XAi, ProviderAuth::ApiKey(key)) => {
+            crate::providers::discovery::xai_models(&key).await
+        }
+        (client, ProviderAuth::ApiKey(key)) if crate::models::supports_discovery(client) => {
+            crate::providers::discovery::api_models(client, &key).await
+        }
+        _ => Err(format!(
+            "{provider_id} does not offer model discovery for this connection. Add an exact model ID manually."
+        )),
+    }
+}
+
+/// Whether the start is due to list the accounts again: never yet, or not
+/// within [`crate::models::live::AT_START`], or at a time ahead of the clock.
+/// Its own mark, apart from models.dev's, so a desk where models.dev is
+/// blocked or turned off still lists at most twice a day.
+fn listings_due(root: &Path) -> bool {
+    let at: Option<i64> = std::fs::read(crate::paths::listings_at_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let now = chrono::Utc::now().timestamp_millis();
+    at.and_then(|at| u64::try_from(now.saturating_sub(at)).ok())
+        .is_none_or(|age| u128::from(age) >= crate::models::live::AT_START.as_millis())
+}
+
+/// Marks the start's listing as done now. One that cannot be written is
+/// done again at the next start.
+fn mark_listed(root: &Path) {
+    let path = crate::paths::listings_at_path(root);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, chrono::Utc::now().timestamp_millis().to_string()));
+    if let Err(error) = written {
+        eprintln!("[models] {} could not be written: {error}", path.display());
+    }
+}
+
+/// How long the start's sweep gives one account's listing, the slowest
+/// of them included (a ChatGPT sign-in first asks Codex its version).
+const LISTING_BOUND: Duration = Duration::from_secs(45);
+
+/// Lists again, all at once, each account whose models already come from
+/// its provider's own listing, and keeps each list that reads. What is
+/// sent is what the Refresh key sends, each to its own provider. An account
+/// whose credential cannot be read, or whose picker still shows the bundled
+/// models, is not asked. A listing that fails, or comes back empty where
+/// the account had models, keeps the list it had: nobody is watching to
+/// see a picker empty. Whether any list changed.
+async fn refresh_listings(vault: &Vault) -> bool {
+    let due: Vec<_> = vault
+        .accounts()
+        .into_iter()
+        .filter(|(_, auth)| {
+            !matches!(
+                auth,
+                ProviderAuth::Unavailable(_) | ProviderAuth::Custom { .. }
+            )
+        })
+        .filter_map(|(credential, auth)| {
+            let wiring = crate::models::wiring(&credential.provider_id)?;
+            let had = vault.read_discovery(&credential.id)?;
+            crate::models::supports_discovery(wiring.client).then_some((
+                credential,
+                wiring.client,
+                auth,
+                had,
+            ))
+        })
+        .collect();
+    let listings = due
+        .into_iter()
+        .map(|(credential, client, auth, had)| async move {
+            let listed = tokio::time::timeout(
+                LISTING_BOUND,
+                list_account(&credential.provider_id, client, auth),
+            )
+            .await
+            .unwrap_or_else(|_| Err("timed out".into()));
+            match listed {
+                Ok(models) if models.is_empty() && !had.is_empty() => false,
+                Ok(models) if models == had => false,
+                Ok(models) => match vault.cache_discovery(&credential.id, &models) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!(
+                            "[models] {}'s new list was not kept: {error}",
+                            credential.provider_id
+                        );
+                        false
+                    }
+                },
+                Err(error) => {
+                    eprintln!(
+                        "[models] {} was not listed at start: {error}",
+                        credential.provider_id
+                    );
+                    false
+                }
+            }
+        });
+    futures_util::future::join_all(listings)
+        .await
+        .into_iter()
+        .any(|changed| changed)
 }
 
 fn record_login(
@@ -1778,6 +2077,7 @@ mod tests {
             &self,
             _persona: &Persona,
             _preamble: String,
+            _standing: String,
             _said: Vec<Said>,
             tools: TeammateTools,
             _extra_mcp: Vec<crate::mcp::McpServer>,
@@ -1819,6 +2119,7 @@ mod tests {
 
     fn persona(root: &Path, id: &str, name: &str) -> Persona {
         Persona {
+            cwd_identity: None,
             node: None,
             id: id.to_string(),
             name: name.to_string(),
@@ -1847,6 +2148,7 @@ mod tests {
             folders: None,
             computer: None,
             secrets: None,
+            secret_grants: None,
             voice: None,
             session_checkpoints: Vec::new(),
             last_session_id: None,
@@ -1906,6 +2208,27 @@ mod tests {
         }
     }
 
+    /// The tools of the newest session, once `at_least` have been built. A
+    /// change is answered when it is saved and the old session revoked; the
+    /// restart follows, at once or when the teammate's start gate is free.
+    async fn built(agents: &RetainingAgents, at_least: usize) -> TeammateTools {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let so_far = {
+                let tools = agents.tools.lock().unwrap();
+                if tools.len() >= at_least {
+                    return tools.last().cloned().unwrap();
+                }
+                tools.len()
+            };
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "only {so_far} of {at_least} sessions were built"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn persona_policy_update_over_live_desk_wire_revokes_old_tools() {
         let root = scratch();
@@ -1915,6 +2238,7 @@ mod tests {
 
         let agents = Arc::new(RetainingAgents::default());
         let room = Room::with_agents(log.clone(), Arc::new(TestKeys), agents.clone());
+        let gate = room.start_gate("ada");
         let vault = Arc::new(Vault::open(&root, log.clone()).unwrap());
         let desk = Desk {
             voice: crate::voice::Calls::new(
@@ -1943,6 +2267,9 @@ mod tests {
         let before = old_tools.call("list_teammates", &json!({})).await.unwrap();
         assert!(before.contains("bob"), "{before}");
 
+        // The start gate is busy, as it is when the teammate's inbox is being
+        // looked at: the change is answered with the restart still to come.
+        let busy = gate.lock_owned().await;
         let updated = client
             .call(
                 "persona.update",
@@ -1959,8 +2286,10 @@ mod tests {
             .await
             .expect_err("a policy update must revoke the retained handle");
         assert!(refused.to_lowercase().contains("revoked"), "{refused}");
+        assert_eq!(agents.tools.lock().unwrap().len(), 1, "no restart yet");
+        drop(busy);
 
-        let fresh_tools = agents.tools.lock().unwrap().last().cloned().unwrap();
+        let fresh_tools = built(&agents, 2).await;
         let after = fresh_tools
             .call("list_teammates", &json!({}))
             .await
@@ -1977,8 +2306,8 @@ mod tests {
             )
             .await;
         assert_eq!(configured["ok"], true, "{configured}");
-        let active_tools = agents.tools.lock().unwrap().last().cloned().unwrap();
-        let built = agents.tools.lock().unwrap().len();
+        let active_tools = built(&agents, 3).await;
+        let before = agents.tools.lock().unwrap().len();
         // A damaged vault makes sign-out fail. The request still revokes
         // authority and must not silently rebuild a usable session afterward.
         std::fs::create_dir_all(root.join("vault")).unwrap();
@@ -1993,12 +2322,75 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(agents.tools.lock().unwrap().len(), built);
+        assert_eq!(agents.tools.lock().unwrap().len(), before);
         std::fs::remove_file(root.join("vault/mcp")).unwrap();
         let retried = client
             .call("mcp.auth_sign_out", json!({ "serverId": "oauth" }))
             .await;
         assert_eq!(retried["ok"], true, "{retried}");
-        assert!(agents.tools.lock().unwrap().len() > built);
+        built(&agents, before + 1).await;
+    }
+
+    /// The start lists again each account already on its provider's own
+    /// listing, keeps what changed, and keeps the list it had when the
+    /// provider answers with nothing or does not answer at all.
+    #[tokio::test]
+    async fn the_start_lists_accounts_again_and_never_empties_one() {
+        use axum::{Router, routing::get};
+        let tags = Arc::new(std::sync::Mutex::new(serde_json::json!({"models": [
+            {"name": "llama3.1:8b", "model": "llama3.1:8b", "capabilities": ["completion"]},
+        ]})));
+        let answer = tags.clone();
+        let app = Router::new().route(
+            "/api/tags",
+            get(move || {
+                let body = answer.lock().unwrap().to_string();
+                async move { body }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path(), Log::open(root.path())).unwrap();
+        let local = vault.connect_local(&url, &["old:latest".into()]).unwrap();
+        let ids = |vault: &Vault| -> Vec<String> {
+            vault
+                .read_discovery(&local.id)
+                .unwrap()
+                .into_iter()
+                .map(|model| model.id)
+                .collect()
+        };
+
+        assert!(super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+        assert!(!super::refresh_listings(&vault).await);
+
+        *tags.lock().unwrap() = serde_json::json!({"models": []});
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+
+        server.abort();
+        let _ = server.await;
+        assert!(!super::refresh_listings(&vault).await);
+        assert_eq!(ids(&vault), ["llama3.1:8b"]);
+    }
+
+    /// The start's listing is due once in half a day, by its own mark:
+    /// never yet, half a day on, and a mark ahead of the clock are due.
+    #[test]
+    fn the_start_lists_at_most_twice_a_day_by_its_own_mark() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(super::listings_due(root.path()));
+        super::mark_listed(root.path());
+        assert!(!super::listings_due(root.path()));
+        let path = crate::paths::listings_at_path(root.path());
+        let now = chrono::Utc::now().timestamp_millis();
+        let half_a_day = i64::try_from(crate::models::live::AT_START.as_millis()).unwrap();
+        std::fs::write(&path, (now - half_a_day - 1).to_string()).unwrap();
+        assert!(super::listings_due(root.path()));
+        std::fs::write(&path, (now + 60_000).to_string()).unwrap();
+        assert!(super::listings_due(root.path()));
     }
 }

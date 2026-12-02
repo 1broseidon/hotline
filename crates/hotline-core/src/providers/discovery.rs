@@ -14,9 +14,9 @@ use std::sync::{
 use std::time::Duration;
 
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MODELS: usize = 10_000;
-const MAX_CONTEXT: u64 = 100_000_000;
-const MAX_OUTPUT: u64 = 1_000_000;
+pub(crate) const MAX_MODELS: usize = 10_000;
+pub(crate) const MAX_CONTEXT: u64 = 100_000_000;
+pub(crate) const MAX_OUTPUT: u64 = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +28,45 @@ pub(crate) struct ListedModel {
     pub context_limit: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_limit: Option<u64>,
+    /// The effort levels the provider's own listing gives this model, least
+    /// first. Only ChatGPT's listing says; empty means the listing named
+    /// none, and the snapshot's levels stand. A file kept before this field
+    /// reads as empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    /// The speed tiers the provider's own listing gives this model, by the
+    /// id a request names each with (ChatGPT's `service_tiers`, where
+    /// `priority` is Fast), in the listing's order. Only ChatGPT's listing
+    /// says; empty means the model runs at Standard alone. A file kept
+    /// before this field reads as empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiers: Vec<String>,
+}
+
+/// The most effort levels, or speed tiers, one listed model may carry.
+pub(crate) const MAX_EFFORTS: usize = 16;
+
+/// Whether a listing's effort level or speed tier is one the desk will show
+/// and send: a short lowercase word, as every provider's levels are. A level
+/// is shown by its id when the desk has no name for it, so nothing else
+/// gets through.
+pub(crate) fn effort_id_ok(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
+}
+
+/// Whether a model's name from outside is one the desk will show: not blank,
+/// not long, and with no control or direction-changing character that could
+/// make it read as something it is not.
+pub(crate) fn name_ok(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 256
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
 }
 
 pub(crate) fn validate_ids(ids: &[String]) -> Result<Vec<String>, String> {
@@ -35,16 +74,20 @@ pub(crate) fn validate_ids(ids: &[String]) -> Result<Vec<String>, String> {
         return Err("Too many model IDs (maximum 10000).".into());
     }
     for id in ids {
-        if id.is_empty()
+        // OpenRouter names a router alias, which always points at a family's
+        // latest model, with one leading `~` (`~anthropic/claude-opus-latest`).
+        // Only that one place may hold one, so no id reads as a home folder.
+        let rest = id.strip_prefix('~').unwrap_or(id);
+        if rest.is_empty()
             || id.len() > 256
-            || !id
+            || !rest
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/@+".contains(&byte))
-            || id
+            || rest
                 .split('/')
                 .any(|part| part.is_empty() || matches!(part, "." | ".."))
         {
-            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments.".into());
+            return Err("Model IDs must be 1–256 ASCII letters, digits, or - . _ : / @ +, without empty or relative path segments, and may start with one ~.".into());
         }
     }
     let mut ids = ids.to_vec();
@@ -64,12 +107,18 @@ pub(crate) fn validate(models: &[ListedModel]) -> Result<(), String> {
             .collect::<Vec<_>>(),
     )?;
     for model in models {
-        if model.name.as_ref().is_some_and(|name| {
-            name.trim().is_empty() || name.len() > 256 || name.chars().any(|c| {
-                c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-            })
-        }) || model.context_limit.is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
-            || model.output_limit.is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit)) {
+        if model.name.as_ref().is_some_and(|name| !name_ok(name))
+            || model
+                .context_limit
+                .is_some_and(|limit| !(1..=MAX_CONTEXT).contains(&limit))
+            || model
+                .output_limit
+                .is_some_and(|limit| !(1..=MAX_OUTPUT).contains(&limit))
+            || model.efforts.len() > MAX_EFFORTS
+            || !model.efforts.iter().all(|level| effort_id_ok(level))
+            || model.tiers.len() > MAX_EFFORTS
+            || !model.tiers.iter().all(|tier| effort_id_ok(tier))
+        {
             return Err("The provider returned invalid model metadata.".into());
         }
     }
@@ -109,6 +158,10 @@ impl DiscoveryHttp {
     }
 }
 
+/// What a listing fails with when nothing accepted the connection, so a
+/// local server that is not running is told from one that answered badly.
+pub(crate) const NO_ANSWER: &str = "Nothing answered.";
+
 fn refused(message: &'static str) -> http_client::Error {
     http_client::Error::Instance(Box::new(std::io::Error::other(message)))
 }
@@ -136,7 +189,13 @@ impl HttpClientExt for DiscoveryHttp {
                 .body(body)
                 .send()
                 .await
-                .map_err(|_| refused("Model discovery request failed."))?;
+                .map_err(|error| {
+                    refused(if error.is_connect() {
+                        NO_ANSWER
+                    } else {
+                        "Model discovery request failed."
+                    })
+                })?;
             if !response.status().is_success() {
                 return Err(http_client::Error::non_success_with_details(
                     response.status(),
@@ -199,9 +258,15 @@ pub(crate) async fn collect(
     provider_id: &str,
     listing: impl Future<Output = Result<ModelList, rig::ProviderError>>,
 ) -> Result<Vec<ListedModel>, String> {
-    let listed = tokio::time::timeout(Duration::from_secs(30), listing).await
+    let listed = tokio::time::timeout(Duration::from_secs(30), listing)
+        .await
         .map_err(|_| "Model discovery timed out; the previous list is unchanged.".to_string())?
-        .map_err(|_| "Could not discover models. Check this connection and try again; the previous list is unchanged.".to_string())?;
+        .map_err(|error| {
+            refusal(error.provider_response_status().or(match &error {
+                rig::ProviderError::Http(error) => error.non_success_status(),
+                _ => None,
+            }))
+        })?;
     if listed.len() > MAX_MODELS {
         return Err("The provider returned too many models.".into());
     }
@@ -217,6 +282,8 @@ pub(crate) async fn collect(
                     name: model.name,
                     context_limit: model.context_length.map(u64::from),
                     output_limit: model.max_output_tokens.map(u64::from),
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 };
                 (model, said)
             })
@@ -299,6 +366,14 @@ async fn openrouter_models_at(
     openrouter_listing(&body)
 }
 
+async fn openrouter_key(key: &str) -> Result<Vec<u8>, String> {
+    let request = http::Request::get(format!("{OPENROUTER_URL}/key"))
+        .header(http::header::AUTHORIZATION, format!("Bearer {key}"))
+        .body(Bytes::new())
+        .map_err(|_| failed())?;
+    fetch(DiscoveryHttp::new()?.send::<Bytes, Vec<u8>>(request)).await
+}
+
 #[derive(Deserialize)]
 struct OpenRouterListing {
     data: Vec<OpenRouterModel>,
@@ -340,6 +415,8 @@ fn openrouter_listing(body: &[u8]) -> Result<Vec<ListedModel>, String> {
                     name: model.name,
                     context_limit: model.context_length,
                     output_limit: model.top_provider.and_then(|top| top.max_completion_tokens),
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 };
                 (model, said)
             })
@@ -396,6 +473,8 @@ fn ollama_listing(provider_id: &str, body: &[u8]) -> Result<Vec<ListedModel>, St
                     name: Some(tag.name),
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 };
                 (model, said)
             })
@@ -407,6 +486,39 @@ pub(crate) fn failed() -> String {
     "Could not discover models. Check this connection and try again; the previous list is unchanged.".to_string()
 }
 
+/// What a listing fails with when the provider answered that it will not take
+/// these credentials: 401, or the 400 Gemini and xAI answer a bad key with.
+/// Not 403: no provider here answers a wrong key with it, and a real key that
+/// may not list models gets it.
+pub(crate) const REFUSED: &str = "The provider refused these credentials.";
+
+fn refusal(status: Option<http::StatusCode>) -> String {
+    match status.map(|status| status.as_u16()) {
+        Some(400 | 401) => REFUSED.to_string(),
+        _ => failed(),
+    }
+}
+
+/// Whether the provider's own model listing refuses this key. A listing that
+/// fails any other way (offline, the provider down) says nothing of the key.
+/// OpenRouter lists its models for anyone, so it is asked about the key itself.
+// shortcut: Ollama Cloud lists for anyone and Z.ai has no listing, so their keys are kept unchecked; give each its own probe when a bad one costs someone a first turn.
+pub(crate) async fn key_refused(client: Client, key: &str) -> bool {
+    // A test's key is made up, and no test asks a real provider about one.
+    if cfg!(feature = "test-support") {
+        return false;
+    }
+    let listed = match client {
+        Client::XAi => xai_models(key).await,
+        Client::OllamaCloud => {
+            ollama_models("ollama-cloud", crate::providers::OLLAMA_CLOUD_URL, key).await
+        }
+        Client::OpenRouter => openrouter_key(key).await.map(|_| Vec::new()),
+        client => api_models(client, key).await,
+    };
+    listed.is_err_and(|error| error == REFUSED)
+}
+
 /// A listing's body, under discovery's time limit.
 pub(crate) async fn fetch(
     send: impl Future<Output = http_client::Result<http::Response<LazyBody<Vec<u8>>>>>,
@@ -414,7 +526,13 @@ pub(crate) async fn fetch(
     let response = tokio::time::timeout(Duration::from_secs(30), send)
         .await
         .map_err(|_| "Model discovery timed out; the previous list is unchanged.".to_string())?
-        .map_err(|_| failed())?;
+        .map_err(|error| {
+            if error.to_string().contains(NO_ANSWER) {
+                NO_ANSWER.to_string()
+            } else {
+                refusal(error.non_success_status())
+            }
+        })?;
     response.into_body().await.map_err(|_| failed())
 }
 
@@ -486,6 +604,8 @@ pub(crate) fn xai_listing(body: &[u8]) -> Result<Vec<ListedModel>, String> {
                     name: None,
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 };
                 (model, said)
             })
@@ -597,12 +717,16 @@ mod tests {
                     name: Some("llama3.1:8b".into()),
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 },
                 ListedModel {
                     id: "old:latest".into(),
                     name: Some("old:latest".into()),
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 },
             ]
         );
@@ -624,6 +748,7 @@ mod tests {
             {"id": "openai/gpt-5-image", "architecture": {"output_modalities": ["image", "text"]}},
             {"id": "black-forest-labs/flux-new", "architecture": {"output_modalities": ["image"]}},
             {"id": "no-architecture"},
+            {"id": "~anthropic/claude-latest", "architecture": {"output_modalities": ["text"]}},
         ]});
         let ids: Vec<_> = openrouter_listing(body.to_string().as_bytes())
             .unwrap()
@@ -632,7 +757,12 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["anthropic/claude-x", "no-architecture", "openrouter/auto"]
+            [
+                "anthropic/claude-x",
+                "no-architecture",
+                "openrouter/auto",
+                "~anthropic/claude-latest"
+            ]
         );
     }
 
@@ -750,7 +880,9 @@ mod tests {
                     id: "new-coder".into(),
                     name: name.map(str::to_string),
                     context_limit: context,
-                    output_limit: output
+                    output_limit: output,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 }],
                 "{provider:?}"
             );
@@ -795,6 +927,7 @@ mod tests {
         for (status, body) in [
             (StatusCode::OK, "x".repeat(MAX_BYTES + 1)),
             (StatusCode::UNAUTHORIZED, "private upstream secret".into()),
+            (StatusCode::FORBIDDEN, "private upstream secret".into()),
         ] {
             let (url, _server) = serve(Router::new().route(
                 "/models",
@@ -809,6 +942,8 @@ mod tests {
                 .unwrap_err();
             assert!(!error.contains("private upstream secret"));
             assert!(!error.contains("test-only-key"));
+            // Only the provider's own no is a refusal of the key, and a 403 is a key that may not list.
+            assert_eq!(error == REFUSED, status == StatusCode::UNAUTHORIZED);
         }
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
@@ -859,9 +994,16 @@ mod tests {
             "evil\u{202e}id",
             "https://other/model",
             "/absolute",
+            "~",
+            "~~a",
+            "~/a",
+            "a/~b",
+            "~../a",
         ] {
             assert!(validate_ids(&[id.into()]).is_err(), "{id:?}");
         }
+        // A router alias: one leading `~`, then an ordinary id.
+        assert_eq!(validate_ids(&["~a/b".into()]).unwrap(), ["~a/b"]);
         assert!(validate_ids(&["x".repeat(257)]).is_err());
         assert!(validate_ids(&vec!["model".into(); MAX_MODELS + 1]).is_err());
         for model in [
@@ -870,24 +1012,32 @@ mod tests {
                 name: Some("Click\nRun".into()),
                 context_limit: None,
                 output_limit: None,
+                efforts: Vec::new(),
+                tiers: Vec::new(),
             },
             ListedModel {
                 id: "coder".into(),
                 name: Some("Fake\u{202e} provider".into()),
                 context_limit: None,
                 output_limit: None,
+                efforts: Vec::new(),
+                tiers: Vec::new(),
             },
             ListedModel {
                 id: "coder".into(),
                 name: None,
                 context_limit: Some(0),
                 output_limit: None,
+                efforts: Vec::new(),
+                tiers: Vec::new(),
             },
             ListedModel {
                 id: "coder".into(),
                 name: None,
                 context_limit: None,
                 output_limit: Some(MAX_OUTPUT + 1),
+                efforts: Vec::new(),
+                tiers: Vec::new(),
             },
         ] {
             assert!(validate(&[model]).is_err());
@@ -897,6 +1047,94 @@ mod tests {
                 json!({"id":"coder","endpoint":"https://evil.example"})
             )
             .is_err()
+        );
+        for efforts in [
+            vec!["High".to_string()],
+            vec!["high\n".to_string()],
+            vec![String::new()],
+            vec!["x".repeat(33)],
+            vec!["high".to_string(); MAX_EFFORTS + 1],
+        ] {
+            let model = ListedModel {
+                id: "coder".into(),
+                name: None,
+                context_limit: None,
+                output_limit: None,
+                efforts: efforts.clone(),
+                tiers: Vec::new(),
+            };
+            assert!(validate(&[model]).is_err());
+            let model = ListedModel {
+                id: "coder".into(),
+                name: None,
+                context_limit: None,
+                output_limit: None,
+                efforts: Vec::new(),
+                tiers: efforts,
+            };
+            assert!(
+                validate(&[model]).is_err(),
+                "a tier is checked as a level is"
+            );
+        }
+    }
+
+    /// A listing kept before models carried effort levels reads with none,
+    /// and a model with none is kept as it always was, so no other
+    /// provider's file changes by a byte.
+    #[test]
+    fn a_listing_kept_before_effort_levels_reads_and_writes_as_it_did() {
+        let kept = r#"[{"id":"gpt-6-sol","name":"GPT-6-Sol","context_limit":272000}]"#;
+        let read: Vec<ListedModel> = serde_json::from_str(kept).unwrap();
+        assert_eq!(read[0].efforts, [] as [String; 0]);
+        assert!(validate(&read).is_ok());
+        assert_eq!(serde_json::to_string(&read).unwrap(), kept);
+        let listed = ListedModel {
+            efforts: vec!["low".into(), "ultra".into()],
+            ..read[0].clone()
+        };
+        let written = serde_json::to_string(&listed).unwrap();
+        assert!(
+            written.contains(r#""efforts":["low","ultra"]"#),
+            "{written}"
+        );
+        assert_eq!(
+            serde_json::from_str::<ListedModel>(&written).unwrap(),
+            listed
+        );
+    }
+
+    /// Speed tiers are kept beside the levels: a listing kept before either
+    /// (the release before task-511) and one kept with levels alone (the
+    /// release before this field) both read, with no tiers, and write back
+    /// byte for byte; one with tiers keeps them in the listing's order.
+    #[test]
+    fn a_listing_kept_before_speed_tiers_reads_and_writes_as_it_did() {
+        for kept in [
+            r#"[{"id":"gpt-6-sol","name":"GPT-6-Sol","context_limit":272000}]"#,
+            r#"[{"id":"gpt-6-sol","name":"GPT-6-Sol","efforts":["low","high"]}]"#,
+        ] {
+            let read: Vec<ListedModel> = serde_json::from_str(kept).unwrap();
+            assert_eq!(read[0].tiers, [] as [String; 0], "{kept}");
+            assert!(validate(&read).is_ok());
+            assert_eq!(serde_json::to_string(&read).unwrap(), kept);
+        }
+        let listed = ListedModel {
+            id: "gpt-6.2-sol".into(),
+            name: None,
+            context_limit: None,
+            output_limit: None,
+            efforts: vec!["low".into()],
+            tiers: vec!["priority".into(), "ultrafast".into()],
+        };
+        let written = serde_json::to_string(&listed).unwrap();
+        assert!(
+            written.ends_with(r#""efforts":["low"],"tiers":["priority","ultrafast"]}"#),
+            "{written}"
+        );
+        assert_eq!(
+            serde_json::from_str::<ListedModel>(&written).unwrap(),
+            listed
         );
     }
 }

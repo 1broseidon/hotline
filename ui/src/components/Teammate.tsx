@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { usePeople } from "../avatars";
 import { useCommitOnLeave } from "../commitOnLeave";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
-import { PaneClose } from "../ui/PaneClose";
-import { CloseIcon, FolderIcon, PlusIcon, RevealIcon, TrashIcon } from "../icons";
+import { ChevronRightIcon, CloseIcon, FolderIcon, PlusIcon, RevealIcon, TrashIcon } from "../icons";
 import { confirmRemove, confirmRemovePicture } from "../native";
 import { chooseFolder, revealLabel, showPath } from "../serverFiles";
 import { useRoomRead } from "../roomReads";
@@ -12,26 +12,25 @@ import { Swatches } from "../ui/Swatches";
 import { MAX_PINS } from "../pins";
 import { voiceLabel } from "../useFor";
 import { Avatar } from "../ui/Avatar";
-import { Band } from "../ui/Band";
 import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
 import type { RosterEntry } from "../wire";
+import { OpenLoops } from "./OpenLoops";
 import { Schedules } from "./Schedules";
-import type { ThreadRef } from "./Transcript";
 import { LocalAddresses } from "./teammate/LocalAddresses";
 import { ComputerRows } from "./teammate/ComputerRows";
 import { McpRows, SkillRows } from "./teammate/GrantRows";
 import { SecretRows } from "./teammate/SecretRows";
 import { BACKGROUND_ABOUT, FoldRow, InfoKey, MACHINE_ABOUT, NESTED, RowText, SwitchRow } from "./teammate/rows";
-import { Threads } from "./teammate/Threads";
 import { ToolLedger } from "./teammate/ToolLedger";
 
 // The pane's rows live in ./teammate by concern; what other components take from here is re-exported.
 export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
 
 /**
- * One teammate, beside their conversation, in a column 320px wide.
+ * One teammate's settings, a page of the conversation's menu (owner's
+ * answer 7, 2026-11-29), at the menu's width.
  *
  * The name is the band's heading and edits in place; the goal is the one
  * field. The working directory is a row — the folder's name and three
@@ -54,20 +53,26 @@ export function Teammate({
 	jobs,
 	roster,
 	focusSchedules,
-	onClose,
+	onOpenInboxItem,
+	onAskLoop,
+	onOpenInbox,
 	onDeleted,
-	onOpenThread,
 }: {
 	persona: Persona;
 	session: SessionInfo;
 	jobs: ScheduledJob[];
 	roster: RosterEntry[];
 	focusSchedules: boolean;
-	onClose(): void;
+	/** Opens an inbox item in the right-hand pane: the message a job came from. */
+	onOpenInboxItem?: ((itemId: string) => void) | undefined;
+	/** Prefills the conversation composer to ask about an open loop. */
+	onAskLoop?: ((text: string) => void) | undefined;
+	/** Opens the teammate's inbox, a page of the menu. */
+	onOpenInbox(): void;
 	onDeleted(): void;
-	onOpenThread(thread: ThreadRef): void;
 }) {
 	const servers = useRoomSettings().mcpServers;
+	const people = usePeople(roster);
 	const [name, setName] = useState(persona.name);
 	const [goal, setGoal] = useState(persona.goal);
 	const [pathShown, setPathShown] = useState(false);
@@ -143,7 +148,10 @@ export function Teammate({
 
 	const chooseCwd = async () => {
 		const dir = await chooseFolder(persona.cwd);
-		if (dir !== null && dir !== persona.cwd) save({ cwd: dir });
+		// The same folder chosen again is saved too: the desk then records
+		// which directory it is now, which is how a teammate refused for a
+		// changed working directory is pointed back at it.
+		if (dir !== null) save({ cwd: dir });
 	};
 
 	const pinned = roster.some((entry) => entry.persona.id === persona.id && entry.pin != null);
@@ -170,6 +178,18 @@ export function Teammate({
 		}
 	};
 
+	/* A fresh chapter: the marker is superseded in place and the title lands
+	 * on its line in the conversation; only a refusal needs a sentence here. */
+	const [chapterBusy, setChapterBusy] = useState(false);
+	const startChapter = () => {
+		setRefusal(null);
+		setChapterBusy(true);
+		void wire
+			.command("chapter.start_fresh", { personaId: persona.id })
+			.catch((error: Error) => setRefusal(error.message))
+			.finally(() => setChapterBusy(false));
+	};
+
 	const remove = async () => {
 		if (busy) return;
 		if (!(await confirmRemove(persona.name))) return;
@@ -185,13 +205,8 @@ export function Teammate({
 	};
 
 	return (
-		<aside className="inspector" aria-label={`${persona.name}'s settings`}>
-			<Band>
-				<h2 className="eyebrow min-w-0 flex-1 truncate pl-1">Teammate</h2>
-				<PaneClose onClose={onClose} />
-			</Band>
-			<Scroll>
-				<div className="flex flex-col gap-5 px-4 pb-4 pt-2">
+		<Scroll className="menu-scroll">
+				<div className="flex flex-col gap-5 px-3 pb-4 pt-2">
 					{/* Who they are, the way a contact card opens: the face beside the
 					    name and what they are for, each edited where it stands, and
 					    the voice they answer a call in when the desk can speak. */}
@@ -375,10 +390,11 @@ export function Teammate({
 					<SecretRows
 						personaId={persona.id}
 						teammate={persona.name}
-						granted={persona.secrets ?? []}
+						grants={persona.secretGrants ?? (persona.secrets ?? []).map((name) => ({ name }))}
 						computer={persona.computer?.enabled === true}
+						asPerson={!hotline || persona.reach === "machine"}
 						disabled={busy}
-						onChange={(secrets) => save({ secrets })}
+						onChange={(secretGrants) => save({ secretGrants })}
 					/>
 
 					{/* What it is given to work with, and what actually attached at the last start. */}
@@ -401,14 +417,29 @@ export function Teammate({
 						</div>
 					</section>
 
+					<OpenLoops personaId={persona.id} onAskLoop={onAskLoop} />
+
 					<Schedules
 						personaId={persona.id}
 						jobs={jobs}
 						backgroundWork={persona.backgroundWork}
 						focus={focusSchedules}
+						people={people}
+						onOpenInboxItem={onOpenInboxItem}
 					/>
 
-					<Threads personaId={persona.id} roster={roster} onOpen={onOpenThread} />
+					{/* What the band's teammate menu held besides Settings: the inbox, and a fresh chapter. */}
+					<section>
+						<div className="grouped">
+							<button type="button" className="group-row group-row-choice w-full text-left" onClick={onOpenInbox}>
+								<RowText title="Inbox" />
+								<ChevronRightIcon className="shrink-0 text-ink-3" />
+							</button>
+							<button type="button" className="group-row group-row-choice w-full text-left" disabled={busy || chapterBusy} onClick={startChapter}>
+								<RowText title="New chapter" />
+							</button>
+						</div>
+					</section>
 
 					<div className="flex items-center gap-1 border-t border-line pt-3">
 						<button type="button" className="control btn-danger -ml-2.5" disabled={busy} onClick={() => void remove()}>
@@ -432,7 +463,6 @@ export function Teammate({
 					)}
 				</div>
 			</Scroll>
-		</aside>
 	);
 }
 
@@ -555,9 +585,11 @@ function HarnessRows({
 }
 
 /**
- * Who may hand this teammate work without asking first. A teammate with
- * the whole machine asks nobody; a workspace teammate asks once, and the
- * answer that says "always" lands here as a row you can revoke.
+ * Who may hand this teammate work without asking first. Only a teammate
+ * with less access than this one, or, for a teammate on another agent, any
+ * without the whole machine, is asked about at all, and the answer Always
+ * lands here as a row you can revoke, until this one's access grows or it
+ * moves to another agent.
  */
 function CollaborationRows({
 	allowed,

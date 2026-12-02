@@ -12,6 +12,10 @@ use std::path::Path;
 
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
+/// The header the Codex CLI names a request's model and speed tier in
+/// (`X_CODEX_ROUTING_HINT_HEADER` in openai/codex `codex-rs/core/src/client.rs`).
+pub(crate) const ROUTING_HINT: &str = "x-codex-routing-hint";
+
 /// The backend leaves out any model newer than the client that asks, so a
 /// listing asks as the Codex CLI installed on the desk, which the person
 /// keeps current, and as this release when there is none or it is older.
@@ -38,6 +42,68 @@ struct Entry {
     visibility: Option<String>,
     supported_in_api: Option<bool>,
     context_window: Option<u64>,
+    /// The levels this model takes. The listing's `default_reasoning_level`
+    /// is not read: a teammate with no effort stored starts at the desk's
+    /// own default (`models::DEFAULT_EFFORT`).
+    supported_reasoning_levels: Option<Vec<Level>>,
+    /// The speed tiers this model runs at besides Standard. The listing's
+    /// `additional_speed_tiers` (`fast`) is not read: Codex marks it
+    /// deprecated for this field, whose ids are what a request sends.
+    service_tiers: Option<Vec<Tier>>,
+}
+
+#[derive(Deserialize)]
+struct Level {
+    effort: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Tier {
+    id: Option<String>,
+}
+
+/// A model's tiers as the desk keeps them: each once, in the listing's
+/// order, and only those [`discovery::effort_id_ok`] lets through.
+fn tiers(listed: Option<Vec<Tier>>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for id in listed.into_iter().flatten().filter_map(|tier| tier.id) {
+        if discovery::effort_id_ok(&id) && !kept.contains(&id) {
+            kept.push(id);
+        }
+    }
+    kept
+}
+
+/// Levels ChatGPT lists that only its Codex harness can use, which Hotline
+/// Agent neither offers nor sends. `ultra` ("maximum reasoning with automatic
+/// task delegation") is Codex handing work to subagents, not a level the
+/// model takes: a Hotline Agent request carrying it was rejected by ChatGPT
+/// (checked on a desk, 2026-11-17). The kept listing still records it, and
+/// the vault drops it as the listing is read ([`offered_by_hotline`]), so a
+/// level added here leaves every picker and request without waiting for a
+/// refresh.
+const HARNESS_ONLY_EFFORTS: &[&str] = &["ultra"];
+
+/// Whether Hotline Agent offers and sends a level a listing names.
+pub(crate) fn offered_by_hotline(level: &str) -> bool {
+    !HARNESS_ONLY_EFFORTS.contains(&level)
+}
+
+/// A model's levels as the desk keeps them: least first, each once, and only
+/// those [`discovery::effort_id_ok`] lets through, so one odd level never
+/// costs the whole listing.
+fn efforts(levels: Option<Vec<Level>>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for effort in levels
+        .into_iter()
+        .flatten()
+        .filter_map(|level| level.effort)
+    {
+        if discovery::effort_id_ok(&effort) && !kept.contains(&effort) {
+            kept.push(effort);
+        }
+    }
+    crate::models::least_first(kept)
 }
 
 pub(crate) async fn list_models(token_dir: &Path) -> Result<Vec<ListedModel>, String> {
@@ -70,14 +136,12 @@ fn release(line: &str) -> Option<(u64, u64, u64)> {
 /// What `codex --version` says, when Codex is on PATH and answers in time.
 async fn installed_codex_version() -> Option<String> {
     let codex = crate::driver::acp::registry::which("codex")?;
-    let mut command = tokio::process::Command::new(codex);
+    let mut command = crate::process::command(codex);
     command
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let output = tokio::time::timeout(VERSION_TIMEOUT, command.output())
         .await
         .ok()?
@@ -111,15 +175,25 @@ pub(crate) async fn list_models_at(
 
 /// `model` on the ChatGPT login in `token_dir`. Rig's ChatGPT dialect writes
 /// the request; the transport signs it with the login's live token and
-/// account as it goes.
+/// account as it goes. At a speed tier each request also carries the
+/// routing hint the Codex CLI sends with one (`x-codex-routing-hint`, see
+/// `SPEEDS` in `driver/rig/build.rs`); Codex sends the
+/// hint with the model alone at Standard, which Hotline leaves out, so a
+/// Standard request is the one it always was.
 pub(crate) fn model(
     token_dir: &Path,
     model: &str,
+    tier: Option<&str>,
 ) -> Result<rig::DynModel<rig::operation::Completion>, String> {
-    let transport = super::outgoing::Outgoing::signed(
+    let mut transport = super::outgoing::Outgoing::signed(
         super::rig_login::chatgpt(token_dir),
         std::convert::identity,
     )?;
+    if let Some(tier) = tier {
+        let hint = http::HeaderValue::from_str(&format!("model={model};tier={tier}"))
+            .map_err(|_| format!("{tier} is not a speed tier a request can carry."))?;
+        transport = transport.with_header(ROUTING_HINT, hint);
+    }
     let config =
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "");
     #[cfg(feature = "test-support")]
@@ -176,6 +250,8 @@ fn listing(body: &[u8]) -> Result<Vec<ListedModel>, String> {
                 name: entry.display_name,
                 context_limit: entry.context_window,
                 output_limit: None,
+                efforts: efforts(entry.supported_reasoning_levels),
+                tiers: tiers(entry.service_tiers),
             };
             (model, Said::Nothing)
         })
@@ -208,16 +284,102 @@ mod tests {
                     name: None,
                     context_limit: None,
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 },
                 ListedModel {
                     id: "gpt-6-sol".into(),
                     name: Some("GPT-6-Sol".into()),
                     context_limit: Some(272_000),
                     output_limit: None,
+                    efforts: Vec::new(),
+                    tiers: Vec::new(),
                 },
             ]
         );
         assert!(listing(b"<html>").is_err());
+    }
+
+    /// Each model keeps the levels ChatGPT lists for it, least first, the
+    /// listing's own default not taken. An entry the shape of the live
+    /// listing (the Codex CLI's cached copy of the same endpoint).
+    #[test]
+    fn each_listed_model_keeps_its_own_effort_levels_least_first() {
+        let level = |effort: &str| json!({"effort": effort, "description": "…"});
+        let body = json!({"models": [
+            {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list",
+             "supported_in_api": true, "context_window": 500_000,
+             "default_reasoning_level": "low",
+             "supported_reasoning_levels": [level("low"), level("medium"), level("high"),
+                 level("xhigh"), level("max"), level("ultra")],
+             "supports_reasoning_effort_updates": true},
+            // Most first, a level twice, and one no picker could show.
+            {"slug": "gpt-shuffled", "visibility": "list",
+             "supported_reasoning_levels": [level("high"), level("low"), level("high"),
+                 level("Bad Level\n"), {"description": "no effort"}]},
+            {"slug": "gpt-unsaid", "visibility": "list"},
+            {"slug": "gpt-null", "visibility": "list", "supported_reasoning_levels": null},
+        ]})
+        .to_string();
+        let levels: Vec<(String, Vec<String>)> = listing(body.as_bytes())
+            .unwrap()
+            .into_iter()
+            .map(|model| (model.id, model.efforts))
+            .collect();
+        let owned = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            levels,
+            [
+                (
+                    "gpt-6.2-sol".into(),
+                    owned(&["low", "medium", "high", "xhigh", "max", "ultra"])
+                ),
+                ("gpt-null".into(), Vec::new()),
+                ("gpt-shuffled".into(), owned(&["low", "high"])),
+                ("gpt-unsaid".into(), Vec::new()),
+            ]
+        );
+    }
+
+    /// Each model keeps the speed tiers ChatGPT lists for it, by the ids a
+    /// request sends, in the listing's order: Fast and Ultrafast on one,
+    /// Fast alone on another, none on a model that lists none or an empty
+    /// list. `additional_speed_tiers` is not what is kept. Entries the shape
+    /// of the live listing (the Codex CLI's cached copy of the endpoint).
+    #[test]
+    fn each_listed_model_keeps_its_own_speed_tiers() {
+        let fast = || json!({"id": "priority", "name": "Fast", "description": "2x speed, increased usage"});
+        let ultrafast = json!({"id": "ultrafast", "name": "Ultrafast",
+            "description": "The fastest available responses for latency-sensitive work."});
+        let body = json!({"models": [
+            {"slug": "gpt-6.2-sol", "visibility": "list",
+             "service_tiers": [fast(), ultrafast], "additional_speed_tiers": ["fast", "ultrafast"]},
+            {"slug": "gpt-6-sol", "visibility": "list",
+             "service_tiers": [fast()], "additional_speed_tiers": ["fast"]},
+            {"slug": "gpt-daybreak-blue-latest", "visibility": "list",
+             "service_tiers": [], "additional_speed_tiers": []},
+            // Said only the old way, a tier twice, and ids no request could carry.
+            {"slug": "gpt-odd", "visibility": "list", "additional_speed_tiers": ["fast"],
+             "service_tiers": [fast(), fast(), {"id": "Priority Now\n"}, {"name": "no id"}]},
+            {"slug": "gpt-unsaid", "visibility": "list"},
+        ]})
+        .to_string();
+        let tiers: Vec<(String, Vec<String>)> = listing(body.as_bytes())
+            .unwrap()
+            .into_iter()
+            .map(|model| (model.id, model.tiers))
+            .collect();
+        let owned = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            tiers,
+            [
+                ("gpt-6-sol".into(), owned(&["priority"])),
+                ("gpt-6.2-sol".into(), owned(&["priority", "ultrafast"])),
+                ("gpt-daybreak-blue-latest".into(), Vec::new()),
+                ("gpt-odd".into(), owned(&["priority"])),
+                ("gpt-unsaid".into(), Vec::new()),
+            ]
+        );
     }
 
     #[test]

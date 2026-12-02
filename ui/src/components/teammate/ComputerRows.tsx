@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { type Capacity, CPU_STEP, MEMORY_STEP_MB, capacityNote, cpuCeiling, cpuLabel, memoryCeilingMb, memoryLabel, memoryMb, memorySpelling, snap } from "../../computer-limits";
-import type { ComputerMount, ComputerStatus, PersonaComputer } from "../../generated/contract";
+import type { ComputerMount, ComputerStatus, PersonaComputer, SnapshotAnswer } from "../../generated/contract";
 import { CloseIcon, PlayIcon, PlusIcon, StopIcon } from "../../icons";
 import { COMPUTER_STATUS_EVERY_MS, computerMoved } from "../../computer";
 import { wire } from "../../wire";
@@ -19,6 +19,13 @@ const UPDATE_ABOUT =
 const LIMITS_ABOUT = "Blank is 1024 processes; 0 is unlimited. A parallel build needs more.";
 
 /** The settings without one of them, so blank means absent on the wire rather than an empty string. */
+/** Whether a release splits its users, as the desk's `splits_users` reads it: 0.13 and on. */
+function splitsUsers(release: string | undefined): boolean {
+	const [major, minor] = (release ?? "").split(/[.-]/).map((part) => Number.parseInt(part, 10));
+	if (major === undefined || minor === undefined || Number.isNaN(major) || Number.isNaN(minor)) return false;
+	return major > 0 || minor >= 13;
+}
+
 function without(computer: PersonaComputer, key: "image" | "memory" | "cpus" | "pids" | "mounts"): PersonaComputer {
 	const next = { ...computer };
 	delete next[key];
@@ -184,6 +191,22 @@ export function ComputerRows({
 		}
 	};
 
+	// The person's answer for the snapshots from before split mode.
+	const answerSnapshots = async (snapshots: SnapshotAnswer) => {
+		if (acting) return;
+		setActing(true);
+		setRefusal(null);
+		try {
+			await wire.command("computer.migration.answer", { personaId, snapshots });
+			setStatus(await wire.command("computer.status", { personaId }));
+		} catch (error) {
+			setRefusal(error instanceof Error ? error.message : String(error));
+			setOpenDesktop(true);
+		} finally {
+			setActing(false);
+		}
+	};
+
 	// The desk asks the release endpoint on its own every few hours; this
 	// asks now, and re-reads the status so an offer to update appears at
 	// once rather than on the next poll.
@@ -236,6 +259,33 @@ export function ComputerRows({
 			{(current.enabled || state !== "absent") && (
 				<>
 					<FoldRow title="Desktop" value={shown} open={openDesktop} onToggle={() => setOpenDesktop((was) => !was)} action={desktopKey} />
+					{/* The one notice a teammate gets when keys granted to it wait for a computer that runs its key proxy. One already on a release that splits, with nothing to update to, started before this desk took its boot's key: only a restart helps it. */}
+					{state === "running" && status?.protection === "needsUpdate" && (
+						<div className={NESTED}>
+							<RowText title="Keys waiting" value={status.available !== undefined ? `until ${status.available}` : splitsUsers(status.release) ? "restart the computer" : "until a newer computer"} />
+							{status.available !== undefined && (
+								<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.update")}>
+									Update
+								</button>
+							)}
+						</div>
+					)}
+					{/* The same notice after the update: what becomes of the snapshots from before it, asked once, and nothing erased until it is answered. */}
+					{state === "running" && status?.migration !== undefined && (
+						<div className={`${NESTED} flex-col items-stretch gap-1.5`}>
+							<RowText title="Old snapshots" value={`${status.migration.snapshots.length} on hold`} />
+							<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+								Snapshots from before the update may hold old sign-ins, so none is restored until you choose. Passwords and keys this computer had before may have been read: change them.
+							</span>
+							<span className="flex flex-wrap gap-1.5">
+								{(["clean", "delete", "keep"] as const).map((choice) => (
+									<button key={choice} type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void answerSnapshots(choice)}>
+										{choice === "clean" ? "Clean" : choice === "delete" ? "Delete" : "Keep for now"}
+									</button>
+								))}
+							</span>
+						</div>
+					)}
 					{openDesktop && (
 						<>
 							<div className={NESTED}>

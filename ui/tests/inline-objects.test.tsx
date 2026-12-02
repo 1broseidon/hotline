@@ -19,7 +19,7 @@ const { OpenFull, SaidBy } = await import("../src/components/Sheet");
 const { FullView } = await import("../src/components/FullView");
 const { agoOf, Speakers } = await import("../src/ui/OpenBand");
 const { lit, mermaidConfig, factOf } = await import("../src/components/Mermaid");
-const { dockBack } = await import("../src/dock");
+const { pageBack } = await import("../src/menu");
 type FullObject = import("../src/components/Sheet").FullObject;
 
 let act: typeof import("react").act;
@@ -532,8 +532,10 @@ describe("the open view", () => {
 		expect(agoOf(now - 5 * 86_400_000, now)).not.toMatch(/ago|yesterday/);
 	});
 
-	test("Escape in the pane steps from a thread to the list, then out", () => {
-		expect(dockBack({ open: { thread: { kind: "side", key: "t1" }, title: "Load test" } })).toEqual({ open: null });
-		expect(dockBack({ open: null })).toBeNull();
+	test("Escape on a page of the menu steps back to where it was opened, then to the menu", () => {
+		expect(pageBack({ kind: "inbox", item: "i1", from: { kind: "settings" } })).toEqual({ kind: "settings" });
+		expect(pageBack({ kind: "inbox", item: "i1" })).toEqual({ kind: "inbox" });
+		expect(pageBack({ kind: "inbox" })).toBeNull();
+		expect(pageBack({ kind: "model" })).toBeNull();
 	});
 });

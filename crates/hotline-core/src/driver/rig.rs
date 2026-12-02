@@ -16,7 +16,9 @@ mod turn;
 use super::failure::{Failure, Kind};
 use build::{
     Reuse, agent_builder, completion_model, copilot_responses, effort_config, request_settings,
+    speed_config,
 };
+pub(crate) use build::{choice_of, is_standard, offered_tiers, speed_choices, tier_of};
 use history::{chunk_into, elide, flush, hand_to_model, images_to_model, keep, plain, send};
 use images::Input;
 #[cfg(test)]
@@ -205,6 +207,15 @@ pub enum Said {
 
 type UnconsumedInputs = Vec<(String, Vec<Attachment>)>;
 
+/// The id of Hotline Agent's speed setting: the Fast row, on a model whose
+/// listing gives it a speed tier. The teammate's choice is kept under it in
+/// `configChoices`, by the row's id (`on`, `ultrafast`), so a restart puts
+/// it back.
+pub(crate) const FAST_CONFIG: &str = "fast";
+
+/// The Fast row's Standard: no tier asked for, and nothing sent.
+pub(crate) const STANDARD: &str = models::STANDARD_SPEED;
+
 /// Hotline Agent for one teammate.
 pub struct InProcess {
     keys: Arc<dyn ProviderKeys>,
@@ -216,9 +227,15 @@ pub struct InProcess {
     /// besides it. A change to them restarts the session, so a handle built
     /// from these never outlives the grant it was built from.
     folders: Mutex<Vec<FolderGrant>>,
+    /// Which directory the working directory must be, under workspace
+    /// reach: the record's `cwdIdentity`, learned at `start` with the cwd.
+    cwd_identity: Mutex<Option<String>>,
     model: Mutex<String>,
     /// The effort the next request will send, when the current model lists it.
     effort: Mutex<Option<String>>,
+    /// The speed tier the next request asks for, when the current model's
+    /// listing gives it; `None` is Standard.
+    tier: Mutex<Option<String>>,
     history: Arc<AsyncMutex<Vec<Message>>>,
     history_origin: Arc<Mutex<Option<recovery::Origin>>>,
     /// The stop for the turn in flight. A fresh one per prompt, so a stop
@@ -270,8 +287,10 @@ impl InProcess {
             preamble,
             cwd: Mutex::new(PathBuf::new()),
             folders: Mutex::new(Vec::new()),
+            cwd_identity: Mutex::new(None),
             model: Mutex::new(String::new()),
             effort: Mutex::new(None),
+            tier: Mutex::new(None),
             history: Arc::new(AsyncMutex::new(history)),
             history_origin: Arc::new(Mutex::new(None)),
             stop: Mutex::new(Arc::new(Stop::default())),
@@ -319,10 +338,33 @@ impl InProcess {
         })
     }
 
+    /// The Fast row chosen: Standard (`off`, `false` or nothing) asks for
+    /// no tier; `on` (or `true`) and `ultrafast` ask for theirs, when the
+    /// model's listing gives it.
+    fn set_tier(&self, value: &str) -> Result<DriverInfo, String> {
+        let keys = self.keys.provider_auth();
+        let model = lock(&self.model).clone();
+        if is_standard(value) {
+            *lock(&self.tier) = None;
+            return Ok(self.info(&keys));
+        }
+        let Some(tier) =
+            tier_of(value).filter(|tier| self.keys.tiers(&model).iter().any(|one| one == tier))
+        else {
+            let label = models::label_of(&model).unwrap_or(model);
+            return Err(format!("{value} is not a speed {label} offers."));
+        };
+        *lock(&self.tier) = Some(tier.to_string());
+        Ok(self.info(&keys))
+    }
+
     fn info(&self, keys: &HashMap<String, ProviderAuth>) -> DriverInfo {
         let model = lock(&self.model).clone();
         let effort = lock(&self.effort).clone();
+        let tier = lock(&self.tier).clone();
         let metadata = self.keys.model_metadata();
+        let mut configs = effort_config(self.keys.efforts(&model), effort.as_deref());
+        configs.extend(speed_config(&self.keys.tiers(&model), tier.as_deref()));
         DriverInfo {
             agent_name: AGENT_NAME.to_string(),
             capabilities: crate::contract::SessionCapabilities {
@@ -335,7 +377,7 @@ impl InProcess {
                 .map(|model| model.name.clone())
                 .or_else(|| models::label_of(&model)),
             current_model_id: model.clone(),
-            configs: effort_config(&model, effort.as_deref()),
+            configs,
             ..DriverInfo::default()
         }
     }
@@ -379,15 +421,26 @@ impl Driver for InProcess {
         })?;
         *lock(&self.cwd) = PathBuf::from(&persona.cwd);
         *lock(&self.folders) = persona.folders.clone().unwrap_or_default();
+        *lock(&self.cwd_identity) = crate::session::bound_identity(persona).map(str::to_string);
         lock(&self.model).clone_from(&model);
         // The stored effort when the model lists it, else the blank's
         // default, so a fresh teammate is never sent without a level the
         // model offers.
+        let levels = self.keys.efforts(&model);
         *lock(&self.effort) = persona
             .effort_id
             .clone()
-            .filter(|id| models::efforts(&model).iter().any(|offered| offered == id))
-            .or_else(|| models::default_effort(&model));
+            .filter(|id| levels.contains(id))
+            .or_else(|| models::default_effort(&levels));
+        // The stored tier when the model's listing still gives it, else
+        // Standard, quietly: a tier the account no longer lists is not sent.
+        let tiers = self.keys.tiers(&model);
+        *lock(&self.tier) = persona
+            .config_choices
+            .get(FAST_CONFIG)
+            .and_then(|chosen| tier_of(chosen))
+            .filter(|tier| tiers.iter().any(|one| one == tier))
+            .map(str::to_string);
         let connected = mcp::connect_with_capability_and_vault(
             &persona.id,
             &self.mcp_servers,
@@ -420,7 +473,17 @@ impl Driver for InProcess {
         attachments: Vec<Attachment>,
         reach: Reach,
     ) -> mpsc::Receiver<Update> {
-        self.start(Some(Input::Attachments(text, attachments)), reach)
+        self.start(Some(Input::Attachments(text, attachments)), reach, true)
+            .await
+    }
+
+    async fn prompt_unasked(
+        &self,
+        text: String,
+        attachments: Vec<Attachment>,
+        reach: Reach,
+    ) -> mpsc::Receiver<Update> {
+        self.start(Some(Input::Attachments(text, attachments)), reach, false)
             .await
     }
 
@@ -437,7 +500,7 @@ impl Driver for InProcess {
     ) -> mpsc::Receiver<Update> {
         let resumable = matches!(self.history.lock().await.last(), Some(Message::User { .. }));
         let message = (!resumable).then(|| Input::Attachments(text, attachments));
-        self.start(message, reach).await
+        self.start(message, reach, true).await
     }
 
     fn steer(&self, text: String, attachments: Vec<Attachment>) -> bool {
@@ -446,11 +509,19 @@ impl Driver for InProcess {
             .is_some_and(|steering| steering.admit(Input::Attachments(text, attachments)))
     }
 
+    fn note(&self, text: String) -> bool {
+        lock(&self.steering)
+            .as_ref()
+            .is_some_and(|steering| steering.note(text))
+    }
+
     fn take_unconsumed(&self) -> Vec<(String, Vec<Attachment>)> {
         std::mem::take(&mut *lock(&self.unconsumed))
     }
 
-    fn subscribe_wakes(&self) -> Option<mpsc::UnboundedReceiver<String>> {
+    fn subscribe_wakes(
+        &self,
+    ) -> Option<mpsc::UnboundedReceiver<crate::session::jobs::ProcessReturn>> {
         Some(self.processes.subscribe())
     }
 
@@ -492,28 +563,44 @@ impl Driver for InProcess {
         // A model switch keeps the effort only when the new model lists it;
         // otherwise the new model's blank default stands.
         {
+            let levels = self.keys.efforts(model_id);
             let mut effort = lock(&self.effort);
-            let kept = effort
+            if !effort
                 .as_ref()
-                .is_some_and(|current| models::efforts(model_id).iter().any(|id| id == current));
-            if !kept {
-                *effort = models::default_effort(model_id);
+                .is_some_and(|current| levels.contains(current))
+            {
+                *effort = models::default_effort(&levels);
+            }
+        }
+        // And the tier, only when the new model's listing gives it.
+        {
+            let tiers = self.keys.tiers(model_id);
+            let mut tier = lock(&self.tier);
+            if tier
+                .as_ref()
+                .is_some_and(|current| !tiers.contains(current))
+            {
+                *tier = None;
             }
         }
         Ok(self.info(&keys))
     }
 
     async fn set_config(&self, config_id: &str, value: &str) -> Result<DriverInfo, String> {
+        if config_id == FAST_CONFIG {
+            return self.set_tier(value);
+        }
         if config_id != "effort" {
             return Err("This agent does not offer that setting.".to_string());
         }
         let keys = self.keys.provider_auth();
         let model = lock(&self.model).clone();
+        let levels = self.keys.efforts(&model);
         if value.is_empty() {
-            *lock(&self.effort) = models::default_effort(&model);
+            *lock(&self.effort) = models::default_effort(&levels);
             return Ok(self.info(&keys));
         }
-        if !models::efforts(&model).iter().any(|id| id == value) {
+        if !levels.iter().any(|id| id == value) {
             let label = models::label_of(&model).unwrap_or(model);
             return Err(format!("{value} is not an effort {label} offers."));
         }
@@ -578,7 +665,13 @@ impl Stop {
 
 impl InProcess {
     /// One turn: a new message, or none to go again on the history as it is.
-    async fn start(&self, message: Option<Input>, reach: Reach) -> mpsc::Receiver<Update> {
+    /// `asked` is whether the person is waiting on its reply ([`Turn::asked`]).
+    async fn start(
+        &self,
+        message: Option<Input>,
+        reach: Reach,
+        asked: bool,
+    ) -> mpsc::Receiver<Update> {
         let (sender, receiver) = mpsc::channel(UPDATE_DEPTH);
         if let Some(capability) = &self.capability
             && let Err(error) = capability.check()
@@ -642,6 +735,7 @@ impl InProcess {
             context_limit: metadata.get(&model).and_then(|m| m.context_limit),
             meter,
             effort: lock(&self.effort).clone(),
+            tier: lock(&self.tier).clone(),
             preamble: if index.is_empty() {
                 self.preamble.clone()
             } else {
@@ -649,6 +743,7 @@ impl InProcess {
             },
             cwd: lock(&self.cwd).clone(),
             folders: lock(&self.folders).clone(),
+            cwd_identity: lock(&self.cwd_identity).clone(),
             reach,
             history: self.history.clone(),
             stop,
@@ -657,7 +752,11 @@ impl InProcess {
             mcp_tools,
             capability: self.capability.clone(),
             delegate: self.teammate.delegate(),
+            shell_secrets: self.teammate.shell_secrets(),
             processes: self.processes.clone(),
+            asked,
+            returns: self.teammate.returns(),
+            ownership: self.teammate.ownership(),
         };
         let history_origin = self.history_origin.clone();
         let unconsumed = self.unconsumed.clone();
@@ -731,9 +830,12 @@ struct Turn {
     output_limit: Option<u64>,
     context_limit: Option<u64>,
     effort: Option<String>,
+    /// The speed tier every round asks for; `None` is Standard.
+    tier: Option<String>,
     preamble: String,
     cwd: PathBuf,
     folders: Vec<FolderGrant>,
+    cwd_identity: Option<String>,
     reach: Reach,
     history: Arc<AsyncMutex<Vec<Message>>>,
     stop: Arc<Stop>,
@@ -743,8 +845,18 @@ struct Turn {
     capability: Option<CapabilityLease>,
     /// Who runs this teammate's subagents, when this session may start them.
     delegate: Option<Arc<dyn crate::session::jobs::Delegate>>,
+    /// What each shell command is handed of the teammate's desk-shell grants.
+    shell_secrets: Arc<dyn tools::ShellSecrets>,
     /// Where a command the turn leaves running goes.
     processes: Arc<crate::session::jobs::Processes>,
+    /// Whether the person is waiting on this turn's reply: it began on
+    /// their line, or a Retry of it. A turn begun on a line of Hotline's own
+    /// (work that came back, a wake) may end with the model saying nothing.
+    asked: bool,
+    /// The line said with a result that comes back when nobody waits on it
+    /// ([`crate::session::returns`]); none for a run's turn.
+    returns: Option<crate::session::returns::Note>,
+    ownership: crate::session::ownership::Track,
 }
 
 impl Turn {
@@ -779,6 +891,7 @@ impl Turn {
             self.reach,
             self.output_dir.clone(),
             &self.folders,
+            self.cwd_identity.as_deref(),
             self.capability.clone(),
         )
         .map_err(|error| error.to_string())?;
@@ -791,17 +904,19 @@ impl Turn {
         tools.add_tool(EditFile::new(workspace.clone()));
         let shell = tools::shell_available(self.reach)
             .is_ok()
-            .then(|| RunCommand::new(workspace));
+            .then(|| RunCommand::new(workspace).with_secrets(self.shell_secrets.clone()));
         for tool in &self.mcp_tools {
             tools.add_dynamic_tool(tool.clone());
         }
-        let model = completion_model(&self.keys, &self.model, Reuse::Rounds).await?;
+        let model =
+            completion_model(&self.keys, &self.model, self.tier.as_deref(), Reuse::Rounds).await?;
         let template = turn::Template {
             tools: tools.tool_definitions(),
             settings: request_settings(
                 &self.keys,
                 &self.model,
                 self.effort.as_deref(),
+                self.tier.as_deref(),
                 self.output_limit,
                 Reuse::Rounds,
             )?,

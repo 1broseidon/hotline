@@ -4,18 +4,59 @@
 use super::*;
 
 impl Room {
-    /// Hands a running computer the secrets its teammate is granted — the
-    /// whole set, so what was unticked or deleted since is gone from it too
-    /// — and says on the tape what could not be handed: a name no longer
-    /// stored, a release too old to take any, a machine that would not
-    /// answer. The values pass vault → this process → container and are
-    /// written nowhere on the way.
+    /// Hands a running computer the secrets its teammate is granted for
+    /// it — the whole set, so what was unticked or deleted since is gone
+    /// from it too — and says what could not be handed: a name no longer
+    /// stored, a grant this computer cannot keep from its programs, a
+    /// release too old to take any, a machine that would not answer or
+    /// prove itself. The values pass vault → this process → container and
+    /// are written nowhere on the way.
+    ///
+    /// The set is the teammate's record as it is when the handing over
+    /// begins, under the use watch, not as the caller read it: a start that
+    /// read the teammate before a change took a grant away, and hands over
+    /// after the change's own handing over, would otherwise put the grant
+    /// back. A teammate gone or whose computer is off by then is handed
+    /// nothing; its container is being stopped.
     pub(super) async fn hand_secrets(&self, persona: &Persona, ready: &crate::computer::Ready) {
         let watch = self.use_watch(&persona.id);
         let watch = watch.lock().await;
-        let notice = |text: String| eprintln!("{}: {text}", persona.name);
-        let granted: Vec<String> = persona.secrets.clone().unwrap_or_default();
-        let (mut values, missing) = match &self.vault {
+        let Ok(current) = self.persona(&persona.id) else {
+            return;
+        };
+        if !current
+            .computer
+            .as_ref()
+            .is_some_and(|computer| computer.enabled)
+        {
+            return;
+        }
+        let automatic = watch.old && watch.ready.as_ref() == Some(ready);
+        self.put_secrets(&current, ready, automatic).await;
+    }
+
+    /// The handing over itself, under the caller's hold on the teammate's
+    /// use watch. `automatic` is for a computer from before Ask me, which
+    /// is handed every login and passkey as Automatic without the vault's
+    /// choice changing.
+    pub(super) async fn put_secrets(
+        &self,
+        persona: &Persona,
+        ready: &crate::computer::Ready,
+        automatic: bool,
+    ) {
+        let notice = |text: String| {
+            #[cfg(test)]
+            lock(&self.secret_notices).push(text.clone());
+            eprintln!("{}: {text}", persona.name);
+        };
+        let grants: Vec<crate::contract::SecretGrant> = persona
+            .grants()
+            .into_iter()
+            .filter(|grant| grant.reaches(crate::contract::GrantPlace::Computer))
+            .collect();
+        let granted: Vec<String> = grants.iter().map(|grant| grant.name.clone()).collect();
+        let (values, missing) = match &self.vault {
             Some(vault) => match vault.shared_secret_values(&granted) {
                 Ok(read) => read,
                 Err(error) => {
@@ -36,12 +77,108 @@ impl Room {
                 missing.join(", ")
             ));
         }
-        if watch.old && watch.ready.as_ref() == Some(ready) {
+        let mut values = values;
+        if automatic {
             super::secret_uses::make_automatic(&mut values);
         }
-        let names: Vec<&str> = values.keys().map(String::as_str).collect();
-        match crate::computer::secrets::deliver(ready, &values).await {
-            Ok(()) => {}
+        // A teammate that runs as the person could read a key out of its own
+        // computer, so a key granted to it protected is never handed over.
+        let as_person = super::grants::runs_as_the_person(persona);
+        let held: Vec<String> = values
+            .iter()
+            .filter(|(name, secret)| {
+                as_person
+                    && matches!(secret, crate::vault::StoredSecret::Variable { .. })
+                    && !grants
+                        .iter()
+                        .any(|grant| grant.name == **name && grant.readable)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if !held.is_empty() {
+            values.retain(|name, _| !held.contains(name));
+            notice(format!(
+                "{} runs as you, so {} is given only as readable by its programs. Tick it again in the teammate's pane to give it that way.",
+                persona.name,
+                held.join(", ")
+            ));
+        }
+        let set: std::collections::BTreeMap<String, crate::computer::secrets::Granted> = values
+            .into_iter()
+            .map(|(name, secret)| {
+                let readable = grants
+                    .iter()
+                    .any(|grant| grant.name == name && grant.readable);
+                (name, crate::computer::secrets::Granted { secret, readable })
+            })
+            .collect();
+        let names: Vec<&str> = set.keys().map(String::as_str).collect();
+        let listed = |names: &[String]| {
+            if names.len() == 1 {
+                format!("{} waits", names[0])
+            } else {
+                format!("{} wait", names.join(", "))
+            }
+        };
+        match crate::computer::secrets::deliver(ready, &set).await {
+            // Nothing went to what answered; until it proves itself it is a
+            // computer that needs an update, never a protected one.
+            Ok(handed) if handed.door == crate::computer::secrets::Door::Unproven => {
+                self.computers.learned_protection(
+                    &persona.id,
+                    crate::contract::ComputerProtection::NeedsUpdate,
+                );
+                self.computers.learned_migration(&persona.id, None);
+                self.computers.learned_readable(&persona.id, Vec::new());
+                notice(format!(
+                    "{}'s computer {}",
+                    persona.name,
+                    crate::computer::secrets::UNPROVEN
+                ));
+            }
+            Ok(handed) => {
+                let protected = handed.door == crate::computer::secrets::Door::Protected;
+                let protection = if protected {
+                    crate::contract::ComputerProtection::Protected
+                } else if handed.waiting.is_empty() {
+                    crate::contract::ComputerProtection::Legacy
+                } else {
+                    crate::contract::ComputerProtection::NeedsUpdate
+                };
+                self.computers.learned_protection(&persona.id, protection);
+                self.computers
+                    .learned_readable(&persona.id, handed.readable.clone());
+                // A computer's first split boot may have snapshots from
+                // before it waiting for the person's answer.
+                let migration = if protected {
+                    crate::computer::migration::pending(ready)
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                self.computers.learned_migration(&persona.id, migration);
+                if handed.waiting.is_empty() {
+                } else if handed.restart {
+                    notice(format!(
+                        "{}'s computer cannot be checked until it starts again, so {} on this desk. Restart the computer from the teammate's pane.",
+                        persona.name,
+                        listed(&handed.waiting)
+                    ));
+                } else if protected {
+                    notice(format!(
+                        "{} on this desk: a key not granted readable needs its Used with under Settings → Secrets.",
+                        listed(&handed.waiting)
+                    ));
+                } else {
+                    notice(format!(
+                        "{}'s computer cannot keep secrets from its programs, so {} on this desk until it is updated.",
+                        persona.name,
+                        listed(&handed.waiting)
+                    ));
+                }
+            }
             // A release from before secrets, granted none: nothing to say.
             Err(crate::computer::secrets::Refusal::TooOld) if names.is_empty() => {}
             Err(crate::computer::secrets::Refusal::TooOld) => notice(format!(
@@ -126,20 +263,15 @@ impl Room {
                 persona.name
             ));
         }
-        let settings = room::settings(&self.log);
-        let prefer = crate::computer::preferred_runtime(&settings);
-        let room_image = crate::computer::preferred_image(&settings);
+        self.computer_overlap(&persona)?;
         let ready = self
-            .computers
-            .ensure_running(
-                &persona,
-                &persona.cwd,
-                prefer,
-                room_image.as_deref(),
-                self.pull_reporter(&persona.id),
-            )
+            .computer_up(&persona.id, self.pull_reporter(&persona.id))
             .await?;
-        let expires_at = match crate::computer::passkeys::arm(&ready, rp_id).await {
+        // The desk's own ten minutes, counted from before the computer is
+        // asked: the end the computer answers is its own, kept to tell its
+        // replies about this arming apart, and the earlier of the two holds.
+        let deadline = self.passkey_now() + super::browser_passkeys::ARMED_MS;
+        let computer_expires_at = match crate::computer::passkeys::arm(&ready, rp_id).await {
             Ok(expires_at) => expires_at,
             Err(crate::computer::secrets::Refusal::TooOld) => {
                 return Err(format!(
@@ -151,6 +283,7 @@ impl Room {
                 return Err(format!("The computer could not be armed. {reason}"));
             }
         };
+        let expires_at = deadline.min(computer_expires_at);
         lock(&self.passkey_armings).insert(
             persona.id.clone(),
             PasskeyArming {
@@ -159,9 +292,13 @@ impl Room {
                 name: name.to_owned(),
                 rp_id: rp_id.to_owned(),
                 expires_at,
+                computer_expires_at: Some(computer_expires_at),
                 asked: None,
                 answered: false,
                 operator_approved: false,
+                approved_ask: None,
+                answering: false,
+                generation: next_passkey_generation(),
                 storing: false,
                 stored: None,
             },
@@ -240,11 +377,17 @@ impl Room {
         let Some(arming) = lock(&self.passkey_armings).get(persona_id).cloned() else {
             return Ok((idle, false));
         };
+        // The arming this look is about. What the computer answers is
+        // about it, and is acted on only while it is still the teammate's.
+        let generation = arming.generation;
         if let Some(secret) = arming.stored.clone() {
             return Ok((stored(&arming, secret), false));
         }
-        if arming.capture.is_some() && arming.expires_at <= now_ms() {
-            self.secrets_passkey_cancel(persona_id).await?;
+        // An arming past the desk's deadline is over, whatever the computer
+        // says of its own.
+        if !arming.desk && arming.expires_at <= self.passkey_now() {
+            self.cancel_passkey_arming_of(persona_id, generation)
+                .await?;
             return Ok((idle, false));
         }
         if arming.storing {
@@ -257,7 +400,7 @@ impl Room {
         }
         if arming.desk {
             // No computer to ask: the desk's own browser waits on the card.
-            if arming.expires_at <= now_ms() {
+            if arming.expires_at <= self.passkey_now() {
                 self.drop_passkey_arming(persona_id);
                 return Ok((idle, false));
             }
@@ -269,19 +412,88 @@ impl Room {
             return Ok((standing(&arming, state, arming.asked.clone()), true));
         }
         let Some(ready) = self.computers.running(persona_id).await else {
-            self.drop_passkey_arming(persona_id);
+            self.drop_passkey_arming_of(persona_id, generation);
             return Err("The computer stopped before a passkey was made. Start again.".to_string());
         };
         let polled = match crate::computer::passkeys::poll(&ready).await {
             Ok(polled) => polled,
             Err(crate::computer::secrets::Refusal::TooOld) => {
-                self.drop_passkey_arming(persona_id);
+                self.drop_passkey_arming_of(persona_id, generation);
                 return Err("The computer is on a release that cannot make passkeys.".to_string());
             }
             Err(crate::computer::secrets::Refusal::Failed(reason)) => {
                 return Err(format!("The computer could not be asked. {reason}"));
             }
         };
+        // The arming as it stands now, not as it stood before the computer
+        // was asked: the person may have answered the card meanwhile. An
+        // answer about an arming that has since been ended or replaced is
+        // about nothing the desk holds now, and changes nothing.
+        let Some(arming) = lock(&self.passkey_armings).get(persona_id).cloned() else {
+            return Ok((idle, false));
+        };
+        let waiting_state = |arming: &PasskeyArming| match (&arming.asked, arming.answered) {
+            (Some(_), true) => PasskeyRegistrationState::Approved,
+            (Some(_), false) => PasskeyRegistrationState::Asked,
+            (None, _) => PasskeyRegistrationState::Armed,
+        };
+        if arming.generation != generation || arming.answering {
+            // Replaced since this look began, or the person's answer is on
+            // its way to the computer: the next look reads it afresh.
+            return Ok((
+                standing(&arming, waiting_state(&arming), arming.asked.clone()),
+                true,
+            ));
+        }
+        if let Some(secret) = arming.stored.clone() {
+            return Ok((stored(&arming, secret), false));
+        }
+        if arming.storing {
+            let state = if arming.asked.is_some() {
+                PasskeyRegistrationState::Approved
+            } else {
+                PasskeyRegistrationState::Armed
+            };
+            return Ok((standing(&arming, state, arming.asked.clone()), true));
+        }
+        // What the computer reports is only where it stands. The desk keeps
+        // what it reports only for the arming the desk made — the same site,
+        // the same arming, no other in its place — and only past the card
+        // the person answered here: an approval or a passkey reported for a
+        // request nobody approved on the tape is the computer's word alone,
+        // and anything on the computer that holds its bearer could have said
+        // it.
+        if !answers_this_arming(&arming, &polled) {
+            if !self
+                .cancel_passkey_arming_of(persona_id, generation)
+                .await?
+            {
+                return Ok((idle, true));
+            }
+            if arming.capture.is_none() {
+                self.write(
+                    persona_id,
+                    &TranscriptEvent::Notice {
+                        id: new_id(),
+                        ts: now_ms(),
+                        level: NoticeLevel::Warn,
+                        text: if matches!(polled, Registration::Registered { ask: None, .. }) {
+                            format!(
+                                "The computer reported a passkey for {} with no request approved here, so nothing was kept. A computer from before 0.9 makes one without asking: update it from the teammate's pane, then arm it again.",
+                                arming.rp_id
+                            )
+                        } else {
+                            format!(
+                                "The computer reported a passkey for {} that was not approved here, or for another site, so nothing was kept and the arming is ended. Arm it again from the teammate's pane.",
+                                arming.rp_id
+                            )
+                        },
+                    },
+                );
+                return Err("The passkey was not approved here, so it was not kept.".into());
+            }
+            return Err("The captured passkey requires its exact origin, a live session and the person's approval.".into());
+        }
         if let Some(capture) = &arming.capture {
             let valid = capture.capability.is_current()
                 && match &polled {
@@ -314,13 +526,14 @@ impl Room {
                     _ => true,
                 };
             if !valid {
-                self.secrets_passkey_cancel(persona_id).await?;
+                self.cancel_passkey_arming_of(persona_id, generation)
+                    .await?;
                 return Err("The captured passkey requires its exact origin, a live session and the person's approval.".into());
             }
         }
         match polled {
             Registration::Idle => {
-                self.drop_passkey_arming(persona_id);
+                self.drop_passkey_arming_of(persona_id, generation);
                 Ok((idle, false))
             }
             Registration::Armed { .. } => {
@@ -328,10 +541,14 @@ impl Room {
                 // away before anyone answered.
                 if arming.asked.is_some() {
                     self.expire_passkey_card(persona_id, &arming);
-                    if let Some(live) = lock(&self.passkey_armings).get_mut(persona_id) {
+                    if let Some(live) = lock(&self.passkey_armings)
+                        .get_mut(persona_id)
+                        .filter(|live| live.generation == generation)
+                    {
                         live.asked = None;
                         live.answered = false;
                         live.operator_approved = false;
+                        live.approved_ask = None;
                     }
                 }
                 Ok((
@@ -346,10 +563,14 @@ impl Room {
                     .is_some_and(|known| known.id == ask.id);
                 if !known {
                     self.expire_passkey_card(persona_id, &arming);
-                    if let Some(live) = lock(&self.passkey_armings).get_mut(persona_id) {
+                    if let Some(live) = lock(&self.passkey_armings)
+                        .get_mut(persona_id)
+                        .filter(|live| live.generation == generation)
+                    {
                         live.asked = Some(ask.clone());
                         live.answered = false;
                         live.operator_approved = false;
+                        live.approved_ask = None;
                     }
                     self.raise_passkey_card(persona_id, &arming, &ask);
                 }
@@ -374,6 +595,13 @@ impl Room {
                 {
                     let mut armings = lock(&self.passkey_armings);
                     match armings.get_mut(persona_id) {
+                        // Replaced, or answered anew, since the look began.
+                        Some(live) if live.generation != generation || live.answering => {
+                            return Ok((
+                                standing(live, waiting_state(live), live.asked.clone()),
+                                true,
+                            ));
+                        }
                         Some(live) if !live.storing && live.stored.is_none() => live.storing = true,
                         // Another look has it, or had it.
                         Some(live) => {
@@ -393,14 +621,25 @@ impl Room {
                     .await
                 {
                     Ok(secret) => {
-                        if let Some(live) = lock(&self.passkey_armings).get_mut(persona_id) {
+                        if let Some(live) = lock(&self.passkey_armings)
+                            .get_mut(persona_id)
+                            .filter(|live| live.generation == generation)
+                        {
                             live.storing = false;
                             live.stored = Some(secret.clone());
                         }
                         Ok((stored(&arming, secret), false))
                     }
                     Err(error) => {
-                        lock(&self.passkey_armings).remove(persona_id);
+                        {
+                            let mut armings = lock(&self.passkey_armings);
+                            if armings
+                                .get(persona_id)
+                                .is_some_and(|live| live.generation == generation)
+                            {
+                                armings.remove(persona_id);
+                            }
+                        }
                         self.write(
                             persona_id,
                             &TranscriptEvent::Notice {
@@ -460,7 +699,7 @@ impl Room {
             capture.capability.check()?;
             if ask.origin != capture.origin
                 || ask.rp_id != arming.rp_id
-                || now_ms() >= arming.expires_at
+                || self.passkey_now() >= arming.expires_at
             {
                 return Err(
                     "That passkey request is outside the credential card's origin or lifetime."
@@ -468,41 +707,87 @@ impl Room {
                 );
             }
         }
+        if self.passkey_now() >= arming.expires_at {
+            return Err("That passkey request's arming has run out.".into());
+        }
+        // The answer is reserved before it leaves the desk: one answer to
+        // this request is in flight at a time, and a look meanwhile changes
+        // nothing. The desk counts the person's approval only once the
+        // computer has taken it, and keeps the request as the card showed it.
+        let generation = arming.generation;
+        {
+            let mut armings = lock(&self.passkey_armings);
+            match armings.get_mut(persona_id) {
+                Some(live) if live.generation == generation && live.answering => {
+                    return Err("An answer to that passkey request is already on its way.".into());
+                }
+                Some(live)
+                    if live.generation == generation
+                        && !live.answered
+                        && live.asked.as_ref().is_some_and(|known| known.id == ask.id) =>
+                {
+                    live.answering = true;
+                }
+                _ => return Err("That passkey request is not waiting any more.".to_string()),
+            }
+        }
+        let settle = |taken: bool| {
+            if let Some(live) = lock(&self.passkey_armings)
+                .get_mut(persona_id)
+                .filter(|live| live.generation == generation)
+            {
+                live.answering = false;
+                if taken && approved {
+                    live.operator_approved = true;
+                    live.approved_ask = Some(ask.clone());
+                }
+            }
+        };
         if arming.desk {
             // The page's request waits in the core: the answer goes to it.
-            let waiting = lock(&self.browser_passkey_asks)
-                .remove(persona_id)
-                .ok_or("That passkey request is not waiting any more.")?;
+            let Some(waiting) = lock(&self.browser_passkey_asks).remove(persona_id) else {
+                settle(false);
+                return Err("That passkey request is not waiting any more.".to_string());
+            };
             if waiting.send(approved).is_err() {
+                settle(false);
                 return Err("That passkey request is not waiting any more.".to_string());
             }
         } else {
             let Some(ready) = self.computers.running(persona_id).await else {
-                self.drop_passkey_arming(persona_id);
+                self.drop_passkey_arming_of(persona_id, generation);
                 return Err("The computer stopped before the request was answered.".to_string());
             };
             match crate::computer::passkeys::answer(&ready, ask_id, approved).await {
                 Ok(_) => {}
                 Err(crate::computer::secrets::Refusal::TooOld) => {
+                    settle(false);
                     return Err(
                         "The computer is on a release that does not ask before making a passkey."
                             .to_string(),
                     );
                 }
                 Err(crate::computer::secrets::Refusal::Failed(reason)) => {
+                    settle(false);
                     return Err(format!("The computer could not take the answer. {reason}"));
                 }
             }
         }
-        if let Some(live) = lock(&self.passkey_armings).get_mut(persona_id) {
-            live.operator_approved = approved;
-        }
+        settle(true);
         self.note_passkey_answer(persona_id, &arming, &ask, approved);
         if approved {
             let (answer, _) = self.look_at_passkey_arming(persona_id).await?;
             Ok(answer)
         } else {
-            lock(&self.passkey_armings).remove(persona_id);
+            {
+                let mut armings = lock(&self.passkey_armings);
+                if armings
+                    .get(persona_id)
+                    .is_some_and(|live| live.generation == generation)
+                {
+                    armings.remove(persona_id);
+                }
+            }
             if let Some(capture) = declined.as_mut() {
                 self.settle_capture(capture, crate::contract::CredentialStatus::Declined, None);
             }
@@ -598,6 +883,51 @@ impl Room {
         }
     }
 
+    /// Lets the arming `generation` go if it is still the teammate's, as
+    /// [`Self::drop_passkey_arming`] does; one that has taken its place is
+    /// left alone. Answers whether it went.
+    fn drop_passkey_arming_of(&self, persona_id: &str, generation: u64) -> bool {
+        let arming = {
+            let mut armings = lock(&self.passkey_armings);
+            if armings
+                .get(persona_id)
+                .is_some_and(|live| live.generation == generation)
+            {
+                armings.remove(persona_id)
+            } else {
+                None
+            }
+        };
+        let Some(arming) = arming else {
+            return false;
+        };
+        if arming.desk {
+            lock(&self.browser_passkey_asks).remove(persona_id);
+        }
+        self.expire_passkey_card(persona_id, &arming);
+        true
+    }
+
+    /// Ends the arming `generation` on the desk and the computer if it is
+    /// still the teammate's; one that has taken its place is left alone.
+    /// Answers whether it was ended.
+    async fn cancel_passkey_arming_of(
+        &self,
+        persona_id: &str,
+        generation: u64,
+    ) -> Result<bool, String> {
+        if !self.drop_passkey_arming_of(persona_id, generation) {
+            return Ok(false);
+        }
+        if let Some(ready) = self.computers.running(persona_id).await
+            && let Err(crate::computer::secrets::Refusal::Failed(reason)) =
+                crate::computer::passkeys::disarm(&ready).await
+        {
+            return Err(format!("The computer could not be told. {reason}"));
+        }
+        Ok(true)
+    }
+
     /// Lets an arming go, expiring the card it raised if nobody answered;
     /// a desk browser's page still waiting on it is refused.
     pub(super) fn drop_passkey_arming(&self, persona_id: &str) {
@@ -676,6 +1006,11 @@ impl Room {
             .ok_or("Stored secrets are unavailable on this room.")?;
         let updates = self.policy_update_lock();
         let held = updates.lock().await;
+        // A passkey is kept, and granted, only within the arming's ten
+        // minutes, as the desk counts them.
+        if self.passkey_now() >= arming.expires_at {
+            return Err("The arming ran out before the passkey was stored.".into());
+        }
         if let Some(capture) = &arming.capture {
             capture.capability.check()?;
             if vault
@@ -762,11 +1097,13 @@ impl Room {
         Ok(())
     }
 
-    /// After a secret was stored, replaced or deleted: every running computer
-    /// is handed the set its teammate is granted now, so a rotation or a
-    /// revocation reaches the machine without a restart. A stopped computer
-    /// gets the current set at its next start, as every start does.
+    /// After a secret was stored, replaced or deleted, or a grant changed:
+    /// every desk shell and every running computer is handed the set its
+    /// teammate is granted now, so a rotation or a revocation reaches it
+    /// without a restart. A stopped computer gets the current set at its
+    /// next start, as every start does.
     pub async fn secrets_changed(&self) {
+        self.refresh_desk_shells();
         for persona in room::roster(&self.log) {
             if !persona
                 .computer
@@ -804,7 +1141,12 @@ pub(super) struct PasskeyArming {
     pub(super) desk: bool,
     pub(super) name: String,
     pub(super) rp_id: String,
+    /// When the arming ends, as the desk holds it: its own ten minutes from
+    /// before the computer was asked, or the computer's end if earlier.
     pub(super) expires_at: i64,
+    /// The end the computer answered when it was armed: only for telling its
+    /// replies about this arming apart, never a deadline of the desk's.
+    pub(super) computer_expires_at: Option<i64>,
     /// The site's request the card on the tape was raised for, once one
     /// was, and whether that card has been answered — by the person, or
     /// by a look that found the computer already past it.
@@ -812,11 +1154,122 @@ pub(super) struct PasskeyArming {
     pub(super) answered: bool,
     /// Only the authenticated answer handler sets this; a poll is not consent.
     pub(super) operator_approved: bool,
+    /// The request as its card showed it when the person approved it: what
+    /// the computer reports made must be this request, for its site.
+    pub(super) approved_ask: Option<crate::contract::PasskeyAsk>,
+    /// The person's answer is on its way to the computer. One answer is in
+    /// flight at a time, and a look meanwhile changes nothing.
+    pub(super) answering: bool,
+    /// Which arming this is, counted by the desk: a look that began under
+    /// one arming acts on nothing once another stands in its place.
+    pub(super) generation: u64,
     /// A look found it made and is storing it; another look meanwhile
     /// answers `armed` rather than storing it twice.
     pub(super) storing: bool,
     /// Stored, ticked and handed: answered to the next poll, then let go.
     pub(super) stored: Option<crate::contract::SharedSecret>,
+}
+
+impl Room {
+    /// The clock passkey armings are held to: the desk's own, which a test
+    /// can move on.
+    pub(super) fn passkey_now(&self) -> i64 {
+        #[cfg(test)]
+        {
+            now_ms()
+                + self
+                    .passkey_clock_ahead
+                    .load(std::sync::atomic::Ordering::SeqCst)
+        }
+        #[cfg(not(test))]
+        {
+            now_ms()
+        }
+    }
+
+    /// Moves the passkey armings' clock on by `ms`. Its tests drive a
+    /// computer, which only a Unix desk runs.
+    #[cfg(all(test, unix))]
+    pub(crate) fn advance_passkey_clock(&self, ms: i64) {
+        self.passkey_clock_ahead
+            .fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A count of its own for the next arming, never one an earlier arming had.
+pub(super) fn next_passkey_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether what a teammate's computer reports about its passkey arming is
+/// about the arming the desk made, and, once it is past the card, about the
+/// request the person approved here. The arming is the same one: the same
+/// site and end, so one the computer was re-armed with since, for another
+/// site or the same, is not. A request and the passkey made under it are
+/// for that site, as the computer itself holds them (the site, a name under
+/// it, or one it is under). An approval or a made passkey counts only for
+/// the request whose card the person approved on the tape; one the
+/// computer reports without that, or with no request at all, does not.
+fn answers_this_arming(
+    arming: &PasskeyArming,
+    polled: &crate::computer::passkeys::Registration,
+) -> bool {
+    use crate::computer::passkeys::Registration;
+    let this_arming = |rp_id: &str, expires_at: i64| {
+        rp_id == arming.rp_id && Some(expires_at) == arming.computer_expires_at
+    };
+    let for_the_site = |rp_id: &str| rp_within(rp_id, &arming.rp_id);
+    // The request the computer reports is the one the person approved as
+    // its card showed it: the same request, site and origin.
+    let approved_here = |ask: &crate::contract::PasskeyAsk| {
+        arming.operator_approved
+            && arming.approved_ask.as_ref().is_some_and(|shown| {
+                shown.id == ask.id && shown.rp_id == ask.rp_id && shown.origin == ask.origin
+            })
+            && arming
+                .asked
+                .as_ref()
+                .is_some_and(|known| known.id == ask.id)
+    };
+    match polled {
+        Registration::Idle => true,
+        Registration::Armed { rp_id, expires_at } => this_arming(rp_id, *expires_at),
+        Registration::Asked {
+            rp_id,
+            expires_at,
+            ask,
+        } => this_arming(rp_id, *expires_at) && for_the_site(&ask.rp_id),
+        Registration::Approved {
+            rp_id,
+            expires_at,
+            ask,
+        } => this_arming(rp_id, *expires_at) && for_the_site(&ask.rp_id) && approved_here(ask),
+        // A made passkey carries no end of its arming to compare; the desk's
+        // own deadline holds at storage instead.
+        Registration::Registered {
+            rp_id,
+            credential,
+            ask,
+        } => {
+            *rp_id == arming.rp_id
+                && ask.as_ref().is_some_and(|ask| {
+                    for_the_site(&ask.rp_id)
+                        && approved_here(ask)
+                        && matches!(
+                            credential,
+                            crate::vault::StoredSecret::Passkey { rp_id, .. } if *rp_id == ask.rp_id
+                        )
+                })
+        }
+    }
+}
+
+/// Whether a passkey's site belongs to an arming for `armed`, as the
+/// computer decides it: the site itself, a name under it, or one it is
+/// under (`login.github.com` and `github.com` either way).
+fn rp_within(rp_id: &str, armed: &str) -> bool {
+    rp_id == armed || rp_id.ends_with(&format!(".{armed}")) || armed.ends_with(&format!(".{rp_id}"))
 }
 
 /// How often the room looks at an arming it holds.

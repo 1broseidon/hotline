@@ -3,9 +3,10 @@
 //! Provider connections discover current ids through native Rig clients. The
 //! checked-in `models.json` snapshot from models.dev supplies exact identity
 //! metadata and fallback choices before a successful discovery. Unknown ids
-//! remain usable without invented capabilities or limits. Live provider limits
-//! and labels take precedence; catalogue effort and price metadata is joined
-//! only by exact provider and model id.
+//! remain usable without invented capabilities or limits. Live provider limits,
+//! labels and effort levels (only ChatGPT's listing names levels) take
+//! precedence; catalogue effort and price metadata is joined only by exact
+//! provider and model id.
 //!
 //! `hotline-models-sync` updates the bundled snapshot. Connection discovery and
 //! manual additions live in the vault, so a release cannot replace them.
@@ -21,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+pub mod live;
 
 /// Where the snapshot comes from.
 pub const SOURCE: &str = "https://models.dev/api.json";
@@ -283,28 +286,44 @@ fn efforts_of(model: &Value) -> Vec<String> {
 /// that [`CHATGPT_MODELS`] has not caught up with is read from `openai`, with
 /// its price cleared as the sync clears it. Without this, a model ChatGPT adds
 /// arrives with no efforts, limits or name until the list is edited and shipped.
-pub fn model_of(provider_id: &str, model_id: &str) -> Option<Cow<'static, Model>> {
-    let providers = &catalog().providers;
+pub fn model_of(provider_id: &str, model_id: &str) -> Option<Model> {
+    let catalog = catalog();
+    let providers = &catalog.providers;
     if let Some(model) = providers
         .get(provider_id)
         .and_then(|entry| entry.models.get(model_id))
     {
-        return Some(Cow::Borrowed(model));
+        return Some(model.clone());
     }
     if provider_id != "openai-codex" {
         return None;
     }
     let mut model = providers.get("openai")?.models.get(model_id)?.clone();
     model.cost = None;
-    Some(Cow::Owned(model))
+    Some(model)
 }
 
-/// The snapshot this build carries.
-pub fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+/// The catalogue the desk reads now: the snapshot this build carries, with
+/// models.dev's live catalogue layered over it once the desk has read or
+/// fetched one ([`live`]). Each call hands out the catalogue as it is at that
+/// moment, so one listing reads one catalogue even if a fetch lands midway.
+pub fn catalog() -> Arc<Catalog> {
+    live::current().unwrap_or_else(|| bundled_arc().clone())
+}
+
+/// The snapshot this build carries, and nothing fetched: what the sync
+/// compares against, and what a test that checks the shipped file reads.
+pub fn bundled() -> &'static Catalog {
+    bundled_arc()
+}
+
+fn bundled_arc() -> &'static Arc<Catalog> {
+    static CATALOG: OnceLock<Arc<Catalog>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../models.json"))
-            .expect("models.json is written by hotline-models-sync; a test checks it parses")
+        Arc::new(
+            serde_json::from_str(include_str!("../models.json"))
+                .expect("models.json is written by hotline-models-sync; a test checks it parses"),
+        )
     })
 }
 
@@ -361,74 +380,96 @@ fn usable(model: &Value) -> bool {
 /// `openai-codex` is synthesised from openai rather than looked up, because
 /// models.dev has no ChatGPT subscription provider.
 pub fn snapshot(api: &Value, synced: &str) -> Result<Catalog, String> {
-    let mut providers = BTreeMap::new();
-    for wiring in WIRING {
-        if wiring.client == Client::CustomOpenAi {
-            providers.insert(
-                wiring.id.to_string(),
-                ProviderEntry {
-                    name: "OpenAI-compatible".into(),
-                    doc: None,
-                    models: BTreeMap::new(),
-                    kinds: BTreeMap::new(),
-                },
-            );
-            continue;
-        }
-        if wiring.client == Client::Ollama {
-            providers.insert(
-                wiring.id.to_string(),
-                ProviderEntry {
-                    name: "Ollama Local".into(),
-                    doc: Some("https://ollama.com/download".into()),
-                    models: BTreeMap::new(),
-                    kinds: BTreeMap::new(),
-                },
-            );
-            continue;
-        }
-        if wiring.id == "openai-codex" {
-            providers.insert(wiring.id.to_string(), chatgpt_from_openai(api)?);
-            continue;
-        }
-        let provider = api
-            .get(wiring.id)
-            .ok_or_else(|| format!("models.dev has no provider `{}`", wiring.id))?;
-        let name = provider["name"]
-            .as_str()
-            .ok_or_else(|| format!("provider `{}` has no name", wiring.id))?
-            .to_string();
-        let doc = provider["doc"].as_str().map(str::to_string);
-        let mut models = BTreeMap::new();
-        let mut kinds = BTreeMap::new();
-        for (id, model) in provider["models"].as_object().into_iter().flatten() {
-            let kind = catalogued_kind(model);
-            if kind != ModelKind::Chat {
-                kinds.insert(id.clone(), kind);
-            }
-            if !usable(model) {
-                continue;
-            }
-            let model = take_model(wiring.id, id, model)?;
-            models.insert(id.clone(), model);
-        }
-        if models.is_empty() {
-            return Err(format!("provider `{}` has no usable model", wiring.id));
-        }
-        providers.insert(
-            wiring.id.to_string(),
-            ProviderEntry {
-                name,
-                doc,
-                models,
-                kinds,
-            },
-        );
-    }
+    let providers = WIRING
+        .iter()
+        .map(|wiring| Ok((wiring.id.to_string(), entry_of(api, wiring, true)?)))
+        .collect::<Result<_, String>>()?;
     Ok(Catalog {
         source: SOURCE.to_string(),
         synced: synced.to_string(),
         providers,
+    })
+}
+
+/// The same cut as [`snapshot`], forgiving: a provider the catalogue lacks
+/// or empties, or one ChatGPT cannot be read from, is left out rather than
+/// failing the rest, and a model that does not read is skipped rather than
+/// failing its provider. This is what a live fetch keeps; what it leaves
+/// out is still described by the catalogue it is laid over ([`live`]).
+pub(crate) fn snapshot_of_what_reads(api: &Value, synced: &str) -> Catalog {
+    let providers = WIRING
+        .iter()
+        .filter_map(|wiring| match entry_of(api, wiring, false) {
+            Ok(entry) => Some((wiring.id.to_string(), entry)),
+            Err(error) => {
+                eprintln!("[models] models.dev left {} as it was: {error}", wiring.id);
+                None
+            }
+        })
+        .collect();
+    Catalog {
+        source: SOURCE.to_string(),
+        synced: synced.to_string(),
+        providers,
+    }
+}
+
+/// One wired provider's row of the cut. `strict` is the sync's rule, where
+/// a model that does not read fails the provider; otherwise it is skipped.
+fn entry_of(api: &Value, wiring: &Wiring, strict: bool) -> Result<ProviderEntry, String> {
+    if wiring.client == Client::CustomOpenAi {
+        return Ok(ProviderEntry {
+            name: "OpenAI-compatible".into(),
+            doc: None,
+            models: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+        });
+    }
+    if wiring.client == Client::Ollama {
+        return Ok(ProviderEntry {
+            name: "Ollama Local".into(),
+            doc: Some("https://ollama.com/download".into()),
+            models: BTreeMap::new(),
+            kinds: BTreeMap::new(),
+        });
+    }
+    if wiring.id == "openai-codex" {
+        return chatgpt_from_openai(api);
+    }
+    let provider = api
+        .get(wiring.id)
+        .ok_or_else(|| format!("models.dev has no provider `{}`", wiring.id))?;
+    let name = provider["name"]
+        .as_str()
+        .ok_or_else(|| format!("provider `{}` has no name", wiring.id))?
+        .to_string();
+    let doc = provider["doc"].as_str().map(str::to_string);
+    let mut models = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
+    for (id, model) in provider["models"].as_object().into_iter().flatten() {
+        let kind = catalogued_kind(model);
+        if kind != ModelKind::Chat {
+            kinds.insert(id.clone(), kind);
+        }
+        if !usable(model) {
+            continue;
+        }
+        match take_model(wiring.id, id, model) {
+            Ok(model) => {
+                models.insert(id.clone(), model);
+            }
+            Err(error) if strict => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if models.is_empty() {
+        return Err(format!("provider `{}` has no usable model", wiring.id));
+    }
+    Ok(ProviderEntry {
+        name,
+        doc,
+        models,
+        kinds,
     })
 }
 
@@ -470,10 +511,11 @@ fn does(provider_id: &str) -> Vec<crate::contract::ProviderJob> {
 
 /// Every provider Hotline Agent can hold a credential for, wired order.
 pub fn providers() -> Vec<Provider> {
+    let catalog = catalog();
     WIRING
         .iter()
         .filter_map(|wiring| {
-            let entry = catalog().providers.get(wiring.id)?;
+            let entry = catalog.providers.get(wiring.id)?;
             Some(Provider {
                 id: wiring.id.to_string(),
                 name: entry.name.clone(),
@@ -494,7 +536,8 @@ pub fn login_refusal(provider_id: &str) -> Option<String> {
         )),
         Some(wiring) if wiring.credential_kinds.contains(&CredentialKind::Oauth) => None,
         Some(wiring) => {
-            let name = catalog()
+            let catalog = catalog();
+            let name = catalog
                 .providers
                 .get(wiring.id)
                 .map_or(wiring.id, |entry| entry.name.as_str());
@@ -571,10 +614,11 @@ pub fn choices(
     account: &HashMap<String, Vec<String>>,
     metadata: &HashMap<String, CatalogModel>,
 ) -> Vec<ConfigChoice> {
+    let catalog = catalog();
     let mut choices: Vec<_> = WIRING
         .iter()
         .filter(|wiring| keys.contains_key(wiring.id))
-        .filter_map(|wiring| Some((wiring, catalog().providers.get(wiring.id)?)))
+        .filter_map(|wiring| Some((wiring, catalog.providers.get(wiring.id)?)))
         .flat_map(|(wiring, entry)| {
             catalog_models(
                 wiring.id,
@@ -592,6 +636,7 @@ pub fn choices(
                 efforts: None,
                 default_effort: None,
                 fast: None,
+                speeds: None,
             })
             .collect::<Vec<_>>()
         })
@@ -619,6 +664,7 @@ pub fn choices(
                     efforts: None,
                     default_effort: None,
                     fast: None,
+                    speeds: None,
                 }),
         );
     }
@@ -640,7 +686,8 @@ pub fn catalog_models(
     enabled: &HashMap<String, Vec<String>>,
     account: Option<&[String]>,
 ) -> Vec<CatalogModel> {
-    let entry = catalog().providers.get(provider_id);
+    let catalog = catalog();
+    let entry = catalog.providers.get(provider_id);
     let ids: Vec<String> = match account {
         Some(ids) => ids.to_vec(),
         None => entry
@@ -651,7 +698,7 @@ pub fn catalog_models(
         .into_iter()
         .map(|id| {
             let metadata = model_of(provider_id, &id);
-            let metadata = metadata.as_deref();
+            let metadata = metadata.as_ref();
             CatalogModel {
                 name: metadata.map_or_else(|| id.clone(), |model| model.name.clone()),
                 release_date: metadata
@@ -702,7 +749,8 @@ pub fn split_account(model_id: &str) -> (Cow<'_, str>, Option<&str>) {
 /// What a teammate on an account that is no longer there is told: it does
 /// not run on another of the provider's accounts unless the person moves it.
 pub fn account_gone(provider_id: &str) -> String {
-    let name = catalog()
+    let catalog = catalog();
+    let name = catalog
         .providers
         .get(provider_id)
         .map_or(provider_id, |entry| entry.name.as_str());
@@ -728,18 +776,20 @@ pub fn on_account(model_id: &str, account: &str) -> String {
 pub fn label_of(model_id: &str) -> Option<String> {
     let model_id = &*base_id(model_id);
     let (provider, model) = model_id.split_once('/')?;
-    model_of(provider, model).map(|model| model.name.clone())
+    model_of(provider, model).map(|model| model.name)
 }
 
-/// The effort levels a `provider/model` offers, empty when the id is unknown
-/// or the model has no `effort` option.
+/// The effort levels the snapshot gives a `provider/model`, empty when the id
+/// is unknown or the model has no `effort` option. A provider whose listing
+/// names a model's levels (ChatGPT's) is read through the desk instead,
+/// `Vault::efforts`, which falls back to this.
 pub fn efforts(model_id: &str) -> Vec<String> {
     let model_id = &*base_id(model_id);
     let Some((provider, model)) = model_id.split_once('/') else {
         return Vec::new();
     };
     model_of(provider, model)
-        .map(|model| model.efforts.clone())
+        .map(|model| model.efforts)
         .unwrap_or_default()
 }
 
@@ -750,18 +800,22 @@ pub fn efforts(model_id: &str) -> Vec<String> {
 /// has no such level, including the models with no effort list at all.
 pub const DEFAULT_EFFORT: &str = "high";
 
-pub fn default_effort(model_id: &str) -> Option<String> {
-    efforts(model_id)
-        .into_iter()
-        .find(|offered| offered == DEFAULT_EFFORT)
+/// [`DEFAULT_EFFORT`] when a model's levels hold it. Never the provider's
+/// own default (ChatGPT's listing names one): that is the level it picks
+/// when nothing is sent, which is what this blank is there to avoid.
+pub fn default_effort(levels: &[String]) -> Option<String> {
+    levels
+        .iter()
+        .find(|offered| *offered == DEFAULT_EFFORT)
+        .cloned()
 }
 
-/// The idle picker's reply for a model: its efforts, and which one a
-/// teammate with none stored runs at.
-pub fn effort_choices_with_default(model_id: &str) -> EffortChoices {
+/// The idle picker's reply for a model's levels: the choices, and which one
+/// a teammate with none stored runs at.
+pub fn effort_choices_with_default(levels: Vec<String>) -> EffortChoices {
     EffortChoices {
-        choices: effort_choices(model_id),
-        default_id: default_effort(model_id),
+        default_id: default_effort(&levels),
+        choices: effort_choices(levels),
     }
 }
 
@@ -795,25 +849,43 @@ pub fn effort_label(id: &str) -> String {
 /// A list with a level the desk cannot place keeps the agent's order, and
 /// such a level keeps the agent's name.
 pub fn tidy_efforts(mut levels: Vec<ConfigChoice>) -> Vec<ConfigChoice> {
-    let auto = |id: &str| id.eq_ignore_ascii_case("default") || id.eq_ignore_ascii_case("auto");
-    let rank = |id: &str| EFFORT_LADDER.iter().position(|one| *one == id);
     for level in &mut levels {
-        if rank(&level.id).is_some() {
+        if ladder_rank(&level.id).is_some() {
             level.name = effort_label(&level.id);
         }
     }
-    if levels
-        .iter()
-        .all(|level| auto(&level.id) || rank(&level.id).is_some())
-    {
-        levels.sort_by_key(|level| rank(&level.id).map_or(0, |at| at + 1));
+    if levels.iter().all(|level| ladder_place(&level.id).is_some()) {
+        levels.sort_by_key(|level| ladder_place(&level.id));
     }
     levels
 }
 
-/// The idle picker's choices for a model's efforts.
-pub fn effort_choices(model_id: &str) -> Vec<ConfigChoice> {
-    efforts(model_id)
+/// Effort ids least first by the same rule as [`tidy_efforts`], for a
+/// provider's listing of them.
+pub fn least_first(mut levels: Vec<String>) -> Vec<String> {
+    if levels.iter().all(|level| ladder_place(level).is_some()) {
+        levels.sort_by_key(|level| ladder_place(level));
+    }
+    levels
+}
+
+/// Where a level sits on [`EFFORT_LADDER`].
+fn ladder_rank(id: &str) -> Option<usize> {
+    EFFORT_LADDER.iter().position(|one| *one == id)
+}
+
+/// Where a level sorts: the agent's own choice ("default", "auto") before
+/// all, then the ladder. None for a level the desk cannot place.
+fn ladder_place(id: &str) -> Option<usize> {
+    if id.eq_ignore_ascii_case("default") || id.eq_ignore_ascii_case("auto") {
+        return Some(0);
+    }
+    ladder_rank(id).map(|at| at + 1)
+}
+
+/// The pickers' choices for a model's effort levels.
+pub fn effort_choices(levels: Vec<String>) -> Vec<ConfigChoice> {
+    levels
         .into_iter()
         .map(|id| ConfigChoice {
             name: effort_label(&id),
@@ -824,8 +896,41 @@ pub fn effort_choices(model_id: &str) -> Vec<ConfigChoice> {
             efforts: None,
             default_effort: None,
             fast: None,
+            speeds: None,
         })
         .collect()
+}
+
+/// The Fast row's Standard, as every agent's switch says it: no speed asked
+/// for.
+pub const STANDARD_SPEED: &str = "off";
+
+/// A model's speeds as the Fast row a session on it offers them, by the
+/// desk's ids: Standard first, then each faster `(id, name)` in order.
+/// `None` when nothing is faster than Standard, as such a model has no row.
+pub fn speed_choices<'a>(
+    faster: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Option<Vec<ConfigChoice>> {
+    let choice = |id: &str, name: &str| ConfigChoice {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: None,
+        group: None,
+        account: None,
+        efforts: None,
+        default_effort: None,
+        fast: None,
+        speeds: None,
+    };
+    let faster: Vec<ConfigChoice> = faster
+        .into_iter()
+        .map(|(id, name)| choice(id, name))
+        .collect();
+    (!faster.is_empty()).then(|| {
+        std::iter::once(choice(STANDARD_SPEED, "Standard"))
+            .chain(faster)
+            .collect()
+    })
 }
 
 /// The most tokens one answer from a `provider/model` may hold, when the
@@ -854,6 +959,7 @@ mod tests {
             efforts: None,
             default_effort: None,
             fast: None,
+            speeds: None,
         };
         let shown = |levels: Vec<ConfigChoice>| {
             tidy_efforts(levels)
@@ -885,6 +991,39 @@ mod tests {
         assert_eq!(
             shown(vec![level("deep", "Deep think"), level("low", "LOW")]),
             ["deep:Deep think", "low:Low"]
+        );
+    }
+
+    /// A provider's listed levels sort as a harness's do, and a teammate with
+    /// none stored starts at high wherever it is offered, whatever the
+    /// provider would pick: ChatGPT lists `low` as its own default.
+    #[test]
+    fn listed_levels_sort_least_first_and_the_blank_is_high() {
+        let owned = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            least_first(owned(&["ultra", "low", "xhigh", "high", "max", "medium"])),
+            ["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
+        assert_eq!(least_first(owned(&["deep", "low"])), ["deep", "low"]);
+        let sol = owned(&["low", "medium", "high", "xhigh", "max", "ultra"]);
+        assert_eq!(default_effort(&sol).as_deref(), Some("high"));
+        assert_eq!(default_effort(&owned(&["low", "medium"])), None);
+        let reply = effort_choices_with_default(sol);
+        assert_eq!(reply.default_id.as_deref(), Some("high"));
+        assert_eq!(
+            reply
+                .choices
+                .iter()
+                .map(|one| format!("{}:{}", one.id, one.name))
+                .collect::<Vec<_>>(),
+            [
+                "low:Low",
+                "medium:Medium",
+                "high:High",
+                "xhigh:Extra high",
+                "max:Max",
+                "ultra:Ultra"
+            ]
         );
     }
 
@@ -1486,7 +1625,7 @@ mod tests {
     /// An OpenAI model with efforts and a price that the bundled ChatGPT list
     /// does not name, as a model ChatGPT added after the last sync would be.
     fn openai_model_chatgpt_has_not_listed() -> (&'static str, &'static Model) {
-        catalog().providers["openai"]
+        bundled().providers["openai"]
             .models
             .iter()
             .find(|(id, model)| {
@@ -1557,13 +1696,16 @@ mod tests {
                 })
             })
             .expect("the snapshot has a model that offers high");
-        assert_eq!(default_effort(&with_high).as_deref(), Some("high"));
-        let reply = effort_choices_with_default(&with_high);
+        assert_eq!(
+            default_effort(&efforts(&with_high)).as_deref(),
+            Some("high")
+        );
+        let reply = effort_choices_with_default(efforts(&with_high));
         assert_eq!(reply.default_id.as_deref(), Some("high"));
         assert!(reply.choices.iter().any(|one| one.id == "high"));
-        assert_eq!(default_effort("nope/nope"), None);
+        assert_eq!(default_effort(&efforts("nope/nope")), None);
         assert_eq!(
-            effort_choices_with_default("nope/nope").choices,
+            effort_choices_with_default(efforts("nope/nope")).choices,
             [] as [ConfigChoice; 0]
         );
     }
@@ -1615,7 +1757,7 @@ mod tests {
 
     #[test]
     fn metadata_joins_only_exact_provider_and_model_ids() {
-        let (id, model) = catalog().providers["anthropic"]
+        let (id, model) = bundled().providers["anthropic"]
             .models
             .iter()
             .next()

@@ -142,12 +142,62 @@ hash: string, by: AvatarBy,
 /**
  * When the picture was set, as an ISO timestamp.
  */
-updatedAt: string, };
+updatedAt: string, 
+/**
+ * What the picture was drawn from, when it is a face the desk drew;
+ * absent for a picture from a file or an image provider, and on a
+ * record older than faces.
+ */
+recipe?: AvatarRecipe, 
+/**
+ * Other pictures of the same face, each kept beside it under the
+ * SHA-256 of its own PNG and read with `avatar.read` like the picture.
+ * Absent for a picture that is not a face from a style with poses, and
+ * on a record older than poses.
+ */
+poses?: AvatarPoses, };
 
 /**
  * Who chose the picture. A teammate does not replace one the person chose.
  */
 export type AvatarBy = "self" | "person";
+
+/**
+ * The poses a face drawn from a recipe is kept in besides itself, by hash.
+ */
+export type AvatarPoses = { 
+/**
+ * The same face with its eyes shut, at the same size, framing and
+ * ground: a window shows it for a moment, again and again, while the
+ * teammate is working, so the face blinks.
+ */
+shut: string, };
+
+/**
+ * A face drawn on the desk from one of DiceBear's styles: what the kept
+ * PNG is a rendering of. Every part and colour is the one drawn, resolved
+ * when it was made, so the face does not change when the crate's way of
+ * filling them from the seed does; the seed still places the small offsets
+ * some styles give a part.
+ */
+export type AvatarRecipe = { 
+/**
+ * The DiceBear style's id, such as `sprouts` or `pixelbot`.
+ */
+style: string, 
+/**
+ * Each of the style's parts by its name: the variant drawn, or `null`
+ * for one left out.
+ */
+parts: Record<string, string | null>, 
+/**
+ * Each of the style's colour slots by its name, as `#rrggbb`.
+ */
+colors: Record<string, string>, seed: string, 
+/**
+ * Who chose it: the desk, seeded at setup, or the teammate.
+ */
+madeBy: FaceMaker, };
 
 /**
  * One agent harness as the new-teammate sheet offers it: Hotline Agent, or an
@@ -525,7 +575,25 @@ mode?: VoiceCallMode,
  * The rate of the microphone audio a front call will send:
  * 16000 or 24000. Omitted, the front's own rate.
  */
-inputRate?: number, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, } } | { "cmd": "voice.audio", "params": { callId: string, seq: number, index: number, data: string, final: boolean, } } | { "cmd": "voice.front_audio", "params": { callId: string, seq: number, data: string, } } | { "cmd": "voice.front_barge", "params": { callId: string, playedMs: number, } } | { "cmd": "voice.utterance", "params": { callId: string, seq: number, mimeType: string, data: string, durationMs: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, } } | { "cmd": "voice.call_end", "params": { callId: string, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+inputRate?: number, } } | { "cmd": "voice.text", "params": { callId: string, seq: number, text: string, 
+/**
+ * How long the client waited after the person stopped speaking
+ * before it ended the turn, in milliseconds: diagnostics for the
+ * desk's turn timing line. Older clients omit it.
+ */
+silenceMs?: number, } } | { "cmd": "voice.audio", "params": { callId: string, seq: number, index: number, data: string, final: boolean, 
+/**
+ * On the final chunk: how long the client waited after the person
+ * stopped speaking before it ended the turn, in milliseconds, for
+ * the desk's turn timing line. Older clients omit it.
+ */
+silenceMs?: number, } } | { "cmd": "voice.front_audio", "params": { callId: string, seq: number, data: string, } } | { "cmd": "voice.front_barge", "params": { callId: string, playedMs: number, } } | { "cmd": "voice.utterance", "params": { callId: string, seq: number, mimeType: string, data: string, durationMs: number, 
+/**
+ * How long the client waited after the person stopped speaking
+ * before it ended the turn, in milliseconds: diagnostics for the
+ * desk's turn timing line. Older clients omit it.
+ */
+silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -536,7 +604,7 @@ size?: number, } } | { "cmd": "avatar.read", "params": { personaId: string, hash
  * The picture at most this many px wide, still a PNG, rather than
  * as kept: what a list row or a bubble's face needs.
  */
-size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "session.start", "params": { personaId: string, } } | { "cmd": "session.stop", "params": { personaId: string, } } | { "cmd": "session.retry", "params": { personaId: string, } } | { "cmd": "session.prompt", "params": { personaId: string, text: string, replyTo?: string, attachments?: Array<Attachment>, } } | { "cmd": "session.cancel", "params": { personaId: string, interrupt?: boolean, } } | { "cmd": "process.stop", "params": { personaId: string, id: string, } } | { "cmd": "process.output", "params": { personaId: string, id: string, } } | { "cmd": "session.set_model", "params": { personaId: string, modelId: string, } } | { "cmd": "session.set_backend", "params": { personaId: string, backendId: string, modelId?: string, } } | { "cmd": "session.set_mode", "params": { personaId: string, modeId: string, } } | { "cmd": "session.set_config", "params": { personaId: string, configId: string, value: string, } } | { "cmd": "plan.refresh", "params": { personaId: string, } } | { "cmd": "session.answer_permission", "params": { personaId: string, requestId: string, optionId: string, } } | { "cmd": "teammates.exchange_resume", "params": { a: string, b: string, } } | { "cmd": "teammates.exchange_stop", "params": { a: string, b: string, } } | { "cmd": "human.answer", "params": { personaId: string, actionId: string, status: HumanAnswer, note?: string, } } | { "cmd": "search.thread", "params": { personaId: string, query: string, limit?: number, } } | { "cmd": "search.all", "params": { query: string, limit?: number, } } | { "cmd": "tape.page", "params": { personaId: string, before: string, limit?: number, through?: string, } } | { "cmd": "chapter.list", "params": { personaId: string, } } | { "cmd": "room.import", "params": { from: string, } } | { "cmd": "chapter.start_fresh", "params": { personaId: string, } } | { "cmd": "chapter.resume", "params": { personaId: string, } } | { "cmd": "teammate.tools", "params": { personaId: string, } } | { "cmd": "schedule.create", "params": { personaId: string, kind: ScheduleKind, when?: number, every?: number, at?: string, days?: Array<string>, prompt: string, quiet?: boolean, reminder?: boolean, } } | { "cmd": "schedule.list", "params": Record<symbol, never> } | { "cmd": "schedule.cancel", "params": { id: string, } } | { "cmd": "schedule.set_quiet", "params": { id: string, quiet: boolean, } } | { "cmd": "side.start", "params": { personaId: string, text: string, } } | { "cmd": "side.prompt", "params": { sideId: string, text: string, attachments?: Array<Attachment>, } } | { "cmd": "side.cancel", "params": { sideId: string, } } | { "cmd": "side.archive", "params": { sideId: string, } } | { "cmd": "side.continue", "params": { sideId: string, } } | { "cmd": "side.list", "params": { personaId: string, } } | { "cmd": "side.answer_permission", "params": { sideId: string, requestId: string, optionId: string, } } | { "cmd": "peers.list", "params": { personaId: string, } } | { "cmd": "peers.mark_read", "params": { key: string, eventIds: Array<string>, } } | { "cmd": "computer.runtimes", "params": Record<symbol, never> } | { "cmd": "computer.capacity", "params": Record<symbol, never> } | { "cmd": "computer.releases", "params": Record<symbol, never> } | { "cmd": "computer.releases.check", "params": Record<symbol, never> } | { "cmd": "welcome", "params": Record<symbol, never> } | { "cmd": "desk.looking", "params": { looking: boolean, } } | { "cmd": "computer.status", "params": { personaId: string, } } | { "cmd": "browser.snapshot", "params": { personaId: string, fresh?: boolean, } } | { "cmd": "browser.take_over", "params": { personaId: string, } } | { "cmd": "browser.hand_back", "params": { personaId: string, } } | { "cmd": "browser.input", "params": { personaId: string, input: BrowserInput, } } | { "cmd": "browser.step", "params": { personaId: string, step: BrowserStep, } } | { "cmd": "browser.go", "params": { personaId: string, url: string, } } | { "cmd": "browser.visit_anyway", "params": { personaId: string, } } | { "cmd": "computer.start", "params": { personaId: string, } } | { "cmd": "computer.stop", "params": { personaId: string, } } | { "cmd": "computer.remove", "params": { personaId: string, } } | { "cmd": "computer.update", "params": { personaId: string, } } | { "cmd": "computer.restart", "params": { personaId: string, } } | { "cmd": "computer.cookies.lends", "params": { personaId: string, } } | { "cmd": "computer.cookies.lendable", "params": Record<symbol, never> } | { "cmd": "computer.cookies.lend", "params": { personaId: string, site: string, } } | { "cmd": "computer.cookies.lend.set", "params": { personaId: string, id: string, keepFresh?: boolean, ends?: CookieLendEnds, } } | { "cmd": "computer.cookies.sources", "params": Record<symbol, never> } | { "cmd": "computer.cookies.source.set", "params": { browserId: string, profileId: string, on: boolean, } } | { "cmd": "browser.local.list", "params": { personaId: string, } } | { "cmd": "browser.local.remove", "params": { personaId: string, origin: string, } } | { "cmd": "computer.cookies.holders", "params": Record<symbol, never> } | { "cmd": "computer.cookies.push", "params": { personaId: string, transfer: CookieTransfer, } } | { "cmd": "secrets.capture.answer", "params": CredentialAnswer } | { "cmd": "computer.cookies.offers", "params": { personaId: string, } } | { "cmd": "computer.cookies.sites", "params": Record<symbol, never> } | { "cmd": "computer.cookies.answer", "params": { personaId: string, id: string, answer: CookieOfferAnswer, source?: CookieOfferSource, } } | { "cmd": "computer.cookies.remove", "params": { personaId: string, id: string, } } | { "cmd": "secrets.use.set", "params": { name: string, use: SecretUse, } } | { "cmd": "secrets.use.answer", "params": { personaId: string, useId: string, answer: SecretUseAnswer, } } | { "cmd": "secrets.list", "params": Record<symbol, never> } | { "cmd": "secrets.set", "params": { name: string, value: string, } } | { "cmd": "secrets.delete", "params": { name: string, } } | { "cmd": "secrets.login.set", "params": { use?: SecretUse, name: string, sites: Array<string>, username: string, password: string, totp?: string, } } | { "cmd": "secrets.passkey.register", "params": { name: string, personaId: string, rpId: string, } } | { "cmd": "secrets.passkey.registration", "params": { personaId: string, } } | { "cmd": "secrets.passkey.answer", "params": { personaId: string, askId: string, approved: boolean, } } | { "cmd": "secrets.passkey.cancel", "params": { personaId: string, } } | { "cmd": "client.hello", "params": { capabilities: Array<string>, } } | { "cmd": "thread.list", "params": { personaId?: string, } } | { "cmd": "thread.open", "params": { personaId: string, text: string, } } | { "cmd": "thread.prompt", "params": { thread: ThreadId, text: string, replyTo?: string, attachments?: Array<Attachment>, } } | { "cmd": "thread.cancel", "params": { thread: ThreadId, interrupt?: boolean, } } | { "cmd": "thread.park", "params": { thread: ThreadId, } } | { "cmd": "thread.close", "params": { thread: ThreadId, } } | { "cmd": "thread.continue", "params": { thread: ThreadId, } } | { "cmd": "thread.answer", "params": { thread: ThreadId, answer: ThreadAnswer, } } | { "cmd": "thread.page", "params": { thread: ThreadId, before: string, limit?: number, through?: string, } } | { "cmd": "aside.list", "params": { personaId: string, } } | { "cmd": "aside.seen", "params": { personaId: string, } } | { "cmd": "thread.loop_in", "params": { thread: ThreadId, personaId: string, } } | { "cmd": "inbound.list", "params": Record<symbol, never> } | { "cmd": "inbound.add", "params": { draft: InboundDraft, } } | { "cmd": "inbound.update", "params": { id: string, muted?: boolean, teammates?: Array<string>, maxLevel?: AsideLevel, filesAllowed?: boolean, rate?: number, } } | { "cmd": "inbound.remove", "params": { id: string, } };
+size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, } } | { "cmd": "mobile.push_register", "params": { token: string, platform: string, } } | { "cmd": "mobile.persona_create", "params": { requestId: string, name: string, goal?: string, backendId?: string, modelId?: string, effortId?: string, } } | { "cmd": "mobile.persona_update", "params": { id: string, name?: string, goal?: string, } } | { "cmd": "mobile.persona_access", "params": { id: string, reach?: Reach, modeId?: string, backgroundWork?: boolean, } } | { "cmd": "mobile.persona_computer", "params": { id: string, enabled?: boolean, memory?: string, cpus?: number | null, } } | { "cmd": "persona.create", "params": { draft: PersonaDraft, } } | { "cmd": "persona.update", "params": { id: string, patch: Partial<Persona>, } } | { "cmd": "persona.delete", "params": { id: string, } } | { "cmd": "persona.pin", "params": { id: string, slot?: number, } } | { "cmd": "persona.arrange", "params": { ids: Array<string>, } } | { "cmd": "persona.lead", "params": { id?: string, } } | { "cmd": "settings.update", "params": { patch: Record<string, unknown>, } } | { "cmd": "images.status", "params": Record<symbol, never> } | { "cmd": "websearch.status", "params": Record<symbol, never> } | { "cmd": "websearch.set_enabled", "params": { provider: WebSearchProvider, enabled: boolean, } } | { "cmd": "websearch.set_key", "params": { provider: WebSearchProvider, key?: string, } } | { "cmd": "websearch.set_url", "params": { provider: WebSearchProvider, url?: string, } } | { "cmd": "link.preview", "params": { url: string, } } | { "cmd": "link.icon", "params": { site: string, } } | { "cmd": "ping", "params": Record<symbol, never> } | { "cmd": "capabilities.options", "params": Record<symbol, never> } | { "cmd": "credential.create", "params": { providerId: string, label: string, secret: string, } } | { "cmd": "credential.login", "params": { providerId: string, } } | { "cmd": "credential.login_cancel", "params": { loginId: string, } } | { "cmd": "credential.connect_local", "params": { baseUrl: string, } } | { "cmd": "credential.custom_save", "params": { id?: string, draft: CustomProviderDraft, } } | { "cmd": "credential.custom_models", "params": { id?: string, baseUrl: string, secret?: string, } } | { "cmd": "credential.login_status", "params": { loginId: string, } } | { "cmd": "credential.refresh_models", "params": { providerId: string, } } | { "cmd": "credential.revoke", "params": { id: string, } } | { "cmd": "credential.rename", "params": { id: string, label: string, } } | { "cmd": "credential.delete", "params": { id: string, } } | { "cmd": "backends.list", "params": Record<symbol, never> } | { "cmd": "harness.updates", "params": Record<symbol, never> } | { "cmd": "harness.updates.check", "params": Record<symbol, never> } | { "cmd": "harness.update", "params": { backendId: string, } } | { "cmd": "skills.list", "params": { personaId?: string, } } | { "cmd": "skills.add", "params": { path: string, } } | { "cmd": "skills.remove", "params": { name: string, } } | { "cmd": "skills.offer", "params": { name: string, offered: boolean, } } | { "cmd": "credential.list", "params": Record<symbol, never> } | { "cmd": "mcp.auth_start", "params": { serverId: string, } } | { "cmd": "mcp.auth_callback", "params": { loginId: string, callbackUrl: string, } } | { "cmd": "mcp.auth_status", "params": { serverId: string, } } | { "cmd": "mcp.auth_reconnect", "params": { serverId: string, } } | { "cmd": "mcp.auth_sign_out", "params": { serverId: string, } } | { "cmd": "mcp.secret_set", "params": { serverId: string, url: string, secret: string, } } | { "cmd": "providers.list", "params": Record<symbol, never> } | { "cmd": "models.list", "params": Record<symbol, never> } | { "cmd": "models.catalog", "params": { providerId: string, } } | { "cmd": "models.manual_set", "params": { providerId: string, modelIds: Array<string>, } } | { "cmd": "models.efforts", "params": { modelId: string, } } | { "cmd": "agent.auth.start", "params": { personaId: string, methodId: string, } } | { "cmd": "agent.auth.poll", "params": { personaId: string, id: string, } } | { "cmd": "agent.auth.input", "params": { personaId: string, id: string, input: string, } } | { "cmd": "agent.auth.cancel", "params": { personaId: string, id: string, } } | { "cmd": "session.start", "params": { personaId: string, } } | { "cmd": "session.stop", "params": { personaId: string, } } | { "cmd": "session.retry", "params": { personaId: string, } } | { "cmd": "session.prompt", "params": { personaId: string, text: string, replyTo?: string, attachments?: Array<Attachment>, aboutItem?: string, } } | { "cmd": "session.cancel", "params": { personaId: string, interrupt?: boolean, } } | { "cmd": "process.stop", "params": { personaId: string, id: string, } } | { "cmd": "process.output", "params": { personaId: string, id: string, } } | { "cmd": "session.set_model", "params": { personaId: string, modelId: string, } } | { "cmd": "session.set_backend", "params": { personaId: string, backendId: string, modelId?: string, } } | { "cmd": "session.set_mode", "params": { personaId: string, modeId: string, } } | { "cmd": "session.set_config", "params": { personaId: string, configId: string, value: string, } } | { "cmd": "plan.refresh", "params": { personaId: string, } } | { "cmd": "session.answer_permission", "params": { personaId: string, requestId: string, optionId: string, } } | { "cmd": "teammates.exchange_resume", "params": { a: string, b: string, } } | { "cmd": "teammates.exchange_stop", "params": { a: string, b: string, } } | { "cmd": "teammate.quiet_resume", "params": { personaId: string, } } | { "cmd": "teammate.quiet_stop", "params": { personaId: string, } } | { "cmd": "human.answer", "params": { personaId: string, actionId: string, status: HumanAnswer, note?: string, } } | { "cmd": "search.thread", "params": { personaId: string, query: string, limit?: number, } } | { "cmd": "search.all", "params": { query: string, limit?: number, } } | { "cmd": "tape.page", "params": { personaId: string, before: string, limit?: number, through?: string, } } | { "cmd": "chapter.list", "params": { personaId: string, } } | { "cmd": "room.import", "params": { from: string, } } | { "cmd": "chapter.start_fresh", "params": { personaId: string, } } | { "cmd": "chapter.resume", "params": { personaId: string, } } | { "cmd": "teammate.tools", "params": { personaId: string, } } | { "cmd": "schedule.create", "params": { personaId: string, kind: ScheduleKind, when?: number, every?: number, at?: string, days?: Array<string>, prompt: string, quiet?: boolean, reminder?: boolean, } } | { "cmd": "schedule.list", "params": Record<symbol, never> } | { "cmd": "schedule.cancel", "params": { id: string, } } | { "cmd": "schedule.set_quiet", "params": { id: string, quiet: boolean, } } | { "cmd": "side.start", "params": { personaId: string, text: string, } } | { "cmd": "side.prompt", "params": { sideId: string, text: string, attachments?: Array<Attachment>, } } | { "cmd": "side.cancel", "params": { sideId: string, } } | { "cmd": "side.archive", "params": { sideId: string, } } | { "cmd": "side.continue", "params": { sideId: string, } } | { "cmd": "side.list", "params": { personaId: string, } } | { "cmd": "side.answer_permission", "params": { sideId: string, requestId: string, optionId: string, } } | { "cmd": "peers.list", "params": { personaId: string, } } | { "cmd": "peers.mark_read", "params": { key: string, eventIds: Array<string>, } } | { "cmd": "computer.runtimes", "params": Record<symbol, never> } | { "cmd": "computer.capacity", "params": Record<symbol, never> } | { "cmd": "computer.releases", "params": Record<symbol, never> } | { "cmd": "computer.releases.check", "params": Record<symbol, never> } | { "cmd": "welcome", "params": Record<symbol, never> } | { "cmd": "desk.looking", "params": { looking: boolean, } } | { "cmd": "computer.status", "params": { personaId: string, } } | { "cmd": "browser.snapshot", "params": { personaId: string, fresh?: boolean, } } | { "cmd": "browser.take_over", "params": { personaId: string, } } | { "cmd": "browser.hand_back", "params": { personaId: string, } } | { "cmd": "browser.input", "params": { personaId: string, input: BrowserInput, } } | { "cmd": "browser.step", "params": { personaId: string, step: BrowserStep, } } | { "cmd": "browser.go", "params": { personaId: string, url: string, } } | { "cmd": "browser.visit_anyway", "params": { personaId: string, } } | { "cmd": "computer.start", "params": { personaId: string, } } | { "cmd": "computer.stop", "params": { personaId: string, } } | { "cmd": "computer.remove", "params": { personaId: string, } } | { "cmd": "computer.update", "params": { personaId: string, } } | { "cmd": "computer.restart", "params": { personaId: string, } } | { "cmd": "computer.migration.answer", "params": { personaId: string, snapshots: SnapshotAnswer, } } | { "cmd": "computer.cookies.lends", "params": { personaId: string, } } | { "cmd": "computer.cookies.lendable", "params": Record<symbol, never> } | { "cmd": "computer.cookies.lend", "params": { personaId: string, site: string, } } | { "cmd": "computer.cookies.lend.set", "params": { personaId: string, id: string, keepFresh?: boolean, ends?: CookieLendEnds, } } | { "cmd": "computer.cookies.sources", "params": Record<symbol, never> } | { "cmd": "computer.cookies.source.set", "params": { browserId: string, profileId: string, on: boolean, } } | { "cmd": "browser.local.list", "params": { personaId: string, } } | { "cmd": "browser.local.remove", "params": { personaId: string, origin: string, } } | { "cmd": "computer.cookies.holders", "params": Record<symbol, never> } | { "cmd": "computer.cookies.push", "params": { personaId: string, transfer: CookieTransfer, } } | { "cmd": "secrets.capture.answer", "params": CredentialAnswer } | { "cmd": "computer.cookies.offers", "params": { personaId: string, } } | { "cmd": "computer.cookies.sites", "params": Record<symbol, never> } | { "cmd": "computer.cookies.answer", "params": { personaId: string, id: string, answer: CookieOfferAnswer, source?: CookieOfferSource, } } | { "cmd": "computer.cookies.remove", "params": { personaId: string, id: string, } } | { "cmd": "secrets.use.set", "params": { name: string, use: SecretUse, } } | { "cmd": "secrets.use.answer", "params": { personaId: string, useId: string, answer: SecretUseAnswer, } } | { "cmd": "secrets.list", "params": Record<symbol, never> } | { "cmd": "secrets.set", "params": { name: string, value: string, usedWith?: UsedWith, } } | { "cmd": "secrets.used_with.set", "params": { name: string, usedWith?: UsedWith, } } | { "cmd": "secrets.services", "params": Record<symbol, never> } | { "cmd": "secrets.delete", "params": { name: string, } } | { "cmd": "secrets.login.set", "params": { use?: SecretUse, name: string, sites: Array<string>, username: string, password: string, totp?: string, } } | { "cmd": "secrets.passkey.register", "params": { name: string, personaId: string, rpId: string, } } | { "cmd": "secrets.passkey.registration", "params": { personaId: string, } } | { "cmd": "secrets.passkey.answer", "params": { personaId: string, askId: string, approved: boolean, } } | { "cmd": "secrets.passkey.cancel", "params": { personaId: string, } } | { "cmd": "client.hello", "params": { capabilities: Array<string>, } } | { "cmd": "thread.list", "params": { personaId?: string, } } | { "cmd": "thread.open", "params": { personaId: string, text: string, } } | { "cmd": "thread.prompt", "params": { thread: ThreadId, text: string, replyTo?: string, attachments?: Array<Attachment>, } } | { "cmd": "thread.cancel", "params": { thread: ThreadId, interrupt?: boolean, } } | { "cmd": "thread.park", "params": { thread: ThreadId, } } | { "cmd": "thread.close", "params": { thread: ThreadId, } } | { "cmd": "thread.continue", "params": { thread: ThreadId, } } | { "cmd": "thread.answer", "params": { thread: ThreadId, answer: ThreadAnswer, } } | { "cmd": "thread.page", "params": { thread: ThreadId, before: string, limit?: number, through?: string, } } | { "cmd": "aside.list", "params": { personaId: string, } } | { "cmd": "aside.seen", "params": { personaId: string, } } | { "cmd": "inbox.list", "params": { personaId: string, } } | { "cmd": "inbox.item", "params": { id: string, } } | { "cmd": "loops.list", "params": { personaId: string, } } | { "cmd": "loops.dismiss", "params": { personaId: string, id: string, } } | { "cmd": "thread.loop_in", "params": { thread: ThreadId, personaId: string, } } | { "cmd": "inbound.list", "params": Record<symbol, never> } | { "cmd": "inbound.add", "params": { draft: InboundDraft, } } | { "cmd": "inbound.update", "params": { id: string, muted?: boolean, teammates?: Array<string>, maxLevel?: AsideLevel, filesAllowed?: boolean, rate?: number, } } | { "cmd": "inbound.remove", "params": { id: string, } };
 
 /**
  * The resources available to a teammate's computer. Runtime limits take
@@ -545,6 +613,13 @@ size?: number, } } | { "cmd": "avatar.generate", "params": { personaId: string, 
 export type ComputerCapacity = { runtime: ComputerRuntime | null, cpus: number, memoryBytes: number, source: ComputerCapacitySource, };
 
 export type ComputerCapacitySource = "runtime" | "host" | "default";
+
+/**
+ * What a computer's move to split mode left for the person to decide:
+ * the snapshots taken before it, which may hold the old sign-ins and are
+ * not restored until they are cleaned.
+ */
+export type ComputerMigration = { snapshots: Array<MigrationSnapshot>, };
 
 /**
  * One host folder bound into a teammate's computer.
@@ -564,6 +639,17 @@ path: string,
  * not edit it in place.
  */
 readonly: boolean, };
+
+/**
+ * What a computer proved about running its jobs apart from the values it
+ * holds: `protected`, it runs them as another user than its broker, and
+ * takes every grant, keys as stand-ins; `legacy`, it does not, and holds
+ * readable variables, logins and passkeys where its programs can read
+ * them; `needsUpdate`, the same, and keys granted to it wait on the desk
+ * until it is updated, or, on a release that splits whose boot's key this
+ * desk does not hold, until it is restarted.
+ */
+export type ComputerProtection = "protected" | "needsUpdate" | "legacy";
 
 /**
  * Which Hotline Computer release a new computer is created on: the newest
@@ -629,7 +715,26 @@ updateFailed?: string,
  * The running computer was made with other memory or CPU limits than
  * the teammate has now, which only a restart makes it take.
  */
-limitsChanged?: boolean, };
+limitsChanged?: boolean, 
+/**
+ * What the computer, running or stopped, proved at its last handing
+ * over about running jobs apart from the values it holds. Absent until
+ * it has been handed its set since this desk started or it was made.
+ */
+protection?: ComputerProtection, 
+/**
+ * The granted names a protected computer said, at that handing over,
+ * it holds but cannot keep from its programs: a login or passkey for a
+ * site on the computer itself, a key used with an "Other" service. The
+ * pane labels them readable as it labels what the desk knows to be.
+ */
+readable?: Array<string>, 
+/**
+ * After a computer's first split boot, while the person has not yet
+ * said what becomes of the snapshots from before it: the one choice
+ * the pane's upgrade notice offers. Absent otherwise.
+ */
+migration?: ComputerMigration, };
 
 export type ConfigChoice = { id: string, name: string, description?: string, 
 /**
@@ -658,7 +763,19 @@ defaultEffort?: string,
  * Whether a harness model can run in fast mode, as its harness lists
  * it out of band. Absent where that is not known here.
  */
-fast?: boolean, };
+fast?: boolean, 
+/**
+ * The speeds a model runs at, as the Fast row a session on it would
+ * offer them, by the desk's ids: Standard (`off`) first, then Fast
+ * (`on`) and Ultrafast (`ultrafast`) where the model has them, each
+ * with its name. So a model at rest shows the row its session would:
+ * Fast alone is a switch, Fast and Ultrafast a choice of speeds. Only
+ * speeds the model's agent can be told are listed. Absent for a model
+ * with no speed beyond Standard, and where that is not known here;
+ * `fast` still says whether it has one, for a client that knows only
+ * the switch.
+ */
+speeds?: Array<ConfigChoice>, };
 
 /**
  * Where a teammate's cookie ask stands. Pending is the card; every other
@@ -949,6 +1066,11 @@ export type EffortChoices = { choices: Array<ConfigChoice>, defaultId?: string, 
 export type ExchangePauseStatus = "pending" | "resumed" | "stopped";
 
 /**
+ * Who put a face's recipe together.
+ */
+export type FaceMaker = "desk" | "teammate";
+
+/**
  * Part of a kept file, as `file.read` answers it. `data` is
  * base64 and at most 512 KiB of the file; `next` is where the next part
  * starts, and is absent once `data` reaches the end.
@@ -976,12 +1098,27 @@ export type FolderGrant = { path: string,
  * Whether the teammate may create, change and delete files in it.
  * Absent is false: a grant is read-only unless the person said more.
  */
-writable: boolean, };
+writable: boolean, 
+/**
+ * Which directory it was when granted, in the form of
+ * [`Persona::cwd_identity`], set by the desk with the grant, or at the
+ * teammate's next start for an older grant no confined teammate could
+ * have replaced, and rewritten there as `cwd_identity` is. A folder
+ * that opens as another directory is left out. Never taken from a
+ * client.
+ */
+identity?: string, };
 
 /**
  * A search hit that names whose conversation it came from.
  */
 export type GlobalSearchHit = { "kind": "chapter", personaId: string, chapterId: string, ts: number, title: string, excerpt: string, status?: string, } | { "kind": "message", personaId: string, eventId: string, chapterId?: string, ts: number, from: Side, excerpt: string, };
+
+/**
+ * A place a teammate's grant can reach: its computer, or the shell it has
+ * on the desk.
+ */
+export type GrantPlace = "computer" | "desk";
 
 /**
  * One harness, optionally pinned to a model — how the matching ladder names
@@ -1135,6 +1272,253 @@ secret?: string,
 wakes?: number, createdAt: number, };
 
 /**
+ * One item, as it is kept on its receiver's own stream (`inbox/<id>`),
+ * written again under the same id each time it changes: the fold is the
+ * latest line of each id.
+ */
+export type InboxItem = { id: string, 
+/**
+ * When it was sent.
+ */
+ts: number, 
+/**
+ * The teammate it is from.
+ */
+from: string, 
+/**
+ * The sender's thread it was sent from: where its reply is heard while
+ * that thread is live, and where the window draws the sent row.
+ */
+fromThread: ThreadId, 
+/**
+ * The teammate it is for.
+ */
+to: string, 
+/**
+ * The other teammates the same `send` made an item for, each its own:
+ * who else got it, by id. Absent on an item sent to one teammate, and on
+ * one kept before it was recorded.
+ */
+alsoTo?: Array<string>, 
+/**
+ * The sender's short title: what the receiver is shown before reading.
+ */
+title: string, 
+/**
+ * The sender's words, and where any files it carried landed.
+ */
+body: string, wants: InboxWants, 
+/**
+ * The sender has stopped, and will not go on until this is answered.
+ */
+waiting?: boolean, 
+/**
+ * The item this one answers.
+ */
+replyTo?: string, 
+/**
+ * The conversation it belongs to between teammates: one ask, its
+ * answers and the follow-ups on them, however many items that takes.
+ * Kept when the item is made: the topic of the item `reply_to` names,
+ * else the `send_id` of the send that made it. Absent on one kept
+ * before it was recorded, which the store works out as it reads it
+ * (`hotline_store::inbox::topics`), and never moved afterwards.
+ */
+topic?: string, 
+/**
+ * Shared by the items one `send` made, one for each teammate it
+ * reached, so a send to several is one conversation for its sender.
+ * Absent on an answer, a notice, and one kept before it was recorded.
+ */
+sendId?: string, 
+/**
+ * A thread of the receiver's it is about, where it is heard while that
+ * thread is live; else the receiver's main conversation hears it.
+ */
+about?: ThreadId, state: InboxState, 
+/**
+ * Why it is `later`, or why it was dropped.
+ */
+reason?: string, outcome?: InboxOutcome, 
+/**
+ * For a combined item: the item it was folded into.
+ */
+combinedInto?: string, 
+/**
+ * Every state it has been in, oldest first, with its time.
+ */
+receipts: Array<InboxReceipt>, 
+/**
+ * The receiver's work thread that taking it started, once it has one.
+ */
+work?: ThreadId, 
+/**
+ * The exchange request that work runs as.
+ */
+request?: string, 
+/**
+ * Kept, but not yet the receiver's: it waits for the person's
+ * first-contact card between these two teammates.
+ */
+held?: boolean, 
+/**
+ * The files a held item carries, by name, kept on the desk until the
+ * card lets it in; then they land in the receiver's working directory
+ * and `body` says where.
+ */
+files?: Array<string>, 
+/**
+ * When a turn of the receiver's first opened with its title, at the
+ * turn's start: it wakes an idle receiver at most once, and only until
+ * then.
+ */
+offered?: number, 
+/**
+ * How many of `receipts` its sender has been told at a turn's start.
+ */
+senderTold: number, 
+/**
+ * The person looped the receiver into the sender's work thread
+ * (`thread.loop_in`): their act is its grant, and its answer is heard
+ * in that thread.
+ */
+loopedIn?: boolean, 
+/**
+ * Sent from a turn of the sender's main conversation that the person
+ * read: something the person asked for, so its expiry is theirs to hear
+ * from the sender. Absent on one sent from a quiet turn, a thread, or
+ * before it was recorded.
+ */
+forPerson?: boolean, 
+/**
+ * Hotline's own notice, not a teammate's words: what it is about. Its
+ * `from` is the teammate it is about; only the desk sets it.
+ */
+notice?: InboxNotice, 
+/**
+ * The failure recorded on a `wakeFailed` notice.
+ */
+wakeFailure?: InboxWakeFailure, 
+/**
+ * When a pick-up offers it again while it is still set aside: an hour
+ * after a pick-up first offered it, then a day after each offer.
+ */
+offerAgain?: number, };
+
+/**
+ * One item with what came of it (`inbox.item`): the item, its receipts
+ * and the work thread it started among them, and the items that answer it.
+ */
+export type InboxItemDetail = { item: InboxItem, replies: Array<InboxItem>, };
+
+/**
+ * An item a newer Hotline saved in a shape this build cannot read (a state
+ * or an outcome it does not know), as the window lists it: what can be said
+ * of it from what was written. It is never moved here.
+ */
+export type InboxNewerItem = { id: string, 
+/**
+ * When it was sent.
+ */
+ts: number, from: string, to: string, title: string, 
+/**
+ * Its state as the newer build wrote it, whatever it is.
+ */
+state: string, };
+
+/**
+ * What Hotline's own notice in a teammate's inbox is about: never a
+ * teammate's words, and never set by a teammate's tool. `expired`: an item
+ * the teammate sent was closed as expired in its receiver's inbox.
+ * `unanswered`: a question the teammate asked a colleague before the inbox
+ * was ended unanswered when Hotline was updated. `wakeFailed`: the desk
+ * could not wake the receiver for an item that is still in its inbox.
+ */
+export type InboxNotice = "expired" | "unanswered" | "wakeFailed";
+
+/**
+ * How a closed item ended: `answered` (a reply went back with
+ * `update_inbox`'s `answer`), `done` (its work finished), `noted` (read,
+ * nothing to do), `dropped` (not done, with a reason: the receiver's, or the
+ * person's Stop of its work), `combined` (folded into another item, `into`,
+ * and done with it), `expired` (left open or for later too long after it
+ * arrived: Hotline closed it, and told its sender; never a teammate's sort).
+ * `answered` and `expired` are never a teammate's `outcome`: an answer is
+ * its own field, and expiry is the desk's.
+ */
+export type InboxOutcome = "answered" | "done" | "noted" | "dropped" | "combined" | "expired";
+
+/**
+ * One change of an item's state, when it happened, and why.
+ */
+export type InboxReceipt = { state: InboxState, at: number, 
+/**
+ * For `later`, and for a dropped item: why, in the words given.
+ */
+reason?: string, outcome?: InboxOutcome, 
+/**
+ * For a combined item: the item it was folded into.
+ */
+into?: string, };
+
+/**
+ * One item as an `inbox_sorted` line lists it: in the order the receiver
+ * means to work them.
+ */
+export type InboxSortedEntry = { item: string, title: string, 
+/**
+ * The teammate it is from.
+ */
+from: string, state: InboxState, reason?: string, outcome?: InboxOutcome, into?: string, 
+/**
+ * Hotline's own notice, whose sender is Hotline, not `from`.
+ */
+notice?: InboxNotice, };
+
+/**
+ * Where an item stands, in the order it can move: `new` until its title is
+ * put in front of the receiver (`noticed`), `seen` once its body is read,
+ * and then `taken`, `later` (with a reason) or `closed` (with an outcome).
+ * A `later` item can be taken or closed afterwards; a closed one is over.
+ */
+export type InboxState = "new" | "noticed" | "seen" | "taken" | "later" | "closed";
+
+/**
+ * A teammate's inbox as the window draws it (`inbox.list`, and the
+ * `{"inbox": "<personaId>"}` subscription): what is open for it, newest
+ * first; what closed, newest first; what it sent others, newest first, the
+ * newest `hotline_store::inbox::VIEW_MOST` of each of the last two; how many
+ * open items it has not read; and the items a newer Hotline saved that this
+ * build cannot read, held for it or sent by it, newest first.
+ */
+export type InboxView = { personaId: string, open: Array<InboxItem>, closed: Array<InboxItem>, sent: Array<InboxItem>, unread: number, newer?: Array<InboxNewerItem>, };
+
+/**
+ * What Hotline knows about a failed inbox wake, saved on its notice only.
+ */
+export type InboxWakeFailure = { state: InboxWakeFailureState, 
+/**
+ * The provider's reset, if known, in epoch milliseconds.
+ */
+resetAt?: number, 
+/**
+ * Bounded, redacted diagnostic text. Present it as quoted data.
+ */
+detail?: string, };
+
+/**
+ * Why the desk could not wake an inbox item's receiver.
+ */
+export type InboxWakeFailureState = "outOfQuota" | "notSignedIn" | "stopped" | "couldNotStart" | "other";
+
+/**
+ * What the sender of an item wants from it: facts about the sender, not an
+ * urgency. `answer`: words back. `work`: something done. `nothing`: only to
+ * be known.
+ */
+export type InboxWants = "answer" | "work" | "nothing";
+
+/**
  * A job's latest post to the chat, for the listing to draw.
  */
 export type JobPost = { at: number, 
@@ -1244,7 +1628,7 @@ export type LinkedTeammate = { personaId: string, name: string,
  */
 state: string, 
 /**
- * The tool or task it is doing right now, while it is working.
+ * The words beside its mark, as its roster row says them.
  */
 activity: string | null, workingOn: WorkingOn, goal: string, 
 /**
@@ -1276,6 +1660,21 @@ export type LoginState = "pending" | "done" | "failed";
 export type LoginStatus = { state: LoginState, credential?: Credential, error?: string, };
 
 /**
+ * How an open loop entered the teammate's working memory.
+ */
+export type LoopSource = "chapter" | "outcome";
+
+/**
+ * Where an open loop stands in its lifecycle.
+ *
+ * `active` and `waiting` are live work; `stale` was untouched past its window
+ * or passed its review moment; `done` finished recently and stays visible
+ * briefly so the next chapter knows it is settled; `archived` left the active
+ * view and stays searchable in the log.
+ */
+export type LoopState = "active" | "waiting" | "stale" | "done" | "archived";
+
+/**
  * Which servers from the global MCP gateway a teammate gets.
  *
  * New teammates get `none`: configuring a server does not grant its powers
@@ -1284,6 +1683,8 @@ export type LoginStatus = { state: LoginState, credential?: Credential, error?: 
  * a granted server retains its own permissions outside the shell sandbox.
  */
 export type McpPolicy = { mode: PolicyMode, serverIds: Array<string>, };
+
+export type MigrationSnapshot = { name: string, bytes: number, };
 
 /**
  * A bounded, repeatable upload chunk. The phone never supplies a desktop path.
@@ -1298,6 +1699,46 @@ export type ModelCost = { input: number, output: number, cacheRead?: number, cac
 export type NoticeLevel = "info" | "warn" | "error";
 
 export type OpenAiApi = "responses" | "chat_completions";
+
+/**
+ * One open loop carried by a teammate across chapters.
+ */
+export type OpenLoop = { id: string, 
+/**
+ * Short stable slug (e.g. `larder`, `ca-filing`) used for reconciliation
+ * and display in the thread index.
+ */
+key: string, 
+/**
+ * One plain-English line describing what is open.
+ */
+summary: string, state: LoopState, source: LoopSource, 
+/**
+ * When the loop was first opened, milliseconds since epoch.
+ */
+createdAt: number, 
+/**
+ * When a human or teammate last touched or updated the loop, milliseconds
+ * since epoch. Automated aging to `stale` leaves this alone so age stays
+ * truthful.
+ */
+updatedAt: number, 
+/**
+ * Optional explicit deadline or review moment, milliseconds since epoch.
+ */
+reviewBy?: number, 
+/**
+ * Scheduled job id this loop tracks; closes as `done` when the job ends.
+ */
+jobId?: string, 
+/**
+ * Chapter id where this loop was last touched.
+ */
+lastChapterId?: string, 
+/**
+ * When the loop became `done` or `archived`, milliseconds since epoch.
+ */
+closedAt?: number, };
 
 /**
  * A server this computer pairs with only to stand in on its relay (ADR
@@ -1474,6 +1915,23 @@ team?: string,
  */
 bubble?: string, backendId: string, cwd: string, 
 /**
+ * Which directory `cwd` was when the person chose it: `<volume>:<inode>`,
+ * the volume named so it outlives a restart where the system keeps a
+ * name for it (macOS `uuid:<volume UUID>`; Linux `fsid:` on ext4,
+ * otherwise `dev:<st_dev>`; Windows the volume serial and file
+ * index; `crates/hotline-tools/src/identity.rs`). Set by the desk when `cwd` is
+ * set, or at a teammate's first start under workspace reach when the
+ * record has none and no confined teammate could have replaced the
+ * folder or one above it. A record in a form that does not outlive a
+ * restart (a 0.50 beta's `dev:ino`) is rewritten at a start that finds
+ * the same inode where no teammate could have put another directory.
+ * Under workspace reach every holder of the workspace compares the
+ * directory it actually opened with this and refuses another. Never
+ * taken from a client. Absent on a record whose folder is not made yet,
+ * or not bound yet.
+ */
+cwdIdentity?: string, 
+/**
  * How far Hotline Agent's tools reach. Absent means the working directory.
  */
 reach?: Reach, 
@@ -1565,6 +2023,12 @@ computer?: PersonaComputer,
  * reads them from there.
  */
 secrets?: Array<string>, 
+/**
+ * The same grants with how each is given: readable, or protected, and
+ * where. `secrets` is still written in step, for a client from before
+ * these; a name there with no entry here is a protected grant.
+ */
+secretGrants?: Array<SecretGrant>, 
 /**
  * The voice this teammate speaks in on a direct call, as picked from the
  * desk's speaking model. It applies only while the desk still speaks
@@ -1850,8 +2314,11 @@ preview?: Preview,
  */
 latest?: number, 
 /**
- * The title of the tool still running on this tape, only while the
- * session is thinking. Absent, not null, when there is none.
+ * The words beside the teammate's mark: its own from `activity`, else
+ * the desk's plain account of the turn ("Getting started", "Thinking",
+ * "Working on it"), and while it waits on its helpers what it said it
+ * waits on or how many are working. Absent, not null, when it neither
+ * works nor has a helper running.
  */
 activity?: string, 
 /**
@@ -1874,6 +2341,12 @@ drawing: boolean,
  * the same pins as the desk.
  */
 pin?: number, 
+/**
+ * Where this teammate stands in the desk's own order of its team
+ * (`teamOrder`), 0-based, absent when the desk has not placed it. A
+ * teammate with no place is listed after those with one.
+ */
+place?: number, 
 /**
  * This teammate is the desk's lead. Absent when it is not, so a client
  * that predates the role reads the row as it always did.
@@ -1902,13 +2375,6 @@ workingJobs?: Array<string>,
  */
 workingCalls?: Array<string>, 
 /**
- * The threads between this teammate and another with a request being
- * answered now, by pair key: the rule `thread.list` reads a pair as live
- * by, sent again as it changes, since a pair has no agent of its own
- * for the roster to follow. Absent when there are none.
- */
-workingPairs?: Array<string>, 
-/**
  * How many asides this teammate has been left that no turn of its has
  * heard yet (`aside.list` lists them). Absent when there are none.
  */
@@ -1917,7 +2383,12 @@ asides?: number,
  * How many of them the person has not read among its notes yet
  * (`aside.seen` marks them). Absent when there are none.
  */
-asidesNew?: number, session: SessionInfo, };
+asidesNew?: number, 
+/**
+ * How many open items in this teammate's inbox it has not read yet
+ * (`inbox.list` lists them). Absent when there are none.
+ */
+inbox?: number, session: SessionInfo, };
 
 /**
  * What a run is. A subagent works the task with a model of its own; a
@@ -2040,7 +2511,17 @@ reminder?: boolean, lastPost?: JobPost, endedAt?: number, without?: Array<Abilit
  * The latest run of a loop skipped for starting more than two hours
  * after its time, which moved the loop on to its next.
  */
-skipped?: SkippedRun, };
+skipped?: SkippedRun, 
+/**
+ * Whom the job's last run is waiting on for a reply, by name, as a list
+ * says it: "Waiting on Huck". Absent while it is not waiting.
+ */
+awaiting?: Array<string>, 
+/**
+ * The inbox item whose quiet turn made the job, when one alone woke it
+ * (`ScheduledJob::from_item`).
+ */
+fromItem?: string, };
 
 /**
  * `schedule` is once. `loop` is every interval until cancelled.
@@ -2126,6 +2607,19 @@ endedAt?: number,
  */
 finalFiring?: number, 
 /**
+ * Whom the job's last run is waiting on, by teammate id: its turn has
+ * ended, but it sent each of them an item that wants an answer or work
+ * whose reply has not come back, and the job ends once it has. Absent
+ * otherwise.
+ */
+awaiting?: Array<string>, 
+/**
+ * The inbox item that woke the quiet turn the teammate made this job
+ * in, when one alone did: a colleague's message, not the person, is
+ * where it came from, and its row says so. Absent on any other job.
+ */
+fromItem?: string, 
+/**
  * The latest run of a loop that was skipped for being too late: by the
  * time the desk could start it, more than two hours had passed since
  * its time, so the loop moved on to its next. None until that happens.
@@ -2148,6 +2642,32 @@ export type ScheduledRun = { jobId: string, kind: ScheduleKind, name: string,
 operatorCreated: boolean, quiet?: boolean, };
 
 export type SealedPairing = { payload: PairingPayload, link: string, id: string, url: string, qrSvg: string, expiresAt: number, };
+
+/**
+ * One stored secret granted to a teammate, by name. `readable` is today's
+ * grant, said plainly: the teammate's programs can read the value. Without
+ * it the secret is protected, and goes only where it can stay unread: a
+ * computer that proved it keeps values from its jobs, or a confined desk
+ * shell's key proxy. `on` absent is its computer alone: a grant reaches the
+ * desk shell only when it names it, so no grant made before the desk
+ * shell took secrets lands there.
+ */
+export type SecretGrant = { name: string, readable?: boolean, on?: Array<GrantPlace>, };
+
+/**
+ * One use of a login or passkey an Ask-me card is about: what it does,
+ * where, and for which account. The answer covers this operation only.
+ */
+export type SecretOperation = { kind: SecretOperationKind, origin: string, account: string, rpId?: string, };
+
+export type SecretOperationKind = "signin" | "passkey" | "finish";
+
+/**
+ * One entry of `services.json`: a service a key can be used with, the key
+ * prefixes that suggest it, and what its "Used with" resolves to. `other`
+ * has no origins of its own; the person names the host.
+ */
+export type SecretService = { id: string, name: string, prefixes: Array<string>, origins: Array<string>, header: string, schemes: Array<string>, refuse: Array<string>, };
 
 /**
  * Whether a login or passkey may be used without the person's answer.
@@ -2217,6 +2737,11 @@ configs: Array<SessionConfig>, slashCommands: Array<SlashCommand>, capabilities:
  * done while they work. Only ever set while `state` is `thinking`.
  */
 awaitingSubagents?: boolean, 
+/**
+ * The desk can hide activity for a main conversation started only to
+ * hear the inbox. This does not change whether the session is busy.
+ */
+quietInbox?: boolean, 
 /**
  * Commands the teammate left running past the turns that started them:
  * a server, a watcher. They do not change `state`: a teammate with a
@@ -2291,7 +2816,14 @@ rpId?: string,
 /**
  * The account name the site gave a passkey, when it gave one.
  */
-userName?: string, };
+userName?: string, 
+/**
+ * A variable's "Used with": the service a key is sent to, which a
+ * protected computer adds it for and nowhere else. Absent on a plain
+ * variable, which can only be granted as readable. (`use` on this
+ * record is already a login's or passkey's Automatic or Ask me.)
+ */
+usedWith?: VariableUse, };
 
 /**
  * What a stored secret is, which says where a granted computer puts it: a
@@ -2412,6 +2944,12 @@ at: number, };
 export type SlashCommand = { name: string, description?: string, hint?: string, };
 
 /**
+ * What becomes of the snapshots from before split mode: cleaned of the
+ * old sign-ins, deleted, or kept as they are, unrestorable, for now.
+ */
+export type SnapshotAnswer = "clean" | "delete" | "keep";
+
+/**
  * A model the desk can turn speech into text with on its own machine, which
  * the owner downloads once. Nothing is installed until they ask.
  */
@@ -2528,7 +3066,7 @@ export type SubagentStatus = "running" | "done" | "failed" | "cancelled";
  * is a pair's, and stays so; any thread of any kind is `{"threadId": {"kind",
  * "key"}}`.
  */
-export type Target = { "call": string } | "room" | { "tape": string } | { "thread": string } | { "threadId": ThreadId } | { "run": string } | { "side": string } | { "view": ViewName } | { "schedules": string };
+export type Target = { "call": string } | "room" | { "tape": string } | { "thread": string } | { "threadId": ThreadId } | { "run": string } | { "side": string } | { "view": ViewName } | { "schedules": string } | { "inbox": string } | { "loops": string };
 
 /**
  * Everything Hotline knows about one teammate's tools, and how it knows it.
@@ -2724,6 +3262,12 @@ export type TranscriptEvent = { "kind": "user", id: string, ts: number, text: st
  */
 handoffThread?: string, attachments?: Array<Attachment>, reactions?: Array<string>, replyTo?: string, 
 /**
+ * The inbox item this line follows up on (the person's Ask a
+ * follow-up), whose conversation the bubble quotes and opens.
+ * Absent on every other line, and on one written before it.
+ */
+aboutItem?: string, 
+/**
  * Nobody typed this: a schedule fired. The text stays the prompt in
  * full; this is what lets the transcript draw one line and keep the
  * prompt behind an expander.
@@ -2779,7 +3323,22 @@ from?: DeliveryFrom,
 /**
  * A post from a scheduled run: which job it came from.
  */
-scheduled?: ScheduledRun, } | { "kind": "thought", id: string, ts: number, text: string, } | { "kind": "tool", id: string, ts: number, toolCallId: string, title: string, toolKind?: string, status: ToolStatus, locations?: Array<string>, files?: Array<ChangedFile>, output?: Array<ToolOutput>, 
+scheduled?: ScheduledRun, 
+/**
+ * A post from a quiet turn of the main conversation that one inbox
+ * item woke: that item's id, so a client says whose message
+ * prompted it and opens it. Absent from any other message, and from
+ * a quiet turn several items woke.
+ */
+fromItem?: string, } | { "kind": "thought", id: string, ts: number, text: string, 
+/**
+ * Words the teammate wrote as its message in a quiet turn, which
+ * reached nobody: kept as the turn's path like its thinking, and
+ * drawn there as what it said, so a message the person needed is
+ * not lost when the teammate wrote it rather than posting it. Absent
+ * on thinking, and on a line written before it was recorded.
+ */
+said?: boolean, } | { "kind": "tool", id: string, ts: number, toolCallId: string, title: string, toolKind?: string, status: ToolStatus, locations?: Array<string>, files?: Array<ChangedFile>, output?: Array<ToolOutput>, 
 /**
  * The step said in a few words, for a glance at a turn (the work
  * card and the peek, on the desk and the phone): the agent's own
@@ -2805,7 +3364,14 @@ sources?: Array<WebSource>, } | { "kind": "permission",
 /**
  * The call that raised this card in the home chat.
  */
-from?: DeliveryFrom, id: string, ts: number, requestId: string, title: string, options: Array<PermissionOption>, decision?: string, decidedOptionName?: string, } | { "kind": "plan", id: string, ts: number, entries: Array<PlanEntry>, } | { "kind": "notice", id: string, ts: number, level: NoticeLevel, text: string, } | { "kind": "computer_pull", id: string, ts: number, image: string, layersDone: number, layersTotal: number, status: PullStatus, 
+from?: DeliveryFrom, id: string, ts: number, requestId: string, title: string, options: Array<PermissionOption>, decision?: string, decidedOptionName?: string, 
+/**
+ * The inbox item that woke the quiet turn this card was raised in,
+ * when one alone did: a colleague's message, not the person, is
+ * behind it, and a client says so in one line over the card ("From
+ * Goldie's message · title"). Absent on any other card.
+ */
+fromItem?: string, } | { "kind": "plan", id: string, ts: number, entries: Array<PlanEntry>, } | { "kind": "notice", id: string, ts: number, level: NoticeLevel, text: string, } | { "kind": "computer_pull", id: string, ts: number, image: string, layersDone: number, layersTotal: number, status: PullStatus, 
 /**
  * How long the pull took, once it is done.
  */
@@ -2846,7 +3412,31 @@ expiresAt?: number,
  * home tape with a mirrored status on the call; other work cards
  * stay on their thread. Absent on the tape's own cards.
  */
-thread?: string, } | { "kind": "credential_ask", from?: DeliveryFrom, id: string, ts: number, actionId: string, site: string, reason: string, credentialKind: CaptureKind, name: string, status: CredentialStatus, storedAs?: string, expiresAt: number, 
+thread?: string, 
+/**
+ * Only the desk answers it: its yes adds a standing outside source,
+ * which a paired phone may not (`wire/seat.rs`). A phone shows the
+ * card and says to answer it at the desk; its `human.answer` is
+ * refused with that reason. Absent on every other card.
+ */
+deskOnly?: boolean, 
+/**
+ * The inbox item that woke the quiet turn this card was raised in,
+ * when one alone did: a colleague's message, not the person, is
+ * behind it, and a client says so in one line over the card ("From
+ * Goldie's message · title"). Absent on any other card.
+ */
+fromItem?: string, 
+/**
+ * The person's typed words may answer it: in a thread a teammate
+ * handed over, a line said while the handoff waits on it is its
+ * "Done", the words its note. Set only on a `request_human` card,
+ * which asks the person to do something and say how it went.
+ * Absent on every other card, which asks a yes or a no and is
+ * answered only by its own buttons, and on any card written before
+ * cards carried it, which is answered by its buttons too.
+ */
+typedAnswer?: boolean, } | { "kind": "credential_ask", from?: DeliveryFrom, id: string, ts: number, actionId: string, site: string, reason: string, credentialKind: CaptureKind, name: string, status: CredentialStatus, storedAs?: string, expiresAt: number, 
 /**
  * Names only; a username is a typed value and never belongs here.
  */
@@ -2854,7 +3444,14 @@ existing: Array<string>,
 /**
  * The first answer armed a passkey; only its site's approval remains.
  */
-armed: boolean, } | { "kind": "cookie_ask", from?: DeliveryFrom, id: string, ts: number, 
+armed: boolean, 
+/**
+ * The inbox item that woke the quiet turn this card was raised in,
+ * when one alone did: a colleague's message, not the person, is
+ * behind it, and a client says so in one line over the card ("From
+ * Goldie's message · title"). Absent on any other card.
+ */
+fromItem?: string, } | { "kind": "cookie_ask", from?: DeliveryFrom, id: string, ts: number, 
 /**
  * The registrable domain, as `github.com`.
  */
@@ -2882,12 +3479,30 @@ keptUntil?: number,
  * The teammate's browser is the desk browser rather than its
  * computer's: Open Browser opens its pane.
  */
-deskBrowser?: boolean, expiresAt: number, } | { "kind": "cookie_offer", id: string, ts: number, teammate: string, site: string, browserName: string, profileName: string, login: string, status: CookieOfferStatus, 
+deskBrowser?: boolean, expiresAt: number, 
+/**
+ * The inbox item that woke the quiet turn this card was raised in,
+ * when one alone did: a colleague's message, not the person, is
+ * behind it, and a client says so in one line over the card ("From
+ * Goldie's message · title"). Absent on any other card.
+ */
+fromItem?: string, } | { "kind": "cookie_offer", id: string, ts: number, teammate: string, site: string, browserName: string, profileName: string, login: string, status: CookieOfferStatus, 
 /**
  * The lend is for the teammate's desk browser, its own web storage on
  * the desk, rather than its computer; Remove takes it back from there.
  */
-deskBrowser?: boolean, } | { "kind": "secret_use_ask", id: string, ts: number, useId: string, secret: string, secretKind: CaptureKind, site: string, path: string, teammate: string, askedAt: number, expiresAt: number, status: SecretUseStatus, } | { "kind": "passkey_ask", 
+deskBrowser?: boolean, } | { "kind": "secret_use_ask", id: string, ts: number, useId: string, secret: string, secretKind: CaptureKind, site: string, path: string, teammate: string, askedAt: number, expiresAt: number, status: SecretUseStatus, 
+/**
+ * What the use is, as a protected computer's broker saw it: a
+ * sign-in or a passkey, on which origin, as which account. Absent
+ * from a computer that cannot say, whose card names the site.
+ */
+operation?: SecretOperation, 
+/**
+ * The broker's own sign-in step asked, not some program on the
+ * computer: only then may the answer cover ten minutes of it.
+ */
+attested?: boolean, } | { "kind": "passkey_ask", 
 /**
  * The call that raised this card in the home chat.
  */
@@ -2914,7 +3529,15 @@ seat?: PeerSeat, } | { "kind": "delivery", id: string, ts: number, cause: Delive
  * delivery written before this was kept, which is told apart by the
  * id it was written under.
  */
-from?: DeliveryFrom, } | { "kind": "exchange_paused", id: string, ts: number, withPersonaId: string, withName: string, exchanges: number, status: ExchangePauseStatus, } | { "kind": "turn", id: string, ts: number, stopReason: string, usage?: TokenUsage, } | { "kind": "subagent", id: string, 
+from?: DeliveryFrom, } | { "kind": "exchange_paused", id: string, ts: number, withPersonaId: string, withName: string, exchanges: number, status: ExchangePauseStatus, } | { "kind": "quiet_paused", id: string, ts: number, turns: number, status: ExchangePauseStatus, } | { "kind": "turn", id: string, ts: number, stopReason: string, usage?: TokenUsage, 
+/**
+ * The turn was quiet to its end: the inbox or work coming back woke
+ * it, or it went on after its reply when a helper or a command came
+ * back, and the person never spoke into it since, so a client says
+ * it worked quietly. Absent on every other turn, and on one written
+ * before it was recorded.
+ */
+quiet?: boolean, } | { "kind": "subagent", id: string, 
 /**
  * When the run started. The line keeps its place as it is rewritten.
  */
@@ -3042,7 +3665,15 @@ request?: string,
  * What a run runs: `shell` for a command a harness left running.
  * Absent for a subagent and every other kind.
  */
-runKind?: RunKind, } | { "kind": "aside" } & Aside | { "kind": "activity", id: string, ts: number, type: string, message?: string, } | { "kind": "outcome", id: string, ts: number, type: string, message: string, state?: string, 
+runKind?: RunKind, 
+/**
+ * The inbox item this thread was started for.
+ */
+fromItem?: string, } | { "kind": "aside" } & Aside | { "kind": "inbox_sent", id: string, ts: number, item: string, 
+/**
+ * The teammate it went to.
+ */
+to: string, title: string, } | { "kind": "inbox_sorted", id: string, ts: number, entries: Array<InboxSortedEntry>, open: number, unread: number, } | { "kind": "activity", id: string, ts: number, type: string, message?: string, } | { "kind": "outcome", id: string, ts: number, type: string, message: string, state?: string, 
 /**
  * The teammate's own name for it, by which an open one is closed.
  */
@@ -3050,7 +3681,11 @@ key: string,
 /**
  * When an open one was closed.
  */
-closedAt?: number, } | { "kind": "chapter", id: string, ts: number, backendId: string, sessionId?: string, endedAt?: number, title?: string, 
+closedAt?: number, 
+/**
+ * The inbox item this work was for.
+ */
+fromItem?: string, } | { "kind": "chapter", id: string, ts: number, backendId: string, sessionId?: string, endedAt?: number, title?: string, 
 /**
  * The handoff note: goal, outcome, open loops, decisions, files.
  */
@@ -3071,6 +3706,36 @@ export type TranscriptPush = { personaId: string, event: TranscriptEvent, };
  * Exactly one upload destination: a server path or a filename staged by the desk.
  */
 export type UploadDestination = { name: string, } | { path: string, };
+
+/**
+ * The person's "Used with" choice for a key: a service's id, and for
+ * `other` the host they named.
+ */
+export type UsedWith = { service: string, host?: string, };
+
+/**
+ * Where a key goes and how it rides, as the person's "Used with" choice
+ * resolves through `services.json`: the HTTPS origins it is added for, the
+ * header it goes in, the schemes that header may carry it under, and the
+ * paths at those origins it is never added for. This is the `use` a
+ * protected computer is handed beside the value.
+ */
+export type VariableUse = { 
+/**
+ * The `services.json` entry chosen, by id. The rest is read from that
+ * entry each time the key is listed or handed on, never from what was
+ * kept when it was stored. None on a record from before ids were kept.
+ */
+service?: string, origins: Array<string>, header: string, 
+/**
+ * Empty: the header's whole value is the key, as Anthropic's `x-api-key`.
+ */
+schemes: Array<string>, 
+/**
+ * Paths a request with the key is refused on: the service's known
+ * key-minting routes. `*` stands for one path segment.
+ */
+refuse?: Array<string>, };
 
 /**
  * The views the core maintains. One so far.
@@ -3161,6 +3826,17 @@ export type VoiceFrontModel = { providerId: string, modelId: string, voice: stri
 export type VoiceInputMode = "audio" | "text";
 
 export type VoiceModel = { providerId: string, modelId: string, voice?: string, };
+
+/**
+ * Where a Turn by turn call's playback stood when the person stopped it
+ * (Cut in, talking over it, hold or hang-up): the last clip that began to
+ * play, by the `said` line it belongs to and its index, how far into it
+ * playback got, and the clip's own length. Talking over a reply pauses it
+ * before the words decide, so `ms` is where it paused. Without `line`,
+ * nothing had begun to play since playback was last stopped. A client that
+ * sends none of this leaves the desk not knowing where the line stopped.
+ */
+export type VoicePlayed = { line?: string, index: number, ms: number, clipMs: number, };
 
 /**
  * How one model's replies on calls to teammates were said: each reply is

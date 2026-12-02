@@ -141,6 +141,27 @@ pub fn acp_models_path(root: &Path) -> PathBuf {
     root.join("cache").join("acp-models.json")
 }
 
+/// What models.dev said of the wired providers' models, gathered over every
+/// fetch this desk made, and when it last fetched. A cache: deleting it
+/// leaves the snapshot the build carries until the next fetch.
+pub fn models_dev_path(root: &Path) -> PathBuf {
+    root.join("cache").join("models-dev.json")
+}
+
+/// When the desk last listed its connections' models again as it started,
+/// so it does that at most twice a day whether or not models.dev answers.
+/// A cache: deleting it costs one listing at the next start.
+pub fn listings_at_path(root: &Path) -> PathBuf {
+    root.join("cache").join("listings-at.json")
+}
+
+/// What briefing each reopenable ACP session was last given, one small file
+/// per backend and session, so a session reopened on a new process is not
+/// told it twice. A cache: deleting it costs one briefing per session.
+pub fn acp_briefed_dir(root: &Path) -> PathBuf {
+    root.join("cache").join("acp-briefed")
+}
+
 /// The latest plan usage reading of each harness login on this desk, by the
 /// backend id the login is one per. A cache: each reading says when it was
 /// taken, and a missing file is a desk that has read none yet.
@@ -423,6 +444,27 @@ pub fn asides_dir(root: &Path) -> PathBuf {
 /// the teammate's id.
 pub fn asides_path(root: &Path, persona_id: &str) -> Option<PathBuf> {
     valid_persona_id(persona_id).then(|| asides_dir(root).join(format!("{persona_id}.jsonl")))
+}
+
+/// Where each teammate's inbox is kept, one file per teammate.
+pub fn inbox_dir(root: &Path) -> PathBuf {
+    root.join("inbox")
+}
+
+/// The file the items sent to a teammate are written to, named by the
+/// teammate's id.
+pub fn inbox_path(root: &Path, persona_id: &str) -> Option<PathBuf> {
+    valid_persona_id(persona_id).then(|| inbox_dir(root).join(format!("{persona_id}.jsonl")))
+}
+
+/// Where each teammate's living open loops are kept, one file per teammate.
+pub fn loops_dir(root: &Path) -> PathBuf {
+    root.join("loops")
+}
+
+/// The file a teammate's open loops are written to, named by the teammate's id.
+pub fn loops_path(root: &Path, persona_id: &str) -> Option<PathBuf> {
+    valid_persona_id(persona_id).then(|| loops_dir(root).join(format!("{persona_id}.jsonl")))
 }
 
 /// Where jobs keep their threads, one file per job.

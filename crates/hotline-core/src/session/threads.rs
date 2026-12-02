@@ -109,9 +109,14 @@ impl Card {
 }
 
 /// Whether an event is a card being raised or settled: either one changes
-/// whether the thread is waiting on the person.
+/// whether the thread is waiting on the person. Only a permission is routed
+/// ([`Card::raised_by`]); the others, whose sessions push them, wake the
+/// roster row alone, so it says the thread waits as the card lands.
 fn is_card(event: &Value) -> bool {
-    event.get("kind").and_then(Value::as_str) == Some("permission")
+    matches!(
+        event.get("kind").and_then(Value::as_str),
+        Some("permission" | "human_action" | "credential_ask" | "cookie_ask")
+    )
 }
 
 impl Threads<'_> {
@@ -272,9 +277,10 @@ impl Threads<'_> {
 
 impl Room {
     /// Whether one of the teammate's threads other than its DM has a card
-    /// waiting on the person, for the roster row.
+    /// waiting on the person, for the roster row: a live work thread's or
+    /// call's, or a job's.
     pub fn threads_waiting(&self, persona_id: &str) -> bool {
-        self.side_cards_waiting(persona_id)
+        self.side_cards_waiting(persona_id) || self.job_cards_waiting(persona_id)
     }
 }
 
@@ -351,6 +357,7 @@ mod tests {
 
     fn spec(room: &Room, run_id: &str) -> RunSpec {
         RunSpec {
+            work_for: crate::session::ownership::WorkFor::Person,
             persona_id: "ada".to_string(),
             run_id: run_id.to_string(),
             title: "Check the crane".to_string(),
@@ -472,7 +479,10 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_loads_from_its_sidecar_and_is_live_while_a_request_is_answered() {
+    /// A pair, a conversation two teammates had before the inbox, is kept to
+    /// read: it is parked even while work a receiver took from its inbox
+    /// runs on the pair's record.
+    fn a_pair_loads_from_its_sidecar_and_is_never_live() {
         let log = scratch("thread-pair");
         enrol(&log, &persona("ada"));
         enrol(&log, &persona("bob"));
@@ -497,15 +507,16 @@ mod tests {
                 "kind": "exchange_pair", "id": key, "a": "ada", "b": "bob",
                 "exchanges": 0, "paused": false,
                 "requests": [{
-                    "id": "q1", "from": "ada", "to": "bob", "message": "hi",
-                    "intent": "ask", "phase": "running", "reply": "", "failed": false
+                    "id": "r1", "from": "ada", "to": "bob", "message": "Rerun the Linux build",
+                    "intent": "handoff", "phase": "running", "reply": "", "failed": false,
+                    "thread": "side-1", "items": ["i1"]
                 }]
             }),
         )
         .unwrap();
         assert_eq!(
             store.load(&ThreadId::pair(&key)).unwrap().state,
-            ThreadState::Live
+            ThreadState::Parked
         );
     }
 

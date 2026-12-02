@@ -166,30 +166,26 @@ export function replaceDesks(next: Desk[]) {
 	changed();
 }
 
-/** The desk the rail is narrowed to, kept by this window; none is every desk. */
+/** Where an earlier build kept the one computer the rail was narrowed to. */
 const FILTER_KEY = "hotline.rail.desk";
-let filter: string | null = (() => {
-	try {
-		return typeof localStorage === "undefined" ? null : localStorage.getItem(FILTER_KEY);
-	} catch {
-		return null;
-	}
-})();
 
-export function setDeskFilter(deskId: string | null) {
-	filter = deskId;
+/** Kept for callers of the old filter: it only forgets what an earlier build stored. */
+export function setDeskFilter(_deskId: string | null) {
 	try {
-		if (deskId === null) localStorage.removeItem(FILTER_KEY);
-		else localStorage.setItem(FILTER_KEY, deskId);
+		localStorage.removeItem(FILTER_KEY);
 	} catch {
-		// Private mode: the rail is narrowed for this session only.
+		// Private mode: nothing was kept.
 	}
 	changed();
 }
 
-/** The desk the rail shows, or null for all of them. A desk that has left the list narrows nothing. */
+/**
+ * The rail is one list of every computer's teammates, as the phone's is
+ * (owner, 2026-12-01): nothing narrows it to one computer any more, so the
+ * filter is always none. A choice kept by an earlier build is ignored.
+ */
 export function deskFilter(): string | null {
-	return filter !== null && desks.some((desk) => desk.id === filter) ? filter : null;
+	return null;
 }
 
 export function useDeskFilter(): string | null {

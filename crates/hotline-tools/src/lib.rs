@@ -4,7 +4,15 @@
 //! acts, so a stopped or re-policied session's handles do nothing. Depends on
 //! hotline-contract and hotline-support and no other Hotline crate by design.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 pub mod capability;
+mod identity;
 mod shell;
 mod workspace;
 
@@ -14,10 +22,14 @@ use std::{
     fmt::{self, Display},
 };
 
+pub use identity::{
+    DirectoryId, dir_identity, is_recorded, path_identity, path_is_recorded, rebindable_inode,
+};
 pub use shell::{CommandOutcome, CommandState, OutputTail, RunCommandArgs, STDERR_LINE};
-pub use shell::{RunCommand, shell_available};
+pub use shell::{RunCommand, RunEnv, ShellSecrets, shell_available};
 pub use workspace::{
-    EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, Workspace, WriteFile,
+    EditFile, FindFiles, ListDirectory, ReadFile, SearchFiles, Workspace, WriteFile, linked_root,
+    not_the_chosen_folder,
 };
 
 /// Names of the workspace tools Hotline Agent offers, in the order they are

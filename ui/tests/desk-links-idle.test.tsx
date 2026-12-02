@@ -77,8 +77,8 @@ async function mountRail() {
 				onEdit={() => {}}
 				onDelete={() => {}}
 				onPin={() => {}}
+				onArrange={() => {}}
 				onLead={() => {}}
-				onAddDesk={() => {}}
 				onNew={() => {}}
 				settings={null}
 				search={null}
@@ -89,28 +89,13 @@ async function mountRail() {
 	return { act, root, container };
 }
 
-test("with the desk menu closed the rail asks the desk nothing and sets no timer; open, it asks at once and every few seconds; closed again, it stops", async () => {
+test("the rail has no menu of computers and asks the desk nothing about links: one list, and Settings says how each is linked", async () => {
 	const { act, root, container } = await mountRail();
 	try {
-		const key = container.querySelector('[aria-label^="Desks: "]') as unknown as HTMLElement;
-		expect(key).not.toBeNull();
+		expect(container.querySelector('[aria-label^="Desks: "]')).toBeNull();
+		// Every computer's teammates are in the one list.
+		expect(container.querySelectorAll("[data-teammate-row]").length).toBe(2);
 		expect(asked.filter((cmd) => cmd === "desks.links")).toEqual([]);
-		expect(ticks.size).toBe(0);
-
-		answer = [{ deskId: "grizzly", state: "connected" }];
-		await act(async () => key.click());
-		expect(asked.filter((cmd) => cmd === "desks.links")).toHaveLength(1);
-		expect(ticks.size).toBe(1);
-		expect(document.body.textContent).toContain("Teammates linked");
-
-		answer = [{ deskId: "grizzly", state: "reconnecting" }];
-		await act(async () => {
-			for (const tick of ticks.values()) tick();
-		});
-		expect(asked.filter((cmd) => cmd === "desks.links")).toHaveLength(2);
-		expect(document.body.textContent).toContain("Linked, reconnecting…");
-
-		await act(async () => key.click());
 		expect(ticks.size).toBe(0);
 	} finally {
 		await act(async () => root.unmount());

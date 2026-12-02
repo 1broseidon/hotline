@@ -64,6 +64,7 @@ impl Room {
             self.sweep_chapters(looked_again).await;
         }
         self.sweep_threads(now);
+        self.sweep_loops(now);
     }
 
     /// The idle policy of the kinds whose live threads the room holds in
@@ -256,6 +257,12 @@ impl Room {
         // What a pair was answering when the process died is told to the
         // teammate that asked.
         self.reconcile_exchanges();
+        // The inbox's streams, each item's latest line alone, less what was
+        // closed longer ago than the desk keeps it, once the held files the
+        // requests and items left are swept.
+        self.inbox_tidy(now, true);
+        // Each teammate's open loops, each loop's latest line alone.
+        self.loops_tidy();
         // A thread the restart closed is told as one that closed any other way
         // is: with the note its kind takes.
         for thread in closed {
@@ -633,6 +640,7 @@ mod tests {
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         };
         for link in [live(&side, "A side"), live(&run, "A run")] {
             log.append(&tape, &link.event()).unwrap();
@@ -822,6 +830,7 @@ mod tests {
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         };
         let tape = StreamId::Tape("ada".into());
         let stream = StreamId::of_thread(&call).unwrap();
@@ -889,6 +898,7 @@ mod tests {
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         };
         let mut copy = live.event();
         copy["id"] = format!("{}@ada", live.id).into();

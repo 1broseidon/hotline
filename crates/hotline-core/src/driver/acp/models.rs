@@ -30,8 +30,9 @@ use super::session::Disposition;
 use super::{end_group, lock, registry};
 use crate::contract::{BackendOffer, ConfigChoice, SessionConfig};
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::schema::v1::{ClientCapabilities, InitializeRequest, NewSessionRequest};
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{ClientCapabilities, InitializeRequest, NewSessionRequest};
+use agent_client_protocol::{Agent, ByteStreams, Client};
 use hotline_support::paths;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -374,6 +375,7 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
         .await
         .map(|mut offer| {
             super::modes::add(backend_id, &mut offer.modes);
+            super::efforts::add(backend_id, &mut offer.configs, None);
             offer
         });
     keep_look(root, backend_id, looked)
@@ -424,7 +426,7 @@ async fn look(
 ) -> Result<BackendOffer, Missed> {
     let folder = paths::acp_look_dir(root, backend_id);
     std::fs::create_dir_all(&folder).map_err(|error| Missed::Failed(error.to_string()))?;
-    let mut command = tokio::process::Command::new(&launch.command);
+    let mut command = crate::process::command(&launch.command);
     command
         .args(&launch.args)
         .envs(launch.env.iter().cloned())
@@ -485,7 +487,7 @@ async fn ask(
 ) -> Result<BackendOffer, Missed> {
     let (ready, started) = oneshot::channel();
     let (done, finished) = oneshot::channel::<()>();
-    let task = tokio::spawn(Client.builder().name("Hotline").connect_with(
+    let task = tokio::spawn(Client.v1().name("Hotline").connect_with(
         transport,
         async move |cx: ConnectionTo<Agent>| {
             let _ = ready.send(cx.clone());
@@ -547,6 +549,7 @@ mod tests {
             efforts: None,
             default_effort: None,
             fast: None,
+            speeds: None,
         }
     }
 
@@ -705,7 +708,7 @@ mod tests {
     /// picker and the modes its session opens with, and never prompts.
     #[tokio::test]
     async fn a_look_offers_nothing_and_reads_the_models_and_modes_without_a_prompt() {
-        use agent_client_protocol::schema::v1 as acp;
+        use agent_client_protocol::v1::schema as acp;
         use std::sync::{Arc, Mutex};
         let (client_writer, agent_reader) = tokio::io::duplex(64 * 1024);
         let (agent_writer, client_reader) = tokio::io::duplex(64 * 1024);
@@ -713,7 +716,7 @@ mod tests {
         let (on_init, on_new, on_prompt) = (heard.clone(), heard.clone(), heard.clone());
         tokio::spawn(
             Agent
-                .builder()
+                .v1()
                 .name("scripted")
                 .on_receive_request(
                     async move |request: acp::InitializeRequest, responder, _cx| {
@@ -771,7 +774,7 @@ mod tests {
                 )
                 .on_receive_request(
                     async move |_request: acp::PromptRequest,
-                                responder: agent_client_protocol::Responder<
+                                responder: agent_client_protocol::v1::Responder<
                         acp::PromptResponse,
                     >,
                                 _cx| {
@@ -883,12 +886,12 @@ mod tests {
     /// the picker can offer its sign-in, and a session of it opening clears it.
     #[tokio::test]
     async fn a_look_that_meets_sign_in_marks_it_until_a_session_opens() {
-        use agent_client_protocol::schema::v1 as acp;
+        use agent_client_protocol::v1::schema as acp;
         let (client_writer, agent_reader) = tokio::io::duplex(64 * 1024);
         let (agent_writer, client_reader) = tokio::io::duplex(64 * 1024);
         tokio::spawn(
             Agent
-                .builder()
+                .v1()
                 .name("scripted")
                 .on_receive_request(
                     async move |request: acp::InitializeRequest, responder, _cx| {
@@ -898,7 +901,7 @@ mod tests {
                 )
                 .on_receive_request(
                     async move |_request: acp::NewSessionRequest,
-                                responder: agent_client_protocol::Responder<
+                                responder: agent_client_protocol::v1::Responder<
                         acp::NewSessionResponse,
                     >,
                                 _cx| {

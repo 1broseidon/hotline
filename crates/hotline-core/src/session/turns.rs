@@ -17,7 +17,7 @@ use super::runner::{Driven, Witness, Words, drive_updates};
 use super::threads::Threads;
 use super::{Room, Wired, lock};
 use crate::contract::{Attachment, DeliveryFrom, DeltaKind, Reach, StreamDelta, TranscriptEvent};
-use crate::contract::{ScheduledRun, ThreadId};
+use crate::contract::{ScheduledRun, ThreadId, ThreadKind};
 use crate::driver::{Driver, MessageKind, Update};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -111,6 +111,9 @@ impl<T> Turns<T> {
 /// One line for a thread's agent: the words as the driver is to hear them,
 /// already stamped, with what came attached.
 pub(super) struct Line {
+    /// A best-effort offer to this call only; its inbox item owns the chat copy.
+    pub call_inbox: bool,
+    pub return_for: Option<super::ownership::WorkFor>,
     /// Captured when accepted, so reattaching voice cannot speak an older turn.
     pub voice: Option<crate::voice::Origin>,
     pub text: String,
@@ -150,6 +153,7 @@ pub(super) struct RequestLine {
 
 /// The agent a turn is for, and the thread and teammate it answers as.
 pub(super) struct Seat<'a> {
+    pub work_for: super::ownership::WorkFor,
     /// Work threads retain their own lease for call-file delivery.
     pub capability: Option<&'a crate::driver::CapabilityLease>,
     pub thread: &'a ThreadId,
@@ -166,6 +170,12 @@ pub(super) enum Source {
     Say {
         text: String,
         attachments: Vec<Attachment>,
+        /// Whether somebody waits on the reply: the person's line, a
+        /// colleague's, a subagent's brief, a job's firing. A line of
+        /// Hotline's word that work came back, or one that only wakes the
+        /// agent, is not, and the agent may answer it with nothing
+        /// ([`Driver::prompt_unasked`]).
+        asked: bool,
     },
     /// The turn that failed on this line, run again (`Driver::retry`).
     Retry {
@@ -178,6 +188,7 @@ pub(super) enum Source {
 impl From<Line> for Source {
     fn from(line: Line) -> Self {
         Self::Say {
+            asked: !line.wake,
             text: line.text,
             attachments: line.attachments,
         }
@@ -257,13 +268,15 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
             return;
         }
         if let Some(origin) = &self.voice
-            && kind == MessageKind::Agent
-            && !muted
             && let Some(voice) = lock(&self.threads.room.voice).upgrade()
         {
-            voice.reply_delta(self.seat.persona_id, message_id, words.written, origin);
-            if !self.with_call.iter().any(|id| id == message_id) {
-                self.with_call.push(message_id.to_string());
+            if kind == MessageKind::Thought {
+                voice.thinking_delta(self.seat.persona_id, origin);
+            } else if kind == MessageKind::Agent && !muted {
+                voice.reply_delta(self.seat.persona_id, message_id, words.written, origin);
+                if !self.with_call.iter().any(|id| id == message_id) {
+                    self.with_call.push(message_id.to_string());
+                }
             }
         }
         if words.shown.is_empty() || !(self.open)() {
@@ -278,17 +291,42 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
         ));
     }
 
-    fn steer(&mut self) {
+    fn steer(&mut self) -> bool {
         if (self.open)()
             && let Some(steer) = self.seat.steer
         {
             steer();
         }
+        false
     }
 
     fn write(&mut self, event: TranscriptEvent, _asked: bool) {
         if !(self.open)() {
             return;
+        }
+        // A Turn by turn call hears of each step as the call pane shows it,
+        // so a turn working in silence can say what it is doing.
+        if let Some(origin) = &self.voice
+            && !origin.front
+            && let TranscriptEvent::Tool {
+                tool_call_id,
+                status,
+                said: Some(said),
+                ..
+            } = &event
+            && let Some(voice) = lock(&self.threads.room.voice).upgrade()
+        {
+            let running = matches!(
+                status,
+                crate::contract::ToolStatus::Pending | crate::contract::ToolStatus::InProgress
+            );
+            voice.step(
+                self.seat.persona_id,
+                origin,
+                tool_call_id,
+                &said.key,
+                running,
+            );
         }
         if self.seat.thread.kind == crate::contract::ThreadKind::Call
             && let TranscriptEvent::Tool {
@@ -381,10 +419,12 @@ impl Threads<'_> {
         let driver = seat.driver;
         let thread = seat.thread.clone();
         let _posting = self.room.open_posting(&thread, job);
+        self.room.set_work_for(&thread, seat.work_for.clone());
         let voice = line
             .voice
             .clone()
             .or_else(|| self.room.attached_voice(&thread));
+        let call_inbox = line.call_inbox;
         let subject = super::index::asked(&line.text).to_string();
         let mut told = Told {
             replies: Vec::new(),
@@ -482,7 +522,8 @@ impl Threads<'_> {
         {
             voice.turn_ended(told.seat.persona_id, &origin);
         }
-        if (told.open)() {
+        // The inbox result itself is already the source of the chat post.
+        if !call_inbox && (told.open)() {
             self.room
                 .post_detached_reply(told.seat.persona_id, &thread, &subject, &told.replies)
                 .await;
@@ -504,7 +545,16 @@ impl Threads<'_> {
         witness: &mut impl Witness,
     ) -> Driven {
         let updates = match source {
-            Source::Say { text, attachments } => driver.prompt(text, attachments, reach).await,
+            Source::Say {
+                text,
+                attachments,
+                asked: true,
+            } => driver.prompt(text, attachments, reach).await,
+            Source::Say {
+                text,
+                attachments,
+                asked: false,
+            } => driver.prompt_unasked(text, attachments, reach).await,
             Source::Retry { text, attachments } => driver.retry(text, attachments, reach).await,
             Source::Updates(updates) => updates,
         };
@@ -598,8 +648,16 @@ impl Room {
             next = lock(occupant.queue()).next_line();
         }
         occupant.rest(&self);
-        // A nudge that landed while a turn ran waited; the thread is idle now.
-        self.rewake(occupant.persona_id(), &occupant.thread());
+        // A nudge or an inbox item that landed while a turn ran waited; the
+        // thread is idle now.
+        let thread = occupant.thread();
+        self.rewake(occupant.persona_id(), &thread);
+        // A stopped DM queue must not rearm its unread items under a new
+        // lease, even if Stop won just as the wake's claimed turn was spawned.
+        let _lifecycle = (thread.kind == ThreadKind::Dm).then(|| lock(&self.lifecycle));
+        if thread.kind != ThreadKind::Dm || occupant.answering(&self) {
+            self.inbox_rewake(occupant.persona_id(), &thread);
+        }
     }
 }
 

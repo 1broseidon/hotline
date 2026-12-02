@@ -12,16 +12,86 @@ impl Room {
     /// starts the same teammate — gets the session that exists, not a second
     /// agent on the same tape that only one of them could ever stop.
     pub async fn start(self: &Arc<Self>, persona_id: &str) -> Result<SessionInfo, String> {
+        self.start_saying(persona_id, false).await
+    }
+
+    /// [`Room::start`] for a person waiting on the teammate: a message sent
+    /// from the window, a phone or a call, or Start pressed. A start that is
+    /// refused is also said in the teammate's conversation
+    /// ([`Room::say_refused_start`]), because the band that shows the reason
+    /// is the window's alone, and a phone, whose words simply come back,
+    /// reads only the conversation.
+    pub async fn start_for_person(
+        self: &Arc<Self>,
+        persona_id: &str,
+    ) -> Result<SessionInfo, String> {
+        self.start_saying(persona_id, true).await
+    }
+
+    async fn start_saying(
+        self: &Arc<Self>,
+        persona_id: &str,
+        say: bool,
+    ) -> Result<SessionInfo, String> {
         let _working = self.working()?;
         let capability = self.capability_lease(persona_id);
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "start");
         capability.check()?;
         if lock(&self.sessions).contains_key(persona_id) {
             self.session(persona_id)?;
             return Ok(self.info(persona_id));
         }
-        self.start_now(persona_id, capability).await
+        let started = self.start_now(persona_id, capability, false).await;
+        if say {
+            started.map_err(|error| self.say_refused_start(persona_id, error))
+        } else {
+            started
+        }
+    }
+
+    /// Says why a teammate did not start, as an error notice on its
+    /// conversation, when that refusal is what it rests with now: stopped,
+    /// with this reason on its band (see [`Room::end_starting`]). A stop
+    /// that came first, or the room closing, is not a refusal to explain.
+    /// The same words as the line before are not said again, so sending
+    /// again to a teammate that still cannot start adds nothing. Returns the
+    /// refusal, for the caller to hand back as it was. The caller holds the
+    /// teammate's start gate, so two refusals cannot both find the
+    /// conversation without it.
+    pub(super) fn say_refused_start(&self, persona_id: &str, error: String) -> String {
+        let resting = {
+            let _lifecycle = lock(&self.lifecycle);
+            !lock(&self.sessions).contains_key(persona_id)
+                && lock(&self.resting).get(persona_id).is_some_and(|info| {
+                    info.state == SessionState::Stopped
+                        && info.error.as_deref() == Some(error.as_str())
+                })
+        };
+        if !resting {
+            return error;
+        }
+        let text = match self.persona(persona_id) {
+            Ok(persona) => format!("{} did not start: {error}", persona.name),
+            Err(_) => error.clone(),
+        };
+        let said = self
+            .tape(persona_id)
+            .last()
+            .is_some_and(|last| last["kind"] == "notice" && last["text"] == text.as_str());
+        if !said {
+            self.write(
+                persona_id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Error,
+                    text,
+                },
+            );
+        }
+        error
     }
 
     /// This teammate's start gate, made the first time anyone starts it.
@@ -86,11 +156,12 @@ impl Room {
         self: &Arc<Self>,
         persona_id: &str,
         capability: CapabilityLease,
+        quiet_inbox: bool,
     ) -> Result<SessionInfo, String> {
         {
             let _lifecycle = lock(&self.lifecycle);
             if !lock(&self.sessions).contains_key(persona_id) {
-                self.rest_as(persona_id, SessionState::Starting, None);
+                self.rest_as(persona_id, SessionState::Starting, None, quiet_inbox);
             }
         }
         // However this ends, `Starting` does not outlive it: a start dropped
@@ -99,7 +170,16 @@ impl Room {
             room: self.clone(),
             persona_id: persona_id.to_string(),
         };
-        let started = self.start_now_inner(persona_id, capability).await;
+        // Traced on the heap, so the start's future is no larger untraced.
+        let started = if send_trace::on() {
+            Box::pin(send_trace::start(
+                persona_id,
+                self.start_now_inner(persona_id, capability),
+            ))
+            .await
+        } else {
+            self.start_now_inner(persona_id, capability).await
+        };
         if let Err(error) = &started {
             self.end_starting(persona_id, Some(error.clone()));
         }
@@ -116,7 +196,7 @@ impl Room {
             .get(persona_id)
             .is_some_and(|info| info.state == SessionState::Starting);
         if starting && !lock(&self.sessions).contains_key(persona_id) {
-            self.rest_as(persona_id, SessionState::Stopped, error);
+            self.rest_as(persona_id, SessionState::Stopped, error, false);
         }
     }
 
@@ -127,7 +207,7 @@ impl Room {
     ) -> Result<SessionInfo, String> {
         let _working = self.working()?;
         capability.check()?;
-        let persona = self.persona(persona_id)?;
+        let persona = self.with_received(self.persona(persona_id)?);
         capability.check()?;
         let mut agent = self
             .thread_agent(agent::Opening {
@@ -143,14 +223,15 @@ impl Room {
         let driver = agent.driver.clone();
         let has_computer = agent.computer;
         let reported = agent.started.clone();
-        let (info_updates, unprompted, subagents, wakes) = match agent.watches.take() {
+        let (info_updates, unprompted, asides, subagents, wakes) = match agent.watches.take() {
             Some(watches) => (
                 watches.info,
                 watches.unprompted,
+                watches.asides,
                 watches.subagents,
                 watches.wakes,
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         };
         let mut info = idle_info(&persona.id);
         info.state = if driver.startup_failure().is_some() {
@@ -197,7 +278,9 @@ impl Room {
             info: Mutex::new(info.clone()),
             turns: Mutex::new(Turns::default()),
             rebuild_for_sign_in: std::sync::atomic::AtomicBool::new(false),
+            next_chapter: Mutex::new(None),
             cut: Mutex::new(None),
+            pick_up: Mutex::default(),
             input_ready: Notify::new(),
             pending_reply: Mutex::new(None),
             pending_posts: Mutex::new(Vec::new()),
@@ -232,8 +315,11 @@ impl Room {
         if let Some(unprompted) = unprompted {
             self.watch_unprompted(&session, unprompted);
         }
+        if let Some(asides) = asides {
+            self.watch_asides(&session, asides);
+        }
         if let Some(subagents) = subagents {
-            self.watch_subagents(persona.id.clone(), subagents);
+            self.watch_subagents(persona.id.clone(), ThreadId::dm(&persona.id), subagents);
         }
         if let Some(wakes) = wakes {
             self.watch_wakes(&session, wakes);
@@ -259,6 +345,7 @@ impl Room {
                 },
             );
         }
+        send_trace::step("started");
         Ok(info)
     }
 
@@ -278,7 +365,6 @@ impl Room {
                 self.revoke_session(session);
             }
         }
-        self.peers.expire_grants(persona_id);
         self.drop_sides(persona_id);
         self.let_go_of_jobs(Some(persona_id));
         self.revoke_exchanges(persona_id);
@@ -327,7 +413,6 @@ impl Room {
         for persona_id in &roster_ids {
             self.revoke_exchanges(persona_id);
         }
-        self.peers.expire_all_grants();
         self.drop_all_sides();
         self.let_go_of_jobs(None);
         self.settle_all_collaboration();
@@ -339,12 +424,14 @@ impl Room {
     }
 
     /// A deleted teammate: its own session stopped, with the collaboration
-    /// grants it held or was given, its start gate let go, and its desk
-    /// browser closed with its web storage wiped, because nothing should wait
-    /// behind — or be kept for — an id that names nobody any more.
+    /// grants it held or was given, its start gate let go, its desk shell's
+    /// grants taken back, and its desk browser closed with its web storage
+    /// wiped, because nothing should wait behind — or be kept for — an id
+    /// that names nobody any more.
     pub fn forget(&self, persona_id: &str) {
         let _ = self.stop(persona_id);
         self.browser_forget(persona_id);
+        self.forget_desk_shell(persona_id);
         super::consent::forget(&self.log, persona_id);
         lock(&self.capabilities).remove(persona_id);
         lock(&self.starts).remove(persona_id);
@@ -371,7 +458,10 @@ impl Room {
     /// teammate's requests hold of it as well, which a chapter's swap leaves
     /// standing.
     fn stop_session(&self, persona_id: &str) {
-        self.stop_with_capability(persona_id);
+        // A restart a change owed it is called off with it, where the
+        // session is taken out (see `swap_out_unless_claimed`).
+        self.swap_out_unless_claimed(persona_id, false, true, None)
+            .expect("a swap that waits for no one is made");
         self.capability_epoch(persona_id).stop();
         self.revoke_exchanges(persona_id);
     }
@@ -385,27 +475,44 @@ impl Room {
     /// stopping the old session, so a later stop also cancels a replacement
     /// that has not reached its first await yet.
     pub(super) fn stop_with_capability(&self, persona_id: &str) -> CapabilityLease {
-        self.swap_out(persona_id).0
-    }
-
-    /// [`Self::stop_with_capability`], and whether a session was running.
-    fn swap_out(&self, persona_id: &str) -> (CapabilityLease, bool) {
-        self.swap_out_unless_claimed(persona_id, false)
+        self.swap_out_unless_claimed(persona_id, false, false, None)
             .expect("a swap that waits for no one is made")
+            .0
     }
 
-    /// [`Self::swap_out`], and with `unless_claimed`, refused (`None`, nothing
-    /// touched) while a message has claimed the session's turn. The claim is
-    /// looked at where the session is taken out of the map, with its turns
-    /// locked, so none can be claimed between the look and the swap.
-    fn swap_out_unless_claimed(
+    /// [`Self::stop_with_capability`], and the session taken out, if one was
+    /// running. With `unless_claimed`, refused (`None`, nothing touched)
+    /// while a message has claimed the session's turn. The claim is looked at
+    /// where the session is taken out of the map, with its turns locked, so
+    /// none can be claimed between the look and the swap. With `only`,
+    /// refused the same way unless that session is the one running: a swap
+    /// owed to one session is never made on another, or on none.
+    ///
+    /// With `stopped`, the person's stop: a restart a change owed the
+    /// teammate ([`Self::reattach_open`]) is called off in the same critical
+    /// section that takes the session out. That reattach reads the session
+    /// and sets its mark under this lock too, so it either ran before, and
+    /// its mark is cleared here with its lease ended, or runs after, and
+    /// finds no session and no mark. Cleared anywhere else, a stop landing
+    /// between its two steps would leave a mark behind, and the next
+    /// unrelated change would start a teammate the person stopped.
+    pub(super) fn swap_out_unless_claimed(
         &self,
         persona_id: &str,
         unless_claimed: bool,
-    ) -> Option<(CapabilityLease, bool)> {
+        stopped: bool,
+        only: Option<&Arc<Session>>,
+    ) -> Option<(CapabilityLease, Option<Arc<Session>>)> {
         let (session, capability) = {
             let _lifecycle = lock(&self.lifecycle);
             let mut sessions = lock(&self.sessions);
+            if only.is_some_and(|only| {
+                !sessions
+                    .get(persona_id)
+                    .is_some_and(|running| Arc::ptr_eq(running, only))
+            }) {
+                return None;
+            }
             if unless_claimed
                 && sessions
                     .get(persona_id)
@@ -417,9 +524,11 @@ impl Room {
             // is not reopened by the swap.
             let epoch = self.capability_epoch(persona_id);
             epoch.replace_session();
+            if stopped {
+                lock(&self.restarts_owed).remove(persona_id);
+            }
             (sessions.remove(persona_id), epoch.lease())
         };
-        self.peers.expire_grants(persona_id);
         let Some(session) = session else {
             self.settle_collaboration(persona_id);
             self.settle_permissions(persona_id);
@@ -430,9 +539,9 @@ impl Room {
                 .get(persona_id)
                 .is_some_and(|info| info.state == SessionState::Starting);
             if starting && !lock(&self.sessions).contains_key(persona_id) {
-                self.rest_as(persona_id, SessionState::Stopped, None);
+                self.rest_as(persona_id, SessionState::Stopped, None, false);
             }
-            return Some((capability, false));
+            return Some((capability, None));
         };
         lock(&session.turns).waiting.clear();
         session.driver.invalidate();
@@ -441,9 +550,9 @@ impl Room {
         self.computers.mark_idle(persona_id, now_ms());
         let _lifecycle = lock(&self.lifecycle);
         if !lock(&self.sessions).contains_key(persona_id) {
-            self.rest_as(persona_id, SessionState::Stopped, None);
+            self.rest_as(persona_id, SessionState::Stopped, None, false);
         }
-        Some((capability, true))
+        Some((capability, Some(session)))
     }
 
     /// Rebuilds a live session from the teammate's current record, so a change
@@ -457,35 +566,131 @@ impl Room {
         let _working = self.working()?;
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "reattach");
         self.reattach_held(persona_id).await
     }
 
     /// [`Self::reattach`] for a caller already holding the start gate.
     pub(super) async fn reattach_held(self: &Arc<Self>, persona_id: &str) -> Result<(), String> {
-        let capability = {
-            // Already behind the start gate, so taking the policy lock here
-            // keeps the one order `start_gate -> policy_update_lock`. It also
-            // makes this wait for any policy update in flight to finish its
-            // own invalidate and durable append before the epoch is activated
-            // and the log is read to start: a change half-written cannot be
-            // started on. A second policy update arriving while this waits
-            // invalidates under the lock and quarantines the epoch again, for
-            // the reattach that update will run.
-            let policy_gate = self.policy_update_lock();
-            let _policy_held = policy_gate.lock().await;
-            // The wire invalidates before appending. Repeating it also gives
-            // direct callers the same stale-driver boundary.
-            self.invalidate(persona_id)?;
-            let _lifecycle = lock(&self.lifecycle);
-            let was_running = lock(&self.sessions).remove(persona_id).is_some();
-            if was_running {
-                self.rest_as(persona_id, SessionState::Stopped, None);
+        let capability = self.reattach_open(persona_id).await?;
+        self.reattach_finish(persona_id, capability)
+            .await
+            .map_err(|not_back| not_back.error)
+    }
+
+    /// [`Self::reattach`] on a task of its own, for the wire, which tells the
+    /// person their change is saved without waiting for the teammate to come
+    /// back: a computer turned on is made, started and checked inside the
+    /// restart, and a harness can take a minute to answer, far past what a
+    /// phone waits for. The caller has already revoked and written the change
+    /// (`wire/commands/persona.rs`), which is what the answer stands on.
+    ///
+    /// Answers once the restart is placed behind the teammate's start gate.
+    /// Found free, the gate is taken and the epoch the change closed is
+    /// opened again before this answers, so a start asked for after the
+    /// answer is not refused as revoked; found held, the restart waits in the
+    /// gate's queue. The gate is fair either way, so whatever takes it after
+    /// the answer (a message, a start, the next change's restart) comes after
+    /// this restart and finds the session it brought up. The work lease is
+    /// taken here, so a room preparing to restart refuses the change's
+    /// restart now, in the answer, and the task holds the room's restart off
+    /// until it is done.
+    ///
+    /// A restart that does not bring the teammate back is told on the
+    /// teammate itself ([`Self::say_restart_failed`]), never only here.
+    pub async fn reattach_soon(self: &Arc<Self>, persona_id: &str) -> Result<(), String> {
+        let working = self.working()?;
+        let gate = self.start_gate(persona_id);
+        let (placed, answer) = oneshot::channel::<()>();
+        let room = self.clone();
+        let persona_id = persona_id.to_string();
+        tokio::spawn(async move {
+            let _working = working;
+            let mut queued = std::pin::pin!(gate.lock_owned());
+            // One poll takes the gate or a place in its queue. This must
+            // stay the task's first await: tokio's acquire checks the
+            // task's cooperative budget before it queues, and with the
+            // budget spent it answers Pending with no place in line.
+            let at_once =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(queued.as_mut().poll(cx))).await;
+            let (_held, opened) = match at_once {
+                std::task::Poll::Ready(held) => {
+                    send_trace::holding(&persona_id, "restart after a change");
+                    let opened = room.reattach_open(&persona_id).await;
+                    let _ = placed.send(());
+                    (held, opened)
+                }
+                std::task::Poll::Pending => {
+                    let _ = placed.send(());
+                    let held = queued.await;
+                    send_trace::holding(&persona_id, "restart after a change");
+                    (held, room.reattach_open(&persona_id).await)
+                }
+            };
+            let settled = match opened {
+                Ok(capability) => room.reattach_finish(&persona_id, capability).await,
+                Err(error) => Err(NotBack {
+                    error,
+                    superseded: false,
+                }),
+            };
+            if let Err(not_back) = settled {
+                room.say_restart_failed(&persona_id, &not_back);
             }
-            let epoch = self.capability_epoch(persona_id);
-            epoch.activate();
-            self.schedule_changed.notify_one();
-            was_running.then(|| epoch.lease())
-        };
+        });
+        // The task's end, before it placed itself, is the runtime shutting
+        // down, and there is nobody left to answer.
+        let _ = answer.await;
+        Ok(())
+    }
+
+    /// The first half of a reattach, behind the start gate: the old session
+    /// out and the teammate's authority opened again on the record as it is
+    /// now. Answers the authority to start the teammate again on, when it was
+    /// running or a reattach before this one was bringing it up.
+    async fn reattach_open(
+        self: &Arc<Self>,
+        persona_id: &str,
+    ) -> Result<Option<CapabilityLease>, String> {
+        // Already behind the start gate, so taking the policy lock here
+        // keeps the one order `start_gate -> policy_update_lock`. It also
+        // makes this wait for any policy update in flight to finish its
+        // own invalidate and durable append before the epoch is activated
+        // and the log is read to start: a change half-written cannot be
+        // started on. A second policy update arriving while this waits
+        // invalidates under the lock and quarantines the epoch again, for
+        // the reattach that update will run.
+        let policy_gate = self.policy_update_lock();
+        let _policy_held = policy_gate.lock().await;
+        // The wire invalidates before appending. Repeating it also gives
+        // direct callers the same stale-driver boundary.
+        self.invalidate(persona_id)?;
+        let _lifecycle = lock(&self.lifecycle);
+        let was_running = lock(&self.sessions).remove(persona_id).is_some();
+        if was_running {
+            self.rest_as(persona_id, SessionState::Stopped, None, false);
+        }
+        // A reattach before this one whose start this change revoked: the
+        // teammate was coming back up, and still should.
+        let owed = lock(&self.restarts_owed).remove(persona_id);
+        let restart = was_running || owed;
+        if restart {
+            lock(&self.restarts_owed).insert(persona_id.to_string());
+        }
+        let epoch = self.capability_epoch(persona_id);
+        epoch.activate();
+        self.schedule_changed.notify_one();
+        Ok(restart.then(|| epoch.lease()))
+    }
+
+    /// The second half, still behind the start gate: the browser and the
+    /// shared cookies follow the computer, and the teammate is started again
+    /// when it was up.
+    async fn reattach_finish(
+        self: &Arc<Self>,
+        persona_id: &str,
+        capability: Option<CapabilityLease>,
+    ) -> Result<(), NotBack> {
         // A computer turned on takes its browser's place: the desk browser
         // closes, keeping its storage for when the computer is turned off.
         if self
@@ -499,7 +704,64 @@ impl Room {
         let Some(capability) = capability else {
             return Ok(());
         };
-        self.start_again(persona_id, capability).await
+        match self.start_again(persona_id, capability.clone()).await {
+            Ok(()) => {
+                lock(&self.restarts_owed).remove(persona_id);
+                Ok(())
+            }
+            // Ended by someone else: the person's stop, which took the mark
+            // away, or a later change, whose reattach finds it and starts
+            // the teammate again. Either way the mark is theirs to settle.
+            Err(error) if !capability.is_current() => Err(NotBack {
+                error,
+                superseded: true,
+            }),
+            Err(error) => {
+                lock(&self.restarts_owed).remove(persona_id);
+                Err(NotBack {
+                    error,
+                    superseded: false,
+                })
+            }
+        }
+    }
+
+    /// A restart nobody waits on did not bring the teammate back, and the
+    /// person is told where a failed start is told: the teammate's session
+    /// says it stopped, and why. A start that failed has said so already
+    /// (`start_now`); anything before the start is said here. A restart a
+    /// stop or a later change ended is not a failure: the person stopped it,
+    /// or the next restart is under way.
+    ///
+    /// This is the one place a detached restart's failure lands, so a notice
+    /// on the teammate's conversation (the refused-start notice) is written
+    /// from here when that lands.
+    fn say_restart_failed(&self, persona_id: &str, not_back: &NotBack) {
+        if not_back.superseded || self.persona(persona_id).is_err() {
+            return;
+        }
+        eprintln!(
+            "{persona_id} did not come back after its change: {}",
+            not_back.error
+        );
+        {
+            let _lifecycle = lock(&self.lifecycle);
+            let told = lock(&self.resting)
+                .get(persona_id)
+                .is_some_and(|info| info.error.is_some());
+            if !told && !lock(&self.sessions).contains_key(persona_id) {
+                self.rest_as(
+                    persona_id,
+                    SessionState::Stopped,
+                    Some(not_back.error.clone()),
+                    false,
+                );
+            }
+        }
+        // The person was told the change is saved and is not watching a
+        // band, least of all on a phone: said on the conversation too, when
+        // this is what the teammate rests with.
+        self.say_refused_start(persona_id, not_back.error.clone());
     }
 
     /// Rebuilds a running main session from the teammate's current record
@@ -512,6 +774,7 @@ impl Room {
         let _working = self.working()?;
         let gate = self.start_gate(persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(persona_id, "rebuild");
         self.rebuild_held(persona_id).await
     }
 
@@ -531,13 +794,17 @@ impl Room {
         self: &Arc<Self>,
         persona_id: &str,
     ) -> Result<Rebuilt, String> {
-        let Some((capability, was_running)) = self.swap_out_unless_claimed(persona_id, true) else {
+        let Some((capability, taken)) = self.swap_out_unless_claimed(persona_id, true, false, None)
+        else {
             return Ok(Rebuilt::Claimed);
         };
-        if !was_running {
+        let Some(taken) = taken else {
             return Ok(Rebuilt::Absent);
-        }
-        self.start_again(persona_id, capability).await?;
+        };
+        // A rebuild that comes first makes the chapter swap the session was owed.
+        let next = lock(&taken.next_chapter).take().unwrap_or_default();
+        self.start_in_next_chapter(persona_id, capability, next)
+            .await?;
         Ok(Rebuilt::Done)
     }
 
@@ -550,7 +817,9 @@ impl Room {
         capability: CapabilityLease,
     ) -> Result<(), String> {
         // `start_now` leaves the teammate stopped with the reason on a failure.
-        self.start_now(persona_id, capability).await.map(|_| ())
+        self.start_now(persona_id, capability, false)
+            .await
+            .map(|_| ())
     }
 
     /// A sign-in to an MCP server has completed. It adds reach the policies
@@ -590,6 +859,55 @@ impl Room {
         tokio::spawn(async move { room.rebuild_for_sign_in_now(&session).await });
     }
 
+    /// Makes the chapter swap a session was owed while its turn ran, now that
+    /// it is between turns (see [`Room::swap_chapter`]). Behind the start gate
+    /// like every swap; a session stopped, revoked or replaced meanwhile is
+    /// left alone, and one claimed again keeps the mark for its next rest.
+    pub(super) fn next_chapter_when_idle(self: &Arc<Self>, session: &Arc<Session>) {
+        if lock(&session.turns).running || lock(&session.next_chapter).is_none() {
+            return;
+        }
+        let Ok(working) = self.working() else {
+            return;
+        };
+        let room = self.clone();
+        let session = session.clone();
+        tokio::spawn(async move {
+            let _working = working;
+            let persona_id = session.persona_id.as_str();
+            let gate = room.start_gate(persona_id);
+            let _held = gate.lock().await;
+            send_trace::holding(persona_id, "chapter swap after a turn");
+            if lock(&session.next_chapter).is_none()
+                || !session.capability.is_current()
+                || !room.current_session(&session)
+            {
+                return;
+            }
+            #[cfg(test)]
+            let hold = lock(&room.owed_swap_hold).clone();
+            #[cfg(test)]
+            if let Some((reached, release)) = hold {
+                reached.add_permits(1);
+                release.acquire().await.expect("the hold closed").forget();
+            }
+            // This session's own swap: one stopped, replaced or claimed since the look is left alone.
+            let Some((capability, Some(taken))) =
+                room.swap_out_unless_claimed(persona_id, true, false, Some(&session))
+            else {
+                return;
+            };
+            let next = lock(&taken.next_chapter).take().unwrap_or_default();
+            // Lines are waiting on this start, so a refusal is said where they were said.
+            if let Err(error) = room
+                .start_in_next_chapter(persona_id, capability, next)
+                .await
+            {
+                room.say_refused_start(persona_id, error);
+            }
+        });
+    }
+
     /// The mark is spent only once the rebuild is done, or the session is one
     /// a rebuild is no use to (stopped, revoked, replaced, or failed to come
     /// back, in which case the start that follows connects with the sign-in).
@@ -600,6 +918,7 @@ impl Room {
         let room = self;
         let gate = room.start_gate(&session.persona_id);
         let _held = gate.lock().await;
+        send_trace::holding(&session.persona_id, "rebuild for a sign-in");
         if !session.rebuild_for_sign_in.load(SeqCst) || lock(&session.turns).running {
             return;
         }
@@ -635,6 +954,14 @@ impl Room {
         }
         first_error.map_or(Ok(()), Err)
     }
+}
+
+/// A reattach that did not bring its teammate back up.
+struct NotBack {
+    error: String,
+    /// Its start was ended by someone else: the person's stop, or a later
+    /// change whose own restart follows. Nothing for the person to be told.
+    superseded: bool,
 }
 
 /// What a rebuild did.

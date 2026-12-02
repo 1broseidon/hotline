@@ -622,13 +622,18 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	.error-line > summary {
+	.error-line > summary,
+	.error-line > .error-line-row {
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
 		padding: 3px 0;
 		cursor: pointer;
 		list-style: none;
+	}
+	/* A refusal that says all it has on its line opens nothing. */
+	.error-line > .error-line-row {
+		cursor: auto;
 	}
 	.error-line > summary::-webkit-details-marker {
 		display: none;
@@ -873,6 +878,47 @@
 	/* The size's leading space would collapse at a flex item's edge: "name · size", not "name· size". */
 	.picture-caption > .shrink-0 {
 		white-space: pre;
+	}
+
+	/* ---------------------------------------------------------- inbox
+	 * An item a teammate sent, as a link row: the tray in the accent where
+	 * the dot stands, the title in the ink, and where it stands now. */
+	.inbox-row-mark {
+		width: 14px;
+		height: 14px;
+		flex-shrink: 0;
+		color: var(--accent-ink);
+	}
+	.link-row[data-kind="inbox"] .link-row-title,
+	.link-row[data-inbox] .link-row-title {
+		font-weight: 600;
+		color: var(--ink);
+	}
+	/* What prompted a card: a plain quiet row over it, the tray in grey,
+	 * nothing in the accent or the bold of a row of the teammate's own. */
+	.link-row[data-kind="inbox-from"] {
+		margin-bottom: 4px;
+	}
+	.link-row[data-kind="inbox-from"] .inbox-row-mark {
+		color: var(--ink-4);
+	}
+	/* What started a chapter the person did not, under its rule: as quiet
+	 * as what prompted a card, whom it was from kept whole and the title
+	 * cut short instead. */
+	.link-row[data-kind="chapter-origin"] .inbox-row-mark {
+		color: var(--ink-4);
+	}
+	.link-row[data-kind="chapter-origin"] .link-row-outcome {
+		flex-shrink: 0;
+	}
+	/* What a turn sent, as a row of its path: quiet, the title in plain
+	 * weight and the tray in grey. */
+	.link-row[data-quiet] .link-row-title {
+		font-weight: 400;
+		color: var(--ink-2);
+	}
+	.link-row[data-quiet] .inbox-row-mark {
+		color: var(--ink-4);
 	}
 }
 

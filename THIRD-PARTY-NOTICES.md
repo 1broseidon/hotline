@@ -35,18 +35,34 @@ license beside a copy. The rest:
 | License | Crates | What it obliges |
 |---|---|---|
 | Apache-2.0 WITH LLVM-exception | rustix, cap-std, wasi, wit-bindgen and their families | As Apache-2.0 |
-| BSD-1-, BSD-2-, BSD-3-Clause | fiat-crypto; zerocopy, serial2; brotli, curve25519-dalek, encoding_rs, subtle, zstd, aws-lc-sys, opusic-sys and others | Keep the copyright and license |
+| BSD-1-, BSD-2-, BSD-3-Clause | fiat-crypto; zerocopy, serial2; brotli, curve25519-dalek, encoding_rs, subtle, zstd, aws-lc-sys, opusic-sys, tiny-skia and others | Keep the copyright and license |
 | ISC | ring, rustls, rustls-webpki, aws-lc-rs, libloading, untrusted | Keep the copyright and license |
 | Zlib | miniz_oxide, zlib-rs, bytemuck, foldhash, the objc2 crates | Do not misrepresent the origin |
 | BSL-1.0 | clipboard-win, error-code | Keep the license with source copies |
 | Unicode-3.0 | the icu crates, unicode-ident, zerovec, yoke, litemap | Keep the copyright and license |
 | bzip2-1.0.6 | libbz2-rs-sys | Keep the copyright and license |
-| 0BSD, CC0-1.0, MIT-0, Unlicense | adler2; dunce, constant_time_eq, ppmd-rust; aws-lc-sys; memchr, walkdir, ignore, the grep crates | Nothing |
+| 0BSD, CC0-1.0, MIT-0, Unlicense | adler2; dunce, constant_time_eq, ppmd-rust; aws-lc-sys, borrow-or-share; memchr, walkdir, ignore, the grep crates | Nothing |
+| MIT AND CC0-1.0, by part | dicebear-styles | See DiceBear's styles |
 | CDLA-Permissive-2.0 | webpki-roots, webpki-root-certs (the Mozilla root certificates, as data) | Keep the license text with the data |
 | MPL-2.0 | cssparser, selectors, dtoa-short, option-ext, symphonia and its codecs | A changed MPL file is published with its source. Hotline changes none |
 
 r-efi also offers LGPL-2.1-or-later, as an alternative to MIT and
 Apache-2.0; the gate passes it on those.
+
+### DiceBear's styles
+
+A teammate's face drawn on the desk comes from dicebear-core (MIT,
+Florian Körner) and the style definitions in dicebear-styles, both pinned
+release candidates. dicebear-styles declares no license field: its
+`LICENSE.md` puts the code that ships the styles under MIT and gives each
+style its own license, from CC0 1.0 to CC BY 4.0 and the Avataaars and
+Bottts terms. Each style is a cargo feature, and hotline-core enables only
+three whose artwork is CC0 1.0 (Moods, Pixelbot, Sprouts), so a face needs
+no credit where it is shown. `deny.toml` reads the crate as
+`MIT AND CC0-1.0`, pinned to this version and its `LICENSE.md`; a test in
+`crates/hotline-core/src/session/avatar/face/tests.rs` fails if a style it
+draws names any license but CC0 1.0. Enabling another style means reading
+its row in that file first.
 
 ## Window packages
 
@@ -119,3 +135,35 @@ The models are downloaded from the sherpa-onnx releases when their owner
 installs one, and the window credits each with its license
 (`crates/hotline-voice/src/speech/local/install.rs`): Parakeet under
 CC BY 4.0, Whisper and Moonshine under MIT.
+
+## The desk's voice
+
+The desk's own text to speech is Gradium's Phonon, run in the process by
+crates linked like any other (none on aarch64 Linux, where they do not
+build; see `crates/hotline-voice/Cargo.toml`):
+
+| Crate | License | From |
+|---|---|---|
+| ptts 0.7.1 | MIT OR Apache-2.0 | Gradium (`gradium-ai/xn-ptts`) |
+| xn 0.2.14 | MIT OR Apache-2.0 | Laurent Mazare (`LaurentMazare/xn`) |
+| xn-gemm 0.20 and its kernels, pulp 0.22 | MIT | Gradium's fork of Sarah Quiñones's gemm, and her pulp |
+| tokenizers 0.23 | Apache-2.0 | Hugging Face |
+| ebur128 0.1 | MIT | Sebastian Dröge |
+
+The model is not in a release. When its owner downloads it, the desk takes
+these files, each pinned by size and SHA-256 at one commit
+(`crates/hotline-voice/src/speech/local/voice.rs`), and the window credits
+them with their license:
+
+| What | License | From |
+|---|---|---|
+| Phonon 31M English: `config.json`, `tokenizer.json`, `model.q8.gguf` | Apache-2.0 | `huggingface.co/gradium/phonon-31m-en` at `8f7a37c9` |
+| Six voices: Hadley, Delia, Pippa, Preston, Trevor, Edwin | Apache-2.0 | `huggingface.co/gradium/phonon-voices` at `0ee17205` |
+
+Phonon is made by Gradium and, as its model card says, builds on Kyutai's
+Pocket TTS and Kyutai's Mimi audio codec. Apache-2.0 asks that the license
+and any NOTICE go with a copy; the repositories carry no NOTICE, and the
+desk keeps the files unmodified. Only the 31M English model is offered:
+Phonon's 40M models, in English and other languages, are CC BY-NC 4.0,
+which does not allow commercial use, and the desk neither downloads nor
+names them.

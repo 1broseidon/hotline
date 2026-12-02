@@ -108,35 +108,25 @@ side-thread pane reuses. On the phone it is one hook and one sheet in place of
 
 ## Kinds as policy
 
-| | DM | Side (work thread) | Pair (ask) | Call | Run | Job |
+| | DM | Side (work thread) | Pair (before the inbox) | Call | Run | Job |
 | --- | --- | --- | --- | --- | --- | --- |
-| Parent | — | DM, and the opener's DM when a teammate opened it; also the pair when a question opened it | both DMs | DM | DM | DM, listed with the teammate's jobs rather than drawn on it |
-| Agent | main session | the teammate's own agent, full tools | none: a question is answered in the target's own threads, its DM when idle, else a work thread of its own seeded with the index and recent asides, or the thread the question names | Turn by turn: the teammate on the shared work-thread occupant; live front delegation waits for S6 | a clone of the home agent, the reading tools | a clone of the home agent, the home thread's tools but the chapter moves, `react`, `open_link` and scheduling; built per firing from its running note |
+| Parent | — | DM, and the opener's DM when a colleague's item opened it | both DMs | DM | DM | DM, listed with the teammate's jobs rather than drawn on it |
+| Agent | main session | the teammate's own agent, full tools | none: nothing is written to a pair now; teammates reach each other through their inbox | Turn by turn: the teammate on the shared work-thread occupant; live front delegation waits for S6 | a clone of the home agent, the reading tools | a clone of the home agent, the home thread's tools but the chapter moves, `react`, `open_link` and scheduling; built per firing from its running note |
 | Lease | the teammate's | the teammate's; the computer through an exclusive lease | none of its own: each request holds both teammates' lasting leases, and the turn answering it runs under its thread's | the teammate’s own lease, including the exclusive computer lease | scoped child of the asking session's; the same computer lease | scoped child of the teammate's, revoked when its agent is let go of; the same computer lease |
-| Idle | chapters (setting) | park at 3 h; a thread a question opened closes with its answer | nothing to park | voice detaches at 10 min; thread parks after the closing note, at least 30 s after hang-up | ends with the run | park after each firing; a person's turn parks at 10 min |
-| Restart | resume | park | a question whose turn never began is handed over again; one cut mid-turn fails, to inspect before retrying | park, transcript and binding kept | cancel | park; what came back and was not yet heard is handed over again, or to the DM once the job has ended |
-| Limit | one | three live per teammate, park the idlest; a handoff queues when all are mid-turn | none per pair; the brake counts every request and reply | one live call agent per teammate | job limits | one firing at a time; an overlapping one is skipped and said |
-| Cards | person | person, pushed; `request_human` lands here | none: a card is raised in the thread answering | person, on the thread | expire | person, pushed, `thread.answer`; `request_human` lands here |
+| Idle | chapters (setting) | park at 3 h; a thread a taken item opened closes with its result | nothing to park | voice detaches at 10 min; thread parks after the closing note, at least 30 s after hang-up | ends with the run | park after each firing; a person's turn parks at 10 min |
+| Restart | resume | park | an ask from before the inbox still open ends as unanswered, its sender told by Hotline's notice in its inbox | park, transcript and binding kept | cancel | park; what came back and was not yet heard is handed over again, or to the DM once the job has ended |
+| Limit | one | three live per teammate, park the idlest; taken work queues when all are mid-turn | none per pair; the brake counts every inbox item and reply between the two | one live call agent per teammate | job limits | one firing at a time; an overlapping one is skipped and said |
+| Cards | person | person, pushed; `request_human` lands here | none | person, on the thread | expire | person, pushed, `thread.answer`; `request_human` lands here |
 | Search | indexed | indexed | indexed under both teammates | indexed | indexed | indexed as written |
 | Thread index | each turn, whole or "unchanged" | each turn, whole or "unchanged" | none: no turns of its own | each turn, as a work thread | its parent's line and the asides about it | its parent's line and the asides about it |
 
-A handoff is a side thread: opened by a teammate instead of the person, with the
-sender as its opener. Its result returns to the opener as a delivery. A later
-handoff from the same opener that names the thread (`message_teammate`'s
-`thread`) continues it rather than opening another, and an ask that names it
-is answered there by the teammate doing the work, without closing it.
-
-An ask goes where the memory is (decision 1 of
-`design/thread-awareness.md`). The recipient's main conversation answers it
-when idle, as a turn of its own that takes in nothing the person says. While
-that conversation is busy, a work thread of the recipient's answers at once:
-it is opened for the question alone, with no opener and `askedIn` naming the
-pair on its link (which is written on the pair's thread too), seeded as any
-work thread is with the DM's tail and told the asides the teammate was left
-lately, and it closes with its answer and leaves the DM a `note` aside,
-"Answered Ada for you: …". A question a handed-over thread asks the teammate
-that handed it over reaches the conversation that did, by the handoff's reply
-route, with no card while the delegation stands.
+Teammates reach each other through their inbox
+([design/agent-inbox.md](design/agent-inbox.md)), which is no thread: items
+are kept on the receiver's stream, and each teammate's turns open with the
+inbox section of their thread index. Work a teammate takes from its inbox is
+a side thread: opened for the receiver by its own `update_inbox`, with the
+item's sender as its opener. Its result returns to the sender's inbox as an
+item that answers the one taken. No chat opens between two teammates.
 
 Chapters stay specific to the DM. A side thread long enough to need chapters
 should become a teammate.
@@ -154,14 +144,18 @@ The stream files stay where they are, and no history is migrated:
 | Call | `calls/<id>.jsonl` (new) |
 | Job | `jobs/<id>.jsonl`, under the job's id on the room stream (new) |
 
-A teammate's asides, `asides/<id>.jsonl`, are a stream of the teammate's but
-no thread: what its threads and colleagues left it, heard at the start of its
-next turn in a thread ([sessions.md](sessions.md#asides)). The line an aside
-leaves on the thread it was said in is an `aside` event of that thread. The
-files a message carries wait in `files-between/<request id>/` on the desk
-until it is let in, and are then copied into the recipient's working
-directory ([sessions.md](sessions.md#files-between-teammates)); no thread
-holds them.
+A teammate's inbox, `inbox/<id>.jsonl`, is a stream of the teammate's but no
+thread: the items sent to it, each written again under its id as it moves
+([sessions.md](sessions.md#the-inbox)). An item sent leaves an `inbox_sent`
+line on the thread it was sent from, and each sort an `inbox_sorted` line on
+the receiver's DM. A teammate's asides, `asides/<id>.jsonl`, are likewise a
+stream and no thread: what an inbound source left it, heard at the start of
+its next turn in a thread ([sessions.md](sessions.md#asides)). The files an
+item carries wait in `files-between/inbox-<item id>/` on the desk until the
+person's first-contact card lets it in, and are then copied into the
+recipient's received folder on the desk, `received/<recipient>/<sender>/`,
+which it may read and not change
+([sessions.md](sessions.md#files-between-teammates)); no thread holds them.
 
 The thread records themselves (state, binding, title, note) live where each
 kind keeps them today: the marker line, the sidecar, the persona record. They
@@ -248,8 +242,8 @@ Where this differs from the design above:
   DMs. A run's parent is found from the marker on the teammate's tape, since
   the run's own marker does not name its owner.
 - **A record's word is the state.** A side or run a dead process left `Live`
-  loads as `Live`, a pair is `Live` while its `exchange_pair` has a request
-  running, and a DM is always `Live`. The room's settle still parks the
+  loads as `Live`, a pair, a conversation two teammates had before the inbox,
+  is always `Parked`, kept to read, and a DM is always `Live`. The room's settle still parks the
   orphans. The store cannot tell a stopped DM from a running one.
 - **`write` takes the teammate too**: `write(thread, persona_id, event)`. A
   run's id does not say whose it is, and the index, the push and the roster row
@@ -443,7 +437,7 @@ Where this differs from the design above:
   `resume_chapter`, plus `archive_thread`. `request_human` raises its card in
   the thread, pushed with the thread's id; `send_file` and `generate_image`
   post their file to the chat, stamped `from` the thread (`Room::post`), and
-  leave a notice naming it there; `message_teammate` replies there. Schedules and loops stay with the
+  leave a notice naming it there; a reply to what it `send`s is heard there. Schedules and loops stay with the
   persona, and each fires on a job thread of its own.
 - **Cap.** `MAX_LIVE` is 3 live work threads per teammate, operator- and
   teammate-opened together; parked ones do not count. At the cap the idlest
@@ -650,7 +644,7 @@ has one hook and one view.
   `session.prompt` and `session.start`, not `thread.prompt`: it starts a session
   that is down and shows the line before the core writes it, and `thread.prompt`
   on a DM is that same command.
-- **One view.** `Dock.tsx`'s `ThreadView` renders every kind with `Transcript`
+- **One view.** `ThreadPage.tsx`'s `ThreadView`, in the conversation's place, renders every kind with `Transcript`
   and `Composer`; `powersOf(kind, state)` (in `dock.ts`) is the one place that
   says what a kind allows: a work thread has the composer, Loop in…, End thread
   (Archive, before epic-28's phase 6) and Continue, a pair, a run and a call are
@@ -660,13 +654,19 @@ has one hook and one view.
   (sessions.md, "Stop and Interrupt"). A work thread a teammate handed over has
   the same: Stop there ends the handoff for good, Interrupt leaves it to the
   person's next line, and End thread there ends the handoff too:
-  the brief is said whole in the opener's voice, the person's own lines are
-  drawn as theirs on the right, the thread's teammate's on the left under its
-  name as any colleague's are (the person is the one talking there, in
-  whichever teammate's pane it is open), and a bar above the message box names who handed it over,
-  says when the handoff no longer stands (`handoffEnded` on its row or link),
-  and leads to the opener's conversation. While its teammate waits on the
-  person, the bar and the composer give way to the one field they answer in.
+  one press on it, from All threads, the menu's tree, the rail or a
+  link in the chat, opens the thread itself in the conversation's place: the brief at the top, said whole
+  in the opener's voice, then the teammate's steps, words and cards as they
+  happen (`HandoffPane`), never a row that leads to the thread (George,
+  2026-11-21). Work taken from an inbox item reads the same, the brief under
+  Message with Open › to the item. The person's own lines are drawn as theirs,
+  the thread's teammate's under its name. Who handed it over is said once, in
+  the pane's head (From, To, and where answers go, or that the handoff has
+  ended: `handoffEnded` on its row or link); no bar over the message box says
+  it again. The message box sends into the thread whatever is above it. While
+  its teammate waits on the person, the composer gives way to the one field
+  they answer in. In a conversation a handoff's line is in the person's
+  terms, "Huck handed this to Juno · title", never "handed you".
   Whether a thread runs a turn is the word of the roster row of the teammate
   whose agent it is (`turnRunning`), so a handoff open in its sender's pane goes
   idle when the receiver's turn ends; a pair, which no roster row follows, is
@@ -691,7 +691,7 @@ has one hook and one view.
   dot, the title, what it is doing or what came of it, and no kind word, which
   stays where the person goes for detail: the opened thread's header and the
   Threads list; `linkLine`, kind and all, is its accessible name) with an Open
-  that opens the thread in the dock; the
+  that opens the thread in the conversation's place; the
   `side`, `subagent` and `call` cases draw nothing, since a `threads2` socket is
   sent a link even for one written long ago. A run's link (a subagent, which
   the window calls a helper, or a command a harness left running) has no row
@@ -701,22 +701,19 @@ has one hook and one view.
   `helpers` entry, "Started 4 helpers", each command a `command` entry, and
   a completed tool step said in the `subagent` or `command` group is dropped
   when the turn has a helper's or a command's entry to stand for it), and the
-  pane opens it from there with Back to the path (`DockState` holds the
-  thread open over the turn's `work`). One written while the DM had no turn
+  path, a page of the conversation's menu, opens it from there in the
+  conversation's place while the path stays in the menu. One written while the DM had no turn
   open, by a work thread's turn, stays a line of its own that nothing draws,
   reached from the Threads list. A failed one marks the line under the
   reply (`failedRuns`). A search hit on a run's link, like one on a step or
   an outcome, lands on its turn's line under the reply. The tape and the
   wire are unchanged: the phone still reads each link. A `peer` marker and a delivery still
-  open the pair they name, in the dock. The rows of the composer's threads
-  panel (its "2 threads ›" count is the Threads list's Live group, read from
-  the same `thread.list` rows and roster by the same `listItems` and `filtered`
-  rule: `liveThreads.ts`, `threadRows.ts`; its All threads row opens the
-  list; a pair is live there while the roster rows of both its teammates
-  carry its key in `workingPairs`, which the core sends again whenever the
-  pair's `exchange_pair` record moves, since a pair has no agent of its own
-  to follow), the More menu's Threads entry and its Start a side thread all open
-  the dock. The band's side-thread chips and the rail's nested subagent rows
+  open the pair they name, in the conversation's place. The menu key's count
+  is the Threads list's Live group, read from the same `thread.list` rows and
+  roster by the same `listItems` rule (`menu.ts` `menuThreads`,
+  `threadRows.ts`), and the menu's tree is what is going now (a pair, a
+  conversation two teammates had before the inbox, is never live); its All
+  threads row opens the list as a page of the menu. The band's side-thread chips and the rail's nested subagent rows
   are gone (desk-threads mockup, 2026-11-12): an idle work thread is reached
   from its link row or the list. That
   last is `thread.open` with no text: the thread opens untitled and idle, and
@@ -724,7 +721,8 @@ has one hook and one view.
 - **Not done.** `search.thread` hits are chapters and messages with no thread in
   them, so there is nothing to open: search stays on the tape. `park` is a verb the
   window does not offer (a thread parks itself, and saying something unparks it).
-  The inspector's Threads list is still `peers.list`, opening a pair in the dock.
+  (The inspector's Threads list of pairs was removed with the inbox, task-456:
+  old pairs are in the pane's Threads list.)
   `xthread:` and `exchange-paused:` are still markers, as phase 8 left them.
 
 **Review fixes** (after the phase 9 review). Computer calls: a call queued for
@@ -826,8 +824,9 @@ cross a link as their own delivery under the receiving desk's grant, a
 handed-over thread's notes reach a sender on another desk the same way, its
 question back reaches that sender with no card while the handoff stands, and
 the person's Stop or End thread of a linked colleague's handoff crosses as
-theirs. A message or an aside may carry files, copied into the recipient's
-working directory under `inbox/<sender>/`, over the link too up to a cap. How
+theirs. An inbox item may carry files, copied into the recipient's received
+folder under `<sender>/`; nothing of the inbox crosses a link, files
+included. How
 the core does it is in [sessions.md](sessions.md#asides) and
 [Files between teammates](sessions.md#files-between-teammates); the frames
 are in [wire.md](wire.md#linked-desks).
@@ -842,7 +841,7 @@ Where this differs from the design above:
   own, so the roster that opens every channel carries `features`; a desk that
   names no `asides` is sent none, and keeps every message and answer.
 - **An aside across a link never raises a card.** It lands only under a grant
-  that already stands there, `allowedSenders` or the person's session grant,
+  that already stands there, `allowedSenders`,
   so a linked desk cannot fill the person's view with cards by leaving
   asides; the sender is told to message first, which asks.
 - **A linked thread is learned, not listed.** A teammate names a thread on
@@ -851,6 +850,19 @@ Where this differs from the design above:
 - **Files across a link are capped at 512 KB together**, not the 25 MB a
   file on one desk may come to, because they cross in the one frame of what
   carries them and a link's frame is 1 MiB.
+
+**The agent inbox** (task-455, from 0.50,
+[agent-inbox.md](design/agent-inbox.md)). One way to reach a teammate
+replaces the ask, the handoff and a colleague's aside built above: `send`
+puts an item in the colleague's inbox, the colleague's turns open with its
+titles, and `read_inbox` and `update_inbox` read and sort it. Work is taken
+into a work thread by the receiver's own sort, never the sender's send, and
+answers and results come back as items in the sender's inbox. So, of what is
+above: no question is answered in a main conversation or a thread of its
+own, no thread continues by name, a handed-over thread leaves its opener no
+notes (the item's receipts say where it stands), Loop in… is an item, and
+nothing of it crosses a link: `send` refuses a linked teammate and a linked
+desk's messages and asides are refused at the door.
 
 ## Today
 

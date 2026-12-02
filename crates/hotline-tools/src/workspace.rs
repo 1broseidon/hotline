@@ -1,5 +1,6 @@
 use super::ToolError;
 use crate::capability::CapabilityLease;
+use crate::identity::DirectoryId;
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
@@ -8,6 +9,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks::UTF8};
 use hotline_contract::{FolderGrant, Reach};
+use hotline_support::plain_path::plain;
 use ignore::WalkBuilder;
 use serde::Deserialize;
 use std::{
@@ -57,6 +59,8 @@ struct WorkspaceInner {
     /// The person's extra folders, opened once. Only workspace reach has
     /// them: whole-machine reach already opens everything from the root.
     folders: Vec<Folder>,
+    /// Which directory the root `dir` holds is, under workspace reach.
+    identity: Option<DirectoryId>,
     capability: Option<CapabilityLease>,
 }
 
@@ -68,6 +72,8 @@ struct Folder {
     path: PathBuf,
     dir: Dir,
     writable: bool,
+    /// Which directory `dir` holds.
+    identity: Option<DirectoryId>,
 }
 
 /// Which handle a resolved path is inside: the working directory (or, with
@@ -85,22 +91,54 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn open(cwd: PathBuf, reach: Reach, overflow: PathBuf) -> Result<Self, ToolError> {
-        Self::open_with_capability(cwd, reach, overflow, &[], None)
+        Self::open_with_capability(cwd, reach, overflow, &[], None, None)
     }
 
+    /// Opens the working directory `cwd` as the teammate's root. Under
+    /// workspace reach a `cwd` that is itself a link is refused, not
+    /// followed ([`linked_root`]), and so is a root whose opened directory is
+    /// not `identity` (the record's `cwdIdentity`), when one is given.
     pub fn open_with_capability(
         cwd: PathBuf,
         reach: Reach,
         overflow: PathBuf,
         folders: &[FolderGrant],
+        identity: Option<&str>,
         capability: Option<CapabilityLease>,
     ) -> Result<Self, ToolError> {
+        if reach == Reach::Workspace
+            && let Some(why) = linked_root(&cwd)
+        {
+            return Err(ToolError::permission_denied(why));
+        }
+        Self::open_following_root(cwd, reach, overflow, folders, identity, capability)
+    }
+
+    /// [`Workspace::open_with_capability`], but a `cwd` that is itself a link
+    /// is followed. Only for what Hotline does for an ACP harness (its file
+    /// callbacks and `AGENTS.md`): the harness's own tools already reach
+    /// wherever such a link points, and a record from before a chosen link
+    /// was resolved when chosen may still name one.
+    /// The root's `identity` is still checked: following a link the record
+    /// already named is not the same as opening another directory.
+    pub fn open_following_root(
+        cwd: PathBuf,
+        reach: Reach,
+        overflow: PathBuf,
+        folders: &[FolderGrant],
+        identity: Option<&str>,
+        capability: Option<CapabilityLease>,
+    ) -> Result<Self, ToolError> {
+        let shown = cwd.clone();
         let callback_cwd = if cwd.is_absolute() {
             cwd.clone()
         } else {
             std::env::current_dir().map_or_else(|_| cwd.clone(), |directory| directory.join(&cwd))
         };
-        let cwd = cwd.canonicalize().map_err(|error| {
+        // dunce: `std` answers `\\?\C:\…` on Windows, while grants, the
+        // received folder and the paths the desk records are spelled plain,
+        // and a path in one form never starts with a root in the other.
+        let cwd = dunce::canonicalize(&cwd).map_err(|error| {
             ToolError::new(format!(
                 "The Hotline workspace {} is unavailable: {error}",
                 cwd.display()
@@ -119,6 +157,18 @@ impl Workspace {
                 root.display()
             ))
         })?;
+        // Compared on the handle just opened, which every tool then resolves
+        // inside: what was checked is what is used.
+        let opened = match reach {
+            Reach::Workspace => DirectoryId::of(&dir),
+            Reach::Machine => None,
+        };
+        if reach == Reach::Workspace
+            && let Some(expected) = identity
+            && !opened.as_ref().is_some_and(|found| found.is(expected))
+        {
+            return Err(ToolError::permission_denied(not_the_chosen_folder(&shown)));
+        }
         let folders = match reach {
             Reach::Workspace => open_folders(folders, &cwd),
             Reach::Machine => Vec::new(),
@@ -132,6 +182,7 @@ impl Workspace {
                 reach,
                 overflow,
                 folders,
+                identity: opened,
                 capability,
             }),
         })
@@ -144,6 +195,28 @@ impl Workspace {
             .folders
             .iter()
             .map(|folder| (folder.path.clone(), folder.writable))
+            .collect()
+    }
+
+    /// The device and inode (`dev:ino`, as `stat` prints them) of each
+    /// directory this handle holds open, the root first, by the path the
+    /// confined shell is granted it at: the shell checks each from inside
+    /// its sandbox before the command runs, so a path that now names
+    /// another directory runs nothing. Not the recorded form: the shell
+    /// compares with this handle, opened in this same boot.
+    pub(crate) fn opened_identities(&self) -> Vec<(PathBuf, String)> {
+        let root = self
+            .inner
+            .identity
+            .as_ref()
+            .map(|identity| (self.inner.cwd.clone(), identity.checked()));
+        root.into_iter()
+            .chain(self.inner.folders.iter().filter_map(|folder| {
+                folder
+                    .identity
+                    .as_ref()
+                    .map(|identity| (folder.path.clone(), identity.checked()))
+            }))
             .collect()
     }
 
@@ -340,7 +413,7 @@ impl Workspace {
                     .map(|folder| {
                         format!(
                             "{} ({})",
-                            folder.path.display(),
+                            plain(&folder.path).display(),
                             if folder.writable {
                                 "read and change"
                             } else {
@@ -420,19 +493,23 @@ impl Workspace {
     }
 
     /// The granted folder an absolute path is lexically inside, and the
-    /// path within it. Folders never nest, so at most one matches.
-    fn folder_of<'a>(&self, path: &'a Path) -> Option<(usize, &'a Path)> {
+    /// path within it. Folders never nest, so at most one matches. Both are
+    /// compared plain ([`plain`]), so a folder the canonical form left
+    /// verbatim on Windows is found by the path a teammate was shown; what
+    /// is opened is the rest, inside the folder's own handle.
+    fn folder_of(&self, path: &Path) -> Option<(usize, PathBuf)> {
         if !path.is_absolute() {
             return None;
         }
+        let path = plain(path);
         self.inner
             .folders
             .iter()
             .enumerate()
             .find_map(|(index, folder)| {
-                path.strip_prefix(&folder.path)
+                path.strip_prefix(plain(&folder.path))
                     .ok()
-                    .map(|rest| (index, rest))
+                    .map(|rest| (index, rest.to_path_buf()))
             })
     }
 
@@ -457,7 +534,7 @@ impl Workspace {
             Place::Folder(index) if !self.inner.folders[index].writable => {
                 Err(ToolError::permission_denied(format!(
                     "{requested} is in {}, a folder this teammate may read but not change.",
-                    self.inner.folders[index].path.display()
+                    plain(&self.inner.folders[index].path).display()
                 )))
             }
             _ => Ok(()),
@@ -471,7 +548,9 @@ impl Workspace {
         if root == self.inner.root {
             display_relative(relative)
         } else {
-            display_relative(&root.join(relative.strip_prefix(".").unwrap_or(relative)))
+            display_relative(&plain(
+                &root.join(relative.strip_prefix(".").unwrap_or(relative)),
+            ))
         }
     }
 
@@ -673,12 +752,13 @@ impl Workspace {
             .join(relative.strip_prefix(".").unwrap_or(&relative)))
     }
 
-    /// A file a colleague sent this teammate, written into `folder` under
-    /// the working directory (made if missing) as `name`, or as `name (2)`
-    /// and so on when that is taken: nothing the teammate has is overwritten.
-    /// It is confined to the working directory as every write is, whatever
-    /// the reach the handle was opened with. Answers its path relative to the
-    /// working directory.
+    /// A file a colleague sent a teammate, written into `folder` under this
+    /// handle's directory (made if missing) as `name`, or as `name (2)` and
+    /// so on when that is taken: nothing already there is overwritten. The
+    /// core opens the handle on the teammate's received folder, outside its
+    /// working directory. It is confined to that directory as every write
+    /// is, whatever the reach the handle was opened with. Answers its path
+    /// relative to that directory.
     pub fn receive_file(
         &self,
         folder: &Path,
@@ -1111,6 +1191,39 @@ impl PreparedMutation {
     }
 }
 
+/// Why the working directory `cwd` is not opened as a wall, if it is not: its
+/// own entry is a link (read without following it). Every tool, the
+/// confined shell and the desk's own writers open the working directory
+/// again by its path, so a link there would move the whole wall to wherever
+/// it points, and a teammate confined to its workspace can remove its own
+/// emptied folder and make one. A link the person chose is resolved when
+/// they choose it, so one found here was put there since. Folders above it
+/// may be links (`/tmp` on macOS, a linked projects folder): those are the
+/// person's own layout and are followed as before.
+pub fn linked_root(cwd: &Path) -> Option<String> {
+    let found = std::fs::symlink_metadata(cwd).ok()?;
+    if !found.file_type().is_symlink() {
+        return None;
+    }
+    let target = std::fs::read_link(cwd).map_or_else(
+        |_| "somewhere else".to_string(),
+        |to| to.display().to_string(),
+    );
+    Some(format!(
+        "The working directory {} is now a link to {target}, not a folder, so Hotline will not open it. Remove the link and start again, or choose another folder in the teammate's settings.",
+        cwd.display()
+    ))
+}
+
+/// What a holder of the workspace says when the directory it opened is not
+/// the one recorded for the teammate.
+pub fn not_the_chosen_folder(cwd: &Path) -> String {
+    format!(
+        "The working directory {} is no longer the folder chosen for this teammate, so Hotline will not open it. If it should work there, choose the folder again in the teammate's settings.",
+        cwd.display()
+    )
+}
+
 /// The granted folders this session may open. Each was canonical when the
 /// person granted it; one whose name now resolves somewhere else (a symlink
 /// put in its place) or that is gone is left out rather than followed, and
@@ -1125,10 +1238,21 @@ fn open_folders(grants: &[FolderGrant], cwd: &Path) -> Vec<Folder> {
                 return None;
             }
             let dir = Dir::open_ambient_dir(&canonical, ambient_authority()).ok()?;
+            // A grant that recorded which directory it was opens only that
+            // one, compared on the handle every later step resolves inside.
+            let identity = DirectoryId::of(&dir);
+            if grant
+                .identity
+                .as_deref()
+                .is_some_and(|expected| !identity.as_ref().is_some_and(|found| found.is(expected)))
+            {
+                return None;
+            }
             Some(Folder {
                 path: canonical,
                 dir,
                 writable: grant.writable,
+                identity,
             })
         })
         .collect()

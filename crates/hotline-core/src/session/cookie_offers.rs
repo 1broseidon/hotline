@@ -25,7 +25,7 @@ impl Sink {
         match self {
             Self::Computer(ready) => {
                 let saved = serde_json::json!({"name":card.login,"browser":card.browser_name,"created_at":chrono::Utc::now().to_rfc3339(),"cookies":cookies,"storage":{}});
-                login::deliver(ready, &card.login, &saved).await
+                login::deliver(ready, &card.login, std::slice::from_ref(&card.site), &saved).await
             }
             Self::Desk(browser) => browser.lend_cookies(persona, &cookies).await,
         }
@@ -86,14 +86,12 @@ impl Room {
     }
 
     pub fn computer_cookie_offers(&self, persona: &str) -> Vec<CookieOffer> {
-        self.tape(persona)
+        // By kind, which a long tape answers from its activity: the cookie
+        // watch asks this of a teammate every few seconds.
+        self.log
+            .of_kinds(&StreamId::Tape(persona.to_string()), &["cookie_offer"])
             .into_iter()
-            .filter_map(|event| {
-                if event["kind"] != "cookie_offer" {
-                    return None;
-                }
-                serde_json::from_value(event).ok()
-            })
+            .filter_map(|event| serde_json::from_value(event).ok())
             .collect()
     }
 

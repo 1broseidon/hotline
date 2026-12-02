@@ -774,6 +774,7 @@ impl Xai {
                                 bytes: wav::pcm16_wav(&bytes, OUTPUT_RATE),
                             },
                             final_chunk: false,
+                            marks: Vec::new(),
                         })
                         .await
                         .map_err(|_| SpeechError::Cancelled)?;
@@ -791,6 +792,7 @@ impl Xai {
                     bytes: wav::pcm16_wav(&pcm, OUTPUT_RATE),
                 },
                 final_chunk: true,
+                marks: Vec::new(),
             })
             .await
             .map_err(|_| SpeechError::Cancelled)?;
@@ -821,6 +823,10 @@ impl Speech for Xai {
 
     fn supports_live_input(&self) -> bool {
         matches!(self.job, Job::Listen { .. })
+    }
+
+    fn streams_chunks(&self) -> bool {
+        matches!(self.job, Job::Speak { .. })
     }
 
     async fn transcribe(&self, clip: Clip) -> Result<String, SpeechError> {

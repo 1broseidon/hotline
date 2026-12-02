@@ -1,6 +1,6 @@
 use super::container::{
     PullTally, create_args, host_time_zone, memory_of, mount_args, parse_apple, parse_inspect,
-    pids_of, token_from_environment,
+    pids_of, splits_users, token_from_environment,
 };
 use super::fixtures::*;
 use super::*;
@@ -59,6 +59,8 @@ fn apple_container_lines_are_not_counted() {
 
 fn persona(id: &str, cwd: &str) -> Persona {
     Persona {
+        // As the desk records it when the folder is chosen.
+        cwd_identity: crate::tools::path_identity(Path::new(cwd)),
         node: None,
         id: id.to_string(),
         name: "Ada".to_string(),
@@ -94,6 +96,7 @@ fn persona(id: &str, cwd: &str) -> Persona {
             mounts: None,
         }),
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
@@ -174,7 +177,7 @@ async fn ensure_running_on_an_absent_container_creates_with_the_hardened_args() 
             "-p",
             "127.0.0.1:0:8787",
             "-e",
-            "HOTLINE_COMPUTER_TOKEN=",
+            "HOTLINE_COMPUTER_TOKEN",
             "-e",
             "TZ=",
             "-v",
@@ -190,6 +193,124 @@ async fn ensure_running_on_an_absent_container_creates_with_the_hardened_args() 
         recorded.contains("start hotline-computer-ada"),
         "{recorded}"
     );
+}
+
+/// The computer's bearer is on no command line, where another process,
+/// and on Linux another user, could read it: the create names the variable
+/// bare and the runtime takes its value from its own environment, which
+/// Docker, Podman and Apple `container` all read a bare `-e NAME` from.
+#[tokio::test]
+async fn no_create_argument_contains_the_token_and_the_runtime_has_it_in_its_environment() {
+    let root = scratch("create-token");
+    let cwd = root.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    let port = health_on().await;
+    fake_runtime(&root, port);
+    fs::write(root.join("state"), "absent").unwrap();
+    let computers = Computer::with_path(root.as_os_str());
+    let ready = computers
+        .ensure_running(
+            &persona("ada", cwd.to_str().unwrap()),
+            cwd.to_str().unwrap(),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .expect("ensure");
+    assert_ne!(ready.token, "");
+    let recorded = log_text(&root.join("argv.log"));
+    assert!(recorded.contains("create "), "{recorded}");
+    assert!(
+        !recorded.contains(&ready.token),
+        "the bearer is on a command line: {recorded}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("state.envtoken")).unwrap(),
+        ready.token,
+        "the runtime had the bearer in its environment"
+    );
+    for runtime in [Runtime::Docker, Runtime::Podman, Runtime::AppleContainer] {
+        let args = create_args(runtime, "test", "image", "/tmp", &persona("ada", "/tmp")).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["-e", "HOTLINE_COMPUTER_TOKEN"]),
+            "{runtime:?}: {args:?}"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.starts_with("HOTLINE_COMPUTER_TOKEN=")),
+            "{runtime:?}: {args:?}"
+        );
+    }
+}
+
+/// A release candidate's own version, as its Cargo.toml and so its guide
+/// and `/capabilities` say it (`0.13.0-rc.2`), reads as the release it is
+/// a candidate for, and its tag is that version.
+#[test]
+fn a_release_candidates_version_reads_as_its_release() {
+    assert!(splits_users("0.13.0-rc.2"));
+    assert!(splits_users("0.13.0-rc.2-probe"));
+    assert!(!splits_users("0.12.0-rc.3"));
+    assert_eq!(release_of("hotline-computer:0.13.0-rc.2"), "0.13.0-rc.2");
+    assert_eq!(
+        release_of("hotline-computer:0.13.0-rc.2-probe"),
+        "0.13.0-rc.2-probe"
+    );
+}
+
+#[test]
+fn only_a_release_that_splits_is_made_as_root_with_setuid_and_setgid_alone() {
+    let ada = persona("ada", "/tmp");
+    for runtime in [Runtime::Docker, Runtime::Podman, Runtime::AppleContainer] {
+        // Today's pin, a pin of the room's own and a release from 0.13.
+        for (image, splits) in [
+            (image_at(COMPUTER_VERSION), false),
+            (image_at("0.12.0"), false),
+            ("hotline-computer:test".to_owned(), false),
+            (image_at("0.13.0"), true),
+            (image_at("0.13.0-rc.5"), true),
+            (image_at("1.0.0"), true),
+            // A release candidate built here, and its probe build.
+            ("hotline-computer:0.13.0-rc.1".to_owned(), true),
+            ("hotline-computer:0.13.0-rc.2".to_owned(), true),
+            ("hotline-computer:0.13.0-rc.2-probe".to_owned(), true),
+            (
+                "localhost:5000/hotline-computer:0.13.0-rc.2".to_owned(),
+                true,
+            ),
+            // A release pinned by digest is the release its tag names.
+            (
+                format!("{}@sha256:{}", image_at("0.13.0"), "a".repeat(64)),
+                true,
+            ),
+            // Nothing that names no release: today's flags, so the computer
+            // runs legacy and says so at /capabilities.
+            ("hotline-computer:latest".to_owned(), false),
+            ("hotline-computer".to_owned(), false),
+            ("localhost:5000/hotline-computer".to_owned(), false),
+            (
+                format!("{COMPUTER_REPOSITORY}@sha256:{}", "a".repeat(64)),
+                false,
+            ),
+            ("hl-secrets-w1:dev".to_owned(), false),
+        ] {
+            let args = create_args(runtime, "test", &image, "/tmp", &ada).unwrap();
+            assert!(args.contains(&"--cap-drop=ALL".to_owned()), "{args:?}");
+            let added = args
+                .windows(6)
+                .any(|six| six == ["--user", "0", "--cap-add", "SETUID", "--cap-add", "SETGID"]);
+            assert_eq!(added, splits, "{runtime:?} {image}: {args:?}");
+            assert_eq!(
+                args.iter().filter(|arg| *arg == "--cap-add").count(),
+                if splits { 2 } else { 0 },
+                "{image}"
+            );
+            assert_eq!(args.contains(&"--user".to_owned()), splits, "{image}");
+        }
+    }
 }
 
 #[test]
@@ -231,7 +352,7 @@ fn create_args_preserve_fractional_cpus_and_mebibyte_memory_for_each_runtime() {
         ada.computer.as_mut().unwrap().memory = Some("4608m".into());
         for cpus in [None, Some(0.25), Some(2.5), Some(4.0)] {
             ada.computer.as_mut().unwrap().cpus = cpus;
-            let args = create_args(runtime, "test", "image", "token", "/tmp", &ada).unwrap();
+            let args = create_args(runtime, "test", "image", "/tmp", &ada).unwrap();
             let flag = |name: &str| {
                 args.windows(2)
                     .find(|pair| pair[0] == name)
@@ -257,7 +378,7 @@ fn create_args_reject_nonfinite_and_nonpositive_cpu_limits() {
         for cpus in [0.0, -0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut ada = persona("ada", "/tmp");
             ada.computer.as_mut().unwrap().cpus = Some(cpus);
-            let error = create_args(runtime, "test", "image", "token", "/tmp", &ada).unwrap_err();
+            let error = create_args(runtime, "test", "image", "/tmp", &ada).unwrap_err();
             assert!(error.contains("CPU limit"), "{error}");
         }
     }
@@ -320,19 +441,22 @@ fn granted_folders_are_mounted_read_only_unless_writable_and_cannot_be_covered()
     let mut ada = persona("ada", "/tmp");
     ada.folders = Some(vec![
         FolderGrant {
+            identity: None,
             path: read_only.to_string_lossy().into_owned(),
             writable: false,
         },
         FolderGrant {
+            identity: None,
             path: writable.to_string_lossy().into_owned(),
             writable: true,
         },
         FolderGrant {
+            identity: None,
             path: root.join("gone").to_string_lossy().into_owned(),
             writable: true,
         },
     ]);
-    let args = create_args(Runtime::Docker, "test", "image", "token", "/tmp", &ada).unwrap();
+    let args = create_args(Runtime::Docker, "test", "image", "/tmp", &ada).unwrap();
     let read_mount = format!("{}:/home/agent/folders/app:ro", read_only.display());
     let write_mount = format!("{}:/home/agent/folders/app-2", writable.display());
     assert!(args.contains(&read_mount), "{args:?}");
@@ -367,8 +491,14 @@ async fn a_computer_made_with_other_folders_is_made_again() {
     fs::write(root.join("state"), "absent").unwrap();
     let computers = Computer::with_path(root.as_os_str());
     let mut ada = persona("ada", cwd.to_str().unwrap());
+    // As a grant is stored: the directory it resolves to.
     ada.folders = Some(vec![FolderGrant {
-        path: folder.to_string_lossy().into_owned(),
+        identity: None,
+        path: folder
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
         writable: false,
     }]);
     let cwd = cwd.to_str().unwrap();
@@ -595,7 +725,6 @@ fn every_runtime_records_the_release_when_creating_a_computer() {
             runtime,
             "test",
             "registry:5000/computer:0.11.0-rc.7",
-            "token",
             "/tmp",
             &ada,
         )
@@ -671,6 +800,142 @@ async fn an_unknown_token_existing_container_is_removed_and_recreated() {
     );
 }
 
+/// A computer from before, whose programs may have read its bearer, kept
+/// running: what the runtime says its bearer is, and the log cleared.
+async fn an_older_computer(name: &str) -> (PathBuf, Computer, Persona) {
+    let root = scratch(name);
+    let cwd = root.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    let port = health_on().await;
+    fake_runtime(&root, port);
+    fs::write(root.join("state"), "running").unwrap();
+    fs::write(root.join("state.token"), "present").unwrap();
+    let computers = Computer::with_path(root.as_os_str());
+    let ada = persona("ada", cwd.to_str().unwrap());
+    let ready = computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect("kept");
+    assert_eq!(ready.token, "fixture-persisted-token");
+    fs::write(root.join("argv.log"), "").unwrap();
+    (root, computers, ada)
+}
+
+/// The bearer the runtime handed the last create, and the one the desk
+/// now presents; they are the same.
+async fn made_with(computers: &Computer, root: &Path) -> String {
+    let made = fs::read_to_string(root.join("state.envtoken")).unwrap();
+    assert_eq!(computers.running("ada").await.unwrap().token, made);
+    made
+}
+
+/// A computer made again because its memory or its folders changed is
+/// made with a bearer of its own, never the one the computer before it
+/// had, which that computer's programs may have read; the status the pane
+/// opens the screen with carries the new one.
+#[tokio::test]
+async fn a_computer_made_again_for_its_limits_or_folders_gets_a_new_bearer() {
+    let (root, computers, mut ada) = an_older_computer("remade-bearer").await;
+    ada.computer.as_mut().unwrap().memory = Some("2g".into());
+    let remade = restart(&computers, &ada, &root).await;
+    assert!(
+        remade.contains("rm -f ") && remade.contains("create "),
+        "{remade}"
+    );
+    let after_limits = made_with(&computers, &root).await;
+    assert_ne!(after_limits, "fixture-persisted-token");
+    assert_ne!(after_limits, "");
+
+    let folder = root.join("granted");
+    fs::create_dir_all(&folder).unwrap();
+    ada.folders = Some(vec![FolderGrant {
+        identity: None,
+        path: folder
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        writable: false,
+    }]);
+    let remade = restart(&computers, &ada, &root).await;
+    assert!(remade.contains("create "), "{remade}");
+    let after_folders = made_with(&computers, &root).await;
+    assert_ne!(after_folders, after_limits);
+    let viewer = computers.status("ada", None, None).await.unwrap().viewer;
+    assert!(
+        viewer.is_some_and(|url| url.ends_with(&format!("/#{after_folders}"))),
+        "the screen opens with the new bearer"
+    );
+}
+
+/// An update removes the computer and the next start makes it on the new
+/// release: with a new bearer.
+#[tokio::test]
+async fn a_computer_made_after_an_update_gets_a_new_bearer() {
+    let (root, computers, ada) = an_older_computer("update-bearer").await;
+    computers.remove("ada", None).await.expect("remove");
+    computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect("made again");
+    assert_ne!(
+        made_with(&computers, &root).await,
+        "fixture-persisted-token"
+    );
+}
+
+/// A computer the runtime will not remove is not used again with the
+/// bearer it has: removing says so and stops it, a desk looking for
+/// computers left behind does not take it back, a start removes it before
+/// anything else and fails while it cannot, and the computer made once it
+/// can has a new bearer.
+#[tokio::test]
+async fn a_computer_that_would_not_go_is_never_used_again_with_its_bearer() {
+    let (root, computers, ada) = an_older_computer("rm-fails").await;
+    let log = root.join("argv.log");
+    fs::write(root.join("state.rmfail"), "").unwrap();
+    let refused = computers.remove("ada", None).await.unwrap_err();
+    assert!(refused.contains("could not be removed"), "{refused}");
+    assert!(
+        log_text(&log)
+            .lines()
+            .any(|line| line == "stop hotline-computer-ada"),
+        "{}",
+        log_text(&log)
+    );
+    assert!(
+        computers.running("ada").await.is_none(),
+        "its bearer is gone"
+    );
+
+    computers.adopt(&["ada".to_owned()], None, 1).await;
+    assert!(computers.running("ada").await.is_none(), "not taken back");
+
+    fs::write(&log, "").unwrap();
+    assert!(
+        computers
+            .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+            .await
+            .is_err()
+    );
+    let tried = log_text(&log);
+    assert!(
+        !tried.lines().any(|line| line.starts_with("start ")),
+        "{tried}"
+    );
+    assert!(computers.running("ada").await.is_none());
+
+    fs::remove_file(root.join("state.rmfail")).unwrap();
+    computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect("made again");
+    assert_ne!(
+        made_with(&computers, &root).await,
+        "fixture-persisted-token"
+    );
+}
+
 #[tokio::test]
 async fn stop_and_remove_send_the_right_subcommands() {
     let root = scratch("stop-rm");
@@ -705,6 +970,11 @@ async fn stop_and_remove_send_the_right_subcommands() {
     );
 }
 
+/// The teammates these sweeps find with their computer turned on.
+fn ada_on() -> HashSet<String> {
+    HashSet::from(["ada".to_string()])
+}
+
 #[tokio::test]
 async fn sweep_stops_then_removes_by_idle_age() {
     let root = scratch("sweep");
@@ -724,7 +994,12 @@ async fn sweep_stops_then_removes_by_idle_age() {
     fs::write(&log, "").unwrap();
     let now = now_ms();
     computers
-        .sweep(now + COMPUTER_IDLE_STOP_MS + 1, &HashSet::new())
+        .sweep(
+            now + COMPUTER_IDLE_STOP_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     let after_idle = log_text(&log);
     assert!(
@@ -735,7 +1010,12 @@ async fn sweep_stops_then_removes_by_idle_age() {
     );
     fs::write(&log, "").unwrap();
     computers
-        .sweep(now + COMPUTER_HIBERNATE_MS + 1, &HashSet::new())
+        .sweep(
+            now + COMPUTER_HIBERNATE_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     let after_hibernate = log_text(&log);
     assert!(
@@ -744,6 +1024,61 @@ async fn sweep_stops_then_removes_by_idle_age() {
             .any(|line| line == "rm -f hotline-computer-ada"),
         "{after_hibernate}"
     );
+}
+
+/// A computer the sweep hibernates, or one removed, is gone with its
+/// bearer, and so is the attest key kept for it: no later desk reads it
+/// back.
+#[tokio::test]
+async fn hibernating_a_computer_deletes_its_kept_attest_key() {
+    use crate::credentials::SecretStore;
+    let root = scratch("sweep-kept");
+    let cwd = root.join("work");
+    fs::create_dir_all(&cwd).unwrap();
+    let port = health_on().await;
+    fake_runtime(&root, port);
+    fs::write(root.join("state"), "absent").unwrap();
+    let store = Arc::new(crate::credentials::MemoryStore::default());
+    let computers = Computer::with_path(root.as_os_str()).with_store(store.clone());
+    let ada = persona("ada", cwd.to_str().unwrap());
+    computers
+        .ensure_running(&ada, cwd.to_str().unwrap(), None, None, |_| {})
+        .await
+        .expect("ensure");
+    store
+        .set("computer-attest/ada", br#"{"v":1}"#)
+        .expect("an entry kept for it");
+    let now = now_ms();
+    computers
+        .sweep(
+            now + COMPUTER_IDLE_STOP_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
+        .await;
+    assert!(
+        store.get("computer-attest/ada").unwrap().is_some(),
+        "a computer stopped for idling keeps it"
+    );
+    computers
+        .sweep(
+            now + COMPUTER_HIBERNATE_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
+        .await;
+    assert_eq!(store.get("computer-attest/ada").unwrap(), None);
+
+    // Removed before this desk took it in, after a restart: the entry a
+    // previous desk kept goes too.
+    let restarted = Computer::with_path(root.as_os_str()).with_store(store.clone());
+    store
+        .set("computer-attest/ada", br#"{"v":1}"#)
+        .expect("an entry a previous desk kept");
+    restarted.remove("ada", None).await.unwrap();
+    assert_eq!(store.get("computer-attest/ada").unwrap(), None);
 }
 
 #[test]
@@ -854,13 +1189,23 @@ async fn a_container_left_by_a_previous_desk_is_adopted_and_idled() {
     let computers = Computer::with_path(root.as_os_str());
     let now = now_ms();
     computers
-        .sweep(now + COMPUTER_IDLE_STOP_MS + 1, &HashSet::new())
+        .sweep(
+            now + COMPUTER_IDLE_STOP_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     assert!(!log_text(&log).contains("stop "), "nothing is known yet");
 
     computers.adopt(&["ada".to_string()], None, now).await;
     computers
-        .sweep(now + COMPUTER_IDLE_STOP_MS + 1, &HashSet::new())
+        .sweep(
+            now + COMPUTER_IDLE_STOP_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     assert!(
         log_text(&log)
@@ -870,7 +1215,12 @@ async fn a_container_left_by_a_previous_desk_is_adopted_and_idled() {
         log_text(&log)
     );
     computers
-        .sweep(now + COMPUTER_HIBERNATE_MS + 1, &HashSet::new())
+        .sweep(
+            now + COMPUTER_HIBERNATE_MS + 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     assert!(
         log_text(&log)
@@ -900,15 +1250,172 @@ async fn a_teammate_in_use_is_not_swept_and_its_clock_starts_over() {
     let now = now_ms();
     let late = now + COMPUTER_HIBERNATE_MS + 1;
     computers
-        .sweep(late, &HashSet::from(["ada".to_string()]))
+        .sweep(late, &HashSet::from(["ada".to_string()]), &ada_on(), None)
         .await;
     assert_eq!(log_text(&log), "");
     computers
-        .sweep(late + COMPUTER_IDLE_STOP_MS - 1, &HashSet::new())
+        .sweep(
+            late + COMPUTER_IDLE_STOP_MS - 1,
+            &HashSet::new(),
+            &ada_on(),
+            None,
+        )
         .await;
     assert_eq!(
         log_text(&log),
         "",
         "its clock began at the sweep that saw it used"
     );
+}
+
+/// A computer's port that answers a redirect is not followed by any of the
+/// desk's own requests to it: following one would carry the bearer, every
+/// secret value, a passkey answer or a cookie jar to wherever it points.
+#[tokio::test]
+async fn desk_clients_to_the_computer_do_not_follow_redirects() {
+    use std::sync::Mutex as StdMutex;
+    let reached: Arc<StdMutex<Vec<String>>> = Arc::default();
+    let record = reached.clone();
+    let elsewhere = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let record = record.clone();
+        async move {
+            record
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", request.method(), request.uri()));
+            (
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                "{}",
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let away = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, elsewhere).await;
+    });
+    // Whatever answers the computer's port sends every request on, method
+    // and body kept.
+    let asked: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+    let counted = asked.clone();
+    let redirecting = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let to = format!("http://127.0.0.1:{away}{}", request.uri());
+        async move {
+            (
+                axum::http::StatusCode::TEMPORARY_REDIRECT,
+                [(axum::http::header::LOCATION, to)],
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, redirecting).await;
+    });
+    let ready = Ready::new(
+        format!("http://127.0.0.1:{port}/mcp"),
+        "the-token".to_owned(),
+    );
+
+    let set = std::collections::BTreeMap::from([(
+        "GITHUB_TOKEN".to_owned(),
+        secrets::Granted {
+            secret: crate::vault::StoredSecret::Variable {
+                value: "ghp_notarealtoken0001".to_owned(),
+                r#use: None,
+            },
+            readable: true,
+        },
+    )]);
+    assert!(secrets::deliver(&ready, &set).await.is_err());
+    assert!(secrets::door(&ready).await.is_err());
+    assert!(passkeys::arm(&ready, "github.com").await.is_err());
+    assert!(passkeys::poll(&ready).await.is_err());
+    assert!(passkeys::answer(&ready, "ask-1", true).await.is_err());
+    assert!(passkeys::disarm(&ready).await.is_err());
+    assert!(uses::held(&ready).await.is_err());
+    assert!(
+        uses::answer(&ready, "use-1", crate::contract::SecretUseAnswer::Allow)
+            .await
+            .is_err()
+    );
+    assert!(login::forget(&ready, "github", &[]).await.is_err());
+    assert!(
+        login::deliver(&ready, "github", &[], &serde_json::json!({}))
+            .await
+            .is_err()
+    );
+    assert!(
+        files::download(&ready, "/home/agent/notes.txt", 1024, |_| String::new())
+            .await
+            .is_err()
+    );
+    assert!(guide::fetch(&ready).await.is_err());
+
+    assert!(
+        asked.load(std::sync::atomic::Ordering::SeqCst) >= 11,
+        "every door was asked"
+    );
+    assert_eq!(
+        reached.lock().unwrap().clone(),
+        Vec::<String>::new(),
+        "nothing followed a redirect"
+    );
+}
+
+/// A computer's runtime binds the workspace and folders by path, so its
+/// start reads each path's directory first: the recorded ones start as
+/// before; with the workspace reached through a folder above it renamed
+/// away and replaced, or a granted folder remade at its path, the start is
+/// refused before the runtime is asked anything.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_computer_is_not_made_on_a_changed_workspace_or_folder() {
+    let root = scratch("bound-mounts").canonicalize().unwrap();
+    let cwd = root.join("holder/mid/work");
+    let folder = root.join("granted");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let port = health_on().await;
+    fake_runtime(&root, port);
+    let log = root.join("argv.log");
+    fs::write(root.join("state"), "absent").unwrap();
+    let computers = Computer::with_path(root.as_os_str());
+    let mut ada = persona("ada", cwd.to_str().unwrap());
+    ada.cwd_identity = crate::tools::path_identity(&cwd);
+    ada.folders = Some(vec![FolderGrant {
+        identity: crate::tools::path_identity(&folder),
+        path: folder.to_string_lossy().into_owned(),
+        writable: true,
+    }]);
+    computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect("the chosen directories");
+    computers.stop("ada", None).await.expect("stop");
+    fs::write(root.join("state"), "absent").unwrap();
+
+    fs::rename(&folder, root.join("granted-was")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(&log, "").unwrap();
+    let refused = computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect_err("another folder at the grant's path");
+    assert!(refused.contains("the folder that was granted"), "{refused}");
+    assert_eq!(log_text(&log), "", "the runtime was not asked");
+    fs::remove_dir(&folder).unwrap();
+    fs::rename(root.join("granted-was"), &folder).unwrap();
+
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir_all(elsewhere.join("work")).unwrap();
+    fs::rename(root.join("holder/mid"), root.join("holder/mid-was")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join("holder/mid")).unwrap();
+    let refused = computers
+        .ensure_running(&ada, &ada.cwd, None, None, |_| {})
+        .await
+        .expect_err("another directory at the workspace's path");
+    assert!(refused.contains("no longer the folder chosen"), "{refused}");
+    assert_eq!(log_text(&log), "", "the runtime was not asked");
 }

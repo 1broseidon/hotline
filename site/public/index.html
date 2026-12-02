@@ -57,7 +57,7 @@
       <a class="btn" data-dl-auto data-dl="mac" href="https://github.com/1broseidon/hotline/releases/latest">Download for macOS</a>
       <button class="cmd" type="button" data-cmd data-copy="curl -fsSL https://hotline.dev/install | sh" title="Copy the install command"><span class="prompt" aria-hidden="true">$</span><code data-cmd-text>curl -fsSL https://hotline.dev/install | sh</code><span class="cmd-label" data-copy-label>Copy</span></button>
     </div>
-    <p class="fine" data-hero-fine>Free. Version <span data-version>0.48.3</span><span data-size-wrap>, <span data-size="mac">42 MB</span></span>. Also for <span data-also>Windows, Linux</span>, <a href="/docs/server/">a server</a> and <a href="/docs/phone/">iPhone</a> (beta).</p>
+    <p class="fine" data-hero-fine>Free. Version <span data-version>0.50.0</span><span data-size-wrap>, <span data-size="mac">44 MB</span></span>. Also for <span data-also>Windows, Linux</span>, <a href="/docs/server/">a server</a> and <a href="/docs/phone/">iPhone</a> (beta).</p>
   </div>
   <figure class="stage">
     <div class="window stage-desk">
@@ -153,7 +153,7 @@
       <button class="cmd" type="button" data-cmd data-copy="curl -fsSL https://hotline.dev/install | sh" title="Copy the install command"><span class="prompt" aria-hidden="true">$</span><code data-cmd-text>curl -fsSL https://hotline.dev/install | sh</code><span class="cmd-label" data-copy-label>Copy</span></button>
       <a class="dl-docs" href="/docs/">or read the docs</a>
     </div>
-    <p class="fine">Free, version <span data-version>0.48.3</span>. No account: your conversations and settings stay on your disk, your keys in your keychain. A cloud model sees what each turn sends it; a local model keeps that here too. <a href="/docs/reference/data/">What leaves</a></p>
+    <p class="fine">Free, version <span data-version>0.50.0</span>. No account: your conversations and settings stay on your disk, your keys in your keychain. A cloud model sees what each turn sends it; a local model keeps that here too. <a href="/docs/reference/data/">What leaves</a></p>
   </div>
 </section>
 
@@ -173,7 +173,7 @@
       <li><a data-way="mail" href="mailto:?subject=Hotline&amp;body=https%3A%2F%2Fhotline.dev%2F"><svg class="way-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h18v11H3zM3 7.5l9 6 9-6"/></svg><span class="way-text">Email it to me</span></a></li>
       <li data-way="ios" hidden><a href="https://testflight.apple.com/join/wwK11AS7"><svg class="way-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 8 2.5zM10.5 18.5h3"/></svg><span class="way-text">iPhone app, in beta<span>On TestFlight. Pairs with your desk.</span></span></a></li>
     </ul>
-    <p class="fine">Free. Version <span data-version>0.48.3</span>. <a href="https://github.com/1broseidon/hotline/releases/latest">Builds for every system are on GitHub</a>.</p>
+    <p class="fine">Free. Version <span data-version>0.50.0</span>. <a href="https://github.com/1broseidon/hotline/releases/latest">Builds for every system are on GitHub</a>.</p>
   </div>
 </dialog>
 
@@ -203,7 +203,7 @@ const ua = navigator.userAgent, onPhone = /iPhone|iPad|iPod|Android/.test(ua);
 // assets are known; then each key links straight to its file, with its size.
 (async () => {
   // Every pattern names its architecture, so an ARM file can never answer for an x86 one.
-  const want = { mac: /macos_aarch64\.dmg$/, macIntel: /macos_x86_64\.dmg$/, win: /windows_x86_64-setup\.exe$/, linux: /linux_x86_64\.AppImage$/, deb: /linux_x86_64\.deb$/, rpm: /linux_x86_64\.rpm$/, debArm: /linux_aarch64\.deb$/, rpmArm: /linux_aarch64\.rpm$/, linuxArm: /linux_aarch64\.AppImage$/, server: /^hotline-server.*linux_x86_64\.tar\.gz$/, serverArm: /^hotline-server.*linux_aarch64\.tar\.gz$/ };
+  const want = { mac: /macos_aarch64\.dmg$/, win: /windows_x86_64-setup\.exe$/, linux: /linux_x86_64\.AppImage$/, deb: /linux_x86_64\.deb$/, rpm: /linux_x86_64\.rpm$/, debArm: /linux_aarch64\.deb$/, rpmArm: /linux_aarch64\.rpm$/, linuxArm: /linux_aarch64\.AppImage$/, server: /^hotline-server.*linux_x86_64\.tar\.gz$/, serverArm: /^hotline-server.*linux_aarch64\.tar\.gz$/ };
   try {
     const r = await fetch("https://api.github.com/repos/1broseidon/hotline/releases/latest", { headers: { accept: "application/vnd.github+json" } });
     if (!r.ok) return;

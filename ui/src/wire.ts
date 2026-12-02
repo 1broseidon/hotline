@@ -26,9 +26,12 @@ import type {
 	CapabilityOptions,
 	ImagesStatus,
 	InboundSource,
+	InboxItemDetail,
+	InboxView,
 	LinkPreview,
 	LoginPrompt,
 	LoginStatus,
+	OpenLoop,
 	PasskeyRegistration,
 	PeerThreadSummary,
 	PairedRelay,
@@ -43,6 +46,7 @@ import type {
 	RuntimeReport,
 	ScheduledJob,
 	SessionInfo,
+	SecretService,
 	SharedSecret,
 	SideThreadSummary,
 	SkillEntry,
@@ -152,6 +156,8 @@ type Results = {
 	"persona.update": Persona;
 	"persona.delete": null;
 	"persona.pin": string[];
+	/** The desk's order of its team, as it now stands. */
+	"persona.arrange": string[];
 	/** The desk's lead id, or null when it has none. */
 	"persona.lead": string | null;
 	"settings.update": Record<string, unknown>;
@@ -219,6 +225,8 @@ type Results = {
 	"session.set_config": SessionInfo;
 	"session.answer_permission": null;
 	"teammates.exchange_resume": null;
+	"teammate.quiet_resume": null;
+	"teammate.quiet_stop": null;
 	"teammates.exchange_stop": null;
 	"human.answer": null;
 	"search.thread": ThreadSearchResult;
@@ -282,7 +290,15 @@ type Results = {
 	"aside.list": Aside[];
 	/** The person has seen them: the row's `asidesNew` goes. */
 	"aside.seen": null;
-	/** The colleague has its nudge, and its one answer is on its way. */
+	/** A teammate's inbox: open, closed, what it sent, and its unread count. */
+	"inbox.list": InboxView;
+	/** One item with its receipts, and the items that answer it. */
+	"inbox.item": InboxItemDetail;
+	/** One teammate's living open loops in display order. */
+	"loops.list": OpenLoop[];
+	/** Dismisses one open loop, returning its archived record. */
+	"loops.dismiss": OpenLoop;
+	/** The colleague has an item in its inbox, and its answer is heard in the thread. */
 	"thread.loop_in": null;
 	/** The desk's inbound sources, oldest first. */
 	"inbound.list": InboundSource[];
@@ -309,6 +325,7 @@ type Results = {
 	"computer.remove": null;
 	"computer.update": null;
 	"computer.restart": null;
+	"computer.migration.answer": null;
 	/** The person's cookies shared with a teammate, a row a site. */
 	"computer.cookies.lends": CookieLend[];
 	/** The sites the switched-on sources are signed into; names only. */
@@ -333,6 +350,9 @@ type Results = {
 	"secrets.use.set": SharedSecret;
 	"secrets.use.answer": null;
 	"secrets.set": SharedSecret;
+	"secrets.used_with.set": SharedSecret;
+	/** The services a key can be used with, and the prefixes that suggest each. */
+	"secrets.services": SecretService[];
 	"secrets.login.set": SharedSecret;
 	"secrets.delete": null;
 	/** Where the making of a teammate's passkey stands. */
@@ -356,6 +376,7 @@ export type Commands = {
  * was never written down — a streaming delta — and `removed` is a tombstone.
  */
 export type Handlers<Item, Ephemeral = never> = {
+	/** The whole of what is watched: a list, or for a view sent whole (`{"inbox": id}`) the one object, as it came. */
 	snapshot(items: Item[]): void;
 	event(item: Item): void;
 	ephemeral?(frame: Ephemeral): void;
@@ -606,9 +627,10 @@ export class Wire {
 			const sub = this.live.get(frame["sub"]);
 			if (!sub) return;
 			if ("snapshot" in frame) {
-				const items = frame["snapshot"] as unknown[];
+				const items = frame["snapshot"];
 				sub.rosterCatalogs?.clear();
-				sub.handlers.snapshot(items.map((item) => restoreRosterCatalogs(sub, item)));
+				// A view sent whole (an inbox) is one object, not a list: it is handed on as it came.
+				sub.handlers.snapshot(Array.isArray(items) ? items.map((item) => restoreRosterCatalogs(sub, item)) : (items as unknown[]));
 			} else if ("event" in frame) sub.handlers.event(restoreRosterCatalogs(sub, frame["event"]));
 			else if ("ephemeral" in frame) sub.handlers.ephemeral?.(frame["ephemeral"]);
 			else if ("removed" in frame) {

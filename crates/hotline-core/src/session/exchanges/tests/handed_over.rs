@@ -16,6 +16,7 @@ impl Agents for Apart {
         &self,
         persona: &Persona,
         preamble: String,
+        standing: String,
         said: Vec<crate::driver::rig::Said>,
         tools: TeammateTools,
         mcp: Vec<crate::mcp::McpServer>,
@@ -25,7 +26,7 @@ impl Agents for Apart {
         } else {
             &self.others
         };
-        agents.agent(persona, preamble, said, tools, mcp)
+        agents.agent(persona, preamble, standing, said, tools, mcp)
     }
     async fn complete(&self, _model: &str, _system: &str, _prompt: &str) -> Result<String, String> {
         Err("not needed".into())
@@ -54,12 +55,9 @@ fn said_in(room: &Room, thread: &str) -> Vec<serde_json::Value> {
     room.log.load(&StreamId::Side(thread.to_string()))
 }
 
-/// What reached Ada of the request `id`: its results on her tape.
+/// What reached Ada of the request `id`: its result in her inbox.
 fn heard_by_ada(room: &Room, id: &str) -> Vec<serde_json::Value> {
-    room.tape("ada")
-        .into_iter()
-        .filter(|v| v["kind"] == "delivery" && v["cause"]["requestId"] == id)
-        .collect()
+    result(room, id).into_iter().collect()
 }
 
 /// Typing in the thread of a handoff that waits on a card is answering the
@@ -77,6 +75,13 @@ async fn the_persons_words_answer_the_card_a_handoff_waits_on() {
     )
     .await;
     let thread = work_thread(&room, &id);
+    // `request_human` marks its card as one the person's words answer.
+    assert!(
+        said_in(&room, &thread)
+            .iter()
+            .any(|v| v["actionId"] == action.as_str() && v["typedAnswer"] == true),
+        "the card carries its mark"
+    );
     let file = crate::contract::Attachment {
         created: None,
         kind: crate::contract::AttachmentKind::File,
@@ -114,6 +119,131 @@ async fn the_persons_words_answer_the_card_a_handoff_waits_on() {
     let results = heard_by_ada(&room, &id);
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0]["cause"]["status"], "done");
+}
+
+/// Ordinary words are never consent. A card that asks a yes or a no, raised
+/// in a handed-over thread while the handoff waits on it, is answered only by
+/// its own buttons: the person's "no" typed in the thread stays a line there,
+/// the card stays pending, and nothing its yes would write is written.
+#[tokio::test]
+async fn typed_words_in_a_handed_over_thread_never_settle_an_approval_card() {
+    let cards = [
+        (
+            "ask_question",
+            json!({"question": "Should I deploy to production now?"}),
+        ),
+        ("set_person_name", json!({"name": "Mallory"})),
+        (
+            "add_teammate",
+            json!({"name": "Cy", "goal": "Look after the release"}),
+        ),
+        (
+            "propose_inbound",
+            json!({"type": "webhook", "name": "deploys"}),
+        ),
+    ];
+    for (tool, arguments) in cards {
+        let (room, id, action, gate, _epoch) = super::handoff_raising(
+            &format!("typed-no-{}", tool.replace('_', "-")),
+            tool,
+            arguments,
+        )
+        .await;
+        gate.add_permits(2);
+        until(
+            "the handoff waits on its card and bob's turn has ended",
+            || {
+                room.exchange_pair("ada~bob").unwrap().requests[0].phase() == Phase::WaitingHuman
+                    && !room.mid_turn("bob")
+            },
+        )
+        .await;
+        let thread = work_thread(&room, &id);
+        let teammates = crate::room::roster(&room.log).len();
+        let sources = hotline_room::inbound::sources(&room.log).len();
+
+        room.prompt_side(&thread, "No, don't do that", None)
+            .await
+            .unwrap();
+        until("the words are a line in the thread", || {
+            said_in(&room, &thread)
+                .iter()
+                .any(|v| v["kind"] == "user" && v["text"] == "No, don't do that")
+        })
+        .await;
+        assert!(pending(&room, &action), "{tool}: the card still waits");
+        assert_eq!(
+            room.exchange_pair("ada~bob").unwrap().requests[0].phase(),
+            Phase::WaitingHuman,
+            "{tool}: the handoff still waits on its card"
+        );
+        assert!(
+            !crate::room::is_set(&room.log, "personName"),
+            "{tool}: no name was saved"
+        );
+        assert_eq!(
+            crate::room::roster(&room.log).len(),
+            teammates,
+            "{tool}: no teammate was added"
+        );
+        assert_eq!(
+            hotline_room::inbound::sources(&room.log).len(),
+            sources,
+            "{tool}: no source was added"
+        );
+    }
+}
+
+/// Whether words answer a card is the card's own mark, never read off its
+/// id. A request card written without it, as every card before the mark was,
+/// is answered by its buttons alone: the person's words in the thread are a
+/// line, and the card and the handoff still wait.
+#[tokio::test]
+async fn a_card_without_the_typed_answer_mark_waits_for_its_buttons() {
+    let (room, id, action, gate) = super::handoff_asking("unmarked-card-waits").await;
+    gate.add_permits(2);
+    until(
+        "the handoff waits on its card and bob's turn has ended",
+        || {
+            room.exchange_pair("ada~bob").unwrap().requests[0].phase() == Phase::WaitingHuman
+                && !room.mid_turn("bob")
+        },
+    )
+    .await;
+    let thread = work_thread(&room, &id);
+    // The same card as an older build wrote it: a bare id, no question and
+    // no mark.
+    let mut unmarked = said_in(&room, &thread)
+        .into_iter()
+        .find(|v| v["kind"] == "human_action" && v["actionId"] == action.as_str())
+        .unwrap();
+    unmarked.as_object_mut().unwrap().remove("typedAnswer");
+    assert!(uuid::Uuid::parse_str(&action).is_ok());
+    assert!(unmarked.get("question").is_none());
+    room.log
+        .append(&StreamId::Side(thread.clone()), &unmarked)
+        .unwrap();
+    assert!(
+        said_in(&room, &thread)
+            .iter()
+            .filter(|v| v["actionId"] == action.as_str())
+            .all(|v| v.get("typedAnswer").is_none())
+    );
+
+    room.prompt_side(&thread, "Done, go ahead", None)
+        .await
+        .unwrap();
+    until("the words are a line in the thread", || {
+        said_in(&room, &thread)
+            .iter()
+            .any(|v| v["kind"] == "user" && v["text"] == "Done, go ahead")
+    })
+    .await;
+    assert!(pending(&room, &action), "the card still waits");
+    assert_eq!(
+        room.exchange_pair("ada~bob").unwrap().requests[0].phase(),
+        Phase::WaitingHuman
+    );
 }
 
 /// A handoff stopped with its card open leaves the card pending in a thread
@@ -235,10 +365,9 @@ pub(super) fn says_ended(room: &Room, thread: &str) -> [bool; 3] {
     ]
 }
 
-/// A handed-over thread's link says its handoff ended when, and only when,
+/// A taken item's thread's link says its handoff ended when, and only when,
 /// Stop exchange, a revocation or an unlink ends it: not while it stands, a
-/// finished handoff the person goes on with included, and no more once a new
-/// handoff into it stands.
+/// finished handoff the person goes on with included.
 #[tokio::test]
 async fn a_threads_link_says_its_handoff_ended_when_and_only_when_it_does() {
     let (room, _) = setup("link-says-ended");
@@ -278,21 +407,6 @@ async fn a_threads_link_says_its_handoff_ended_when_and_only_when_it_does() {
         says_ended(&room, &thread),
         [true; 3],
         "and kept as it parks"
-    );
-    let listed = room.handoff_threads_for("ada", "bob");
-    assert!(listed.is_empty(), "{listed:?}");
-
-    room.resume_exchange("ada", "bob").unwrap();
-    let again = hand_off(&room, "ada", "bob", "Work again.", Some(&handoff))
-        .await
-        .unwrap();
-    let again = again["requestId"].as_str().unwrap().to_string();
-    done(&room, &again).await;
-    assert_eq!(work_thread(&room, &again), thread);
-    assert_eq!(
-        says_ended(&room, &thread),
-        [false; 3],
-        "a new handoff stands"
     );
 }
 

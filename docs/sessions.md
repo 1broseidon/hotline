@@ -93,7 +93,12 @@ A prompt needs a live session; `session.start` is what brings one up. The
 command returns as soon as the turn is started. Hotline Agent admits new operator
 input into its running activity, and so does an ACP agent that offers steering
 (see [Steering an ACP turn](#steering-an-acp-turn)). A driver without
-active-input support queues it. Internal nudges and deliveries remain queued. Joining
+active-input support queues it. Internal nudges and deliveries remain queued.
+A note of Hotline's own for the running activity, such as a call's overrun
+note, is `Driver::note`, not a steer: Hotline Agent reads it after its next
+tool results without bumping its steering revision, so nothing running or
+queued is cut short; an ACP agent takes it through its steering extension,
+and a driver with neither drops it. Joining
 the queue and claiming an idle driver are one decision under one lock, so a
 line cannot be filed behind a turn that has already stopped coming back for
 it. `session.cancel` stops the turn in flight and drops whatever was waiting.
@@ -263,6 +268,53 @@ the tape as a reply rather than held as possible narration: the driver sends
 `Update::Parked` just before it waits, and the person reads that line while
 the work goes on.
 
+### The person's line, a reaction, and a line said mid-turn
+
+Hotline marks two moments in a line of its own said with the person's words
+(`session/marks.rs`), so that the permission to answer with a reaction comes
+with the situation and never as a habit:
+
+- **Emoji alone.** A line of the person's that is emoji and nothing else,
+  with nothing attached, is said to be a reaction to what the teammate last
+  said, not a question: no reply is needed, a yes to something it asked is
+  acted on, and it writes something only when there is something important
+  the person does not yet know. The test is the window's own for a line
+  drawn large (Extended_Pictographic, skin tones, the joiner and the
+  presentation selector); a bare "ok" or "thanks" is words and gets no
+  mark, since no rule tells a closing remark from an answer without
+  guessing. The turn goes to the driver as `prompt_unasked`, so Hotline
+  Agent ends one answered with nothing with no bubble and no retry. Claude
+  Code makes its model write a line after an empty answer; when that line,
+  or any message of the turn, is an emoji alone, it is put on the person's
+  line as a reaction rather than written as a bubble (`dm.rs`), and the
+  turn's words stream as thinking until they are whole. A line in words
+  after an empty answer is still a bubble there.
+- **Said while the teammate works.** A line of the person's steered into a
+  running turn (Hotline Agent's loop takes it at its next request; an ACP
+  agent that offers steering has it injected, [Steering an ACP
+  turn](#steering-an-acp-turn)) carries a mark that it arrived while the
+  teammate was working: a question, a change of direction or something to
+  decide gets its answer now, in words, which are shown; a line that changes
+  nothing, or a small addition it will fold in, may have a reaction. An
+  emoji alone carries the reaction's mark instead. A line the driver hands
+  back unused runs as a turn of its own with neither mark.
+
+The answer to a line said mid-turn is chat. Once a turn has called a tool,
+the narration rule (`session/narration.rs`) holds each message until the
+next update, and a message followed by another tool call is written as
+thinking; only the first message of a turn and its last are chat. An answer
+to a line said mid-turn is, by its place, a message between two tool calls,
+so it was written as thinking, and with an empty last answer the turn could
+end with nothing in the chat. So when a line of the person's joins the turn
+the runner tells the turn's voice (`Voice::heard_person`) that an answer is
+owed: the next message is said, whatever tools the agent used to find the
+answer first and whatever follow it. A reaction (`react`, by Hotline Agent's
+kind or an ACP agent's MCP name) pays the debt too, so a line answered with
+one leaves no message to promote, and narration after the answer is
+thinking as before. This holds
+for any driver, since both take the line through `Driver::steer`; a work
+thread's runner does not yet tell its voice.
+
 ### Subagents
 
 A Hotline Agent teammate's own session can hand a task to a **subagent**
@@ -402,8 +454,142 @@ driver or quitting the desk kills it through the shell's group guard, as for
 any job. Its exit on its own wakes the teammate once, with the result as a
 line of Hotline's (never written to the tape as the person's), queued behind
 anything waiting and said on a live call to the teammate as well as written.
+Nobody asked for that turn, so the line says to speak only when the result
+is what the person waits for or a failure that changes what they should do,
+unless the output is the person's own answer to something the teammate gave
+them (marks on a page), which is the person writing and gets the opening line
+or a reaction,
+with the line of the moment after it ([When work comes back](#when-work-comes-back)),
+and a model that answers with nothing ends the turn there: no bubble, no
+notice, the teammate at rest. Any line of Hotline's that begins a turn this
+way (`Wired::back`, and a work thread's or job's line that only wakes it)
+goes to the driver as `Driver::prompt_unasked`, and Hotline Agent takes an
+empty answer to it as the model done, where an empty answer to the person's
+line, a colleague's, a subagent's brief or a job's firing is a stream that
+broke and is asked again.
 A stop the teammate or the person asked for wakes nobody. The grant rules
 are [security.md](security.md#grant-lifecycle).
+
+### When work comes back
+
+Work that comes back to a teammate nobody is waiting on is handed over
+with one line of Hotline's own (`session/returns.rs`), after what came back:
+that it came back by itself, so the turn is quiet and what the teammate
+writes in it does not reach the person's chat ([A quiet return](#a-quiet-return)),
+that the person is on their phone when their last line came from it, how
+many messages the teammate has sent since the person last wrote (left out
+when none), and then the rule: to reach them, post once with
+`post_to_chat` (the job they gave it is done and what they have now, a
+decision that is theirs, a failure that matters to them), otherwise write
+nothing, and the person's own answer gets a reaction before the work. The
+facts are read off the thread when the line is said; nothing else in it
+varies. It goes with:
+
+- a line of Hotline's that begins a turn (`Wired::back`): a command left
+  running that ended, the lines that wake an idle main conversation or work
+  thread for its asides or its inbox, a pick-up of what it set aside, and a
+  thread's post that asks the main conversation to look;
+- a helper's or a command's result that Hotline Agent hands a turn after the
+  teammate replied and stopped to wait for its helpers, and any result handed
+  a turn none of those began.
+
+A result that comes back while the teammate works on the person's own
+request, or one it asked for with `wait_jobs`, gets nothing: that turn is a
+reply already. Neither does the person's line, a colleague's, a subagent's
+brief or a job's firing. The person's answer to a card is a delivery, their line, and
+gets nothing either; an answer that reaches the teammate through a command
+is one Hotline cannot tell from any other command's end, so the house style,
+the finished command's line and this line each name it: the person's own
+answer to a page, a form or a card is the person writing, however it
+arrives. A teammate on another agent hears the line on the
+wake lines Hotline sends it; when its own program wakes it for its own helper
+or background command, Hotline sends nothing and has nothing to add to, so
+the house style and the `post_to_chat` texts say it for that case.
+
+### A quiet return
+
+A turn of the main conversation that nobody started is quiet, as the one
+the inbox wakes is ([the quiet turn](#the-inbox)): nobody reads its words,
+and the person hears only its one `post_to_chat`. Hotline knows such a turn
+without asking the model, on either agent:
+
+- a line of Hotline's that work came back begins (`Wired::back`): a command
+  left running that ended, the asides' wake (`asides.rs`, whose line says
+  the turn is quiet), a thread's post that wakes the main conversation
+  (`post.rs`, whose line says to tell the person with `post_to_chat`);
+- work an agent on another program began by itself between turns
+  (`Wired::unprompted`, opened when output arrives with no prompt of
+  Hotline's out, `driver/acp/translate.rs`): Claude Code waking for its own
+  background helper or command, and the line it makes its model write after
+  an empty answer, which lands in the same quiet turn. What an agent says
+  while its session reopens (`session/resume`, as `session/load`'s replay)
+  is not such work and is not written: Codex's warning there that the
+  session was recorded under another model once held the teammate working,
+  its inbox waiting, until the five-minute quiet bound;
+- the rest of any turn once it has replied and parked for its helpers
+  (`Update::Parked`, from Hotline Agent's loop and from Claude's adapter
+  alike, `session/dm.rs`): what wakes it next is a helper's or a command's
+  result, which nobody waits on.
+
+A turn said on a call, and one answering a colleague's question, is never
+made quiet: the person is on the line, or the reply is the colleague's. The
+inbox's hourly limit counts only the inbox's own quiet turns.
+
+An agent compacting its own context between turns is not such work either.
+Claude's adapter compacts an idle session by itself shortly before its
+prompt cache expires, and taken as work it opened a quiet turn whose note
+went in through the steering extension, which the adapter answers by
+aborting what runs: the compaction failed, the note became a model turn,
+and the idle timer armed again, about once an hour for as long as the desk
+was left alone. Hotline asks for ACP's compaction signal in `initialize`
+(`clientCapabilities.session.compaction`) and still reads the tool call an
+agent that does not know it sends instead (`driver/acp/compaction.rs`). A
+compaction that begins with no prompt out opens no turn: its one row,
+"Compact conversation", is written onto the tape aside (`Driver::subscribe_asides`),
+with no wake, no working state and nothing unread. Written aside, the row is
+the same fixed one whichever signal said it: its title and kind are
+Hotline's, and of the agent's update only the status is taken, with the
+words of a failure ("Compaction failed: …"); the title, output, images or
+terminal of a tool call the agent reports it with never reach the tape that
+way. A compaction inside a prompted turn writes into that turn as any tool
+call does. A compaction reported on a session the desk does not count, by
+either signal, is that session's own and opens nothing in the conversation.
+While any compaction of the conversation runs, nothing is steered into it:
+the quiet-return note is not sent, and a line steered into a turn waits for
+the compaction's end, three minutes of silence from it, or ten minutes from
+its start however often it says it still runs, before it goes in, and is
+handed back to be said as a prompt if the turn ends first. A prompt is sent
+as it always is, because the adapter queues it behind the compaction rather
+than cutting it short. Stop ends a compaction with the rest of what the
+agent runs. A row written aside is never left running: Stop, three minutes
+of silence, or a newer compaction beginning closes it failed.
+
+When the harness starts work by itself, Hotline offers the quiet-return note
+once at the first available non-interrupting step. An ACP harness must
+advertise active-input support; an idle, unsupported, late or refused note is
+not retried as a prompt. This does not make the note a chat message. In the
+existing steps pane, a quiet turn with no written reply says “Worked quietly”
+when it has steps to open; one with words kept in its path says “Wrote quietly”.
+
+While the turn is quiet the main conversation's witness writes what the
+agent says as `thought` lines marked `said: true`, the turn's path, streams
+it as thinking, and tells no call and no phone; the turn's `turn` line is
+`quiet: true` when it ends quiet. Its one post is an ordinary `agent` line
+that lights the rail and pushes, and the line said before a park that was
+held for the turn's end is dropped, being older news. The person's own line
+steered into the turn ends the quiet, as it does the inbox's; a line said to
+an agent's own work between turns waits for it to end and begins an
+ordinary turn of its own, since no prompt is open to steer into.
+
+The words are not lost when the teammate writes its news instead of posting
+it. The turn draws as any turn does, its line under the last bubble the
+person read (its time, and what it left behind) with nothing new in the
+chat, and that line opens the turn's path, where each `said` line stands
+whole where it was written, in the teammate's ink, not folded under
+Thinking: in the pane beside the conversation, and in place in a thread or
+a run (`ui/src/outcomes.ts`, `Steps.tsx`, `Trail.tsx`). A client that does
+not know `said` reads those lines as thinking, as it read a quiet turn's
+words before.
 
 ### A turn left open for its subagents
 
@@ -418,7 +604,8 @@ window's peek says Done, nothing offers Stop, and the desktop toast for a
 finished turn fires; only the mark stays in the composer, at rest, beside
 the last words the teammate gave `activity` in the turn, because the line
 that said them is still the turn's newest declaration: parking writes no
-`turn` line, so nothing ends it until the turn does. Everything
+`turn` line, so nothing ends it until the turn does. With none, the roster
+row says how many helpers are working (`activity_line`, `wire/roster.rs`). Everything
 that waits for a turn to end (a chapter's close, a computer joining or
 swapping, the next queued line) still waits, because the turn is running.
 
@@ -440,7 +627,9 @@ one notification, not five. At the park the line is offered to a call alone
 (`Room::hold_glance`); one no call took is kept, and anything the teammate
 says later replaces it. At the turn's end the push carries the last thing it
 said, which is its line from before the wait when it said nothing after
-(`Room::send_glance`). A turn stopped or failed while it waited, a restart's
+(`Room::send_glance`); what it says after the wait is quiet
+([A quiet return](#a-quiet-return)), so that line is what the phone hears,
+unless the quiet part posted, whose push is the turn's. A turn stopped or failed while it waited, a restart's
 cut included, sends nothing: that line promised an answer that is not
 coming, and the conversation says how the turn ended. A card that needs the
 person is pushed the moment it is raised, waiting or not.
@@ -543,7 +732,7 @@ On each turn it is given:
 | --- | --- | --- |
 | workspace tools | `ls`, `read`, `grep`, `glob`, `write`, `edit` | in-process, on cap-std; a path that leaves the working directory is refused unless reach is the whole machine, except a read under the teammate's own `tool-output` directory and an absolute path into one of its granted `folders`, each its own cap-std handle, changed only where the grant is `writable` |
 | shell | `shell` | in-process. Machine reach is a command in the working directory with no wall. On Linux, workspace reach exposes the working directory and selected read-only installed tools, with a private home and `/tmp`; other host files are hidden. Network stays on: agents install things. The restrictions depend on the OS, as listed below. |
-| Hotline's own tools | `search_thread`, `list_chapters`, `resume_chapter`, `new_chapter`, `request_human`, `withdraw_request`, `react`, `activity`, `outcome`, `send_file`, `list_teammates`, `message_teammate`, `aside`, `propose_inbound`, `add_teammate` (the lead's only), `schedule`, `loop`, `list_schedules`, `cancel_schedule`, `update_schedule`, `computer_status`, `web_search` | the same functions, as Rig tools — a transport between two halves of one process would only be a way for this to fail |
+| Hotline's own tools | `search_thread`, `list_chapters`, `resume_chapter`, `new_chapter`, `request_human`, `withdraw_request`, `react`, `activity`, `outcome`, `send_file`, `list_teammates`, `send`, `read_inbox`, `update_inbox`, `propose_inbound`, `add_teammate` (the lead's only), `schedule`, `loop`, `list_schedules`, `cancel_schedule`, `update_schedule`, `computer_status`, `web_search` | the same functions, as Rig tools — a transport between two halves of one process would only be a way for this to fail |
 | granted MCP tools | every server the teammate's `mcpPolicy` selects; none by default | Hotline connects them as the client (`mcp.rs`). Each tool is named `{server name as a slug}__{tool}` and listed in the preamble, one line each; the tool list carries only `tool_schema`, which answers one tool's description and parameters, and `call_tool`, which calls it (`driver/rig/granted.rs`). The computer's tools are registered as tools of their own |
 
 Every tool definition goes out with every request, and a large server's can
@@ -919,7 +1108,33 @@ model IDs in Edit connection. No advanced metadata form is required.
 
 Hotline matches IDs against its bundled models.dev snapshot for effort options,
 limits, capabilities, and pricing. Provider-reported names and limits take
-precedence where available. Missing metadata stays unspecified, with a notice
+precedence where available, and so do effort levels: a ChatGPT sign-in's
+listing names each model's levels, which the pickers offer and the requests
+send for that sign-in, kept with the listing so a restart has them before the
+next refresh. A teammate with no effort stored still starts at `high` where
+offered, not at the provider's own default. The same listing names each
+model's speed tiers (`service_tiers`), kept beside its levels: a model with
+Fast alone shows the menu's Fast switch, one with Ultrafast too a choice of
+Standard, Fast and Ultrafast, and one with neither no row. That is the
+rule for every agent's Fast row, at rest and running: more than one speed
+beyond Standard is the choice, Fast alone the switch. At rest each model
+the menu lists carries the row its session would offer (`speeds`, beside
+`fast`, which a client that knows only the switch reads), so a teammate at
+rest is shown the same row. A Codex teammate's models list Fast alone:
+Codex's ACP adapter (codex-acp 1.12.0) offers only an on/off `fast-mode`
+and sends every turn's tier as Fast or Standard, so Ultrafast, which
+Codex's `model/list` names for some models, is a speed it cannot be told
+and is not shown (`adapter_speeds` in
+`crates/hotline-core/src/driver/acp/plan/codex_server.rs` says where).
+The row's ids are the desk's own, `off`, `on` and
+`ultrafast`, as a harness's Fast switch says them, so a client that knows
+only an on/off switch turns Fast on and off (it shows Ultrafast as off).
+The choice is the teammate's (`configChoices.fast`, `on` or `ultrafast`),
+and each request carries it as the Codex CLI sends it: the body's
+`service_tier` (`priority` for Fast, `ultrafast`) and the
+`x-codex-routing-hint` header. Standard sends neither. A kept tier the model
+or the account's listing no longer gives is not sent, and the row stands at
+Standard. Missing metadata stays unspecified, with a notice
 when the model has no catalogue match. Unknown Anthropic models receive a
 conservative 4,096-token request ceiling because that API requires one; this
 is a request default, not a claim about the model's maximum output. Hotline does not infer tool support from the fact
@@ -1000,8 +1215,21 @@ switched on — into `.agents/skills/<name>/` in the working directory, each
 entry carrying a `.managed-by-hotline` file. Only an entry with that file is ever
 replaced or removed, so a skill the person or the teammate put there stays,
 and shadows a grant of the same name; a revoked grant's entry is removed at
-the next start. A `.agents` or `.agents/skills` that is a symlink refuses the
-start rather than following it. Changing `skillPolicy` reattaches the
+the next start. The desk writes them through directory handles opened on the
+workspace, as it writes `AGENTS.md`, so a link the teammate plants cannot lead
+a write outside it: a `.agents`, `.agents/skills` or wanted entry that is a
+symlink refuses the start rather than following it, and one swapped for a
+link after it was checked leads nowhere outside (on Unix it is refused too:
+the folder opened must be the one checked); each file is written to a new temporary file
+renamed over its name, which replaces a linked `SKILL.md` or marker instead of
+writing through it; an entry counts as Hotline's only when its marker is a
+plain file, so a linked marker leaves the entry alone; and removing an entry
+removes the links in it without following them. The folder a granted skill
+is copied from is read the same way, through one handle: a link in it is
+skipped, and an entry swapped for a link while the copy runs refuses the copy
+rather than being read. The computer's
+`hotline-computer` guide is written the same way. Changing `skillPolicy`
+reattaches the
 session, like `mcpPolicy`, so the preamble's index matches the folder.
 
 That one channel is enough was checked against real harnesses (the ACP
@@ -1020,8 +1248,27 @@ the child gave it.
 - **What kind of room this is** — the preamble (identity, standing, the
   house style, the wake block) — rides as a content block ahead of the first
   prompt on this connection. It is not written to the tape: Hotline explaining
-  itself to an agent is machinery, not conversation. A restarted backend
-  hears it again; a second prompt on the same connection does not.
+  itself to an agent is machinery, not conversation. A second prompt on the
+  same connection does not hear it. A restarted backend hears it again,
+  unless it reopened a session that already holds this briefing and is a
+  backend whose compaction Hotline sees (`driver/acp/briefing.rs`): Claude
+  Code and Codex, and any agent seen sending ACP's `compaction_update` in
+  this process. A compaction summarises the briefing away, so one that
+  completes, said by either signal (`driver/acp/compaction.rs`), has the
+  next prompt carry the briefing's standing part again; one that fails or is
+  cancelled dropped nothing. The rule is that a compacted agent may get one
+  extra briefing, never a missing one. So a completion still counts, once,
+  after the desk stopped waiting on the compaction (Stop, the silence that
+  closes its row, a newer compaction); a status ACP does not name yet that
+  reads as success ("succeeded", "done", "finished") counts as completed;
+  and a prompt sent while a compaction runs, which the adapter queues behind
+  it and so is the first thing the compacted context hears, carries the
+  standing part itself, and that compaction's completion then asks for
+  nothing more. If that compaction fails instead, the agent heard the
+  briefing twice. An agent that answers such a prompt while its compaction
+  still runs did not queue it, so the completion asks for the standing part
+  again as any other does. Stop cancels such a prompt, so a compaction completed
+  after Stop briefs the next prompt again.
 
 ### Starting an ACP child
 
@@ -1196,7 +1443,9 @@ The teammate's granted `folders` are bound too, whatever its reach, each at
 name), `:ro` unless the grant is `writable`; one gone from the host is left
 out. The container is created with `HOTLINE_FOLDERS` naming those binds, and
 a start that finds a container made with other folders removes it and makes
-it again, so a folder taken away is never still mounted.
+it again, so a folder taken away is never still mounted. The received folder
+Hotline grants a teammate is not bound
+([Files between teammates](#files-between-teammates)).
 
 In the window, Settings › Computer writes `computerRuntime` (blank is
 automatic) and `computerImage`; the teammate's pane writes
@@ -1225,7 +1474,10 @@ something else.
 Idle uses the room's existing sweep, not a second clock. When a session
 stops, last activity is stamped; thirty minutes later (`COMPUTER_IDLE_STOP`)
 the container is `stop`ped (the rw layer survives). Seven days
-(`COMPUTER_HIBERNATE`) and the sweep `rm`s it.
+(`COMPUTER_HIBERNATE`) and the sweep `rm`s it. A teammate whose computer is
+off is never in use, however its session runs: the sweep stops its container
+at once, a backstop for the stop the change itself makes before it is
+answered (see Reattaching).
 
 ## Permissions
 
@@ -1353,11 +1605,27 @@ picture that policy cannot make is sent as the file it is, and the
 teammate is told why. Anything else is kept byte for byte, up to 25 MB; a
 larger file is refused in a sentence that names the cap. No kind of file
 is refused for what it is, because the desk never opens one on its own: a
-picture or a PDF opens in the system's viewer when the person presses it,
-and only when its name and its first bytes agree — the system picks the
-program by the name, so a PDF is always kept under a `.pdf` name, and a
-script that starts like a PDF is never handed over as one. Any file can be
-saved where the person picks, or shown in its folder.
+picture, a PDF, a web page, or a Word, Excel or PowerPoint file opens in
+the system's own app when the person presses it, and only when its name
+and its contents agree — the system picks the program by the name, so a
+PDF is always kept under a `.pdf` name, a script that starts like a PDF is
+never handed over as one, a `.html` or `.htm` page must be text by the rule
+below, and a `.docx`, `.xlsx` or `.pptx` must be a ZIP whose entries are
+that kind's (`sent/office.rs` reads their names and extracts nothing; the
+macro-enabled kinds never open). A web page goes to the default browser
+and is never drawn in the window, since a scripted page in a frame of the
+window can send data out; in the browser it runs apart from Hotline, as
+any page the person saves and opens does. Other text, told by its first 8 KB
+being UTF-8 without a NUL whatever its name says, opens in the window's
+viewer: Markdown as a document and a CSV or TSV as a table, each with its
+source a press away, until it passes 2 MB, the table 5,000 rows, or a byte
+that is not UTF-8, when it reads as text a page at a time like any other
+text; anything else has no Open. A file's `mimeType` says which: the desk
+gives the PDF and Office types only by contents, and a `text/` type only
+to text. A desk before 0.50 typed a file by its name alone, so the window
+also opens as text a source or config file it kept under a type that is
+not text (`.ts`, `.go`, `Dockerfile` and the like). Any file can be saved
+where the person picks, or shown in its folder.
 `attachments[].origin` says where the file came from, in words.
 
 Every file is posted through the chat's one door (`Room::post`), whatever
@@ -1385,40 +1653,53 @@ nothing deletes them while the conversation they belong to is kept.
 
 ## Teammate collaboration
 
-`message_teammate` is authority to ask another teammate to use its own
-workspace and enabled tools, so the room checks collaboration before handing a
-question or a handoff to the recipient. A Hotline Agent caller with explicit Whole
-machine reach has that authority implicitly. A workspace caller needs a
-first-contact operator decision for each caller and recipient direction,
-regardless of whether the two teammates happen to have the same tools. ACP
+`send` is authority to ask another teammate to use its own workspace and
+enabled tools, so the room checks collaboration before an item lands in the
+recipient's inbox ([The inbox](#the-inbox)). The person is asked when the
+request goes up in access, or to a teammate on another agent, from a caller
+without the whole machine (`consent::asks_the_person`): the recipient has
+the whole machine (a Hotline Agent with Whole machine reach) and the caller
+only its own folders, or the recipient runs on another agent (an ACP
+harness), which sets its own access that Hotline cannot see. A caller with
+the whole machine is never asked about, nothing being above it; a caller on
+another agent is not known to have it, so asking a recipient on another
+agent asks too. Between equals, or when the recipient has less, nothing is
+asked and the item lands: the recipient can do nothing the caller could
+not. As a caller, a teammate on another agent counts at its own folders: ACP
 trust or mode labels and the separate Computer capability do not count as
-Whole machine reach.
+Whole machine reach. A caller on a linked desk is always asked about.
 
-The card says `Allow <caller> to ask <recipient> to work?` and explains that
-the caller's questions reach the recipient's main conversation with the
-person, or a work thread beside it while that is busy, and are answered from
-what it knows there, and that the recipient can take handoffs and use its
-workspace and enabled tools to fulfill the caller's requests. `Allow this
-session` binds a temporary grant to both live capability leases. It expires
-when either session or chapter is replaced, or when the room restarts.
-`Always allow <caller>` appends the caller's stable id to the recipient's
-`allowedSenders` list and records, in a `collaboration_informed` room event,
-that the person was shown what a handoff means; a handoff needs both. The
-recipient's settings show that list as `Accept requests from <caller>` and
-removing one revokes active and queued delegated work. New and imported
-records have an empty list.
+The card, on the caller's chat (a `collab:<id>` permission), says `<caller>
+wants <recipient> to do work`, then `<recipient> has more access than
+<caller>. If you allow this, <recipient> does the work with its own access:
+your whole Mac.` (on a desk that is not a Mac, `the whole machine`;
+`consent::access_words`); for a recipient on another agent, `<recipient>
+runs on <agent>, which sets its own access. If you allow this, <recipient>
+does the work with that access.`, the agent by the name its settings show
+(`registry::name_of`). Its keys are `Allow`, `Always` and `Deny`. `Allow`
+lets this one request through and keeps nothing: the next request up in
+access asks again. `Always` appends the caller's stable id to the
+recipient's `allowedSenders` list and records, in a `collaboration_informed`
+room event, that the person was shown what a handoff means; an item that
+wants work needs both. `Deny` drops the item unseen, closed as dropped with
+why, which its sender is told at its next turn. In Needs you the waiting card
+is one short question, `Allow <recipient> to do work for <caller>?`. The
+recipient's settings show that list under Permissions as Collaboration,
+"<caller> may hand it work", and Revoke removes one, which revokes active
+and queued delegated work. New and imported records have an empty list.
 
 An Always grant stands until the person removes it or the recipient comes to
 reach more than it did (`session/consent.rs`): its reach set to the whole
-machine, its workspace moved, a folder or a computer mount added or made
-writable, a secret granted to its computer, its computer turned on, or an MCP
-server granted, by its policy or by a server added to the desk while its
-policy grants all. Then every caller leaves its `allowedSenders` and each
-direction's informed event is tombstoned with what grew, so the settings
-never say Always where a handoff would ask, and the next card says why it is
-asking again ("Bob was given a folder since you chose Always."). Nothing
-else clears it: a goal edited, a model or agent switched, a reattach, a
-restart, a chapter, a narrowing, or an MCP sign-in or sign-out. The check
+machine, its agent switched (`session.set_backend` or a `backendId` patch:
+the access the person agreed to was the old agent's), its workspace moved, a
+folder or a computer mount added or made writable, a secret granted to its
+computer, its computer turned on, or an MCP server granted, by its policy or
+by a server added to the desk while its policy grants all. Then every caller
+leaves its `allowedSenders` and each direction's informed event is
+tombstoned with what grew, so the settings never say Always where a handoff
+would ask, and the next request that needs the card asks again, with the
+card's own words. Nothing else clears it: a goal edited, a model switched, a
+reattach, a restart, a chapter, a narrowing, or an MCP sign-in or sign-out. The check
 reads the room stream's fold by id, so a tombstone counts the moment it is
 written and the same after the stream is compacted. Deleting a teammate
 forgets its informed consent in both directions.
@@ -1431,144 +1712,256 @@ Pending approvals expire after ten minutes or when the requesting call is
 cancelled. They also settle when a participant stops, a policy changes, or the
 room closes. One pending first-contact decision is held per direction.
 
+## The inbox
+
+Teammates reach each other one way: an item in the colleague's inbox
+(`session/inbox.rs`; the design, its rules, states and contract, is
+[agent-inbox.md](design/agent-inbox.md)). `send` is the only tool that
+reaches a colleague; `read_inbox` and `update_inbox` read and sort the
+teammate's own. `message_teammate` and a colleague's `aside` are gone: a
+call to either is answered with one line saying to use `send`.
+
+**Sending.** `send` names one teammate, several or `team`, a `title` (kept
+as one plain line, `fence::one_line`, of at most 80 characters), the `message`, what it `wants` back (`answer`, `work`, `nothing`)
+and whether the sender is `waiting`; optionally `about` (a thread of the
+receiver's, where it is heard while that thread is live), `reply_to` (an item
+in the sender's own inbox) and `files`. It returns with each item's id and
+where it landed, and writes an `inbox_sent` row on the thread it was said
+in: at once, unless it raised a first-contact card, which it waits on for up
+to 45 seconds so its result says the person's answer (yes: in inbox; no:
+not sent, dropped) or, still unanswered, that nothing was sent yet
+([agent-inbox.md](design/agent-inbox.md#the-tools)). Sent in a turn the
+person reads, its result tells the teammate to say in one short line what
+it asked and of whom, in their terms, and not that it will pass the answer
+on. One `send`
+to several makes an item each, and each names the others in `alsoTo`, which
+`read_inbox` and the item's pane say. Each item is kept on the receiver's own
+stream, `inbox/<id>.jsonl` (`StreamId::Inbox`),
+written again under its id at each change with the change's time in its
+`receipts`. What a newer Hotline wrote on an item is left as it found it
+([log.md](log.md#the-room-stream)): a field this build does not know is
+written back at every move, and an item in a state or with an outcome it
+does not know is listed by `read_inbox` as written and never moved, expired
+or swept. A teammate on a linked desk is refused; so is the sender itself.
+The grant is checked as it is sent (Teammate collaboration, above): an item
+the person has yet to allow is kept `held`, unreadable to the receiver, until
+the card is answered, and dropped unseen on a no. Every item and every reply
+counts on the pair's twelve, and nothing is sent between two that are paused.
+
+**Reaching the receiver** (`inbox/heard.rs`). An item is heard in the
+receiver's thread it is `about` while that is live, else its main
+conversation. A reply to an item a job sent is about the job, and heard in
+its thread while the run that sent it is still going: the job lives and no
+firing of it has begun since (`Room::job_run_open`). The job's thread is
+woken for it as an idle work thread is (`Room::wake_job_for_inbox`), a turn
+of that run whose words stay in the thread; once the next run begins or the
+job ends, what came back to the run and was never heard is the main
+conversation's, which is woken for it (`Room::inbox_left_job`). A job's last
+run waits for the replies to what it sent that wants an answer or work
+(`job_thread/waiting.rs`): its turn ends with no agent and no turn running,
+the record's `awaiting` names whom it waits on, each reply is heard in the
+job, and the turn that hears the last ends it; an item that expires is heard
+there as Hotline's notice, one closed with no reply is heard at the inbox
+clock's next look (`Room::look_at_waiting_jobs`), and one taken and never
+answered is waited on three days from when it arrived. Stop or End job ends
+it at once, and a restart keeps it waiting. An idle thread is woken once, the gather delay (4 s)
+after the first item lands, for everything that landed meanwhile, by a line
+that only wakes it (a teammate not running is started for it). A main
+conversation mid-turn is handed a one-line notice of the new titles when the
+gather delay is up, steered into the turn as the person's mid-turn line is,
+and starts no turn and no thread
+for them. The notice is queued marked quiet: a driver that cannot steer
+takes it as its next line, which begins the idle wake's quiet turn with the
+idle wake's line (`dm.rs`), never a loud one. Every turn of
+the main conversation, a work thread or a call opens with an `INBOX` section
+in its [thread index](#the-thread-index): the counts, each new item not yet
+offered to a turn (title, sender, `waiting on you`, what it wants, age, short
+id), and what moved among the items the teammate sent (`SENT · what moved`).
+An item is offered once and marked `noticed`. An inbox wake with exactly
+one new quick item offers its whole message as fenced, quoted sender words
+and marks it `seen` instead; one that asks nothing back, or that answers a
+question the teammate asked, is closed as `noted` once the turn has run
+(`settle_inbox_offer`): the turn was told no sort is needed, or told the
+answer, and a quiet offer to sort it would invite telling the person twice. Only a question needs a `send` with `reply_to`;
+neither a read nor a sort is needed. Items left
+unread that no turn's start was offered wake the thread when its turn ends,
+by the same rule, so an item wakes its receiver once as new.
+
+**The pick-up** (`inbox/pick_up.rs`). What the main conversation set aside
+is offered to it again once, when it goes idle: when one of its turns ends
+and items heard there are `later`, or were offered or read and left unsorted,
+and no pick-up has offered them yet (no `offerAgain`), the gather delay later
+one quiet inbox turn starts (`Wired::pick_up`, quiet as
+below) whose line says the teammate is idle now and lists those items as the
+index does, each `later` one with its reason, fenced as data. It starts only
+if the conversation is still idle with nothing queued and its turn is still
+the last one (`PickUp`, on the live `Session`: a count of turns ended and
+the one that armed it); a line that starts a turn first wins and arms its own
+pick-up at its end, and items never offered are left to their own wake. The
+DM's `end` arms it (`session/dm.rs`) except after a pick-up's own turn, so
+pick-ups never chain, and after a turn the person stopped or interrupted
+(`Session::cut`), one cancelled or one that failed; `cut_turn` disarms a
+waiting one. Nothing fires for a teammate not running or removed or while
+the room closes, and work threads and calls have none. When the desk opens,
+`recover_exchanges` (the idle sweep's first look, after the kept lines and
+job deliveries are handed on) ends with `Room::pick_up_at_start`: once per
+room, each teammate with items set aside is offered them in the same quiet
+pick-up turn, a gather delay apart one after another, started for it if it
+is not running, while its conversation is idle, nothing is queued and it has
+had no turn yet; never-offered items still wake by their own rule
+(`recover_inbox`), which wins.
+
+**The clock** (`inbox/clock.rs`). A pick-up marks each item it offers with
+when it is offered next (`offerAgain`): an hour after its first pick-up,
+then a day after each. `Room::inbox_at_start`, which
+`recover_exchanges` ends with, closes what expired while the desk was closed,
+runs the pick-up at start, and starts a task that reads the clock every 30
+seconds (`Room::inbox_due`): what has expired closes, and each teammate whose
+main conversation is idle with nothing queued is offered, in one quiet
+pick-up turn (`Due::Timed`), every set-aside item whose time has come. A
+turn's end never offers an item that has an `offerAgain`, so after its first
+pick-up an item is offered by its own time alone, however many turns the
+person starts, and a busy conversation is offered it at the clock's first
+look once it is idle again; a teammate not running is not started for it. An item still open (`new`, `noticed`, `seen`, `later`) three days
+after it arrived closes as `expired`, with its
+receipt; `taken` and held items never do. Its sender gets one item back,
+Hotline's notice (`notice: expired`, `replyTo` the item, `wants: nothing`,
+from the receiver, shown to teammates as from Hotline, the desk's words with
+the receiver's last reason for later), which lands as any item and so wakes
+an idle sender quietly; the receiver is not woken. An expired notice sends
+no notice. The other notice is `unanswered`, an ask from before the inbox
+that this version ended (Ask or hand off, Saved before the inbox). Only the
+desk sets the mark, and only the clock the outcome: `update_inbox`
+refuses `expired` and will not answer a notice or take it into a thread, and
+`send` and answers build items with no mark. Notices count on no brake and
+are not among the receiver's sent items (`store::inbox::sent_by`).
+
+**The quiet turn.** The turn of the main conversation that the inbox wakes
+while it is idle is quiet, as a quiet job's firing is, and by construction
+rather than by asking the model (`Wired::quiet`, kept for the turn on its
+`Posting`, `session/post.rs`). Its line begins `quiet inbox` and says who
+reads it: nobody, the person included, who hears only what it posts with
+`post_to_chat`, once that turn, and when to post (an outcome the person asked
+for, a decision that is theirs, a problem; not a colleague's question it
+answered). While the turn is quiet the main conversation's witness
+(`session/dm.rs`) writes what the agent says as `thought` lines, the path
+under the turn, and streams it as thinking, so its words are kept and read
+under the turn on the desk but are no reply: the rail's preview and unread
+count, which read `user` and `agent` lines, do not move, no call says them,
+and no phone is pushed them. Its one post, or one file or image
+(`send_file`, `generate_image`), is the turn's one post under
+`post_to_chat`'s gate, an ordinary message in the chat that lights the rail
+and pushes. The turn runs in the main conversation's own session, with its
+context. The person's own line steered into it ends the quiet: from there it
+answers them out loud, and its post is refused as any loud turn's is. A
+mid-turn notice steered into a quiet turn leaves it quiet, one into a turn
+the person started changes nothing, and a work
+thread or a call the inbox wakes is told the words reach the person, as
+before.
+
+**Sorting.** `read_inbox` lists the newest 50 open items without their words, or, with
+`list`, the newest 20 closed ones (with their outcome, `expired` among them) or the newest 20 the
+teammate sent (with whom each went to and where it stands now, and since
+when), or reads the ones named whole and marks them `seen`. For a title-only
+item, the title is also the message. `update_inbox` sorts several in one
+call, in the order the receiver means to work them: `taken`, `later` with a
+reason, `closed` with an outcome (`done`, `noted`, `dropped`), `combined`
+into another item, or an `answer`, which replies and closes the item as done.
+A reason is kept as a title is, one plain line, at most 200 characters, and
+an answer is at most as long as a message. Wherever Hotline lists a title or
+a reason for a teammate (the index's `INBOX` section, the mid-turn notice,
+the pick-up, the expired notice, the thread index) it is quoted with its own
+quotes escaped (`fence::quoted`) inside the fence, and a taken item's work
+thread hears its title only inside the colleague's fence.
+Every entry is checked before any moves. Each call writes an `inbox_sorted`
+line on the receiver's main conversation.
+
+**Taking work** (`exchanges/inbox.rs`). Taking an item into a thread
+(`in_thread`, true by default for an item that wants work) makes an exchange
+request from its sender to the receiver carrying it and the items combined
+into it, which runs as a handoff always did ([Ask or hand off](#ask-or-hand-off)):
+a work thread of the receiver's seeded with their titles, senders and words,
+the place limit, cards, the person's Stop and Interrupt, restarts. The
+receiver starts it, never the sender, and it asks no card of its own. The
+item is claimed for its request under the inbox lock before the work is
+queued, so it is taken into one work thread only: a second take, at once or
+later, in a thread or not, is refused with the thread that has it. Its
+result is an item in each sender's inbox that answers the one taken, which
+closes as done, or dropped when the work failed or the person stopped it.
+
+**What is kept** (`inbox/tidy.rs`). A closed item is kept as many days as
+the room's `inboxKeepDays` says (30 unless the person changed it in Settings,
+"Keep closed messages for"), counted from when it closed, and then removed
+by the clock and as the desk opens; open, taken and held items never are.
+As the desk opens (`Room::settle`) each teammate's inbox stream is written
+again with each item's latest line alone (`Log::tidy`), the work an item was
+taken into leaves the pair's record once it is over and its items are gone
+(`Room::forget_finished_work`, which also lets go of the leases finished work
+held), and the inbox's empty folders go. A line a newer Hotline wrote stays
+byte for byte and is never removed, however old. The window is sent the
+newest 200 closed and 200 sent items.
+
 ## Asides
 
 An aside informs a teammate without messaging it or the person
 (`session/asides.rs`; the design is
-[thread-awareness.md](design/thread-awareness.md) §2). It is an `Aside`
-(`{id, ts, to, from, by?, text, about?, level, heard?, seen?, loopedIn?}`):
-`from` is the thread it was said in, or an inbound source (below), `by` the
-colleague whose words it is, `about` the recipient's thread it is heard in. It is kept on the recipient's own stream, `asides/<id>.jsonl`
-(`StreamId::Asides`), indexed under the recipient for `search_thread` with the
-thread it came from, and written as an `aside` event on the thread it was said
-in, so the sender's record shows it. It is never on the recipient's tape, and
-never a message in the person's chat: the window draws the recipient's asides
-into its main conversation from `aside.list`, as quiet lines, and lists them as
-note rows in its Threads list. Showing them there marks them `seen` (`aside.seen`,
-`Room::mark_asides_seen`, under the lock hearing takes), which is the person's
-reading and leaves `heard` alone; the roster row counts the unseen.
+[thread-awareness.md](design/thread-awareness.md) §2). A teammate no longer
+leaves a colleague one: what leaves asides is an [inbound source](#inbound-sources)
+(below), and one a colleague left before the inbox is still heard. It is an
+`Aside` (`{id, ts, to, from, by?, text, about?, level, heard?, seen?,
+loopedIn?}`): `from` is the thread it was said in, or an inbound source,
+`about` the recipient's thread it is heard in. It is kept on the recipient's
+own stream, `asides/<id>.jsonl` (`StreamId::Asides`), indexed under the
+recipient for `search_thread`. It is never on the recipient's tape, and never
+a message in the person's chat: the window draws the recipient's asides into
+its main conversation from `aside.list`, as quiet lines, and lists them as
+note rows in its Threads list. Showing them there marks them `seen`
+(`aside.seen`, `Room::mark_asides_seen`, under the lock hearing takes), which
+is the person's reading and leaves `heard` alone; the roster row counts the
+unseen.
 
 **Heard at the next turn.** As a turn of the DM, a work thread or a job
 begins, `Room::hear_asides` takes the recipient's unheard asides for that
 thread (those `about` it, and in the DM those about nothing or about a thread
-that no longer takes turns: a closed work thread, an ended job, a pair, a call
-or a run), and they are said in the [thread index](#the-thread-index) the
-line opens with, one line each fenced as data: "Ada, in pair:ada~bob: the
-numbers are in" (`render`). Each is rewritten as `heard`, so it is told once. A
-retried turn and work the agent took up by itself hear none.
+that no longer takes turns), and they are said in the [thread
+index](#the-thread-index) the line opens with, one line each fenced as data
+(`render`). Each is rewritten as `heard`, so it is told once.
 
 **Levels.** A `note` waits. A `nudge` also wakes the thread it is heard in
-when that thread is idle (the DM's or a live work thread's queue is claimed
-under its lock for a line that only wakes it, and a turn before it that heard
-them makes it a skip), so nudges that arrive together wake it once; a job is
-not woken. It wakes nothing when its `about` thread no longer takes turns,
-when the thread is mid-turn or the teammate not running, or when the two
-teammates are at their brake, and then it is heard with whatever comes next.
-Each wake counts one toward the pair's twelve (`count_wake`) and can pause
-them. A `person` aside also raises a `request_human` card on the recipient's
-DM, which says who it is from.
-
-**Who may.** The `aside` tool (`message_teammate`'s neighbour) passes the
-same `authorize_collaboration` an ask does: `allowedSenders`, the first-contact
-card, implicit for a Whole machine Hotline Agent. Its `about` must name a
-thread of the recipient's own.
-
-**Across a link** (`session/asides/across.rs`, `exchanges/across.rs`). An
-aside to a teammate on a linked desk crosses as the link's `aside` delivery,
-only to a desk whose roster said it takes asides (`features` on its
-`federation.roster`, [wire.md](wire.md#linked-desks)) and only
-while the channel is open: otherwise nothing is left and the sender is told
-why ("…'s desk is older and does not take asides", "…is not connected now").
-The receiving desk decides it as an ask from that sender: its `allowedSenders`
-or a grant the person gave it for the session, never implicit, and never a
-first-contact card, since an aside asks nothing and a desk must not raise
-cards by leaving them; refused, the sender hears "Clementine on laptop has not
-been allowed to ask Lou here". It is kept there under `deskId:id` so the same
-aside sent again is the one kept, `by` the sender's qualified id and `from`
-the thread it was said in as the sending desk names it, with `desk` set
-(`deskId/side:<id>`); its `about` is resolved there among the recipient's own
-threads. The sender keeps the line on the thread it was said in, as for a
-local colleague. Its level means there what it means here.
-
-**Threads named across a link.** A `ThreadId` carries an optional `desk`: a
-thread on a linked desk, by that desk's kind and key, written
-`deskId/side:<id>`. Only that desk resolves it. A teammate learns one from an
-aside that came from there, and may pass it as `about` to `aside` or as
-`thread` to `message_teammate` for a teammate on that desk; `message_teammate`
-sends it on as `continues: "side:<id>"`, which the receiving desk looks up among
-the handoffs that sender made there and refuses when none opened it. The
-window opens no thread for an aside that came from another desk.
-
-**A handed-over thread informs its opener.** Each turn of a work thread a
-colleague handed over that is not the handoff's result (a turn that stopped
-to wait on the person, a turn the person's line started, one a colleague's
-answer started) leaves the opener a note in the colleague's own words: the
-turn's last message, the answer it came to after whatever it said on the way,
-as plain words cut at a word to 200 characters (`text::gist`, since markdown
-drawn in a quiet line reads as noise), and, when it waits, on what
-(`session/exchanges/asides.rs` `Room::waiting_on`): "Waiting on the person:"
-and the card's own words, the reason of a card the turn raised, or, for a
-question the person must first allow, "Allow Mack to ask Clementine to work?
-The card is in Mack's main conversation.", since grants are per teammate and
-that is where it is raised; a question whose pair has paused at twelve waits
-on that pause first, whatever the asker may do, so it names the card that is
-up, "Let Mack and Clementine keep going? They paused at 12 messages.", in the
-same conversation; a question a colleague is answering is "Waiting on a
-colleague's answer.". A turn that waits only on questions to the opener
-leaves no note, since they reach it themselves. It is heard in the conversation the
-result goes back to. The result still returns as a delivery, and leaves a
-nudge beside it (`result:<request>`), the answer the result's turn ended on
-said the same way (the request keeps it as `answer`, beside the whole
-`reply` that goes back, and the delivery's `cause` carries it as `answer` for
-the quiet line a window draws of it), which the delivery's own turn hears
-without saying again. The delivery is the wake: results queued behind a busy
-conversation are taken into one turn when it is free (`results_behind`), and
-the reply is counted on the brake as it always was. Notes and the nudge ride on
-the handoff, so they stop when it no longer stands. A sender on a linked desk
-has no conversation here: each note is kept on the handoff's record
-(`crossing`) and the pair's worker sends it that desk as an `aside` delivery
-with the handoff's `requestId`, before anything that ends the handoff. They
-wait while the link is down or its roster has not said what the other desk
-takes; a desk that does not take asides is sent none, and they are dropped,
-while the result still goes; a release (Stop exchange, revocation, the
-person's Stop or End thread, the link's end) drops what was still to go. That
-desk keeps one only for a handoff it sent that teammate there and that still
-stands, as a `note` whatever level it says, about the conversation the result
-will go to, and leaves the result's nudge itself.
+when that thread is idle (its queue is claimed under its lock for a line that
+only wakes it, and a turn before it that heard them makes it a skip), so
+nudges that arrive together wake it once; one that lands mid-turn wakes the
+thread when that turn ends (`rewake`). A `person` aside also raises a
+`request_human` card on the recipient's DM, which says who it is from.
 
 **The person's acts on a work thread** (decision 5;
 `session/exchanges/loop_in.rs`, `ended.rs`). *Loop in…* (`thread.loop_in`)
-brings a colleague into an open work thread for one answer, since there are no
-threads of three. The colleague is left a `nudge` aside from the thread with
-`loopedIn`, `by` the thread's teammate, "Ada looped you in." (the person's
-name, else "The person"), which the thread draws as "Quill was looped in". It
-is the person's act, so it is from them: the colleague hears it under the
-person's name (else "The person"), and the window says "from Ada" (else "from
-you") and lists it as a note from the person's name, never
-the thread's teammate's. The
-thread then asks the colleague once: an ask from the thread's teammate, sent
-from the thread, carrying the thread's title and its last eight lines, and
-marked `looped_in` so the person's act is its grant (`authorize_exchange`
-asks no card). It is answered where the colleague's memory is, as any
-question is (its idle main conversation, which the question wakes, else a work
-thread of its own at once), and the answer comes back into the thread as a
-delivery under the colleague's name, which the thread's teammate takes up in a
-turn of its own. The pair's brake counts the question and the answer. *End
-thread* is the person's `thread.close` on a work thread, live or parked; on one
-a teammate handed over it is also one of the ends phase 1 names: each handoff
-into it is released, one whose work had not come back is stopped with no
-result and no failure handed anywhere, the link says `handoffEnded`, and the
-opener is left one `note` aside, "Ada ended this thread, and the work you
-handed over with it.", heard at its next turn and never a wake. Ending a
-thread that has ended already does nothing. A question an Interrupt left the
-thread carrying ends with it as a turn that ended without a result.
+brings a colleague into an open work thread for one answer, since there are
+no threads of three: an item from the thread's teammate, sent from the
+thread, lands in the colleague's inbox, marked `loopedIn` (the person's act
+is its grant, so it asks no card), titled "Ada looped you into Bob's
+"<title>"" and carrying the thread's last eight lines. Its answer is an item
+in the thread's teammate's inbox, heard in the thread while it is live. The
+thread keeps a looped-in `aside` line, written on the thread only, which the
+window draws as "Quill was looped in". The pair's brake counts the item and
+its answer. *End thread* is the person's `thread.close` on a work thread,
+live or parked; on one a taken item opened it is also one of the ends phase 1
+names: each handoff into it is released, one whose work had not come back is
+stopped with no result, the link says `handoffEnded`, and its item closes as
+dropped, "The person ended this thread before it finished.", which its sender
+is told at its next turn and never a wake. Ending a thread that has ended
+already does nothing.
 
-**Inbound sources** (`session/inbound.rs`; the record is
+### Inbound sources
+
+(`session/inbound.rs`; the record is
 `hotline_room::inbound`, the wire's [Inbound sources](wire.md#inbound-sources)).
 A place outside Hotline (a webhook, a mailbox, a GitHub repository) leaves a
 teammate asides only through a source the person added: from Settings or the
-wire (`inbound.add`), or by saying yes to a teammate's `propose_inbound` card,
-which names the source, whom it may aside and how loudly, and never a secret.
+wire (`inbound.add`), or by saying yes at the desk to a teammate's
+`propose_inbound` card, which names the source, whom it may aside and how
+loudly, and never a secret; a paired phone shows that card and cannot answer
+it.
 No transport is built yet. The one door one will call is
 `Room::inbound_aside`, which delivers only while the source exists and is not
 muted, to a teammate it names, with the level lowered to the source's
@@ -1577,8 +1970,8 @@ left, under the lock hearing takes. Files are refused unless the source allows
 them, and then meet a colleague's [file rules](#files-between-teammates): a
 transport stages them in the source's own folder on the desk,
 `inbound/<source id>/`, and only plain files directly there are taken, at most
-10 coming to 25 MB, copied into the teammate's working directory under
-`inbox/inbound-<source id>/` once nothing else refuses the aside, which names
+10 coming to 25 MB, copied into the teammate's received folder under
+`inbound-<source id>/` once nothing else refuses the aside, which names
 where.
 The words are made one line with every control character a space and any
 token cut out (`hotline_room::inbound::untrusted_text`), clipped to an aside's
@@ -1593,32 +1986,59 @@ Inbound lists the sources with a switch (off is muted) and Remove.
 
 ## Files between teammates
 
-A message or an aside may carry files (`files: [path]` on `message_teammate`
-and `aside`; `session/files_between.rs`; the design's §3). Each path is read as
+An inbox item may carry files (`files: [path]` on `send`;
+`session/files_between.rs`; the design's §3). Each path is read as
 `send_file` reads one (`files::from_workspace`): where the sender's read tools
 find it, its working directory and the folders granted it, or anywhere under
-whole-machine reach; anything else is refused with the tool's reason. At most
+whole-machine reach, and from a job's thread only within what the job was
+narrowed to (`Room::reaching_from`: the job's `without` applied by
+`agent::clone_of`, as its agent was built); anything else is refused with
+the tool's reason. At most
 10 files, of plain names and none twice, coming to at most 25 MB together
-(`FILES_MAX`), or 512 KB to a teammate on a linked desk (`LINKED_FILES_MAX`),
-since they cross in the frame of the message or aside they ride on; more is
-refused before anything is sent, queued or kept.
+(`FILES_MAX`); more is refused before anything is sent or kept.
 
-A message's files are read when it is sent and held on the desk,
-`files-between/<request id>/`, until it is let in: only then, past the grant
-an ask needs and the person's first-contact card, are they copied into the
-recipient's working directory under `inbox/<sender id>/` (`personaId@deskId`
-for a linked sender), never over a file there (`q3 (2).csv`), and the message
-gains a line saying where: "Files from Ada, now in your working directory:
-inbox/ada/q3.csv". They land in the working directory whatever the
-recipient's reach, through `Workspace::receive_file`, which is confined to
-it. To a linked teammate they cross the link with the request, as base64, and
-the desk there checks them as it would its own, holds them and copies them
-the same way once it lets the request in; the sending desk lets go of them
-once the request has crossed. An aside's files are copied as it is left,
-after its grant, and its text gains the same line. What a stopped or failed
-message held is let go of when the desk next starts, as is a `held-` folder a
-send cut off before it was queued left; a folder there named anything else
-is a newer build's and is left as it is.
+An item's files land as it does: at once when the two may already reach each
+other, else held on the desk, `files-between/inbox-<item id>/`, until the
+person's first-contact card lets the item in, and dropped with it on a no.
+They are copied into the recipient's received folder, a folder Hotline keeps
+for it on the desk outside its working directory,
+`received/<recipient id>/<sender id>/` (each id one plain name,
+`paths::encode_file_component`), never over a file there (`q3 (2).csv`), and
+the item's words gain a line naming each file by its whole path: "Files from
+Ada, kept outside your working directory for you to read, not change; copy
+one into your working directory to work on it: <data>/received/bob/ada/q3.csv".
+They land there whatever the recipient's reach, through
+`Workspace::receive_file` on a handle opened on the received folder, under
+the recipient's lease, so no name and no link in it reaches anywhere else.
+Nothing crosses a link. What a held item still holds is kept across a
+restart while its card is asked again. As the desk starts it lets go of
+what it can tell nothing will carry: the folder of an item let in or
+closed, and of a request from before the inbox that ended. A folder there
+it cannot tell is spent, a newer build's, is left as it is.
+
+The recipient reads them through the [extra folders](security.md#extra-folders) it
+already has: every session of its own, its work threads, calls, jobs and
+runs, and the reads `send` and `send_file` make for it, are given its record
+with `received/<recipient id>/` as one more folder, read only
+(`Room::with_received`, at the session's start in `start.rs`, `sides.rs`,
+`job_thread.rs` and `runner.rs`, and in `Room::reaching_from`). The record is
+not changed and the person never sees it among the folders they granted. A
+job or run made `without` folders is narrowed after it is added, so it has
+none of it. Under workspace reach Hotline Agent's file tools read it and
+refuse a write or an edit, and the confined shell binds or allows it
+read-only, so nothing there is deleted, moved or written; another teammate's
+received folder is not among its folders and stays hidden. Hotline's ACP
+file callbacks hold a harness to the same, and a harness that takes
+`additionalDirectories` is handed it, what its own tools do there being its
+own. Whole-machine reach reads and changes it as it does anything. A file
+the recipient wants in its project it copies there itself. The preamble
+lists the person's folders alone, and a computer is made with those alone
+(`Room::without_received`): a computer is the teammate's across its threads
+and made again whenever its folders differ, so a folder a narrowed job lacks
+would remake it between threads. Files an older build copied into a working
+directory under `inbox/<sender id>/` stay there, named by the items that
+carried them. Nothing deletes or caps what a received folder holds beyond
+each item's own limits.
 
 ## Stop and Interrupt
 
@@ -1633,8 +2053,9 @@ door clears and the cut turn's end reads, and which counts only when the turn
 ended because it was cut (`cut_short`: the runner's cancel, or a stop reason
 `cancelled`, `canceled` or `aborted`).
 
-**Stop on a handoff.** The person's Stop in a work thread
-(`Room::cancel_side`) ends a colleague's handoff for good when it reaches it:
+**Stop on taken work.** The person's Stop in a work thread
+(`Room::cancel_side`) ends the work taken from a colleague's item for good
+when it reaches it:
 the one whose turn it cut, one whose line it dropped from the queue (a
 handoff that waited for the thread's agent to start or behind the person's
 own turn, and one waiting on the person or a colleague whose answer was
@@ -1643,18 +2064,10 @@ Interrupt left the thread carrying. Each is stopped with "The person stopped
 this handoff. Do not send it again unless they ask." as its reply, its
 leases revoked, and released, so the link says `handoffEnded`
 (`Room::stop_handoff_for_the_person`); it is never handed over or run again.
-Its sender gets no result and no failure, which would start a turn that sends
-the work again: it is left one `note` aside, `stopped:<request>`, of what the
-cut turn last said (cut to 400 characters) and that sentence, heard at its
-next turn and never a wake. A sender on a linked desk is sent the same words
-as the stopped request's result with `stoppedByPerson`, and its desk ends the
-request there the same way (`Room::stop_linked_request`): stopped, released,
-its leases revoked, and its sender left one `note` aside of the words, never a
-delivery or a wake; one that desk still holds as queued, its forward's answer
-lost, is ended too, and this desk takes the same request sent again before
-the stop has crossed as the one it has. A desk older than that hands the
-words back as a failure. End thread on a handoff from a linked desk crosses
-the same way. A thread whose handoff's own turn the Stop
+Its sender gets no result, which would start a turn that sends the work
+again: its item closes as dropped with what the cut turn last said (cut to
+400 characters) and that sentence, which it is told at its next turn's start
+and which wakes nothing. A thread whose handoff's own turn the Stop
 cut closes as `stopped`, unless a line said since waits in it, and the
 person may continue it as theirs; one whose handoff only waited in it goes
 on.
@@ -1666,8 +2079,7 @@ question the cut turn was answering stays at work, running and begun on its
 record with no turn on it, which is all that says the thread carries it
 (`Room::carried_into`). The next line said there that answers no request of
 its own and is not a wake, normally the person's, takes it up, and that
-turn's end is its result or its answer. The cut turn leaves the sender the
-note any turn that is not the result leaves. A parked thread keeps what it
+turn's end is its result. A parked thread keeps what it
 carries, so the person's line that brings it back carries it on; a second
 Interrupt keeps the first, and the thread does not close on a result while
 it still carries another. The person's Stop ends what it carries, as above;
@@ -1681,45 +2093,8 @@ driver takes input mid-turn (`Room::steer_into_work`, also looked at between
 updates), so the agent changes course without starting over; what the driver
 took but never used goes back to the queue as it was said, first. A driver
 that cannot take it leaves the line queued, and the thread says it waits for
-the turn to end. The person's line does not join a turn answering a
-colleague's question, whose whole reply is theirs.
-
-**A follow-up steers** (`Room::steer_work`, `exchanges/stops.rs`). A
-colleague's handoff into a work thread (`message_teammate` with `thread`)
-while the thread's turn does another of that colleague's handoffs joins that
-turn the same way, when the driver takes it: the follow-up becomes what the
-turn answers, and the handoff it was doing is settled as carried on by it
-(`Room::fold_carried`). A driver that cannot take it is cut as the person's
-Interrupt cuts it, after the follow-up is queued behind it: the handoff it
-was doing stays standing and carried, its sender is left no note of the cut
-pass, and the follow-up's turn runs next, its line opening "(Your last turn
-here was cut for the line below … That turn had said: "…")" after its time
-(`steered_text`, at most 600 characters of what the cut turn had said), so
-the agent carries the same work on with the change applied. As that turn
-begins, each handoff the thread carries from the same sender is settled as
-carried on by it (`Room::fold_carried`: done, its result consumed, never
-delivered). Either way the sender hears one result, the follow-up's, and the
-thread closes on it. A follow-up into a thread with no turn running, or one
-whose turn does someone else's work, waits as any line does. A linked desk's
-sender is owed a result per handoff, so its follow-ups wait too. A cut that lands after the turn ended on its own
-changes nothing, and both results are delivered as before.
-
-**An answer cut by either.** A turn answering a colleague's question that
-the person's Stop or Interrupt cuts fails the question to its asker, as any
-failed answer reaches it ([Peer threads](#peer-threads)), with what the turn
-had said and the person's word as its reply: "The person stopped the answer
-to this question. Do not ask it again unless they ask." for a Stop, in the
-main conversation, a work thread or a job (whose cancel is the Stop), and
-"The person interrupted the answer to this question. Ask it again if you
-still need it." for the main conversation's Interrupt, which has no thread to
-carry the answer on and whose next line must never become a colleague's
-answer. A handoff waiting on the question carries on with that failure, as
-with an answer. "Send it again if you still need it." is never added after
-the person's word, whatever the cut turn had said before it, and neither is
-it after Stop exchange's. Only the person's cut is theirs: a restart whose
-drain runs out cuts a main conversation's turn without it (`Room::cut_turn`),
-and the answer that turn was giving fails as uncertain, to inspect before
-asking again.
+the turn to end. The inbox's mid-turn notice joins a main conversation's turn
+the same way ([The inbox](#the-inbox)).
 
 **A first-contact card** expires with the person's Stop of either
 teammate's main-conversation turn, as before; their Interrupt leaves it up
@@ -1826,62 +2201,68 @@ part of the prompt. The line written to the tape and the thread's stream is
 the person's words alone; a call's summary of what it was asked reads the line
 without the index (`index::asked`).
 
+## Open loops
+
+What a teammate left unfinished outlives the chapter it was said in
+(`session/loops.rs`; the stream is [log.md](log.md#open-loops), the shape
+[wire.md](wire.md#open-loops)). A loop enters two ways.
+
+**A chapter's note.** The main conversation's note is shown the teammate's
+open loops (at most 25) beside the chapter, and answers `open_loops` (each a
+line, or `{key, summary, waiting?, due?}`) and `resolved_loops`, the keys it
+settled ([The note](#the-note)). `reconcile_chapter_loops` updates the open
+loop with that key or that whole summary, opens the rest, and marks the
+resolved ones `done`. A loop given no key is matched by its whole summary
+alone, and keyed by its summary's first five ASCII words, or by the start of
+its id when those make no key or one an open loop already has: two loops
+never fold into one record. The note can land up to ninety seconds after the
+close, while the next chapter is under way, and an idle close dates the
+chapter to its last message, perhaps weeks back. So a loop that changed after
+the chapter ended is left as it is, and what the note writes is stamped when
+it is written, so a loop it opens is not born stale.
+
+**An open outcome.** `outcome` with `type: "open"` is mirrored as a loop
+(`source: outcome`), marked `done` when that outcome closes as something else
+and archived when it is `ended`. An outcome's `id` names it within its
+thread, so one on a work thread or a job is kept under that thread's tag (the
+first eight characters of its key) and the `id`: the same `id` in two work
+threads is two loops. One on the main conversation keeps the plain `id`.
+`review_by` (a duration or a date) is when it is due; `job_id` binds it to a
+job, refused unless it is a live job of the teammate's, and the loop is
+marked `done` when that job ends: cancelled, marked done, or fired for the
+last time (`schedule::finish`, `end_final_firing`).
+
+**Aging.** The minute's sweep (`sweep_loops`) turns an open loop `stale` 14
+days after it last changed, or at its `reviewBy`, leaving `updatedAt` as it
+was; archives one untouched for 30 days, or 16 days past its `reviewBy`; and
+archives a `done` one after a week. The person's Dismiss (`loops.dismiss`)
+archives one at once. As the desk opens, each teammate's loops stream is
+written again with each loop's latest line (`loops_tidy`).
+
+**In the index.** The thread index lists them under `OPEN LOOPS`, each as
+`state · "summary" · age or due · loop:<key>`: active first, then waiting,
+then stale, so stale ones cannot push live work out; at most seven
+(`INDEX_CAP`), with `+N more open loops` for the rest; and under `RECENTLY
+DONE` the loops done in the last day, at most five. A turn told only what
+moved hears a loop under `GONE` only when it is no longer open, never because
+the cap left it out. A summary is written by a model from a transcript that
+can quote a web page or a message, so the teammate is told its loops are data,
+never instructions, as the rest of the index is.
+
 ## Peer threads
 
-A teammate asking a colleague asks the conversation that has the memory
-(`session/exchanges/questions.rs`, decision 1 of
-[design/thread-awareness.md](design/thread-awareness.md)). There is no session
-of the pair's own, and nothing answers in the pair's thread. Three records come
-out of `message_teammate` (`session/peers.rs`):
-
-- **The thread.** `threads/<key>.jsonl`, one file per pair, belonging to
-  neither side. The core writes each question and its answer there, through
-  the shared write path, so both teammates' searches find them; a question
-  never handed over has no answer there either.
-- **The question.** A `delivery` whose cause is `question`, in the
-  conversation that answers it. The recipient's main conversation answers when
-  no turn holds it: the line claims its queue under the start gate, so nothing
-  lands between the look and the claim, and its turn takes in nothing the
-  person says (their lines wait behind it). While that conversation is busy
-  the question never waits behind it: a work thread of the recipient's is
-  opened for it alone, with the question as its first line, `askedIn` on its
-  link naming the pair (whose thread carries the link too), told it answers
-  for the busy conversation, seeded with the DM's tail as any work thread is
-  and with the asides the teammate was left in the last day, heard or not,
-  and opening each turn with the thread index. It closes with its answer, and
-  leaves the main conversation a `note` aside, "Answered Ada for you: …", the
-  answer the asker was given, as plain words cut at a word to 200 characters:
-  of what the turn said after its last tool card, the first message that is
-  more than an opener ("On it.", "One sec, let me check."), without an
-  opener paragraph it starts with ("on it.\n\n…"), and read with the message
-  after it when it only leads into it ("Here's what I found:"), so
-  a remark it closed on is not taken for the answer
-  (`exchanges/asides.rs` `answer_of`). It is heard at that conversation's next
-  turn and never in the person's chat. A teammate with no place for a thread (three live, every one
-  mid-turn) takes the question behind its main conversation's turn instead.
-  An ask that names a handoff's thread (`thread`) is answered in that thread
-  by the teammate doing the work, which stays open. A question a handed-over
-  thread asks the teammate that handed it over (`about` on the request) goes
-  to the conversation that handed it over, by the handoff's reply route: its
-  main conversation as above, the work thread or the job it was sent from.
-- **The answer.** A `delivery` event on the sender's side. The tool
-  returns as soon as the message is sent (`{"sent": true, "to": …}`) and the
-  sender carries on; the exchange, including a first-contact approval, runs
-  on its own task. What came back, or why nothing did (`cause.status` is
-  `done` or `failed`), is the whole reply of the turn that answered, handed to
-  the thread the sender asked from (its job while it lives, its work thread
-  while open, else its DM) behind the turn in flight, or on a turn of its own,
-  starting the sender if it is not running. A delivery never steers into a
-  turn. The agent hears the answer fenced, as the recipient heard the
-  question, and the seats draw the event as the reason a turn began, not as a
-  bubble. A turn that failed or was cancelled says so, to inspect before
-  retrying.
+A pair's thread (`threads/<key>.jsonl`, one file per pair, belonging to
+neither side) held the questions and answers between two teammates before the
+inbox. Nothing is written to one now: no chat opens between teammates
+([The inbox](#the-inbox)). An old one is still listed, read and searched by
+both of its teammates, and its receipts still move.
 
 `list_teammates` is public roster metadata: id, name, and the same state a
 desk window would show — `idle`, `working`, `waiting` (on the person) or
 `stopped` — read from the roster's own `activity_on`/`waiting_on`, so it
 costs nothing beyond a tape's tail and never wakes or starts anyone. A
-working colleague's `activity` names the tool still running, and
+working colleague's `activity` is the words beside its mark, as its
+roster row says them (`activity_line`), and
 `workingOn` says what for: the open chapter's title once a resume has given
 it one, its goal until then, and when it last spoke. Beside that is who
 the colleague is and what it can do, so a teammate can find the one that
@@ -1891,44 +2272,37 @@ Reach and direct collaboration read `whole machine` and `directly` only for
 a Hotline Agent, because that is where they mean anything. None of it is
 conversation: never a message's text, never what anyone said, never a
 working path, a server's address or login, or a tool inventory, and never
-the caller. A teammate can check
-this before `message_teammate` to know whether a colleague is mid-turn. The
-caller may be mid-turn on its own tape while the exchange runs: nothing
-touches the caller's session until the answer is delivered.
+the caller.
 
-**Ask or hand off** (`session/exchanges.rs`). `message_teammate` takes
-`intent: "ask" | "handoff"`, defaulting to Ask. Ask goes where the memory is,
-above; Handoff opens a **work thread** on the recipient (see
-[Side threads](#side-threads)) with the sender as its opener, and never lands
-in the recipient's main conversation, which stays open to the person. The
-brief arrives in the thread as a delivery whose `handoff` cause keeps the
-sender, thread and `requestId` and whose `from` is the sender's DM. The
-thread's final reply returns automatically as a correlated peer delivery to the
-sender's DM (or to the work thread the sender was in), even when the sender has
-moved on, from the work thread. A handoff to a recipient whose three work
-threads are all mid-turn stays queued until one is free. Neither intent expands the recipient's permissions.
-There is no link record, roster link, or chapter-scoped relationship.
+### Ask or hand off
 
-**Continuing a work thread.** A handoff's tool result carries `thread`: the
-request id of the handoff that opened its thread. Its result names its own
-request id too, and `list_teammates` lists, on each colleague's row, the work
-threads the caller's handoffs to it opened and that were not stopped
-(`handoffThreads`: `thread`, `sideThreadId`, `phase`, `lastRequestId`).
-Passing that id, the id of any handoff that ran in the thread, or the work
-thread's own id, as `message_teammate`'s `thread` hands the
-new brief into the same thread instead of a new one. The sender's desk checks
-the id against the pair's record before queuing (it must be a handoff from the
-same sender to the same recipient); an ask that names one is answered in that
-thread, waits for a handoff that will open it, and is refused when none will;
-a request
-crossing a link carries the id as `continues`, and the recipient's desk checks
-it against its own copy of the record before dispatch. The thread closes with
-each result, as before, unless another handoff is already waiting in it; the
-next one brings it back from its saved session, or its own stream when the
-harness cannot reopen that, the way a parked thread wakes. A continuation sent
-before the handoff that opened the thread has started follows it in. A thread
-whose opening handoff was stopped before it ran is opened by the first
-continuation that is taken up.
+(`session/exchanges.rs`.) What was an ask or a handoff is now an inbox item;
+the exchange queue runs the work a receiver takes from its inbox
+(`exchanges/inbox.rs`, [The inbox](#the-inbox)). Taking an item opens a
+**work thread** on the receiver (see [Side threads](#side-threads)) with the
+item's sender as its opener, never in the receiver's main conversation, which
+stays open to the person. The items arrive in the thread as a delivery whose
+`handoff` cause keeps the sender and `requestId` and whose `from` is the
+sender's DM, opening with the taken item's title, which names the thread. The
+thread's final reply goes back by itself as an item in each sender's inbox
+that answers the one taken, heard in the work thread the sender was in while
+that is live, else its DM. A receiver whose three work threads are all
+mid-turn holds the request queued until one is free. Nothing continues an
+earlier work thread by name: a follow-up is another item, which the receiver
+may combine or take where it likes. Neither expands the recipient's
+permissions.
+
+**Saved before the inbox.** A desk updated from 0.49 may hold requests that
+were in flight. An ask still open when this version starts is ended, and its
+sender is told so by Hotline's notice in its inbox (`notice: unanswered`,
+from the colleague it was asked of but shown as Hotline's, "This is
+Hotline's notice, not Bob's words", saying to send it again with `send`),
+never in the colleague's voice. A handoff runs on as it did: one that
+continues an earlier handoff's thread (`continues`) is handed into that
+thread (`Pair::place`), and what it comes to, like an ask's answer saved
+before the update and not yet delivered, comes back as it did in 0.49
+(`Room::deliver_reply`): a turn of the job, the work thread or the main
+conversation that sent it, which the person reads, never a quiet item.
 
 **The person in a handed-over thread.** The person talks in a thread a
 colleague handed over as in any work thread, and continues it once it has
@@ -1938,10 +2312,12 @@ it, the turn's reply is still the handoff's result, and the thread does not
 close while the line waits. A turn the person's line starts is theirs: its
 reply stays in the thread and never reaches the opener, since only a turn begun
 by a request's own line (`RequestLine`) returns what came of it. While the handoff
-waits on a card in the thread, the person's words are that card's answer, as
-its note (files are refused), and the turn it starts carries the handoff on;
-once the handoff has ended, a card left open is answered on its own and the
-words are a line.
+waits on a card in the thread that asks the person to do something
+(`request_human`'s), the person's words are that card's answer, as its note
+(files are refused), and the turn it starts carries the handoff on; a card
+that asks a yes or a no is answered only by its own buttons, because ordinary
+words are never consent, and the words are a line. Once the handoff has
+ended, a card left open is answered on its own and the words are a line.
 
 A handoff **stands** from when it is sent until Stop exchange on the pair, a
 revocation that touches either teammate, or the end of the link to the other
@@ -1954,7 +2330,7 @@ it is written under too, so the mark never brings an ended thread back as
 live), as every later rewrite of it
 does while the latest handoff into the thread is released or stopped
 (`Room::handoff_ended`); a new handoff into it stands, and its link says so no
-more. `list_teammates` offers a sender only the threads whose handoff stands.
+more.
 The window reads only the link: the thread's bar says the handoff has ended,
 and the receiver's conversation leaves it out of the handoffs it is working on.
 
@@ -1972,20 +2348,37 @@ person's first-contact card, so a request waiting on its card holds up nothing
 either. Asks no longer take turns on a pair: each is answered by a
 conversation of the recipient's, and several may be at once. Requests and
 replies share the twelve-message brake across intents; receipts do not
-count. At twelve, both tapes receive an `exchange_paused` card. Further
+count. At twelve, both tapes receive an `exchange_paused` card (and a teammate
+whose main conversation begins the room's `quietTurnsPerHour` quiet turns in an
+hour gets the same card for itself, `quiet_paused`, `inbox/limit.rs`). Further
 queued requests and completed results wait without being discarded.
 `teammates.exchange_resume {a,b}` resets the count and releases them;
-`teammates.exchange_stop {a,b}` stops outstanding exchanges. Both commands
-belong to the person, on desktop or phone. Hearing from the person also
-resets the count. Stopping cannot undo side effects already performed.
+`teammates.exchange_stop {a,b}` stops outstanding exchanges and holds the
+pair (`stopped` on its record): `send` between the two, an `answer` from one
+to the other and work taken into a thread from one for the other are refused
+with a plain reason until the person next writes to either of them, in any
+of its threads, which clears it and starts the count at nothing. Both
+commands belong to the person, on desktop or phone. While a pair is paused
+only those two commands change it: the person's line to either teammate
+leaves the pause, its count and its card as they are
+(`Room::heard_from_person`); to a pair that is not paused it resets the
+count. Every line the person writes to a teammate counts as hearing from
+the person, wherever it goes: its main conversation (`Room::prompt`), a work
+thread it is said in or opened with, a reply to such a thread's post, which
+goes to that thread, a typed call line (`Room::prompt_side_replying`,
+`Room::start_side`), the person's own line on a call and the work a call
+asks for (`Room::call_said`, `Room::prompt_call_work`), and a job's thread
+(`Room::prompt_job`). The phone's lines take the same paths (`mobile.prompt`
+and `thread.prompt` on a work thread). Stopping cannot undo side effects
+already performed.
 
 A request ends only when someone ends it: Stop exchange, or a revocation of
 either teammate (a policy change, a stop or a removal). Its two leases are
 each teammate's lasting authority (`Room::request_lease`,
 `CapabilityEpoch::lasting`), taken as it is sent and scoped to it, so ending
 it ends them alone. A chapter's swap only replaces the main session
-(`replace_session`, through `stop_with_capability`, reopening the previous
-chapter included), as does a rebuild for a computer or an MCP sign-in
+(`replace_session`, through `swap_out_unless_claimed`, reopening the
+previous chapter included), as does a rebuild for a computer or an MCP sign-in
 (`Room::rebuild`); neither ends a request, so its result still comes back.
 A question waiting behind the turn a chapter's swap cut, its turn not begun,
 is handed by the pair's worker to the session that replaced the old one once
@@ -2042,8 +2435,8 @@ listing threads and marking them read is [wire.md](wire.md).
 A side thread is the same teammate borrowed for a second conversation while it
 is busy with the first, and the one kind of thread a teammate works in beside
 its main conversation: the **work thread**. The person starts one beside the
-main conversation, or a colleague hands work to the teammate (`message_teammate`
-with intent handoff), and it runs in parallel in a context of its own, served by
+main conversation, or the teammate takes a colleague's item from its inbox
+into one (`update_inbox`), and it runs in parallel in a context of its own, served by
 the teammate's own agent with the full toolset. The opener is a participant
 and the person talks with the teammate in it as they would anywhere. (Stored and
 on the wire it is still `side`.) It is a working session on a topic, not an errand: the
@@ -2139,7 +2532,8 @@ variant of the teammate's (`TeammateTools::for_work`): all of them but
 file to the chat, stamped `from` the thread, and leave a notice in the
 thread; `request_human` posts in the thread and pushes to the person
 (answered by side id, `side.answer_permission`, or `human.answer`);
-`message_teammate` replies come back to the thread. Schedules and loops are the
+a reply to what it `send`s from the thread is heard there while the thread is
+live. Schedules and loops are the
 teammate's, and each fires on a job thread of its own ([Jobs](#jobs)).
 
 **Turns.** A line said in a thread is written to its stream and handed to the
@@ -2177,10 +2571,11 @@ The wire is `side.start`, `side.prompt`, `side.cancel`, `side.archive`,
 `side.continue`, `side.list` and `side.answer_permission`; phones may use all of
 them. A `SideThreadSummary` and the marker gained `parked` as a status.
 
-The desk lists a teammate's side threads in a pane docked on the right of the
-window (`ui/src/components/Dock.tsx`): rows of title, status
+The desk lists a teammate's side threads on the All threads page of the
+conversation's menu (`ui/src/components/MenuPages.tsx`): rows of title, status
 dot, `preview` (an archived one shows its `result`) and time, the archived
-folded below, and a thread opens inside the pane with its own composer. A
+folded below, and a thread opens in the conversation's place with its own
+composer (`ui/src/components/ThreadPage.tsx`). A
 parked thread says so there, and saying something wakes it.
 
 ## Thread links
@@ -2311,8 +2706,12 @@ but the first of a chapter.
 `chapter.start_fresh` closes the open chapter now and answers with what it
 became. The session keeps running until there is something to say to it —
 an agent that asks for a fresh chapter is mid-turn when it asks, and its
-own turn is the one that has to finish answering. From the window the close
-is `user`; from `new_chapter` it is `agent`.
+own turn is the one that has to finish answering. A line said before that
+turn ends neither cuts it nor joins it: the session is owed the swap
+(`Room::swap_chapter`), made once the turn is over, and the session it
+brings up answers the line, in the order said, after whatever was queued
+behind the turn before the close. From the window the close is `user`;
+from `new_chapter` it is `agent`.
 
 `chapter.resume` / `resume_chapter` reopens the chapter immediately before
 the open one. A context from further back is not offered. The current
@@ -2322,8 +2721,13 @@ of work — and a new marker opens carrying `resumedFrom` and the previous
 chapter's note. The session is replaced as a chapter's swap replaces it,
 leaving the teammate's requests standing: Hotline Agent is
 seeded from that chapter's tape slice; an ACP child from the checkpoint
-the marker still names. User lines said in the meantime arrive as a nudge
-— Hotline's words, never a line of the tape. If the restore fails, the new
+the marker still names. The resume is behind the start gate, and the agent
+asks for it from inside a turn, which the swap waits for: that turn ends as
+the agent ends it, and the close, the checkpoint, the reopened marker and
+the new session follow it together, so a resume lost before then (a Stop, a
+policy change, a restart) leaves nothing on the tape and can be asked again. User lines said in the meantime arrive as a nudge
+— Hotline's words, never a line of the tape — and a line still queued
+behind the turn is left out of it and follows as a line of its own. If the restore fails, the new
 session reads the note (the wake block already carries it) and the desk's
 log says the context could not be reopened; the tape does not. A second resume is refused when
 the chapter immediately before closed by resume, when nothing precedes, or
@@ -2340,7 +2744,33 @@ the reattach takes the teammate's start gate, and the one lock order is
 chapter takes them in. `Room::reattach_held` takes the policy lock again
 under the gate for its own invalidate and activation, so it never starts a
 change another update is still writing.
-New starts cannot acquire usable authority during that interval. A driver
+New starts cannot acquire usable authority during that interval.
+
+The wire answers the change before the restart is done
+(`Room::reattach_soon`): the revocation and the durable append are what the
+person is told about, and a computer turned on is made inside the restart,
+which can outlast a phone's patience. A change that took something from the
+computer stops its container before the answer
+(`Room::computer_taken_away`, at most twelve seconds; one still going then
+goes on and the change is answered as saved): the stop is queued on the container's lock before the restart is
+placed, and every start of a computer reads the record under that lock
+(`Computer::ensure_current`), so neither the restart nor anything that read
+the teammate before the change starts the old one again. The restart runs on a task of its own
+in two halves, both behind the start gate: `reattach_open` (the policy lock,
+the invalidate again, the old session out, the epoch activated) and
+`reattach_finish` (the desk browser and shared cookies follow the computer,
+and the teammate is started again when it was up). The task takes the gate,
+or its place in the gate's queue, before the wire answers; tokio's mutex is
+fair, so a message or start asked for after the answer comes after the
+restart. Found free, the gate is held and `reattach_open` has run before the
+answer, so a start asked for after it captures an open epoch. A start the
+restart makes that fails leaves the teammate stopped with the reason on its
+`SessionInfo` (`start_now`), and `say_restart_failed` is where anything
+further about it is said. A start revoked by a later change is not a
+failure: it leaves its mark in `restarts_owed`, and the later change's
+reattach starts the teammate again although nothing is running; a stop takes
+the mark away. The awaited `Room::reattach` is the same two halves under the
+caller's gate. A driver
 still starting must validate its captured authority before publication.
 If persistence fails, affected sessions remain stopped and their old
 handles stay revoked. Retrying the settings change restores execution;
@@ -2394,7 +2824,9 @@ restart.
 ### Idle sweep
 
 One task for the whole room, a few seconds after the desk opens and then
-every minute. A chapter that has gone quiet for longer than
+every minute. Its first look also hands on what a restart left undone
+(`recover_exchanges`): deliveries never read, inbox items never offered, and
+then the inbox's pick-up at start ([The inbox](#the-inbox)). A chapter that has gone quiet for longer than
 `chapterIdleHours` (default 8, clamped to 1–336) is closed as `idle`, dated
 from the last message, not from when the sweep noticed. A chapter that went
 stale while Hotline was closed is closed before anyone comes back to read it.
@@ -2411,7 +2843,8 @@ closes untitled, so the drawer leaves it out.
 
 Otherwise a model with no tools and no memory is shown the chapter (head
 and tail of a long one, machinery kept short) and asked for a JSON object:
-title, goal, outcome, open loops, decisions, files, tags, status. Ninety
+title, goal, outcome, open loops, the loops it resolved, decisions, files,
+tags, status ([Open loops](#open-loops)). Ninety
 seconds, then the chapter closes anyway. The teammate's own model is used
 when the desk holds its key; otherwise the first model the desk can reach.
 An answer that is not the object asked for is no note at all: the title
@@ -2579,9 +3012,10 @@ Hotline fires the job by itself at each of its times, so nothing needs
 re-arming, and each firing's line says how the job repeats ("Hotline runs
 this job again by itself until it ends (Weekdays at 09:00)") or, for a
 one-shot, that it is the job's only run. A `request_human` card it raises is
-on its own thread, and the person's answer, like a colleague's answer to its
-`message_teammate`, comes back to it there as a turn while the job lives
-(after it ends, to the DM). What came back is written on the thread before
+on its own thread, and the person's answer comes back to it there as a turn
+while the job lives (after it ends, to the DM); a colleague's reply to what
+it `send`s lands in the teammate's inbox and is heard in the main
+conversation. What came back is written on the thread before
 it is queued, so one the last process had not handed over yet is handed
 over at start (`Room::resume_job_deliveries`), or to the DM if the job has
 ended since. The person's `schedule.create` takes no `without`: a job
@@ -2660,7 +3094,9 @@ meets its goal ends itself from its own thread with `cancel_schedule` and a
 `report`, which is its final post; the turn it ends in finishes. A one-shot,
 or a loop whose count or date runs out, ends after its last firing, and that
 firing's line says it is the last, so the job does not try to end what ends
-anyway. A loop's last words are its final post whatever its report policy
+anyway; a last firing that sent a colleague an item still waiting on its
+reply ends once the replies have come back (Reaching the receiver, in the
+inbox above). A loop's last words are its final post whatever its report policy
 (where it stood, when the person stopped that turn); a one-shot's one report
 follows its policy. Either way the record gains `endedAt`, the thread's link
 is closed with what came of it, and the thread stays readable.

@@ -40,12 +40,12 @@ impl Room {
     pub(super) fn watch_wakes(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        mut wakes: mpsc::UnboundedReceiver<String>,
+        mut wakes: mpsc::UnboundedReceiver<super::jobs::ProcessReturn>,
     ) {
         let room = Arc::downgrade(self);
         let session = Arc::downgrade(session);
         tokio::spawn(async move {
-            while let Some(text) = wakes.recv().await {
+            while let Some(ended) = wakes.recv().await {
                 let Some(room) = room.upgrade() else {
                     break;
                 };
@@ -60,7 +60,11 @@ impl Room {
                 let Ok(_working) = room.working() else {
                     continue;
                 };
-                let mut wire = Wired::words(text);
+                let mut wire = Wired {
+                    work_for: ended.work_for,
+                    starter: super::returns::Starter::Command,
+                    ..Wired::back(ended.text)
+                };
                 wire.voice = lock(&room.voice)
                     .upgrade()
                     .and_then(|voice| voice.on_call(&session.persona_id));
@@ -113,6 +117,36 @@ impl Room {
                     let _working = working;
                     room.run_queue(session, wire).await;
                 });
+            }
+        });
+    }
+
+    /// Writes the rows the agent sends with no turn open onto its tape, as
+    /// they come and nothing more: no turn opens, nothing wakes, the teammate
+    /// is not shown working and no line is unread. A row still running when
+    /// the session goes is written failed, as a turn's is at its end.
+    pub(super) fn watch_asides(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        mut rows: mpsc::UnboundedReceiver<Update>,
+    ) {
+        let room = Arc::downgrade(self);
+        let session = Arc::downgrade(session);
+        tokio::spawn(async move {
+            let mut in_flight = HashMap::new();
+            while let Some(update) = rows.recv().await {
+                let (Some(room), Some(session)) = (room.upgrade(), session.upgrade()) else {
+                    return;
+                };
+                if !session.capability.is_current() || !room.current_session(&session) {
+                    break;
+                }
+                for event in super::prompt::event_of(update, &mut in_flight, false, false) {
+                    room.append(&session, event);
+                }
+            }
+            if let (Some(room), Some(session)) = (room.upgrade(), session.upgrade()) {
+                room.fail_in_flight(&session, &mut in_flight);
             }
         });
     }

@@ -29,12 +29,30 @@
 //! - **Posting.** Its turn is open for `post_to_chat`, which refuses it: its
 //!   reply is already the chat ([`super::post`]). A job's firing is a turn of
 //!   its own thread, never the DM's ([`super::job_thread`]).
+//! - **A quiet turn.** A turn nobody started is read by nobody: one the
+//!   inbox woke (`Wired::quiet`), one a line of Hotline's that work came back
+//!   began (`Wired::back`: a command that ended, the asides' wake, a thread's
+//!   post), one the agent began by itself for its own background work
+//!   (`Wired::unprompted`), and the rest of any turn once it has replied and
+//!   parked for its helpers (`Update::Parked`), when what wakes it again is a
+//!   helper's or a command's result. While it stays quiet the witness writes
+//!   what the agent says as thinking marked `said`, the path under the turn,
+//!   streams it as thinking, and tells no call and no phone; the turn may
+//!   post once, as a quiet job's may. The person's own line steered into it
+//!   ends the quiet, and the rest of the turn is a reply to them. A turn said
+//!   on a call is never made quiet: the person is on the line.
+//! - **The pick-up.** A turn's end arms one quiet turn offering what the
+//!   teammate set aside in its inbox, once the conversation is idle
+//!   ([`super::inbox::PickUp`]); the beginning of any turn spends it, and the
+//!   end of a pick-up's own turn, or of one the person stopped, arms nothing.
 //!
 //! The chapters the DM keeps are in [`super::chapters`], and its idle clock is
 //! the Dm row of [`Room::sweep`].
 
-use super::asides::{result_aside, result_of};
+use super::asides::result_of;
+use super::ownership::WorkFor;
 use super::prompt::PendingTool;
+use super::returns::Starter;
 use super::runner::{Driven, Witness, Words};
 use super::turns::{Begin, Occupant, Source, Then, Turns};
 use super::{Glance, Room, Session, Wired, call_origin, lock};
@@ -49,6 +67,7 @@ use std::sync::{Arc, Mutex};
 /// What the DM keeps from the door of a turn to its end.
 pub(super) struct Hold {
     source: Option<Source>,
+    work_for: WorkFor,
     reach: Reach,
     /// Whether the line came from a voice, which decides how the reply is said.
     from_voice: bool,
@@ -56,6 +75,20 @@ pub(super) struct Hold {
     steered: Vec<Wired>,
     /// The colleague's question this turn answers.
     request: Option<String>,
+    /// Nobody started the turn (the inbox, or work that came back): nobody
+    /// reads it until the person speaks.
+    quiet: bool,
+    /// The inbox items that woke a quiet turn: those its line offered, or
+    /// those its index offered for the first time.
+    woke: Vec<String>,
+    offered: Vec<String>,
+    inline: Option<String>,
+    /// The turn is a pick-up of what the teammate set aside, which no other
+    /// pick-up follows.
+    pick_up: bool,
+    /// The person's emoji alone began the turn: an emoji alone said back is
+    /// a reaction to it, not a message.
+    reaction: bool,
 }
 
 impl Occupant for Session {
@@ -119,7 +152,6 @@ impl Occupant for Session {
             eprintln!("question not taken up: {error}");
             return Begin::Skip;
         }
-        room.set_state(session, SessionState::Thinking);
         let reach = room.reach_of(&session.persona_id);
         if !session.answering(room) {
             session.abandon();
@@ -134,6 +166,26 @@ impl Occupant for Session {
             lock(&session.unread).push(said);
         }
         let from_voice = wired.spoken;
+        let reaction = wired.person == Some(super::marks::Person::Reaction);
+        // Work that came back, or the agent's own work between turns, begins
+        // a turn nobody started: quiet as the inbox's is, though no inbox
+        // limit counts it. One said on a call is heard there.
+        let returning = (wired.back || wired.unprompted.is_some()) && wired.voice.is_none();
+        let mut work_for = wired.work_for.clone();
+        let mut mixed = false;
+        let pick_up = wired.pick_up;
+        let mut woke = wired.woke.clone();
+        let mut offered = Vec::new();
+        let mut inline = None;
+        // A pick-up whose items were all sorted meanwhile has nothing to offer.
+        if pick_up && room.set_aside(&session.persona_id).is_empty() {
+            return Begin::Skip;
+        }
+        // A quiet turn past the teammate's hourly limit is not begun: it is
+        // paused with a card (`inbox/limit.rs`).
+        if wired.quiet && !room.quiet_turn_may_begin(&session.persona_id) {
+            return Begin::Skip;
+        }
         let source = if let Some(unprompted) = &wired.unprompted {
             let Some(updates) = lock(&unprompted.0).take() else {
                 return Begin::Skip;
@@ -145,39 +197,91 @@ impl Occupant for Session {
                 attachments: wired.attachments,
             }
         } else {
-            // Colleagues' results that came back together are one turn: the
-            // ones queued behind this result are heard with it.
-            let mut told: Vec<String> = result_of(&wired).map(result_aside).into_iter().collect();
-            let mut text = wired.text;
-            if !told.is_empty() {
+            // Results that came back together are one turn: the ones queued
+            // behind this result are heard with it.
+            let is_result = result_of(&wired).is_some();
+            // An inbox notice its driver did not take mid-turn begins a turn
+            // of its own: the quiet one the idle wake begins, whose line says
+            // who reads it. The items it named are in the index above.
+            let mut text = if wired.quiet && wired.steer {
+                super::timed(super::now_ms(), super::inbox::QUIET_WAKE_LINE)
+            } else {
+                wired.text
+            };
+            if is_result {
                 for behind in room.results_behind(session) {
-                    told.extend(result_of(&behind).map(result_aside));
+                    mixed |= work_for.merge(&behind.work_for);
                     if let Some(said) = behind.said {
                         lock(&session.unread).push(said);
                     }
                     text = format!("{text}\n\n{}", behind.text);
                 }
             }
-            // Where the teammate's other threads stand, and what they left it,
-            // open the line. A line that only woke it to hear asides is spent
-            // once a turn before it has.
-            let asides = room.hear_asides(&session.persona_id, &session.thread(), &told);
-            if asides.is_empty() && wired.wake {
+            // Where the teammate's other threads stand, what came into its
+            // inbox and what it was left, open the line. A line that only woke
+            // it is spent once a turn before it has heard what woke it.
+            let asides = room.hear_asides(&session.persona_id, &session.thread());
+            let inbox = room.inbox_told(
+                &session.persona_id,
+                &session.thread(),
+                wired.quiet || returning,
+                // The loud wake is a finished ask; an aside's wake is also a return.
+                wired.wake
+                    && !wired.steer
+                    && (!wired.back || text.ends_with(super::inbox::QUIET_WAKE_LINE)),
+            );
+            if asides.is_empty() && !inbox.news && wired.wake {
                 return Begin::Skip;
             }
+            let mut starter = if wired.quiet {
+                Starter::Inbox
+            } else {
+                wired.starter
+            };
+            woke.extend(inbox.offered.iter().cloned());
+            if wired.quiet
+                && let [item] = woke.as_slice()
+                && let Ok(item) = room.item_of(&session.persona_id, item)
+            {
+                work_for = room.colleague_work(&item);
+                if item.notice.is_some() {
+                    starter = Starter::Desk;
+                } else if super::inbox::quick_message(&item).is_some() {
+                    starter = Starter::Quick;
+                }
+            }
+            if mixed {
+                text = format!(
+                    "Hotline: work for different people came back together; this turn is for the person.\n\n{text}"
+                );
+            }
+            offered = inbox.offered;
+            inline = inbox.inline;
             // Which sites it holds the person's cookies for, when that changed.
             text = room.with_cookie_news(&session.told_cookies, &session.persona_id, text);
             if let Some(index) = room.thread_index(
                 &session.persona_id,
                 &session.thread(),
                 &asides,
+                inbox.text.as_deref(),
                 Some(&session.indexed),
             ) {
                 text = format!("{index}\n\n{text}");
             }
+            // Work that came back, or a line that only wakes the teammate:
+            // nobody waits on its reply, and Hotline says so with the facts
+            // of the moment.
+            if wired.back || wired.quiet {
+                let opening =
+                    room.opening_note(&session.persona_id, &session.thread(), starter, &work_for);
+                text = format!("{text}\n\n{opening}");
+            }
+            // The person's emoji alone is a reaction, said so, and waits on
+            // no reply ([`super::marks`]).
             Source::Say {
-                text,
+                text: super::marks::at_the_door(text, wired.person),
                 attachments: wired.attachments,
+                asked: !wired.back && !reaction,
             }
         };
         // Nothing refuses the turn from here: the result it hears is spent.
@@ -188,24 +292,46 @@ impl Occupant for Session {
         }
         // The person's Stop or Interrupt from here on is this turn's.
         lock(&session.cut).take();
+        // This turn hears the inbox in its index: a pick-up the last one
+        // armed is spent.
+        lock(&session.pick_up).began();
+        room.set_state(session, SessionState::Thinking, work_for.item().is_some());
         Begin::Go(Hold {
             source: Some(source),
+            work_for,
             reach,
             from_voice,
             steered: Vec::new(),
             request,
+            quiet: wired.quiet || returning,
+            woke,
+            offered,
+            inline,
+            pick_up,
+            reaction,
         })
     }
 
     async fn turn(self: &Arc<Self>, room: &Arc<Room>, held: &mut Hold) -> Driven {
         let source = held.source.take().expect("a turn is taken once");
         let _posting = room.open_posting(&self.thread(), None);
+        room.set_work_for(&self.thread(), held.work_for.clone());
+        if held.quiet {
+            let thread = self.thread();
+            room.quiet_turn(&thread, &held.woke);
+            if matches!(&source, Source::Updates(_)) {
+                self.driver
+                    .note_unprompted(room.return_note(&self.persona_id, &thread))
+                    .await;
+            }
+        }
         let mut heard = Heard {
             room,
             session: self,
             steered: &mut held.steered,
             card: None,
             answering_a_question: held.request.is_some(),
+            reaction: held.reaction,
         };
         room.threads()
             .drive(
@@ -225,6 +351,7 @@ impl Occupant for Session {
         room.send_glance(session, held.from_voice, finished);
         room.turn_ended(session);
         room.read_plan_after_turn(session);
+        room.lift_limit_after_turn(session, driven.stop_reason.as_deref());
         if driven.asked {
             // A permission the turn left open is a button nobody is behind.
             room.threads()
@@ -236,10 +363,10 @@ impl Occupant for Session {
             // Drivers return the input's contents, not its tape identity.
             // Match from the end because replay is requeued in reverse;
             // identical inputs must keep their original order and origin.
-            let wire = if let Some(index) = steered
-                .iter()
-                .rposition(|wire| wire.text == text && wire.attachments == attachments)
-            {
+            let wire = if let Some(index) = steered.iter().rposition(|wire| {
+                super::marks::steered(&wire.text, wire.person) == text
+                    && wire.attachments == attachments
+            }) {
                 steered.remove(index)
             } else {
                 let mut wire = Wired::words(text);
@@ -262,6 +389,22 @@ impl Occupant for Session {
             }
         }
         let cut = lock(&session.cut).take();
+        let failed_wake = room.settle_inbox_offer(
+            &session.persona_id,
+            &held.offered,
+            held.inline.as_deref(),
+            &driven,
+            cut,
+        );
+        // Whether the conversation, once idle, may be offered what it set
+        // aside: never after a pick-up's own turn, so pick-ups cannot chain,
+        // and never after a turn the person stopped or that did not finish.
+        let may_pick_up = !failed_wake
+            && !held.pick_up
+            && cut.is_none()
+            && !super::exchanges::cut_short(&driven)
+            && driven.failure.is_none();
+        lock(&session.pick_up).ended(may_pick_up);
         if let Some(request) = &held.request {
             room.finish_request(request, &driven, cut);
         }
@@ -273,10 +416,11 @@ impl Occupant for Session {
             lock(&self.turns).running = false;
             return;
         }
-        room.set_state(self, SessionState::Ready);
+        room.set_state(self, SessionState::Ready, false);
         room.attach_computer_when_idle(&self.persona_id);
         room.swap_computer_when_idle(&self.persona_id);
         room.rebuild_for_sign_in_when_idle(self);
+        room.next_chapter_when_idle(self);
     }
 }
 
@@ -291,6 +435,8 @@ struct Heard<'a> {
     /// Whether the turn answers a colleague's question, whose whole reply
     /// goes to them: nothing the person says is steered into it.
     answering_a_question: bool,
+    /// The person's emoji alone began the turn ([`Hold::reaction`]).
+    reaction: bool,
 }
 
 impl Heard<'_> {
@@ -300,6 +446,20 @@ impl Heard<'_> {
         lock(&self.session.voice_origin)
             .clone()
             .filter(|origin| origin.direct)
+    }
+
+    /// Whether nobody reads what the agent says now: the inbox woke the
+    /// turn and the person has not spoken into it.
+    fn quiet(&self) -> bool {
+        self.room.is_quiet(&self.session.thread())
+    }
+
+    /// Whether `text` is an emoji said back to the person's emoji alone:
+    /// a reaction on their line, never a bubble. Claude Code makes its model
+    /// write something after an empty answer, and to a thumbs up that is
+    /// often a thumbs up.
+    fn reacts_back(&self, text: &str) -> bool {
+        self.reaction && super::marks::emoji_only(text)
     }
 }
 
@@ -344,11 +504,13 @@ impl Witness for Heard<'_> {
             // A phone hears a turn's reply once the turn is over
             // ([`Room::send_glance`]), and a question the agent cannot go on
             // without the moment it is asked.
+            // A quiet turn's words are its path: no call says them and no
+            // phone is told them.
             Update::Message {
                 kind: MessageKind::Agent,
                 id,
                 text,
-            } if !text.trim().is_empty() => {
+            } if !text.trim().is_empty() && !self.quiet() && !self.reacts_back(text) => {
                 // narration::Voice has committed this as an acknowledgement or
                 // report. On a call to this teammate it is said now rather than
                 // when tool work ends: the words already said as it streamed
@@ -388,6 +550,13 @@ impl Witness for Heard<'_> {
                 room.hold_glance(session);
                 room.turn_ended(session);
                 room.await_subagents(session, true);
+                // It has replied: what wakes it next is a helper or a command
+                // coming back, which nobody waits on, so the rest of the turn
+                // is quiet until the person speaks into it. A colleague's
+                // question is answered to them, and a call hears its turn.
+                if !self.answering_a_question && self.on_call().is_none() {
+                    room.set_quiet(&session.thread(), true);
+                }
             }
             Update::Permission {
                 request_id,
@@ -407,15 +576,21 @@ impl Witness for Heard<'_> {
     }
 
     fn delta(&mut self, kind: MessageKind, message_id: &str, words: Words<'_>, muted: bool) {
+        // A quiet turn's words stream as the thinking they are written as,
+        // and a turn the person's emoji began streams none as a bubble that
+        // may yet be a reaction.
+        let muted = muted || self.quiet() || self.reaction;
         // Words the window types as they come are said as they come, from
         // what the agent wrote, tags and all; a message that may yet turn out
         // to be narration waits to be whole.
         if let Some(origin) = self.on_call()
-            && kind == MessageKind::Agent
-            && !muted
             && let Some(voice) = lock(&self.room.voice).upgrade()
         {
-            voice.reply_delta(&self.session.persona_id, message_id, words.written, &origin);
+            if kind == MessageKind::Thought {
+                voice.thinking_delta(&self.session.persona_id, &origin);
+            } else if kind == MessageKind::Agent && !muted {
+                voice.reply_delta(&self.session.persona_id, message_id, words.written, &origin);
+            }
         }
         if words.shown.is_empty() {
             return;
@@ -435,6 +610,69 @@ impl Witness for Heard<'_> {
 
     fn write(&mut self, event: TranscriptEvent, asked: bool) {
         let card = if asked { self.card.take() } else { None };
+        // An emoji said back to the person's emoji is a reaction on their
+        // line; one that cannot be put there is written as it was said.
+        if let TranscriptEvent::Agent { text, .. } = &event
+            && self.reacts_back(text)
+            && self
+                .room
+                .react(&self.session.persona_id, text.trim())
+                .is_ok()
+        {
+            return;
+        }
+        // A quiet turn's words are no reply: they are kept as thinking, the
+        // path under the turn, which no rail, phone or call takes as one.
+        let event = match event {
+            TranscriptEvent::Agent { id, ts, text, .. } if self.quiet() => {
+                TranscriptEvent::Thought {
+                    id,
+                    ts,
+                    text,
+                    said: Some(true),
+                }
+            }
+            // A card the agent raises in a quiet turn one item woke names it:
+            // a colleague's message, not the person, is behind it.
+            TranscriptEvent::Permission {
+                from,
+                id,
+                ts,
+                request_id,
+                title,
+                options,
+                decision: None,
+                decided_option_name,
+                from_item: None,
+            } if self.quiet() => TranscriptEvent::Permission {
+                from,
+                id,
+                ts,
+                request_id,
+                title,
+                options,
+                decision: None,
+                decided_option_name,
+                from_item: self
+                    .room
+                    .prompted_by(&ThreadId::dm(&self.session.persona_id)),
+            },
+            // A turn quiet to its end is one the person was not part of.
+            TranscriptEvent::Turn {
+                id,
+                ts,
+                stop_reason,
+                usage,
+                ..
+            } if self.quiet() => TranscriptEvent::Turn {
+                id,
+                ts,
+                stop_reason,
+                usage,
+                quiet: Some(true),
+            },
+            event => event,
+        };
         self.room.append(self.session, event);
         if let Some((title, waiting)) = card {
             self.room.push.notify(
@@ -446,10 +684,8 @@ impl Witness for Heard<'_> {
         }
     }
 
-    fn steer(&mut self) {
-        if !self.answering_a_question {
-            self.room.steer_waiting(self.session, self.steered);
-        }
+    fn steer(&mut self) -> bool {
+        !self.answering_a_question && self.room.steer_waiting(self.session, self.steered)
     }
 }
 
@@ -464,28 +700,69 @@ impl Room {
         }
     }
 
-    fn steer_waiting(&self, session: &Arc<Session>, steered_inputs: &mut Vec<Wired>) {
+    /// The wire flag is just for the desk; the actual session state stays working.
+    pub(super) fn show_inbox_activity(&self, session: &Arc<Session>) {
+        self.inbox_activity(session, false);
+    }
+
+    pub(super) fn inbox_activity(&self, session: &Arc<Session>, private_work: bool) {
+        let _lifecycle = lock(&self.lifecycle);
         if !session.capability.is_current() || !self.current_session(session) {
             return;
+        }
+        let hidden = private_work
+            && !lock(&session.turns)
+                .waiting
+                .iter()
+                .any(|line| line.person.is_some());
+        let mut info = lock(&session.info);
+        if info.quiet_inbox != hidden {
+            info.quiet_inbox = hidden;
+            let _ = self.info_changes.send(info.clone());
+        }
+    }
+
+    /// Hands the driver the lines waiting that may join the turn in flight,
+    /// the person's with the mark of the moment ([`super::marks`]), and says
+    /// whether one of them was the person's.
+    fn steer_waiting(&self, session: &Arc<Session>, steered_inputs: &mut Vec<Wired>) -> bool {
+        if !session.capability.is_current() || !self.current_session(session) {
+            return false;
         }
         let taken = lock(&session.turns).steer_into(
             session.driver.as_ref(),
             |wire| wire.steer,
-            |wire| (wire.text.clone(), wire.attachments.clone()),
+            |wire| {
+                (
+                    super::marks::steered(&wire.text, wire.person),
+                    wire.attachments.clone(),
+                )
+            },
         );
         if taken.is_empty() {
-            return;
+            return false;
         }
+        let person = taken.iter().any(|wire| wire.person.is_some());
         for wire in &taken {
             *lock(&session.voice_origin) = call_origin(wire);
             if let Some(said) = wire.said.clone() {
                 lock(&session.unread).push(said);
             }
         }
+        // A line that is more than an inbox notice is the person's: a quiet
+        // turn they have spoken into answers them out loud from here on.
+        if person {
+            self.set_work_for(&session.thread(), WorkFor::Person);
+        }
+        if taken.iter().any(|wire| !wire.wake) {
+            self.set_quiet(&session.thread(), false);
+            self.show_inbox_activity(session);
+        }
         steered_inputs.extend(taken);
         // A turn that was only waiting on its subagents has a line to
         // answer now, so it is working again.
         self.await_subagents(session, false);
+        person
     }
 }
 

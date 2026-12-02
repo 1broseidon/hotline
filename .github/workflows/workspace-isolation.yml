@@ -17,9 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon on macOS 26, as the release builds; Intel on the last
-        # Intel image GitHub offers.
-        runner: [ubuntu-24.04, macos-26, macos-15-intel]
+        # Apple silicon on macOS 26, as the release builds.
+        runner: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -79,7 +78,7 @@ jobs:
       # make check runs these at the versions the Makefile pins.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-machete@0.9.2,cargo-deny@0.20.2
+          tool: cargo-machete@0.9.2,cargo-deny@0.20.2,cargo-nextest@0.9.152
       - name: Check core, desktop, window and isolation
         run: make check
       # The sandbox tests are ignored on Linux unless asked for, since a

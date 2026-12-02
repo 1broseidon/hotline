@@ -1,4 +1,6 @@
 //! A scripted voice client uses the same door as the desktop.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
+
 mod common;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -89,6 +91,7 @@ impl Dispatcher for ScriptDispatcher {
                 text: "Check the failing PR.".into(),
                 reply_to: None,
                 attachments: None,
+                about_item: None,
             })
             .await?;
         Ok("I am passing that to Mack.".into())
@@ -117,6 +120,19 @@ impl Dispatcher for ScriptDispatcher {
         assert_eq!(words, "ask Mack to check the failing PR");
         assert_eq!(written, UNTAGGED_REPLY);
         Ok(REWRITTEN.into())
+    }
+    async fn acknowledge(&self, _: &str, _: &str, _: Arc<Budget>) -> Result<String, String> {
+        unreachable!("these desks never turned acknowledging on")
+    }
+    async fn progress(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Arc<Budget>,
+    ) -> Result<String, String> {
+        unreachable!("these desks never turned acknowledging on")
     }
 }
 fn services() -> Services {
@@ -330,6 +346,7 @@ async fn next_asked(asked: &mut tokio::sync::mpsc::Receiver<Asked>) -> Asked {
 mod voice {
     use super::*;
 
+    mod acknowledge;
     mod after_call;
     mod direct;
     mod front;

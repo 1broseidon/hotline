@@ -6,7 +6,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Dock } = await import("../src/components/Dock");
+const { ThreadPage } = await import("../src/components/ThreadPage");
 const { replaceDesks, wireFor } = await import("../src/desks");
 const { BURST_MS } = await import("../src/tape");
 
@@ -134,16 +134,13 @@ async function show(pane: Persona, working: boolean | null) {
 	const all = roster(working);
 	await act(async () => {
 		root.render(
-			<Dock
-				state={{ open: { thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" } }}
-				onState={() => {}}
-				onClose={() => {}}
-				onOpenTeammate={() => {}}
-				entry={all.find((one) => one.persona.id === pane.id) ?? null}
+			<ThreadPage
+				open={{ thread: { kind: "side", key: desk.key }, title: "Add mul to calc.py" }}
+				entry={all.find((one) => one.persona.id === pane.id)!}
 				roster={all}
-				width={360}
-				onWidth={() => {}}
-				overlay={false}
+				onOpen={() => {}}
+				onBack={() => {}}
+				onOpenInboxItem={() => {}}
 			/>,
 		);
 	});
@@ -226,8 +223,8 @@ describe("a handed-over thread's lines", () => {
 				expect(nameAbove(theirs)).toBe("Exec → Lead");
 			}
 			// The request is the handoff's task card, not a line of the stream.
-			expect(container.querySelector(".pane-task-body")?.textContent).toBe("Add mul to calc.py.");
-			expect(container.querySelector(".pane-task-from")?.textContent).toEndWith("from Lead");
+			expect(container.querySelector(".pane-task .spine-clamp")?.textContent).toBe("Add mul to calc.py.");
+			expect(container.querySelector(".pane-task-from")?.textContent).toEndWith("Lead");
 			expect(bubble("Add mul to calc.py.")).toBeUndefined();
 			expect(bubble("Add div too.")?.classList.contains("said-me")).toBe(true);
 			expect([...container.querySelectorAll(".said-name")].map((one) => one.textContent)).toContain("You");
@@ -273,8 +270,8 @@ const linkOf = (ended: boolean): TranscriptEvent => ({
 	...(ended ? { handoffEnded: true } : {}),
 });
 
-describe("the bar of a handed-over thread", () => {
-	test("names who handed it over while the handoff stands, and says it has ended once the desk ended it", async () => {
+describe("who handed a thread over is said once, in its head", () => {
+	test("no bar over the composer repeats it, and the head says once the desk ended the handoff", async () => {
 		sender = persona("poe", "Poe");
 		receiver = persona("toad", "Toad");
 		// The thread's link was on Toad's tape before the pane opened, and the list has heard from the thread since,
@@ -283,15 +280,18 @@ describe("the bar of a handed-over thread", () => {
 		dmFirst = [linkOf(false)];
 		await show(receiver, false);
 		expect(dmHandlers).toBeDefined();
-		expect(container.textContent).toContain("Poe handed this to Toad.");
-		expect(container.textContent).not.toContain("The handoff has ended.");
+		const facts = () => [...container.querySelectorAll(".spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
+		expect(facts()).toEqual(["From: Poe", "To: Toad", "Answers: go back to Poe"]);
+		expect(container.querySelector(".handoff-bar")).toBeNull();
+		expect(container.textContent).not.toContain("handed this to");
+		expect(container.textContent).not.toContain("Talk to Poe");
 
 		// The desk records the end on the thread's link, and the list read again says so.
 		desk = { ...desk, ended: true };
 		await act(async () => dmHandlers?.event(linkOf(true)));
 		await show(receiver, false);
-		expect(container.textContent).toContain("Poe handed this to Toad. The handoff has ended.");
-		expect(container.textContent).toContain("Talk to Poe about it");
+		expect(facts()).toEqual(["From: Poe", "To: Toad", "Answers: the handoff has ended"]);
+		expect(container.querySelector("textarea")).not.toBeNull();
 	});
 });
 
@@ -300,11 +300,11 @@ describe("the head of a handed-over thread", () => {
 		test(`says it is a handoff, who it is from and to, and where answers go, in ${pane.name}'s pane`, async () => {
 			desk = { key: `work-head-${pane.id}`, state: "live", working: false };
 			await show(pane, false);
-			const head = container.querySelector(".pane-head");
-			expect(container.querySelector(".band-kind")?.textContent).toBe("⇄ Handoff");
-			expect(head?.querySelector(".pane-meta")?.textContent).toBe("from Lead · to Exec · answers go back to Lead");
+			expect(container.querySelector(".band-kind")?.textContent).toBe("Handoff");
+			const facts = [...container.querySelectorAll(".spine-facts > div")].map((row) => `${row.querySelector("dt")?.textContent}: ${row.querySelector("dd")?.textContent}`);
+			expect(facts).toEqual(["From: Lead", "To: Exec", "Answers: go back to Lead"]);
 			// The band says the kind and the head the title, as on every thread's pane.
-			expect(head?.querySelector(".pane-title")?.textContent).not.toBe("");
+			expect(container.querySelector(".band .name-crumb-title")?.textContent).not.toBe("");
 		});
 	}
 });

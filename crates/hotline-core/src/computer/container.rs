@@ -6,7 +6,6 @@ use super::*;
 use crate::contract::{FolderGrant, RuntimeState};
 use std::path::Path;
 use std::process::Stdio;
-use tokio::process::Command;
 
 pub(super) async fn pick_runtime(
     prefer: Option<Runtime>,
@@ -47,11 +46,17 @@ pub(super) async fn pick_runtime(
     Ok((runtime, cmd))
 }
 
+/// The variable the computer's bearer reaches it in. It is named on the
+/// create command line with no value, and the value is in the runtime
+/// CLI's own environment ([`create`]), which Docker, Podman and Apple
+/// `container` each read a bare `-e NAME` from: a command line is readable
+/// by other processes, and on Linux by other users.
+pub(super) const TOKEN_ENV: &str = "HOTLINE_COMPUTER_TOKEN";
+
 pub(super) fn create_args(
     runtime: Runtime,
     name: &str,
     image: &str,
-    token: &str,
     cwd: &str,
     persona: &Persona,
 ) -> Result<Vec<String>, String> {
@@ -59,9 +64,22 @@ pub(super) fn create_args(
         "create".to_string(),
         "--name".to_string(),
         name.to_string(),
-        // Nothing in the image runs as root, so nothing is added back.
         "--cap-drop=ALL".to_string(),
     ];
+    // A release from 0.13 boots as root only to split itself into its
+    // users, so it keeps the two capabilities that does and no other; an
+    // older one runs as its image's user with nothing added back, and booted
+    // as root it would run everything as root.
+    if splits_users(&release_of(image)) {
+        args.extend([
+            "--user".into(),
+            "0".into(),
+            "--cap-add".into(),
+            "SETUID".into(),
+            "--cap-add".into(),
+            "SETGID".into(),
+        ]);
+    }
     // Apple container does not implement these Docker/Podman hardening flags.
     if runtime != Runtime::AppleContainer {
         args.extend([
@@ -110,7 +128,7 @@ pub(super) fn create_args(
         "-p".into(),
         mcp_bind,
         "-e".into(),
-        format!("HOTLINE_COMPUTER_TOKEN={token}"),
+        TOKEN_ENV.into(),
         "-e".into(),
         format!("TZ={}", host_time_zone()),
         "-e".into(),
@@ -124,6 +142,17 @@ pub(super) fn create_args(
         image.into(),
     ]);
     Ok(args)
+}
+
+/// Whether a release boots split: 0.13 and later. A tag that is not a
+/// release number, `latest` or a local build's, is taken as an older one,
+/// which today's flags run as they always have.
+pub(crate) fn splits_users(release: &str) -> bool {
+    let mut parts = release.split(['.', '-']).map(str::parse::<u32>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (0, 13),
+        _ => false,
+    }
 }
 
 /// The zone the computer's clock shows: the host's, so the bar reads the
@@ -399,15 +428,13 @@ pub(super) async fn pull(
     };
     report(progress(&tally, PullOutcome::Pulling));
 
-    let mut command = Command::new(cmd);
+    let mut command = crate::process::command(cmd);
     command
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("{} could not be started: {error}", cmd.display()))?;
@@ -636,7 +663,7 @@ fn inspected_release(label: Option<&Value>, image: Option<&Value>) -> Option<Str
 }
 
 pub(super) fn token_from_environment(environment: Option<&Value>) -> Option<String> {
-    from_environment(environment, "HOTLINE_COMPUTER_TOKEN").filter(|token| !token.is_empty())
+    from_environment(environment, TOKEN_ENV).filter(|token| !token.is_empty())
 }
 
 fn from_environment(environment: Option<&Value>, name: &str) -> Option<String> {
@@ -728,7 +755,7 @@ pub(super) fn parse_apple(object: &Value) -> Result<Inspection, String> {
     })
 }
 
-fn is_not_found(error: &str) -> bool {
+pub(super) fn is_not_found(error: &str) -> bool {
     let message = error.to_ascii_lowercase();
     message.contains("no such object")
         || message.contains("no such container")
@@ -739,15 +766,29 @@ fn is_not_found(error: &str) -> bool {
 }
 
 pub(super) async fn run(cmd: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut command = Command::new(cmd);
+    run_with(cmd, args, &[], timeout).await
+}
+
+/// Creates the computer: `args` from [`create_args`], with the bearer in
+/// the runtime CLI's environment under [`TOKEN_ENV`] and on no command line.
+pub(super) async fn create(cmd: &Path, args: &[&str], token: &str) -> Result<String, String> {
+    run_with(cmd, args, &[(TOKEN_ENV, token)], COMMAND_TIMEOUT).await
+}
+
+async fn run_with(
+    cmd: &Path,
+    args: &[&str],
+    environment: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<String, String> {
+    let mut command = crate::process::command(cmd);
     command
         .args(args)
+        .envs(environment.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let child = command
         .spawn()
         .map_err(|error| format!("{} could not be started: {error}", cmd.display()))?;
@@ -782,7 +823,7 @@ pub(super) async fn run(cmd: &Path, args: &[&str], timeout: Duration) -> Result<
 
 pub(super) async fn wait_healthy(port: u16) -> Result<(), String> {
     let url = format!("http://127.0.0.1:{port}/health");
-    let client = reqwest::Client::builder()
+    let client = super::door_client()
         .timeout(HEALTH_PROBE)
         .build()
         .map_err(|error| error.to_string())?;

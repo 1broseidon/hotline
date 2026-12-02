@@ -33,6 +33,7 @@ impl Calls {
         mime: &str,
         data: &str,
         duration: u32,
+        silence_ms: Option<u32>,
     ) -> Result<(), String> {
         if !(1..=20_000).contains(&duration) || !matches!(mime, "audio/wav" | "audio/mp4") {
             return Err("Send a WAV or AAC/MP4 utterance lasting at most 20 seconds.".into());
@@ -47,7 +48,7 @@ impl Calls {
             return Err("That voice clip is empty or too large.".into());
         }
         let duration = validate_audio(mime, &bytes, duration)?;
-        self.queue_utterance(id, seq, Some(VoiceInputMode::Audio), |speech| {
+        self.queue_utterance(id, seq, Some(VoiceInputMode::Audio), silence_ms, |speech| {
             Work::Utterance {
                 seq,
                 clip: Clip {
@@ -61,13 +62,27 @@ impl Calls {
     }
 
     /// Only a finalized device transcript enters the paid response pipeline.
-    pub fn text(&self, id: &str, seq: u32, text: &str) -> Result<(), String> {
-        self.queue_text(id, seq, text, TranscriptSource::Device)
+    /// `silence_ms` is how long the client waited after the person stopped
+    /// speaking before it ended the turn, for the turn's timing line.
+    pub fn text(
+        &self,
+        id: &str,
+        seq: u32,
+        text: &str,
+        silence_ms: Option<u32>,
+    ) -> Result<(), String> {
+        self.queue_text(id, seq, text, TranscriptSource::Device, silence_ms)
     }
 
-    /// Admit work to the call's occupant before acknowledging it. Startup
-    /// and model execution happen on that occupant's independent task.
-    pub(crate) async fn work_on_it(&self, id: &str, seq: u32, words: &str) -> Result<(), String> {
+    /// Acknowledge work only once it has been admitted or explicitly queued.
+    /// Startup and model execution run on the occupant's own task.
+    pub(crate) async fn work_on_it(
+        &self,
+        id: &str,
+        seq: u32,
+        words: &str,
+        capability: Option<&hotline_tools::capability::CapabilityLease>,
+    ) -> Result<Option<String>, String> {
         if words.trim().is_empty() || words.chars().count() > 8_000 {
             return Err("Work needs between 1 and 8,000 characters.".into());
         }
@@ -84,31 +99,66 @@ impl Calls {
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
+            if let Some(wait) = &call.waiting_for_call
+                && !wait.done.is_cancelled()
+            {
+                return Err(format!("This call already has work queued behind {}. The caller's words stay on this call.", wait.holder));
+            }
             let target = call.target.clone().zip(call.thread.clone());
             if target.is_some() {
+                capability.ok_or("This call has no teammate lease.")?.check()?;
                 call.seq = Some(seq);
                 call.begin_answer(seq);
                 call.words = words.into();
                 call.activity = Instant::now();
                 call.state(VoiceState::Thinking, None);
             }
-            Ok(target)
+            Ok(target.map(|(persona, thread)| (persona, thread, call.admission.clone())))
         })?;
-        let Some((persona, thread)) = target else {
-            return self.queue_text(id, seq, words, TranscriptSource::Front);
+        let Some((persona, thread, cancel)) = target else {
+            self.queue_text(id, seq, words, TranscriptSource::Front, None)?;
+            return Ok(None);
         };
-        let result = self.room.call_prompt(&persona, &thread, words).await;
+        let origin = super::Origin {
+            call_id: id.into(),
+            seq,
+            direct: true,
+            front: true,
+        };
+        let capability = capability.ok_or("This call has no teammate lease.")?;
+        let result = match self
+            .room
+            .live_work(&persona, &thread, words, &origin, &cancel, capability)
+            .await
+        {
+            Ok(Some(wait)) => {
+                let holder = wait.holder.clone();
+                self.change(id, |call| {
+                    if cancel.is_cancelled() {
+                        return Err("The call stopped waiting for work.".into());
+                    }
+                    call.waiting_for_call = Some(wait);
+                    Ok(Some(holder))
+                })
+            }
+            other => other.map(|_| None),
+        };
         if result.is_err() {
             let _ = self.change(id, |call| {
-                call.answering = None;
+                if call.answering == Some(seq) {
+                    call.answering = None;
+                    if call.state == VoiceState::Thinking {
+                        call.state(call.resting(), None);
+                    }
+                }
                 Ok(())
             });
         }
         result
     }
 
-    pub(crate) fn stop_work(&self, id: &str) -> Result<String, String> {
-        let (persona, thread, unfinished) = self.change(id, |call| {
+    pub(crate) async fn stop_work(&self, id: &str) -> Result<String, String> {
+        let (persona, thread, unfinished, waiting) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
@@ -116,9 +166,10 @@ impl Calls {
                 call.target.clone().ok_or("Choose a teammate first.")?,
                 call.thread.clone().ok_or("The call has no thread.")?,
                 call.words.clone(),
+                call.withdraw_call_admission(),
             ))
         })?;
-        self.room.cancel_work(&persona, &thread)?;
+        self.room.cancel_work(&persona, &thread, waiting).await?;
         self.change(id, |call| {
             call.answering = None;
             call.state(call.resting(), None);
@@ -156,6 +207,7 @@ impl Calls {
         seq: u32,
         text: &str,
         source: TranscriptSource,
+        silence_ms: Option<u32>,
     ) -> Result<(), String> {
         if text.len() > 32_000 || text.chars().count() > 8_000 {
             return Err("A voice transcript may contain at most 8,000 characters.".into());
@@ -168,7 +220,7 @@ impl Calls {
             TranscriptSource::Front => None,
             _ => Some(VoiceInputMode::Text),
         };
-        self.queue_utterance(id, seq, input, |speech| Work::Text {
+        self.queue_utterance(id, seq, input, silence_ms, |speech| Work::Text {
             seq,
             text: text.into(),
             source,
@@ -184,6 +236,7 @@ impl Calls {
         id: &str,
         seq: u32,
         input_mode: Option<VoiceInputMode>,
+        silence_ms: Option<u32>,
         work: impl FnOnce(CancellationToken) -> Work,
     ) -> Result<(), String> {
         self.change(id, |call| {
@@ -230,8 +283,12 @@ impl Calls {
             call.deliveries = CancellationToken::new();
             call.stop_streams(false);
             call.utterance_pending = true;
-            call.first_clip_started = Some(Instant::now());
+            let started = Instant::now();
+            call.first_clip_started = Some(started);
+            call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
             call.waiting_sound = false;
+            call.last_spoken_at = None;
+            call.overrun_nudged = false;
             call.feedback_at = Some(tokio::time::Instant::now());
             call.seq = Some(seq);
             call.activity = Instant::now();
@@ -294,8 +351,12 @@ impl Calls {
         if self.injected.is_some() {
             return true;
         }
+        // The desk's own model, hearing or speaking, is there while it is installed.
         if speech.id().provider_id == local::PROVIDER_ID {
-            return local::chosen(self.room.speech_root(), Some(&speech.id().model_id)).is_some();
+            let model_id = speech.id().model_id;
+            return local::installed(self.room.speech_root())
+                .iter()
+                .any(|model| model.id == model_id);
         }
         self.login_connected(&speech.id().provider_id, speech.is_subscription())
     }
@@ -320,6 +381,8 @@ impl Calls {
         }
     }
 
+    /// One chunk of a live PCM turn. The last chunk may carry `silence_ms`,
+    /// the pause the client waited for before it ended the turn.
     pub fn audio(
         &self,
         id: &str,
@@ -327,6 +390,7 @@ impl Calls {
         index: u32,
         data: &str,
         last: bool,
+        silence_ms: Option<u32>,
     ) -> Result<(), String> {
         if data.len() > 32_768 * 4 / 3 + 4 {
             return Err("A voice audio chunk is too large.".into());
@@ -443,8 +507,12 @@ impl Calls {
                 let input = call.input.take().expect("accepted input");
                 input.committed.store(input.bytes as u32, Ordering::SeqCst);
                 drop(input.sender);
-                call.first_clip_started = Some(Instant::now());
+                let started = Instant::now();
+                call.first_clip_started = Some(started);
+                call.turn_timing = Some(super::TurnTiming::start(started, silence_ms));
                 call.waiting_sound = false;
+                call.last_spoken_at = None;
+                call.overrun_nudged = false;
                 call.feedback_at = Some(tokio::time::Instant::now());
                 call.state(VoiceState::Thinking, None);
             }

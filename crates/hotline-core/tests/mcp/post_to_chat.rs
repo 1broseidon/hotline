@@ -335,9 +335,10 @@ async fn the_dm_may_not_post_and_a_quiet_job_posts_once(driver: Driver) {
 }
 
 /// A work thread posts once a turn, stamped as from the thread, and asking to
-/// wake hands the post to the main conversation, which answers the person. A
-/// second wake in the turn is refused; the next turn may post again, and a
-/// post past 2,000 characters is clipped.
+/// wake hands the post to the main conversation, whose turn nobody started
+/// and so is quiet: what it says is its path, and it reaches the person by
+/// posting. A second wake in the turn is refused; the next turn may post
+/// again, and a post past 2,000 characters is clipped.
 async fn a_work_thread_posts_once_a_turn_and_wakes_its_home(driver: Driver) {
     let mut desk = open().await;
     let (ada, tape) = desk.teammate("Ada", driver, false).await;
@@ -362,9 +363,13 @@ async fn a_work_thread_posts_once_a_turn_and_wakes_its_home(driver: Driver) {
         .await;
     assert_eq!(posted["from"]["kind"], "side", "{posted}");
     assert!(posted.get("scheduled").is_none(), "{posted}");
-    // Woken, the main conversation takes a turn of its own and answers.
+    // Woken, the main conversation takes a turn of its own, a quiet one.
     desk.event(tape, |event| {
-        event["kind"] == "agent" && event["text"] == "On it."
+        event["kind"] == "thought" && event["said"] == true && event["text"] == "On it."
+    })
+    .await;
+    desk.event(tape, |event| {
+        event["kind"] == "turn" && event["quiet"] == true
     })
     .await;
     let first = desk.results(side).await;
@@ -398,40 +403,6 @@ async fn a_work_thread_posts_once_a_turn_and_wakes_its_home(driver: Driver) {
             .all(|event| event["text"] != "Wake twice."),
         "the refused second post landed nowhere"
     );
-}
-
-/// A colleague's question is answered by the target's main conversation,
-/// whose reply is already the chat: a post from that turn is refused, and
-/// lands in neither the target's chat nor the asker's.
-async fn a_question_turn_may_not_post(driver: Driver) {
-    let mut desk = open().await;
-    // A Whole machine Hotline Agent asks without a first-contact card.
-    let (ada, ada_tape) = desk.teammate("Ada", Driver::HotlineAgent, true).await;
-    let (bob, bob_tape) = desk.teammate("Bob", driver, false).await;
-
-    let ask = json!({
-        "to": "Bob",
-        "intent": "ask",
-        "message": "About the crane:\nCALL post_to_chat {\"text\":\"Ada asked me about the crane.\"}",
-    });
-    let sent = desk
-        .client
-        .call(
-            "session.prompt",
-            json!({"personaId": ada, "text": format!("CALL message_teammate {ask}")}),
-        )
-        .await;
-    assert_eq!(sent["ok"], true, "{sent}");
-    says(&desk.results(ada_tape).await, 0, "requestId");
-    says(&desk.results(bob_tape).await, 0, "already the chat");
-    for whose in [&ada, &bob] {
-        assert!(
-            desk.chat(whose)
-                .iter()
-                .all(|event| event["text"] != "Ada asked me about the crane."),
-            "a refused post lands nowhere"
-        );
-    }
 }
 
 /// A file sent from a work thread lands in the chat stamped from the
@@ -567,14 +538,4 @@ async fn hotline_agent_work_thread_posts_once_a_turn_and_wakes_its_home() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_acp_work_thread_posts_once_a_turn_and_wakes_its_home() {
     a_work_thread_posts_once_a_turn_and_wakes_its_home(Driver::Acp).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_hotline_agent_question_turn_may_not_post() {
-    a_question_turn_may_not_post(Driver::HotlineAgent).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_acp_question_turn_may_not_post() {
-    a_question_turn_may_not_post(Driver::Acp).await;
 }

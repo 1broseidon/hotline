@@ -15,6 +15,10 @@ import { activeDeskId, wireFor } from "./desks";
 
 /** A chapter closes after this many idle hours unless someone has set another. */
 export const DEFAULT_IDLE_HOURS = 8;
+/** How many days a closed message between teammates is kept before Hotline removes it (`inboxKeepDays`). */
+export const DEFAULT_KEEP_DAYS = 30;
+/** How many quiet turns a teammate may begin in an hour before it is paused with a card (`quietTurnsPerHour`). */
+export const DEFAULT_QUIET_TURNS = 20;
 
 /**
  * One line on the room stream. Settings are `kind: "setting"` (`id` the key,
@@ -36,6 +40,8 @@ type RoomItem = {
 	nextAt?: number;
 	createdAt?: number;
 	endedAt?: number;
+	awaiting?: unknown;
+	fromItem?: unknown;
 };
 
 /**
@@ -206,6 +212,8 @@ export function useRoomSettings(): {
 	personName: string;
 	accent: string;
 	chapterIdleHours: number;
+	inboxKeepDays: number;
+	quietTurnsPerHour: number;
 	linkPreviews: boolean;
 	defaultBackendId: string;
 	defaultModelId: string | null;
@@ -224,6 +232,8 @@ export function useRoomSettings(): {
 		personName: stringSetting(events.get("personName"), ""),
 		accent: stringSetting(events.get("accent"), "mint"),
 		chapterIdleHours: numberSetting(events.get("chapterIdleHours"), DEFAULT_IDLE_HOURS),
+		inboxKeepDays: numberSetting(events.get("inboxKeepDays"), DEFAULT_KEEP_DAYS),
+		quietTurnsPerHour: numberSetting(events.get("quietTurnsPerHour"), DEFAULT_QUIET_TURNS),
 		linkPreviews: booleanSetting(events.get("linkPreviews"), true),
 		defaultBackendId: stringSetting(events.get("defaultBackendId"), "hotline"),
 		defaultModelId: optionalStringSetting(events.get("defaultModelId")),
@@ -284,6 +294,23 @@ export function nextText(at: number, now = Date.now()): string {
 	return `in ${Math.round(delta / 86_400_000)}d`;
 }
 
+/**
+ * What the conversation's Schedules key says after its count: when the
+ * soonest job runs next ("Next in 2h"); whom the jobs wait on when every job
+ * that runs is waiting on a colleague's reply, with no run to come ("Waiting
+ * on Huck"); or Paused while background work is off and only the
+ * teammate's own jobs remain.
+ */
+export function scheduleSummary(jobs: readonly ScheduledJob[], backgroundWork: boolean, nameOf: (personaId: string) => string, now = Date.now()): string {
+	const running = jobs.filter((job) => job.operatorCreated || backgroundWork);
+	const next = running
+		.filter((job) => job.awaiting === undefined)
+		.reduce<ScheduledJob | null>((soonest, job) => (soonest === null || job.nextAt < soonest.nextAt ? job : soonest), null);
+	if (next !== null) return `Next ${nextText(next.nextAt, now)}`;
+	const waiting = [...new Set(running.flatMap((job) => job.awaiting ?? []))];
+	return waiting.length > 0 ? `Waiting on ${waiting.map(nameOf).join(", ")}` : "Paused";
+}
+
 /** An interval as a person would say it. */
 export function durationText(ms: number): string {
 	if (ms < 60_000) return `${Math.round(ms / 1_000)}s`;
@@ -323,6 +350,7 @@ function jobFromEvent(item: RoomItem): ScheduledJob | null {
 	const every = typeof item.every === "number" ? item.every : undefined;
 	const when = typeof item.when === "number" ? item.when : undefined;
 	const calendar = every !== undefined ? calendarFrom(item.calendar) : null;
+	const awaiting = stringList(item.awaiting);
 	return {
 		id: item.id,
 		personaId: item.personaId,
@@ -335,7 +363,14 @@ function jobFromEvent(item: RoomItem): ScheduledJob | null {
 		operatorCreated: item.operatorCreated === true,
 		nextAt: item.nextAt,
 		createdAt: item.createdAt,
+		...(awaiting !== null ? { awaiting } : {}),
+		...(typeof item.fromItem === "string" && item.fromItem !== "" ? { fromItem: item.fromItem } : {}),
 	};
+}
+
+/** A list of ids as the core writes one, or null for anything else. */
+function stringList(value: unknown): string[] | null {
+	return Array.isArray(value) && value.length > 0 && value.every((one) => typeof one === "string") ? value : null;
 }
 
 const CALENDAR_DAYS: readonly CalendarDay[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];

@@ -22,6 +22,7 @@ fn grant_log(background_work: bool) -> Log {
     std::fs::create_dir_all(&root).unwrap();
     let log = Log::open(root);
     let persona = Persona {
+        cwd_identity: None,
         node: None,
         id: "ada".to_string(),
         name: "Ada".to_string(),
@@ -50,6 +51,7 @@ fn grant_log(background_work: bool) -> Log {
         folders: None,
         computer: None,
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,
@@ -277,6 +279,8 @@ async fn retry_receives_a_cancelled_job() {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     };
     room::append_schedule(&log, &job).unwrap();
@@ -314,6 +318,8 @@ async fn retry_and_finish_keep_the_latest_job_source_and_quiet_setting() {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     };
     room::append_schedule(&log, &job).unwrap();
@@ -358,6 +364,8 @@ async fn a_skipped_slot_moves_a_loop_on_without_spending_its_count() {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     };
     room::append_schedule(&log, &job).unwrap();
@@ -400,6 +408,8 @@ async fn an_update_does_not_consume_or_reschedule_a_due_job() {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     };
     room::append_schedule(&log, &job).unwrap();
@@ -567,6 +577,8 @@ fn an_every_loop_still_runs_its_interval_after_it_fires() {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     };
     let fired = utc("2026-03-08 06:59");
@@ -637,6 +649,8 @@ fn calendar_job(id: &str, calendar: Calendar, next_at: i64) -> ScheduledJob {
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     }
 }
@@ -740,4 +754,40 @@ async fn a_late_skip_is_kept_until_the_loop_next_runs() {
     finish(&room, "kept", Slot::Ran);
     assert_eq!(kept().skipped, None);
     assert_eq!(kept().ended_at, None);
+}
+
+/// A one-shot that has fired and whose turn is already over ends in
+/// `finish`, and the open loop that tracked it closes with it.
+#[tokio::test]
+async fn a_one_shot_finishing_closes_the_loop_that_tracked_it() {
+    let log = grant_log(true);
+    let now = now_ms();
+    let mut once = calendar_job("once", calendar("12:00", "daily"), now - 1_000);
+    once.kind = ScheduleKind::Schedule;
+    once.every = None;
+    once.calendar = None;
+    room::append_schedule(&log, &once).unwrap();
+    let room = Room::new(log, Arc::new(NoKeys));
+    room.sync_open_outcome(
+        "ada",
+        &crate::contract::ThreadId::dm("ada"),
+        "release",
+        "Watching the release",
+        "open",
+        false,
+        None,
+        Some("once".to_string()),
+        now,
+    );
+
+    finish(&room, "once", Slot::Ran);
+
+    let job = room::all_jobs(&room.log)
+        .into_iter()
+        .find(|job| job.id == "once")
+        .unwrap();
+    assert!(job.ended_at.is_some(), "a one-shot fires once");
+    let tracked = crate::store::loops::of(&room.log, "ada").remove(0);
+    assert_eq!(tracked.state, crate::contract::LoopState::Done);
+    assert!(tracked.closed_at.is_some());
 }

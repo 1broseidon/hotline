@@ -149,6 +149,8 @@ fn due_job(
         last_post: None,
         ended_at: None,
         final_firing: None,
+        awaiting: None,
+        from_item: None,
         skipped: None,
     }
 }
@@ -211,7 +213,7 @@ async fn a_loop_fires_on_its_own_thread_and_its_report_is_posted() {
     assert_eq!(events[0]["scheduled"]["kind"], "loop");
     let heard = heard(&prompts, 1).await;
     assert!(
-        heard[0].ends_with(
+        heard[0].contains(
             "loop · check the crane\n\nHotline runs this job again by itself until it ends (Every 15s): nothing needs scheduling or re-arming."
         ),
         "{heard:?}"
@@ -500,6 +502,53 @@ async fn a_jobs_card_is_raised_and_answered_on_its_own_thread() {
         [] as [Value; 0],
         "nothing reached the DM"
     );
+}
+
+/// A job's question waits on the person where a work thread's does: the
+/// teammate's roster row says so as the card lands, which lights the
+/// conversation's menu key, and still does once the job has ended with it
+/// up, as a one-time job that asked and finished does. The answer then
+/// reaches the main conversation, and nothing waits any more.
+#[tokio::test]
+async fn a_jobs_question_waits_on_the_person_in_the_roster_until_answered() {
+    let agents = Fake::new(Scripted::new(Vec::new()));
+    let mut job = due_job("job-q", ScheduleKind::Schedule, "book the crane", false, 0);
+    job.next_at = now_ms() + 3_600_000;
+    job.when = Some(job.next_at);
+    let room = room_due("schedule-question", agents, job.clone());
+    let tools = TeammateTools::new(&room, "ada")
+        .with_capability(room.capability_lease("ada"))
+        .for_job("job-q");
+    assert!(!room.threads_waiting("ada"), "nothing asked yet");
+    let mut infos = room.info_changes.subscribe();
+
+    tools
+        .call("ask_question", &json!({"question": "Book the blue crane?"}))
+        .await
+        .unwrap();
+    let card = job_thread(&room, "job-q", 1).await;
+    assert_eq!(kinds(&card), ["human_action"]);
+    assert!(
+        std::iter::from_fn(|| infos.try_recv().ok()).any(|info| info.persona_id == "ada"),
+        "the roster row is told as the card lands"
+    );
+    assert!(
+        room.threads_waiting("ada"),
+        "the job's card waits on the person"
+    );
+
+    // The job ran its one firing and ended, its question still up.
+    job.ended_at = Some(now_ms());
+    crate::room::append_schedule(&room.log, &job).unwrap();
+    assert!(
+        room.threads_waiting("ada"),
+        "an ended job's card still waits on the person"
+    );
+
+    let action = card[0]["actionId"].as_str().unwrap().to_string();
+    room.answer_human("ada", &action, HumanAnswer::Done, None)
+        .unwrap();
+    assert!(!room.threads_waiting("ada"), "answered, so not waiting");
 }
 
 /// A job is a clone of the home agent: it has the teammate's computer, as a
@@ -1246,6 +1295,7 @@ async fn sessions_after(name: &str, seen: crate::driver::ToolsSeen) -> Vec<Vec<S
             asked_in: None,
             request: None,
             run_kind: None,
+            from_item: None,
         }
         .event(),
     )

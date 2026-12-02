@@ -1,5 +1,7 @@
 //! A Grok Build login's plan, read out of band from xAI's billing endpoint
-//! with the Grok CLI's own sign-in, as the CLI reads it for itself.
+//! with the Grok CLI's own sign-in, as the CLI reads it for itself. This is
+//! the fallback: the CLI is asked first ([`super::grok_cli`]), and this read
+//! is made only when it is missing, too old, slow or unreadable.
 //!
 //! The sign-in is `auth.json` in the Grok home (`GROK_HOME`, else
 //! `~/.grok`), or `GROK_AUTH` when that holds it. Only the two entries the
@@ -61,15 +63,9 @@ impl std::fmt::Debug for Token {
     }
 }
 
-/// The login's plan, or `None` when the login is not one the desk reads
-/// for (see the module), or the read failed.
-pub(crate) async fn read(
-    env: &(dyn Fn(&str) -> Option<String> + Sync),
-    now: i64,
-) -> Option<PlanUsage> {
-    read_from(env, BILLING_URL, now).await
-}
-
+/// The login's plan from the endpoint at `url` ([`BILLING_URL`]), or `None`
+/// when the login is not one the desk reads for (see the module), or the
+/// read failed.
 pub(crate) async fn read_from(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     url: &str,
@@ -173,8 +169,9 @@ fn chooses_account(config: &str) -> bool {
     })
 }
 
-/// The one GET, with the token as its bearer. The token goes no further
-/// than this request.
+/// The one GET, with the token as its bearer and saying it is the CLI's
+/// own sign-in, as the CLI's requests do. The token goes no further than
+/// this request.
 async fn fetch(token: Token, url: &str) -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .timeout(BOUND)
@@ -183,6 +180,7 @@ async fn fetch(token: Token, url: &str) -> Result<Value, String> {
     let response = client
         .get(url)
         .bearer_auth(&token.0)
+        .header("x-xai-token-auth", "xai-grok-cli")
         .send()
         .await
         .map_err(|error| {
@@ -254,15 +252,15 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::contract::PlanStatus;
     use std::collections::HashMap;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const TOKEN: &str = "grok-secret-token-0123456789";
+    pub(crate) const TOKEN: &str = "grok-secret-token-0123456789";
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!(
             "hotline-grok-billing-{name}-{}-{}",
             std::process::id(),
@@ -274,7 +272,7 @@ mod tests {
         folder
     }
 
-    fn signed_in(home: &Path, auth_mode: &str) {
+    pub(crate) fn signed_in(home: &Path, auth_mode: &str) {
         std::fs::write(
             home.join("auth.json"),
             format!(
@@ -284,7 +282,7 @@ mod tests {
         .unwrap();
     }
 
-    fn env_of(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + Sync + use<> {
+    pub(crate) fn env_of(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + Sync + use<> {
         let vars: HashMap<String, String> = vars
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
@@ -294,7 +292,7 @@ mod tests {
 
     /// A billing endpoint on loopback that answers every request with
     /// `status` and `body`, and hands back each request it was sent.
-    async fn endpoint(
+    pub(crate) async fn endpoint(
         status: &'static str,
         body: String,
     ) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
@@ -384,6 +382,11 @@ mod tests {
             "authorization: bearer {}",
             TOKEN.to_ascii_lowercase()
         )));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-xai-token-auth: xai-grok-cli\r\n")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 

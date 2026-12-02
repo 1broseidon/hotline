@@ -33,6 +33,17 @@ ignore = [
     # rtc-dtls moves to the RustCrypto 0.14 crates.
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via p256 0.13 in webrtc's rtc-dtls 0.20 (call DTLS only); remove when rtc-dtls takes crypto-bigint >= 0.7.6" },
 
+    # Not in a shipped build: curve25519-dalek 4.1.3 (RUSTSEC-2026-0620, a
+    # wrong scalar multiplication in the AVX-512 backend). On 4.0.0-4.1.3
+    # that backend is compiled only by a nightly toolchain, and every build
+    # of Hotline, CI and release, is on stable (`dtolnay/rust-toolchain@stable`,
+    # no rust-toolchain file). Do not build a release on nightly while this
+    # stands. It comes through snow 0.10 (the phone's and a linked desk's
+    # Noise channel) and x25519-dalek 2 under webrtc's rtc-dtls 0.20 (a
+    # call's DTLS); neither takes curve25519-dalek 5 yet, where the fix is
+    # (>= 5.1.0). Approved by the owner 2026-11-29. Remove when both move.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via snow 0.10 and x25519-dalek 2 (rtc-dtls 0.20); its AVX-512 backend needs nightly and every build is on stable; remove when snow and rtc-dtls take curve25519-dalek >= 5.1.0" },
+
     # Build time only: a proc macro under gtk-rs 0.18's glib-macros, which
     # Tauri's Linux tray and dialogs use. Look again when Tauri moves off GTK 3.
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 via glib-macros 0.18 (Tauri on Linux); review when Tauri leaves gtk-rs 0.18" },
@@ -45,6 +56,12 @@ ignore = [
     { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version 0.9 via urlpattern 0.3 (tauri-utils); review when urlpattern or tauri-utils drops it" },
     { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident 0.9 via urlpattern 0.3 (tauri-utils); review when urlpattern or tauri-utils drops it" },
 
+    # Build time only: paste 1.0.15, a macro crate whose author archived it,
+    # under the desk's own voice (ptts 0.7.1's tokenizers 0.23, xn-gemm 0.20
+    # and pulp 0.22). It expands at compile time and links nothing. Look
+    # again when those crates move to pastey or drop it.
+    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 via tokenizers 0.23, xn-gemm 0.20 and pulp 0.22 (ptts, the desk's voice; build time only); review when they drop it" },
+
     # Run time on Linux: zbus 5.19 for D-Bus, under notify-rust (the
     # notification plugin) and the opener plugin. zbus folded these crates
     # into itself (z-galaxy/zbus#2043). Look again when a zbus release
@@ -52,6 +69,16 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5.15 via zbus 5.19 (notification and opener plugins on Linux); review when they take a zbus without it" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3 via zbus 5.19 (notification and opener plugins on Linux); review when they take a zbus without it" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.15 via zbus 5.19 (notification and opener plugins on Linux); review when they take a zbus without it" },
+
+    # Run time, everywhere: chrono 0.4.45, declared unmaintained with no
+    # vulnerability reported (RUSTSEC-2026-0543, chronotope/chrono#1768).
+    # Hotline's own crates use it for timestamps and schedule times, and
+    # lancedb, datafusion, arrow, object_store, rmcp, oauth2, schemars and
+    # serde_with bring it in themselves, so taking it out of our code would
+    # not take it out of the build. This entry lets through that one notice
+    # only: a vulnerability filed against chrono still fails the check. Look
+    # again when those crates move to jiff or time.
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained, used by our crates and via lancedb, datafusion, arrow, object_store, rmcp, oauth2, schemars, serde_with; review when they move to jiff or time" },
 ]
 
 [licenses]
@@ -79,3 +106,16 @@ allow = [
     # Hotline changes none (cssparser, selectors and symphonia among them).
     "MPL-2.0",
 ]
+
+# dicebear-styles has no license field: its LICENSE.md gives each avatar
+# style its own license and the crate's code MIT. Every style is a feature of
+# its own, and hotline-core enables only styles whose artwork is CC0 1.0
+# (crates/hotline-core/Cargo.toml), so what is linked is MIT code and CC0
+# data; a test in session/avatar/face/tests.rs fails if a style it draws says
+# anything but CC0 1.0 in its own `meta`. Pinned to this version and this
+# LICENSE.md: a new release, or a changed license file, fails here until it
+# is read again.
+[[licenses.clarify]]
+crate = "dicebear-styles@11.0.0-rc.3"
+expression = "MIT AND CC0-1.0"
+license-files = [{ path = "LICENSE.md", hash = 0x1e2ce400 }]

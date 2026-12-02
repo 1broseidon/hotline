@@ -1,10 +1,15 @@
 //! One link for the harnesses that can safely share a process.
 //! Explicit paths preserve the existing nested modules and fixture paths.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
 
 mod common;
 
+#[path = "acp_compaction.rs"]
+mod acp_compaction;
 #[path = "acp_startup.rs"]
 mod acp_startup;
+#[path = "activity_line.rs"]
+mod activity_line;
 #[path = "call_threads.rs"]
 mod call_threads_harness;
 #[path = "desk.rs"]
@@ -15,6 +20,8 @@ mod folders;
 mod list_sources;
 #[path = "local_speech.rs"]
 mod local_speech;
+#[path = "loops.rs"]
+mod loops;
 #[path = "mcp.rs"]
 mod mcp;
 #[path = "permission_cards.rs"]

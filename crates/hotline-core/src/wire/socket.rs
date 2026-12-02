@@ -499,28 +499,169 @@ async fn run_command(
     let Some(id) = frame.get("id").and_then(Value::as_i64) else {
         return;
     };
-    let work = scoped(seat, sender, command(id, frame, seat, desk, sender, phone));
-    if seat.is_remote() {
-        // A revoked or disconnected remote cannot leave work running. This
-        // is cancellation, not rollback of effects already dispatched.
+    if !seat.is_remote() {
+        scoped(seat, sender, command(id, frame, seat, desk, sender, phone)).await;
+        return;
+    }
+    let Some(phone) = phone.filter(|_| finishes_once_taken(frame)) else {
+        // A read or a live stream means nothing once its wire is gone.
         tokio::select! {
             biased;
             () = sender.cancel.cancelled() => {},
-            () = work => {},
+            () = scoped(seat, sender, command(id, frame, seat, desk, sender, phone)) => {},
         }
+        return;
+    };
+    let taken = tokio::select! {
+        biased;
+        () = sender.cancel.cancelled() => return,
+        taken = phone.take(frame) => taken,
+    };
+    let change = match taken {
+        Ok(change) => change,
+        Err(Ok(mut joined)) => {
+            joined["id"] = json!(id);
+            let _ = sender.send(joined.to_string());
+            return;
+        }
+        Err(Err(refused)) => return reply(sender, id, Err(refused)),
+    };
+    // `remote.configure` ends every pairing's token itself, its own phone's too.
+    let paired = if frame["cmd"] == "remote.configure" {
+        tokio_util::sync::CancellationToken::new()
     } else {
-        work.await;
+        phone.pairing_cancel()
+    };
+    let (frame, desk, sender, phone) = (frame.clone(), desk.clone(), sender.clone(), phone.clone());
+    let wire = sender.cancel.clone();
+    let made = tokio::spawn(async move {
+        let given_up = async {
+            sender.cancel.cancelled().await;
+            tokio::time::sleep(crate::remote::DETACHED_FOR).await;
+        };
+        let work = answered(id, &frame, seat, &desk, &sender, Some(&phone));
+        let answer = tokio::select! {
+            biased;
+            () = paired.cancelled() => return,
+            () = given_up => return,
+            answer = scoped(seat, &sender, work) => answer,
+        };
+        let _ = sender.send(answer.to_string());
+        change.finish(answer);
+    });
+    // A phone put away mid-change must not leave it half-made: closing ends the wait, not the change.
+    tokio::select! {
+        biased;
+        () = wire.cancelled() => {},
+        _ = made => {},
     }
+}
+
+/// All but reads, what means nothing without its wire, and `mobile.prompt` (its own receipts) finish once taken.
+fn finishes_once_taken(frame: &Value) -> bool {
+    !matches!(
+        read_command(frame),
+        Err(_)
+            | Ok(Command::VoiceStatus { .. }
+                | Command::VoiceModels { .. }
+                | Command::VoiceTranscribe { .. }
+                | Command::RemoteStatus { .. }
+                | Command::RemoteDevices { .. }
+                | Command::RemoteRelays { .. }
+                | Command::DesksLinks { .. }
+                | Command::FilesBrowse { .. }
+                | Command::FilesDownload { .. }
+                | Command::FileRead { .. }
+                | Command::AvatarRead { .. }
+                | Command::ImagesStatus { .. }
+                | Command::WebsearchStatus { .. }
+                | Command::LinkPreview { .. }
+                | Command::LinkIcon { .. }
+                | Command::Ping { .. }
+                | Command::CapabilitiesOptions { .. }
+                | Command::CredentialList { .. }
+                | Command::CredentialLoginStatus { .. }
+                | Command::CredentialCustomModels { .. }
+                | Command::BackendsList { .. }
+                | Command::HarnessUpdates { .. }
+                | Command::SkillsList { .. }
+                | Command::McpAuthStatus { .. }
+                | Command::ProvidersList { .. }
+                | Command::ModelsList { .. }
+                | Command::ModelsCatalog { .. }
+                | Command::ModelsEfforts { .. }
+                | Command::ProcessOutput { .. }
+                | Command::SearchThread { .. }
+                | Command::SearchAll { .. }
+                | Command::TapePage { .. }
+                | Command::ChapterList { .. }
+                | Command::TeammateTools { .. }
+                | Command::ScheduleList { .. }
+                | Command::SideList { .. }
+                | Command::PeersList { .. }
+                | Command::ComputerRuntimes { .. }
+                | Command::ComputerCapacity { .. }
+                | Command::ComputerReleases { .. }
+                | Command::Welcome { .. }
+                | Command::ComputerStatus { .. }
+                | Command::BrowserSnapshot { .. }
+                | Command::ComputerCookieLends { .. }
+                | Command::ComputerCookieLendable { .. }
+                | Command::ComputerCookieSources { .. }
+                | Command::ComputerCookieHolders { .. }
+                | Command::ComputerCookieOffers { .. }
+                | Command::ComputerCookieSites { .. }
+                | Command::BrowserLocalList { .. }
+                | Command::SecretsList { .. }
+                | Command::SecretsServices { .. }
+                | Command::ThreadList { .. }
+                | Command::ThreadPage { .. }
+                | Command::AsideList { .. }
+                | Command::InboxList { .. }
+                | Command::InboxItem { .. }
+                | Command::LoopsList { .. }
+                | Command::InboundList { .. }
+                | Command::VoiceCallStart { .. }
+                | Command::VoiceText { .. }
+                | Command::VoiceAudio { .. }
+                | Command::VoiceFrontAudio { .. }
+                | Command::VoiceFrontBarge { .. }
+                | Command::VoiceUtterance { .. }
+                | Command::VoiceInputState { .. }
+                | Command::VoiceInterrupt { .. }
+                | Command::VoiceHold { .. }
+                | Command::VoiceCallEnd { .. }
+                | Command::FilesUploadStart { .. }
+                | Command::FilesUploadChunk { .. }
+                | Command::FilesUploadFinish { .. }
+                | Command::FilesUploadCancel { .. }
+                | Command::MobileAttachment { .. }
+                | Command::MobilePrompt { .. }
+                | Command::AgentAuthStart { .. }
+                | Command::AgentAuthPoll { .. }
+                | Command::AgentAuthInput { .. }
+                | Command::AgentAuthCancel { .. }
+                | Command::RemotePairing { .. }
+                | Command::CredentialLogin { .. }
+                | Command::McpAuthStart { .. }
+                | Command::McpAuthReconnect { .. }
+                | Command::BrowserInput { .. }
+                | Command::BrowserStep { .. }
+                | Command::BrowserGo { .. }
+                | Command::BrowserVisitAnyway { .. }
+                | Command::DeskLooking { .. }
+                | Command::ClientHello { .. })
+    )
 }
 
 /// A frame's work, told who sent it: the person at this computer in the
 /// desktop app, or away from it on a paired device, and whether that client
 /// reads threads.
-fn scoped<F: std::future::Future<Output = ()>>(
+fn scoped<T, F: std::future::Future<Output = T>>(
     seat: Seat,
     sender: &Outbox,
     work: F,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = T> {
     let client = if seat.is_remote() {
         crate::contract::Client::Phone
     } else {
@@ -582,22 +723,31 @@ async fn command(
     sender: &Outbox,
     phone: Option<&crate::remote::Phone>,
 ) {
+    let answer = answered(id, frame, seat, desk, sender, phone).await;
+    let _ = sender.send(answer.to_string());
+}
+
+/// A command frame's answer, as the frame that says it.
+async fn answered(
+    id: i64,
+    frame: &Value,
+    seat: Seat,
+    desk: &Agents,
+    sender: &Outbox,
+    phone: Option<&crate::remote::Phone>,
+) -> Value {
     let Agents { log, room, parts } = desk;
     match read_command(frame) {
         Ok(command) if !seat.permits(&command) => {
-            decline(
-                sender,
-                id,
-                Refused::because(FORBIDDEN, "That seat may not run this command."),
-            );
+            declined(id, Refused::because(FORBIDDEN, seat.refusal(&command)))
         }
         Ok(Command::LinkPreview { url }) => {
             let card = crate::link_preview::preview(log, &url).await;
-            reply(sender, id, Ok(json!(card)));
+            replied(id, Ok(json!(card)), false)
         }
         Ok(Command::LinkIcon { site }) => {
             let icon = crate::link_preview::icon(log, &site).await;
-            reply(sender, id, Ok(json!(icon)));
+            replied(id, Ok(json!(icon)), false)
         }
         Ok(command) => {
             // `teammate.tools` answers JSON null when there is no ledger,
@@ -726,6 +876,7 @@ async fn command(
                         attachment_ids,
                         reply_to,
                         thread,
+                        about_item,
                     },
                     Some(phone),
                 ) => {
@@ -737,6 +888,7 @@ async fn command(
                             attachment_ids,
                             reply_to.as_deref(),
                             thread.as_ref(),
+                            about_item.as_deref(),
                         )
                         .await
                 }
@@ -778,6 +930,18 @@ async fn command(
                     Some(_),
                 ) if seat == Seat::Phone && !effort_config(log, room, persona_id, config_id) => {
                     Err("Change that on your desktop.".to_string())
+                }
+                // A companion answers a credential card with a decline, a
+                // new login or a new passkey's name, never by granting a key
+                // the desk already holds: that is a standing grant, and the
+                // core refuses it for this seat.
+                (Command::SecretsCaptureAnswer(..), _) if seat == Seat::Phone => {
+                    let Command::SecretsCaptureAnswer(answer) = command else {
+                        unreachable!("the arm above matched a credential answer")
+                    };
+                    room.secrets_capture_answer_from_companion(answer)
+                        .await
+                        .map(|()| Value::Null)
                 }
                 // A page of older lines is cut for the phone the way its
                 // snapshot is: long text shortened, frames made phone-sized.
@@ -841,9 +1005,9 @@ async fn command(
                 }
                 _ => commands::run(command, log, room, parts).await,
             };
-            reply_to(sender, id, result, keep_null);
+            replied(id, result, keep_null)
         }
-        Err(error) => reply(sender, id, Err(error)),
+        Err(error) => replied(id, Err(error), false),
     }
 }
 
@@ -878,12 +1042,15 @@ pub(super) fn reply(sender: &Outbox, id: i64, result: Result<Value, String>) {
 }
 
 fn reply_to(sender: &Outbox, id: i64, result: Result<Value, String>, keep_null: bool) {
-    let frame = match result {
+    let _ = sender.send(replied(id, result, keep_null).to_string());
+}
+
+fn replied(id: i64, result: Result<Value, String>, keep_null: bool) -> Value {
+    match result {
         Ok(Value::Null) if !keep_null => json!({ "id": id, "ok": true }),
         Ok(result) => json!({ "id": id, "ok": true, "result": result }),
         Err(error) => json!({ "id": id, "ok": false, "error": error }),
-    };
-    let _ = sender.send(frame.to_string());
+    }
 }
 
 /// What a phone's hello says this desk can do beyond protocol 1, so that a
@@ -908,9 +1075,11 @@ fn reply_to(sender: &Outbox, id: i64, result: Result<Value, String>, keep_null: 
 /// without it is watched and driven by `browser.snapshot` and `browser.input`. `computer.capacity` is read-only
 /// and available to every phone seat. `turnRetry`: `session.retry`, trying
 /// a failed turn again, so a phone shows Try again only where it works.
-/// `agentSwitch`: `session.set_backend`, moving a teammate to another agent,
-/// and `backends.list` naming each agent's last reported models; a phone
-/// offers the agents in its picker only where the desk says this.
+/// `agentSwitch`, sent to the desk and the owner phone only:
+/// `session.set_backend`, moving a teammate to another agent, and
+/// `backends.list` naming each agent's last reported models; a phone offers
+/// the agents in its picker only where the desk says this, and a companion
+/// keeps to the models of the agent the teammate runs on now.
 /// `asides`: `aside.list` and the roster row's `asides`, what a teammate's
 /// threads told it without telling the person.
 pub(crate) const PHONE_CAPABILITIES: &[&str] = &[
@@ -924,7 +1093,6 @@ pub(crate) const PHONE_CAPABILITIES: &[&str] = &[
     "lean",
     "thumbnails",
     "turnRetry",
-    "agentSwitch",
     "asides",
 ];
 
@@ -974,11 +1142,15 @@ impl From<String> for Refused {
 /// `{"id": n, "ok": false, "error": …}`, with `code` beside the sentence
 /// when the refusal has one.
 fn decline(sender: &Outbox, id: i64, refused: Refused) {
+    let _ = sender.send(declined(id, refused).to_string());
+}
+
+fn declined(id: i64, refused: Refused) -> Value {
     let mut frame = json!({ "id": id, "ok": false, "error": refused.error });
     if let Some(code) = refused.code {
         frame["code"] = json!(code);
     }
-    let _ = sender.send(frame.to_string());
+    frame
 }
 
 /// A linked desk's frame (ADR 0003), answered under [`Seat::Link`]: a ping

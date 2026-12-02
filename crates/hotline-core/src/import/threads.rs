@@ -126,6 +126,7 @@ mod tests {
 
     fn teammate(id: &str) -> Persona {
         Persona {
+            cwd_identity: None,
             node: None,
             id: id.to_string(),
             name: id.to_string(),
@@ -154,6 +155,7 @@ mod tests {
             folders: None,
             computer: None,
             secrets: None,
+            secret_grants: None,
             voice: None,
             session_checkpoints: Vec::new(),
             last_session_id: None,

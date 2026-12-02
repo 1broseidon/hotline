@@ -16,7 +16,8 @@ use super::post::{AGAIN, Turn};
 use super::{Post, Room, lock, new_id, now_ms};
 use crate::computer::{self, Ready};
 use crate::contract::{
-    Attachment, AttachmentKind, NoticeLevel, Persona, ThreadId, ThreadKind, TranscriptEvent,
+    Ability, Attachment, AttachmentKind, NoticeLevel, Persona, ThreadId, ThreadKind,
+    TranscriptEvent,
 };
 use crate::driver::CapabilityLease;
 use crate::images::DECODERS;
@@ -70,7 +71,10 @@ impl Room {
         capability: Option<CapabilityLease>,
         thread: &ThreadId,
     ) -> Result<String, String> {
-        let persona = self.persona(persona_id)?;
+        if let Some(instruction) = self.attach_to_answer(thread) {
+            return Err(instruction);
+        }
+        let persona = self.reaching_from(persona_id, thread)?;
         let caption = caption.trim();
         if caption.chars().count() > MAX_CAPTION_CHARS {
             return Err(format!(
@@ -88,7 +92,7 @@ impl Room {
                 from_workspace(&persona, self.log.root(), &path, capability.clone(), false).await?
             }
             Source::Computer(path) => {
-                let ready = self.computer_to_send_from(persona_id).await?;
+                let ready = self.computer_to_send_from(&persona, thread).await?;
                 let path = computer::files::on_computer(&path);
                 let name = file_name(&path);
                 let bytes = computer::files::download(&ready, &path, sent::MAX_BYTES, |size| {
@@ -107,7 +111,7 @@ impl Room {
                 origin: "its desk browser".to_string(),
             },
             Source::Screen { window, region } => {
-                let ready = self.computer_to_send_from(persona_id).await?;
+                let ready = self.computer_to_send_from(&persona, thread).await?;
                 let bytes = computer::files::screenshot(&ready, window.as_deref(), region).await?;
                 Taken {
                     name: "screenshot.png".to_string(),
@@ -191,10 +195,19 @@ impl Room {
         })
     }
 
+    pub(super) fn attach_to_answer(&self, thread: &ThreadId) -> Option<String> {
+        self.result_item(thread).map(|item| {
+            format!(
+                "Attach the file to your answer with `send`, using `files` and `reply_to: {item}`."
+            )
+        })
+    }
+
     /// Refuses a file before it is fetched, or an image before it is drawn,
-    /// when the job's turn sending it from `thread` has had its one post.
+    /// when the job's turn sending it from `thread`, or the main
+    /// conversation's quiet turn, has had its one post.
     pub(super) fn may_send(&self, thread: &ThreadId) -> Result<(), String> {
-        if thread.kind == ThreadKind::Job && self.has_posted(thread) {
+        if matches!(thread.kind, ThreadKind::Job | ThreadKind::Dm) && self.has_posted(thread) {
             return Err(AGAIN.to_string());
         }
         Ok(())
@@ -202,8 +215,9 @@ impl Room {
 
     /// Posts the file's message to the chat from where it was sent, and says
     /// whether it landed: the teammate is about to be told the person has
-    /// the file. The DM's own is its reply; a job's takes the turn's one
-    /// post; and any thread but the DM keeps a line naming it.
+    /// the file. The DM's own is its reply; a job's, and a quiet turn's of
+    /// the DM, takes the turn's one post; and any thread but the DM keeps a
+    /// line naming it.
     fn post_file(
         &self,
         persona_id: &str,
@@ -221,17 +235,22 @@ impl Room {
             scheduled: None,
             sources: Vec::new(),
         };
-        if from.kind == ThreadKind::Dm {
-            return self.post(persona_id, &from, post);
-        }
-        let taken = from.kind == ThreadKind::Job
-            && match self.take_post(&from)? {
+        let taken = (from.kind == ThreadKind::Job
+            || (from.kind == ThreadKind::Dm && self.is_quiet(&from)))
+            && match self.take_post(&from, |_| Ok(()))? {
                 Turn::Taken(scheduled) => {
                     post.scheduled = scheduled;
                     true
                 }
                 Turn::Closed | Turn::Loud => false,
             };
+        if from.kind == ThreadKind::Dm {
+            let posted = self.post(persona_id, &from, post);
+            if posted.is_err() && taken {
+                self.give_post_back(&from);
+            }
+            return posted;
+        }
         if let Err(error) = self.post(persona_id, &from, post) {
             if taken {
                 self.give_post_back(&from);
@@ -250,7 +269,7 @@ impl Room {
 
     /// The thread a file sent from `thread` came from: the DM's turn said on
     /// a call is the call's, as its replies are.
-    fn sent_from(&self, persona_id: &str, thread: &ThreadId) -> ThreadId {
+    pub(super) fn sent_from(&self, persona_id: &str, thread: &ThreadId) -> ThreadId {
         if thread.kind != ThreadKind::Dm {
             return thread.clone();
         }
@@ -261,10 +280,58 @@ impl Room {
             .map_or_else(|| thread.clone(), |origin| ThreadId::call(&origin.call_id))
     }
 
-    async fn computer_to_send_from(&self, persona_id: &str) -> Result<Ready, String> {
-        self.computers.running(persona_id).await.ok_or_else(|| {
+    /// The computer `persona`, as it reaches on `thread`, sends from: none
+    /// for a job made without the computer.
+    async fn computer_to_send_from(
+        &self,
+        persona: &Persona,
+        thread: &ThreadId,
+    ) -> Result<Ready, String> {
+        if thread.kind == ThreadKind::Job
+            && !persona
+                .computer
+                .as_ref()
+                .is_some_and(|computer| computer.enabled)
+        {
+            return Err(
+                "This job was started without the computer, so it sends nothing from it."
+                    .to_string(),
+            );
+        }
+        self.computers.running(&persona.id).await.ok_or_else(|| {
             "Your computer is not running, so there is nothing on it to send. `computer_status` says where it is.".to_string()
         })
+    }
+}
+
+impl Room {
+    /// The teammate as a turn on `thread` reaches its files: its record with
+    /// its received folder ([`Room::with_received`]), or on a job's thread
+    /// the clone the job runs as, narrowed by what its home agent left out
+    /// ([`super::agent::clone_of`]), so a job sends nothing from beyond its
+    /// narrowing. A job whose record cannot be read is left every ability
+    /// out, as a `without` a desk cannot read is.
+    pub(super) fn reaching_from(
+        &self,
+        persona_id: &str,
+        thread: &ThreadId,
+    ) -> Result<Persona, String> {
+        let persona = self.with_received(self.persona(persona_id)?);
+        if thread.kind != ThreadKind::Job {
+            return Ok(persona);
+        }
+        let without = crate::room::all_jobs(&self.log)
+            .into_iter()
+            .find(|job| job.id == thread.key && job.persona_id == persona_id)
+            .map_or_else(
+                || vec![Ability::Computer, Ability::Folders, Ability::McpServers],
+                |job| job.without.unwrap_or_default(),
+            );
+        Ok(super::agent::clone_of(
+            persona,
+            &self.info(persona_id),
+            &without,
+        ))
     }
 }
 
@@ -281,6 +348,7 @@ pub(super) async fn from_workspace(
         persona.reach.unwrap_or_default(),
         root.join("tool-output").join(&persona.id),
         persona.folders.as_deref().unwrap_or_default(),
+        crate::session::bound_identity(persona),
         capability,
     )
     .map_err(|error| error.to_string())?;
@@ -305,7 +373,9 @@ pub(super) async fn from_workspace(
         }
         let origin = match path.strip_prefix(workspace.display_root()) {
             Ok(inside) => format!("{} in the workspace", inside.display()),
-            Err(_) => path.display().to_string(),
+            Err(_) => hotline_support::plain_path::plain(&path)
+                .display()
+                .to_string(),
         };
         Ok(Taken {
             name,

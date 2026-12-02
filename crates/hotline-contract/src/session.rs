@@ -51,6 +51,11 @@ pub struct SessionInfo {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub awaiting_subagents: bool,
+    /// The desk can hide activity for a main conversation started only to
+    /// hear the inbox. This does not change whether the session is busy.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub quiet_inbox: bool,
     /// Commands the teammate left running past the turns that started them:
     /// a server, a watcher. They do not change `state`: a teammate with a
     /// server up and nothing to do reads idle.
@@ -385,6 +390,17 @@ pub struct ConfigChoice {
     /// it out of band. Absent where that is not known here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast: Option<bool>,
+    /// The speeds a model runs at, as the Fast row a session on it would
+    /// offer them, by the desk's ids: Standard (`off`) first, then Fast
+    /// (`on`) and Ultrafast (`ultrafast`) where the model has them, each
+    /// with its name. So a model at rest shows the row its session would:
+    /// Fast alone is a switch, Fast and Ultrafast a choice of speeds. Only
+    /// speeds the model's agent can be told are listed. Absent for a model
+    /// with no speed beyond Standard, and where that is not known here;
+    /// `fast` still says whether it has one, for a client that knows only
+    /// the switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speeds: Option<Vec<ConfigChoice>>,
 }
 
 /// Which of the person's accounts serves a model choice: a credential, by

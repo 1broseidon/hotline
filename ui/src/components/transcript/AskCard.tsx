@@ -1,13 +1,15 @@
+import type { Person } from "../../avatars";
 import type { ThreadId, TranscriptEvent } from "../../generated/contract";
-import { HumanAction, PasskeyAskCard, Permission } from "./Asks";
+import { collaborationAsk, ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused, quietPausedLine } from "./Asks";
 import { CookieAskCard } from "./CookieAskCard";
 import { CredentialAsk } from "./CredentialAsk";
+import { Prompted } from "./InboxLines";
 import { SecretUseAsk } from "./SecretUseAsk";
 
-/** A card waiting on the person: the kinds that hold a turn, or a teammate's computer, until answered. */
+/** A card waiting on the person: the kinds that hold a turn, a teammate's computer, two teammates paused together, or one paused at its hourly limit, until answered. */
 export type Ask = Extract<
 	TranscriptEvent,
-	{ kind: "permission" | "human_action" | "credential_ask" | "passkey_ask" | "secret_use_ask" | "cookie_ask" }
+	{ kind: "permission" | "human_action" | "credential_ask" | "passkey_ask" | "secret_use_ask" | "cookie_ask" | "exchange_paused" | "quiet_paused" }
 >;
 
 /** A card with a time limit that has run out on this clock: it can no longer be answered. */
@@ -25,6 +27,8 @@ function waits(event: TranscriptEvent, now: number): event is Ask {
 		case "passkey_ask":
 		case "secret_use_ask":
 		case "cookie_ask":
+		case "exchange_paused":
+		case "quiet_paused":
 			return event.status === "pending";
 		case "credential_ask":
 			return event.status === "pending" && !event.armed;
@@ -52,11 +56,15 @@ export function nextLapse(events: readonly TranscriptEvent[], now: number): numb
 	return next;
 }
 
-/** A waiting card in a few words, for the chip. */
-export function askLine(ask: Ask): string {
+/** A waiting card in a few words, for the chip. `ownerName` is the teammate whose card it is. */
+export function askLine(ask: Ask, ownerName: string): string {
 	switch (ask.kind) {
-		case "permission":
-			return ask.title;
+		case "permission": {
+			// A request up in access is one short question.
+			const asking = collaborationAsk(ask);
+			if (asking === undefined) return ask.title;
+			return asking.from !== undefined && asking.to !== undefined ? `Allow ${asking.to} to do work for ${asking.from}?` : asking.heading;
+		}
 		case "human_action":
 			return ask.reason;
 		case "credential_ask":
@@ -67,11 +75,38 @@ export function askLine(ask: Ask): string {
 			return `Use ${ask.secret} on ${ask.site}`;
 		case "cookie_ask":
 			return `Sign in to ${ask.site}`;
+		case "exchange_paused":
+			return `Paused with ${ask.withName}`;
+		case "quiet_paused":
+			return quietPausedLine(ownerName, ask.turns);
 	}
 }
 
-/** The card itself, as the conversation draws it, to be answered where the person is. */
-export function AskCard({
+/**
+ * The card itself, as the conversation draws it, to be answered where the
+ * person is: under the line saying whose message prompted it, when a
+ * colleague's did (`fromItem`), as the conversation draws it there.
+ */
+export function AskCard(props: {
+	ask: Ask;
+	personaId: string;
+	thread: ThreadId;
+	ownerName: string;
+	/** The teammate's picture, for the face on the card. */
+	ownerHash?: string | undefined;
+	onOpenScreen?: (() => void) | undefined;
+	/** The team by id, to name the colleague whose message prompted the card. */
+	people?: ReadonlyMap<string, Person> | undefined;
+}) {
+	const { ask, people } = props;
+	return (
+		<Prompted itemId={"fromItem" in ask ? ask.fromItem : undefined} people={people}>
+			<AskBody {...props} />
+		</Prompted>
+	);
+}
+
+function AskBody({
 	ask,
 	personaId,
 	thread,
@@ -83,7 +118,6 @@ export function AskCard({
 	personaId: string;
 	thread: ThreadId;
 	ownerName: string;
-	/** The teammate's picture, for the face on the card. */
 	ownerHash?: string | undefined;
 	onOpenScreen?: (() => void) | undefined;
 }) {
@@ -101,5 +135,9 @@ export function AskCard({
 			return <SecretUseAsk event={ask} teammate={ownerName} />;
 		case "cookie_ask":
 			return <CookieAskCard event={ask} personaId={personaId} teammate={ownerName} onOpenScreen={onOpenScreen} />;
+		case "exchange_paused":
+			return <ExchangePaused personaId={personaId} ownerName={ownerName} event={ask} />;
+		case "quiet_paused":
+			return <QuietPaused personaId={personaId} ownerName={ownerName} event={ask} />;
 	}
 }

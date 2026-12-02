@@ -13,11 +13,21 @@
 //! Linux workspace reach exposes only the workspace and selected read-only
 //! toolchain installations. The shell has a private home inside the workspace
 //! and a private `/tmp`; host credentials and other projects are not mounted.
+//! It keeps the host network, and from Linux 6.12 Landlock closes the host's
+//! abstract Unix sockets to it, which that shared network would otherwise open.
 //! Machine reach is the command as typed, with no wall.
 
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Linux only: no console window to keep off"
+)]
 mod linux;
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "macOS only: no console window to keep off"
+)]
 mod macos;
 
 use super::{ToolError, Workspace};
@@ -77,12 +87,43 @@ fn deadline<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<
 #[derive(Clone)]
 pub struct RunCommand {
     workspace: Workspace,
+    secrets: Option<std::sync::Arc<dyn ShellSecrets>>,
 }
 
 impl RunCommand {
     pub fn new(workspace: Workspace) -> Self {
-        Self { workspace }
+        Self {
+            workspace,
+            secrets: None,
+        }
     }
+
+    /// Commands that are handed the teammate's grants for its shell.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: std::sync::Arc<dyn ShellSecrets>) -> Self {
+        self.secrets = Some(secrets);
+        self
+    }
+}
+
+/// What one command is handed besides the shell's own environment: the
+/// teammate's readable variables, and in a confined shell the stand-ins of
+/// its protected keys, the proxy that adds them, and that proxy's CA.
+/// `held` lives exactly as long as the command; dropping it ends the run's
+/// proxy user, so its stand-ins die with it.
+#[derive(Default)]
+pub struct RunEnv {
+    pub vars: Vec<(String, String)>,
+    /// A CA the confined command trusts beside the system's, added to the
+    /// bundle it is pointed at inside the sandbox.
+    pub ca_pem: Option<String>,
+    pub held: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+/// Where a teammate's shell grants come from, asked as each command starts
+/// so a grant changed meanwhile is the one the command gets.
+pub trait ShellSecrets: Send + Sync {
+    fn for_run(&self, reach: Reach) -> RunEnv;
 }
 
 impl Tool for RunCommand {
@@ -240,9 +281,9 @@ impl RunCommand {
 
     fn wall(&self) -> &'static str {
         match self.workspace.reach() {
-            Reach::Workspace if cfg!(target_os = "linux") => {
-                "The shell can access the workspace, selected read-only installed tools, and private /tmp. Other host files are hidden. HOME is .hotline-home inside the workspace; use it for persistent caches and user installs. Host credentials and environment variables are not inherited. Network access remains available."
-            }
+            #[cfg(target_os = "linux")]
+            Reach::Workspace => linux::wall(),
+            #[cfg(not(target_os = "linux"))]
             Reach::Workspace => {
                 "The shell is isolated from unrelated host files and other workspaces, with read-only access to supported installed runtimes. HOME is .hotline-home inside the workspace. Use TMPDIR for private scratch; hardcoded /tmp is not writable. Host credentials and environment variables are not inherited. Network access remains available. macOS helper services and host control sockets are unavailable."
             }
@@ -265,11 +306,24 @@ impl RunCommand {
             return Err(ToolError::new("A command is required."));
         }
         let cwd = self.workspace.display_root();
-        let mut process = match self.workspace.reach() {
-            Reach::Machine => unconfined(&command, cwd),
-            Reach::Workspace => {
-                confined(&command, cwd, &self.workspace.folders()).map_err(ToolError::other)?
-            }
+        let reach = self.workspace.reach();
+        let env = self
+            .secrets
+            .as_ref()
+            .map(|secrets| secrets.for_run(reach))
+            .unwrap_or_default();
+        // `env.held`, the run's proxy user, lives until this function
+        // returns: after the command and everything in its group ended.
+        let mut process = match reach {
+            Reach::Machine => unconfined(&command, cwd, &env.vars),
+            Reach::Workspace => confined(
+                &command,
+                cwd,
+                &self.workspace.folders(),
+                &self.workspace.opened_identities(),
+                &env,
+            )
+            .map_err(ToolError::other)?,
         };
         process
             .stdin(Stdio::null())
@@ -404,25 +458,80 @@ fn workspace_shell_on_path(path: Option<&std::ffi::OsStr>) -> Result<(), String>
     }
 }
 
-fn unconfined(command: &str, workspace: &Path) -> Command {
+fn unconfined(command: &str, workspace: &Path, vars: &[(String, String)]) -> Command {
     #[cfg(windows)]
     let mut process = {
         // cmd.exe does not read CommandLineToArgvW escaping, so the standard
         // quoting would turn every `"` in the command into `\"`. With `/s`
         // cmd strips the outer quotes and runs the rest as typed; `/d` skips
         // AutoRun commands from the registry.
-        let mut process = Command::new("cmd");
+        let mut process = hotline_support::process::command("cmd");
         process.raw_arg(format!("/d /s /c \"{command}\""));
         process
     };
     #[cfg(not(windows))]
     let mut process = {
-        let mut process = Command::new("sh");
+        let mut process = hotline_support::process::command("sh");
         process.args(["-c", command]);
         process
     };
     process.current_dir(workspace);
+    process.envs(vars.iter().map(|(name, value)| (name, value)));
     process
+}
+
+/// The first thing a confined shell runs, inside its sandbox and before it
+/// writes anything: each directory the workspace handle opened (the root,
+/// then each granted folder) must still be the directory at the path the
+/// sandbox granted, read with the system `stat` at its absolute path, never
+/// one on the teammate's PATH. A path that now names another directory runs
+/// nothing.
+/// Inside the sandbox, before the command: the system's CA bundle with the
+/// run's proxy CA added, written to private scratch and named by every
+/// variable a common client reads its roots from. `system` is a command
+/// that prints the system bundle.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ca_setup(system: &str) -> String {
+    format!(
+        "if [ -n \"${{HOTLINE_PROXY_CA:-}}\" ]; then b=\"$TMPDIR/hotline-ca-bundle.pem\"; \
+         {{ {system}; printf '%s\\n' \"$HOTLINE_PROXY_CA\"; }} > \"$b.$$\" && mv -f \"$b.$$\" \"$b\" || exit; \
+         export SSL_CERT_FILE=\"$b\" NIX_SSL_CERT_FILE=\"$b\" CURL_CA_BUNDLE=\"$b\" GIT_SSL_CAINFO=\"$b\" \
+         REQUESTS_CA_BUNDLE=\"$b\" NODE_EXTRA_CA_CERTS=\"$b\"; fi; unset HOTLINE_PROXY_CA; "
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn identity_checks(identities: &[(PathBuf, String)]) -> Result<String, String> {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let (stat, format) = if cfg!(target_os = "macos") {
+        ("/usr/bin/stat", "-f")
+    } else {
+        (
+            "$(if [ -x /usr/bin/stat ]; then echo /usr/bin/stat; else echo /bin/stat; fi)",
+            "-c",
+        )
+    };
+    let mut checks = String::new();
+    for (path, identity) in identities {
+        // A path the script cannot spell cannot be checked, so the shell
+        // does not start at all rather than skip it.
+        let Some(path) = path.to_str() else {
+            return Err(format!(
+                "The protected shell cannot check {} (not a UTF-8 path), so it was not started.",
+                path.display()
+            ));
+        };
+        let _ = write!(
+            checks,
+            "[ \"$({stat} {format} %d:%i -- {path})\" = {identity} ] || {{ echo {message} >&2; exit 126; }}; ",
+            path = quoted(path),
+            identity = quoted(identity),
+            message = quoted(&format!(
+                "{path} is no longer the folder Hotline opened for this teammate; nothing was run."
+            )),
+        );
+    }
+    Ok(checks)
 }
 
 /// The sandboxed command, given the workspace and each granted folder with
@@ -433,8 +542,10 @@ fn confined(
     command: &str,
     workspace: &Path,
     folders: &[(PathBuf, bool)],
+    identities: &[(PathBuf, String)],
+    env: &RunEnv,
 ) -> Result<Command, String> {
-    linux::command(command, workspace, folders)
+    linux::command(command, workspace, folders, identities, env)
 }
 
 #[cfg(target_os = "macos")]
@@ -442,8 +553,10 @@ fn confined(
     command: &str,
     workspace: &Path,
     folders: &[(PathBuf, bool)],
+    identities: &[(PathBuf, String)],
+    env: &RunEnv,
 ) -> Result<Command, String> {
-    macos::command(command, workspace, folders)
+    macos::command(command, workspace, folders, identities, env)
 }
 
 #[cfg(target_os = "windows")]
@@ -451,6 +564,8 @@ fn confined(
     _command: &str,
     _workspace: &Path,
     _folders: &[(PathBuf, bool)],
+    _identities: &[(PathBuf, String)],
+    _env: &RunEnv,
 ) -> Result<Command, String> {
     Err(WINDOWS_UNCONFINED.to_string())
 }
@@ -460,6 +575,8 @@ fn confined(
     _command: &str,
     _workspace: &Path,
     _folders: &[(PathBuf, bool)],
+    _identities: &[(PathBuf, String)],
+    _env: &RunEnv,
 ) -> Result<Command, String> {
     Err(
         "The shell is not confined to the workspace on this operating system; give the teammate machine reach."

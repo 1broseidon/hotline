@@ -1,6 +1,6 @@
 [package]
 name = "hotline-support"
-description = "The utilities Hotline stands on that hold none of its state: credential files, data paths, the desk lock, the log file, images and thumbnails, fences, the ports the process listens on, the kinds a listed model can be, and Windows process jobs. Depends on no other Hotline crate by design."
+description = "The utilities Hotline stands on that hold none of its state: credential files, data paths, the desk lock, the log file, images and thumbnails, fences, the ports the process listens on, the kinds a listed model can be, the one constructor for child processes, and Windows process jobs. Depends on no other Hotline crate by design."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,8 +12,8 @@ workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# `process` for the Windows job a command is started into, `rt` for the
-# blocking pool a thumbnail is made on.
+# `process` for the commands `process.rs` makes and the Windows job they are
+# started into, `rt` for the blocking pool a thumbnail is made on.
 tokio = { workspace = true, features = ["process", "rt"] }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 sha2 = "0.10"

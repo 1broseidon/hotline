@@ -232,12 +232,13 @@ impl Room {
 
     /// Every share the room records, removed ones too.
     fn lend_records(&self) -> Vec<Lend> {
-        self.log
-            .load(&StreamId::Room)
-            .into_iter()
-            .filter(|event| event["kind"] == "cookie_lend")
-            .filter_map(|event| serde_json::from_value(event["lend"].clone()).ok())
-            .collect()
+        self.log.read(&StreamId::Room, |events| {
+            events
+                .iter()
+                .filter(|event| event["kind"] == "cookie_lend")
+                .filter_map(|event| serde_json::from_value(event["lend"].clone()).ok())
+                .collect()
+        })
     }
 
     fn write_lend(&self, lend: &Lend) -> Result<(), String> {
@@ -366,12 +367,12 @@ impl Room {
             }
         }
         let mut unavailable = inventory.unavailable;
-        unavailable.extend(
-            inventory
-                .refused
-                .iter()
-                .map(|browser| crate::computer::cookies::access_notice(&browser.name, None)),
-        );
+        unavailable.extend(inventory.refused.iter().map(|browser| {
+            browser
+                .blocked_reason
+                .clone()
+                .unwrap_or_else(|| crate::computer::cookies::access_notice(&browser.name, None))
+        }));
         Ok(CookieOfferSites {
             sites: sites
                 .into_iter()
@@ -493,9 +494,14 @@ impl Room {
             // In the computer from the moment it is asked, so a failure
             // still takes it out.
             lend.in_computer = true;
-            login::deliver(ready, &lend.login, &lend.saved_login(cookies))
-                .await
-                .map_err(|_| "The computer could not take the cookies.".to_string())?;
+            login::deliver(
+                ready,
+                &lend.login,
+                std::slice::from_ref(&lend.site),
+                &lend.saved_login(cookies),
+            )
+            .await
+            .map_err(|_| "The computer could not take the cookies.".to_string())?;
         }
         lend.copied = true;
         Ok(())
@@ -871,7 +877,7 @@ impl Room {
                 .to_string()
         } else {
             format!(
-                "(Cookies: the person shared their cookies for {} with your browser, so it is signed in to those sites as them. You never see the cookies themselves.)",
+                "(Cookies: the person shared their cookies for {} with your browser, so it is signed in to those sites as them. The cookies themselves are not shown to you.)",
                 now.join(", ")
             )
         };

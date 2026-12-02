@@ -41,18 +41,24 @@ fn not_here(thread: &ThreadId, what: &str) -> String {
 }
 
 /// Says something in a thread. The person speaks in the main conversation and
-/// in a work thread; a parked work thread is brought back first.
+/// in a work thread; a parked work thread is brought back first. A line that
+/// follows up on an inbox item (`about_item`) is said in the main
+/// conversation, where the person's Ask a follow-up puts it.
 pub(super) async fn prompt(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
     thread: &ThreadId,
     text: &str,
     reply_to: Option<String>,
+    about_item: Option<String>,
     attachments: Option<Vec<Attachment>>,
 ) -> Result<Value, String> {
+    if about_item.is_some() && thread.kind != ThreadKind::Dm {
+        return Err(not_here(thread, "Following up on an inbox message"));
+    }
     match thread.kind {
         ThreadKind::Dm => {
-            room.prompt(&thread.key, text, reply_to, attachments)
+            room.prompt_about(&thread.key, text, reply_to, about_item, attachments)
                 .await?;
             if let Ok(persona) = super::commands::persona::living(log, &thread.key) {
                 super::commands::models::remember_model(log, room, &persona).await?;
@@ -162,8 +168,8 @@ pub(super) async fn open(
 
 /// Answers a card raised in a thread, by the kind's policy: nobody answers one
 /// in a run or a call, and a pair's is a permission the owner answers. A work
-/// thread's request for the person is answered through its teammate, whose
-/// cards it holds along with its work threads'.
+/// thread's or a job's request for the person is answered through its
+/// teammate, whose cards it holds along with its work threads' and jobs'.
 pub(super) async fn answer(
     log: &Log,
     room: &Arc<dyn RoomHandle>,
@@ -219,8 +225,10 @@ pub(super) async fn answer(
             room.job_answer_permission(&thread.key, &request_id, &option_id)
                 .await?;
         }
+        // A job's `request_human` and `ask_question` cards land on its own
+        // thread, and are answered there as a work thread's are.
         (
-            ThreadKind::Dm | ThreadKind::Side | ThreadKind::Call,
+            ThreadKind::Dm | ThreadKind::Side | ThreadKind::Call | ThreadKind::Job,
             ThreadAnswer::Human {
                 action_id,
                 status,
@@ -230,9 +238,8 @@ pub(super) async fn answer(
             let persona_id = owner_of(log, thread)?;
             room.answer_human(&persona_id, &action_id, status, note)?;
         }
-        // A job raises permissions and nothing else, and a pair, which has
-        // no agent of its own, raises none. A run and a call are refused
-        // above, by their policy.
+        // A pair, which has no agent of its own, raises no card. A run is
+        // refused above, by its policy.
         (_, ThreadAnswer::Human { .. }) => {
             return Err(not_here(thread, "A request for the person"));
         }
@@ -405,8 +412,7 @@ fn summarize(
             .iter()
             .any(|side| side.side_id == thread.id.key && side.working),
         ThreadKind::Job => room.working_jobs(&persona_id).contains(&thread.id.key),
-        // A pair is live, in the room's own record, while a request of it
-        // is being answered.
+        // A pair, kept from before the inbox, is never live.
         ThreadKind::Pair | ThreadKind::Run => state == LinkState::Live,
         ThreadKind::Call => room.thread_working(&thread.id),
     };

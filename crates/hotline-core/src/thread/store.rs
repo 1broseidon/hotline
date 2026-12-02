@@ -18,12 +18,17 @@ use crate::paths::{sides_dir, thread_meta_path, thread_participants};
 use crate::room;
 use serde_json::Value;
 
+/// The kinds a link is written as on a tape ([`Link::read`]): the line and
+/// the markers it replaced. Asked of a tape by kind, a listing reads the
+/// tape's links from its activity and not the whole tape.
+const LINK_KINDS: &[&str] = &[hotline_store::link::KIND, "side", "subagent"];
+
 /// Every thread in a room, listed and loaded through one door.
 ///
 /// The state a record gives is the record's word. A side thread or run that a
 /// dead process left `Live` reads as `Live` here, and the room parks it when it
-/// next starts; a pair is `Live` while a request is being answered on the room
-/// stream. A DM is always `Live`: whether it has an agent is the room's
+/// next starts; a pair, a conversation two teammates had before the inbox, is
+/// kept to read and never live. A DM is always `Live`: whether it has an agent is the room's
 /// knowledge, not the tape's, and the DM is never closed.
 pub struct ThreadStore {
     log: Log,
@@ -73,7 +78,7 @@ impl ThreadStore {
         let jobs = room::jobs(events);
         let pairs: Vec<_> = pair_files::list_all_keys(self.log.root())
             .iter()
-            .filter_map(|key| self.pair_from(key, events))
+            .filter_map(|key| self.pair(key))
             .collect();
         let mut threads = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -91,7 +96,7 @@ impl ThreadStore {
             );
             let links: Vec<_> = self
                 .log
-                .load(&StreamId::Tape(id.clone()))
+                .of_kinds(&StreamId::Tape(id.clone()), LINK_KINDS)
                 .iter()
                 .filter_map(Link::read)
                 .collect();
@@ -245,23 +250,16 @@ impl ThreadStore {
         self.log.thread_link(thread)
     }
 
-    /// A pair, from its sidecar's key. The pair's thread has no agent of its
-    /// own: it is `Live` while the room stream holds a request of it running
-    /// or waiting on the person, and `Parked` the rest of the time.
+    /// A pair, from its sidecar's key: a conversation two teammates had
+    /// before the inbox, which has no agent of its own and nothing writes to
+    /// any more, so it is always `Parked`, kept to read. The work a receiver
+    /// takes from its inbox runs as a request on the pair's record, but in a
+    /// work thread of the receiver's, never in this conversation.
     fn pair(&self, key: &str) -> Option<Thread> {
-        self.pair_from(key, &self.log.load(&StreamId::Room))
-    }
-
-    fn pair_from(&self, key: &str, events: &[Value]) -> Option<Thread> {
         let (a, b) = thread_participants(key)?;
         if !thread_meta_path(self.log.root(), key)?.exists() {
             return None;
         }
-        let answering = events.iter().any(|event| {
-            event.get("kind").and_then(Value::as_str) == Some("exchange_pair")
-                && event.get("id").and_then(Value::as_str) == Some(key)
-                && crate::session::exchanges::answering(event)
-        });
         Some(Thread {
             id: ThreadId::pair(key),
             parent: None,
@@ -269,11 +267,7 @@ impl ThreadStore {
                 Participant::Persona(a.to_string()),
                 Participant::Persona(b.to_string()),
             ],
-            state: if answering {
-                ThreadState::Live
-            } else {
-                ThreadState::Parked
-            },
+            state: ThreadState::Parked,
             title: None,
             binding: None,
             note: None,
@@ -306,7 +300,7 @@ impl ThreadStore {
     /// started.
     fn run_ids_on_tape(&self, persona_id: &str) -> Vec<String> {
         self.log
-            .load(&StreamId::Tape(persona_id.to_string()))
+            .of_kinds(&StreamId::Tape(persona_id.to_string()), LINK_KINDS)
             .iter()
             .filter_map(Link::read)
             .filter(|link| link.thread.kind == ThreadKind::Run)
@@ -323,5 +317,64 @@ impl ThreadStore {
                     .any(|id| id == run_id)
             })
             .map(|persona| persona.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Listing a teammate's threads reads its tape's links from the tape's
+    /// activity and each thread's link from its kept head: with the caches
+    /// warm, a teammate with a long tape and many runs is listed without a
+    /// stream read whole, and the listing is what it was.
+    #[test]
+    fn a_warm_listing_reads_no_stream_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path()).with_fold_budget(0);
+        crate::session::tests::enrol(&log, &crate::session::tests::persona("ada"));
+        let tape = StreamId::Tape("ada".into());
+        for n in 0..30 {
+            let link = json!({"kind":"link","id":format!("link:run:r{n}"),"ts":n,"thread":format!("r{n}"),
+                "threadKind":"run","personaId":"ada","title":"Work","state":"live"});
+            log.append(
+                &tape,
+                &json!({"kind":"user","id":format!("u{n}"),"ts":n,"text":"go"}),
+            )
+            .unwrap();
+            log.append(&tape, &link).unwrap();
+            let run = StreamId::Run(format!("r{n}"));
+            log.append(&run, &link).unwrap();
+            log.append(
+                &run,
+                &json!({"kind":"tool","id":"t","ts":n,"output":"x".repeat(500)}),
+            )
+            .unwrap();
+        }
+        let store = ThreadStore::new(&log);
+        let listed = store.list("ada");
+        assert_eq!(listed.len(), 31, "the DM and its runs");
+        log.take_parse_counts();
+        assert_eq!(store.list("ada"), listed);
+        assert_eq!(
+            log.take_parse_counts(),
+            std::collections::HashMap::new(),
+            "nothing is read whole"
+        );
+        // A run whose link moves is listed as it now is.
+        let parked = json!({"kind":"link","id":"link:run:r3","ts":3,"thread":"r3",
+            "threadKind":"run","personaId":"ada","title":"Work","state":"parked"});
+        log.append(&StreamId::Run("r3".into()), &parked).unwrap();
+        let after = store.list("ada");
+        assert_eq!(
+            after
+                .iter()
+                .find(|thread| thread.id == ThreadId::run("r3"))
+                .unwrap()
+                .state,
+            ThreadState::Parked
+        );
+        assert_eq!(log.take_parse_counts(), std::collections::HashMap::new());
     }
 }

@@ -31,7 +31,7 @@ fn steering_agent(
             serde_json::json!({ "supported": true }),
         );
         let running = agent_client_protocol::Agent
-            .builder()
+            .v1()
             .name("steering")
             .on_receive_request(
                 async move |request: InitializeRequest, responder, _cx| {

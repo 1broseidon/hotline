@@ -175,7 +175,8 @@ describe("the path in the pane", () => {
 			...(waiting ? { awaitingSubagents: true } : {}),
 		},
 		waiting: false, drawing: false,
-		...(waiting ? { subagents: [live] } : {}),
+		// As the core says it: the turn held for one helper, with no words of its own.
+		...(waiting ? { subagents: [live], activity: "1 helper working" } : {}),
 	});
 	const listed = (): ThreadSummary[] =>
 		tape.flatMap((event) => (event.kind === "link" && event.threadKind === "run" ? [{ thread: { kind: "run" as const, key: event.thread }, personaId: who.id, title: event.title, state: event.state, startedAt: event.ts, updatedAt: event.ts + 1, working: false, waiting: false, ...(event.end !== undefined ? { end: event.end } : {}), ...(event.runKind !== undefined ? { runKind: event.runKind } : {}) }] : []));
@@ -250,7 +251,7 @@ describe("the path in the pane", () => {
 		if (!(button instanceof window.HTMLElement)) throw new Error("Nothing to press");
 		await act(async () => void button.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 })));
 	};
-	const pathLines = () => [...container.querySelectorAll(".dock .work-page .trail-step > .trail-head")].map((head) => [head.querySelector(".trail-said")?.textContent, head.querySelector(".trail-fact")?.textContent]);
+	const pathLines = () => [...container.querySelectorAll("#conversation-menu .work-page .trail-step > .trail-head")].map((head) => [head.querySelector(".trail-said")?.textContent, head.querySelector(".trail-fact")?.textContent]);
 	async function openHana() {
 		const { App } = await import("../src/App");
 		await act(async () => root!.render(<App />));
@@ -265,45 +266,46 @@ describe("the path in the pane", () => {
 		await openHana();
 		expect(container.querySelector(".link-row")).toBeNull();
 		await press(container.querySelectorAll(".steps-caption")[0]);
-		await until(() => container.querySelector(".dock .work-page") !== null, "the path");
+		await until(() => container.querySelector("#conversation-menu .work-page") !== null, "the path");
 		expect(pathLines()).toEqual([
 			["Started 3 helpers", "1 failed"],
 			["Read README.md", expect.any(String)],
 			["Started a command: make precheck", "Done in 1 min 35 s"],
 		]);
 		// The word the person reads is "helper"; the step that started one is not said again.
-		expect(container.querySelector(".dock")?.textContent?.toLowerCase()).not.toContain("subagent");
+		expect(container.querySelector("#conversation-menu")?.textContent?.toLowerCase()).not.toContain("subagent");
 
 		// Unfolded: each helper, how it ended and how long it took.
-		const helpers = [...container.querySelectorAll(".dock .work-page .trail-step > .trail-head")].find((head) => head.textContent?.startsWith("Started 3 helpers"));
+		const helpers = [...container.querySelectorAll("#conversation-menu .work-page .trail-step > .trail-head")].find((head) => head.textContent?.startsWith("Started 3 helpers"));
 		await press(helpers);
 		expect(helpers?.getAttribute("aria-expanded")).toBe("true");
-		const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".dock .work-page .trail-detail .trail-row")];
+		const rows = () => [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .work-page .trail-detail .trail-row")];
 		expect(rows().map((row) => [row.querySelector(".trail-page")?.textContent, row.querySelector(".trail-meta")?.textContent])).toEqual([
 			["Profile group A", "Done in 1 min 6 s"],
 			["Profile group B", "Failed after 4 s"],
 			["Profile group C", "Done in 20 s"],
 		]);
 
-		// One opens its own activity in the pane, the same page the chip's row opens.
+		// One opens its own activity in the conversation's place, as the menu's tree row does; the path stays in the menu.
 		await press(rows()[1]);
-		await until(() => container.querySelector(".dock .run-pane") !== null, "the helper's activity");
-		expect(container.querySelector(".dock .run-pane")?.getAttribute("aria-label")).toBe("Helper of Hana: Profile group B");
+		await until(() => container.querySelector(".thread-place .run-pane") !== null, "the helper's activity");
+		expect(container.querySelector(".thread-place .run-pane")?.getAttribute("aria-label")).toBe("Helper of Hana: Profile group B");
 		// Its words are under the person's word for it too.
-		await until(() => container.querySelector(".dock .run-pane .pane-said-who") !== null, "the helper's words");
-		expect(container.querySelector(".dock .run-pane .pane-said-who")?.textContent).toBe("Helper");
+		await until(() => container.querySelector(".thread-place .run-pane .pane-said-who") !== null, "the helper's words");
+		expect(container.querySelector(".thread-place .run-pane .pane-said-who")?.textContent).toBe("Helper");
 
-		// Back is the path, on the same turn.
-		await press(container.querySelector('.dock .run-pane button[aria-label="Back"]'));
-		await until(() => container.querySelector(".dock .work-page") !== null, "the path again");
+		expect(pathLines()[0]).toEqual(["Started 3 helpers", "1 failed"]);
+		// Back is the conversation; the path is where it was, on the same turn.
+		await press(container.querySelector('.thread-place .run-pane button[aria-label="Back to conversation"]'));
+		await until(() => container.querySelector(".conversation") !== null, "the conversation again");
 		expect(pathLines()[0]).toEqual(["Started 3 helpers", "1 failed"]);
 
 		// The next turn's lone helper is one line that opens it at once.
-		await press(container.querySelector(".dock .work-page button[aria-label='Later turn']"));
+		await press(container.querySelector("#conversation-menu .work-page button[aria-label='Later turn']"));
 		expect(pathLines()).toEqual([["Started a helper: Check the licenses", "Done in 30 s"]]);
-		await press(container.querySelector(".dock .work-page .trail-step > .trail-head"));
-		await until(() => container.querySelector(".dock .run-pane") !== null, "the lone helper's activity");
-		expect(container.querySelector(".dock .run-pane")?.getAttribute("aria-label")).toBe("Helper of Hana: Check the licenses");
+		await press(container.querySelector("#conversation-menu .work-page .trail-step > .trail-head"));
+		await until(() => container.querySelector(".thread-place .run-pane") !== null, "the lone helper's activity");
+		expect(container.querySelector(".thread-place .run-pane")?.getAttribute("aria-label")).toBe("Helper of Hana: Check the licenses");
 	});
 
 	test("a turn open only for its helpers: the mark opens its path, which says Waiting and lists the one still running", async () => {
@@ -320,18 +322,19 @@ describe("the path in the pane", () => {
 		// No line under the reply while it waits: the resting mark is the line.
 		expect(container.querySelector(".steps-caption")).toBeNull();
 		await until(() => container.querySelector("button.composer-work") !== null, "the resting mark");
+		expect(container.querySelector("button.composer-work .composer-work-word")?.textContent).toBe("1 helper working");
 		await press(container.querySelector("button.composer-work"));
-		await until(() => container.querySelector(".dock .work-page") !== null, "the path");
-		expect(container.querySelector(".dock .work-page h2")?.textContent).toBe("Waiting");
+		await until(() => container.querySelector("#conversation-menu .work-page") !== null, "the path");
+		expect(container.querySelector("#conversation-menu .work-page h2")?.textContent).toBe("Waiting");
 		expect(pathLines()).toEqual([["Started 2 helpers", "1 running"]]);
-		// The chip lists the one still running and opens it.
-		const key = container.querySelector<HTMLButtonElement>("button.composer-threads");
-		expect(key?.textContent).toBe("1 thread");
-		await press(key);
-		const row = container.querySelector(".composer-threads-panel .list-row[data-thread='run:r-h5']");
-		expect(row?.querySelector(".list-line")?.textContent).toBe("Helper · Starting");
-		await press(row);
-		await until(() => container.querySelector(".dock .run-pane") !== null, "the running helper");
-		expect(container.querySelector(".dock .run-pane")?.getAttribute("aria-label")).toBe("Helper of Iris: Profile group D");
+		// The menu's key counts the one still running, and its tree opens it.
+		const key = container.querySelector<HTMLButtonElement>(".menu-key-host > button.menu-key");
+		expect(key?.querySelector(".menu-key-count")?.textContent).toBe("1");
+		await press(container.querySelector("#conversation-menu .menu-back"));
+		const row = [...container.querySelectorAll("#conversation-menu .menu-tree button.menu-row")].find((one) => one.textContent?.startsWith("Profile group D"));
+		expect(row?.querySelector(".menu-row-under")?.textContent).toBe("Helper · Working");
+		await press(row ?? null);
+		await until(() => container.querySelector(".thread-place .run-pane") !== null, "the running helper");
+		expect(container.querySelector(".thread-place .run-pane")?.getAttribute("aria-label")).toBe("Helper of Iris: Profile group D");
 	});
 });

@@ -1,11 +1,12 @@
 import { ErrorCard } from "./ErrorCard";
-import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DeliveryCause, ThreadId, TranscriptEvent } from "../generated/contract";
-import { type Block, type CallLink, type ScheduledEvent, type Step, groupCalls, groupScheduled, groupSent, isRunLink } from "../scheduledRuns";
+import { type Block, type CallLink, type ScheduledEvent, type Step, groupCalls, groupInbox, groupScheduled, groupSent, isRunLink, withoutUnsaidTurns } from "../scheduledRuns";
+import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, WarningIcon } from "../icons";
 import { dmOf, type Streaming } from "../tape";
 import { handedIn, handoffsUnderway, namesSaid, threadOfLink } from "../links";
-import { type WorkMark, activityOf, waitingOf } from "../activity";
+import { type WorkMark, activityOf } from "../activity";
 import { Glyph } from "../ui/Glyph";
 import type { Person } from "../avatars";
 import { Avatar } from "../ui/Avatar";
@@ -38,11 +39,14 @@ import { Plan } from "./transcript/Plan";
 import { CredentialAsk } from "./transcript/CredentialAsk";
 import { CookieAskCard } from "./transcript/CookieAskCard";
 import { SecretUseAsk } from "./transcript/SecretUseAsk";
-import { ExchangePaused, HumanAction, PasskeyAskCard, Permission } from "./transcript/Asks";
+import { ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused } from "./transcript/Asks";
 import { ComputerFrame } from "./transcript/ComputerFrame";
 import { AnswerUnderFace, AsideLine } from "./transcript/AsideLine";
 import { heightOf } from "./transcript/rowWindow";
 import { useRowWindow } from "./transcript/useRowWindow";
+import { ChapterOrigin, InboxRows, InboxSentRow, Prompted } from "./transcript/InboxLines";
+import { RefusalLine } from "./transcript/RefusalLine";
+import { chapterOrigins, foldRefusals, isChapter, layRows, tsOf } from "../tapeRows";
 
 /* What the transcript's importers read from here, wherever it now lives. */
 export {
@@ -59,9 +63,6 @@ export {
 } from "../transcriptFolds";
 export { StepRows } from "./transcript/Steps";
 export { SaidAloud, type ReactTarget, type ReplyTarget } from "./transcript/Bubbles";
-
-/** Long enough that a stamp means "we picked this back up later". */
-const STAMP_AFTER = 20 * 60_000;
 
 /** Where a row stands in the column, the scroll aside. */
 function placeOf(el: HTMLElement, row: HTMLElement): number {
@@ -106,7 +107,7 @@ export function Transcript({
 	streaming,
 	live,
 	waiting = false,
-	cornered = false,
+	words,
 	workingCalls,
 	workingSides,
 	focus,
@@ -115,6 +116,7 @@ export function Transcript({
 	onRetryMessage,
 	onOpenThread,
 	onOpenThreads,
+	onOpenInboxItem,
 	onOpenScreen,
 	onOpenWork,
 	workOpen,
@@ -141,15 +143,15 @@ export function Transcript({
 	live: boolean;
 	/**
 	 * The turn is open only for the teammate's subagents (`awaitingSubagents`):
-	 * not live, but the mark stays up, at rest, with what it said it is on.
+	 * not live, and no line stands under its steps until it truly ends.
 	 */
 	waiting?: boolean;
 	/**
-	 * Something stands at the composer's top right, over the foot of the
-	 * conversation: the last line keeps clear of it as it does of the mark,
-	 * and the way back down sits above it.
+	 * The words beside the mark, from the teammate's roster row (`activity`),
+	 * on its main conversation. Not working, words still there are its helpers
+	 * at work: the mark stays up, at rest, beside them.
 	 */
-	cornered?: boolean;
+	words?: string | undefined;
 	/** Call thread IDs with a turn in flight, from the roster. */
 	workingCalls?: readonly string[] | undefined;
 	/** Work thread IDs running a turn or with a line waiting for one, from the roster. */
@@ -168,6 +170,8 @@ export function Transcript({
 	 * handed it rather than a line each.
 	 */
 	onOpenThreads?(): void;
+	/** Opens an inbox item in the right-hand pane: a message the teammate sent, or one it sorted. */
+	onOpenInboxItem?: ((itemId: string) => void) | undefined;
 	/** The teammate's desktop, only while one is running: opens it in a window of its own. */
 	onOpenScreen?(): void;
 	/**
@@ -230,7 +234,28 @@ export function Transcript({
 	/* Who the person looped in here: their answers are said whole, under their faces. */
 	const looped = useMemo(() => new Set(events.flatMap((event) => (event.kind === "aside" && event.loopedIn === true ? [event.to] : []))), [events]);
 	const reacted = useMemo(() => foldReactions(events), [events]);
-	const written = useMemo(() => toBlocks(heardOnce(events, false)), [events]);
+	const written = useMemo(() => toBlocks(heardOnce(events, false), false, thread === undefined), [events, thread]);
+	/* The items this teammate sent or sorted, live from its own inbox: watched only once the tape has one. */
+	const sendsMail = useMemo(
+		() =>
+			events.some(
+				(event) =>
+					event.kind === "inbox_sent" ||
+					event.kind === "inbox_sorted" ||
+					(event.kind === "user" && event.aboutItem !== undefined) ||
+					(event.kind === "link" && event.openerId !== undefined) ||
+					// A quiet turn may be an item's: the chapter it opened says whose (tapeRows.ts, `chapterOrigins`).
+					(event.kind === "turn" && event.quiet === true) ||
+					// A reply or a file is the teammate's own words: only a card names the message behind it.
+					(event.kind !== "agent" && "fromItem" in event && event.fromItem !== undefined),
+			),
+		[events],
+	);
+	const inboxView = useInbox(sendsMail ? personaId : undefined);
+	const inboxRows = useMemo(() => {
+		const items = itemsOf(inboxView);
+		return { items, work: inboxWork(items), onOpen: onOpenInboxItem };
+	}, [inboxView, onOpenInboxItem]);
 	const onJump = useCallback((eventId: string) => setJumped({ eventId, at: Date.now() }), []);
 	/* A row is skipped while its props are the same, so the thread it is
 	 * handed is made once, not once per render. */
@@ -449,10 +474,10 @@ export function Transcript({
 	const arrived = useMemo(() => withStreaming(written, streaming), [written, streaming]);
 	const hidden = useCadence(personaId, arrived);
 	const queued = hidden.size > 0;
-	// The mark says what the teammate says it is on, in its words; the desk adds none of its own.
+	// The mark moves by the tape and says the row's words.
 	const currentActivity = useMemo(
-		() => (live || queued ? activityOf(events, streaming, queued) : waiting ? waitingOf(events) : null),
-		[live, waiting, queued, events, streaming],
+		() => (live || queued ? activityOf(events, streaming, queued, words) : words !== undefined ? { phase: "rest" as const, word: words } : null),
+		[live, queued, events, streaming, words],
 	);
 	const { activity, sleeping } = useSleep(personaId, useLanding(personaId, useSteady(currentActivity)));
 	const mark: WorkMark | null = activity !== null ? { activity, sleeping } : null;
@@ -476,9 +501,14 @@ export function Transcript({
 	// so this is decided on what is left to draw.
 	// A block that holds what it held is the block it was (keepBlocks), so
 	// its row is handed what it was handed before and is not drawn again.
+	// In the teammate's own conversation a turn that said nothing in the chat
+	// draws nothing (withoutUnsaidTurns): what it read and sent is on the line
+	// under a reply, never a line of its own.
+	// A turn the agent refused is one line saying why, and refusals one
+	// after another for one reason are one line that counts them (foldRefusals).
 	const drawnBefore = useRef<Block[]>([]);
 	const blocks = useMemo(() => {
-		const drawn = keepBlocks(drawnBefore.current, groupSent(groupCalls(groupScheduled(
+		const grouped = groupSent(groupCalls(groupScheduled(groupInbox(
 			arrived.filter(
 				(block) =>
 					!(
@@ -488,18 +518,37 @@ export function Transcript({
 							reacted.lines.has(block.event.id) ||
 							(block.event.kind === "delivery" && block.event.cause.kind === "answer") ||
 							isRunLink(block.event) ||
-							(onOpenThreads !== undefined && block.event.kind === "link" && handedIn(block.event, personaId)))
+							// Work taking an inbox item started is a work thread with a row of its own, not a handoff.
+							(onOpenThreads !== undefined && block.event.kind === "link" && handedIn(block.event, personaId) && !inboxRows.work.has(block.event.thread)))
 					),
 			),
 		))));
+		const drawn = keepBlocks(drawnBefore.current, foldRefusals(thread !== undefined ? grouped : withoutUnsaidTurns(grouped, inboxRows.work)));
 		drawnBefore.current = drawn;
 		return drawn;
-	}, [arrived, hidden, answered, reacted, onOpenThreads, personaId]);
-	const underway = useMemo(() => onOpenThreads === undefined ? { count: 0, from: [] } : handoffsUnderway(events, personaId, workingSides ?? []), [onOpenThreads, events, personaId, workingSides]);
+	}, [arrived, hidden, answered, reacted, onOpenThreads, personaId, inboxRows.work, thread]);
+	/* What started each chapter the person did not, from the tape and the teammate's inbox. */
+	const origins = useMemo(() => chapterOrigins(events, inboxRows.items, personaId), [events, inboxRows.items, personaId]);
+	// A running turn's steps are the composer's to show, and the pane's; its
+	// caption comes once the turn has ended. Of the rest, only a block that
+	// draws something is a row: a time is drawn over a row, never over one
+	// that draws nothing, and a chapter with nothing in it is drawn only
+	// when it is the latest or says what started it (tapeRows.ts, layRows).
+	const laid = useMemo(
+		() => layRows(blocks.filter((block) => !(block.kind === "steps" && block.open === true && live && onOpenWork !== undefined)), origins),
+		[blocks, live, onOpenWork, origins],
+	);
+	const underway = useMemo(
+		() =>
+			onOpenThreads === undefined
+				? { count: 0, from: [] }
+				: handoffsUnderway(events.filter((event) => !(event.kind === "link" && inboxRows.work.has(event.thread))), personaId, workingSides ?? []),
+		[onOpenThreads, events, personaId, workingSides, inboxRows.work],
+	);
 	// Which side each block speaks from, with the machinery between two
 	// messages transparent, so two agent lines around a tool call are still
 	// one run of speech.
-	const sides = useMemo(() => blocks.map(sideOf), [blocks]);
+	const sides = useMemo(() => laid.blocks.map(sideOf), [laid]);
 	const sideBefore = (index: number): Side => {
 		for (let at = index - 1; at >= 0; at--) if (sides[at] !== null) return sides[at]!;
 		return null;
@@ -509,25 +558,26 @@ export function Transcript({
 		return null;
 	};
 
-	// A running turn's steps are the composer's to show, and the pane's; its
-	// caption comes once the turn has ended. Every other block is a row.
-	const rows = useMemo(
-		() =>
-			blocks.flatMap((block, index) =>
-				block.kind === "steps" && block.open === true && live && onOpenWork !== undefined ? [] : [{ block, index, id: blockId(block) }],
-			),
-		[blocks, live, onOpenWork],
-	);
+	const rows = useMemo(() => laid.blocks.map((block, index) => ({ block, index, id: blockId(block) })), [laid]);
 	const ids = useMemo(() => rows.map((row) => row.id), [rows]);
 	// A file message inside a run of them is found by the run's row, and a
 	// step, an outcome or a helper by the line under its turn's reply.
 	const jump = useMemo(() => {
 		if (landing === null) return undefined;
-		const holds = ({ block }: (typeof rows)[number]) =>
+		const holds = (block: Block): boolean =>
 			(block.kind === "sent" && block.messages.some((message) => message.id === landing.eventId)) ||
-			(block.kind === "steps" && block.items.some((item) => item.id === landing.eventId));
-		return rows.find(holds)?.id ?? landing.eventId;
-	}, [landing, rows]);
+			(block.kind === "steps" && block.items.some((item) => item.id === landing.eventId)) ||
+			(block.kind === "inbox" && block.sent.some((one) => one.id === landing.eventId));
+		const found = rows.find((row) => holds(row.block))?.id;
+		if (found !== undefined || ids.includes(landing.eventId)) return found ?? landing.eventId;
+		// A chapter left out for having nothing drawn lands on the next row that is.
+		const at = events.findIndex((event) => event.id === landing.eventId);
+		if (at >= 0) {
+			const shown = new Set(ids);
+			for (let next = at + 1; next < events.length; next++) if (shown.has(events[next]!.id)) return events[next]!.id;
+		}
+		return landing.eventId;
+	}, [landing, rows, ids, events]);
 	// Made once per jump: a new one each render would send the flight again.
 	const flight = useMemo(() => (landing === null || jump === undefined ? landing : { eventId: jump, at: landing.at }), [landing, jump]);
 	useScrollToEvent(scroller, pinned, flying, read, flight, events);
@@ -554,10 +604,7 @@ export function Transcript({
 
 	/** One row of the column. `probe` is the same row drawn off to the side to be measured. */
 	const rowOf = ({ block, index, id }: (typeof rows)[number], probe: boolean) => {
-		const previous = blocks[index - 1];
-		const stamp =
-			!isChapter(block) &&
-			(previous === undefined || (!isChapter(previous) && block_ts(block) - block_ts(previous) > STAMP_AFTER));
+		const stamp = laid.stamped.has(id);
 		const event = block.kind === "event" ? block.event : null;
 		const side = sides[index] ?? null;
 		const run: Run = {
@@ -566,18 +613,24 @@ export function Transcript({
 		};
 		return (
 			<div key={probe ? `probe:${id}` : id} {...(probe ? { "data-probe": id } : { "data-event-id": id })} data-members={block.kind === "sent" ? block.messages.map((message) => message.id).join(" ") : undefined} className="tape-row">
-				{stamp && <p className="rule-line rule-line-plain tape-stamp">{stampText(block_ts(block))}</p>}
-				{block.kind === "scheduled" ? (
+				{stamp && <p className="rule-line rule-line-plain tape-stamp">{stampText(tsOf(block))}</p>}
+				{block.kind === "refusal" ? (
+					<RefusalLine refusal={block} />
+				) : block.kind === "scheduled" ? (
 					<ScheduledGroup name={block.name} runs={block.runs} />
+				) : block.kind === "inbox" ? (
+					<InboxSentRow title={block.title} sent={block.sent} people={people} />
 				) : block.kind === "calls" ? (
 					<CallGroup calls={block.calls} personaId={personaId} people={people} onOpen={(link) => onOpenThread?.({ thread: threadOfLink(link), title: link.title })} />
 				) : block.kind === "steps" ? (
 					<Steps
 						id={block.id}
 						items={block.items}
+						{...(block.elapsed !== undefined ? { elapsed: block.elapsed } : {})}
 						// A turn open only for its helpers is not over: no line under it until it is (the mark below is the line).
 						live={(live || waiting) && block.open === true}
 						shown={workShown}
+						people={people}
 						{...(onOpenWork !== undefined ? { onOpenWork, open: workOpen === block.id } : {})}
 					/>
 				) : block.kind === "sent" ? (
@@ -600,13 +653,16 @@ export function Transcript({
 						{...(onOpenThread !== undefined ? { onOpenThread } : {})}
 						onJump={onJump}
 					/>
-				) : event === null ? null : (
+				) : event === null || event.kind === "outcome" || event.kind === "inbox_sent" || event.kind === "inbox_sorted" ? null : (
 					<Row
 						personaId={personaId}
 						thread={rowThread}
 						ownerName={name}
 						event={event}
-						working={event.kind === "link" && event.threadKind === "call" && (workingCalls?.includes(event.thread) ?? false)}
+						working={
+							event.kind === "link" &&
+							((event.threadKind === "call" && (workingCalls?.includes(event.thread) ?? false)) || (event.threadKind === "side" && (workingSides?.includes(event.thread) ?? false)))
+						}
 						loopedIn={event.kind === "delivery" && event.cause.kind === "peer" && looped.has(event.cause.personaId)}
 						quote={event.kind === "user" && event.replyTo !== undefined ? said.get(event.replyTo) : undefined}
 						top={run.top}
@@ -623,6 +679,7 @@ export function Transcript({
 						onJump={onJump}
 					/>
 				)}
+				{isChapter(block) && origins.has(id) && <ChapterOrigin itemIds={origins.get(id)!} people={people} />}
 			</div>
 		);
 	};
@@ -656,6 +713,7 @@ export function Transcript({
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
+		<InboxRows.Provider value={inboxRows}>
 		<Scroll scrollerRef={scroller} programmatic={pinning}>
 			{/* `justify-end` rests a short conversation on the composer rather
 			    than stranding it at the top of an empty pane. The room at the
@@ -667,7 +725,7 @@ export function Transcript({
 			    Subagents at the composer's corner keep the same room. */}
 			{/* A row pressed or typed in is noted here, so it stays in the page. */}
 			<div
-				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null || cornered ? "pb-14" : "pb-6"}`}
+				className={`tape-column mx-auto flex min-h-full w-full max-w-[46rem] flex-col justify-end px-6 pt-6 ${activity !== null ? "pb-14" : "pb-6"}`}
 				onClickCapture={touch}
 				onInputCapture={touch}
 			>
@@ -695,6 +753,7 @@ export function Transcript({
 				<div className="tape-room" style={{ height: whole }} />
 			</div>
 		</Scroll>
+		</InboxRows.Provider>
 		{activity !== null && onMark === undefined && (
 			<div className="ambient">
 				<div className="mx-auto w-full max-w-[46rem] px-6">
@@ -721,7 +780,7 @@ export function Transcript({
 		{!following && (
 			<button
 				type="button"
-				className={`control btn send jump-latest absolute right-8 ${cornered ? "bottom-12" : "bottom-3"}`}
+				className="control btn send jump-latest absolute right-8 bottom-3"
 				title="Jump to the latest"
 				aria-label="Jump to the latest"
 				onClick={() => {
@@ -744,14 +803,6 @@ export function Transcript({
 		)}
 		</div>
 	);
-}
-
-function block_ts(block: Block): number {
-	return block.kind === "event" ? block.event.ts : block.ts;
-}
-
-function isChapter(block: Block): boolean {
-	return block.kind === "event" && block.event.kind === "chapter";
 }
 
 /**
@@ -830,7 +881,7 @@ const Row = memo(function Row({
 			return event.scheduled !== undefined ? (
 				<ScheduledLine name={event.scheduled.name} prompt={event.text} />
 			) : (
-				<UserBubble personaId={personaId} event={event} quote={quote} run={run} reactions={worn} onJump={onJump} {...(onReply !== undefined ? { onReply } : {})} />
+				<UserBubble personaId={personaId} event={event} quote={quote} people={people} run={run} reactions={worn} onJump={onJump} {...(onReply !== undefined ? { onReply } : {})} />
 			);
 
 		case "agent":
@@ -891,19 +942,35 @@ const Row = memo(function Row({
 			);
 
 		case "permission":
-			return <Permission thread={thread} event={event} who={who} />;
+			return (
+				<Prompted itemId={event.fromItem} people={people}>
+					<Permission thread={thread} event={event} who={who} />
+				</Prompted>
+			);
 
 		case "plan":
 			return <Plan entries={event.entries} />;
 
 		case "human_action":
-			return <HumanAction thread={thread} event={event} who={who} {...(onOpenScreen !== undefined ? { onOpenScreen } : {})} />;
+			return (
+				<Prompted itemId={event.fromItem} people={people}>
+					<HumanAction thread={thread} event={event} who={who} {...(onOpenScreen !== undefined ? { onOpenScreen } : {})} />
+				</Prompted>
+			);
 
 		case "credential_ask":
-			return <CredentialAsk event={event} teammate={ownerName} />;
+			return (
+				<Prompted itemId={event.fromItem} people={people}>
+					<CredentialAsk event={event} teammate={ownerName} />
+				</Prompted>
+			);
 
 		case "cookie_ask":
-			return <CookieAskCard event={event} personaId={personaId} teammate={ownerName} onOpenScreen={onOpenScreen} />;
+			return (
+				<Prompted itemId={event.fromItem} people={people}>
+					<CookieAskCard event={event} personaId={personaId} teammate={ownerName} onOpenScreen={onOpenScreen} />
+				</Prompted>
+			);
 
 		/* A share record: the cookies the person shared, listed and removed
 		 * in the teammate's pane. The ask that led to it is the line here. */
@@ -919,6 +986,11 @@ const Row = memo(function Row({
 		 * person, a quiet rule line once it is settled either way. */
 		case "exchange_paused":
 			return <ExchangePaused personaId={personaId} ownerName={ownerName} event={event} />;
+
+		/* The teammate passed its hourly limit on quiet turns: the same card,
+		 * for one teammate. */
+		case "quiet_paused":
+			return <QuietPaused personaId={personaId} ownerName={ownerName} event={event} />;
 
 		/* A thread with a colleague while it has no answer to show: hung
 		 * under the row before it, the way a reply's steps are, so the
@@ -940,7 +1012,7 @@ const Row = memo(function Row({
 		 * answer never gets here: it is on its card. */
 		case "delivery": {
 			const cause = event.cause;
-			const line = deliveryLine(event);
+			const line = deliveryLine(event, ownerName);
 			if (cause.kind === "answer" || line === null) return null;
 			if (loopedIn && cause.kind === "peer") return <AnswerUnderFace cause={cause} text={event.text} ts={event.ts} people={people} />;
 			return (
@@ -970,7 +1042,7 @@ const Row = memo(function Row({
 		 * row that fills in as the thread goes, and opens it in the right-hand
 		 * pane. */
 		case "link":
-			return <LinkRow link={event} owner={personaId} people={people} working={working} onOpen={() => onOpenThread?.({ thread: threadOfLink(event), title: event.title })} />;
+			return <ThreadLink link={event} owner={personaId} people={people} working={working} onOpen={() => onOpenThread?.({ thread: threadOfLink(event), title: event.title })} />;
 
 		/* The markers links replaced. The window declares `threads2`, so the
 		 * desk sends it a link for each, even for one written long ago. */
@@ -991,6 +1063,12 @@ const Row = memo(function Row({
 			return null;
 	}
 });
+
+/** A thread's link row, said as a work thread when taking an inbox item started it (InboxRows' `work`). */
+function ThreadLink(props: Omit<Parameters<typeof LinkRow>[0], "inboxWork">) {
+	const { work } = useContext(InboxRows);
+	return <LinkRow {...props} inboxWork={props.link.threadKind === "side" && work.has(props.link.thread)} />;
+}
 
 /** What opens a thread from a line: the thread, and what the line knew about it. */
 export type ThreadRef = {

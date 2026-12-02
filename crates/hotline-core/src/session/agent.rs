@@ -30,7 +30,7 @@ use super::computer::{
 };
 use super::prompt::said;
 use super::sides::OpenedBy;
-use super::{Room, chapters, now_ms};
+use super::{Room, chapters, now_ms, workspace_root};
 use crate::contract::{
     Ability, McpPolicy, Persona, PolicyMode, Reach, SessionCheckpoint, SessionInfo, SharedSecret,
 };
@@ -101,8 +101,9 @@ pub(super) struct ThreadAgent {
 pub(super) struct Watches {
     pub info: Option<watch::Receiver<DriverInfo>>,
     pub unprompted: Option<mpsc::UnboundedReceiver<mpsc::Receiver<Update>>>,
+    pub asides: Option<mpsc::UnboundedReceiver<Update>>,
     pub subagents: Option<mpsc::UnboundedReceiver<SubagentReport>>,
-    pub wakes: Option<mpsc::UnboundedReceiver<String>>,
+    pub wakes: Option<mpsc::UnboundedReceiver<crate::session::jobs::ProcessReturn>>,
 }
 
 impl ThreadAgent {
@@ -242,7 +243,7 @@ impl Room {
     ) -> Result<ThreadAgent, String> {
         let Opening {
             thread,
-            persona,
+            mut persona,
             title,
             opener,
             lease,
@@ -251,12 +252,11 @@ impl Room {
         let policy = Policy::of(thread.kind);
         let in_process = persona.backend_id == HOTLINE_BACKEND_ID;
         let main = policy.resume == Resume::Checkpoint;
-        std::fs::create_dir_all(&persona.cwd).map_err(|error| {
-            format!(
-                "{}'s working directory {} could not be made: {error}",
-                persona.name, persona.cwd
-            )
-        })?;
+        // Before anything is made or written there: the workspace and granted
+        // folders must be the directories the record names (H-64), and one
+        // not bound yet is bound and recorded first, when no confined
+        // teammate could have replaced it.
+        self.bind_workspace(&mut persona).await?;
         // The skills the teammate may read are files in its workspace, for
         // either driver: the built-ins and whatever it is granted of the
         // offered ones, copied under Hotline's marker so a revoked grant leaves
@@ -265,6 +265,7 @@ impl Room {
         if main {
             crate::skills::materialize(
                 Path::new(&persona.cwd),
+                workspace_root::bound_identity(&persona),
                 &crate::skills::Offering::from_settings(
                     self.log.root(),
                     &crate::room::settings(&self.log),
@@ -282,14 +283,17 @@ impl Room {
                 |error| format!("{}'s AGENTS.md could not be written: {error}", view.name),
             )?;
         }
+        super::send_trace::step("workspace");
         // The computer is the teammate's, shared through a lease. A thread that
         // cannot be given it goes on without, and the DM, which is told so,
-        // does not wait for a download.
+        // does not wait for a download. It is made with the person's folders
+        // alone, never the received one.
         let driving = driving_of(&thread, &title, &lease);
         let mut computer_note = None;
+        let for_computer = self.without_received(view.clone());
         let extra_mcp = match policy.computer {
             Computer::No => Vec::new(),
-            Computer::Lease => match self.grant_computer(&view, &driving).await {
+            Computer::Lease => match self.grant_computer(&for_computer, &driving).await {
                 Ok(servers) => servers,
                 Err(reason) => {
                     eprintln!("{}'s computer is not in this thread: {reason}", view.name);
@@ -303,7 +307,7 @@ impl Room {
             // cannot come up at all (Docker not running, an image that will
             // not pull), starts the teammate without it. The agent is told
             // which, and the tape says so too: never a silent absence.
-            Computer::Download => match self.computer_at_start(&view, &driving).await {
+            Computer::Download => match self.computer_at_start(&for_computer, &driving).await {
                 ComputerAtStart::NotWanted => Vec::new(),
                 ComputerAtStart::Attached(extra_mcp) => extra_mcp,
                 ComputerAtStart::Downloading => {
@@ -324,6 +328,7 @@ impl Room {
             },
         };
         let has_computer = !extra_mcp.is_empty();
+        super::send_trace::step("computer");
         lease.check()?;
 
         // Reach is Hotline Agent's one policy, and only Hotline Agent's: a
@@ -345,29 +350,11 @@ impl Room {
         } else {
             None
         };
-        // A thread opened to answer a colleague's question while the main
-        // conversation was busy answers for it, so it is seeded with what that
-        // conversation would know of its other threads too: the asides the
-        // teammate was left lately. The thread index opens each of its turns.
-        let asker = self
-            .link_of(&thread)
-            .and_then(|link| link.asked_in)
-            .and_then(|key| {
-                let (a, b) = crate::paths::thread_participants(&key)?;
-                self.participant(if a == view.id { b } else { a }).ok()
-            });
-        let context = match (&asker, self.recent_asides(&view.id)) {
-            (Some(_), Some(asides)) => Some(match context {
-                Some(context) => format!("{context}\n\n{asides}"),
-                None => asides,
-            }),
-            _ => context,
-        };
         // The DM's context is one chapter: it hears what was said in the
         // chapter it is joining, and the wake block tells it about the one that
         // closed before it, which is the whole of what a fresh context knows of
         // a conversation that has been going on for months.
-        let tape = policy.seed.chapters.then(|| self.tape(&view.id));
+        let tape = policy.seed.chapters.then(|| self.recent_chapters(&view.id));
         let note = tape.as_ref().and_then(|events| {
             with_note(computer_note.take(), chapters::wake_block(events, now_ms()))
         });
@@ -398,11 +385,13 @@ impl Room {
         );
 
         let opener = opener.and_then(|opener| self.participant(&opener.persona_id).ok());
-        let opened_by = match (&asker, &opener) {
-            (Some(asker), _) => OpenedBy::Question(asker),
-            (None, Some(opener)) => OpenedBy::Handoff(opener),
-            (None, None) => OpenedBy::Person,
+        let opened_by = match &opener {
+            Some(opener) => OpenedBy::Handoff(opener),
+            None => OpenedBy::Person,
         };
+        // What its desk shell is handed is read now, so a harness started
+        // below and every command after it get the grants as they stand.
+        self.refresh_desk_shell(&view);
         let stored = self.stored_secrets();
         // A job's agent is told only of the tools it is served.
         let offered = tools_of(self, &thread, &view.id, &lease).offered_names();
@@ -410,9 +399,11 @@ impl Room {
         // Whether this desk has a browser to offer, as the session starts.
         let desk_browser = self.desk_browser().is_some();
         let build = |view: &Persona, transcript: Option<String>| {
-            let mut preamble = preamble_of(
+            // The preamble lists the person's folders; each item names where
+            // its files are kept.
+            let (mut preamble, mut standing) = briefings(
                 thread.kind,
-                view,
+                &self.without_received(view.clone()),
                 reach,
                 &stored,
                 desk_browser,
@@ -424,16 +415,20 @@ impl Room {
                     note: note.clone(),
                 },
             );
-            if let Some(name) = &told_name {
-                preamble.push_str("\n\n");
-                preamble.push_str(&super::person_name::name_sentence(name));
-            }
-            if self.lead_call(&view.id, &thread) {
-                preamble.push_str("\nYou are answering the desk as team lead. Answer roster questions with list_teammates. For work naming a teammate, use message_teammate, intent handoff, with the person's words unchanged and say who has it. Do not stop or reassign another teammate's work.");
+            let lead = self.lead_call(&view.id, &thread);
+            for briefing in [&mut preamble, &mut standing] {
+                if let Some(name) = &told_name {
+                    briefing.push_str("\n\n");
+                    briefing.push_str(&super::person_name::name_sentence(name));
+                }
+                if lead {
+                    briefing.push_str("\nYou are answering the desk as team lead. Answer roster questions with list_teammates. For work naming a teammate, use send with wants work, the person's words unchanged as the message and a short title, and say whose inbox it is in. Do not stop or reassign another teammate's work.");
+                }
             }
             self.agents.agent(
                 view,
                 preamble,
+                standing,
                 history.clone(),
                 tools_of(self, &thread, &view.id, &lease),
                 extra_mcp.clone(),
@@ -450,16 +445,19 @@ impl Room {
             &checkpointed,
             (has_history && reopening.is_none()).then(transcript),
         )?;
+        super::send_trace::step("briefing");
         // Subscribe before startup: the receiver keeps what the driver
         // publishes between its handshake and the moment this joins the room.
         let watches = main.then(|| Watches {
             info: driver.subscribe_info(),
             unprompted: driver.subscribe_unprompted(),
+            asides: driver.subscribe_asides(),
             subagents: driver.subscribe_subagents(),
             wakes: driver.subscribe_wakes(),
         });
         let mut starting = Starting(Some(driver.clone()));
         let mut info = driver.start(&checkpointed).await?;
+        super::send_trace::step("agent");
         lease.check()?;
         // Hotline Agent with no provider comes up for the main conversation,
         // to say so on its tape before anything is sent. Another thread would
@@ -478,6 +476,7 @@ impl Room {
             driver = build(&view, Some(transcript()))?;
             starting.0 = Some(driver.clone());
             info = driver.start(&view).await?;
+            super::send_trace::step("agent again");
             lease.check()?;
         }
         starting.0 = None;
@@ -509,6 +508,41 @@ struct Joining<'a> {
     /// The DM's: how the chapter before it closed, and what became of its
     /// computer.
     note: Option<String>,
+}
+
+/// The briefing a kind's agent is told, and its standing part: the same
+/// briefing told nothing of the moment it was built (no parent context, no
+/// transcript, no wake block), which is what stays true of it for as long
+/// as the session lasts. The wake block says how long ago the last chapter
+/// ended, so the whole briefing differs on every start; the standing part
+/// changes only with what the teammate is.
+fn briefings(
+    kind: ThreadKind,
+    persona: &Persona,
+    reach: Option<Reach>,
+    stored: &[SharedSecret],
+    desk_browser: bool,
+    offered: &[String],
+    joining: Joining<'_>,
+) -> (String, String) {
+    let standing = Joining {
+        opened_by: joining.opened_by,
+        context: None,
+        transcript: None,
+        note: None,
+    };
+    (
+        preamble_of(kind, persona, reach, stored, desk_browser, offered, joining),
+        preamble_of(
+            kind,
+            persona,
+            reach,
+            stored,
+            desk_browser,
+            offered,
+            standing,
+        ),
+    )
 }
 
 /// What a kind tells its agent about itself, and about what it joins.
@@ -618,6 +652,50 @@ mod tests {
         ada
     }
 
+    /// The wake block says how long ago the last chapter ended, so the whole
+    /// briefing differs from one start to the next. Its standing part, what
+    /// a reopened session is known to hold its briefing by, does not.
+    #[test]
+    fn the_wake_block_does_not_change_the_briefing_hash() {
+        const ENDED: i64 = 1_700_000_000_000;
+        let ada = persona("ada");
+        let events = [
+            serde_json::json!({
+                "kind": "chapter", "id": "c1", "ts": ENDED - 100_000, "backendId": "claude-acp",
+                "endedAt": ENDED, "title": "Crane jam", "note": "Goal: get the crane moving",
+            }),
+            serde_json::json!({"kind": "user", "id": "u1", "ts": ENDED - 50_000, "text": "did it jam?"}),
+            serde_json::json!({"kind": "agent", "id": "a1", "ts": ENDED, "text": "It jammed."}),
+        ];
+        let built = |now: i64| {
+            briefings(
+                ThreadKind::Dm,
+                &ada,
+                None,
+                &[],
+                false,
+                &[],
+                Joining {
+                    opened_by: OpenedBy::Person,
+                    context: None,
+                    transcript: None,
+                    note: chapters::wake_block(&events, now),
+                },
+            )
+        };
+        let (soon, soon_standing) = built(ENDED + 60_000);
+        let (later, later_standing) = built(ENDED + 3 * 3_600_000);
+
+        assert!(soon.contains("fresh working context"), "{soon}");
+        assert_ne!(soon, later, "the wake block tells the time");
+        assert!(!soon_standing.contains("fresh working context"));
+        assert!(soon_standing.contains("You are Ada."), "{soon_standing}");
+        assert_eq!(
+            crate::driver::acp::briefing::digest(&soon_standing),
+            crate::driver::acp::briefing::digest(&later_standing)
+        );
+    }
+
     #[test]
     fn a_threads_agent_never_holds_its_teammates_session() {
         for kind in [ThreadKind::Side, ThreadKind::Run, ThreadKind::Job] {
@@ -684,10 +762,11 @@ mod tests {
     /// agent is built and its turns are reached from.
     #[test]
     fn a_clone_is_narrowed_by_what_the_home_agent_left_out() {
-        use crate::contract::{FolderGrant, McpPolicy, PolicyMode};
+        use crate::contract::{McpPolicy, PolicyMode};
         let mut ada = with_computer();
         ada.reach = Some(Reach::Machine);
-        ada.folders = Some(vec![FolderGrant {
+        ada.folders = Some(vec![crate::contract::FolderGrant {
+            identity: None,
             path: "/srv/harbour".to_string(),
             writable: true,
         }]);
@@ -818,6 +897,7 @@ mod tests {
         let room = room_with(&persona("ada"), scratch("agent-run-fresh"), agents.clone());
         room.run(
             RunSpec {
+                work_for: crate::session::ownership::WorkFor::Person,
                 persona_id: "ada".to_string(),
                 run_id: "r1".to_string(),
                 title: "Check".to_string(),
@@ -837,6 +917,496 @@ mod tests {
             lock(&agents.preambles)[0].contains("This is a subagent run of Ada's"),
             "a run is the teammate, told it is a run"
         );
+    }
+
+    /// A confined teammate whose working directory became a link (its shell
+    /// removed the emptied folder and made one) does not start there: the
+    /// skills, the computer and the tools would all follow it, so nothing is
+    /// written where it points and the person is told why. One whose folder
+    /// is reached through a linked folder above it starts as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_teammate_whose_workspace_became_a_link_does_not_start_through_it() {
+        let agents = Fake::new(Scripted::new(reply("Hello.")));
+        let log = scratch("agent-linked-root");
+        let outside = log.root().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let link = log.root().join("work");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let mut ada = persona("ada");
+        ada.reach = None;
+        ada.cwd = link.to_string_lossy().into_owned();
+        let room = room_with(&ada, log, agents.clone());
+        let refused = room.start("ada").await.unwrap_err();
+        assert!(refused.contains("is now a link to"), "{refused}");
+        assert!(
+            std::fs::read_dir(&outside).unwrap().next().is_none(),
+            "nothing is written where the link points"
+        );
+        assert!(lock(&agents.preambles).is_empty(), "no agent was built");
+
+        let agents = Fake::new(Scripted::new(reply("Hello.")));
+        let log = scratch("agent-linked-parent");
+        let real = log.root().join("real");
+        std::fs::create_dir_all(real.join("project")).unwrap();
+        let alias = log.root().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let mut ada = persona("ada");
+        ada.reach = None;
+        ada.cwd = alias.join("project").to_string_lossy().into_owned();
+        let room = room_with(&ada, log, agents.clone());
+        room.start("ada").await.unwrap();
+        assert!(real.join("project/.agents/skills").is_dir());
+    }
+
+    /// A teammate on workspace reach starts only in the directory its record
+    /// names (`cwdIdentity`), before anything is made or written: one
+    /// renamed away and remade, or gone, is refused and never made again. A
+    /// record without one binds its folder at its first start, written to the
+    /// record first, making it if it is not there yet, unless a confined
+    /// teammate could have replaced it or a folder leading to it (a link
+    /// there, or no link at all), which the person settles by choosing it
+    /// again; an older grant that is now a link is granted again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_teammate_starts_only_in_the_directory_its_record_names() {
+        let identity = |path: &std::path::Path| crate::tools::path_identity(path).unwrap();
+        let recorded = |room: &Arc<Room>| room.persona("ada").unwrap().cwd_identity;
+        let skills = |path: &std::path::Path| path.join(".agents/skills").is_dir();
+        let confined = |cwd: &std::path::Path| {
+            let mut ada = persona("ada");
+            ada.reach = None;
+            ada.cwd = cwd.to_string_lossy().into_owned();
+            ada
+        };
+        let room_of =
+            |ada: &Persona, log| room_with(ada, log, Fake::new(Scripted::new(reply("Hello."))));
+
+        // Bound: the same directory starts; another at its path does not, and
+        // one that is gone is not made again.
+        let log = scratch("agent-root-bound");
+        let work = log.root().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let mut ada = confined(&work);
+        ada.cwd_identity = Some(identity(&work));
+        let room = room_of(&ada, log);
+        room.start("ada").await.unwrap();
+        assert!(skills(&work));
+        room.stop("ada").unwrap();
+        std::fs::rename(&work, work.with_file_name("work-was")).unwrap();
+        std::fs::create_dir(&work).unwrap();
+        let refused = room.start("ada").await.unwrap_err();
+        assert!(refused.contains("no longer the folder chosen"), "{refused}");
+        assert!(!skills(&work), "nothing is written in the other directory");
+        std::fs::remove_dir(&work).unwrap();
+        let refused = room.start("ada").await.unwrap_err();
+        assert!(refused.contains("no longer the folder chosen"), "{refused}");
+        assert!(
+            !work.exists(),
+            "a bound folder that is gone is not made again"
+        );
+
+        // Unbound: a plain folder is bound and recorded at its first start, and
+        // a new teammate's folder that is not made yet is made and bound.
+        for made in [true, false] {
+            let log = scratch(if made {
+                "agent-root-adopt"
+            } else {
+                "agent-root-new"
+            });
+            let work = log.root().join("work");
+            if made {
+                std::fs::create_dir(&work).unwrap();
+            }
+            let room = room_of(&confined(&work), log);
+            assert_eq!(recorded(&room), None);
+            room.start("ada").await.unwrap();
+            assert_eq!(recorded(&room), Some(identity(&work)));
+            assert!(skills(&work));
+        }
+
+        // Not when Bob, confined, may write a folder leading to it: through a
+        // link in his folder, or with no link at all.
+        for linked in [true, false] {
+            let log = scratch(if linked {
+                "agent-root-planted"
+            } else {
+                "agent-root-inside"
+            });
+            let holder = log.root().join("holder");
+            let elsewhere = log.root().join("elsewhere");
+            std::fs::create_dir_all(&holder).unwrap();
+            std::fs::create_dir_all(elsewhere.join("work")).unwrap();
+            if linked {
+                std::os::unix::fs::symlink(&elsewhere, holder.join("mid")).unwrap();
+            } else {
+                std::fs::create_dir_all(holder.join("mid/work")).unwrap();
+            }
+            let mut bob = confined(&log.root().join("bob"));
+            bob.id = "bob".to_string();
+            bob.folders = Some(vec![crate::contract::FolderGrant {
+                path: holder
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                writable: true,
+                identity: None,
+            }]);
+            enrol(&log, &bob);
+            let room = room_of(&confined(&holder.join("mid/work")), log);
+            let refused = room.start("ada").await.unwrap_err();
+            assert!(refused.contains("Choose the folder again"), "{refused}");
+            assert!(!skills(&elsewhere.join("work")) && !skills(&holder.join("mid/work")));
+            assert_eq!(recorded(&room), None);
+        }
+
+        // An older grant whose path is now a link is granted again by the
+        // person, never adopted where it now leads.
+        let log = scratch("agent-root-linked-grant");
+        let work = log.root().join("work");
+        let granted = log.root().join("granted");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(log.root().join("target")).unwrap();
+        std::os::unix::fs::symlink(log.root().join("target"), &granted).unwrap();
+        let mut ada = confined(&work);
+        ada.folders = Some(vec![crate::contract::FolderGrant {
+            path: granted.to_string_lossy().into_owned(),
+            writable: true,
+            identity: None,
+        }]);
+        let room = room_of(&ada, log);
+        let refused = room.start("ada").await.unwrap_err();
+        assert!(refused.contains("Grant the folder again"), "{refused}");
+        assert!(!skills(&work));
+        assert!(
+            room.persona("ada").unwrap().folders.unwrap()[0]
+                .identity
+                .is_none()
+        );
+    }
+
+    /// A 0.50 beta recorded a directory as `dev:ino`, and macOS numbers
+    /// volumes as it mounts them, so after a restart the workspace
+    /// and a granted folder kept their inodes but not their device (planted
+    /// here as a device number one off). The start opens both, rewrites
+    /// each record in the form that outlives a restart, and the session
+    /// runs with the rewritten ones, so the person never chooses them again.
+    /// One still on the same device is rewritten too.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_record_from_before_a_restart_opens_and_is_rewritten() {
+        for device in ["moved", "same"] {
+            let log = scratch(&format!("agent-rebind-{device}"));
+            let base = log.root().canonicalize().unwrap();
+            let work = base.join("work");
+            let shared = base.join("shared");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir_all(&shared).unwrap();
+            let legacy = |path: &std::path::Path| {
+                use std::os::unix::fs::MetadataExt;
+                let found = std::fs::metadata(path).unwrap();
+                let dev = if device == "moved" {
+                    found.dev().wrapping_add(1)
+                } else {
+                    found.dev()
+                };
+                format!("{dev}:{}", found.ino())
+            };
+            let mut ada = persona("ada");
+            ada.reach = None;
+            ada.cwd = work.to_string_lossy().into_owned();
+            ada.cwd_identity = Some(legacy(&work));
+            ada.folders = Some(vec![crate::contract::FolderGrant {
+                path: shared.to_string_lossy().into_owned(),
+                writable: true,
+                identity: Some(legacy(&shared)),
+            }]);
+            let agents = Fake::new(Scripted::new(reply("Hello.")));
+            let room = room_with(&ada, log, agents.clone());
+
+            room.start("ada").await.unwrap();
+            let rewritten = |path| crate::tools::path_identity(path);
+            let record = room.persona("ada").unwrap();
+            assert_eq!(record.cwd_identity, rewritten(&work), "{device}");
+            assert_eq!(record.folders.unwrap()[0].identity, rewritten(&shared));
+            if cfg!(target_os = "macos") {
+                let now = record.cwd_identity.as_deref().unwrap();
+                assert_eq!(crate::tools::rebindable_inode(now), None, "{now}");
+            }
+            let view = agents.views().pop().unwrap();
+            assert_eq!(view.cwd_identity, rewritten(&work));
+            assert_eq!(view.folders.unwrap()[0].identity, rewritten(&shared));
+            assert!(work.join(".agents/skills").is_dir());
+        }
+    }
+
+    /// Rebinding a record from before a restart is never a way to another
+    /// directory: one remade at the workspace's or a granted folder's path
+    /// has another inode and is refused, whether the record is in the older
+    /// form or the new one, and the record is left as it was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_directory_at_a_recorded_path_is_refused_in_either_form() {
+        use std::os::unix::fs::MetadataExt;
+        let legacy = |path: &std::path::Path| {
+            let found = std::fs::metadata(path).unwrap();
+            format!("{}:{}", found.dev().wrapping_add(1), found.ino())
+        };
+        for (form, remade) in [
+            ("legacy", "work"),
+            ("legacy", "shared"),
+            ("new", "work"),
+            ("new", "shared"),
+        ] {
+            let log = scratch(&format!("agent-rebind-other-{form}-{remade}"));
+            let base = log.root().canonicalize().unwrap();
+            let work = base.join("work");
+            let shared = base.join("shared");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir_all(&shared).unwrap();
+            let recorded = |path: &std::path::Path| match form {
+                "legacy" => legacy(path),
+                _ => crate::tools::path_identity(path).unwrap(),
+            };
+            let mut ada = persona("ada");
+            ada.reach = None;
+            ada.cwd = work.to_string_lossy().into_owned();
+            ada.cwd_identity = Some(recorded(&work));
+            ada.folders = Some(vec![crate::contract::FolderGrant {
+                path: shared.to_string_lossy().into_owned(),
+                writable: true,
+                identity: Some(recorded(&shared)),
+            }]);
+            let agents = Fake::new(Scripted::new(reply("Hello.")));
+            let room = room_with(&ada, log, agents.clone());
+            let path = base.join(remade);
+            std::fs::rename(&path, base.join(format!("{remade}-was"))).unwrap();
+            std::fs::create_dir(&path).unwrap();
+
+            let refused = room.start("ada").await.unwrap_err();
+            let said = if remade == "work" {
+                "no longer the folder chosen"
+            } else {
+                "Grant the folder again"
+            };
+            assert!(refused.contains(said), "{form} {remade}: {refused}");
+            assert!(agents.views().is_empty(), "{form} {remade}: nothing ran");
+            assert!(!work.join(".agents").exists(), "{form} {remade}");
+            let record = room.persona("ada").unwrap();
+            assert_eq!(record.cwd_identity, ada.cwd_identity, "{form} {remade}");
+            assert_eq!(record.folders, ada.folders, "{form} {remade}");
+        }
+    }
+
+    /// Where a confined teammate may write a folder above the workspace
+    /// (Bob's writable grant holds it), a record from before a restart is
+    /// rebound only on the volume of the nearest folder above it that no
+    /// teammate can change: Bob replacing a folder in his with a link to
+    /// another volume, where a directory with the recorded inode is found,
+    /// is refused. With no link, the same directory is rebound on APFS,
+    /// which never reuses an inode number; elsewhere, where a removed
+    /// directory's number can come back, only while the device still
+    /// matches.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_record_inside_a_teammates_folder_is_rebound_only_on_its_own_volume() {
+        use std::os::unix::fs::MetadataExt;
+        for planted in [true, false] {
+            let log = scratch(&format!("agent-rebind-held-{planted}"));
+            let base = log.root().canonicalize().unwrap();
+            let holder = base.join("holder");
+            std::fs::create_dir_all(holder.join("mid/dev")).unwrap();
+            let mut bob = persona("bob");
+            bob.reach = None;
+            bob.cwd = base.join("bob").to_string_lossy().into_owned();
+            bob.folders = Some(vec![crate::contract::FolderGrant {
+                path: holder.to_string_lossy().into_owned(),
+                writable: true,
+                identity: crate::tools::path_identity(&holder),
+            }]);
+            std::fs::create_dir_all(&bob.cwd).unwrap();
+            enrol(&log, &bob);
+            // Ada's workspace is `holder/mid/dev`; Bob may replace `mid`.
+            let work = holder.join("mid/dev");
+            let target = if planted {
+                std::fs::rename(holder.join("mid"), holder.join("mid-was")).unwrap();
+                std::os::unix::fs::symlink("/", holder.join("mid")).unwrap();
+                std::path::PathBuf::from("/dev")
+            } else {
+                work.clone()
+            };
+            let found = std::fs::metadata(&target).unwrap();
+            let mut ada = persona("ada");
+            ada.reach = None;
+            ada.cwd = work.to_string_lossy().into_owned();
+            ada.cwd_identity = Some(format!("{}:{}", found.dev().wrapping_add(1), found.ino()));
+            let agents = Fake::new(Scripted::new(reply("Hello.")));
+            let room = room_with(&ada, log, agents.clone());
+
+            let started = room.start("ada").await;
+            let apfs = crate::tools::DirectoryId::at(&base).is_some_and(|at| at.keeps_inodes());
+            if planted || !apfs {
+                let refused = started.unwrap_err();
+                assert!(refused.contains("no longer the folder chosen"), "{refused}");
+                assert!(agents.views().is_empty(), "nothing ran");
+                assert_eq!(room.persona("ada").unwrap().cwd_identity, ada.cwd_identity);
+            } else {
+                started.unwrap();
+                assert_eq!(
+                    room.persona("ada").unwrap().cwd_identity,
+                    crate::tools::path_identity(&work)
+                );
+            }
+        }
+    }
+
+    /// Binding a workspace waits on the policy lock a grant change holds, and
+    /// reads the record only then: a start that began while the person was
+    /// choosing the folder again at the same path cannot finish until that
+    /// change is written, and then runs in, and leaves recorded, the newer
+    /// choice rather than what it would have adopted.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_waits_for_a_grant_change_and_the_newer_choice_wins() {
+        let log = scratch("agent-root-race");
+        let work = log.root().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let mut ada = persona("ada");
+        ada.reach = None;
+        ada.cwd = work.to_string_lossy().into_owned();
+        let agents = Fake::new(Scripted::new(reply("Hello.")));
+        let room = room_with(&ada, log, agents.clone());
+
+        let gate = room.policy_update_lock();
+        let held = gate.lock().await;
+        let starting = tokio::spawn({
+            let room = room.clone();
+            async move { room.start("ada").await }
+        });
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !starting.is_finished(),
+            "a start cannot bind while a change holds the lock"
+        );
+
+        // The person chooses the same path again after it was remade.
+        std::fs::rename(&work, work.with_file_name("work-was")).unwrap();
+        std::fs::create_dir(&work).unwrap();
+        let chosen = crate::tools::path_identity(&work).unwrap();
+        let mut record = room.persona("ada").unwrap();
+        record.cwd_identity = Some(chosen.clone());
+        crate::room::append_persona(&room.log, &record).unwrap();
+        drop(held);
+
+        starting.await.unwrap().unwrap();
+        assert_eq!(
+            room.persona("ada").unwrap().cwd_identity,
+            Some(chosen.clone())
+        );
+        assert_eq!(agents.views().pop().unwrap().cwd_identity, Some(chosen));
+        assert!(work.join(".agents/skills").is_dir());
+        assert!(!work.with_file_name("work-was").join(".agents").exists());
+    }
+
+    /// A permission change made while a start waits on the policy lock
+    /// always wins: with a granted folder taken away, made read-only, or
+    /// whole-machine reach narrowed, the waiting start does not go on with
+    /// what it had: no agent is built and nothing is written, and the
+    /// reattach the change orders starts it from the record.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_does_not_go_on_with_access_taken_away_while_it_waited() {
+        for change in ["revoked", "read-only", "reach"] {
+            let log = scratch(&format!("agent-access-{change}"));
+            let work = log.root().join("work");
+            let shared = log.root().join("shared");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir_all(&shared).unwrap();
+            let shared = shared.canonicalize().unwrap();
+            let mut ada = persona("ada");
+            ada.cwd = work.to_string_lossy().into_owned();
+            ada.cwd_identity = crate::tools::path_identity(&work);
+            ada.reach = (change == "reach").then_some(Reach::Machine);
+            ada.folders = Some(vec![crate::contract::FolderGrant {
+                path: shared.to_string_lossy().into_owned(),
+                writable: true,
+                identity: crate::tools::path_identity(&shared),
+            }]);
+            let agents = Fake::new(Scripted::new(reply("Hello.")));
+            let room = room_with(&ada, log, agents.clone());
+
+            let gate = room.policy_update_lock();
+            let held = gate.lock().await;
+            let starting = tokio::spawn({
+                let room = room.clone();
+                async move { room.start("ada").await }
+            });
+            for _ in 0..200 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !starting.is_finished(),
+                "{change}: the start waits on the lock"
+            );
+            let mut record = room.persona("ada").unwrap();
+            match change {
+                "revoked" => record.folders = None,
+                "read-only" => record.folders.as_mut().unwrap()[0].writable = false,
+                _ => record.reach = None,
+            }
+            crate::room::append_persona(&room.log, &record).unwrap();
+            drop(held);
+
+            let refused = starting.await.unwrap().unwrap_err();
+            assert!(refused.contains("access changed"), "{change}: {refused}");
+            assert!(
+                agents.views().is_empty(),
+                "{change}: no agent ran with the old access"
+            );
+            assert!(
+                !work.join(".agents").exists(),
+                "{change}: nothing was written"
+            );
+        }
+    }
+
+    /// A thread's own narrowing survives the binding: a view without the
+    /// teammate's folders, or with one read-only that the record makes
+    /// writable, is bound as it is and never widened to the record.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_threads_own_narrower_access_survives_the_binding() {
+        let log = scratch("agent-access-narrowed");
+        let work = log.root().join("work");
+        let shared = log.root().join("shared");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        let shared = shared.canonicalize().unwrap();
+        let mut ada = persona("ada");
+        ada.reach = None;
+        ada.cwd = work.to_string_lossy().into_owned();
+        ada.cwd_identity = crate::tools::path_identity(&work);
+        ada.folders = Some(vec![crate::contract::FolderGrant {
+            path: shared.to_string_lossy().into_owned(),
+            writable: true,
+            identity: crate::tools::path_identity(&shared),
+        }]);
+        let room = room_with(&ada, log, Fake::new(Scripted::new(reply("Hello."))));
+
+        let mut without = ada.clone();
+        without.folders = None;
+        room.bind_workspace(&mut without).await.unwrap();
+        assert_eq!(without.folders, None);
+
+        let mut read_only = ada.clone();
+        read_only.folders.as_mut().unwrap()[0].writable = false;
+        room.bind_workspace(&mut read_only).await.unwrap();
+        let folders = read_only.folders.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert!(!folders[0].writable, "never widened to the record");
     }
 
     #[tokio::test]

@@ -25,6 +25,7 @@ fn choice(id: &str) -> ConfigChoice {
         efforts: None,
         default_effort: None,
         fast: None,
+        speeds: None,
     }
 }
 
@@ -72,7 +73,7 @@ async fn native_anthropic_requests_use_live_limits_or_a_conservative_unknown_bud
         .with_base_url(&url)
         .client();
     let keys = HashMap::from([("anthropic".into(), ProviderAuth::ApiKey("test-key".into()))]);
-    let known = models::catalog().providers["anthropic"]
+    let known = models::bundled().providers["anthropic"]
         .models
         .keys()
         .next()
@@ -83,7 +84,8 @@ async fn native_anthropic_requests_use_live_limits_or_a_conservative_unknown_bud
         (known.as_str(), Some(1234), 1234),
     ] {
         let model_id = format!("anthropic/{id}");
-        let settings = request_settings(&keys, &model_id, None, live_limit, Reuse::Once).unwrap();
+        let settings =
+            request_settings(&keys, &model_id, None, None, live_limit, Reuse::Once).unwrap();
         let agent = settings
             .on_agent(rig::agent::AgentBuilder::new(client.completion(id)))
             .build();
@@ -410,7 +412,7 @@ async fn a_shell_command_whose_output_exceeds_the_elision_lands_on_disk() {
     let handed = hand_to_model(&output_dir, "call-1", &output, Budget::BUILT_IN);
     let saved = output_dir.join("call-1.txt");
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), body);
-    let named = saved.canonicalize().unwrap();
+    let named = dunce::canonicalize(&saved).unwrap();
     assert!(handed.contains(&named.display().to_string()), "{handed}");
     assert!(handed.contains("elided"), "{handed}");
     assert!(handed.starts_with('x') && handed.contains("Full output:"));
@@ -462,6 +464,7 @@ async fn a_failed_turn_keeps_the_users_line_so_a_retry_still_has_the_question() 
     std::fs::create_dir_all(&root).unwrap();
     let history = Arc::new(AsyncMutex::new(Vec::new()));
     let turn = Turn {
+        cwd_identity: None,
         output_limit: None,
         context_limit: None,
         meter: None,
@@ -469,6 +472,7 @@ async fn a_failed_turn_keeps_the_users_line_so_a_retry_still_has_the_question() 
         identity: "nope/none".to_string(),
         model: "nope/none".to_string(),
         effort: None,
+        tier: None,
         preamble: "you are Ada".to_string(),
         cwd: root.clone(),
         folders: Vec::new(),
@@ -480,7 +484,14 @@ async fn a_failed_turn_keeps_the_users_line_so_a_retry_still_has_the_question() 
         mcp_tools: Vec::new(),
         capability: None,
         delegate: None,
+        shell_secrets: crate::session::desk_shell::for_teammate(
+            std::sync::Weak::new(),
+            "ada".into(),
+        ),
         processes: crate::session::jobs::Processes::new(std::env::temp_dir()),
+        asked: true,
+        returns: None,
+        ownership: Arc::new(Option::unwrap_or_default),
     };
     let (sender, _receiver) = mpsc::channel(8);
     let result = turn
@@ -689,7 +700,7 @@ async fn a_responses_only_copilot_model_takes_the_responses_route() {
     assert_eq!(body["model"], "claude-sonnet-5");
 
     let effort = |model: &str| {
-        request_settings(&keys, model, Some("high"), None, Reuse::Rounds)
+        request_settings(&keys, model, Some("high"), None, None, Reuse::Rounds)
             .unwrap()
             .additional_params
     };
@@ -707,7 +718,7 @@ async fn a_responses_only_copilot_model_takes_the_responses_route() {
     );
 
     // Tools on the Responses route are strict, as on Rig's own route.
-    let model = completion_model(&keys, "github-copilot/grok-4.6", Reuse::Rounds)
+    let model = completion_model(&keys, "github-copilot/grok-4.6", None, Reuse::Rounds)
         .await
         .unwrap();
     let request = rig::completion::CompletionRequest::new("read it").tool(
@@ -927,6 +938,164 @@ fn an_mcp_image_block_reaches_the_rig_output() {
     );
 }
 
+/// A level ChatGPT lists for a model the snapshot does not know goes out
+/// as chosen: the request is built from the effort the session holds, never
+/// checked again against the snapshot.
+#[test]
+fn a_listed_level_the_snapshot_lacks_is_sent_as_chosen() {
+    let keys = HashMap::from([(
+        "openai-codex".to_string(),
+        ProviderAuth::Login {
+            token_dir: PathBuf::from("/nonexistent"),
+        },
+    )]);
+    assert_eq!(
+        models::efforts("openai-codex/gpt-6.2-sol"),
+        [] as [String; 0]
+    );
+    for level in ["xhigh", "max", "low"] {
+        let settings = request_settings(
+            &keys,
+            "openai-codex/gpt-6.2-sol",
+            Some(level),
+            None,
+            None,
+            Reuse::Rounds,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.additional_params,
+            Some(json!({"reasoning": {"effort": level}}))
+        );
+    }
+}
+
+/// A tier the teammate chose goes out as the Codex CLI sends it: the body's
+/// top-level `service_tier`, by the listing's id (`priority` for Fast,
+/// `ultrafast`), beside the effort or alone. Standard sends no
+/// `service_tier`, and the request is the one it was before tiers. Only a
+/// ChatGPT request carries one: another provider's is untouched by a tier.
+#[test]
+fn a_chosen_tier_is_a_chatgpt_requests_service_tier_and_standard_sends_none() {
+    let keys = HashMap::from([
+        (
+            "openai-codex".to_string(),
+            ProviderAuth::Login {
+                token_dir: PathBuf::from("/nonexistent"),
+            },
+        ),
+        (
+            "openai".to_string(),
+            ProviderAuth::ApiKey("test-key".into()),
+        ),
+        (
+            "anthropic".to_string(),
+            ProviderAuth::ApiKey("test-key".into()),
+        ),
+    ]);
+    let params = |model: &str, effort: Option<&str>, tier: Option<&str>| {
+        request_settings(&keys, model, effort, tier, None, Reuse::Rounds)
+            .unwrap()
+            .additional_params
+    };
+    let sol = "openai-codex/gpt-6.2-sol";
+    for tier in ["priority", "ultrafast"] {
+        assert_eq!(
+            params(sol, Some("high"), Some(tier)),
+            Some(json!({"reasoning": {"effort": "high"}, "service_tier": tier}))
+        );
+        assert_eq!(
+            params(sol, None, Some(tier)),
+            Some(json!({"service_tier": tier}))
+        );
+    }
+    assert_eq!(
+        params(sol, Some("high"), None),
+        Some(json!({"reasoning": {"effort": "high"}})),
+        "Standard"
+    );
+    assert_eq!(params(sol, None, None), None, "Standard");
+    for other in ["openai/gpt-6", "anthropic/claude-opus-5"] {
+        assert_eq!(
+            params(other, Some("high"), Some("priority")),
+            params(other, Some("high"), None),
+            "{other}"
+        );
+    }
+}
+
+/// The Fast row is Standard and each speed the listing gives the model, by
+/// the desk's own ids, the ones a harness's switch and the phone's say:
+/// `off` and `on` for a model with Fast alone, which the menu shows as its
+/// switch, `ultrafast` as well where the listing gives it, and no row for a
+/// model with none. Each id maps to the tier its request sends, in one
+/// place: `on` (and `true`) to `priority`, `ultrafast` to itself; `off`,
+/// `false` and nothing are Standard, which sends none.
+#[test]
+fn the_fast_row_is_standard_and_each_listed_speed_by_the_desks_ids() {
+    let row = |tiers: &[&str], current: Option<&str>| {
+        speed_config(
+            &tiers.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            current,
+        )
+        .map(|config| {
+            assert_eq!(config.id, FAST_CONFIG);
+            assert_eq!(
+                config.category,
+                Some(crate::contract::SessionConfigCategory::Fast)
+            );
+            let options: Vec<String> = config
+                .options
+                .iter()
+                .map(|one| format!("{}:{}", one.id, one.name))
+                .collect();
+            (options, config.current_id.unwrap_or_default())
+        })
+    };
+    let owned = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        row(&["priority"], None),
+        Some((owned(&["off:Standard", "on:Fast"]), "off".into()))
+    );
+    assert_eq!(
+        row(&["priority"], Some("priority")),
+        Some((owned(&["off:Standard", "on:Fast"]), "on".into()))
+    );
+    assert_eq!(
+        row(&["ultrafast", "priority"], Some("ultrafast")),
+        Some((
+            owned(&["off:Standard", "on:Fast", "ultrafast:Ultrafast"]),
+            "ultrafast".into()
+        ))
+    );
+    assert_eq!(
+        row(&["ultrafast"], None),
+        Some((
+            owned(&["off:Standard", "ultrafast:Ultrafast"]),
+            "off".into()
+        )),
+        "no Fast listed, no on"
+    );
+    assert_eq!(row(&[], None), None);
+
+    assert_eq!(tier_of("on"), Some("priority"));
+    assert_eq!(tier_of("true"), Some("priority"));
+    assert_eq!(tier_of("ultrafast"), Some("ultrafast"));
+    for neither in ["priority", "fast", "flex", "off", "false", ""] {
+        assert_eq!(tier_of(neither), None, "{neither}");
+    }
+    for standard in ["off", "false", ""] {
+        assert!(is_standard(standard));
+    }
+    assert!(!is_standard("on"));
+    assert_eq!(choice_of("priority"), Some("on"));
+    assert_eq!(choice_of("ultrafast"), Some("ultrafast"));
+    assert_eq!(
+        offered_tiers(&owned(&["flex", "ultrafast", "priority"])),
+        ["priority", "ultrafast"]
+    );
+}
+
 #[test]
 fn effort_params_per_client() {
     assert_eq!(
@@ -1029,6 +1198,7 @@ async fn a_copilot_teammate_hears_its_own_last_reply_on_the_next_turn() {
     let root = login_scratch("own-reply");
     let history = Arc::new(AsyncMutex::new(Vec::new()));
     let turn = || Turn {
+        cwd_identity: None,
         output_limit: None,
         context_limit: None,
         meter: None,
@@ -1041,6 +1211,7 @@ async fn a_copilot_teammate_hears_its_own_last_reply_on_the_next_turn() {
         identity: "github-copilot/claude-opus-5.5".to_string(),
         model: "github-copilot/claude-opus-5.5".to_string(),
         effort: None,
+        tier: None,
         preamble: "you are Ada".to_string(),
         cwd: root.clone(),
         folders: Vec::new(),
@@ -1052,7 +1223,14 @@ async fn a_copilot_teammate_hears_its_own_last_reply_on_the_next_turn() {
         mcp_tools: Vec::new(),
         capability: None,
         delegate: None,
+        shell_secrets: crate::session::desk_shell::for_teammate(
+            std::sync::Weak::new(),
+            "ada".into(),
+        ),
         processes: crate::session::jobs::Processes::new(std::env::temp_dir()),
+        asked: true,
+        returns: None,
+        ownership: Arc::new(Option::unwrap_or_default),
     };
     let (sender, mut receiver) = mpsc::channel(256);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
@@ -1119,6 +1297,7 @@ impl rmcp::handler::server::ServerHandler for Desktop {
 
 fn test_persona(id: &str) -> crate::contract::Persona {
     crate::contract::Persona {
+        cwd_identity: None,
         node: None,
         id: id.to_string(),
         name: "Ada".to_string(),
@@ -1147,6 +1326,7 @@ fn test_persona(id: &str) -> crate::contract::Persona {
         folders: None,
         computer: None,
         secrets: None,
+        secret_grants: None,
         voice: None,
         session_checkpoints: Vec::new(),
         last_session_id: None,

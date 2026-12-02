@@ -131,17 +131,53 @@ const DESK_TAPE_WINDOW: usize = 400;
 /// long time is tool calls and thoughts alone, and a window with no message
 /// in it draws a blank chat until the turn ends.
 fn window_start(events: &[Value], len: usize) -> usize {
-    let start = events.len().saturating_sub(len);
-    let said = |event: &Value| {
+    let said = events.iter().rposition(|event| {
         matches!(
             event.get("kind").and_then(Value::as_str),
             Some("user" | "agent")
         )
+    });
+    tape_window_start(events.len(), said, len)
+}
+
+/// [`window_start`] from the fold's length and the place of its last
+/// message alone, which is all it reads: `len` lines from the end, or the
+/// last thing said when that is further back.
+fn tape_window_start(lines: usize, said: Option<usize>, len: usize) -> usize {
+    let start = lines.saturating_sub(len);
+    said.map_or(start, |said| said.min(start))
+}
+
+/// Where the lines a seat opens a stream with start, from the fold's length
+/// and the place of its last message: the cut [`snapshot_shaped`] makes, so
+/// the log can hand over those lines alone and not the whole stream. `None`
+/// when the seat is sent the whole stream (the desk's room and threads, and
+/// a phone's room, which carries every live setting however old). A link
+/// is sent as another link kind and never as a message, so the place of the
+/// last message is the same before and after [`public_snapshot`].
+pub(super) fn opening_start(
+    stream: &StreamId,
+    phone: bool,
+    window: Option<usize>,
+) -> Option<impl Fn(usize, Option<usize>) -> usize + use<>> {
+    let tape = matches!(stream, StreamId::Tape(_));
+    let window = if phone {
+        if *stream == StreamId::Room {
+            return None;
+        }
+        window.unwrap_or(PHONE_WINDOW).min(PHONE_WINDOW)
+    } else if tape {
+        DESK_TAPE_WINDOW
+    } else {
+        return None;
     };
-    if events[start..].iter().any(said) {
-        return start;
-    }
-    events[..start].iter().rposition(said).unwrap_or(start)
+    Some(move |lines: usize, said: Option<usize>| {
+        if tape {
+            tape_window_start(lines, said, window)
+        } else {
+            lines.saturating_sub(window)
+        }
+    })
 }
 
 /// How many lines a phone's window opens with, and the most it may ask for.
@@ -166,8 +202,35 @@ pub(super) fn phone_budget(events: Vec<Value>) -> Vec<Value> {
     kept
 }
 
+/// What a phone's room snapshot always carries, and what it never does.
+///
+/// A folded setting keeps the slot it was first written in, so an old one
+/// (calls, servers, models) sits far behind the window. The phone folds its
+/// settings from the snapshot, so one left out reads as its default and a
+/// write from the phone would then rebuild it from that default. Every live
+/// setting is sent ahead of the window, uncut, whatever its age.
+///
+/// The phone reads no `exchange_pair`: that bookkeeping only takes window
+/// slots, so it is left out.
+fn phone_room(events: Vec<Value>, window: usize) -> Vec<Value> {
+    let mut settings = Vec::new();
+    let mut rest = Vec::new();
+    for event in events {
+        let deleted = event.get("deleted") == Some(&Value::Bool(true));
+        match event.get("kind").and_then(Value::as_str) {
+            Some("setting") if !deleted => settings.push(event),
+            Some("setting" | "exchange_pair") => {}
+            _ => rest.push(event),
+        }
+    }
+    let skip = rest.len().saturating_sub(window);
+    settings.extend(phone_budget(rest.into_iter().skip(skip).collect()));
+    settings
+}
+
 /// A stream's opening lines as this socket is sent them. A phone gets a
-/// window of `window` lines (or [`PHONE_WINDOW`]), cut and within budget.
+/// window of `window` lines (or [`PHONE_WINDOW`]), cut and within budget;
+/// on the room, every live setting besides (see [`phone_room`]).
 pub(super) fn snapshot_shaped(
     events: Vec<Value>,
     stream: &StreamId,
@@ -186,6 +249,9 @@ pub(super) fn snapshot_shaped(
         return events;
     }
     let window = window.unwrap_or(PHONE_WINDOW).min(PHONE_WINDOW);
+    if *stream == StreamId::Room {
+        return phone_room(events, window);
+    }
     let skip = if matches!(stream, StreamId::Tape(_)) {
         window_start(&events, window)
     } else {

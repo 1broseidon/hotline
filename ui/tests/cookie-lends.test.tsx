@@ -99,7 +99,7 @@ async function mountPane(computer: boolean) {
 		restores.push(() => delete shell.__hotlineDesk);
 	}
 	const { SecretRows } = await import("../src/components/teammate/SecretRows");
-	await act(async () => root.render(<SecretRows personaId="kit" teammate="Kit" granted={[]} computer={computer} disabled={false} onChange={() => {}} />));
+	await act(async () => root.render(<SecretRows personaId="kit" teammate="Kit" grants={[]} computer={computer} asPerson={false} disabled={false} onChange={() => {}} />));
 }
 
 test("Cookies sits under the teammate's secrets, with Add Cookies at its head, and the pane reads no browser", async () => {
@@ -186,4 +186,12 @@ test("an end reads as today, tomorrow or its date", async () => {
 	expect(endsWords(noon + 60 * 60 * 1000, noon)).toBe("Ends today");
 	expect(endsWords(noon + DAY, noon)).toBe("Ends tomorrow");
 	expect(endsWords(noon + 3 * DAY, noon)).toMatch(/^Ends Nov 8$/);
+});
+
+test("cookies shared for a site on this machine are readable by the teammate's programs, and said so", async () => {
+	lends = [github, { id: "dev", teammate: "kit", site: "localhost:3000", browserName: "Brave", profileName: "George", lentAt: 3 }];
+	await mountPane(true);
+	const rows = [...document.querySelectorAll("button[aria-expanded]")].map((row) => row.textContent ?? "");
+	expect(rows.find((row) => row.startsWith("localhost:3000"))).toContain("Readable by this teammate's programs");
+	expect(rows.find((row) => row.startsWith("github.com"))).not.toContain("Readable");
 });

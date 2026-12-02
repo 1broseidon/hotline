@@ -102,7 +102,18 @@ impl Record {
 
     /// The call is over, for this reason.
     pub(super) fn ended(&self, reason: Option<VoiceEndReason>) {
+        self.detached();
+        self.queue_end(reason);
+    }
+
+    /// The turn the call's thread is running is caught as the call's last.
+    fn detached(&self) {
         self.room.call_detached(&self.thread);
+    }
+
+    /// The end is queued for the room, which asks then whether anyone is
+    /// still on the thread.
+    fn queue_end(&self, reason: Option<VoiceEndReason>) {
         let (end, outcome) = match reason {
             Some(VoiceEndReason::Client) | None => (End::Person, "Hung up"),
             Some(VoiceEndReason::Goodbye) => (End::Person, "Said goodbye"),
@@ -120,8 +131,8 @@ impl Record {
 }
 
 /// What a call's end has left to write on its thread, held apart from the
-/// call so that it is written after the call list is let go of: the line
-/// its front was still saying, then the end itself.
+/// call so that it is written with the call list let go of: the line its
+/// front was still saying and the turn it caught, then the end itself.
 pub(super) struct Closing {
     record: Record,
     line: Option<(String, String)>,
@@ -129,11 +140,22 @@ pub(super) struct Closing {
 }
 
 impl Closing {
-    pub(super) fn write(self) {
+    /// The line the front was still saying, and the thread's running turn
+    /// caught as the call's last: written before a newer call is put in,
+    /// as they were when the call list was held, so the newer call's first
+    /// turn is never caught in its place.
+    pub(super) fn detach(&self) {
         if let Some((id, text)) = &self.line {
             self.record.said(Speaker::Voice, id, text);
         }
-        self.record.ended(Some(self.reason));
+        self.record.detached();
+    }
+
+    /// The end itself: queued once the newer call is in the list, since the
+    /// room answers it by asking whether anyone is on the thread, and a
+    /// newer call on the same thread must be there to say yes.
+    pub(super) fn end(self) {
+        self.record.queue_end(Some(self.reason));
     }
 }
 

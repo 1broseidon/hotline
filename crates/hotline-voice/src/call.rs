@@ -127,15 +127,20 @@ impl Calls {
                 .validate_call_thread(target, thread)?;
         }
         Uuid::parse_str(id).map_err(|_| "A voice call needs a UUID.".to_string())?;
-        // Starting writes to the room: the replaced calls' ends, then this
-        // call's link in the teammate's chat. A write to the room takes the
-        // room's own locks, and the room asks the calls things from its own
-        // code, so the start never writes with `calls` held, whatever the
-        // room holds while it asks: it decides under `calls`, writes with
-        // it let go of, then puts the call in under it again. Starts are
-        // one at a time (`starting`), so no other start comes between the
-        // steps; anything else that looks in between finds the older calls
-        // ended and this one not in the list yet.
+        // Starting writes to the room: what the replaced calls leave, this
+        // call's link in the teammate's chat, then the replaced calls' ends.
+        // A write to the room takes the room's own locks, and the room asks
+        // the calls things from its own code, so the start never writes with
+        // `calls` held, whatever the room holds while it asks. It decides
+        // under `calls`; with it let go of, writes what the replaced calls
+        // leave and this call's link; puts the call in under `calls` again;
+        // and with it let go of again, queues the replaced calls' ends. The
+        // room answers an end by asking whether anyone is still on its
+        // thread, so it is asked only once this call is in the list to say
+        // yes for a thread the two share. Starts are one at a time
+        // (`starting`), so no other start comes between the steps; anything
+        // else that looks in between finds the older calls ended and this
+        // one not in the list yet.
         let _starting = lock(&self.starting);
         let mut calls = lock(&self.calls);
         if let Some(call) = calls.iter().find(|call| call.id == id)
@@ -176,8 +181,8 @@ impl Calls {
             .filter_map(|call| call.end_unwritten(VoiceEndReason::Replaced))
             .collect();
         drop(calls);
-        for closing in replaced {
-            closing.write();
+        for closing in &replaced {
+            closing.detach();
         }
         let record = Record::open(
             self.room.clone(),
@@ -304,7 +309,12 @@ impl Calls {
                 None => run.await,
             }
         });
-        Ok(started(&calls, id, target, input_mode, stream_audio))
+        let answer = started(&calls, id, target, input_mode, stream_audio);
+        drop(calls);
+        for closing in replaced {
+            closing.end();
+        }
+        Ok(answer)
     }
 
     /// Starts the teammate's agent for the call's thread while the person is

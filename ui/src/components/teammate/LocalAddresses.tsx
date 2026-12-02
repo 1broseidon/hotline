@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { wire } from "../../wire";
-import { FoldRow } from "./rows";
+import { FoldRow, NESTED } from "./rows";
 
 /**
  * The local addresses this teammate's browser may open without asking: the
@@ -36,7 +36,7 @@ export function LocalAddresses({ personaId, disabled }: { personaId: string; dis
 			<FoldRow title="Local addresses" value={String(origins.length)} open={open} onToggle={() => setOpen((was) => !was)} />
 			{open &&
 				origins.map((origin) => (
-					<div key={origin} className="group-row pl-7">
+					<div key={origin} className={NESTED}>
 						<span className="group-row-text">
 							<span className="group-row-title font-mono">{origin}</span>
 						</span>

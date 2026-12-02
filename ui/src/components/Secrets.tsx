@@ -9,7 +9,6 @@ import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
 import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
 
-const NESTED = "group-row pl-7";
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
 
@@ -835,7 +834,7 @@ export function TeammateSecrets({
 	};
 
 	return (
-		<div className={`${NESTED} flex-col items-stretch gap-0.5 py-2`}>
+		<div className="group-row flex-col items-stretch gap-0.5 py-2">
 			{stored === null && note === null && <span className="group-row-detail">Reading the keychain…</span>}
 			{note !== null && <Refusal {...note} />}
 			{stored !== null && names.length === 0 && <span className="group-row-detail">None stored yet.</span>}

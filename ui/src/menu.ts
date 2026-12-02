@@ -26,19 +26,33 @@ import type { RosterEntry } from "./wire";
  * picker, the teammate's Settings, a turn's path and steps, All threads,
  * the teammate's inbox or one item in it (`from`: the page Back goes to,
  * when it is not the menu), Search in the conversation, and its Files and
- * links.
+ * links. Settings has pages of its own under its first one (`section`).
  */
 export type MenuPage =
 	| { kind: "model" }
 	| { kind: "search"; query?: string }
 	| { kind: "files"; tab?: "files" | "links" }
-	| { kind: "settings"; schedules?: boolean }
+	| { kind: "settings"; section?: SettingsSection }
 	| { kind: "path"; personaId: string; blockId: string | null; stepId?: string }
 	| { kind: "threads" }
 	| { kind: "inbox"; item?: string; tab?: InboxTab; query?: string; from?: MenuPage };
 
+/**
+ * The pages under a teammate's Settings, each a row on its first page that
+ * opens it in the menu's place, as Search opens from the menu. Back on one
+ * is Settings' first page, not the menu.
+ */
+export type SettingsSection = "folders" | "computer" | "secrets" | "tools" | "schedules";
+
 /** Escape or Back on a page: the page it came from, else the menu (null). */
-export const pageBack = (page: MenuPage): MenuPage | null => (page.kind === "inbox" && page.from !== undefined ? page.from : page.kind === "inbox" && page.item !== undefined ? { kind: "inbox" } : null);
+export const pageBack = (page: MenuPage): MenuPage | null => {
+	if (page.kind === "settings") return page.section !== undefined ? { kind: "settings" } : null;
+	if (page.kind !== "inbox") return null;
+	return page.from !== undefined ? page.from : page.item !== undefined ? { kind: "inbox" } : null;
+};
+
+/** Settings' first page is on screen: what the name pill and the Teammate chord compare with, a page under it being somewhere else. */
+export const onSettingsFirst = (page: MenuPage | null): boolean => page?.kind === "settings" && page.section === undefined;
 
 /** How many threads stand under the conversation before "All threads" takes the rest. */
 export const MENU_THREADS = 5;

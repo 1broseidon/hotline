@@ -22,7 +22,7 @@ import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from 
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
 import { conversationLine, NamePill } from "./components/NamePill";
-import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
+import { loadMenuOpen, type MenuPage, onSettingsFirst, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
@@ -315,18 +315,18 @@ export function App() {
 		},
 		[setPane, setPage, showMenu],
 	);
-	/* The teammate's Settings page, or its schedules on it; the chord closes it again. */
+	/* The teammate's Settings page, or its Schedules page; the chord closes the first page again, and from a page under it goes to the first. */
 	const toggleSettings = useCallback(
 		(schedules = false) => {
 			if (selectedId === null) return;
-			if (page?.kind === "settings" && !schedules && menuShownRef.current) setPage(null);
-			else openPage({ kind: "settings", ...(schedules ? { schedules } : {}) });
+			if (onSettingsFirst(page) && !schedules && menuShownRef.current) setPage(null);
+			else openPage(schedules ? { kind: "settings", section: "schedules" } : { kind: "settings" });
 		},
 		[selectedId, page, setPage, openPage],
 	);
-	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is. */
+	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is, a page under Settings included. */
 	const openSettingsPage = useCallback(() => {
-		if (page?.kind !== "settings") openPage({ kind: "settings" });
+		if (!onSettingsFirst(page)) openPage({ kind: "settings" });
 		else showMenu(true);
 	}, [page, openPage, showMenu]);
 	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */

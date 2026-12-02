@@ -27,7 +27,8 @@ import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
 import { openWayOf, SentOpened } from "./SentFile";
 import { SpineHead } from "./thread/Spine";
-import { Teammate } from "./Teammate";
+import { type SettingsReturn, Teammate } from "./Teammate";
+import { SECTION_TITLES, SettingsPage } from "./teammate/Pages";
 import { ThreadList } from "./ThreadList";
 import type { ThreadRef } from "./Transcript";
 import { WorkPage } from "./Work";
@@ -82,22 +83,44 @@ export function MenuPageView({
 	const people = usePeople(roster);
 	// Back lands on the menu's first row, the row a page opened from having gone with the menu's root.
 	useFocusReturn(() => document.getElementById(MENU_ID)?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])"));
+	// The page shown before this one, for Settings' first page to put the focus back on the row it came back from.
+	const shown = useRef<MenuPage | null>(null);
+	const cameFrom = useRef<MenuPage | null>(null);
+	if (shown.current !== page) {
+		cameFrom.current = shown.current;
+		shown.current = page;
+	}
 	switch (page.kind) {
 		case "model":
 			return <ModelPageFor entry={entry} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
+			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
+			if (page.section !== undefined)
+				return (
+					<Frame key={page.section} title={SECTION_TITLES[page.section]} label={`${persona.name}'s ${SECTION_TITLES[page.section].toLowerCase()}`} to="Settings" settings onBack={onBack}>
+						<SettingsPage
+							key={`settings-${persona.id}`}
+							section={page.section}
+							persona={persona}
+							session={session}
+							jobs={jobs}
+							roster={roster}
+							onOpenInboxItem={(item) => onPage({ kind: "inbox", item, from: page })}
+							onAskLoop={onAskLoop}
+						/>
+					</Frame>
+				);
 			return (
-				<Frame title="Settings" label={`${persona.name}'s settings`} onBack={onBack}>
+				<Frame key="settings" title="Settings" label={`${persona.name}'s settings`} settings onBack={onBack}>
 					<Teammate
 						key={`settings-${persona.id}`}
 						persona={persona}
 						session={session}
 						jobs={jobs}
 						roster={roster}
-						focusSchedules={page.schedules === true}
-						onOpenInboxItem={(item) => onPage({ kind: "inbox", item, from: page })}
+						returnTo={settingsReturn(cameFrom.current)}
+						onSection={(section) => onPage({ kind: "settings", section })}
 						onOpenInbox={() => onPage({ kind: "inbox", from: page })}
-						onAskLoop={onAskLoop}
 						onDeleted={onDeleted}
 					/>
 				</Frame>
@@ -143,16 +166,35 @@ export function MenuPageView({
 	}
 }
 
-/** A page's header: Back to the menu with the page's title, then the page. The menu's key stands over its right end (MenuKey). */
-function Frame({ title, label, onBack, children }: { title: string; label: string; onBack(): void; children: ReactNode }) {
+/**
+ * A page's header: Back with the page's title, then the page. The menu's
+ * key stands over its right end (MenuKey). Back goes to the menu, or to the
+ * page this one is under (`to`). Settings and its pages are drawn in flat
+ * rows (`settings`, index.css `.settings-page`), and a page under it takes
+ * the focus on its Back as it opens, the row that opened it being gone.
+ */
+function Frame({ title, label, to, settings = false, onBack, children }: { title: string; label: string; to?: string; settings?: boolean; onBack(): void; children: ReactNode }) {
+	const frame = useRef<HTMLElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a page under another, as it opens.
+	useEffect(() => {
+		if (to === undefined) return;
+		if (document.activeElement === null || document.activeElement === document.body) frame.current?.querySelector<HTMLElement>(".menu-back")?.focus({ preventScroll: true });
+	}, []);
 	return (
-		<section className="menu-page" aria-label={label}>
+		<section ref={frame} className={settings ? "menu-page settings-page" : "menu-page"} aria-label={label}>
 			<Band>
-				<PageBack onBack={onBack} title={title} />
+				<PageBack onBack={onBack} title={title} {...(to !== undefined ? { to } : {})} />
 			</Band>
 			{children}
 		</section>
 	);
+}
+
+/** The row on Settings' first page that the page before it was opened from: one of its pages, or its inbox. */
+function settingsReturn(before: MenuPage | null): SettingsReturn | undefined {
+	if (before?.kind === "settings") return before.section;
+	if (before?.kind === "inbox" && before.from?.kind === "settings" && before.from.section === undefined) return "inbox";
+	return undefined;
 }
 
 /** The Model page: what the band's pill held, read fresh as it opens. */

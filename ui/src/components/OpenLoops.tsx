@@ -95,7 +95,7 @@ export function OpenLoops({
 				<div className="mt-2">
 					<button
 						type="button"
-						className="control btn-quiet btn-sm -ml-2"
+						className="control btn-quiet btn-sm"
 						aria-expanded={showSettled}
 						onClick={() => setShowSettled((was) => !was)}
 					>

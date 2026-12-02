@@ -460,6 +460,43 @@ describe("task-437 in the conversation", () => {
 		expect(container.querySelector("#conversation-menu")).toBeNull();
 		await press(pill());
 		expect(settings()).toBe("Nell's settings");
+		// On a page under Settings, it goes to Settings' first page.
+		await press(container.querySelector('#conversation-menu li[data-section="folders"] > button'));
+		expect(settings()).toBe("Nell's folders");
+		await press(pill());
+		expect(settings()).toBe("Nell's settings");
+	});
+
+	test("on a page under Settings, Escape steps back to Settings' first page, and the Teammate chord goes there too", async () => {
+		await openNell();
+		const settings = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
+		const chord = async () => {
+			// The Teammate chord: the platform's modifier with I.
+			const { platform } = await import("../src/native");
+			const mac = platform() === "macos";
+			// One press is one action within 120ms (takeChord), as the menu bar and the window both hear it.
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			await act(async () => void window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "i", code: "KeyI", metaKey: mac, ctrlKey: !mac, bubbles: true })));
+			await settle();
+		};
+		await press(key());
+		await press([...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((row) => row.textContent?.startsWith("Settings")));
+		await press(container.querySelector('#conversation-menu li[data-section="tools"] > button'));
+		expect(settings()).toBe("Nell's tools");
+		await pressEscape();
+		expect(settings()).toBe("Nell's settings");
+		await pressEscape();
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
+		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+		// The chord on a page under Settings goes to its first page; on the first page it closes Settings, back to the menu.
+		await press([...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((row) => row.textContent?.startsWith("Settings")));
+		await press(container.querySelector('#conversation-menu li[data-section="secrets"] > button'));
+		expect(settings()).toBe("Nell's secrets");
+		await chord();
+		expect(settings()).toBe("Nell's settings");
+		await chord();
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
+		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
 	});
 
 	test("in a thread the pill is a crumb, its teammate the way back to the conversation", async () => {

@@ -4,6 +4,7 @@
 //! A command still running when the teammate replies is a process its session
 //! holds: the turn ends at once, a later turn can stop it, its own end wakes
 //! the teammate once, and stopping or revoking the session kills it.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
 #![cfg(unix)]
 mod common;
 

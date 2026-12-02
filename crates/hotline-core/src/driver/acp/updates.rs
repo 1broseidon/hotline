@@ -100,7 +100,10 @@ impl World for System {
         args: &[String],
         timeout: Duration,
     ) -> Result<String, String> {
-        let mut command = tokio::process::Command::new(program);
+        // Every check runs `npm view` and `<cli> --version` from the windowed
+        // app, and on Windows `npm.cmd` goes through cmd.exe: a command made
+        // anywhere but `process` would flash a console window for each one.
+        let mut command = crate::process::command(program);
         command
             .args(args)
             .stdin(std::process::Stdio::null())
@@ -109,11 +112,6 @@ impl World for System {
             // A run that times out is dropped, and dropping it ends the one
             // process it started, by that process's handle.
             .kill_on_drop(true);
-        // Every check runs `npm view` and `<cli> --version` from the windowed
-        // app, and on Windows `npm.cmd` goes through cmd.exe: without this
-        // each one flashes a console window on screen.
-        #[cfg(windows)]
-        crate::process_windows::quiet(&mut command);
         let child = command
             .spawn()
             .map_err(|error| format!("{} could not start: {error}", shown(program)))?;

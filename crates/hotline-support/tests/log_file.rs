@@ -4,10 +4,21 @@
 //! A fresh process, because pointing stdout and stderr at a file would take
 //! a test runner's own output with it, and because a launch from the Finder or
 //! the Start menu is a process whose stderr is not a terminal from the start.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
+
 use hotline_support::log_file::{self, CAP};
 use std::process::{Command, Stdio};
 
 fn main() {
+    // cargo-nextest asks a test binary what it holds (`--list --format terse`,
+    // and again with `--ignored`), then runs each test by name. This one is a
+    // single test, which it names; asked to run, it runs.
+    if std::env::args().any(|arg| arg == "--list") {
+        if !std::env::args().any(|arg| arg == "--ignored") {
+            println!("log_file: test");
+        }
+        return;
+    }
     if let Some(root) = std::env::var_os("HOTLINE_LOG_TEST_CHILD") {
         let root = std::path::PathBuf::from(root);
         assert!(

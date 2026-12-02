@@ -65,6 +65,10 @@ fn parse_version(text: &str) -> Result<Version> {
     Version::parse(text).map_err(|error| format!("invalid release version {text:?}: {error}"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the CLI is a console program: what it starts shares its console"
+)]
 fn curl(url: &str) -> Command {
     let mut command = Command::new("curl");
     // Ignore ~/.curlrc; neither an override nor a redirect may permit HTTP.
@@ -190,6 +194,10 @@ fn report(current: &Version, target: &Version, explicit: bool) {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the CLI is a console program: what it starts shares its console"
+)]
 mod linux {
     use super::*;
     use sha2::{Digest, Sha256};

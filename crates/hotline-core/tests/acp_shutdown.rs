@@ -5,6 +5,7 @@
 //! Hotline quit. The exit path calls `end_every_agent`, which is what this
 //! drives, while the agent is still starting, as Pork Chop's was. Its own test
 //! binary, because ending every agent would end other tests' too.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
 #![cfg(unix)]
 mod common;
 

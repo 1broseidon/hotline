@@ -23,6 +23,10 @@
 //! It never depends on `hotline-app` or Tauri, and nothing depends on it.
 
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Linux only: no console window to keep off"
+)]
 mod display;
 #[cfg(target_os = "linux")]
 mod native;

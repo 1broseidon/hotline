@@ -7,6 +7,13 @@
 //! downward on the contract, support, store, room, tools and MCP client;
 //! it must never depend on `hotline-core` or Tauri.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 mod acknowledgement;
 mod call;
 pub mod call_room;

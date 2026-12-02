@@ -15,6 +15,10 @@
 
 pub mod authenticator;
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Unix only: no console window to keep off"
+)]
 pub mod helper;
 
 pub use hotline_browser_core::*;

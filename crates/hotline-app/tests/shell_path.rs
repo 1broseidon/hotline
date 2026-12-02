@@ -1,10 +1,21 @@
 //! Run startup in a fresh process: mutating PATH in a threaded test runner
 //! would race other tests and would not model a Finder launch.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() {
+    // cargo-nextest asks a test binary what it holds (`--list --format terse`,
+    // and again with `--ignored`), then runs each test by name. This one is a
+    // single test, on macOS only, which it names; asked to run, it runs.
+    if std::env::args().any(|arg| arg == "--list") {
+        if !std::env::args().any(|arg| arg == "--ignored") {
+            println!("shell_path: test");
+        }
+        return;
+    }
     use hotline_app_lib::shell_path;
     use hotline_core::driver::acp::registry::cached_backends;
     use std::os::unix::fs::PermissionsExt;

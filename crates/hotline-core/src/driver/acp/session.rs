@@ -12,7 +12,7 @@ impl ChildAgent {
         persona: &Persona,
         launch: &registry::Launch,
     ) -> Result<DriverInfo, String> {
-        let mut command = tokio::process::Command::new(&launch.command);
+        let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)
             .envs(launch.env.iter().cloned())

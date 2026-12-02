@@ -103,12 +103,30 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The same version the Makefile pins.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # nextest's ci profile retries a failed test once, only so one that then
+      # passes is named as flaky (the next step); the contract crate's tests
+      # run under cargo test, which writes contract.ts whole (.config/nextest.toml).
+      # A report left by an earlier run on grizzly is removed first.
       - name: Test on ${{ runner.os }}
         shell: bash
         run: |
-          cargo test --workspace --locked
+          rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          cargo nextest run --workspace --locked --profile ci
+          cargo test -p hotline-contract --locked
           # The disk left once everything is built, so a shrinking margin shows before it runs out.
           df -h .
+
+      - name: Name the flaky tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          report="${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          python3 scripts/flaky_tests.py "$report" || python scripts/flaky_tests.py "$report"
 
       - name: Check the window on this operating system
         shell: bash
@@ -242,8 +260,21 @@ jobs:
       - name: Compile the macOS code and its tests
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The same version the Makefile pins.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # As in the check job: a flaky test is named, and contract.ts written whole.
       - name: Test on macOS
-        run: cargo test --workspace --locked
+        run: |
+          rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          cargo nextest run --workspace --locked --profile ci
+          cargo test -p hotline-contract --locked
+
+      - name: Name the flaky tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/flaky_tests.py "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
 
       # The round trip through the login keychain, which needs a real macOS
       # session.

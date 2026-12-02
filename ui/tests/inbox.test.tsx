@@ -261,6 +261,11 @@ describe("no Inbox line in the chat", () => {
 		expect(inbox.inboxWords([tool("t1", "read")])).toBeUndefined();
 	});
 
+	test("a turn the inbox woke, which says what it picked up first, is told only what it sent", () => {
+		expect(inbox.inboxWords([sorted("s1", "i1"), sent("r1", "huck", "A")], false)).toBe("Sent a message");
+		expect(inbox.inboxWords([sorted("s1", "i1", "i2")], false)).toBeUndefined();
+	});
+
 	test("the work thread an item started is no row of the receiver's chat, running or over; one no item started keeps its row", async () => {
 		const work = new Set(["w1"]);
 		expect(shape(await drawn([tool("t1", "update_inbox"), sorted("s1", "i1"), link("l1", "w1", "live"), quietEnd("e1")], work))).toEqual([]);

@@ -1,4 +1,4 @@
-import { Fragment, memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Person } from "../../avatars";
 import type { ToolOutput, ToolStatus } from "../../generated/contract";
 import type { Step } from "../../scheduledRuns";
@@ -9,7 +9,7 @@ import type { RunLink } from "../../scheduledRuns";
 import { durationText, SITES_NAMED, sitesOf, sitesSaid, sourcesOf, turnTook } from "../../turnFacts";
 import { Favicons } from "../Favicon";
 import { inboxWords } from "../../inbox";
-import { InboxSentRow, InboxSortedRow } from "./InboxLines";
+import { InboxRows, InboxSentRow, InboxSortedRow, pickedUp, TurnOrigin } from "./InboxLines";
 import { Sources } from "./Sources";
 
 /** The quiet disclosure under a reply that opens its turn's path. */
@@ -68,6 +68,12 @@ function StepsCaption({
  * live rows show only if you pressed the mark; either way the path lists
  * the sources by name first. While the turn is still on it there is no line
  * at all — the mark is the line.
+ * A turn the inbox woke (`origin`, the items that woke it) starts its line
+ * with what it picked up, whose and its title, where it would say what it
+ * read: the same words a chapter that inbox items started says under its
+ * rule, so the same event reads one way. That part opens the item; the rest
+ * opens the path, as ever. An item the inbox does not know leaves the line
+ * as it was, what it read counted.
  */
 export const Steps = memo(function Steps({
 	id,
@@ -76,6 +82,7 @@ export const Steps = memo(function Steps({
 	live,
 	shown,
 	people,
+	origin: woke,
 	onOpenWork,
 	open: paneOpen,
 }: {
@@ -85,44 +92,56 @@ export const Steps = memo(function Steps({
 	live: boolean;
 	shown: boolean;
 	people?: ReadonlyMap<string, Person> | undefined;
+	/** The inbox items that woke the turn, when the inbox started it (tapeRows.ts, `turnOrigins`). */
+	origin?: readonly string[] | undefined;
 	onOpenWork?(blockId: string): void;
 	open?: boolean;
 }) {
 	const [toggled, setToggled] = useState(false);
 	const inPane = onOpenWork !== undefined;
 	const open = inPane ? false : live ? shown : toggled;
+	const { items: known } = useContext(InboxRows);
+	const origin = useMemo(() => (woke === undefined ? undefined : pickedUp(woke, known, people)), [woke, known, people]);
 	const outcomes = useMemo(() => outcomesOf(items), [items]);
 	const failed = useMemo(() => failedWords(failedRuns(items)), [items]);
 	const sites = useMemo(() => sitesOf(items), [items]);
 	const took = useMemo(() => turnTook(items, elapsed), [items, elapsed]);
-	const inbox = useMemo(() => inboxWords(items), [items]);
+	const inbox = useMemo(() => inboxWords(items, origin === undefined), [items, origin]);
 	const expanded = inPane ? paneOpen === true : open;
 	if (items.length === 0) return null;
 
+	const caption = !live && (
+		<StepsCaption
+			title={expanded ? "Hide the path" : "Show the path"}
+			expanded={expanded}
+			inPlaceOpen={open}
+			onClick={() => (inPane ? onOpenWork(id) : setToggled(!open))}
+			// With no time and nothing else to say, the line names what it opens rather than standing as a bare chevron.
+			label={took !== null && took > 0 ? durationText(took) : failed.length > 0 || outcomes.length > 0 || inbox !== undefined || sites.length > 0 ? undefined : "Steps"}
+			sources={sites.length > 0 ? <Favicons sites={sites} most={SITES_NAMED} size={16} said={sitesSaid(sites)} /> : undefined}
+		>
+			{failed.map((words) => (
+				<span key={words} className="outcome" data-mark="failed">
+					{words}
+				</span>
+			))}
+			{outcomes.map((outcome) => (
+				<span key={outcome.id} className="outcome" data-mark={markOf(outcome)}>
+					{outcome.message}
+				</span>
+			))}
+			{inbox !== undefined && <span data-kind="inbox-words">{inbox}</span>}
+		</StepsCaption>
+	);
 	return (
 		<div className="my-2">
-			{!live && (
-				<StepsCaption
-					title={expanded ? "Hide the path" : "Show the path"}
-					expanded={expanded}
-					inPlaceOpen={open}
-					onClick={() => (inPane ? onOpenWork(id) : setToggled(!open))}
-					// With no time and nothing else to say, the line names what it opens rather than standing as a bare chevron.
-					label={took !== null && took > 0 ? durationText(took) : failed.length > 0 || outcomes.length > 0 || inbox !== undefined || sites.length > 0 ? undefined : "Steps"}
-					sources={sites.length > 0 ? <Favicons sites={sites} most={SITES_NAMED} size={16} said={sitesSaid(sites)} /> : undefined}
-				>
-					{failed.map((words) => (
-						<span key={words} className="outcome" data-mark="failed">
-							{words}
-						</span>
-					))}
-					{outcomes.map((outcome) => (
-						<span key={outcome.id} className="outcome" data-mark={markOf(outcome)}>
-							{outcome.message}
-						</span>
-					))}
-					{inbox !== undefined && <span data-kind="inbox-words">{inbox}</span>}
-				</StepsCaption>
+			{caption !== false && origin !== undefined ? (
+				<div className="steps-line">
+					<TurnOrigin origin={origin} />
+					{caption}
+				</div>
+			) : (
+				caption
 			)}
 			{open && (
 				<div className="steps ml-[11px]">

@@ -527,7 +527,7 @@ describe("the key and the pane", () => {
 		expect(under("Folders")).toBe("Main workspace · 1 more");
 		expect(under("Computer")).toBe("On");
 		expect(under("Secrets")).toBe("2 given");
-		expect(under("Tools")).toBe("MCP servers all · Skills none");
+		expect(under("Tools")).toBe("MCP all · Skills none");
 		expect(under("Schedules")).toBe("Every 2h · 1 more");
 		expect(sectionRow("Inbox").querySelector(".menu-row-under")).toBeNull();
 		for (const read of ["computer.status", "computer.cookies.lends", "secrets.list", "teammate.tools", "skills.list"]) expect(sentCommands, read).not.toContain(read);

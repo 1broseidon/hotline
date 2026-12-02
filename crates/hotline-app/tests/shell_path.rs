@@ -1,5 +1,7 @@
 //! Run startup in a fresh process: mutating PATH in a threaded test runner
 //! would race other tests and would not model a Finder launch.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
+
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 

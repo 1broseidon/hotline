@@ -6,6 +6,13 @@
 //! the remote desks and relays, and the wire that carries all of it to a
 //! window, a phone or another desk.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 pub mod boot;
 pub mod browser;
 mod capabilities;
@@ -14,7 +21,7 @@ pub use hotline_contract as contract;
 #[cfg(windows)]
 use hotline_support::process_windows;
 pub use hotline_support::{credentials, listening, log_file, paths, room_lock};
-use hotline_support::{fence, images, lines, thumbs};
+use hotline_support::{fence, images, lines, process, thumbs};
 pub mod desk;
 pub mod driver;
 pub mod glance;

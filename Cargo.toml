@@ -34,6 +34,8 @@ unimplemented = "deny"
 verbose_file_reads = "deny"
 # Every suppression says why, so it can be judged when its reason is gone.
 allow_attributes_without_reason = "warn"
+# Processes are made by hotline_support::process, so none opens a console window on Windows.
+disallowed_methods = "deny"
 # Pedantic and restriction lints the tree was made clean of.
 assert_is_empty = "warn"
 assigning_clones = "warn"

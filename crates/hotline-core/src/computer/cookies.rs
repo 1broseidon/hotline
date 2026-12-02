@@ -753,6 +753,10 @@ async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Va
 }
 
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Unix only: no console window to keep off"
+)]
 async fn read_chromium_with(
     candidate: &Candidate,
     profile_id: &str,

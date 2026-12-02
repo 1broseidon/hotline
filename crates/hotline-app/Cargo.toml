@@ -57,6 +57,9 @@ rand = "0.9"
 tokio-tungstenite = "0.30"
 futures-util = "0.3.34"
 hotline-core = { path = "../hotline-core" }
+# Where a process this window starts is made (`ssh` in `desks.rs`), so none
+# opens a console window of its own on Windows.
+hotline-support = { path = "../hotline-support" }
 # The desk browser's shared ground, named by its own crate in the browser's
 # files the server's helper compiles too (`browser/native/trust.rs`,
 # `linux.rs`, `full_page.rs`), where `hotline_core` is not linked.
@@ -91,9 +94,6 @@ javascriptcore-rs = "1.1"
 # versions wry builds on.
 [target.'cfg(windows)'.dependencies]
 async-trait = "0.1.92"
-# The one way a console program this window starts (`ssh` in `desks.rs`)
-# opens no console window of its own.
-hotline-support = { path = "../hotline-support" }
 webview2-com = "0.38"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

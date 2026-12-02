@@ -1837,7 +1837,7 @@ async fn open_in_browser(link: &str, named: Option<&str>) -> Result<String, Stri
     let mut installed = WebBrowsers::default();
     #[cfg(target_os = "macos")]
     let mut command = {
-        let mut command = tokio::process::Command::new("open");
+        let mut command = crate::process::command("open");
         if let Some(name) = named {
             installed = web_browsers().await;
             let app = pick_browser(name, &installed.all).ok_or_else(|| {
@@ -1864,19 +1864,17 @@ async fn open_in_browser(link: &str, named: Option<&str>) -> Result<String, Stri
     #[cfg(target_os = "windows")]
     let mut command = {
         // Not `cmd /c start`: cmd would read a link's `&` as its own.
-        let mut command = tokio::process::Command::new("rundll32");
+        let mut command = crate::process::command("rundll32");
         command.arg("url.dll,FileProtocolHandler");
         command
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut command = tokio::process::Command::new("xdg-open");
+    let mut command = crate::process::command("xdg-open");
     command
         .arg(link)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let status = tokio::time::timeout(Duration::from_secs(10), command.status())
         .await
         .map_err(|_| "The browser did not answer in time.".to_string())?
@@ -1903,6 +1901,10 @@ struct WebBrowsers {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "macOS only: no console window to keep off"
+)]
 async fn web_browsers() -> WebBrowsers {
     const ASK: &str = "ObjC.import('AppKit'); const u = $.NSURL.URLWithString('https://example.com'); const all = $.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL(u); const out = []; for (let i = 0; i < all.count; i++) out.push(all.objectAtIndex(i).path.js); JSON.stringify(out)";
     let asked = tokio::time::timeout(

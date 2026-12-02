@@ -57,6 +57,7 @@ crates/hotline-support/src/   the utilities that hold no Hotline state; a leaf c
   thumbs.rs                  smaller copies of pictures for a phone
   fence.rs                   the one fence around anything quoted out of a conversation
   log_file.rs                where the app's own lines go when nobody reads its output
+  process.rs                 where every child process is made, so none opens a console window on Windows
   process_windows.rs         a Windows child's kill-on-close job
 crates/hotline-store/src/     what is kept on disk and rebuilt from it; on the two leaves and nothing else
   log/                       streams: append, fold, segments, subscribe; tapes and threads

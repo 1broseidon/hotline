@@ -1,5 +1,6 @@
 //! One link for the harnesses that can safely share a process.
 //! Explicit paths preserve the existing nested modules and fixture paths.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
 
 mod common;
 

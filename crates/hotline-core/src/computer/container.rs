@@ -6,7 +6,6 @@ use super::*;
 use crate::contract::{FolderGrant, RuntimeState};
 use std::path::Path;
 use std::process::Stdio;
-use tokio::process::Command;
 
 pub(super) async fn pick_runtime(
     prefer: Option<Runtime>,
@@ -429,15 +428,13 @@ pub(super) async fn pull(
     };
     report(progress(&tally, PullOutcome::Pulling));
 
-    let mut command = Command::new(cmd);
+    let mut command = crate::process::command(cmd);
     command
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("{} could not be started: {error}", cmd.display()))?;
@@ -784,7 +781,7 @@ async fn run_with(
     environment: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<String, String> {
-    let mut command = Command::new(cmd);
+    let mut command = crate::process::command(cmd);
     command
         .args(args)
         .envs(environment.iter().copied())
@@ -792,8 +789,6 @@ async fn run_with(
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let child = command
         .spawn()
         .map_err(|error| format!("{} could not be started: {error}", cmd.display()))?;

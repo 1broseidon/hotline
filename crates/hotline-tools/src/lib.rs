@@ -4,6 +4,13 @@
 //! acts, so a stopped or re-policied session's handles do nothing. Depends on
 //! hotline-contract and hotline-support and no other Hotline crate by design.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 pub mod capability;
 mod identity;
 mod shell;

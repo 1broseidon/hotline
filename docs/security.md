@@ -2961,14 +2961,23 @@ directory, granted to it as one more read-only extra folder.
   and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
   `opencode upgrade`). A step that exits cleanly but leaves the version
-  where it was is reported as having changed nothing. An npm package with no npm beside it is given no
+  where it was is reported as having changed nothing. On Windows, which
+  will not replace a running program's file, a CLI's step that fails
+  because the file is in use is run again after five seconds, three times
+  in all, and then reported as in use with what to do; before the step,
+  the room lets go of every agent on the harness that runs that CLI itself
+  (a native agent, never an adapter started by `npx`, which runs its own
+  copy) the way a chapter's swap and the idle sweep do, keeping the
+  teammate's standing authority, and refuses the update while any of them
+  is working. A winget install whose link is not on PATH is found under
+  winget's packages folder by the ids Hotline knows. An npm package with no npm beside it is given no
   other. An adapter is fetched into npm's cache (`npm cache add`) at the
   exact pinned version its launch runs, which passed the package checks in
   the registry section above; a release goes through the registry install
   path above, with its digest check. Commands run with the
   desk's own environment, outside the model, each bounded in time, and are
   ended by their own handle if they overrun.
-- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
+- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`, `letting_go_is_asked_only_on_windows_and_only_for_a_cli_sessions_run`, `on_windows_a_cli_in_use_three_times_says_what_to_do`; `session/tests/harness_updates.rs` `on_windows_a_teammate_mid_turn_refuses_the_update_and_nothing_is_stopped`, `where_a_running_cli_can_be_replaced_nothing_is_stopped`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
 - **Revocability:** an update is a new version on disk, as if the person
   had run the same command in a terminal. A running session keeps the
   version it started with; its teammate gets the new one at its next start.

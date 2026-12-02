@@ -1724,6 +1724,25 @@ impl Room {
             .collect()
     }
 
+    /// Every live job as an update looks at it: the job's id, its teammate,
+    /// the harness its agent is up on (none while it has no agent), and
+    /// whether a turn is claimed or a line waits.
+    pub(super) fn jobs_looked_at(&self) -> Vec<(String, String, Option<String>, bool)> {
+        lock(&self.job_threads)
+            .values()
+            .map(|live| {
+                let backend = lock(&live.up).as_ref().map(|up| up.backend_id.clone());
+                let turns = lock(&live.turns);
+                (
+                    live.job_id.clone(),
+                    live.persona_id.clone(),
+                    backend,
+                    turns.running || !turns.waiting.is_empty(),
+                )
+            })
+            .collect()
+    }
+
     /// Lets go of a job's agent: the sweep found it idle.
     pub(super) fn park_job(&self, job_id: &str) {
         let live = lock(&self.job_threads).get(job_id).cloned();

@@ -697,8 +697,12 @@ fn folder_for(url: &str) -> String {
 /// different program and may well not be installed. A row that probed only
 /// the first offered a start that fails at the spawn, with `unavailable`
 /// saying nothing.
+///
+/// A client winget installed counts though its link is not on PATH: the
+/// adapter starts its own copy of the CLI, not the one installed, so a
+/// missing link keeps nothing from running.
 fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<String> {
-    if which(client).is_none() {
+    if which(client).is_none() && winget_program(client).is_none() {
         return Some(machine.missing(client));
     }
     which(launcher).is_none().then(|| machine.missing(launcher))
@@ -1094,6 +1098,49 @@ pub(crate) fn which(command: &str) -> Option<PathBuf> {
                 .map(move |extension| directory.join(format!("{command}{extension}")))
         })
         .find(|candidate| candidate.is_file())
+}
+
+/// A CLI winget installed, found in its packages folder
+/// (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\<id>_<source>\<command>.exe`)
+/// for one whose link in `…\WinGet\Links` is not on PATH. Only the ids a
+/// CLI is known to be published under are looked for. Nothing off Windows.
+pub(crate) fn winget_program(command: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let packages = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Packages");
+        winget_program_in(&packages, command)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+        None
+    }
+}
+
+/// [`winget_program`] in the packages folder `packages`: the program in the
+/// folder of its id that has it, the one whose name sorts last when several
+/// do.
+#[cfg(any(windows, test))]
+pub(crate) fn winget_program_in(packages: &Path, command: &str) -> Option<PathBuf> {
+    let (_, id) = super::updates::WINGET_IDS
+        .iter()
+        .find(|(name, _)| *name == command)?;
+    let prefix = format!("{id}_");
+    std::fs::read_dir(packages)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix))
+        })
+        .map(|entry| entry.path().join(format!("{command}.exe")))
+        .filter(|program| program.is_file())
+        .max()
 }
 
 fn now_ms() -> i64 {

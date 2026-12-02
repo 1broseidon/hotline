@@ -253,6 +253,11 @@ impl LiveSide {
         &self.persona_id
     }
 
+    /// The harness the thread's agent runs on.
+    pub(super) fn backend_id(&self) -> &str {
+        &self.backend_id
+    }
+
     /// Whether the line said as `text` waits behind the turn in flight. A
     /// thread whose agent is still starting has no turn in flight: a line
     /// waiting for the start is its first turn.

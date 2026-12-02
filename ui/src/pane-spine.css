@@ -108,6 +108,21 @@
 	.dock .band-row {
 		padding-left: calc(var(--px) + var(--gutter) - 4px);
 	}
+	/* A page with the way back to the menu (PageBack): the arrow stands in
+	 * one place on every page, on the menu rows' 8px with its glyph in their
+	 * icon column, whether a title follows it in the key (All threads) or
+	 * the page's own word does (a turn's steps, where the row began on the
+	 * text edge and the arrow stood a column further in than everywhere
+	 * else: owner 2026-12-02). */
+	.dock .band-row:has(> .menu-back) {
+		padding-left: 8px;
+	}
+	/* Alone in its key, the arrow leaves the word after it on the text edge,
+	 * where a title in the key stands: 8 + 16 + 4, the row's 4px gap, the
+	 * word's own 4px. */
+	.dock .band-row > .menu-back:not(:has(> .menu-back-title)) {
+		padding-right: 4px;
+	}
 	/* A 14px arrow, centred 2px left of the gutter's middle, leaves 4px before the word. */
 	.pane-back {
 		position: absolute;

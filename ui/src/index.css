@@ -4426,11 +4426,13 @@
 		display: flex;
 		min-width: 0;
 		max-width: 100%;
-		height: 28px;
+		/* A pixel more than a key's 28 all round its face and words: at 28 the
+		 * face sat tight in it (owner 2026-12-02). */
+		height: 30px;
 		align-items: center;
 		gap: 7px;
-		padding: 0 12px 0 4px;
-		border-radius: 14px;
+		padding: 0 13px 0 5px;
+		border-radius: 15px;
 		color: var(--ink);
 		text-align: left;
 		box-shadow:

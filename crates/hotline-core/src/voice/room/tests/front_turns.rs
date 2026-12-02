@@ -131,3 +131,18 @@ async fn a_hold_an_interrupt_and_a_dropped_connection_each_end_the_callers_turn(
         rig.speaking(false).await;
     }
 }
+
+/// A live call replaced by a newer one keeps the line its front was still
+/// saying, on its thread before its end, and once: ending it again leaves
+/// nothing more to write.
+#[tokio::test]
+async fn a_replaced_front_keeps_the_line_it_was_saying_once() {
+    let rig = rig().await;
+    rig.calls
+        .test_front_says(&rig.id, "line-1", "The build is green");
+    assert_eq!(
+        rig.calls.test_replace(&rig.id),
+        Some(Some(("line-1".into(), "The build is green".into())))
+    );
+    assert_eq!(rig.calls.test_replace(&rig.id), None);
+}

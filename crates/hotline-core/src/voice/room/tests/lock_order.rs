@@ -11,13 +11,27 @@ const STARTS: usize = 300;
 /// Starting a call writes its link into the teammate's chat, a write that
 /// reads the room's voice slot, and the room reads that slot to ask the
 /// call list about a thread whenever a turn runs. Neither holds what the
-/// other waits on. Here both happen at once and over and over: calls started to
-/// Mack, each replacing the last, while the room keeps asking whether the
-/// lead is on a call. Both sides finish. Each side runs on a thread of its
-/// own and reports back, so a desk stuck on its locks fails this test
-/// rather than hanging the run.
+/// other waits on. Here both happen at once and over and over: calls
+/// started to Mack, each replacing the last, while the room keeps asking
+/// whether the lead is on a call. Both sides finish.
 #[test]
 fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
+    started_while_the_room_asks(1);
+}
+
+/// Two starts at once take their turns: each call started from either side
+/// replaces the one before it, whichever that was, and each has its link in
+/// the teammate's chat, while the room keeps asking as above.
+#[test]
+fn calls_started_from_two_sides_at_once_take_their_turns() {
+    started_while_the_room_asks(2);
+}
+
+/// `starters` threads each start [`STARTS`] calls to Mack while another asks
+/// the room whether the lead is on a call. Each side runs on a thread of its
+/// own and reports back, so a desk stuck on its locks fails the test rather
+/// than hanging the run.
+fn started_while_the_room_asks(starters: usize) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -54,26 +68,33 @@ fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
             let _ = done.send(("asked", asks.load(Ordering::SeqCst)));
         })
     };
-    let starter = {
-        let calls = calls.clone();
-        let handle = runtime.handle().clone();
-        std::thread::spawn(move || {
-            let _runtime = handle.enter();
-            for _ in 0..STARTS {
-                calls
-                    .start_target(
-                        &Uuid::new_v4().to_string(),
-                        Some(persona.clone()),
-                        false,
-                        desk.clone(),
-                    )
-                    .unwrap();
-            }
-            let _ = done.send(("started", STARTS));
+    let starting: Vec<_> = (0..starters)
+        .map(|_| {
+            let (calls, desk, persona, done) =
+                (calls.clone(), desk.clone(), persona.clone(), done.clone());
+            let handle = runtime.handle().clone();
+            std::thread::spawn(move || {
+                let _runtime = handle.enter();
+                for _ in 0..STARTS {
+                    calls
+                        .start_target(
+                            &Uuid::new_v4().to_string(),
+                            Some(persona.clone()),
+                            false,
+                            desk.clone(),
+                        )
+                        .unwrap();
+                }
+                let _ = done.send(("started", STARTS));
+            })
         })
-    };
+        .collect();
+    drop(done);
 
-    let started = finished.recv_timeout(HANG);
+    let deadline = Instant::now() + HANG;
+    let started: Result<Vec<_>, _> = (0..starters)
+        .map(|_| finished.recv_timeout(deadline.saturating_duration_since(Instant::now())))
+        .collect();
     // On a hang, whether the room is still asking tells two sides waiting
     // on each other from one side kept out by the other.
     let asking = started.is_err().then(|| {
@@ -83,8 +104,8 @@ fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
     });
     stop.store(true, Ordering::SeqCst);
     let asked = finished.recv_timeout(Duration::from_secs(2));
-    let (Ok(first), Ok(second)) = (started, asked) else {
-        // A stuck thread cannot be ended from here: the runtime and both
+    let (Ok(started), Ok(asked)) = (started, asked) else {
+        // A stuck thread cannot be ended from here: the runtime and the
         // threads are let go of, so the test fails instead of waiting on them.
         runtime.shutdown_background();
         let (before, more) = asking.unwrap_or_default();
@@ -94,16 +115,25 @@ fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
             HANG.as_secs(),
         );
     };
-    let mut sides = [first, second];
-    sides.sort_unstable();
-    assert_eq!(sides[1], ("started", STARTS));
-    assert!(sides[0].1 > 0, "the room never asked: {sides:?}");
+    assert!(started.iter().all(|side| *side == ("started", STARTS)));
+    assert_eq!(asked.0, "asked");
+    assert!(asked.1 > 0, "the room never asked");
     asker.join().unwrap();
-    starter.join().unwrap();
+    for starter in starting {
+        starter.join().unwrap();
+    }
 
     // Every call but the last was replaced, and the last is still going.
-    assert!(calls.is_up(&calls.quiet()[0].0));
-    assert_eq!(calls.quiet().len(), 1);
+    let up = calls.quiet();
+    assert_eq!(up.len(), 1);
+    assert!(calls.is_up(&up[0].0));
+    let links = desk
+        .log
+        .load(&StreamId::Tape(persona))
+        .into_iter()
+        .filter(|event| event["kind"] == "link" && event["threadKind"] == "call")
+        .count();
+    assert_eq!(links, STARTS * starters, "each call has its own link");
     runtime.shutdown_timeout(Duration::from_secs(5));
     drop(root);
 }

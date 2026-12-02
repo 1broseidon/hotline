@@ -156,6 +156,12 @@ impl Closing {
         self.record.detached();
     }
 
+    /// The front's line this end keeps, for a test.
+    #[cfg(feature = "test-support")]
+    pub(super) fn line(&self) -> Option<&(String, String)> {
+        self.line.as_ref()
+    }
+
     /// The end itself: queued once the newer call is in the list, since the
     /// room answers it by asking whether anyone is on the thread, and a
     /// newer call on the same thread must be there to say yes.

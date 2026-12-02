@@ -30,6 +30,16 @@
 //!
 //! A running session keeps the version it started with. Its teammate gets
 //! the new one at its next start, and the screen says so.
+//!
+//! Windows will not replace the file of a program that is running, so there
+//! a CLI's step that fails because the file is in use (a desk helper reading
+//! the plan, a teammate's session on an agent that runs the installed
+//! program, or the person's own terminal) is tried again a few seconds
+//! later, three times in all, and then said in a sentence that says what to
+//! do. Nothing is stopped for it.
+//!
+//! A CLI winget installed whose link is not on PATH is found in winget's
+//! packages folder instead.
 
 use super::registry;
 use crate::contract::{HarnessUpdate, HarnessUpdateState, HarnessUpdates};
@@ -47,6 +57,37 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An install can be large and the line slow, but not this slow.
 const UPDATE_TIMEOUT: Duration = Duration::from_mins(15);
 
+/// How many times a CLI's step is run on Windows while its file is in use,
+/// and how long apart: long enough for a desk helper that runs the CLI for a
+/// moment (the plan's read) to be done.
+const IN_USE_TRIES: usize = 3;
+const IN_USE_WAIT: Duration = Duration::from_secs(5);
+
+/// What a step says, in any case, when Windows would not replace a file that
+/// is in use: Windows' own words and codes (access denied, sharing and lock
+/// violations), winget's "application is currently running" and "file is
+/// being used" codes, and npm's.
+const IN_USE: &[&str] = &[
+    "access is denied",
+    "being used by another process",
+    "currently running",
+    "file is being used",
+    "resource busy or locked",
+    "ebusy",
+    "0x80070005",
+    "0x80070020",
+    "0x80070021",
+    "0x8a150101",
+    "0x8a150103",
+];
+
+/// Whether a step's failure is a file it could not replace because it is in
+/// use.
+fn in_use(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    IN_USE.iter().any(|words| said.contains(words))
+}
+
 /// CLIs that update themselves, and the words that do it.
 const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
@@ -56,7 +97,7 @@ const OWN_UPDATERS: &[(&str, &[&str])] = &[
 
 /// The winget id a CLI is published under, for an install whose link into
 /// winget's packages could not be followed to the folder that names it.
-const WINGET_IDS: &[(&str, &str)] = &[("claude", "Anthropic.ClaudeCode")];
+pub(super) const WINGET_IDS: &[(&str, &str)] = &[("claude", "Anthropic.ClaudeCode")];
 
 /// The npm package a CLI is published as, to read its newest version from
 /// when it was installed some other way.
@@ -86,6 +127,13 @@ pub(crate) trait World: Send + Sync {
     ) -> Result<String, String>;
     async fn refresh_catalogue(&self, root: &Path);
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String>;
+    /// Whether a running program's file cannot be replaced here: Windows.
+    fn locks_running_programs(&self) -> bool;
+    /// `command` in winget's packages folder, for a CLI winget installed
+    /// whose link is not on PATH. Nothing off Windows.
+    fn winget_program(&self, command: &str) -> Option<PathBuf>;
+    /// Lets `how_long` pass.
+    async fn wait(&self, how_long: Duration);
 }
 
 /// This machine.
@@ -134,9 +182,23 @@ impl World for System {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let said = String::from_utf8_lossy(&output.stderr);
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
+        let last = said
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_string());
+        // winget writes everything to standard output, its errors too
+        // ("Access is denied."), over a progress bar redrawn with `\r`.
+        #[cfg(windows)]
+        let last = last.or_else(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .rev()
+                .map(|line| line.rsplit('\r').next().unwrap_or(line).trim().to_string())
+                .find(|line| !line.is_empty())
+        });
         Err(match last {
-            Some(line) => line.trim().to_string(),
+            Some(line) => line,
             None => format!("{} exited with {}", shown(program), output.status),
         })
     }
@@ -147,6 +209,18 @@ impl World for System {
 
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String> {
         registry::install(root, backend_id).await
+    }
+
+    fn locks_running_programs(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn winget_program(&self, command: &str) -> Option<PathBuf> {
+        registry::winget_program(command)
+    }
+
+    async fn wait(&self, how_long: Duration) {
+        tokio::time::sleep(how_long).await;
     }
 }
 
@@ -477,7 +551,10 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         behind: false,
         step: None,
     };
-    let Some(found) = world.which(command) else {
+    let Some(found) = world
+        .which(command)
+        .or_else(|| world.winget_program(command))
+    else {
         return part;
     };
     let mut real = world.real_path(&found);
@@ -895,18 +972,38 @@ impl Updates {
                 return Err(format!("{} has nothing to update.", harness.name));
             }
             before = parts.clone();
-            let steps: Vec<Step> = parts
+            let steps: Vec<(Kind, Step)> = parts
                 .iter()
                 .filter(|part| part.behind || !part.known())
-                .filter_map(|part| part.step.clone())
+                .filter_map(|part| part.step.clone().map(|step| (part.kind, step)))
                 .collect();
             *entry = Entry::Updating(parts);
             (harness.clone(), steps)
         };
         let world = self.world();
+        // Only where a running program's file cannot be replaced, and only
+        // for a CLI's step: everywhere else this is the sequence it was.
+        let locks = world.locks_running_programs();
         let mut failure = None;
-        for step in steps {
+        let mut held = false;
+        for (kind, step) in steps {
             let ran = match &step {
+                Step::Run { program, args } if locks && kind == Kind::Cli => {
+                    let mut tries = 1;
+                    loop {
+                        match world.run(program, args, UPDATE_TIMEOUT).await {
+                            Ok(_) => break Ok(()),
+                            Err(error) if in_use(&error) && tries < IN_USE_TRIES => {
+                                tries += 1;
+                                world.wait(IN_USE_WAIT).await;
+                            }
+                            Err(error) => {
+                                held = in_use(&error);
+                                break Err(error);
+                            }
+                        }
+                    }
+                }
                 Step::Run { program, args } => {
                     world.run(program, args, UPDATE_TIMEOUT).await.map(|_| ())
                 }
@@ -940,6 +1037,16 @@ impl Updates {
                 parts,
                 reason: format!(
                     "Updating {} changed nothing: it is still {version}.",
+                    harness.name
+                ),
+            }
+        } else if held {
+            // Still in use after every try: a teammate's session on an agent
+            // that runs the installed program, or something outside Hotline.
+            Entry::Failed {
+                parts,
+                reason: format!(
+                    "{} is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.",
                     harness.name
                 ),
             }

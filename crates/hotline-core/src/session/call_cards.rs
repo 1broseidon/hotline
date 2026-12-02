@@ -158,7 +158,7 @@ impl Room {
         call: &str,
         yes: bool,
     ) -> Result<(), String> {
-        let calls = lock(&self.voice).upgrade().ok_or("The call has ended.")?;
+        let calls = self.calls().ok_or("The call has ended.")?;
         calls.check_card_call(call, &card.persona)?;
         if card.kind == "human_action" {
             let Some((

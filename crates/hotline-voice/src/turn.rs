@@ -1040,12 +1040,23 @@ impl Calls {
     }
 
     pub(super) fn keep_as(&self, id: &str, speaker: Speaker, line: &str, text: &str) {
-        let _ = self.change(id, |call| {
-            if let Some(record) = &call.record {
-                record.said(speaker, line, text);
-            }
-            Ok(())
+        let heard_by = self.change(id, |call| {
+            let Some(record) = &call.record else {
+                return Ok(None);
+            };
+            record.said(speaker, line, text);
+            Ok((speaker == Speaker::Person)
+                .then(|| record.persona().map(str::to_string))
+                .flatten())
         });
+        // The person's line counts as heard once the call list is let go of:
+        // counting takes the room's exchange lock, and the room holds that
+        // lock while it writes cards, which it tells the calls of.
+        if let Ok(Some(persona)) = heard_by
+            && let Some(room) = self.live_room()
+        {
+            room.person_heard(&persona);
+        }
     }
 
     /// A reply said sentence by sentence, kept once and whole: on a direct

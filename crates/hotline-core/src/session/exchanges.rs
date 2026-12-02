@@ -886,7 +886,7 @@ impl Room {
     /// pair that is not paused, as they always were: one can outlive its
     /// pause when the desk stopped between Keep going's save and its card,
     /// or a tape write failed, or an older version left it.
-    pub(super) fn heard_from_person(&self, persona: &str) {
+    pub(crate) fn heard_from_person(&self, persona: &str) {
         self.quiet_heard_from_person(persona);
         let _guard = lock(&self.exchange_lock);
         let mut pairs = self.exchange_pairs();

@@ -1,3 +1,4 @@
+import { type AvatarRead, avatarReadOn } from "../avatars";
 import { type ReactNode, type FocusEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import { chordKeys } from "../chords";
 import { MAX_PINS, movedTo, nudged, shownTeam, teamOrder, type TeamRow } from "../pins";
@@ -114,6 +115,8 @@ export function Rail({
 	const unread = (row: TeamRow) =>
 		onDesk(row) ? unreadOf(row.entry, selectedId, seen) : unreadOf(row.entry, null, seenOn(row.deskId));
 	const elsewhereId = (row: TeamRow) => (onDesk(row) ? undefined : row.deskId);
+	// A teammate of another desk has its picture there, not on the desk on screen.
+	const pictureRead = (row: TeamRow) => (onDesk(row) ? undefined : avatarReadOn(row.deskId));
 	/* The only teammate on a desk is its lead, and stays it. */
 	const alone = (row: TeamRow) => (onDesk(row) ? entries : (elsewhere[row.deskId] ?? [])).length === 1;
 	const key = (row: TeamRow) => `${row.deskId}/${row.entry.persona.id}`;
@@ -155,6 +158,7 @@ export function Rail({
 											key={key(row)}
 											entry={entry}
 											desk={shownDesk(row)}
+											read={pictureRead(row)}
 											offline={offline(row)}
 											slot={slot}
 											count={ownPins.length}
@@ -192,6 +196,7 @@ export function Rail({
 									models={models}
 									entry={entry}
 									desk={shownDesk(row)}
+									read={pictureRead(row)}
 									offline={offline(row)}
 									shortcut={pinned.length + index < 9 ? pinned.length + index + 1 : null}
 									active={onDesk(row) && entry.persona.id === selectedId}
@@ -271,6 +276,7 @@ export function Rail({
 function Row({
 	entry,
 	desk,
+	read,
 	offline = false,
 	shortcut,
 	active,
@@ -292,6 +298,8 @@ function Row({
 	entry: RosterEntry;
 	/** Its desk's name, when the rail lists more than one desk. */
 	desk?: string | undefined;
+	/** Where its picture is read, when that is not the desk on screen. */
+	read?: AvatarRead | undefined;
 	/** Its desk cannot be reached: the row stays, dimmed, as it last was. */
 	offline?: boolean;
 	shortcut: number | null;
@@ -332,7 +340,7 @@ function Row({
 	const lead = entry.lead === true;
 	const face = (
 		<span className="relative flex shrink-0">
-			<Avatar id={entry.persona.id} name={entry.persona.name} size={onTip === undefined ? 28 : FACE} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
+			<Avatar id={entry.persona.id} name={entry.persona.name} size={onTip === undefined ? 28 : FACE} hash={entry.persona.avatar?.hash} shut={entry.persona.avatar?.poses?.shut} blinking={blinking} busy={busy} read={read} />
 			{lead && <LeadBadge />}
 			{desk === undefined && <AgentBadge entry={entry} size={onTip === undefined ? 12 : 14} />}
 			{onTip !== undefined && unread && <span aria-hidden="true" className="rail-face-unread" />}
@@ -451,6 +459,7 @@ const PIN_FACE = { one: 72, row: 56, rows: 44 } as const;
 function PinTile({
 	entry,
 	desk,
+	read,
 	offline = false,
 	slot,
 	count,
@@ -474,6 +483,8 @@ function PinTile({
 	entry: RosterEntry;
 	/** Its desk's name, when the rail lists more than one desk. */
 	desk?: string | undefined;
+	/** Where its picture is read, when that is not the desk on screen. */
+	read?: AvatarRead | undefined;
 	offline?: boolean;
 	slot: number;
 	count: number;
@@ -508,7 +519,7 @@ function PinTile({
 	const lead = entry.lead === true;
 	const face = (
 		<span className="relative flex">
-			<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} />
+			<Avatar id={persona.id} name={persona.name} size={size} hash={persona.avatar?.hash} shut={persona.avatar?.poses?.shut} blinking={blinking} busy={busy} read={read} />
 			{lead && <LeadBadge />}
 			{desk === undefined && <AgentBadge entry={entry} size={14} />}
 			{unread && <span aria-hidden="true" className="rail-face-unread" />}

@@ -1,11 +1,30 @@
 import { useMemo, useRef } from "react";
 import { type Bubble, bubbleOf } from "./bubbles";
 import type { FileChunk } from "./generated/contract";
+import { wireFor } from "./desks";
 import { wire } from "./wire";
 
 export type AvatarRead = (personaId: string, hash: string, offset: number) => Promise<FileChunk>;
 
 const readOverWire: AvatarRead = (personaId, hash, offset) => wire.command("avatar.read", { personaId, hash, offset });
+
+const readsOn = new Map<string, AvatarRead>();
+
+/**
+ * Reads a picture from the desk its teammate lives on. The window's own
+ * connection is the desk on screen, which has never heard of a teammate of
+ * another desk: asked there, the read is refused and the face stays an
+ * initial until that desk is opened. One function per desk, so a face that
+ * draws again is not asked to read again.
+ */
+export function avatarReadOn(deskId: string): AvatarRead {
+	let read = readsOn.get(deskId);
+	if (read === undefined) {
+		read = (personaId, hash, offset) => wireFor(deskId).command("avatar.read", { personaId, hash, offset });
+		readsOn.set(deskId, read);
+	}
+	return read;
+}
 
 /**
  * A teammate's picture as a URL the page can draw, and whether it fills its

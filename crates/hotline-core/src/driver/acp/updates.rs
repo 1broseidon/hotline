@@ -1023,7 +1023,12 @@ impl Updates {
         let unmoved = failure.is_none().then(|| {
             before.iter().find_map(|was| {
                 let now = parts.iter().find(|part| part.kind == was.kind)?;
-                (was.behind
+                // Only a CLI reads its version from the program itself. An
+                // adapter's is the version the last start ran, which its
+                // step (fetching the new one into npm's cache) cannot move:
+                // the next start does.
+                (was.kind == Kind::Cli
+                    && was.behind
                     && was.step.is_some()
                     && now.behind
                     && now.installed.is_some()

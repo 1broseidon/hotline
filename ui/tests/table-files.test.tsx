@@ -115,6 +115,19 @@ describe("a CSV opens as a table", () => {
 		expect(dialog().textContent).toContain("Text preview");
 		expect(fact()).toBe("many.csv · 30 KB");
 
+		// One very wide row makes every row under it that wide: 100,000 cells are a table, and past it is text.
+		const ragged = (columns: number, under: number) => `${Array.from({ length: columns }, () => "a").join(",")}\n${"b\n".repeat(under)}`;
+		await act(async () => root.render(null));
+		await serve(utf8(ragged(1000, 99)));
+		await open({ kind: "file", name: "wide.csv", path: "/files/wide.csv", mimeType: "text/csv", size: 3 * 1024 });
+		expect(dialog().querySelectorAll("tbody tr")).toHaveLength(99);
+		await act(async () => root.render(null));
+		await serve(utf8(ragged(10_000, 4999)));
+		await open({ kind: "file", name: "ragged.csv", path: "/files/ragged.csv", mimeType: "text/csv", size: 30 * 1024 });
+		expect(dialog().querySelector("table")).toBeNull();
+		expect(sourceKey()).toBeNull();
+		expect(dialog().textContent).toContain("Text preview");
+
 		// Not UTF-8.
 		await act(async () => root.render(null));
 		await serve(new Uint8Array([...utf8("name,city\nZo"), 0xeb, ...utf8(",Paris\n")]));

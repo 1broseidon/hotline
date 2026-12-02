@@ -470,6 +470,46 @@ async fn a_winget_install_is_checked_against_winget_and_updated_by_it() {
     assert!(!done.can_update, "winget has nothing newer");
 }
 
+/// An adapter's version is the one its last start ran, so fetching the new
+/// pin cannot move it: that is an update done, which the next start picks
+/// up, not one that "changed nothing" (Claude Code on Ubuntu, 2026-12-02).
+#[tokio::test]
+async fn an_adapter_fetched_for_the_next_start_is_updated_not_unmoved() {
+    let root = tempfile::tempdir().unwrap();
+    mark_started(
+        root.path(),
+        &Launch {
+            command: "/opt/node/bin/npx".into(),
+            args: vec![
+                "-y".into(),
+                "@agentclientprotocol/claude-agent-acp@0.113.0".into(),
+            ],
+            env: vec![],
+        },
+        true,
+    );
+    let spec = "@agentclientprotocol/claude-agent-acp@0.114.0";
+    let world = Arc::new(
+        Scripted::new()
+            .found("npx", "/opt/node/bin/npx")
+            .file("/opt/node/bin/npm")
+            .says(&format!("/opt/node/bin/npm cache add {spec}"), Ok("")),
+    );
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", None, Some(spec))]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
+    assert!(
+        world
+            .ran()
+            .contains(&format!("/opt/node/bin/npm cache add {spec}")),
+        "{:?}",
+        world.ran()
+    );
+    assert_eq!(done.state, HarnessUpdateState::Updated, "{:?}", done.detail);
+}
+
 /// A step that exits 0 and leaves the version where it was has not updated
 /// anything, and the desk says so.
 #[tokio::test]

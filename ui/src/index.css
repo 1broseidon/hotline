@@ -883,7 +883,12 @@
 		font-weight: 500;
 		color: var(--ink-2);
 	}
-	.segment[aria-selected="true"] {
+	/* A tab says it is selected; one of a row of choices (a model's speeds,
+	 * its context sizes) says it is checked. Either is the pressed segment:
+	 * with only the first here, Standard, Fast and Ultrafast showed none of
+	 * them in use (owner 2026-12-02). */
+	.segment[aria-selected="true"],
+	.segment[aria-checked="true"] {
 		background: var(--pop);
 		color: var(--ink);
 		box-shadow:
@@ -4983,6 +4988,37 @@
 	.menu-key-host[data-menu-open] .menu-pane .band-row {
 		padding-right: calc(8px + var(--controls-room, 0px) + var(--menu-key-room, 0px));
 	}
+	/* A page of the menu under the window's controls (Linux, Windows): the
+	 * key and the controls keep the top line and the page's row stands on
+	 * the next, with the pane's whole width (FlushChrome marks it). The band
+	 * is both lines tall, so all of it still drags the window. */
+	.menu-pane .band[data-dropped] {
+		height: 80px;
+		align-items: flex-end;
+	}
+	.menu-key-host[data-menu-open] .menu-pane .band[data-dropped] > .band-row {
+		height: 40px;
+		padding-right: 8px;
+	}
+	/* A thread's band where the page draws the window's controls: they and
+	 * the menu's key take 172px of its right side, and in a pane too narrow
+	 * for those, the thread's verbs and its name, the name lost: the crumb
+	 * kept its arrow and face and no title at all. There the verbs leave the
+	 * band, as they do whenever the menu is open, which is where they are
+	 * found (MenuRoot's `menu-verbs`), and the title has their room. */
+	html[data-platform="linux"] .thread-place .band-float,
+	html[data-platform="windows"] .thread-place .band-float {
+		container: thread-band / inline-size;
+	}
+	@container thread-band (max-width: 560px) {
+		.band-zone-right > .control {
+			display: none;
+		}
+		/* And the left side keeps only the room the window's lead needs. */
+		html[data-platform] .thread-place .band-float .band-row > .band-zone-left {
+			min-width: var(--lead-room, 0px);
+		}
+	}
 	/* On a call the conversation's band is the call card's top row, 5px in
 	 * from the pane (lower under the window's lead: `--chrome-drop`), and
 	 * the key stands at its right, 10px in from the card's edge, as it
@@ -6639,6 +6675,35 @@
 	}
 	.call-head[data-face] .call-voice {
 		top: 52px;
+	}
+	/* The bars stand at the card's middle, which in a narrow card is under
+	 * its keys (three of 36px, 8px apart, 10px in: 134px from the right).
+	 * There they stand in the middle of what the keys, and the face where
+	 * there is one, leave, and are no wider than it. */
+	.call-head {
+		container: call-head / inline-size;
+	}
+	@container call-head (max-width: 430px) {
+		.call-voice {
+			left: calc((100% - 142px) / 2);
+			width: min(120px, calc(100% - 142px - 24px));
+		}
+		.call-head[data-face] .call-voice {
+			left: calc(86px + (100% - 86px - 142px) / 2);
+			width: min(120px, calc(100% - 86px - 142px - 16px));
+		}
+	}
+	/* Where what is left is too little to read as a voice (under about
+	 * 48px), there are no bars: the face's ring still swells with it. */
+	@container call-head (max-width: 292px) {
+		.call-head[data-face] .call-voice {
+			display: none;
+		}
+	}
+	@container call-head (max-width: 214px) {
+		.call-voice {
+			display: none;
+		}
 	}
 	.call-bar-alone {
 		position: relative;

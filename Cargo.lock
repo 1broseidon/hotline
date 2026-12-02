@@ -4583,7 +4583,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-app"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4630,7 +4630,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-browser"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "cairo-rs",
@@ -4652,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-browser-core"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-cli"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -4692,7 +4692,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-contract"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -4703,7 +4703,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-core"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -4777,7 +4777,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-mcp"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "chrono",
  "hotline-contract",
@@ -4798,7 +4798,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-room"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-store"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4837,7 +4837,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-support"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-tools"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "cap-std",
  "dunce",
@@ -4876,7 +4876,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-voice"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -4915,7 +4915,7 @@ dependencies = [
 
 [[package]]
 name = "hotline-websearch"
-version = "0.50.0"
+version = "0.50.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -7898,9 +7898,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"

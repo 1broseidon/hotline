@@ -63,7 +63,8 @@ written at. It may also name:
   the voice bars are mid-swell;
 - `open`, the text of a thread line to open beside the tape;
 - `clicks`, what to press next, in order (a menu by its key's label, an entry
-  in it by its text);
+  in it by its text); a step with `seat` instead brings a line of what is
+  open, named by its text, to the top of its own scroll;
 - `clip`, an element to cut the shot to, with offsets, which leaves it a piece
   without a window frame;
 - `hide`, keys to leave out;
@@ -73,6 +74,11 @@ written at. It may also name:
   call key in the rail). The copy has no voice provider, so these are a stand-in:
   the script answers the window's `voice.status` itself and says this Mac hears
   speech.
+
+A shot that opens a teammate's menu goes last in `shots.json`: the menu's
+Model row asks the copy's desk what the teammate runs, which wakes its
+session, and a tape that hears from its session follows its newest line, so a
+later shot of that teammate would lose its place.
 
 `keys` at the top of `shots.json` names providers that get a placeholder key
 in the copy, so the window names their models from the bundled catalogue

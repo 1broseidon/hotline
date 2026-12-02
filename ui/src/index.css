@@ -883,7 +883,12 @@
 		font-weight: 500;
 		color: var(--ink-2);
 	}
-	.segment[aria-selected="true"] {
+	/* A tab says it is selected; one of a row of choices (a model's speeds,
+	 * its context sizes) says it is checked. Either is the pressed segment:
+	 * with only the first here, Standard, Fast and Ultrafast showed none of
+	 * them in use (owner 2026-12-02). */
+	.segment[aria-selected="true"],
+	.segment[aria-checked="true"] {
 		background: var(--pop);
 		color: var(--ink);
 		box-shadow:

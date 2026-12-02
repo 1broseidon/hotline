@@ -24,7 +24,8 @@
       ],
       "fromEnd": 0,
       "voice": true,
-      "top": "Yes, hand Kit"
+      "top": "Yes, hand Kit",
+      "above": 44
     },
     {
       "out": "../public/screens/proof-schedule.webp",
@@ -48,31 +49,6 @@
       "voice": true
     },
     {
-      "out": "../public/screens/proof-computer.webp",
-      "teammate": "Goldie",
-      "window": [
-        1200,
-        820
-      ],
-      "fromEnd": 0,
-      "computer": true,
-      "clicks": [
-        {
-          "selector": "button[aria-label^=\"Goldie: \"]"
-        },
-        {
-          "text": "Settings"
-        }
-      ],
-      "clip": {
-        "selector": "body",
-        "left": 885,
-        "top": 400,
-        "width": 312,
-        "height": 360
-      }
-    },
-    {
       "kind": "browser",
       "out": "../public/screens/browser-window.webp",
       "teammate": "Kit",
@@ -93,16 +69,17 @@
       "clip": {
         "selector": "body",
         "left": 376,
-        "top": 42,
+        "top": 44,
         "width": 708,
-        "height": 430
+        "height": 542
       },
       "rewrite": [
         {
           "find": " from the hotline house avatar but keep it to like poses or looks",
           "replace": "."
         }
-      ]
+      ],
+      "above": 44
     },
     {
       "out": "../public/screens/proof-call.webp",
@@ -135,6 +112,32 @@
       "call": {
         "phase": "speaking",
         "seconds": 83
+      }
+    },
+    {
+      "out": "../public/screens/proof-computer.webp",
+      "teammate": "Goldie",
+      "window": [
+        1200,
+        820
+      ],
+      "fromEnd": 0,
+      "computer": true,
+      "clicks": [
+        {
+          "selector": "button.menu-key"
+        },
+        {
+          "selector": "#conversation-menu button.menu-row:has-text(\"Settings\")"
+        },
+        {
+          "seat": "Permissions"
+        }
+      ],
+      "clip": {
+        "selector": "#conversation-menu",
+        "top": 40,
+        "height": 326
       }
     }
   ]

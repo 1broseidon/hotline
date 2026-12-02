@@ -74,7 +74,7 @@ impl Room {
     /// deleted.
     pub(super) fn sweep_threads(&self, now: i64) {
         // Silence detaches the voice, never the agent doing its work.
-        if let Some(voice) = lock(&self.voice).upgrade() {
+        if let Some(voice) = self.calls() {
             for (id, quiet_ms) in voice.quiet() {
                 if now - now_ms() + quiet_ms >= crate::thread::QUIET_MS {
                     voice.end_quiet(&id);

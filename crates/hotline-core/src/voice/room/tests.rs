@@ -436,6 +436,7 @@ mod front_calls;
 mod front_turns;
 mod handoffs;
 mod holds;
+mod lock_order;
 mod progress;
 mod streaming;
 mod text;

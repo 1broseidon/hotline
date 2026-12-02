@@ -268,7 +268,7 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
             return;
         }
         if let Some(origin) = &self.voice
-            && let Some(voice) = lock(&self.threads.room.voice).upgrade()
+            && let Some(voice) = self.threads.room.calls()
         {
             if kind == MessageKind::Thought {
                 voice.thinking_delta(self.seat.persona_id, origin);
@@ -314,7 +314,7 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
                 said: Some(said),
                 ..
             } = &event
-            && let Some(voice) = lock(&self.threads.room.voice).upgrade()
+            && let Some(voice) = self.threads.room.calls()
         {
             let running = matches!(
                 status,
@@ -365,7 +365,7 @@ impl<F: Fn() -> bool> Witness for Told<'_, F> {
             if let Some(origin) = &self.voice
                 && !origin.front
                 && !rest_of_reply
-                && let Some(voice) = lock(&room.voice).upgrade()
+                && let Some(voice) = room.calls()
             {
                 if spoken.is_some() && !self.with_call.contains(id) {
                     self.with_call.push(id.clone());
@@ -493,7 +493,7 @@ impl Threads<'_> {
             );
             if !failed
                 && let Some(origin) = &voice
-                && let Some(calls) = lock(&self.room.voice).upgrade()
+                && let Some(calls) = self.room.calls()
                 && !told.replies.is_empty()
             {
                 let spoken = told
@@ -518,7 +518,7 @@ impl Threads<'_> {
             }
         }
         if let Some(origin) = voice
-            && let Some(voice) = lock(&self.room.voice).upgrade()
+            && let Some(voice) = self.room.calls()
         {
             voice.turn_ended(told.seat.persona_id, &origin);
         }

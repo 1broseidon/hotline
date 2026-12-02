@@ -65,8 +65,8 @@ impl Room {
                     starter: super::returns::Starter::Command,
                     ..Wired::back(ended.text)
                 };
-                wire.voice = lock(&room.voice)
-                    .upgrade()
+                wire.voice = room
+                    .calls()
                     .and_then(|voice| voice.on_call(&session.persona_id));
                 room.dispatch(session, wire);
             }

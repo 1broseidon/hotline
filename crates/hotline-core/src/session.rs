@@ -1413,7 +1413,7 @@ impl Room {
         let name = self
             .persona(&session.persona_id)
             .map_or_else(|_| "Hotline".to_string(), |persona| persona.name);
-        if let Some(voice) = lock(&self.voice).upgrade()
+        if let Some(voice) = self.calls()
             && voice.delivery(
                 &session.persona_id,
                 &event_id,
@@ -1446,7 +1446,7 @@ impl Room {
             .persona(&session.persona_id)
             .map_or_else(|_| "Hotline".to_string(), |persona| persona.name);
         let origin = lock(&session.voice_origin).clone();
-        let said_on_a_call = lock(&self.voice).upgrade().is_some_and(|voice| {
+        let said_on_a_call = self.calls().is_some_and(|voice| {
             voice.delivery(
                 &session.persona_id,
                 &event_id,
@@ -1469,6 +1469,16 @@ impl Room {
     pub(crate) fn set_voice(&self, voice: &Arc<crate::voice::Calls>) {
         *lock(&self.voice) = Arc::downgrade(voice);
         self.push.set_voice(voice);
+    }
+
+    /// The desk's calls, while it has them: the one way the room reads its
+    /// `voice` slot. The slot's lock is let go as this returns, before
+    /// anything is asked of the calls. Starting a call writes the call's link
+    /// into the teammate's chat while the call list is held, and that write
+    /// reads this slot; a caller that held the slot while asking the calls
+    /// would leave the two waiting on each other for good.
+    pub(crate) fn calls(&self) -> Option<Arc<crate::voice::Calls>> {
+        lock(&self.voice).upgrade()
     }
 
     /// Keeps `spoken` as what a call to the teammate said for its reply
@@ -1643,7 +1653,7 @@ impl Room {
         }
         self.index(persona_id, event);
         if persona_id != "voice-dispatcher"
-            && let Some(voice) = lock(&self.voice).upgrade()
+            && let Some(voice) = self.calls()
         {
             voice.card(persona_id, event);
         }

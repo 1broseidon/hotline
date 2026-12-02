@@ -19,8 +19,7 @@ const SUMMARY_CURSOR: &str = "call-closing-note";
 
 impl Room {
     pub(super) fn call_instruction(&self, thread: &ThreadId) -> String {
-        lock(&self.voice)
-            .upgrade()
+        self.calls()
             .and_then(|calls| {
                 calls
                     .thread_origin(thread)
@@ -30,8 +29,7 @@ impl Room {
     }
 
     pub(crate) fn lead_call(&self, persona: &str, thread: &ThreadId) -> bool {
-        lock(&self.voice)
-            .upgrade()
+        self.calls()
             .is_some_and(|calls| calls.lead_call(persona, thread))
     }
 
@@ -129,9 +127,7 @@ impl Room {
     }
 
     pub(super) fn attached_voice(&self, thread: &ThreadId) -> Option<crate::voice::Origin> {
-        lock(&self.voice)
-            .upgrade()
-            .and_then(|voice| voice.thread_origin(thread))
+        self.calls().and_then(|voice| voice.thread_origin(thread))
     }
 
     /// Capture the turn at disconnection, before the asynchronous call log

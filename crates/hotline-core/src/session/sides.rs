@@ -1680,11 +1680,7 @@ impl Room {
         let voice = self.attached_voice(&side.thread);
         let interruption = voice
             .as_ref()
-            .and_then(|origin| {
-                lock(&self.voice)
-                    .upgrade()?
-                    .take_interruption(&origin.call_id)
-            })
+            .and_then(|origin| self.calls()?.take_interruption(&origin.call_id))
             .unwrap_or_default();
         let text = if voice.is_some() {
             format!(

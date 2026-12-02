@@ -185,7 +185,7 @@ impl Threads<'_> {
             event["kind"].as_str(),
             Some("human_action" | "credential_ask" | "passkey_ask" | "cookie_ask")
         ) && policy.surface.mirror_to_call
-            && let Some(voice) = super::lock(&self.room.voice).upgrade()
+            && let Some(voice) = self.room.calls()
         {
             voice.card(persona_id, &event);
         }
@@ -208,7 +208,7 @@ impl Threads<'_> {
                     self.push(persona_id, thread, &card);
                 }
                 if policy.surface.mirror_to_call
-                    && let Some(voice) = super::lock(&self.room.voice).upgrade()
+                    && let Some(voice) = self.room.calls()
                 {
                     voice.card(persona_id, &event);
                 }

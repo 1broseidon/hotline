@@ -119,23 +119,71 @@ impl Record {
     }
 }
 
+/// What a call's end has left to write on its thread, held apart from the
+/// call so that it is written after the call list is let go of: the line
+/// its front was still saying, then the end itself.
+pub(super) struct Closing {
+    record: Record,
+    line: Option<(String, String)>,
+    reason: VoiceEndReason,
+}
+
+impl Closing {
+    pub(super) fn write(self) {
+        if let Some((id, text)) = &self.line {
+            self.record.said(Speaker::Voice, id, text);
+        }
+        self.record.ended(Some(self.reason));
+    }
+}
+
 impl super::Call {
     /// Finalize live text before a boundary; unchanged text is never appended twice.
     pub(super) fn keep_front_speech(&mut self) {
-        if self.front.is_none() {
+        if self.record.is_none() {
             return;
         }
-        let Some(line) = self.speech_line.current_mut() else {
-            return;
-        };
-        if !line.recorded
-            && !line.text.is_empty()
+        if let Some((id, text)) = self.front_speech_to_keep()
             && let Some(record) = &self.record
         {
-            record.said(Speaker::Voice, &line.id, &line.text);
-            self.conversation.remember(&line.text);
-            line.recorded = true;
+            record.said(Speaker::Voice, &id, &text);
         }
+    }
+
+    /// The line a front is saying that its thread does not have yet, taken
+    /// as kept: remembered as said and marked as recorded.
+    fn front_speech_to_keep(&mut self) -> Option<(String, String)> {
+        // A call without a front keeps each line as it is said.
+        self.front.as_ref()?;
+        let line = self.speech_line.current_mut()?;
+        if line.recorded || line.text.is_empty() {
+            return None;
+        }
+        line.recorded = true;
+        let kept = (line.id.clone(), line.text.clone());
+        self.conversation.remember(&kept.1);
+        Some(kept)
+    }
+
+    /// Ends the call as [`super::Call::state`] does, but hands back what its
+    /// end writes on its thread instead of writing it, for a caller that
+    /// holds the call list ([`super::Calls::start_call`]).
+    pub(super) fn end_unwritten(&mut self, reason: VoiceEndReason) -> Option<Closing> {
+        if self.state == hotline_contract::VoiceState::Ended {
+            return None;
+        }
+        let line = self
+            .record
+            .is_some()
+            .then(|| self.front_speech_to_keep())
+            .flatten();
+        let record = self.record.take();
+        self.state(hotline_contract::VoiceState::Ended, Some(reason));
+        record.map(|record| Closing {
+            record,
+            line,
+            reason,
+        })
     }
 
     /// The call's speech was stopped: the cut notice, kept on its thread,

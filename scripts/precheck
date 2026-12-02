@@ -226,7 +226,10 @@ leg_linux_locked() {
   # and a dozen test binaries linking the speech engine at once get the
   # linker killed at this size, so cargo runs fewer jobs at a time instead.
   # PRECHECK_LINUX_CPUS, _MEMORY (GB) and _JOBS override the three.
-  # An init reaps what the tests kill; without one a killed child stays a
+  # The tests run under cargo test, not CI's nextest: the image has none, and a
+# process per binary catches what a process per test hides (a test that fails
+# beside another).
+# An init reaps what the tests kill; without one a killed child stays a
   # zombie, and the tests that check it is gone see it alive. The container
   # masks parts of /proc, which stops bubblewrap mounting its own; a runner
   # masks nothing, so neither does this. The sandbox tests are ignored on

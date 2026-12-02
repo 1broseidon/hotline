@@ -10,6 +10,15 @@ use hotline_support::log_file::{self, CAP};
 use std::process::{Command, Stdio};
 
 fn main() {
+    // cargo-nextest asks a test binary what it holds (`--list --format terse`,
+    // and again with `--ignored`), then runs each test by name. This one is a
+    // single test, which it names; asked to run, it runs.
+    if std::env::args().any(|arg| arg == "--list") {
+        if !std::env::args().any(|arg| arg == "--ignored") {
+            println!("log_file: test");
+        }
+        return;
+    }
     if let Some(root) = std::env::var_os("HOTLINE_LOG_TEST_CHILD") {
         let root = std::path::PathBuf::from(root);
         assert!(

@@ -279,6 +279,172 @@ fn a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all() {
     );
 }
 
+/// Windows' own package manager: a CLI under winget's packages is checked
+/// and updated by winget, by the id its folder names, never by the CLI's own
+/// updater, which refuses there and still exits 0.
+#[test]
+fn a_cli_installed_with_winget_is_winget_s_to_check_and_update() {
+    let world = Scripted::new().found("winget", "/Windows/winget.exe");
+    let packages = "/Users/me/AppData/Local/Microsoft/WinGet/Packages";
+    assert_eq!(
+        method_for(
+            &world,
+            "claude",
+            Path::new("/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe"),
+            Path::new(&format!(
+                "{packages}/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+            )),
+        ),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "Anthropic.ClaudeCode".into(),
+        }
+    );
+    // A link that could not be followed still says winget; the id is the one
+    // Claude Code is known to be published under.
+    let link = Path::new("/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe");
+    assert_eq!(
+        method_for(&world, "claude", link, link),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "Anthropic.ClaudeCode".into(),
+        }
+    );
+    // Another CLI's folder names its own id, whatever the command is called.
+    assert_eq!(
+        method_for(
+            &world,
+            "grok",
+            Path::new("/bin/grok"),
+            Path::new(&format!(
+                "{packages}/xAI.Grok_Microsoft.Winget.Source_8wekyb3d8bbwe/grok.exe"
+            )),
+        ),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "xAI.Grok".into(),
+        }
+    );
+    // A folder that names no id a command line could carry is not winget's
+    // to run, and neither is anything on a machine with no winget.
+    assert_eq!(
+        method_for(
+            &world,
+            "grok",
+            Path::new("/bin/grok"),
+            Path::new(&format!("{packages}/--source evil_x/grok.exe")),
+        ),
+        Method::Unknown
+    );
+    assert!(matches!(
+        method_for(
+            &Scripted::new(),
+            "claude",
+            link,
+            Path::new(&format!(
+                "{packages}/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+            )),
+        ),
+        Method::Own { .. }
+    ));
+}
+
+#[test]
+fn winget_s_newest_version_is_the_first_under_its_rule_in_any_language() {
+    assert_eq!(
+        winget_version(
+            "Found Claude Code [Anthropic.ClaudeCode]\nVersion\n-------\n2.1.333\n2.1.332\n"
+        ),
+        Some("2.1.333".into())
+    );
+    // A spinner's leftovers and a translated heading change nothing.
+    assert_eq!(
+        winget_version(
+            "   - \\ | \nGefunden Claude Code [Anthropic.ClaudeCode]\r\nVersion\r\n-------\r\n2.1.333\r\n"
+        ),
+        Some("2.1.333".into())
+    );
+    // A build that prints the manifest instead still has a Version line.
+    assert_eq!(
+        winget_version(
+            "Found Claude Code [Anthropic.ClaudeCode]\nVersion: 2.1.333\nPublisher: Anthropic\n"
+        ),
+        Some("2.1.333".into())
+    );
+    assert_eq!(
+        winget_version("No package found matching input criteria.\n"),
+        None
+    );
+}
+
+const WINGET_SHOW: &str = "/Windows/winget.exe show --id Anthropic.ClaudeCode --exact --versions --accept-source-agreements --disable-interactivity";
+const WINGET_UPGRADE: &str = "/Windows/winget.exe upgrade --id Anthropic.ClaudeCode --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
+
+fn winget_world() -> Scripted {
+    let links = "/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe";
+    Scripted::new()
+        .found("claude", links)
+        .found("winget", "/Windows/winget.exe")
+        .found("npm", "/nodejs/npm.cmd")
+        .link(
+            links,
+            "/Users/me/AppData/Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe",
+        )
+        .says(&format!("{links} --version"), Ok("2.1.318 (Claude Code)"))
+        .says(WINGET_SHOW, Ok("Found Claude Code [Anthropic.ClaudeCode]\nVersion\n-------\n2.1.333\n2.1.318\n"))
+        // npm is ahead of winget's source: it is not asked.
+        .says("/nodejs/npm.cmd view @anthropic-ai/claude-code version", Ok("2.1.334"))
+        .says(WINGET_UPGRADE, Ok("Successfully installed"))
+        .then_says(&format!("{links} --version"), "2.1.333 (Claude Code)")
+}
+
+/// The newest version is winget's, not npm's, which runs a version or two
+/// ahead of it: an install winget has brought up to date is up to date.
+#[tokio::test]
+async fn a_winget_install_is_checked_against_winget_and_updated_by_it() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(winget_world());
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    assert_eq!(checked.harnesses[0].version.as_deref(), Some("2.1.318"));
+    assert_eq!(checked.harnesses[0].latest.as_deref(), Some("2.1.333"));
+
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
+    let ran = world.ran();
+    assert!(ran.contains(&WINGET_UPGRADE.to_string()), "{ran:?}");
+    assert!(
+        !ran.iter().any(|line| line.ends_with("claude.exe update")),
+        "{ran:?}"
+    );
+    assert!(!ran.iter().any(|line| line.contains("npm.cmd")), "{ran:?}");
+    assert_eq!(done.state, HarnessUpdateState::Updated);
+    assert_eq!(done.version.as_deref(), Some("2.1.333"));
+    assert!(!done.can_update, "winget has nothing newer");
+}
+
+/// A step that exits 0 and leaves the version where it was has not updated
+/// anything, and the desk says so.
+#[tokio::test]
+async fn an_update_that_exits_cleanly_and_changes_nothing_is_not_called_updated() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(claude_world());
+    // The install says it worked; the version afterwards is the one before.
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
+    assert_eq!(failed.state, HarnessUpdateState::Failed);
+    assert_eq!(
+        failed.detail.as_deref(),
+        Some("Updating claude-acp changed nothing: it is still 2.1.3.")
+    );
+    assert_eq!(failed.version.as_deref(), Some("2.1.3"));
+    assert!(failed.can_update, "still behind, so the button stays");
+}
+
 #[test]
 fn an_npm_package_whose_npm_is_not_beside_it_is_not_given_another() {
     let world = Scripted::new().file("/usr/bin/npm");

@@ -10,7 +10,11 @@
 //! - A CLI under an npm prefix (`…/lib/node_modules/<package>`) is checked
 //!   with that prefix's own `npm view` and updated with its `npm install -g`.
 //!   One under a Homebrew `Cellar` or `Caskroom` is checked with `brew info`
-//!   and updated with `brew upgrade`. A mise shim is followed to the real
+//!   and updated with `brew upgrade`. One under winget's packages on Windows
+//!   is checked with `winget show --versions` and updated with `winget
+//!   upgrade`, by the id its folder names: winget's source trails npm, and a
+//!   CLI told to update itself there refuses and still exits 0. A mise shim
+//!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
 //!   has one (`claude update`, `cursor-agent update`, `opencode upgrade`),
 //!   and compared with the npm package it is published as when there is one.
@@ -20,6 +24,9 @@
 //!   into npm's cache now, so that start does not wait on the download.
 //! - A fetched release is behind when the catalogue names one not on disk
 //!   while an older one is; an update downloads it ([`registry::install`]).
+//!
+//! An update that ran cleanly and left a part at the version it had is said
+//! to have changed nothing, not to have updated.
 //!
 //! A running session keeps the version it started with. Its teammate gets
 //! the new one at its next start, and the screen says so.
@@ -46,6 +53,10 @@ const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("cursor-agent", &["update"]),
     ("opencode", &["upgrade"]),
 ];
+
+/// The winget id a CLI is published under, for an install whose link into
+/// winget's packages could not be followed to the folder that names it.
+const WINGET_IDS: &[(&str, &str)] = &[("claude", "Anthropic.ClaudeCode")];
 
 /// The npm package a CLI is published as, to read its newest version from
 /// when it was installed some other way.
@@ -306,6 +317,14 @@ pub(crate) enum Method {
         name: String,
         cask: bool,
     },
+    /// Installed with Windows' own package manager. A CLI's own updater
+    /// refuses there ("managed by winget") and still exits 0, and winget's
+    /// source trails npm by a version or two, so both the newest version and
+    /// the update are winget's.
+    Winget {
+        winget: PathBuf,
+        id: String,
+    },
     Own {
         command: PathBuf,
         args: Vec<String>,
@@ -370,6 +389,39 @@ pub(crate) fn method_for(world: &dyn World, command: &str, found: &Path, real: &
             }
         }
     }
+    // winget keeps a package under `…/WinGet/Packages/<id>_<source>/`, with
+    // a link to its program in `…/WinGet/Links`. The folder names the id; a
+    // link that could not be followed still says winget, and the id is then
+    // the one the CLI is known to be published under.
+    let under_winget = |folder: &str| {
+        parts.windows(2).position(|pair| {
+            pair[0].eq_ignore_ascii_case("WinGet") && pair[1].eq_ignore_ascii_case(folder)
+        })
+    };
+    let winget_id = under_winget("Packages")
+        .and_then(|at| parts.get(at + 2))
+        .and_then(|folder| folder.split('_').next())
+        .filter(|id| winget_id_ok(id))
+        .map(str::to_string)
+        .or_else(|| {
+            let linked = found
+                .components()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| {
+                    pair[0].as_os_str().eq_ignore_ascii_case("WinGet")
+                        && pair[1].as_os_str().eq_ignore_ascii_case("Links")
+                });
+            (linked || under_winget("Links").is_some())
+                .then(|| WINGET_IDS.iter().find(|(name, _)| *name == command))
+                .flatten()
+                .map(|(_, id)| (*id).to_string())
+        });
+    if let Some(id) = winget_id
+        && let Some(winget) = world.which("winget")
+    {
+        return Method::Winget { winget, id };
+    }
     OWN_UPDATERS
         .iter()
         .find(|(name, _)| *name == command)
@@ -377,6 +429,34 @@ pub(crate) fn method_for(world: &dyn World, command: &str, found: &Path, real: &
             command: found.to_path_buf(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
         })
+}
+
+/// A winget package id as it may stand on a command line: `Publisher.Name`,
+/// letters, digits, dots, dashes and plus signs, never an option.
+fn winget_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.contains('.')
+        && !id.starts_with('-')
+        && id
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '+'))
+}
+
+/// The newest version `winget show --versions` lists: the first line under
+/// the rule of dashes, the same in every language Windows speaks. A build
+/// that lists none falls back to a `Version: 1.2.3` line.
+fn winget_version(said: &str) -> Option<String> {
+    let mut lines = said.lines().map(str::trim);
+    if lines.any(|line| line.len() >= 3 && line.chars().all(|letter| letter == '-'))
+        && let Some(version) = lines.find(|line| !line.is_empty()).and_then(version_in)
+    {
+        return Some(version);
+    }
+    said.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(label, _)| label.trim().eq_ignore_ascii_case("version"))
+        .and_then(|(_, version)| version_in(version))
 }
 
 /// Whether `path` is a mise shim, which is not the command but mise itself.
@@ -431,6 +511,23 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
                 .ok()
                 .and_then(|said| brew_version(&said, *cask))
         }
+        Method::Winget { winget, id } => world
+            .run(
+                winget,
+                &args(&[
+                    "show",
+                    "--id",
+                    id,
+                    "--exact",
+                    "--versions",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ]),
+                CHECK_TIMEOUT,
+            )
+            .await
+            .ok()
+            .and_then(|said| winget_version(&said)),
         Method::Own { .. } | Method::Unknown => match (
             PUBLISHED_AS.iter().find(|(name, _)| *name == command),
             world.which("npm"),
@@ -456,6 +553,19 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
                 args: words,
             })
         }
+        Method::Winget { winget, id } => Some(Step::Run {
+            program: winget,
+            args: args(&[
+                "upgrade",
+                "--id",
+                &id,
+                "--exact",
+                "--silent",
+                "--accept-source-agreements",
+                "--accept-package-agreements",
+                "--disable-interactivity",
+            ]),
+        }),
         Method::Own { command, args } => Some(Step::Run {
             program: command,
             args,
@@ -761,6 +871,7 @@ impl Updates {
         root: &Path,
         backend_id: &str,
     ) -> Result<HarnessUpdate, String> {
+        let before: Vec<Part>;
         let (harness, steps) = {
             let mut state = lock(&self.state);
             let Some((harness, entry)) = state
@@ -785,6 +896,7 @@ impl Updates {
             if !fold(&parts).can_update {
                 return Err(format!("{} has nothing to update.", harness.name));
             }
+            before = parts.clone();
             let steps: Vec<Step> = parts
                 .iter()
                 .filter(|part| part.behind || !part.known())
@@ -808,7 +920,32 @@ impl Updates {
             }
         }
         let parts = parts_of(world.as_ref(), root, &harness).await;
-        let entry = if let Some(error) = failure {
+        // A step that exits 0 has not thereby updated anything: a CLI told to
+        // update itself under a package manager says so and exits 0 (Claude
+        // Code under winget, 2026-12-01). A part that was behind, ran its
+        // step and reads the same version as before did not move, and saying
+        // "updated" over the old version would be a lie.
+        let unmoved = failure.is_none().then(|| {
+            before.iter().find_map(|was| {
+                let now = parts.iter().find(|part| part.kind == was.kind)?;
+                (was.behind
+                    && was.step.is_some()
+                    && now.behind
+                    && now.installed.is_some()
+                    && now.installed == was.installed)
+                    .then(|| now.installed.clone())
+                    .flatten()
+            })
+        });
+        let entry = if let Some(Some(version)) = unmoved {
+            Entry::Failed {
+                parts,
+                reason: format!(
+                    "Updating {} changed nothing: it is still {version}.",
+                    harness.name
+                ),
+            }
+        } else if let Some(error) = failure {
             Entry::Failed {
                 parts,
                 reason: format!(

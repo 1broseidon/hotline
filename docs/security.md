@@ -2955,9 +2955,13 @@ directory, granted to it as one more read-only extra folder.
 - **Enforcement:** the command that updates a part is read off where that
   part really lives, never guessed: the npm beside the npm prefix the CLI is
   installed under (`npm install -g <package>@latest`), the `brew` of the
-  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`), or
+  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`),
+  the `winget` on PATH for a CLI under winget's packages on Windows
+  (`winget upgrade --id <id> --exact`, the id read from the package's folder
+  and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
-  `opencode upgrade`). An npm package with no npm beside it is given no
+  `opencode upgrade`). A step that exits cleanly but leaves the version
+  where it was is reported as having changed nothing. An npm package with no npm beside it is given no
   other. An adapter is fetched into npm's cache (`npm cache add`) at the
   exact pinned version its launch runs, which passed the package checks in
   the registry section above; a release goes through the registry install

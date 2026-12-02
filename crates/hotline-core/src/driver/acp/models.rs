@@ -426,7 +426,7 @@ async fn look(
 ) -> Result<BackendOffer, Missed> {
     let folder = paths::acp_look_dir(root, backend_id);
     std::fs::create_dir_all(&folder).map_err(|error| Missed::Failed(error.to_string()))?;
-    let mut command = tokio::process::Command::new(&launch.command);
+    let mut command = crate::process::command(&launch.command);
     command
         .args(&launch.args)
         .envs(launch.env.iter().cloned())

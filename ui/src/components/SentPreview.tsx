@@ -16,6 +16,13 @@ const DOCUMENT_BYTES = 2 * 1024 * 1024;
 /** The most rows a table file is drawn with; past it, it reads as text a page at a time. */
 const TABLE_ROWS = 5000;
 
+/**
+ * The most cells a table file is drawn with, counting each row as wide as the
+ * widest; past it, it reads as text a page at a time. Rows alone do not bound
+ * it: one very wide row makes every short row under it that wide.
+ */
+const TABLE_CELLS = 100_000;
+
 /** A markdown file, by its type or its name's ending. */
 export function isMarkdown(file: Pick<Attachment, "name" | "mimeType">): boolean {
 	return file.mimeType === "text/markdown" || /\.(md|markdown|mdown|mkd)$/i.test(file.name);
@@ -117,7 +124,7 @@ export function SentPreview({ sent, actions, onClose }: { sent: Sent; actions: R
 /**
  * The whole file read, then rendered: as a table when it has a separator,
  * else as a markdown document. A file that is not UTF-8, or a table of more
- * than `TABLE_ROWS` rows, goes to the text view.
+ * than `TABLE_ROWS` rows or `TABLE_CELLS` cells, goes to the text view.
  */
 function DocumentPage({ sent, separator, onShape, onUnreadable }: { sent: Sent; separator: "," | "\t" | null; onShape(shape: Shape): void; onUnreadable(): void }) {
 	const { personaId, eventId, index } = sent;
@@ -153,7 +160,9 @@ function DocumentPage({ sent, separator, onShape, onUnreadable }: { sent: Sent; 
 			if (separator === null) return setDrawn({ markdown: text });
 			const table = parseDelimited(text, separator);
 			if (table.length === 0 || table.length - 1 > TABLE_ROWS) return onUnreadable();
-			onShape({ rows: table.length - 1, columns: Math.max(...table.map((row) => row.length)) });
+			const columns = table.reduce((widest, row) => Math.max(widest, row.length), 0);
+			if (table.length * columns > TABLE_CELLS) return onUnreadable();
+			onShape({ rows: table.length - 1, columns });
 			setDrawn({ table });
 		})().catch((failure: unknown) => {
 			if (!gone) setError(failure instanceof Error ? failure.message : String(failure));

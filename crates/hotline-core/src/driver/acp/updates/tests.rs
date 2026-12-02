@@ -16,6 +16,14 @@ pub(crate) struct Scripted {
     ran: Mutex<Vec<String>>,
     /// Held before any update step runs, when set.
     gate: Option<Arc<Semaphore>>,
+    /// A machine that cannot replace a running program's file: Windows.
+    locks: bool,
+    /// What winget's packages folder holds, by command.
+    winget: HashMap<String, PathBuf>,
+    /// Answers taken one per run, before the standing ones, by command line.
+    in_turn: Mutex<HashMap<String, std::collections::VecDeque<Result<String, String>>>>,
+    /// Each wait, in order.
+    waits: Mutex<Vec<Duration>>,
 }
 
 impl Scripted {
@@ -45,12 +53,35 @@ impl Scripted {
         lock(&self.after_update).insert(line.into(), Ok(said.into()));
         self
     }
-    fn gated(mut self, gate: Arc<Semaphore>) -> Self {
+    pub(crate) fn gated(mut self, gate: Arc<Semaphore>) -> Self {
         self.gate = Some(gate);
+        self
+    }
+    /// A machine that cannot replace a running program's file: Windows.
+    pub(crate) fn locking(mut self) -> Self {
+        self.locks = true;
+        self
+    }
+    pub(crate) fn in_winget(mut self, command: &str, at: &str) -> Self {
+        self.winget.insert(command.into(), at.into());
+        self
+    }
+    /// What `line` says each time it runs, in order, before what it says
+    /// after that.
+    pub(crate) fn says_in_turn(self, line: &str, said: &[Result<&str, &str>]) -> Self {
+        lock(&self.in_turn).insert(
+            line.into(),
+            said.iter()
+                .map(|said| said.map(str::to_string).map_err(str::to_string))
+                .collect(),
+        );
         self
     }
     pub(crate) fn ran(&self) -> Vec<String> {
         lock(&self.ran).clone()
+    }
+    pub(crate) fn waits(&self) -> Vec<Duration> {
+        lock(&self.waits).clone()
     }
 }
 
@@ -94,6 +125,12 @@ impl World for Scripted {
             let after = std::mem::take(&mut *lock(&self.after_update));
             lock(&self.answers).extend(after);
         }
+        if let Some(said) = lock(&self.in_turn)
+            .get_mut(&line)
+            .and_then(std::collections::VecDeque::pop_front)
+        {
+            return said;
+        }
         lock(&self.answers)
             .get(&line)
             .cloned()
@@ -103,6 +140,15 @@ impl World for Scripted {
     async fn fetch_release(&self, _: &Path, _: &str) -> Result<(), String> {
         lock(&self.ran).push("fetch release".into());
         Ok(())
+    }
+    fn locks_running_programs(&self) -> bool {
+        self.locks
+    }
+    fn winget_program(&self, command: &str) -> Option<PathBuf> {
+        self.winget.get(command).cloned()
+    }
+    async fn wait(&self, how_long: Duration) {
+        lock(&self.waits).push(how_long);
     }
 }
 
@@ -277,6 +323,212 @@ fn a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all() {
         Method::Unknown,
         "no package manager is guessed"
     );
+}
+
+/// Windows' own package manager: a CLI under winget's packages is checked
+/// and updated by winget, by the id its folder names, never by the CLI's own
+/// updater, which refuses there and still exits 0.
+#[test]
+fn a_cli_installed_with_winget_is_winget_s_to_check_and_update() {
+    let world = Scripted::new().found("winget", "/Windows/winget.exe");
+    let packages = "/Users/me/AppData/Local/Microsoft/WinGet/Packages";
+    assert_eq!(
+        method_for(
+            &world,
+            "claude",
+            Path::new("/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe"),
+            Path::new(&format!(
+                "{packages}/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+            )),
+        ),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "Anthropic.ClaudeCode".into(),
+        }
+    );
+    // A link that could not be followed still says winget; the id is the one
+    // Claude Code is known to be published under.
+    let link = Path::new("/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe");
+    assert_eq!(
+        method_for(&world, "claude", link, link),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "Anthropic.ClaudeCode".into(),
+        }
+    );
+    // Another CLI's folder names its own id, whatever the command is called.
+    assert_eq!(
+        method_for(
+            &world,
+            "grok",
+            Path::new("/bin/grok"),
+            Path::new(&format!(
+                "{packages}/xAI.Grok_Microsoft.Winget.Source_8wekyb3d8bbwe/grok.exe"
+            )),
+        ),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "xAI.Grok".into(),
+        }
+    );
+    // A folder that names no id a command line could carry is not winget's
+    // to run, and neither is anything on a machine with no winget.
+    assert_eq!(
+        method_for(
+            &world,
+            "grok",
+            Path::new("/bin/grok"),
+            Path::new(&format!("{packages}/--source evil_x/grok.exe")),
+        ),
+        Method::Unknown
+    );
+    assert!(matches!(
+        method_for(
+            &Scripted::new(),
+            "claude",
+            link,
+            Path::new(&format!(
+                "{packages}/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+            )),
+        ),
+        Method::Own { .. }
+    ));
+}
+
+#[test]
+fn winget_s_newest_version_is_the_first_under_its_rule_in_any_language() {
+    assert_eq!(
+        winget_version(
+            "Found Claude Code [Anthropic.ClaudeCode]\nVersion\n-------\n2.1.333\n2.1.332\n"
+        ),
+        Some("2.1.333".into())
+    );
+    // A spinner's leftovers and a translated heading change nothing.
+    assert_eq!(
+        winget_version(
+            "   - \\ | \nGefunden Claude Code [Anthropic.ClaudeCode]\r\nVersion\r\n-------\r\n2.1.333\r\n"
+        ),
+        Some("2.1.333".into())
+    );
+    // A build that prints the manifest instead still has a Version line.
+    assert_eq!(
+        winget_version(
+            "Found Claude Code [Anthropic.ClaudeCode]\nVersion: 2.1.333\nPublisher: Anthropic\n"
+        ),
+        Some("2.1.333".into())
+    );
+    assert_eq!(
+        winget_version("No package found matching input criteria.\n"),
+        None
+    );
+}
+
+const WINGET_SHOW: &str = "/Windows/winget.exe show --id Anthropic.ClaudeCode --exact --versions --accept-source-agreements --disable-interactivity";
+const WINGET_UPGRADE: &str = "/Windows/winget.exe upgrade --id Anthropic.ClaudeCode --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
+
+fn winget_world() -> Scripted {
+    let links = "/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe";
+    Scripted::new()
+        .found("claude", links)
+        .found("winget", "/Windows/winget.exe")
+        .found("npm", "/nodejs/npm.cmd")
+        .link(
+            links,
+            "/Users/me/AppData/Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe",
+        )
+        .says(&format!("{links} --version"), Ok("2.1.318 (Claude Code)"))
+        .says(WINGET_SHOW, Ok("Found Claude Code [Anthropic.ClaudeCode]\nVersion\n-------\n2.1.333\n2.1.318\n"))
+        // npm is ahead of winget's source: it is not asked.
+        .says("/nodejs/npm.cmd view @anthropic-ai/claude-code version", Ok("2.1.334"))
+        .says(WINGET_UPGRADE, Ok("Successfully installed"))
+        .then_says(&format!("{links} --version"), "2.1.333 (Claude Code)")
+}
+
+/// The newest version is winget's, not npm's, which runs a version or two
+/// ahead of it: an install winget has brought up to date is up to date.
+#[tokio::test]
+async fn a_winget_install_is_checked_against_winget_and_updated_by_it() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(winget_world());
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    assert_eq!(checked.harnesses[0].version.as_deref(), Some("2.1.318"));
+    assert_eq!(checked.harnesses[0].latest.as_deref(), Some("2.1.333"));
+
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
+    let ran = world.ran();
+    assert!(ran.contains(&WINGET_UPGRADE.to_string()), "{ran:?}");
+    assert!(
+        !ran.iter().any(|line| line.ends_with("claude.exe update")),
+        "{ran:?}"
+    );
+    assert!(!ran.iter().any(|line| line.contains("npm.cmd")), "{ran:?}");
+    assert_eq!(done.state, HarnessUpdateState::Updated);
+    assert_eq!(done.version.as_deref(), Some("2.1.333"));
+    assert!(!done.can_update, "winget has nothing newer");
+}
+
+/// An adapter's version is the one its last start ran, so fetching the new
+/// pin cannot move it: that is an update done, which the next start picks
+/// up, not one that "changed nothing" (Claude Code on Ubuntu, 2026-12-02).
+#[tokio::test]
+async fn an_adapter_fetched_for_the_next_start_is_updated_not_unmoved() {
+    let root = tempfile::tempdir().unwrap();
+    mark_started(
+        root.path(),
+        &Launch {
+            command: "/opt/node/bin/npx".into(),
+            args: vec![
+                "-y".into(),
+                "@agentclientprotocol/claude-agent-acp@0.113.0".into(),
+            ],
+            env: vec![],
+        },
+        true,
+    );
+    let spec = "@agentclientprotocol/claude-agent-acp@0.114.0";
+    let world = Arc::new(
+        Scripted::new()
+            .found("npx", "/opt/node/bin/npx")
+            .file("/opt/node/bin/npm")
+            .says(&format!("/opt/node/bin/npm cache add {spec}"), Ok("")),
+    );
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", None, Some(spec))]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
+    assert!(
+        world
+            .ran()
+            .contains(&format!("/opt/node/bin/npm cache add {spec}")),
+        "{:?}",
+        world.ran()
+    );
+    assert_eq!(done.state, HarnessUpdateState::Updated, "{:?}", done.detail);
+}
+
+/// A step that exits 0 and leaves the version where it was has not updated
+/// anything, and the desk says so.
+#[tokio::test]
+async fn an_update_that_exits_cleanly_and_changes_nothing_is_not_called_updated() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(claude_world());
+    // The install says it worked; the version afterwards is the one before.
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
+    assert_eq!(failed.state, HarnessUpdateState::Failed);
+    assert_eq!(
+        failed.detail.as_deref(),
+        Some("Updating claude-acp changed nothing: it is still 2.1.3.")
+    );
+    assert_eq!(failed.version.as_deref(), Some("2.1.3"));
+    assert!(failed.can_update, "still behind, so the button stays");
 }
 
 #[test]
@@ -518,68 +770,176 @@ async fn a_check_is_due_every_six_hours_and_not_while_one_runs() {
     assert!(updates.due(1_000 + CHECK_EVERY_MS));
 }
 
-/// The harness check flashed a console window on Windows for every `npm view`
-/// and `--version` it ran, because its spawn skipped the helper every other
-/// one goes through. Windows cannot build here, so this reads the source: a
-/// file in the core that starts a process names the helper, or is one whose
-/// spawns only build on Unix.
+// -- Windows: a file in use, and winget without its link ------------------------
+
+const IN_USE_REASON: &str = "claude-acp is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.";
+
 #[test]
-fn every_process_the_core_starts_opens_no_console_window_on_windows() {
-    const UNIX_ONLY: &[&str] = &[
-        // The browser helper module is `#[cfg(unix)]`.
-        "browser/helper.rs",
-        // Only the Unix cookie read launches a browser.
-        "computer/cookies.rs",
-        // `#[cfg(all(test, unix))]`.
-        "computer/fixtures.rs",
-    ];
-    fn starts_a_process(text: &str) -> bool {
-        text.match_indices("Command::new(").any(|(at, _)| {
-            !text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_')
-        })
+fn a_file_in_use_is_known_by_windows_winget_s_and_npm_s_words() {
+    for said in [
+        "0x80070005 : Access is denied.",
+        "The process cannot access the file because it is being used by another process.",
+        "Application is currently running. Exit the application then try again.",
+        "winget.exe exited with exit code: 0x8A150103",
+        "EBUSY: resource busy or locked, rename 'C:\\nodejs\\node_modules\\x'",
+    ] {
+        assert!(in_use(said), "{said}");
     }
-    fn check(src: &Path, path: &Path, missing: &mut Vec<String>) {
-        let name = path.file_name().unwrap().to_string_lossy();
-        if name == "tests" || name == "tests.rs" {
-            return;
-        }
-        if path.is_dir() {
-            for entry in std::fs::read_dir(path).unwrap() {
-                check(src, &entry.unwrap().path(), missing);
-            }
-            return;
-        }
-        if !name.ends_with(".rs") {
-            return;
-        }
-        let relative = path
-            .strip_prefix(src)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
-        let text = std::fs::read_to_string(path).unwrap();
-        if starts_a_process(&text)
-            && !UNIX_ONLY.contains(&relative.as_str())
-            && !text.contains("process_windows::quiet(")
-            && !text.contains("process_windows::prepare(")
-        {
-            missing.push(relative);
-        }
+    for said in [
+        "No package found matching input criteria.",
+        "EACCES: permission denied, rename '/opt/node/lib/node_modules/@anthropic-ai'",
+        "winget.exe did not finish in time",
+    ] {
+        assert!(!in_use(said), "{said}");
     }
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut missing = Vec::new();
-    check(&src, &src, &mut missing);
-    assert!(
-        missing.is_empty(),
-        "these start a process without process_windows::quiet or prepare: {missing:?}"
+}
+
+/// A desk helper that runs the CLI for a moment holds its file: the step is
+/// tried again a few seconds later, and the second try replaces it.
+#[tokio::test]
+async fn on_windows_a_cli_in_use_for_a_moment_is_tried_again_and_updated() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(
+        winget_world()
+            .locking()
+            .says_in_turn(WINGET_UPGRADE, &[Err("0x80070005 : Access is denied.")]),
     );
-    // The check itself, by name, so the guard above cannot pass on a file
-    // that names the helper somewhere else.
-    let source = include_str!("../updates.rs");
-    let run = &source[source.find("impl World for System").unwrap()..];
-    let run = &run[..run.find("fn shown(").unwrap()];
-    assert!(run.contains("crate::process_windows::quiet(&mut command);"));
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    updates.check_seeded(root.path(), 1).await;
+    let done = updates.update(root.path(), "claude-acp").await.unwrap();
+    let upgrades = world
+        .ran()
+        .iter()
+        .filter(|line| *line == WINGET_UPGRADE)
+        .count();
+    assert_eq!(upgrades, 2, "{:?}", world.ran());
+    assert_eq!(world.waits(), [IN_USE_WAIT]);
+    assert_eq!(done.state, HarnessUpdateState::Updated);
+    assert_eq!(done.version.as_deref(), Some("2.1.333"));
+}
+
+/// Still in use after three tries: the person is told what to do, in a
+/// sentence, and can press Update again.
+#[tokio::test]
+async fn on_windows_a_cli_in_use_three_times_says_what_to_do() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(winget_world().locking().says(
+        WINGET_UPGRADE,
+        Err("The process cannot access the file because it is being used by another process."),
+    ));
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
+    let upgrades = world
+        .ran()
+        .iter()
+        .filter(|line| *line == WINGET_UPGRADE)
+        .count();
+    assert_eq!(upgrades, IN_USE_TRIES);
+    assert_eq!(world.waits(), [IN_USE_WAIT, IN_USE_WAIT]);
+    assert_eq!(failed.state, HarnessUpdateState::Failed);
+    assert_eq!(failed.detail.as_deref(), Some(IN_USE_REASON));
+    assert!(failed.can_update);
+}
+
+/// Any other failure is said as it was, at once: only a file in use is
+/// waited on.
+#[tokio::test]
+async fn on_windows_a_failure_that_is_not_a_file_in_use_is_not_tried_again() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(
+        winget_world()
+            .locking()
+            .says(WINGET_UPGRADE, Err("No applicable update found.")),
+    );
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("claude-acp", Some("claude"), None)]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "claude-acp").await.unwrap();
+    assert_eq!(
+        world
+            .ran()
+            .iter()
+            .filter(|line| *line == WINGET_UPGRADE)
+            .count(),
+        1
+    );
+    assert_eq!(world.waits(), Vec::<Duration>::new());
+    assert_eq!(
+        failed.detail.as_deref(),
+        Some("Updating claude-acp failed: No applicable update found.")
+    );
+}
+
+/// winget's link is not on PATH, and the program is in its packages folder:
+/// the CLI is found there, read and updated by winget.
+#[tokio::test]
+async fn a_winget_install_whose_link_is_missing_is_found_in_its_packages() {
+    let program = "/Users/me/AppData/Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe";
+    let world = Scripted::new()
+        .in_winget("claude", program)
+        .found("winget", "/Windows/winget.exe")
+        .says(&format!("{program} --version"), Ok("2.1.318 (Claude Code)"))
+        .says(
+            WINGET_SHOW,
+            Ok("Found Claude Code [Anthropic.ClaudeCode]\nVersion\n-------\n2.1.333\n"),
+        );
+    let part = cli_part(&world, "claude").await;
+    assert_eq!(part.installed.as_deref(), Some("2.1.318"));
+    assert_eq!(part.latest.as_deref(), Some("2.1.333"));
+    assert!(part.behind);
+    let Some(Step::Run { program, args }) = &part.step else {
+        panic!("no step: {part:?}");
+    };
+    assert_eq!(line(program, args), WINGET_UPGRADE);
+    // Off Windows, or with nothing there, there is no CLI.
+    assert_eq!(cli_part(&Scripted::new(), "claude").await.installed, None);
+}
+
+#[test]
+fn winget_s_packages_folder_answers_the_program_of_the_id_it_names() {
+    let packages = tempfile::tempdir().unwrap();
+    let put = |folder: &str, file: &str| {
+        let dir = packages.path().join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), b"").unwrap();
+    };
+    assert_eq!(registry::winget_program_in(packages.path(), "claude"), None);
+    put("Anthropic.ClaudeCode_a_first", "claude.exe");
+    put("Anthropic.ClaudeCode_b_second", "claude.exe");
+    put("Anthropic.ClaudeCode_zz_empty", "readme.txt");
+    put("Other.ClaudeCode_x", "claude.exe");
+    assert_eq!(
+        registry::winget_program_in(packages.path(), "claude"),
+        Some(
+            packages
+                .path()
+                .join("Anthropic.ClaudeCode_b_second")
+                .join("claude.exe")
+        ),
+        "without winget's own source, the last by name of those that hold it"
+    );
+    put(
+        "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        "claude.exe",
+    );
+    assert_eq!(
+        registry::winget_program_in(packages.path(), "claude"),
+        Some(
+            packages
+                .path()
+                .join("Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe")
+                .join("claude.exe")
+        ),
+        "winget's own source first: the one `winget upgrade` replaces"
+    );
+    assert_eq!(
+        registry::winget_program_in(packages.path(), "codex"),
+        None,
+        "no id is known for it"
+    );
 }

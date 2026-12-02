@@ -48,14 +48,14 @@ export function PlanGauge({
 	const main = meters[0]!;
 	const reset = main.resetsAt === undefined || main.resetsAt <= now ? undefined : resetText(main.resetsAt, now);
 	return (
-		<div className="plan-foot" role="group" aria-label="Plan usage">
+		<section className="plan-foot" aria-label="Plan usage">
 			<div className="plan-meters">
 				{meters.map((window) => (
 					<Meter key={window.kind} window={window} now={now} />
 				))}
 			</div>
 			{reset !== undefined && <p className="plan-told">{`${reset[0]!.toUpperCase()}${reset.slice(1)}`}</p>}
-		</div>
+		</section>
 	);
 }
 

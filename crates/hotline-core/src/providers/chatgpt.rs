@@ -136,14 +136,12 @@ fn release(line: &str) -> Option<(u64, u64, u64)> {
 /// What `codex --version` says, when Codex is on PATH and answers in time.
 async fn installed_codex_version() -> Option<String> {
     let codex = crate::driver::acp::registry::which("codex")?;
-    let mut command = tokio::process::Command::new(codex);
+    let mut command = crate::process::command(codex);
     command
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    crate::process_windows::quiet(&mut command);
     let output = tokio::time::timeout(VERSION_TIMEOUT, command.output())
         .await
         .ok()?

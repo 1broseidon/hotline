@@ -1,4 +1,6 @@
 //! A scripted voice client uses the same door as the desktop.
+#![allow(clippy::disallowed_methods, reason = "tests start processes freely")]
+
 mod common;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

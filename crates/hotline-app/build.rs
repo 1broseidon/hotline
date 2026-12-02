@@ -70,6 +70,10 @@ fn main() {
 /// so the Swift in `macos/speech` is compiled here into a static library the
 /// crate links (`src/speech.rs` calls its C entry points). The Swift runtime
 /// itself is the system's, in `/usr/lib/swift` on every macOS this app runs on.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a build script runs on the machine building the app, never in it"
+)]
 fn build_speech() {
     use std::path::PathBuf;
     use std::process::Command;

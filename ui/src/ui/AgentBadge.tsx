@@ -22,21 +22,3 @@ export function AgentBadge({ entry, size }: { entry: RosterEntry; /** The mark's
 		</span>
 	);
 }
-
-/** The names everyone knows the agents by, by their backend's id, as the marks are (ui/Mark.tsx harnessMark). */
-const NAMES: [string, string][] = [
-	["hotline", "Hotline Agent"],
-	["claude", "Claude Code"],
-	["codex", "Codex"],
-	["gemini", "Gemini CLI"],
-	["antigravity", "Antigravity"],
-	["cursor", "Cursor"],
-	["grok", "Grok Build"],
-	["muse", "Muse Code"],
-];
-
-/** The agent's name for the badge's tooltip. */
-export function agentName(backendId: string): string {
-	const said = backendId.toLowerCase();
-	return NAMES.find(([prefix]) => said.startsWith(prefix))?.[1] ?? backendId;
-}

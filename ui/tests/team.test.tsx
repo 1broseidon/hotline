@@ -111,6 +111,65 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 	}
 });
 
+test("a teammate of another desk has its picture read from that desk, not the one on screen", async () => {
+	const { teardown } = installDom();
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { spyOn } = await import("bun:test");
+	const { Rail } = await import("../src/components/Rail");
+	const { forgetAvatars } = await import("../src/avatars");
+	const { replaceDesks, setActiveDesk, wireFor, LOCAL_DESK } = await import("../src/desks");
+	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id, kind, origin: "http://127.0.0.1:1", token: `token-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
+	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
+	setActiveDesk(LOCAL_DESK);
+	forgetAvatars();
+	const asked: string[] = [];
+	const answer = (deskId: string) =>
+		spyOn(wireFor(deskId), "command").mockImplementation((async (cmd: string, params: { personaId: string }) => {
+			asked.push(`${deskId}:${cmd}:${params.personaId}`);
+			return { name: "face", mimeType: "image/png", size: 1, offset: 0, data: "AA==" };
+		}) as never);
+	const spies = [answer(LOCAL_DESK), answer("grizzly")];
+	const faced = (id: string, hash: string, more: { pin?: number } = {}) => ({ ...entry(id, more), persona: { id, name: id.toUpperCase(), goal: "", avatar: { hash } } }) as unknown as RosterEntry;
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	try {
+		await act(async () =>
+			root.render(
+				<Rail
+					entries={[faced("clementine", "hash-c")]}
+					elsewhere={{ grizzly: [faced("ghost", "hash-g", { pin: 0 }), faced("lou", "hash-l")] }}
+					selectedId="clementine"
+					seen={{}}
+					connection="open"
+					onSelect={() => {}}
+					onEdit={() => {}}
+					onDelete={() => {}}
+					onPin={() => {}}
+					onArrange={() => {}}
+					onLead={() => {}}
+					onNew={() => {}}
+					settings={null}
+					search={null}
+					deskKey={null}
+				/>,
+			),
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(asked.sort()).toEqual([`grizzly:avatar.read:ghost`, `grizzly:avatar.read:lou`, `${LOCAL_DESK}:avatar.read:clementine`].sort());
+		expect(container.querySelectorAll("img.avatar-picture")).toHaveLength(3);
+	} finally {
+		await act(async () => {
+			root.unmount();
+		});
+		for (const spy of spies) spy.mockRestore();
+		forgetAvatars();
+		replaceDesks([]);
+		await teardown();
+	}
+});
+
 test("in the faces-only rail a face grows out over its own row to the right: the same face, then the name", async () => {
 	const { teardown } = installDom();
 	const { act } = await import("react");

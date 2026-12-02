@@ -52,7 +52,7 @@ impl Probe {
         cwd: &Path,
     ) -> std::io::Result<Self> {
         std::fs::create_dir_all(cwd)?;
-        let mut command = tokio::process::Command::new(binary);
+        let mut command = crate::process::command(binary);
         command
             .args(args)
             .envs(env.iter().cloned())
@@ -161,7 +161,7 @@ pub(super) async fn output(
     bound: Duration,
 ) -> Option<Vec<u8>> {
     std::fs::create_dir_all(cwd).ok()?;
-    let mut command = tokio::process::Command::new(binary);
+    let mut command = crate::process::command(binary);
     command
         .args(args)
         .envs(env.iter().cloned())

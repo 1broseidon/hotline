@@ -40,6 +40,10 @@ impl Host {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the CLI is a console program: what it starts shares its console"
+)]
 fn systemctl_show() -> Option<String> {
     let output = Command::new("systemctl")
         .env("LC_ALL", "C")

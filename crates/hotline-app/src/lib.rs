@@ -22,6 +22,13 @@
 //! Closing the window hides it; the tray is how the person gets it back and
 //! how they actually quit, because the room keeps working either way.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 mod lights;
 #[cfg(target_os = "macos")]
 mod notify;
@@ -33,6 +40,10 @@ mod files;
 mod instance;
 mod laptop;
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Linux only: no console window to keep off"
+)]
 mod linux_package;
 mod speech;
 mod transfer;
@@ -40,6 +51,10 @@ mod updater;
 
 // Public so `tests/shell_path.rs` can run `restore` in a fresh process.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Unix only: no console window to keep off"
+)]
 pub mod shell_path;
 
 use hotline_core::boot::boot;

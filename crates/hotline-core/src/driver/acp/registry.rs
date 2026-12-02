@@ -697,11 +697,29 @@ fn folder_for(url: &str) -> String {
 /// different program and may well not be installed. A row that probed only
 /// the first offered a start that fails at the spawn, with `unavailable`
 /// saying nothing.
+///
+/// A client winget installed counts though its link is not on PATH: the
+/// adapter starts its own copy of the CLI, not the one installed, so a
+/// missing link keeps nothing from running.
 fn adapter_missing(machine: &Machine, client: &str, launcher: &str) -> Option<String> {
-    if which(client).is_none() {
+    missing_from(machine, client, launcher, &which, &winget_program)
+}
+
+/// [`adapter_missing`], with where a command is looked for on PATH and in
+/// winget's packages handed in.
+fn missing_from(
+    machine: &Machine,
+    client: &str,
+    launcher: &str,
+    on_path: &dyn Fn(&str) -> Option<PathBuf>,
+    in_winget: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<String> {
+    if on_path(client).is_none() && in_winget(client).is_none() {
         return Some(machine.missing(client));
     }
-    which(launcher).is_none().then(|| machine.missing(launcher))
+    on_path(launcher)
+        .is_none()
+        .then(|| machine.missing(launcher))
 }
 
 fn npx(package: &str, extra: &[String]) -> Launch {
@@ -1094,6 +1112,54 @@ pub(crate) fn which(command: &str) -> Option<PathBuf> {
                 .map(move |extension| directory.join(format!("{command}{extension}")))
         })
         .find(|candidate| candidate.is_file())
+}
+
+/// A CLI winget installed, found in its packages folder
+/// (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\<id>_<source>\<command>.exe`)
+/// for one whose link in `…\WinGet\Links` is not on PATH. Only the ids a
+/// CLI is known to be published under are looked for. Nothing off Windows.
+pub(crate) fn winget_program(command: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let packages = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Packages");
+        winget_program_in(&packages, command)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+        None
+    }
+}
+
+/// [`winget_program`] in the packages folder `packages`: the program in the
+/// folder of its id that has it. When several do, the one from winget's own
+/// source (`<id>_Microsoft.Winget.Source_…`), which is the one `winget
+/// upgrade` replaces; without it, the one whose name sorts last.
+#[cfg(any(windows, test))]
+pub(crate) fn winget_program_in(packages: &Path, command: &str) -> Option<PathBuf> {
+    let (_, id) = super::updates::WINGET_IDS
+        .iter()
+        .find(|(name, _)| *name == command)?;
+    let prefix = format!("{id}_");
+    let winget_s = format!("{id}_Microsoft.Winget.Source_");
+    let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(packages)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            let program = entry.path().join(format!("{command}.exe"));
+            (name.starts_with(&prefix) && program.is_file()).then_some((name, program))
+        })
+        .collect();
+    found.sort();
+    let at = found
+        .iter()
+        .rposition(|(name, _)| name.starts_with(&winget_s))
+        .or_else(|| found.len().checked_sub(1))?;
+    Some(found.swap_remove(at).1)
 }
 
 fn now_ms() -> i64 {
@@ -1925,6 +1991,32 @@ mod tests {
         assert_eq!(
             adapter_missing(&nobody_else, NOWHERE, "sh"),
             Some("Not installed".to_string())
+        );
+    }
+
+    /// A client winget installed counts though its link is not on PATH;
+    /// the launcher still has to be there.
+    #[test]
+    fn an_adapters_client_in_winget_s_packages_counts_without_its_link() {
+        let nobody_else = Machine::default();
+        let program = PathBuf::from(
+            "/Users/me/AppData/Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe",
+        );
+        let only_npx = |command: &str| (command == "npx").then(|| PathBuf::from("/nodejs/npx.cmd"));
+        let in_winget = |command: &str| (command == "claude").then(|| program.clone());
+        let nothing = |_: &str| None;
+        assert_eq!(
+            missing_from(&nobody_else, "claude", "npx", &only_npx, &in_winget),
+            None
+        );
+        assert_eq!(
+            missing_from(&nobody_else, "claude", "npx", &only_npx, &nothing),
+            Some("Not installed".to_string())
+        );
+        assert_eq!(
+            missing_from(&nobody_else, "claude", "npx", &nothing, &in_winget),
+            Some("Not installed".to_string()),
+            "npx is not looked for in winget's packages"
         );
     }
 

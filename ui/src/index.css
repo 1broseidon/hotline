@@ -4988,6 +4988,18 @@
 	.menu-key-host[data-menu-open] .menu-pane .band-row {
 		padding-right: calc(8px + var(--controls-room, 0px) + var(--menu-key-room, 0px));
 	}
+	/* A page of the menu under the window's controls (Linux, Windows): the
+	 * key and the controls keep the top line and the page's row stands on
+	 * the next, with the pane's whole width (FlushChrome marks it). The band
+	 * is both lines tall, so all of it still drags the window. */
+	.menu-pane .band[data-dropped] {
+		height: 80px;
+		align-items: flex-end;
+	}
+	.menu-key-host[data-menu-open] .menu-pane .band[data-dropped] > .band-row {
+		height: 40px;
+		padding-right: 8px;
+	}
 	/* On a call the conversation's band is the call card's top row, 5px in
 	 * from the pane (lower under the window's lead: `--chrome-drop`), and
 	 * the key stands at its right, 10px in from the card's edge, as it

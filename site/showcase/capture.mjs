@@ -203,7 +203,10 @@ async function shoot(browser, ui, door, roster, shot) {
 		const teammate = roster.find((entry) => entry.name === shot.teammate);
 		const names = Object.fromEntries(roster.map((entry) => [entry.id, entry.name]));
 		await page.evaluate(async ({ teammate, names, phase, seconds }) => {
-			const voice = await import("/src/voice/call.ts");
+			// The window's own copy of the module: a dev server that has reloaded it since it started
+			// serves it under a stamped address, and the bare one would be a second copy the window never reads.
+			const loaded = performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => new URL(name).pathname === "/src/voice/call.ts");
+			const voice = await import(loaded ?? "/src/voice/call.ts");
 			voice.Call.prototype.start = async () => {};
 			const call = await voice.startCall((id) => names[id], { personaId: teammate.id, name: teammate.name, avatarHash: teammate.avatarHash });
 			call.set({ phase, clock: { base: seconds * 1000, since: null } });
@@ -216,11 +219,8 @@ async function shoot(browser, ui, door, roster, shot) {
 		}, { teammate, names, phase: shot.call.phase ?? "speaking", seconds: shot.call.seconds ?? 0 });
 		await page.waitForTimeout(1500);
 	}
-	await page
-		.locator(`button[aria-label^="${shot.teammate}: "][aria-label*="·"]`)
-		.first()
-		.waitFor({ timeout: 30_000 })
-		.catch(() => console.log(`${shot.teammate}'s model had not arrived; the capture shows its id.`));
+	// What runs the teammate is said in the menu now, on its Model row, not in the band: the
+	// tape and the roster's line are what a shot waits for, and they have arrived by here.
 	// The tape grows as what it shows arrives (a picture at its end loads once it is near), so the
 	// scroll is set twice: the second time against the tape's settled height.
 	for (let pass = 0; pass < 2; pass++) {
@@ -234,6 +234,9 @@ async function shoot(browser, ui, door, roster, shot) {
 	// keeps that many CSS pixels of the tape above it), for a window whose width changes how far
 	// from the end a moment sits. The tape draws its past as it is scrolled back to, so the
 	// search climbs a few screens at a time until the line is there.
+	// The tape follows its newest line when something arrives in it, which undoes the seat: a step
+	// that finds the line gone seats it again.
+	let seatTop = async () => {};
 	if (shot.top) {
 		const seat = ({ text, above }) => {
 			const tapes = [...document.querySelectorAll(".scroller")].sort((a, b) => b.scrollHeight - a.scrollHeight);
@@ -247,36 +250,60 @@ async function shoot(browser, ui, door, roster, shot) {
 			tape.scrollTop += line.getBoundingClientRect().top - tape.getBoundingClientRect().top - 12 - above;
 			return "seated";
 		};
-		let state = "climbing";
-		for (let climb = 0; climb < 200 && state === "climbing"; climb++) {
-			state = await page.evaluate(seat, { text: shot.top, above: shot.above ?? 0 });
-			await page.waitForTimeout(state === "seated" ? 800 : 250);
-		}
-		if (state !== "seated") throw new Error(`No line of the tape reads "${shot.top}"`);
+		seatTop = async () => {
+			let state = "climbing";
+			for (let climb = 0; climb < 200 && state === "climbing"; climb++) {
+				state = await page.evaluate(seat, { text: shot.top, above: shot.above ?? 0 });
+				await page.waitForTimeout(state === "seated" ? 800 : 250);
+			}
+			if (state !== "seated") throw new Error(`No line of the tape reads "${shot.top}"`);
+		};
+		await seatTop();
 	}
 	// `rewrite` shortens a line of the tape for the page: each entry's `find` is replaced in the
 	// tape's text by its `replace`. It is for the owner's own words, when a shot shows a message
 	// that ran on past the point it makes; a teammate's words are shown as said.
 	for (const { find, replace } of shot.rewrite ?? []) {
-		const hits = await page.evaluate(({ find, replace }) => {
-			const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-			let count = 0;
-			for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-				if (!node.nodeValue.includes(find)) continue;
-				node.nodeValue = node.nodeValue.replace(find, replace);
-				count++;
+		// The line may still be on its way in when the shot gets here, so it is looked for a few times.
+		let hits = 0;
+		for (let tries = 0; tries < 20 && hits === 0; tries++) {
+			hits = await page.evaluate(({ find, replace }) => {
+				const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+				let count = 0;
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					if (!node.nodeValue.includes(find)) continue;
+					node.nodeValue = node.nodeValue.replace(find, replace);
+					count++;
+				}
+				return count;
+			}, { find, replace });
+			if (hits === 0) {
+				await page.waitForTimeout(250);
+				if (tries % 5 === 4) await seatTop();
 			}
-			return count;
-		}, { find, replace });
-		if (hits === 0) throw new Error(`Nothing on the tape reads "${find}"`);
+		}
+		if (hits === 0) {
+			// Say what is there instead: the words nearest the ones looked for, as the window has them.
+			const near = await page.evaluate((words) => {
+				const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+				const found = [];
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeValue.includes(words)) found.push(node.nodeValue.slice(0, 300));
+				return found;
+			}, find.trim().split(" ").slice(0, 3).join(" "));
+			const seen = path.join(os.tmpdir(), "hotline-showcase-miss.png");
+			await page.screenshot({ path: seen });
+			throw new Error(`Nothing on the tape reads "${find}". Lines with its first words: ${JSON.stringify(near)}. The window as it stood: ${seen}`);
+		}
 	}
 	if (shot.open) {
 		await page.getByText(shot.open, { exact: false }).first().click();
 		await page.waitForTimeout(2500);
 	}
 	// Then whatever the shot opens, in order: a menu, an entry in it, a panel.
+	// A step may instead bring a line of what is open to the top of its own scroll (`seat`, by its text).
 	for (const step of shot.clicks ?? []) {
-		await (step.text ? page.getByText(step.text, { exact: true }) : page.locator(step.selector)).first().click();
+		if (step.seat) await page.getByText(step.seat, { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+		else await (step.text ? page.getByText(step.text, { exact: true }) : page.locator(step.selector)).first().click();
 		await page.waitForTimeout(1500);
 	}
 	// It shows only because the tape is scrolled back; the mouse goes where it hovers nothing. A shot
@@ -285,7 +312,9 @@ async function shoot(browser, ui, door, roster, shot) {
 	// The copy may be setting a computer up while the shot is taken, a teammate's side thread is a
 	// story of its own, a screen the tape's past links to is not on, and the plan gauge is how much
 	// of the owner's subscription this week has used: none of those keys is the page's.
-	const hidden = ['button[aria-label="Jump to the latest"]', '[role="progressbar"]', '[aria-label^="Side thread:"]', '[aria-label="Open the teammate\'s computer"]', ".plan-gauge", ...(shot.hide ?? [])];
+	// The rail's updates notice is this machine's agents and how far behind they are, and the plan's
+	// meters at the menu's foot are the owner's own use: neither is the page's.
+	const hidden = ['button[aria-label="Jump to the latest"]', '[role="progressbar"]', '[aria-label^="Side thread:"]', '[aria-label="Open the teammate\'s computer"]', ".plan-gauge", ".plan-foot", 'section[aria-label="Updates"]', ...(shot.hide ?? [])];
 	await page.addStyleTag({ content: `${hidden.join(", ")} { display: none !important; }` });
 	await page.mouse.move(width / 2, height - 20);
 	await page.waitForTimeout(400);

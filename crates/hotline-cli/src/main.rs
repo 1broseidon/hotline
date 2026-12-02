@@ -8,6 +8,13 @@
 //! none of them opens the room itself, so none of them contends for its lock.
 //! See `docs/serve.md`.
 
+// Tests start processes freely: the console-window rule (clippy.toml) is for
+// what the app starts, and a test never runs in it.
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_methods, reason = "tests start processes freely")
+)]
+
 mod update;
 
 #[cfg(unix)]

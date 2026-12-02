@@ -2955,16 +2955,26 @@ directory, granted to it as one more read-only extra folder.
 - **Enforcement:** the command that updates a part is read off where that
   part really lives, never guessed: the npm beside the npm prefix the CLI is
   installed under (`npm install -g <package>@latest`), the `brew` of the
-  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`), or
+  Homebrew prefix whose `Cellar` or `Caskroom` holds it (`brew upgrade`),
+  the `winget` on PATH for a CLI under winget's packages on Windows
+  (`winget upgrade --id <id> --exact`, the id read from the package's folder
+  and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
-  `opencode upgrade`). An npm package with no npm beside it is given no
+  `opencode upgrade`). A step that exits cleanly but leaves the version
+  where it was is reported as having changed nothing. On Windows, which
+  will not replace a running program's file, a CLI's step that fails
+  because the file is in use is run again after five seconds, three times
+  in all, and then reported as in use with what to do; nothing is stopped
+  for it. A winget install whose link is not on PATH is found under
+  winget's packages folder by the ids Hotline knows, preferring the folder
+  from winget's own source. An npm package with no npm beside it is given no
   other. An adapter is fetched into npm's cache (`npm cache add`) at the
   exact pinned version its launch runs, which passed the package checks in
   the registry section above; a release goes through the registry install
   path above, with its digest check. Commands run with the
   desk's own environment, outside the model, each bounded in time, and are
   ended by their own handle if they overrun.
-- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
+- **Tests:** `driver/acp/updates/tests.rs` `a_cli_under_an_npm_prefix_is_that_prefixs_package`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all`, `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `an_update_is_refused_while_one_runs_and_for_a_harness_with_nothing_to_do`, `on_windows_a_cli_in_use_three_times_says_what_to_do`, `on_windows_a_failure_that_is_not_a_file_in_use_is_not_tried_again`, `a_winget_install_whose_link_is_missing_is_found_in_its_packages`; `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`.
 - **Revocability:** an update is a new version on disk, as if the person
   had run the same command in a terminal. A running session keeps the
   version it started with; its teammate gets the new one at its next start.

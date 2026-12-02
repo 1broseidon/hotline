@@ -135,6 +135,9 @@ describe("the floating band", () => {
 		expect(rule(".name-pill")).toContain("height: 30px;");
 		expect(rule(".name-pill")).toContain("border-radius: 15px;");
 		expect(rule(".name-pill")).toContain("padding: 0 13px 0 5px;");
+		// Counting running threads, the key has a faint line round it; at rest and open it has none.
+		expect(rule('.menu-key:has(> .menu-key-count):not([aria-expanded="true"])')).toContain("box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);");
+		expect(rule(".menu-key")).not.toContain("box-shadow");
 		// The menu's key is the pill's height, centred on the same line.
 		expect(rule(".menu-key")).toContain("height: 30px;");
 		expect(rule(".menu-key-host > .menu-key")).toContain("top: 5px;");

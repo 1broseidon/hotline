@@ -11,7 +11,7 @@ import { installDom } from "./dom";
 // latest. The shapes are Mabel's and Huck's tapes on the dev desk, 2026-11-20.
 
 const { wire } = await import("../src/wire");
-const { chapterOrigins, foldRefusals, layRows, refusalWords } = await import("../src/tapeRows");
+const { chapterOrigins, foldRefusals, layRows, refusalWords, stepsOrigins, turnOrigins } = await import("../src/tapeRows");
 const { toBlocks } = await import("../src/transcriptFolds");
 const { withoutUnsaidTurns } = await import("../src/scheduledRuns");
 
@@ -220,6 +220,143 @@ describe("chapters", () => {
 		expect(line.querySelector(".link-row-words")?.textContent).toBe("Picked up a question from Goldie ·Phone inbox UI check");
 		await act(async () => line.click());
 		expect(opened).toEqual(["phone-check"]);
+	});
+});
+
+// George, 2026-12-02: Elvis wrote to Honey and to Shield. Honey's previous
+// chapter was closed, so the message opened a chapter and read "Picked up a
+// question from Elvis" under it, with a bare "1m 26s ›" under the reply;
+// Shield was mid-chapter and read only "Read a message · 2m 18s ›". A turn
+// the inbox woke now reads one way, wherever it falls: one line under the
+// reply, what it picked up, whose and the title, then the turn's time and
+// the way into its path.
+describe("turns the inbox woke", () => {
+	const tool = (id: string, ts: number, endedTs = ts): TranscriptEvent => ({ kind: "tool", id, ts, toolCallId: id, title: "Read the release notes", status: "completed", endedTs });
+	const sorted = (id: string, ts: number, ...ids: string[]): TranscriptEvent => ({
+		kind: "inbox_sorted",
+		id,
+		ts,
+		entries: ids.map((one) => ({ item: one, title: `Title of ${one}`, from: "goldie", state: "closed", outcome: "answered" })),
+		open: 0,
+		unread: 0,
+	});
+	const mailTo = (to: string, id: string, ts: number): TranscriptEvent => ({ kind: "inbox_sent", id, ts, item: `sent-${id}`, to, title: "Notes are in" });
+	/** A turn the person started and the teammate answered, which the next one comes after. */
+	const asked = (at: number): TranscriptEvent[] => [user("u", at), agent("a", at + 1000), end("e", at + 2000)];
+	/** A quiet turn the inbox woke that read the item, said so in the chat, and took 2m 18s. */
+	const woken = (id: string, at: number, ...also: TranscriptEvent[]): TranscriptEvent[] => [
+		tool(`${id}-t`, at, at + 2000),
+		sorted(`${id}-s`, at + 138_000, "ask"),
+		...also,
+		agent(`${id}-post`, at + 139_000, "Answered Goldie."),
+		end(`${id}-end`, at + 140_000, true),
+	];
+	const ask = (more: Partial<InboxItem> = {}) => item("ask", T0 + 10 * M, { title: "Poppy Baby release and paid sync", ...more });
+	const inboxOf = (...known: InboxItem[]) => {
+		const view: InboxView = { personaId: "mabel", open: [], closed: known, sent: [], unread: 0 };
+		spyOn(wire, "subscribe").mockImplementation(((target: { inbox?: string }, handlers: { snapshot(items: unknown): void }) => {
+			if (target.inbox === "mabel") handlers.snapshot(view);
+			return () => {};
+		}) as typeof wire.subscribe);
+	};
+	const origins = () => [...container.querySelectorAll(".link-row[data-kind=turn-origin], .link-row[data-kind=chapter-origin]")];
+	const wordsOf = (line: Element) => line.querySelector(".link-row-words")?.textContent;
+	const captions = () => [...container.querySelectorAll(".steps-caption")].map((caption) => caption.textContent);
+
+	test("which quiet turns the inbox woke, by the line that ends each: mid-chapter or opening one, never the person's, a schedule's, or one whose start is not loaded", () => {
+		const items = new Map([ask(), item("opened", T0 + 61 * M), item("asked-then", T0 + 120 * M + 20), item("timed", T0 + 180 * M + 20)].map((one) => [one.id, one]));
+		const events: TranscriptEvent[] = [
+			// The first turn on the page: what came before it is not loaded.
+			...woken("first", T0 - 30 * M),
+			chapter("ch1", T0),
+			...asked(T0 + 1000),
+			...woken("mid", T0 + 10 * M + 100),
+			chapter("ch2", T0 + 61 * M - 10),
+			...woken("opening", T0 + 61 * M + 100),
+			user("person", T0 + 120 * M),
+			...woken("theirs", T0 + 120 * M + 100),
+			{ kind: "user", id: "job", ts: T0 + 180 * M, text: "Check the build", receipt: "read", client: "desk", scheduled: { jobId: "j", name: "Build" } } as unknown as TranscriptEvent,
+			...woken("scheduled", T0 + 180 * M + 100),
+		];
+		expect([...turnOrigins(events, items, "mabel")]).toEqual([
+			["mid-end", { items: ["ask"] }],
+			["opening-end", { items: ["opened"], chapter: "ch2" }],
+		]);
+		const blocks = toBlocks(events);
+		expect([...stepsOrigins(blocks, turnOrigins(events, items, "mabel")).keys()]).toEqual(["mid-t", "opening-t"]);
+	});
+
+	test("mid-chapter, Shield's case: one line under the reply, what it picked up and the title, then the time; the title opens the item, the rest the path", async () => {
+		inboxOf(ask());
+		const opened: string[] = [];
+		const work: (string | null)[] = [];
+		await draw([chapter("ch", T0), ...asked(T0 + 1000), ...woken("q", T0 + 10 * M + 100)], { onOpenInboxItem: (id: string) => opened.push(id), onOpenWork: (id: string | null) => work.push(id) });
+		const lines = origins();
+		expect(lines).toHaveLength(1);
+		const line = lines[0] as HTMLButtonElement;
+		expect(line.dataset["kind"]).toBe("turn-origin");
+		expect(wordsOf(line)).toBe("Picked up a question from Goldie ·Poppy Baby release and paid sync");
+		expect(line.getAttribute("aria-label")).toBe("Picked up a question from Goldie: Poppy Baby release and paid sync. Open it");
+		// The same line holds the turn's own press: its time and chevron, and no count of what it read.
+		const row = line.closest(".steps-line")!;
+		const caption = row.querySelector<HTMLButtonElement>(".steps-caption")!;
+		expect(caption.textContent).toBe("2m 18s");
+		expect(caption.title).toBe("Show the path");
+		expect(row.contains(caption) && !line.contains(caption) && !caption.contains(line)).toBe(true);
+		expect(container.querySelector("[data-kind=inbox-words]")).toBeNull();
+		expect(line.closest(".tape-row")?.getAttribute("data-event-id")).toBe("q-t");
+		await act(async () => line.click());
+		expect(opened).toEqual(["ask"]);
+		expect(work).toEqual([]);
+		await act(async () => caption.click());
+		expect(work).toEqual(["q-t"]);
+		expect(opened).toEqual(["ask"]);
+	});
+
+	test("opening a chapter, Honey's case: the same one line under the reply, and nothing more under the chapter", async () => {
+		inboxOf(ask({ offered: T0 + 20 }));
+		await draw([chapter("old", T0 - 60 * M), ...asked(T0 - 59 * M), chapter("ch", T0), ...woken("q", T0 + 100)], { onOpenInboxItem: () => {} });
+		expect(container.querySelector("[data-event-id=ch]")).not.toBeNull();
+		const lines = origins();
+		expect(lines.map((line) => [line.getAttribute("data-kind"), wordsOf(line)])).toEqual([["turn-origin", "Picked up a question from Goldie ·Poppy Baby release and paid sync"]]);
+		expect(lines[0]!.closest(".tape-row")?.getAttribute("data-event-id")).toBe("q-t");
+		expect(captions()).toEqual(["2m 18s"]);
+	});
+
+	test("several items that woke it are counted with whom they came from, the first one's title after", async () => {
+		inboxOf(ask(), item("second", T0 + 10 * M + 50, { from: "huck" }));
+		await draw([chapter("ch", T0), ...asked(T0 + 1000), ...woken("q", T0 + 10 * M + 100)], { onOpenInboxItem: () => {} });
+		expect(origins().map(wordsOf)).toEqual(["Picked up 2 messages from Goldie, Huck ·Poppy Baby release and paid sync"]);
+	});
+
+	test("an item the inbox does not know, not loaded yet or gone after 30 days, leaves the line as it was: what the turn read, counted", async () => {
+		inboxOf(item("unrelated", T0 - 600 * M));
+		await draw([chapter("ch", T0), ...asked(T0 + 1000), ...woken("q", T0 + 10 * M + 100)], { onOpenInboxItem: () => {} });
+		expect(origins()).toHaveLength(0);
+		expect(container.querySelector(".steps-line")).toBeNull();
+		expect(captions()).toEqual(["Read a message2m 18s"]);
+	});
+
+	test("a turn the person started that also read its inbox still says Read a message", async () => {
+		// Offered at the person's turn's start, as titles are: it did not wake it.
+		inboxOf(ask({ offered: T0 + 1500 }));
+		await draw([chapter("ch", T0), user("u", T0 + 1000), tool("t", T0 + 2000), sorted("s", T0 + 3000, "ask"), agent("a", T0 + 4000), end("e", T0 + 5000)], { onOpenInboxItem: () => {} });
+		expect(origins()).toHaveLength(0);
+		expect([...container.querySelectorAll("[data-kind=inbox-words]")].map((words) => words.textContent)).toEqual(["Read a message"]);
+	});
+
+	test("what it sent is still said after what it picked up, and what it left behind stays as it was drawn", async () => {
+		inboxOf(ask());
+		const left: TranscriptEvent = { kind: "outcome", id: "o", ts: T0 + 10 * M + 138_500, type: "done", message: "Release notes checked", key: "notes", state: "done" } as TranscriptEvent;
+		await draw([chapter("ch", T0), ...asked(T0 + 1000), ...woken("q", T0 + 10 * M + 100, mailTo("huck", "m1", T0 + 10 * M + 138_200), left)], { onOpenInboxItem: () => {} });
+		const row = container.querySelector(".steps-line")!;
+		expect(wordsOf(row.querySelector(".link-row[data-kind=turn-origin]")!)).toBe("Picked up a question from Goldie ·Poppy Baby release and paid sync");
+		const caption = row.querySelector(".steps-caption")!;
+		expect([...caption.querySelectorAll(":scope > span:not(.steps-caption-end)")].map((part) => [part.className || part.getAttribute("data-kind"), part.textContent])).toEqual([
+			["outcome", "Release notes checked"],
+			["inbox-words", "Sent a message"],
+		]);
+		expect(caption.querySelector(".steps-caption-took")?.textContent).toBe("2m 18s");
 	});
 });
 

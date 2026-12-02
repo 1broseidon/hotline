@@ -277,10 +277,11 @@ export function turnInbox(events: readonly TranscriptEvent[], stepIds: readonly 
  * What a turn read and sent, as the line under its reply says it ("Read 2
  * messages, sent a message"), or nothing when it did neither. A read is an
  * item it sorted, counted once however many sorts moved it; a send is one
- * item to one teammate.
+ * item to one teammate. A turn the inbox woke says what it picked up at the
+ * line's start instead (`reads` false), and here only what it sent.
  */
-export function inboxWords(events: readonly TranscriptEvent[]): string | undefined {
-	const read = new Set(events.flatMap((event) => (event.kind === "inbox_sorted" ? event.entries.map((entry) => entry.item) : []))).size;
+export function inboxWords(events: readonly TranscriptEvent[], reads = true): string | undefined {
+	const read = reads ? new Set(events.flatMap((event) => (event.kind === "inbox_sorted" ? event.entries.map((entry) => entry.item) : []))).size : 0;
 	const sent = events.filter((event) => event.kind === "inbox_sent").length;
 	const messages = (count: number) => (count === 1 ? "a message" : `${count} messages`);
 	const words = [read > 0 && `read ${messages(read)}`, sent > 0 && `sent ${messages(sent)}`].filter((part): part is string => part !== false).join(", ");

@@ -4,8 +4,8 @@ import type { Block } from "./scheduledRuns";
 /*
  * The last step from a tape's blocks to the conversation's rows: what a row
  * that draws nothing still decided (a time over it, a chapter around it), a
- * turn the agent refused said as one line, and what started a chapter that
- * the person did not.
+ * turn the agent refused said as one line, and what started a chapter or a
+ * turn that the person did not.
  */
 
 /** Long enough that a time over a row means "this was picked up later". */
@@ -195,18 +195,85 @@ export function chapterOrigins(events: readonly TranscriptEvent[], items: Readon
 		}
 		if (span.some((event) => event.kind === "user" || event.kind === "delivery")) continue;
 		if (end !== undefined && end.quiet !== true) continue;
-		const said = span.find((event) => "fromItem" in event && typeof event.fromItem === "string" && items.has(event.fromItem));
-		if (said !== undefined && "fromItem" in said && said.fromItem !== undefined) {
-			origins.set(chapter.id, [said.fromItem]);
+		const woke = wokenBy(span, at > 0 ? events[at - 1]!.ts : chapter.ts - 60_000, end?.ts ?? Number.POSITIVE_INFINITY, items, personaId);
+		if (woke.length > 0) origins.set(chapter.id, woke);
+	}
+	return origins;
+}
+
+/**
+ * The items that woke a quiet turn, out of its lines (`span`): the one the
+ * desk names on what the turn raised or posted, else those its inbox offered
+ * after the line before it (`after`) and by its end (`by`). Only items the
+ * inbox knows.
+ */
+function wokenBy(span: readonly TranscriptEvent[], after: number, by: number, items: ReadonlyMap<string, InboxItem>, personaId: string): string[] {
+	const said = span.find((event) => "fromItem" in event && typeof event.fromItem === "string" && items.has(event.fromItem));
+	if (said !== undefined && "fromItem" in said && said.fromItem !== undefined) return [said.fromItem];
+	return [...items.values()]
+		.filter((item) => item.to === personaId && item.offered !== undefined && item.offered > after && item.offered <= by)
+		.sort((a, b) => a.offered! - b.offered!)
+		.map((item) => item.id);
+}
+
+/** The inbox items that woke a quiet turn, and the chapter the turn opened when it opened one. */
+export type TurnOrigin = { items: string[]; chapter?: string };
+
+/**
+ * What woke each quiet turn the inbox started, by the id of the line that
+ * ends the turn: the same items whether or not a chapter began with it, so
+ * the window says it one way. The tape marks the turn quiet (the person
+ * never spoke into it) but not what woke it, so the items are read as
+ * `chapterOrigins` reads them, between the end of the turn before and this
+ * one's end; a turn that opened a chapter takes that chapter's own. A turn
+ * the person, a schedule or a colleague's delivery started has none, nor
+ * has one whose start is not loaded: a line before it, on the page above,
+ * may be the person's.
+ */
+export function turnOrigins(
+	events: readonly TranscriptEvent[],
+	items: ReadonlyMap<string, InboxItem>,
+	personaId: string,
+	chapters: ReadonlyMap<string, string[]> = chapterOrigins(events, items, personaId),
+): Map<string, TurnOrigin> {
+	const origins = new Map<string, TurnOrigin>();
+	if (items.size === 0) return origins;
+	let from = 0;
+	for (let at = 0; at < events.length; at++) {
+		const end = events[at]!;
+		if (end.kind !== "turn") continue;
+		const start = from;
+		from = at + 1;
+		if (end.quiet !== true) continue;
+		const span = events.slice(start, at);
+		if (span.some((event) => event.kind === "user" || event.kind === "delivery")) continue;
+		const chapter = span.findLast((event) => event.kind === "chapter");
+		if (chapter !== undefined) {
+			const opened = chapters.get(chapter.id);
+			if (opened !== undefined) origins.set(end.id, { items: opened, chapter: chapter.id });
 			continue;
 		}
-		const after = at > 0 ? events[at - 1]!.ts : chapter.ts - 60_000;
-		const by = end?.ts ?? Number.POSITIVE_INFINITY;
-		const offered = [...items.values()]
-			.filter((item) => item.to === personaId && item.offered !== undefined && item.offered > after && item.offered <= by)
-			.sort((a, b) => a.offered! - b.offered!)
-			.map((item) => item.id);
-		if (offered.length > 0) origins.set(chapter.id, offered);
+		if (start === 0) continue;
+		const woke = wokenBy(span, events[start - 1]!.ts, end.ts, items, personaId);
+		if (woke.length > 0) origins.set(end.id, { items: woke });
+	}
+	return origins;
+}
+
+/**
+ * The same, by the run of steps each turn's line is drawn from: the run the
+ * turn's end closes, which stands right before it in the blocks. A run still
+ * open has none: a turn not over puts nothing in the chat.
+ */
+export function stepsOrigins(blocks: readonly Block[], byTurn: ReadonlyMap<string, TurnOrigin>): Map<string, TurnOrigin> {
+	const origins = new Map<string, TurnOrigin>();
+	if (byTurn.size === 0) return origins;
+	for (let at = 0; at + 1 < blocks.length; at++) {
+		const steps = blocks[at]!;
+		const next = blocks[at + 1]!;
+		if (steps.kind !== "steps" || steps.open === true || next.kind !== "event" || next.event.kind !== "turn") continue;
+		const origin = byTurn.get(next.event.id);
+		if (origin !== undefined) origins.set(steps.id, origin);
 	}
 	return origins;
 }

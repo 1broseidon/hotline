@@ -20,7 +20,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 
-FAST_LEGS=(fmt lockfile actionlint citations contract clippy windows ui)
+FAST_LEGS=(fmt lockfile deps actionlint citations contract clippy windows ui)
 FULL_LEGS=(linux bare-path shuffle)
 LOGS="$ROOT/target/precheck"
 HOST="$(rustc -vV | sed -n 's/^host: //p')"
@@ -61,6 +61,15 @@ leg_fmt() {
 leg_lockfile() {
   cargo metadata --locked --format-version 1 >/dev/null &&
     (cd ui && bun install --frozen-lockfile)
+}
+
+# CI's dependencies job asks the advisory databases, which change under a
+# lockfile that has not: 0.50.0-beta.10 lost two CI runs to advisories
+# published that day (RUSTSEC-2026-0626 in snow, GHSA-37g9-w4hg-h9qr in ws).
+# Asking here costs seconds and needs the network; `make deps` is the one
+# place the three checks and the reviewed exceptions are written.
+leg_deps() {
+  need_cargo_tool cargo-machete && need_cargo_tool cargo-deny && make deps
 }
 
 leg_actionlint() {

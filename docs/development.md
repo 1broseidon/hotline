@@ -235,6 +235,7 @@ rustup, and announced first.
 | --- | --- | --- |
 | `fmt` | `cargo fmt --all --check` | unformatted Rust |
 | `lockfile` | `cargo metadata --locked`, `bun install --frozen-lockfile` | a `Cargo.lock` or `bun.lock` that CI's `--locked` refuses |
+| `deps` | `make deps`: `cargo machete`, `cargo deny check advisories licenses`, `bun audit` | an advisory published since the lockfile last changed, an unused dependency, an unreviewed licence |
 | `actionlint` | `actionlint` (with shellcheck) | a workflow that reads what is not there, a `run:` script shellcheck faults |
 | `citations` | `scripts/security-citations` | a test `docs/security.md` or `docs/contract/phone.md` cites that is renamed or moved without its row |
 | `contract` | every ts-rs export test, writing `contract.ts` from nothing | a committed contract that is stale, or that a filtered run truncated; the file you have is put back |

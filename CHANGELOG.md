@@ -8,6 +8,53 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-02
+
+The notes for the person using Hotline are in `docs/releases/0.50.1.md`,
+with the known limits of this release.
+
+### Fixed
+
+- Updating an agent's adapter read "Updating Claude Code changed nothing: it
+  is still 0.113.0." The check for an update that exits cleanly and leaves
+  the version where it was, added in 0.50.0 for a CLI under winget, was
+  applied to the adapter too, whose installed version is the one its last
+  start ran and cannot move until a teammate starts again. Only a CLI gets
+  that check now.
+- The Speed row (Standard, Fast, Ultrafast) and a model's context sizes
+  showed none of their choices as the one in use: the row marks it with
+  `aria-checked` and the pressed segment's style matched only
+  `aria-selected`.
+- Linux, Windows: a page of the conversation's menu under the window's
+  controls had about 120px for its back key, title and keys at the pane's
+  narrowest, and they ran under the menu's key and the controls ("Files and
+  links" under the key; a reply's steps with Latest under the key and the
+  turn arrows over Minimize). The page's row stands on the line below; the
+  top line is the key's and the controls', as on the menu's first page.
+- The back arrow stands in one place on every page of the right pane. A
+  reply's steps and the inbox pages began their row on the text edge, a
+  column further in than All threads, Search, Files and links, Settings and
+  Model.
+- In a window that holds more than one desk, a teammate of a desk not on
+  screen showed its initial in the rail until that desk was opened: its
+  picture was asked of the desk on screen, which refused it. It is read
+  from its own desk.
+- Linux, Windows: a thread's band narrower than 560px kept its crumb's
+  arrow and face and no title. Its verbs leave the band there, as they do
+  when the menu is open, where they are found.
+- A call card narrower than 430px drew its voice bars behind its keys. They
+  stand in the room the keys and the face leave, and are dropped where that
+  is under about 48px.
+- A table file with one very wide row passed the 2 MB and 5,000-row limits
+  and was padded to that width on every row, so a 20 KB file could ask for
+  50 million cells. Past 100,000 cells it reads as text a page at a time.
+
+### Changed
+
+- hotline.dev shows the 0.50 window and the 0.14 phone app in every
+  picture; the capture script (`site/showcase/capture.mjs`) was brought up
+  to the window as it is now.
+
 ## [0.50.0] - 2026-12-01
 
 The notes for the person using Hotline are in `docs/releases/0.50.0.md`,

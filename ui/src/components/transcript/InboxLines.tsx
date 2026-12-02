@@ -173,22 +173,28 @@ function askedFor(item: InboxItem): string {
 	return item.wants === "work" ? "a request" : item.wants === "answer" ? "a question" : "a message";
 }
 
+/** What inbox items started, as its origin line says it: the words, and the item a press opens. */
+type PickedUp = { picked: string; first: InboxItem };
+
 /**
- * Under a chapter that inbox items started rather than the person: one
- * quiet line saying so, "Picked up a request from Goldie · Research bean
- * recommendations", or for several, how many and from whom, the first one's
- * title after. A press opens the (first) item. Nothing until the teammate's
- * inbox knows them (tapeRows.ts, `chapterOrigins`).
+ * Inbox items that started a chapter or a turn, in the origin line's words:
+ * "Picked up a request from Goldie", or for several, how many and from whom,
+ * and the first, whose title follows. Nothing while the inbox knows none of
+ * them.
  */
-export function ChapterOrigin({ itemIds, people }: { itemIds: readonly string[]; people: ReadonlyMap<string, Person> | undefined }) {
-	const { items, onOpen } = useContext(InboxRows);
+export function pickedUp(itemIds: readonly string[], items: ReadonlyMap<string, InboxItem>, people: ReadonlyMap<string, Person> | undefined): PickedUp | undefined {
 	const known = itemIds.flatMap((id) => items.get(id) ?? []);
 	const first = known[0];
-	if (first === undefined) return null;
+	if (first === undefined) return undefined;
 	const nameOf = (id: string) => people?.get(id)?.name;
 	const senders = [...new Set(known.map((item) => senderWords(item, nameOf)))];
 	const picked = known.length === 1 ? `Picked up ${askedFor(first)} from ${senders[0]}` : `Picked up ${known.length} messages from ${senders.length <= 3 ? senders.join(", ") : `${senders.length} teammates`}`;
-	const words = (
+	return { picked, first };
+}
+
+/** The tray, what was picked up and from whom, then the (first) item's title. */
+function PickedUpWords({ picked, first }: PickedUp) {
+	return (
 		<>
 			<InboxIcon className="inbox-row-mark" />
 			<span className="link-row-words">
@@ -197,6 +203,44 @@ export function ChapterOrigin({ itemIds, people }: { itemIds: readonly string[];
 			</span>
 		</>
 	);
+}
+
+/**
+ * The start of the line under a turn the inbox woke (Steps): what it picked
+ * up, whose and its title, as a chapter's origin says it, with the turn's
+ * time and the way into its path after it on the same line. A press here
+ * opens the (first) item; the rest of the line opens the path.
+ */
+export function TurnOrigin({ origin }: { origin: PickedUp }) {
+	const { onOpen } = useContext(InboxRows);
+	if (onOpen === undefined) {
+		return (
+			<p className="link-row" data-kind="turn-origin">
+				<PickedUpWords {...origin} />
+			</p>
+		);
+	}
+	return (
+		<button type="button" className="link-row" data-kind="turn-origin" title="Open the message" aria-label={`${origin.picked}: ${origin.first.title}. Open it`} onClick={() => onOpen(origin.first.id)}>
+			<PickedUpWords {...origin} />
+		</button>
+	);
+}
+
+/**
+ * Under a chapter that inbox items started rather than the person: one
+ * quiet line saying so, "Picked up a request from Goldie · Research bean
+ * recommendations", or for several, how many and from whom, the first one's
+ * title after. A press opens the (first) item. Nothing until the teammate's
+ * inbox knows them (tapeRows.ts, `chapterOrigins`), and nothing when the
+ * line under the chapter's first turn says it (`TurnOrigin`).
+ */
+export function ChapterOrigin({ itemIds, people }: { itemIds: readonly string[]; people: ReadonlyMap<string, Person> | undefined }) {
+	const { items, onOpen } = useContext(InboxRows);
+	const origin = pickedUp(itemIds, items, people);
+	if (origin === undefined) return null;
+	const { picked, first } = origin;
+	const words = <PickedUpWords {...origin} />;
 	if (onOpen === undefined) {
 		return (
 			<p className="link-row" data-kind="chapter-origin">

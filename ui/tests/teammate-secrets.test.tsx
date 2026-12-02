@@ -5,7 +5,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Teammate } = await import("../src/components/Teammate");
+const { SettingsPage } = await import("../src/components/teammate/Pages");
 const { wire } = await import("../src/wire");
 const { replaceDesks } = await import("../src/desks");
 
@@ -72,25 +72,35 @@ afterEach(async () => {
 	await teardown();
 });
 
+/** The teammate's Computer and Secrets pages, each as Settings opens it. */
 async function mount(who: Persona) {
 	await act(async () => {
-		root.render(<Teammate persona={who} session={session} jobs={[]} roster={[]} focusSchedules={false} onOpenInbox={() => {}} onDeleted={() => {}} />);
+		root.render(
+			<>
+				<div data-page="Computer">
+					<SettingsPage section="computer" persona={who} session={session} jobs={[]} roster={[]} />
+				</div>
+				<div data-page="Secrets">
+					<SettingsPage section="secrets" persona={who} session={session} jobs={[]} roster={[]} />
+				</div>
+			</>,
+		);
 	});
 }
 
-const section = (heading: string) => [...container.querySelectorAll("section")].find((node) => node.querySelector("h3")?.textContent === heading);
+const section = (page: string) => container.querySelector(`[data-page="${page}"]`);
 
-test("Secrets is the teammate's own section, not a fold under Computer, and a tick saves on the teammate", async () => {
+test("Secrets is the teammate's own page, not part of Computer, its list there as it opens, and a tick saves on the teammate", async () => {
 	await mount(persona);
 	const computer = section("Computer");
 	const secrets = section("Secrets");
-	if (!computer || !secrets) throw new Error("No Computer or Secrets section");
+	if (!computer || !secrets) throw new Error("No Computer or Secrets page");
 	expect(computer.textContent).not.toContain("Secrets");
-	expect(computer.contains(secrets)).toBe(false);
-	expect(secrets.textContent).toContain("Logins and passkeys · 1 given");
-
-	const fold = secrets.querySelector<HTMLButtonElement>("[aria-expanded]");
-	await act(async () => fold!.click());
+	expect(computer.textContent).not.toContain("Logins and passkeys");
+	expect(secrets.querySelector("h3")?.textContent).toBe("Logins and passkeys");
+	// Nothing to open first: the keychain was read with the page.
+	expect([...secrets.querySelectorAll("button[aria-expanded]")].some((node) => node.textContent?.startsWith("Logins"))).toBe(false);
+	expect(calls.some((call) => call.cmd === "secrets.list")).toBe(true);
 	const npm = [...secrets.querySelectorAll("label")].find((node) => node.textContent?.includes("NPM_TOKEN"))?.querySelector("input");
 	if (!npm) throw new Error("No NPM_TOKEN tick");
 	await act(async () => npm.click());
@@ -102,7 +112,6 @@ test("Secrets is the teammate's own section, not a fold under Computer, and a ti
 test("a plain variable is granted only as readable", async () => {
 	await mount({ ...persona, secrets: [], secretGrants: [] });
 	const secrets = section("Secrets")!;
-	await act(async () => secrets.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	const tick = (name: string) => [...secrets.querySelectorAll("label")].find((node) => node.textContent?.includes(name))!.querySelector("input")!;
 	const button = (label: string) => [...secrets.querySelectorAll("button")].find((node) => node.textContent === label);
 
@@ -127,7 +136,6 @@ test("a plain variable is granted only as readable", async () => {
 	await act(async () => root.render(null));
 	await mount({ ...persona, secrets: ["NPM_TOKEN"], secretGrants: [{ name: "NPM_TOKEN", readable: true }] });
 	const again = section("Secrets")!;
-	await act(async () => again.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	const row = [...again.querySelectorAll("label")].find((node) => node.textContent?.includes("NPM_TOKEN"))!;
 	expect(row.textContent).toContain("Readable by this teammate's programs");
 });
@@ -135,7 +143,6 @@ test("a plain variable is granted only as readable", async () => {
 test("a teammate with a computer is offered its computer and its shell for a variable", async () => {
 	await mount({ ...persona, secretGrants: [{ name: "GITHUB_TOKEN" }] });
 	const secrets = section("Secrets")!;
-	await act(async () => secrets.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	const places = secrets.querySelector('fieldset[aria-label="Where GITHUB_TOKEN goes"]');
 	expect(places?.textContent).toBe("ComputerShell");
 });
@@ -163,13 +170,11 @@ test("a grant with no place named is its computer's, and adding the shell names 
 test("a whole-machine teammate is given every key readable, and every grant says so", async () => {
 	await mount({ ...persona, reach: "machine", secrets: ["GITHUB_TOKEN"], secretGrants: [{ name: "GITHUB_TOKEN", readable: true }] });
 	const secrets = section("Secrets")!;
-	await act(async () => secrets.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	const row = (name: string) => [...secrets.querySelectorAll("label")].find((node) => node.textContent?.includes(name))!;
 	expect(row("GITHUB_TOKEN").textContent).toContain("Readable by this teammate's programs");
 	await act(async () => root.render(null));
 	await mount({ ...persona, backendId: "claude-code", secrets: [], secretGrants: [] });
 	const harness = section("Secrets")!;
-	await act(async () => harness.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	const before = calls.length;
 	const tick = [...harness.querySelectorAll("label")].find((node) => node.textContent?.includes("GITHUB_TOKEN"))!.querySelector("input")!;
 	await act(async () => tick.click());
@@ -208,7 +213,6 @@ test("keys waiting on the newest computer, whose key this desk does not hold, sa
 test("a teammate with no computer gives a variable to its shell, and is told so", async () => {
 	await mount({ ...persona, computer: { enabled: false }, secrets: [], secretGrants: [] });
 	const secrets = section("Secrets")!;
-	await act(async () => secrets.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
 	expect(secrets.querySelector('fieldset[aria-label^="Where"]')).toBeNull();
 	const tick = [...secrets.querySelectorAll("label")].find((node) => node.textContent?.includes("GITHUB_TOKEN"))!.querySelector("input")!;
 	await act(async () => tick.click());
@@ -280,9 +284,7 @@ const passkey: SharedSecret = { name: "GITHUB_PASSKEY", kind: "passkey", use: "a
 
 async function openSecrets(who: Persona) {
 	await mount(who);
-	const secrets = section("Secrets")!;
-	await act(async () => secrets.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
-	return secrets;
+	return section("Secrets")!;
 }
 
 const rowOf = (within: Element, name: string) => [...within.querySelectorAll("label")].find((node) => node.textContent?.includes(name))!;

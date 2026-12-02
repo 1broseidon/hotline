@@ -5,7 +5,7 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Teammate } = await import("../src/components/Teammate");
+const { SettingsPage } = await import("../src/components/teammate/Pages");
 const { wire } = await import("../src/wire");
 const { replaceDesks } = await import("../src/desks");
 
@@ -64,7 +64,7 @@ afterEach(async () => {
 async function mount(who: Persona, info: SessionInfo) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={who} session={info} jobs={[]} roster={[]} focusSchedules={false} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<SettingsPage section="folders" persona={who} session={info} jobs={[]} roster={[]} />,
 		);
 	});
 }

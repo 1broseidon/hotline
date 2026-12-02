@@ -192,6 +192,6 @@ test("the folded line under a reply still says what the turn read and sent", asy
 test("a job a colleague's message made keeps the From line under its row", async () => {
 	const { Schedules } = await import("../src/components/Schedules");
 	const job: ScheduledJob = { id: "j1", personaId: "juno", kind: "schedule", prompt: "Check the build again", operatorCreated: false, nextAt: NOW + 3_600_000, createdAt: NOW - 1_000, fromItem: "w" };
-	await act(async () => root!.render(<Schedules personaId="juno" jobs={[job]} backgroundWork focus={false} people={people} onOpenInboxItem={() => {}} />));
+	await act(async () => root!.render(<Schedules personaId="juno" jobs={[job]} backgroundWork people={people} onOpenInboxItem={() => {}} />));
 	expect([...container.querySelectorAll("button.group-row-detail")].map((line) => line.textContent)).toEqual(["From Huck's message · Rerun the Linux build"]);
 });

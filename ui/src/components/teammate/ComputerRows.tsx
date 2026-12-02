@@ -5,7 +5,7 @@ import { CloseIcon, PlayIcon, PlusIcon, StopIcon } from "../../icons";
 import { COMPUTER_STATUS_EVERY_MS, computerMoved } from "../../computer";
 import { wire } from "../../wire";
 import { PathField } from "../PathField";
-import { COMPUTER_ABOUT, FoldRow, InfoKey, NESTED, RowText, SwitchRow } from "./rows";
+import { COMPUTER_ABOUT, InfoKey, NESTED, RowText, SwitchRow } from "./rows";
 
 const STATE_WORDS: Record<ComputerStatus["state"], { value: string; action: string }> = {
 	running: { value: "running", action: "Stopping keeps the container for the next start." },
@@ -33,18 +33,20 @@ function without(computer: PersonaComputer, key: "image" | "memory" | "cpus" | "
 }
 
 /**
- * The teammate's computer: the switch, and under it, while there is a
- * desktop to speak of, the Desktop fold. It carries the machine's state and
- * opens to what is done with it — Stop, Remove, Update — and what the
- * container is built with: image, memory, process limit, the host folders
- * bound in. Memory and CPUs reach a computer when it is made, so the pane
- * says so, and offers a restart while the running one has others. What
- * its browser signs in with (secrets, passkeys and the person's shared
- * cookies) is the teammate's, in its Secrets section. Every change spreads the settings it does not touch, so
+ * The teammate's computer, its Settings' Computer page: the switch, and
+ * under it, while there is a desktop to speak of, the Desktop row with its
+ * state and its Start or Stop key, what is done with it (Remove, Update),
+ * then what the container is built with under Size (image, memory, CPUs,
+ * process limit) and the host folders bound in under Mounted folders. The
+ * page is what a press opens, so none of it folds. Memory and CPUs reach a
+ * computer when it is made, so the page says so, and offers a restart
+ * while the running one has others. What its browser signs in with
+ * (secrets, passkeys and the person's shared cookies) is the teammate's, on
+ * its Secrets page. Every change spreads the settings it does not touch, so
  * flipping the switch never drops a mount. Blank fields are absent on the
  * wire, which is the default; a value the runtime rejects surfaces as a
  * start failure, not here. The status is a peek every few seconds while
- * the pane is open — asking never wakes anything, so the row can be honest
+ * the page is open — asking never wakes anything, so the row can be honest
  * about a desktop that stopped on its own. Opening the desktop lives in
  * the conversation's band, which is on screen whenever it runs.
  */
@@ -68,7 +70,6 @@ export function ComputerRows({
 	const [capacity, setCapacity] = useState<Capacity | null>(null);
 	const [pids, setPids] = useState(current.pids === undefined ? "" : String(current.pids));
 	const [status, setStatus] = useState<ComputerStatus | null>(null);
-	const [openDesktop, setOpenDesktop] = useState(false);
 	const [adding, setAdding] = useState(false);
 	const [acting, setActing] = useState(false);
 	// What the desktop row's key has asked for, until the status says it.
@@ -109,7 +110,6 @@ export function ComputerRows({
 	}, [current.pids]);
 
 	useEffect(() => {
-		setOpenDesktop(false);
 		setAdding(false);
 		let gone = false;
 		const ask = () => {
@@ -182,9 +182,8 @@ export function ComputerRows({
 			setStatus(await wire.command("computer.status", { personaId }));
 			computerMoved(personaId);
 		} catch (error) {
+			// A refusal says itself in the state's sentence, under the desktop's row.
 			setRefusal(error instanceof Error ? error.message : String(error));
-			// A refusal says itself where the row opens to.
-			setOpenDesktop(true);
 		} finally {
 			setActing(false);
 			setAsked(null);
@@ -201,7 +200,6 @@ export function ComputerRows({
 			setStatus(await wire.command("computer.status", { personaId }));
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
-			setOpenDesktop(true);
 		} finally {
 			setActing(false);
 		}
@@ -234,6 +232,8 @@ export function ComputerRows({
 
 	const state = status?.state ?? "absent";
 	const words = STATE_WORDS[state];
+	// There is a desktop to speak of while the grant is on, or one is left from before it was turned off.
+	const desktop = current.enabled || state !== "absent";
 	// The desktop row's key: Stop while it runs, Start while the grant is on
 	// and it does not, each saying it at once while the desk works on it.
 	const shown = asked === "start" ? "starting…" : asked === "stop" ? "stopping…" : words.value;
@@ -255,197 +255,211 @@ export function ComputerRows({
 
 	return (
 		<>
-			<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => onChange({ ...current, enabled: on })} />
-			{(current.enabled || state !== "absent") && (
-				<>
-					<FoldRow title="Desktop" value={shown} open={openDesktop} onToggle={() => setOpenDesktop((was) => !was)} action={desktopKey} />
-					{/* The one notice a teammate gets when keys granted to it wait for a computer that runs its key proxy. One already on a release that splits, with nothing to update to, started before this desk took its boot's key: only a restart helps it. */}
-					{state === "running" && status?.protection === "needsUpdate" && (
-						<div className={NESTED}>
-							<RowText title="Keys waiting" value={status.available !== undefined ? `until ${status.available}` : splitsUsers(status.release) ? "restart the computer" : "until a newer computer"} />
-							{status.available !== undefined && (
-								<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.update")}>
-									Update
-								</button>
-							)}
+			<div className="grouped">
+				<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => onChange({ ...current, enabled: on })} />
+				{desktop && (
+					<>
+						<div className="group-row">
+							<RowText title="Desktop" value={shown} />
+							{desktopKey}
 						</div>
-					)}
-					{/* The same notice after the update: what becomes of the snapshots from before it, asked once, and nothing erased until it is answered. */}
-					{state === "running" && status?.migration !== undefined && (
-						<div className={`${NESTED} flex-col items-stretch gap-1.5`}>
-							<RowText title="Old snapshots" value={`${status.migration.snapshots.length} on hold`} />
-							<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-								Snapshots from before the update may hold old sign-ins, so none is restored until you choose. Passwords and keys this computer had before may have been read: change them.
-							</span>
-							<span className="flex flex-wrap gap-1.5">
-								{(["clean", "delete", "keep"] as const).map((choice) => (
-									<button key={choice} type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void answerSnapshots(choice)}>
-										{choice === "clean" ? "Clean" : choice === "delete" ? "Delete" : "Keep for now"}
-									</button>
-								))}
-							</span>
-						</div>
-					)}
-					{openDesktop && (
-						<>
+						{/* The one notice a teammate gets when keys granted to it wait for a computer that runs its key proxy. One already on a release that splits, with nothing to update to, started before this desk took its boot's key: only a restart helps it. */}
+						{state === "running" && status?.protection === "needsUpdate" && (
 							<div className={NESTED}>
-								<span className="group-row-text">
-									<span
-										className={`group-row-detail${refusal !== null ? " text-danger" : ""}`}
-										style={{ whiteSpace: "normal" }}
-									>
-										{refusal ?? words.action}
-									</span>
-								</span>
-								{state === "stopped" && (
-									<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
-										Remove
+								<RowText title="Keys waiting" value={status.available !== undefined ? `until ${status.available}` : splitsUsers(status.release) ? "restart the computer" : "until a newer computer"} />
+								{status.available !== undefined && (
+									<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.update")}>
+										Update
 									</button>
 								)}
 							</div>
-							<div className={NESTED}>
-								<RowText title="Updates" value={checking ? "Checking…" : (checked ?? `Running ${status?.release ?? "an unknown release"}`)} />
-								<button type="button" className="control btn-quiet btn-sm" disabled={checking || disabled} onClick={() => void checkReleases()}>
-									{checking ? "Checking…" : "Check now"}
-								</button>
-							</div>
-							{status?.available !== undefined && (
-								<>
-									<div className={NESTED}>
-										<RowText title={`Running ${status.release ?? "an older release"}`} value={`${status.available} is available`} />
-										<span className="-my-1 flex">
-											<InfoKey about={UPDATE_ABOUT} label="About updating" open={updateTold} onToggle={() => setUpdateTold((was) => !was)} />
-										</span>
-										<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.update")}>
-											Update
-										</button>
-									</div>
-									{status.updateFailed !== undefined && (
-										<div className={NESTED}>
-											<span className="group-row-text">
-												<span className="group-row-detail text-danger" style={{ whiteSpace: "normal" }}>
-													{`The update did not finish, so the computer keeps ${status.release ?? "the release it has"}: ${status.updateFailed}`}
-												</span>
-											</span>
-										</div>
-									)}
-									{updateTold && (
-										<div className={NESTED}>
-											<span className="group-row-text">
-												<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-													{UPDATE_ABOUT}
-												</span>
-											</span>
-										</div>
-									)}
-								</>
-							)}
+						)}
+						{/* The same notice after the update: what becomes of the snapshots from before it, asked once, and nothing erased until it is answered. */}
+						{state === "running" && status?.migration !== undefined && (
 							<div className={`${NESTED} flex-col items-stretch gap-1.5`}>
-								<label className="group-row-text" htmlFor="edit-computer-image">
-									<span className="group-row-title">Image</span>
-								</label>
-								<input
-									id="edit-computer-image"
-									className="field w-full font-mono text-sm"
-									placeholder="Room default"
-									autoComplete="off"
-									spellCheck={false}
-									disabled={disabled}
-									value={image}
-									onChange={(event) => setImage(event.target.value)}
-									onBlur={() => commitText("image", image, setImage)}
-									onKeyDown={onEnter(() => commitText("image", image, setImage))}
-								/>
+								<RowText title="Old snapshots" value={`${status.migration.snapshots.length} on hold`} />
+								<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+									Snapshots from before the update may hold old sign-ins, so none is restored until you choose. Passwords and keys this computer had before may have been read: change them.
+								</span>
+								<span className="flex flex-wrap gap-1.5">
+									{(["clean", "delete", "keep"] as const).map((choice) => (
+										<button key={choice} type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void answerSnapshots(choice)}>
+											{choice === "clean" ? "Clean" : choice === "delete" ? "Delete" : "Keep for now"}
+										</button>
+									))}
+								</span>
 							</div>
-							<SliderRow
-								id="edit-computer-memory"
-								title="Memory"
-								label={memoryLabel(memory)}
-								min={MEMORY_STEP_MB}
-								max={capacity ? Math.max(memoryCeilingMb(capacity), memory) : Math.max(16 * 1024, memory)}
-								step={MEMORY_STEP_MB}
-								value={memory}
+						)}
+						<div className="group-row">
+							<span className="group-row-text">
+								<span
+									className={`group-row-detail${refusal !== null ? " text-danger" : ""}`}
+									style={{ whiteSpace: "normal" }}
+								>
+									{refusal ?? words.action}
+								</span>
+							</span>
+							{state === "stopped" && (
+								<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
+									Remove
+								</button>
+							)}
+						</div>
+						<div className="group-row">
+							<span className="group-row-text">
+								<span className="group-row-title">Updates</span>
+								<span className="group-row-detail">{checking ? "Checking…" : (checked ?? `Running ${status?.release ?? "an unknown release"}`)}</span>
+							</span>
+							<button type="button" className="control btn-quiet btn-sm" disabled={checking || disabled} onClick={() => void checkReleases()}>
+								{checking ? "Checking…" : "Check now"}
+							</button>
+						</div>
+						{status?.available !== undefined && (
+							<>
+								<div className="group-row">
+									<RowText title={`Running ${status.release ?? "an older release"}`} value={`${status.available} is available`} />
+									<span className="-my-1 flex">
+										<InfoKey about={UPDATE_ABOUT} label="About updating" open={updateTold} onToggle={() => setUpdateTold((was) => !was)} />
+									</span>
+									<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.update")}>
+										Update
+									</button>
+								</div>
+								{status.updateFailed !== undefined && (
+									<div className={NESTED}>
+										<span className="group-row-text">
+											<span className="group-row-detail text-danger" style={{ whiteSpace: "normal" }}>
+												{`The update did not finish, so the computer keeps ${status.release ?? "the release it has"}: ${status.updateFailed}`}
+											</span>
+										</span>
+									</div>
+								)}
+								{updateTold && (
+									<div className={NESTED}>
+										<span className="group-row-text">
+											<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+												{UPDATE_ABOUT}
+											</span>
+										</span>
+									</div>
+								)}
+							</>
+						)}
+					</>
+				)}
+			</div>
+			{desktop && (
+				<>
+					<h3 className="label">Size</h3>
+					<div className="grouped">
+						<div className="group-row flex-col items-stretch gap-1.5">
+							<label className="group-row-text" htmlFor="edit-computer-image">
+								<span className="group-row-title">Image</span>
+							</label>
+							<input
+								id="edit-computer-image"
+								className="field w-full font-mono text-sm"
+								placeholder="Room default"
+								autoComplete="off"
+								spellCheck={false}
 								disabled={disabled}
-								onChange={(value) => setMemory(snap(value, MEMORY_STEP_MB, MEMORY_STEP_MB, capacity ? Math.max(memoryCeilingMb(capacity), memory) : Math.max(16 * 1024, memory)))}
-								onCommit={commitMemory}
+								value={image}
+								onChange={(event) => setImage(event.target.value)}
+								onBlur={() => commitText("image", image, setImage)}
+								onKeyDown={onEnter(() => commitText("image", image, setImage))}
 							/>
-							<SliderRow
-								id="edit-computer-cpus"
-								title="CPU"
-								label={cpuLabel(cpus, capacity)}
-								min={CPU_STEP}
-								max={cpuTop + CPU_STEP}
-								step={CPU_STEP}
-								value={cpus ?? cpuTop + CPU_STEP}
-								disabled={disabled || !capacity}
-								onChange={(value) => {
-									const at = snap(value, CPU_STEP, CPU_STEP, cpuTop + CPU_STEP);
-									setCpus(at > cpuTop ? null : at);
-								}}
-								onCommit={commitCpus}
-							/>
-							<div className={NESTED}>
+						</div>
+						<SliderRow
+							id="edit-computer-memory"
+							title="Memory"
+							label={memoryLabel(memory)}
+							min={MEMORY_STEP_MB}
+							max={capacity ? Math.max(memoryCeilingMb(capacity), memory) : Math.max(16 * 1024, memory)}
+							step={MEMORY_STEP_MB}
+							value={memory}
+							disabled={disabled}
+							onChange={(value) => setMemory(snap(value, MEMORY_STEP_MB, MEMORY_STEP_MB, capacity ? Math.max(memoryCeilingMb(capacity), memory) : Math.max(16 * 1024, memory)))}
+							onCommit={commitMemory}
+						/>
+						<SliderRow
+							id="edit-computer-cpus"
+							title="CPU"
+							label={cpuLabel(cpus, capacity)}
+							min={CPU_STEP}
+							max={cpuTop + CPU_STEP}
+							step={CPU_STEP}
+							value={cpus ?? cpuTop + CPU_STEP}
+							disabled={disabled || !capacity}
+							onChange={(value) => {
+								const at = snap(value, CPU_STEP, CPU_STEP, cpuTop + CPU_STEP);
+								setCpus(at > cpuTop ? null : at);
+							}}
+							onCommit={commitCpus}
+						/>
+						<div className="group-row">
+							<span className="group-row-text">
+								<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+									Applies the next time the computer starts.
+								</span>
+							</span>
+							{state === "running" && status?.limitsChanged === true && (
+								<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.restart")}>
+									Restart to apply
+								</button>
+							)}
+						</div>
+						{capacity && capacityNote(capacity) && (
+							<div className="group-row">
 								<span className="group-row-text">
 									<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-										Applies the next time the computer starts.
+										{capacityNote(capacity)}
 									</span>
 								</span>
-								{state === "running" && status?.limitsChanged === true && (
-									<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.restart")}>
-										Restart to apply
-									</button>
-								)}
 							</div>
-							{capacity && capacityNote(capacity) && (
-								<div className={NESTED}>
-									<span className="group-row-text">
-										<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-											{capacityNote(capacity)}
-										</span>
+						)}
+						<LimitRow id="edit-computer-pids" title="Processes" about={LIMITS_ABOUT} placeholder="1024" numeric disabled={disabled} value={pids} onChange={setPids} onCommit={commitPids} />
+					</div>
+					<h3 className="label">Mounted folders</h3>
+					<div className="grouped">
+						{mounts.map((mount, index) => (
+							<div key={`${mount.host}:${mount.path}`} className="group-row">
+								<span className="group-row-text">
+									<span className="group-row-title font-mono text-sm" title={mount.host}>
+										{mount.host}
 									</span>
-								</div>
-							)}
-							<LimitRow id="edit-computer-pids" title="Processes" about={LIMITS_ABOUT} placeholder="1024" numeric disabled={disabled} value={pids} onChange={setPids} onCommit={commitPids} />
-							{mounts.map((mount, index) => (
-								<div key={`${mount.host}:${mount.path}`} className={NESTED}>
-									<span className="group-row-text">
-										<span className="group-row-title font-mono text-sm" title={mount.host}>
-											{mount.host}
-										</span>
-										<span className="group-row-detail font-mono" title={mount.path}>
-											{mount.path}
-											{mount.readonly && <span className="font-sans"> · read-only</span>}
-										</span>
+									<span className="group-row-detail font-mono" title={mount.path}>
+										{mount.path}
+										{mount.readonly && <span className="font-sans"> · read-only</span>}
 									</span>
-									<button
-										type="button"
-										className="control btn-icon -mr-1.5"
-										aria-label="Remove this mount"
-										title="Remove"
-										disabled={disabled}
-										onClick={() => setMounts(mounts.filter((_, at) => at !== index))}
-									>
-										<CloseIcon />
-									</button>
-								</div>
-							))}
-							{adding ? (
-								<AddMount
+								</span>
+								<button
+									type="button"
+									className="control btn-icon -mr-1.5"
+									aria-label="Remove this mount"
+									title="Remove"
 									disabled={disabled}
-									onAdd={(mount) => {
-										setMounts([...mounts, mount]);
-										setAdding(false);
-									}}
-									onCancel={() => setAdding(false)}
-								/>
-							) : (
-								<button type="button" className={`${NESTED} group-row-add`} disabled={disabled} onClick={() => setAdding(true)}>
-									<PlusIcon />
-									Mount a folder
+									onClick={() => setMounts(mounts.filter((_, at) => at !== index))}
+								>
+									<CloseIcon />
 								</button>
-							)}
-						</>
-					)}
+							</div>
+						))}
+						{adding ? (
+							<AddMount
+								disabled={disabled}
+								onAdd={(mount) => {
+									setMounts([...mounts, mount]);
+									setAdding(false);
+								}}
+								onCancel={() => setAdding(false)}
+							/>
+						) : (
+							<button type="button" className="group-row group-row-add" disabled={disabled} onClick={() => setAdding(true)}>
+								<PlusIcon />
+								Mount a folder
+							</button>
+						)}
+					</div>
 				</>
 			)}
 		</>
@@ -480,7 +494,7 @@ function SliderRow({
 	onCommit(): void;
 }) {
 	return (
-		<div className={`${NESTED} flex-wrap gap-y-1`}>
+		<div className="group-row flex-wrap gap-y-1">
 			<label className="group-row-text" htmlFor={id}>
 				<span className="group-row-title">{title}</span>
 			</label>
@@ -532,7 +546,7 @@ function LimitRow({
 	const [told, setTold] = useState(false);
 	return (
 		<>
-			<div className={NESTED}>
+			<div className="group-row">
 				<label className="group-row-text" htmlFor={id}>
 					<span className="group-row-title">{title}</span>
 				</label>
@@ -594,7 +608,7 @@ function AddMount({
 	const ready = host.trim() !== "" && path.trim().startsWith("/");
 
 	return (
-		<div className={`${NESTED} flex-col items-stretch gap-3 py-3`}>
+		<div className="group-row flex-col items-stretch gap-3 py-3">
 			<div>
 				<label className="label" htmlFor="mount-host">
 					Host folder

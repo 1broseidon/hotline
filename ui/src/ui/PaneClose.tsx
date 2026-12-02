@@ -28,11 +28,12 @@ export function PaneClose({ onClose }: { onClose(): void }) {
 /**
  * The way back from a page of the conversation's menu to the menu, at the
  * head of its band, with the page's title beside the arrow as a screen's
- * header has it.
+ * header has it. A page under another (Settings' Folders) goes back to that
+ * one, and says which (`to`).
  */
-export function PageBack({ onBack, title }: { onBack(): void; title?: string }) {
+export function PageBack({ onBack, title, to = "the menu" }: { onBack(): void; title?: string; to?: string }) {
 	return (
-		<button type="button" className="control menu-back" title="Back" aria-label="Back to the menu" onClick={onBack}>
+		<button type="button" className="control menu-back" title="Back" aria-label={`Back to ${to}`} onClick={onBack}>
 			<ArrowLeftIcon />
 			{title !== undefined && <span className="menu-back-title">{title}</span>}
 		</button>

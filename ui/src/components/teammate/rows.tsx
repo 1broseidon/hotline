@@ -132,5 +132,5 @@ export function FoldRow({
 	);
 }
 
-/** What a fold opens is set in from its row, so the list reads as a tree. */
-export const NESTED = "group-row pl-7";
+/** What a fold opens is set in from its row, so the list reads as a tree (index.css, `.group-row-kid`). */
+export const NESTED = "group-row group-row-kid";

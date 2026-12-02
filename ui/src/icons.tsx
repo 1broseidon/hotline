@@ -290,6 +290,13 @@ export const ProgressRing = ({ className, value }: IconProps & { value: number |
 	);
 };
 
+/* A teammate's tools, on its Settings: a plug, what it is given to connect to. */
+export const PlugIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.25a3.5 3.5 0 0 1-7 0zM8 11.25v2.25" />
+	</Icon>
+);
+
 export const ClockIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
 		<circle cx="8" cy="8" r="5.75" />

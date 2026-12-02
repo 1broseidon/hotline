@@ -140,7 +140,7 @@ test("a job a quiet turn made says whose message it came from under its row, whi
 	};
 	const gone: ScheduledJob = { ...job, id: "j2", prompt: "Look at the cache", fromItem: "tidied" };
 	await act(async () =>
-		root!.render(<Schedules personaId="juno" jobs={[job, gone]} backgroundWork focus={false} people={people} onOpenInboxItem={(id) => opened.push(id)} />),
+		root!.render(<Schedules personaId="juno" jobs={[job, gone]} backgroundWork people={people} onOpenInboxItem={(id) => opened.push(id)} />),
 	);
 	const source = [...container.querySelectorAll<HTMLButtonElement>("button.group-row-detail")];
 	expect(source.map((line) => line.textContent)).toEqual(["From Huck's message · Rerun the Linux build"]);

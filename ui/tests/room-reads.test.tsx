@@ -6,6 +6,7 @@ import { installDom } from "./dom";
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
 const { ModelOf } = await import("./model-page");
 const { Teammate } = await import("../src/components/Teammate");
+const { SettingsPage } = await import("../src/components/teammate/Pages");
 const { useRoomSettings } = await import("../src/room");
 const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 
@@ -104,7 +105,9 @@ function Pane({ row }: { row: RosterEntry }) {
 	return <>
 		<ModelOf key={`picker-${row.persona.id}`} entry={row} models={[{ id: "model", name: "Model" }, { id: "other", name: "Other" }]} onSaid={noop} />
 		<Teammate key={row.persona.id} persona={row.persona} session={row.session} jobs={[]} roster={[row]}
-			focusSchedules={false} onOpenInbox={() => {}} onDeleted={noop} />
+			onSection={() => {}} onOpenInbox={() => {}} onDeleted={noop} />
+		{/* Its computer is on a page of Settings of its own, read as that page opens. */}
+		<SettingsPage key={`computer-${row.persona.id}`} section="computer" persona={row.persona} session={row.session} jobs={[]} roster={[row]} />
 	</>;
 }
 async function show(row: RosterEntry, desk = "local") {

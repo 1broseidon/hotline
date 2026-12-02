@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, type Ref, useLayoutEffect, useMemo,
 import { glowOf } from "../bubbles";
 import { openComputer, useComputerViewer } from "../computer";
 import { useActiveDesk } from "../desks";
-import { ComputerIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing, SearchIcon, SparkleIcon, TranscriptIcon } from "../icons";
+import { ChevronRightIcon, ComputerIcon, FolderIcon, GlobeIcon, MenuIcon, PersonIcon, ProgressRing, SearchIcon, SparkleIcon, TranscriptIcon } from "../icons";
 import { type MenuThread, useBrowserLine, useFocusReturn, useMenuThreads } from "../menu";
 import { dmOf, useThread } from "../tape";
 import { Band } from "../ui/Band";
@@ -331,9 +331,12 @@ function MenuRoot({
  * row (`kid`) hangs off the conversation's by a tree line, a step quieter and
  * with no icon: the line and its dot say what it is, and one that waits on
  * the person says so in amber. Without `onPress` it only says something
- * (a computer being set up).
+ * (a computer being set up). On a page whose other rows are switches and
+ * pickers (a teammate's Settings) a row that opens a page carries a
+ * chevron, which is how it reads apart from them; the menu's own rows all
+ * open pages, so they need none.
  */
-function MenuRow({
+export function MenuRow({
 	icon,
 	title,
 	under,
@@ -342,6 +345,7 @@ function MenuRow({
 	quiet = false,
 	live = false,
 	current = false,
+	chevron = false,
 	onPress,
 }: {
 	icon?: ReactNode;
@@ -352,6 +356,7 @@ function MenuRow({
 	quiet?: boolean;
 	live?: boolean;
 	current?: boolean;
+	chevron?: boolean;
 	onPress?: (() => void) | undefined;
 }) {
 	const inner = (
@@ -366,6 +371,7 @@ function MenuRow({
 				)}
 			</span>
 			{live && <span aria-hidden="true" className="menu-row-live" />}
+			{chevron && <ChevronRightIcon className="model-page-chevron" />}
 		</>
 	);
 	const label = [title, live ? "working" : "", under ?? ""].filter((part) => part !== "").join(", ");

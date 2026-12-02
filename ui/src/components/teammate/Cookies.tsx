@@ -72,7 +72,7 @@ export function Cookies({ personaId, disabled }: { personaId: string; disabled: 
 
 	return (
 		<div>
-			<h4 className="label mt-4">Cookies</h4>
+			<h4 className="label">Cookies</h4>
 			<div className="grouped">
 				<button type="button" className="group-row group-row-add" aria-expanded={adding} disabled={disabled} onClick={() => setAdding((was) => !was)}>
 					<PlusIcon />

@@ -4911,13 +4911,15 @@
 	/* Flat, as the window's other band keys are (the rail's key, a page's
 	 * Back): no fill at rest, the hover fill under a hand. Round, with the
 	 * glyph 6px in from its right end, the count left of it. */
+	/* As tall as the name's pill on the same line, a pixel over a key's 28
+	 * (owner 2026-12-02), so the two read as one size. */
 	.menu-key {
 		position: relative;
-		height: 28px;
-		min-width: 28px;
+		height: 30px;
+		min-width: 30px;
 		gap: 5px;
-		padding: 0 6px;
-		border-radius: 14px;
+		padding: 0 7px;
+		border-radius: 15px;
 		color: var(--ink-2);
 	}
 	.menu-key:hover {
@@ -4971,7 +4973,7 @@
 	 * lights and the rail's key), 10px in, as the floating band's keys. */
 	.menu-key-host > .menu-key {
 		position: absolute;
-		top: 6px;
+		top: 5px;
 		/* Clear of the window's controls where the page draws them. */
 		right: calc(10px + var(--window-controls, 0px));
 		/* Over the menu where it lies over the conversation; a picture open full is over it (.full-view). */
@@ -5026,15 +5028,15 @@
 	 * the key stands at its right, 10px in from the card's edge, as it
 	 * stood in that row; as the card settles back into the band, so does it. */
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head) > .menu-key {
-		top: calc(11px + var(--chrome-drop, 0px));
+		top: calc(10px + var(--chrome-drop, 0px));
 		right: 15px;
 	}
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head[data-face]) > .menu-key {
 		/* The card's top row is 36px there, the key centred on it. */
-		top: calc(9px + var(--chrome-drop, 0px));
+		top: calc(8px + var(--chrome-drop, 0px));
 	}
 	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head > .call-bar[data-folding]) > .menu-key {
-		top: 6px;
+		top: 5px;
 		right: 8px;
 	}
 	.menu-key-host:not([data-menu-open]) .conversation .call-head > .band .band-row {

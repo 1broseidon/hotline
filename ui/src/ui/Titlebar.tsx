@@ -110,6 +110,12 @@ export function Titlebar({
 	);
 }
 
+/** Whether a band has anything in its row: the menu's own is only room to drag. */
+function bandHolds(band: HTMLElement): boolean {
+	const row = band.querySelector(":scope > .band-row");
+	return row !== null && (row.textContent !== "" || row.querySelector("button, input, svg") !== null);
+}
+
 /** Where macOS's traffic lights end, with a gap after them (lights.rs seats them 12 in). */
 const LIGHTS_RIGHT = 76;
 
@@ -174,7 +180,14 @@ export function FlushChrome({
 					const box = band.getBoundingClientRect();
 					const top = box.top < 40;
 					band.style.setProperty("--lead-room", top && box.left < leadRight ? `${Math.ceil(leadRight - box.left)}px` : "0px");
-					band.style.setProperty("--controls-room", top && box.right > controlsLeft ? `${Math.ceil(box.right - controlsLeft)}px` : "0px");
+					const under = top && box.right > controlsLeft;
+					band.style.setProperty("--controls-room", under ? `${Math.ceil(box.right - controlsLeft)}px` : "0px");
+					// A page of the menu under the window's controls has the pane's width
+					// less the controls and the menu's key for its back key, its title and
+					// its own keys: at the pane's narrowest that is about 120px, and they
+					// ran under each other. Its row stands on the line below instead, the
+					// top line left to the key and the controls, as the menu's own is.
+					band.toggleAttribute("data-dropped", under && band.closest(".menu-pane") !== null && !band.classList.contains("band-float") && bandHolds(band));
 				}
 				// A call's card moves when it drops, so it is measured by the pane it
 				// stands at the top of, which does not.

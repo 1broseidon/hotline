@@ -757,6 +757,12 @@
 		min-height: 48px;
 		padding: 10px 16px;
 	}
+	/* What a fold opens is set in from its row (rows.tsx, NESTED), in a
+	 * pane column's card as anywhere else. A teammate's Settings hangs it off
+	 * the row by a tree line instead (`.settings-page .group-row-kid`). */
+	.group-row.group-row-kid {
+		padding-left: 28px;
+	}
 	.pane-column .group-title {
 		margin: 0 0 8px 16px;
 	}
@@ -4835,6 +4841,144 @@
 	.menu-foot > .plan-foot + .menu-row {
 		margin-top: 8px;
 	}
+	/* A teammate's Settings and the pages under it (Teammate.tsx,
+	 * teammate/Pages.tsx) are drawn in the menu's own language instead of a
+	 * settings pane's cards: rows on the menu's 8px edge with no box and no
+	 * rule between them, a rounded fill only under the pointer or the
+	 * keyboard's focus, a section's head the menu's mono label, an add row
+	 * quiet ink rather than accent. All of it is scoped to the page, so the
+	 * desk's own Settings, New teammate and anything else that draws the
+	 * cards keep them. */
+	/* At least as tall as the scrollport, so on a short page the scroller's
+	 * bottom fade stands at the pane's foot and not across the light under
+	 * the last row. */
+	.settings-body {
+		display: flex;
+		min-height: 100%;
+		flex-direction: column;
+		padding: 0 8px 16px;
+	}
+	.settings-page .grouped {
+		overflow: visible;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.settings-page .group-row {
+		position: relative;
+		min-height: 36px;
+		padding: 4px 8px;
+		border-radius: var(--radius-control);
+	}
+	.settings-page .group-row + .group-row {
+		border-top: 0;
+	}
+	.settings-page .group-row-title {
+		font-size: var(--text-read);
+		line-height: 20px;
+	}
+	.settings-page .group-row-choice:focus-visible {
+		background: var(--fill-hover);
+	}
+	/* What a fold opens hangs off its row by the line the menu's threads hang off the conversation by. */
+	.settings-page .group-row-kid {
+		padding-left: 36px;
+	}
+	.settings-page .group-row-kid::before {
+		content: "";
+		position: absolute;
+		top: -8px;
+		left: 15px;
+		width: 12px;
+		height: 26px;
+		border-left: 1.5px solid var(--line-strong);
+		border-bottom: 1.5px solid var(--line-strong);
+		border-bottom-left-radius: 7px;
+		pointer-events: none;
+	}
+	/* Adding is a quiet row, its plus in the icon column the menu's rows keep. */
+	.settings-page .group-row-add {
+		gap: 12px;
+		color: var(--ink-2);
+	}
+	.settings-page .group-row-add > svg {
+		color: var(--ink-3);
+	}
+	.settings-page .group-hint {
+		margin: 4px 8px 2px;
+	}
+	.settings-page :is(h3, h4).label {
+		margin: 0;
+		padding: 14px 8px 6px;
+	}
+	.settings-body > .label:first-child,
+	.settings-body > section:first-child > .label:first-child {
+		padding-top: 6px;
+	}
+	.settings-page .menu-rule {
+		margin: 6px 8px;
+	}
+	.settings-page .menu-verbs {
+		margin-top: 0;
+	}
+	.settings-page .menu-verbs > .control {
+		height: 36px;
+	}
+	.settings-refusal {
+		padding: 8px 8px 0;
+	}
+	/* The first page opens on who the teammate is: the face, the name under
+	 * it in a larger size, the bubble's colours, then the goal in its well. */
+	.settings-head {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px 10px;
+	}
+	.settings-head .swatches {
+		justify-content: center;
+		margin-right: 0;
+	}
+	.settings-page .settings-name {
+		width: 100%;
+		margin: 0;
+		padding: 1px 8px;
+		font-size: 17px;
+		line-height: 22px;
+		text-align: center;
+	}
+	/* Where the field can be as wide as the name, its fill under the pointer is the name's. */
+	@supports (field-sizing: content) {
+		.settings-page .settings-name {
+			field-sizing: content;
+			width: auto;
+			min-width: 4ch;
+			max-width: 100%;
+		}
+	}
+	.settings-page .settings-goal {
+		width: auto;
+		margin: 0 8px 6px;
+		padding: 6px 8px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		max-height: calc(var(--text-md--line-height) * 4 + 12px);
+	}
+	.settings-goal[data-clipped] {
+		mask-image: linear-gradient(to bottom, black calc(100% - 1.25em), transparent);
+	}
+	.settings-goal:focus {
+		overflow-y: auto;
+		mask-image: none;
+	}
+	/* The ledger's tools under the name of what supplies them (ToolLedger). */
+	.tool-origin {
+		padding: 6px 8px 2px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
 	/* The plan at the menu's foot (PlanGauge): small meters side by side,
 	 * two to a row, each a name with its share and a thin bar under them.
 	 * One quiet line under them says when the week resets. */
@@ -6296,6 +6440,10 @@
 .menu-verbs > .control {
 	padding: 0 8px 0 36px;
 	font-size: var(--text-read);
+}
+/* On a teammate's Settings the verbs start on its rows' text edge, as there is no tree to hang under. */
+.settings-page .menu-verbs > .control {
+	padding: 0 8px;
 }
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */

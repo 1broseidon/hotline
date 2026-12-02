@@ -42,6 +42,15 @@ with the known limits of this release.
 - While it counts running threads, the menu's key has a faint line round
   it, so the count and the lines read as one shape; at rest and with the
   menu open it has none.
+- A turn the inbox woke reads one way whether or not it opened a chapter:
+  the inbox mark, "Picked up a question from Elvis", the item's title, then
+  the turn's time and the way into its steps, on one line. Mid-chapter it
+  read only "Read a message". The title opens the item and the time opens
+  the steps. "Read a message" stays for a turn the person started in which
+  the teammate also sorted its inbox, and for an item the window does not
+  know. The window works the waking items out from when each was first
+  offered to the teammate, as the chapter's line already did; the desk does
+  not record them on the turn.
 
 ## [0.50.1] - 2026-12-02
 

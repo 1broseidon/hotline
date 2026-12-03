@@ -721,8 +721,10 @@ in a stage after text).
   where it landed: in, waiting on the person's card on that desk, refused
   with why, or, with the desk away, "Lou is on grizzly, which is asleep. It
   goes when grizzly wakes. Nothing is delivered yet; do not send it again."
-  Three days unsent it closes as expired, with Hotline's notice, and is never
-  sent after.
+  Three days after it was sent, unsent or still held for the card there, it
+  closes as expired, with Hotline's notice, and is never sent after; a desk
+  that never comes back holds nothing here for ever. A desk that is
+  restarting answers `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
   proved; refused while "Take messages" is off, for a sender not on the
   roster that desk last published, for a receiver not here, past 48 items

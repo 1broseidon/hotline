@@ -260,6 +260,9 @@ impl Room {
                             delivery: LinkedLanded::Refused,
                             why: None,
                         });
+                    if said.delivery == LinkedLanded::Later {
+                        return;
+                    }
                     self.crossed(&item, &said, &record.name);
                 }
                 Err(CallError::Offline) => return,
@@ -358,6 +361,7 @@ impl Room {
                 let why = self.refusal_words(item, said.why, desk);
                 self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why));
             }
+            LinkedLanded::Later => {}
         }
     }
 
@@ -443,38 +447,46 @@ impl Room {
     }
 
     /// Closes as expired each item for a teammate on a linked desk that has
-    /// waited unsent for [`super::expire_after`], with Hotline's notice to
-    /// its sender: it is never sent after.
+    /// waited unsent for [`super::expire_after`], or held there for the
+    /// person's card that long, with Hotline's notice to its sender: it is
+    /// never sent after, and a desk that never comes back holds nothing here
+    /// for ever. That desk's own clock closes its copy of a held one at the
+    /// same three days after it arrived there.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         let after = super::expire_after();
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
-                if item.crossing != Some(InboxCrossing::Waiting)
-                    || item.state == InboxState::Closed
-                    || item.ts + after > now
-                {
+                let unanswered = matches!(
+                    item.crossing,
+                    Some(InboxCrossing::Waiting | InboxCrossing::Held)
+                );
+                if !unanswered || item.state == InboxState::Closed || item.ts + after > now {
                     continue;
                 }
+                let held = item.crossing == Some(InboxCrossing::Held);
                 let desk = linked::split(&id)
                     .and_then(|(desk, _)| linked::record(&self.log, desk))
                     .map_or_else(|| "Its desk".to_string(), |record| record.name);
                 let expired = self.change_item(&id, &item.id, |kept| {
-                    if kept.state == InboxState::Closed
-                        || kept.crossing != Some(InboxCrossing::Waiting)
-                    {
+                    if kept.state == InboxState::Closed || kept.crossing != item.crossing {
                         return false;
                     }
+                    let why = if held {
+                        format!("Not allowed by the person on {desk} in three days.")
+                    } else {
+                        format!("{desk} was not reached in three days.")
+                    };
                     moved(
                         kept,
                         InboxState::Closed,
-                        Some(format!("{desk} was not reached in three days.")),
+                        Some(why),
                         Some(InboxOutcome::Expired),
                         None,
                     );
                     true
                 });
                 if let Some(expired) = expired
-                    && let Err(error) = self.notify_unsent(&expired, &desk)
+                    && let Err(error) = self.notify_unsent(&expired, &desk, held)
                 {
                     eprintln!("an unsent item's sender could not be told: {error}");
                 }
@@ -484,7 +496,12 @@ impl Room {
 
     /// Hotline's notice to the sender of an item its linked desk was never
     /// reached for: one item in its inbox that answers it and wants nothing.
-    fn notify_unsent(self: &Arc<Self>, expired: &InboxItem, desk: &str) -> Result<(), String> {
+    fn notify_unsent(
+        self: &Arc<Self>,
+        expired: &InboxItem,
+        desk: &str,
+        held: bool,
+    ) -> Result<(), String> {
         if self.persona(&expired.from).is_err() {
             return Ok(());
         }
@@ -493,8 +510,15 @@ impl Room {
             return Ok(());
         };
         let name = crate::session::links::shown(&receiver);
+        let why = if held {
+            format!(
+                "it waited three days for the person on {desk} to allow it on their card, and {name} never saw it"
+            )
+        } else {
+            format!("{desk} was not reached in three days")
+        };
         let body = format!(
-            "This is Hotline's notice, not {name}'s words. Your item {} to {name} was never delivered: {desk} was not reached in three days, and Hotline closed it. It will not be delivered when {desk} wakes. Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know.",
+            "This is Hotline's notice, not {name}'s words. Your item {} to {name} was never delivered: {why}. Hotline closed it here, and it will not be sent again. Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know.",
             crate::fence::quoted(&expired.title)
         );
         let mut notice = super::item(
@@ -545,7 +569,11 @@ impl Room {
             return refused(LinkedRefusal::Receiver);
         };
         let _door = self.linked_door.lock().await;
-        let _working = self.working()?;
+        // A desk restarting takes nothing new, and says not now rather than
+        // no, so the sending desk keeps the item and sends it again.
+        let Ok(_working) = self.working() else {
+            return Ok(answer(LinkedLanded::Later, None));
+        };
         // The same item sent again, its answer lost: as it stands, kept
         // once, whatever has changed here since, so the two desks never
         // disagree about whether it arrived.

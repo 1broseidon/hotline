@@ -1733,7 +1733,7 @@ replyTo?: string, };
 /**
  * Where a delivered item landed: in, held for the card, or refused.
  */
-export type LinkedLanded = "in" | "held" | "refused";
+export type LinkedLanded = "in" | "held" | "refused" | "later";
 
 /**
  * Where an item the receiving desk sent stands now, by that desk's id.

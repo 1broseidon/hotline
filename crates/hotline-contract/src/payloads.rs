@@ -410,6 +410,9 @@ pub enum LinkedLanded {
     In,
     Held,
     Refused,
+    /// Not taken now, nothing kept: that desk is restarting. The sending
+    /// desk keeps it waiting and sends it again.
+    Later,
 }
 
 /// Why a desk refused an item, as a code: the sending desk says it in its

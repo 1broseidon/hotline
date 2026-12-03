@@ -1125,3 +1125,61 @@ async fn the_result_of_taken_work_comes_back_without_a_card_and_closes_the_item(
     })
     .await;
 }
+
+/// A desk that is restarting takes no item, and says so as not now: the
+/// sending desk keeps it waiting and sends it once that desk is back.
+#[tokio::test]
+async fn an_item_for_a_desk_that_is_restarting_waits_and_goes_when_it_is_back() {
+    let (laptop, grizzly) = pair("restarting");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    grizzly.stop_for_restart(std::time::Duration::ZERO).await;
+    let answer = deliver(&grizzly, LAPTOP, wire("r1", "clementine", "Direct"))
+        .await
+        .unwrap();
+    assert_eq!(landed(&answer), "later", "{answer}");
+    send_to(&laptop, "clementine", "Lou on grizzly", "While it restarts")
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let waiting = sent_there(&laptop).remove(0);
+    assert_ne!(waiting.state, InboxState::Closed, "{:?}", waiting.reason);
+    assert_eq!(waiting.crossing, Some(InboxCrossing::Waiting));
+    assert_eq!(lous(&grizzly).len(), 0);
+
+    channel.close(&laptop, &grizzly);
+    let log = grizzly.log.clone();
+    drop(grizzly);
+    let grizzly = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
+    let _channel = Channel::open(&laptop, &grizzly);
+    until("delivered once it is back", || lous(&grizzly).len() == 1).await;
+    until("in on the laptop", || {
+        sent_there(&laptop)[0].crossing == Some(InboxCrossing::In)
+    })
+    .await;
+}
+
+/// An item held for the card on a desk that never comes back closes on the
+/// sending desk three days after it was sent, with one notice, as an
+/// undelivered one does.
+#[tokio::test]
+async fn an_item_held_on_a_desk_that_never_returns_expires_here_at_three_days() {
+    let (laptop, grizzly) = pair("held-gone");
+    let channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
+        .await
+        .unwrap();
+    assert_eq!(sent_there(&laptop)[0].crossing, Some(InboxCrossing::Held));
+    channel.close(&laptop, &grizzly);
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    laptop.inbox_due(later).await;
+    laptop.inbox_due(later + 1_000).await;
+    let item = sent_there(&laptop).remove(0);
+    assert_eq!(item.state, InboxState::Closed);
+    assert_eq!(item.outcome, Some(InboxOutcome::Expired));
+    let notices = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .filter(|notice| notice.notice.is_some() && notice.reply_to.as_deref() == Some(&item.id))
+        .count();
+    assert_eq!(notices, 1);
+}

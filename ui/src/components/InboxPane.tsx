@@ -74,7 +74,7 @@ export function InboxList({
 		const closed = found.filter((one) => one.place === "closed");
 		body =
 			found.length === 0 ? (
-				<p className="spine-empty">Nothing matches.</p>
+				<p className="spine-empty">Nothing matches</p>
 			) : (
 				<>
 					<Group title="Open" count={open.length} />
@@ -88,7 +88,7 @@ export function InboxList({
 		const open = topics.filter((one) => one.place !== "closed");
 		body =
 			open.length === 0 && newer.length === 0 ? (
-				<p className="spine-empty">Nothing open.</p>
+				<p className="spine-empty">Nothing open</p>
 			) : (
 				<>
 					{TOPIC_GROUPS.map((group) => {
@@ -110,7 +110,7 @@ export function InboxList({
 		const closed = topics.filter((one) => one.place === "closed");
 		body =
 			closed.length === 0 && newer.length === 0 ? (
-				<p className="spine-empty">Nothing closed.</p>
+				<p className="spine-empty">Nothing closed</p>
 			) : (
 				<>
 					{closed.map(row)}

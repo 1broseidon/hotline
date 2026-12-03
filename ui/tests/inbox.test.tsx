@@ -577,7 +577,7 @@ describe("task-456 drawn", () => {
 		expect(container.querySelector("[role=tablist]")).toBeNull();
 		expect([...container.querySelectorAll(".list-group")].map((one) => one.textContent)).toEqual(["Closed2"]);
 		await list("open", "windows");
-		expect(container.querySelector(".spine-empty")?.textContent).toBe("Nothing matches.");
+		expect(container.querySelector(".spine-empty")?.textContent).toBe("Nothing matches");
 		// Nothing in the list sends, sorts or answers.
 		expect(container.querySelector("textarea")).toBeNull();
 	});

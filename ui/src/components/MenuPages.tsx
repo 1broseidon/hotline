@@ -415,7 +415,7 @@ function SearchPage({
 								<Contents chapters={chapters} active={active} onHover={setActive} onPick={pick} />
 							</>
 						) : (
-							<p className="spine-empty">Searches the whole conversation.</p>
+							<p className="spine-empty">Searches the whole conversation</p>
 						)
 					) : refused !== null ? (
 						<p role="alert" className="spine-empty">
@@ -424,7 +424,7 @@ function SearchPage({
 					) : hits === null ? (
 						<p className="spine-empty">Searching…</p>
 					) : hits.length === 0 ? (
-						<p className="spine-empty">Nothing matches that yet.</p>
+						<p className="spine-empty">Nothing matches that yet</p>
 					) : (
 						hits.map((hit, at) => <HitRow key={`${hit.kind}:${eventOf(hit)}`} hit={hit} row={at} active={at === active} onHover={() => setActive(at)} onPick={() => pick(eventOf(hit))} />)
 					)}
@@ -475,7 +475,12 @@ function FilesPage({
 					<div className="segmented" role="tablist" aria-label="Show" onKeyDown={onTablistKey}>
 						{(["files", "links"] as const).map((one) => (
 							<button key={one} type="button" role="tab" className="segment" aria-selected={tab === one} onClick={() => onPage({ kind: "files", tab: one })}>
-								{one === "files" ? "Files" : "Links"}&nbsp;<span className="list-count">{shared[one].length}</span>
+								{one === "files" ? "Files" : "Links"}
+								{shared[one].length > 0 && (
+									<>
+										&nbsp;<span className="list-count">{shared[one].length}</span>
+									</>
+								)}
 							</button>
 						))}
 					</div>

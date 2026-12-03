@@ -19,6 +19,21 @@
 //! opened on a port. Firefox keeps its cookies in a plaintext SQLite file, so
 //! it is read directly, no launch.
 //!
+//! Reading a copy means one guard of Chromium's own is switched off for it.
+//! Since Chromium 158, on macOS, a browser opened on any user-data directory
+//! but its default gives that directory a cookie key of its own and deletes
+//! every cookie it cannot decrypt, which is every cookie of a copy
+//! (`KeychainKeyProviderUserDataDirProtection`, kept off in
+//! `DISABLED_FEATURES`). It guards against a program that opens a copied
+//! profile on a debugging port to lift the cookies; any program can pass the
+//! same switch, so keeping it off for our copy adds no exposure: the copy is
+//! the person's user's alone, the instance has no port, and it is asked
+//! only over a pipe only the desk holds. Chromium calls the feature a kill
+//! switch, so it may go; the ignored `reads_a_real_browser` must be run
+//! on each new Chromium major, and if the guard can no longer be switched
+//! off, a read that comes back empty over live cookies says the browser
+//! can't be read rather than that the person has none.
+//!
 //! A profile *copy* is used for two reasons: a second instance cannot open a
 //! profile another process holds the lock on, and the operator's live browser
 //! must not be disturbed. The copy is in a directory only the person's user
@@ -1543,7 +1558,12 @@ mod tests {
     /// Proves the shipped path against a real browser on the host: launch it
     /// headless on a copy of its profile and read its own cookies over CDP.
     /// Ignored by default because it needs a browser installed and signed in;
-    /// run with `HOTLINE_COOKIE_TEST_BROWSER=chrome … -- --ignored --nocapture`.
+    /// run with `HOTLINE_COOKIE_TEST_BROWSER=chrome … -- --ignored --nocapture`,
+    /// and `HOTLINE_COOKIE_TEST_SITES=apple.com,github.com` for those sites'
+    /// counts. It prints counts and site names only, never a value. Run it on
+    /// each new Chromium major (Chrome, Brave, Edge): a guard of Chromium's
+    /// own turned off for the copy (see [`DISABLED_FEATURES`]) can be renamed
+    /// or removed, and then this reads 0 cookies or fails as unreadable.
     #[tokio::test]
     #[ignore = "needs a real browser on the host"]
     async fn reads_a_real_browser() {
@@ -1570,6 +1590,35 @@ mod tests {
             !sites.is_empty(),
             "no cookies read from {browser}/{profile}"
         );
+        let wanted = std::env::var("HOTLINE_COOKIE_TEST_SITES").unwrap_or_default();
+        if wanted.is_empty() {
+            return;
+        }
+        let cookies = read_all(&browser, &profile).await.expect("read");
+        for site in wanted
+            .split(',')
+            .map(str::trim)
+            .filter(|site| !site.is_empty())
+        {
+            let of_site: Vec<&Value> = cookies
+                .iter()
+                .filter(|cookie| {
+                    cookie["domain"]
+                        .as_str()
+                        .and_then(lending::registrable)
+                        .as_deref()
+                        == Some(site)
+                })
+                .collect();
+            let session = of_site
+                .iter()
+                .filter(|cookie| cookie["session"] == true)
+                .count();
+            eprintln!(
+                "{browser}/{profile} {site}: {} cookies, {session} of them session",
+                of_site.len()
+            );
+        }
     }
 
     /// A stand-in Chromium for the launch: a script that writes its

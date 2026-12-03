@@ -1,6 +1,6 @@
 //! Two desks linked over their real listeners (ADR 0003): the owner pairing
 //! makes the link, each desk's own key opens `/v2/link`, the channel carries
-//! rosters and messages both ways, and either side ends it on both.
+//! rosters and inbox items both ways, and either side ends it on both.
 use super::*;
 use crate::driver::{MessageKind, Update};
 use crate::linked::DeskLinkState;
@@ -109,17 +109,32 @@ fn knows(desk: &Linked, name: &str) -> bool {
         })
 }
 
-/// What `send` says when it is asked to reach a teammate on a linked desk:
-/// the inbox crosses no link yet.
-async fn refused_across(room: &Arc<Room>, from: &str, to: &str) -> String {
-    TeammateTools::new(room, from)
-        .call("send", &json!({"to": [to], "title": "CI runners"}))
+/// `from` sends `to`, a teammate on the linked desk, an item: what `send`
+/// says of where it landed.
+async fn sent_across(room: &Arc<Room>, from: &str, to: &str, title: &str) -> String {
+    let said = TeammateTools::new(room, from)
+        .call(
+            "send",
+            &json!({"to": [to], "title": title, "message": "Check them."}),
+        )
         .await
-        .unwrap_err()
+        .unwrap();
+    serde_json::from_str::<Value>(&said).unwrap()["delivery"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// An item from the other desk waits in `persona`'s inbox for the person's
+/// card there.
+fn held_from_there(desk: &Linked, persona: &str, title: &str) -> bool {
+    crate::store::inbox::of(&desk.log, persona)
+        .iter()
+        .any(|item| item.title == title && item.held && item.far_id.is_some())
 }
 
 #[tokio::test]
-async fn a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_item() {
+async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways() {
     let laptop = desk("clementine", "Clementine").await;
     let grizzly = desk("lou", "Lou").await;
     connect(&laptop, &grizzly).await;
@@ -162,14 +177,20 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_
         Some(true)
     );
 
-    // Either side's teammate is known by name across the link, and `send`
-    // refuses it as linked rather than as unknown.
-    for (desk, from, to) in [
-        (&laptop, "clementine", "Lou"),
-        (&grizzly, "lou", "Clementine"),
+    // Each has heard that the other takes inbox items, and either side's
+    // teammate is reached by name across the link: the item waits on the
+    // other desk for the person's card there.
+    assert_eq!(
+        laptop.room.links().takes(&grizzly_id, crate::linked::INBOX),
+        Some(true)
+    );
+    for (desk, from, to, there, receiver) in [
+        (&laptop, "clementine", "Lou", &grizzly, "lou"),
+        (&grizzly, "lou", "Clementine", &laptop, "clementine"),
     ] {
-        let refused = refused_across(&desk.room, from, to).await;
-        assert!(refused.contains("linked desk"), "{refused}");
+        let said = sent_across(&desk.room, from, to, "CI runners").await;
+        assert!(said.ends_with("waiting on the person's card"), "{said}");
+        assert!(held_from_there(there, receiver, "CI runners"));
     }
 
     // Linked again over the owner seat — say the laptop ended it while
@@ -374,7 +395,7 @@ async fn a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_it
 
 #[tokio::test]
 async fn a_desk_reachable_only_through_its_relay_is_linked_through_it() {
-    let (_relay_root, relay, _) = super::relay::served().await;
+    let (relay_root, relay, _) = super::relay::served().await;
     let home = desk("lou", "Lou").await;
     let invitation = relay.pairing_v2(DeviceRole::Owner).unwrap();
     let server = client::Client::new(home.store.clone())
@@ -415,8 +436,55 @@ async fn a_desk_reachable_only_through_its_relay_is_linked_through_it() {
         knows(&laptop, "Lou") && knows(&home, "Clementine")
     })
     .await;
-    let refused = refused_across(&laptop.room, "clementine", "Lou").await;
-    assert!(refused.contains("linked desk"), "{refused}");
+    // An item crosses through the relay, and the relay keeps nothing of it:
+    // no file it holds is new or changed, during or after.
+    let kept = |root: &std::path::Path| {
+        let mut files: Vec<(std::path::PathBuf, Vec<u8>)> = walkdir(root)
+            .into_iter()
+            .map(|path| {
+                let bytes = fs::read(&path).unwrap_or_default();
+                (path, bytes)
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let before = kept(relay_root.path());
+    let said = sent_across(&laptop.room, "clementine", "Lou", "Through the relay").await;
+    assert!(said.ends_with("waiting on the person's card"), "{said}");
+    assert!(held_from_there(&home, "lou", "Through the relay"));
+    assert_eq!(kept(relay_root.path()), before, "the relay kept something");
+    home.remote.configure(false, network::ALL).await.unwrap();
+    laptop.remote.configure(false, network::ALL).await.unwrap();
+    until("the sockets close", || {
+        state(&laptop) != Some(DeskLinkState::Connected)
+    })
+    .await;
+    let after = kept(relay_root.path());
+    assert_eq!(
+        after, before,
+        "the relay kept something once the sockets closed"
+    );
+    for (_, bytes) in &after {
+        assert!(!String::from_utf8_lossy(bytes).contains("Through the relay"));
+    }
+}
+
+/// Every file under `root`, however deep.
+fn walkdir(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files
 }
 
 #[tokio::test]

@@ -452,9 +452,33 @@ pub fn inbox_dir(root: &Path) -> PathBuf {
 }
 
 /// The file the items sent to a teammate are written to, named by the
-/// teammate's id.
+/// teammate's id. For a teammate on a linked desk (`deskId/personaId`) it is
+/// what this desk keeps of the items its own teammates sent there, each with
+/// where it stands on its way (`InboxItem::crossing`), named
+/// `deskId@personaId`: `@` is in no id a room mints, so no teammate's own
+/// inbox can share the file.
 pub fn inbox_path(root: &Path, persona_id: &str) -> Option<PathBuf> {
+    if let Some((desk, persona)) = split(persona_id) {
+        return Some(inbox_dir(root).join(format!("{desk}@{persona}.jsonl")));
+    }
     valid_persona_id(persona_id).then(|| inbox_dir(root).join(format!("{persona_id}.jsonl")))
+}
+
+/// Every teammate on a linked desk this desk keeps sent items for, by its
+/// qualified id ([`inbox_path`]), in no particular order.
+pub fn linked_inboxes(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(inbox_dir(root)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (desk, persona) = name.strip_suffix(".jsonl")?.split_once('@')?;
+            let id = qualified(desk, persona);
+            is_linked(&id).then_some(id)
+        })
+        .collect()
 }
 
 /// Where each teammate's living open loops are kept, one file per teammate.
@@ -568,6 +592,37 @@ mod tests {
         ] {
             assert_eq!(split(not), None, "{not}");
         }
+    }
+
+    /// What this desk keeps of the items sent to a teammate on a linked desk
+    /// is one file beside its own teammates' inboxes, under a name none of
+    /// theirs can have, and it is found again by that teammate's id.
+    #[test]
+    fn a_linked_teammates_inbox_is_one_file_no_local_teammate_can_share() {
+        let root = tempfile::tempdir().unwrap();
+        let lou = inbox_path(root.path(), "grizzly-desk/lou").unwrap();
+        assert_eq!(lou.parent(), Some(inbox_dir(root.path()).as_path()));
+        assert_eq!(lou.file_name().unwrap(), "grizzly-desk@lou.jsonl");
+        assert!(!valid_persona_id("grizzly-desk@lou"));
+        for bad in [
+            "grizzly/lou/x",
+            "../lou",
+            "gr.izzly/lou",
+            "/lou",
+            "lou@grizzly",
+        ] {
+            assert_eq!(inbox_path(root.path(), bad), None, "{bad}");
+        }
+        std::fs::create_dir_all(inbox_dir(root.path())).unwrap();
+        for name in [
+            "grizzly-desk@lou.jsonl",
+            "ada.jsonl",
+            "x@..jsonl",
+            "a@b@c.jsonl",
+        ] {
+            std::fs::write(inbox_dir(root.path()).join(name), "").unwrap();
+        }
+        assert_eq!(linked_inboxes(root.path()), ["grizzly-desk/lou"]);
     }
 
     #[test]

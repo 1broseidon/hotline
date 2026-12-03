@@ -120,6 +120,7 @@ impl Room {
             return;
         }
         self.expire_overdue(now_ms());
+        self.expire_unsent(now_ms());
         self.look_at_waiting_jobs(now_ms());
         self.pick_up_at_start();
         let room = Arc::downgrade(self);
@@ -143,6 +144,14 @@ impl Room {
     pub(in crate::session) async fn inbox_due(self: &Arc<Self>, now: i64) {
         self.inbox_tidy(now, false);
         self.expire_overdue(now);
+        self.expire_unsent(now);
+        // What waits to cross a link, and what a linked desk is owed, goes
+        // whenever its channel is open.
+        for record in crate::linked::records(&self.log) {
+            if self.links.is_open(&record.desk_id) {
+                self.forward_to(&record.desk_id);
+            }
+        }
         self.look_at_waiting_jobs(now);
         for persona in crate::room::roster(&self.log) {
             self.post_ended_call_inbox(&persona.id);

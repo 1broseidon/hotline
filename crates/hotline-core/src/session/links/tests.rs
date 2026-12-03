@@ -3,13 +3,14 @@
 //! The channel between them is stood in for here by a pump that hands each
 //! call to the other room's federation handler, the way `remote/link.rs`
 //! does over the sealed channel. What is under test is the rooms' half: the
-//! roster each publishes, and that the inbox crosses no link.
+//! roster each publishes, and the inbox items that cross (`tests/inbox.rs`).
 
 use super::*;
 use crate::driver::{MessageKind, Update};
 use crate::log::StreamId;
 use crate::mcp::server::TeammateTools;
 use crate::session::tests::{DeskKeys, Fake, Scripted, enrol, persona, scratch};
+use crate::test_support::until;
 use tokio::sync::mpsc;
 
 const LAPTOP: &str = "laptop-desk";
@@ -60,6 +61,7 @@ fn desk_with(
             dials,
             key: (!dials).then(|| "a-key".to_string()),
             teammates: Vec::new(),
+            paused: false,
         },
     )
     .unwrap();
@@ -116,8 +118,12 @@ fn pump_saying(
         while let Some(call) = waiting.recv().await {
             let answer = match call.cmd {
                 "federation.deliver" => {
-                    let delivery = serde_json::from_value(call.params["delivery"].clone()).unwrap();
-                    to.federation_deliver(&from_id, delivery)
+                    // What the real handler does: a frame it cannot read is
+                    // refused before anything runs.
+                    match serde_json::from_value(call.params["delivery"].clone()) {
+                        Ok(delivery) => to.federation_deliver(&from_id, delivery).await,
+                        Err(error) => Err(error.to_string()),
+                    }
                 }
                 "federation.unlink" => to.unlinked(&from_id).await.map(|()| Value::Null),
                 other => panic!("nothing sends {other} here"),
@@ -131,17 +137,26 @@ fn pump_saying(
 /// The channel between the two, open: each side's roster published to the
 /// other, and calls answered both ways for as long as the test runs.
 struct Channel {
-    _ends: [(u64, tokio::task::JoinHandle<()>); 2],
+    ends: [(u64, tokio::task::JoinHandle<()>); 2],
 }
 
 impl Channel {
     fn open(laptop: &Arc<Room>, grizzly: &Arc<Room>) -> Self {
         Self {
-            _ends: [
+            ends: [
                 pump(laptop, grizzly, LAPTOP, GRIZZLY),
                 pump(grizzly, laptop, GRIZZLY, LAPTOP),
             ],
         }
+    }
+
+    /// The channel closes on both desks, as when one of them goes to sleep.
+    fn close(self, laptop: &Arc<Room>, grizzly: &Arc<Room>) {
+        let [(at_laptop, one), (at_grizzly, other)] = self.ends;
+        laptop.links.closed(GRIZZLY, Some(at_laptop), None);
+        grizzly.links.closed(LAPTOP, Some(at_grizzly), None);
+        one.abort();
+        other.abort();
     }
 }
 
@@ -165,19 +180,12 @@ async fn list(room: &Arc<Room>, persona_id: &str) -> Vec<Value> {
         .clone()
 }
 
-/// The inbox does not cross a link: `send` refuses a teammate on a linked
-/// desk with a sentence, and a linked desk's message or aside is refused at
-/// this desk's door, leaving nothing anywhere.
+/// Only inbox items cross: a linked desk's request or aside, which would
+/// wait on a card here with no item to hold it, is refused at this desk's
+/// door, leaving nothing anywhere.
 #[tokio::test]
-async fn the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_desk() {
-    let (laptop, grizzly) = pair("inbox-only");
-    let _channel = Channel::open(&laptop, &grizzly);
-    let refused = send(&laptop, "clementine", "Lou").await.unwrap_err();
-    assert!(refused.contains("linked desk"), "{refused}");
-    assert_eq!(
-        crate::store::inbox::of(&grizzly.log, "lou"),
-        [] as [crate::contract::InboxItem; 0]
-    );
+async fn a_linked_desks_request_or_aside_is_refused_at_the_door_and_nothing_waits() {
+    let (_laptop, grizzly) = pair("inbox-only");
 
     let request = LinkedDelivery::Request {
         request_id: "r1".into(),
@@ -190,7 +198,10 @@ async fn the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_de
         files: Vec::new(),
     };
     assert_eq!(
-        grizzly.federation_deliver(LAPTOP, request).unwrap_err(),
+        grizzly
+            .federation_deliver(LAPTOP, request)
+            .await
+            .unwrap_err(),
         INBOX_ONLY
     );
     let aside = LinkedDelivery::Aside {
@@ -205,7 +216,7 @@ async fn the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_de
         files: Vec::new(),
     };
     assert_eq!(
-        grizzly.federation_deliver(LAPTOP, aside).unwrap_err(),
+        grizzly.federation_deliver(LAPTOP, aside).await.unwrap_err(),
         INBOX_ONLY
     );
     assert!(
@@ -221,6 +232,10 @@ async fn the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_de
         [] as [crate::contract::Aside; 0]
     );
     assert_eq!(grizzly.tape("lou"), [] as [Value; 0]);
+    assert_eq!(
+        crate::store::inbox::of(&grizzly.log, "lou"),
+        [] as [crate::contract::InboxItem; 0]
+    );
 }
 
 #[tokio::test]
@@ -240,13 +255,15 @@ async fn a_name_two_teammates_share_is_refused_with_every_choice() {
              for one on a linked desk."
         )
     );
-    // Each is named plainly: the one here is reached, the linked one is
-    // refused as linked.
+    // Each is named plainly, and each is reached: the one here in its
+    // inbox, the linked one by its desk.
     send(&laptop, "clementine", "lou-here").await.unwrap();
-    let linked = send(&laptop, "clementine", "Lou on grizzly")
-        .await
-        .unwrap_err();
-    assert!(linked.contains("linked desk"), "{linked}");
+    send(&laptop, "clementine", "Lou on grizzly").await.unwrap();
+    assert_eq!(crate::store::inbox::of(&laptop.log, "lou-here").len(), 1);
+    until("Lou on grizzly has it", || {
+        crate::store::inbox::of(&grizzly.log, "lou").len() == 1
+    })
+    .await;
 }
 
 /// A linked desk is sent Lou's roster row and profile — his goal, agent,
@@ -414,3 +431,5 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
         "the growing tape was parsed whole {parsed} times"
     );
 }
+
+mod inbox;

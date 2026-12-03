@@ -109,6 +109,10 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn unlinked(&self, _desk_id: &str) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
+    /// The person's switch for taking items from a linked desk's teammates.
+    fn take_messages(&self, _desk_id: &str, _on: bool) -> Result<(), String> {
+        Err(NOT_LINKED.into())
+    }
 
     /// Move confidential launch configuration into the credential vault before
     /// settings or subscriptions can retain it.

@@ -35,11 +35,15 @@ const TEAMMATES_MAX: usize = 200;
 
 /// What of the link's traffic this desk takes beyond requests and their
 /// answers, said in the roster that opens every channel: `asides`, the
-/// `aside` delivery. A desk older than this says nothing, and is sent none.
-pub const FEATURES: &[&str] = &["asides"];
+/// `aside` delivery, and `inbox`, the `item` and `receipt` deliveries. A
+/// desk older than a word says nothing of it, and is sent none of it.
+pub const FEATURES: &[&str] = &["asides", INBOX];
 
 /// The one feature asides cross a link under.
 pub const ASIDES: &str = "asides";
+
+/// The feature inbox items cross a link under (0.51).
+pub const INBOX: &str = "inbox";
 
 /// One linked desk, as the room stream keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +64,12 @@ pub struct Record {
     /// desk is away. Nothing else about them is kept.
     #[serde(default)]
     pub teammates: Vec<Known>,
+    /// The person turned off taking items from the other desk's teammates
+    /// here: each is refused at the door, its cards are down, and what is
+    /// held and every Always stay. Absent, as on a link made before it, it
+    /// takes them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// A linked teammate's id and name, and nothing else.
@@ -591,6 +601,7 @@ mod tests {
                 dials: false,
                 key: Some("laptops-key".into()),
                 teammates: Vec::new(),
+                paused: false,
             },
         )
         .unwrap();

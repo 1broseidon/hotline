@@ -28,8 +28,8 @@
 use super::exchanges::Brake;
 use super::{Room, lock, new_id, now_ms};
 use crate::contract::{
-    InboxItem, InboxNotice, InboxOutcome, InboxReceipt, InboxSortedEntry, InboxState, InboxWants,
-    Persona, ThreadId, ThreadKind, TranscriptEvent,
+    InboxCrossing, InboxItem, InboxNotice, InboxOutcome, InboxReceipt, InboxSortedEntry,
+    InboxState, InboxWants, Persona, ThreadId, ThreadKind, TranscriptEvent,
 };
 use crate::driver::CapabilityLease;
 use crate::log::StreamId;
@@ -38,6 +38,7 @@ use crate::store::inbox as kept;
 use serde_json::{Value, json};
 use std::{fmt::Write, sync::Arc};
 
+mod across;
 mod asked;
 mod clock;
 mod delivery;
@@ -52,6 +53,9 @@ mod topics;
 pub(super) mod wake_failure;
 mod wake_notice;
 
+pub(in crate::session) use across::CARDS_FROM_DESK_MOST;
+#[cfg(test)]
+pub(in crate::session) use across::DESK_MOST;
 pub(in crate::session) use clock::{arrived_at, expire_after};
 use delivery::Delivery;
 pub(in crate::session) use heard::{QUIET_WAKE_LINE, WAKE_LINE};
@@ -269,6 +273,39 @@ pub(super) fn short(id: &str) -> &str {
     id.get(..SHORT_ID).unwrap_or(id)
 }
 
+/// Every stream items are kept on here: each teammate's inbox, and what
+/// this desk keeps of the items its teammates sent to teammates on linked
+/// desks (`inbox/across.rs`).
+pub(crate) fn kept_ids(log: &crate::log::Log) -> Vec<String> {
+    crate::room::roster(log)
+        .into_iter()
+        .map(|persona| persona.id)
+        .chain(crate::paths::linked_inboxes(log.root()))
+        .collect()
+}
+
+/// Who a `send` is from, as [`Room::send_core`] is told it.
+pub(super) enum Origin {
+    /// A teammate of this desk, by its own tool.
+    Here,
+    /// A teammate on a linked desk, whose desk delivered the item with its
+    /// own id for it.
+    Linked { far_id: String },
+}
+
+/// What [`Room::send_core`] made of one `send`.
+pub(super) struct Made {
+    pub(super) caller: Persona,
+    pub(super) targets: Vec<Persona>,
+    pub(super) sent: Vec<Value>,
+    pub(super) landed: Vec<Landed>,
+    pub(super) waits: Vec<(usize, tokio::sync::oneshot::Receiver<Landed>)>,
+    pub(super) for_person: bool,
+    pub(super) call: Option<crate::voice::Origin>,
+    pub(super) replied: Option<InboxItem>,
+    pub(super) answering: bool,
+}
+
 /// Moves an item to `state`, and records the move with its time.
 fn moved(
     item: &mut InboxItem,
@@ -336,6 +373,9 @@ fn item(
         notice: None,
         wake_failure: None,
         offer_again: None,
+        far_id: None,
+        far_told: None,
+        crossing: None,
         newer: serde_json::Map::new(),
         nested: serde_json::Map::new(),
     }
@@ -346,7 +386,9 @@ impl Room {
     /// the thread it was said in. An item the person's first-contact card has
     /// yet to allow is kept held, and lands when the card is answered yes;
     /// the call waits up to `held::HELD_SEND_WAIT` for that answer and says what
-    /// it was. Otherwise it returns at once.
+    /// it was. One for a teammate on a linked desk is kept here until that
+    /// desk answers (`inbox/across.rs`), and the call waits a little for the
+    /// answer while the link is open. Otherwise it returns at once.
     pub(crate) async fn send_items(
         self: &Arc<Self>,
         from: &str,
@@ -355,7 +397,66 @@ impl Room {
         capability: Option<CapabilityLease>,
     ) -> Result<String, String> {
         let _working = self.working()?;
+        let mut made = self
+            .send_core(from, sent_from, sending, capability, &Origin::Here)
+            .await?;
+        let waits = std::mem::take(&mut made.waits);
+        self.wait_for_cards(waits, &made.targets, &made.sent, &mut made.landed)
+            .await;
+        self.wait_for_crossings(&made.targets, &made.sent, &mut made.landed)
+            .await;
+        let Made {
+            caller,
+            targets,
+            mut sent,
+            landed,
+            for_person,
+            call,
+            replied,
+            answering,
+            ..
+        } = made;
+        let on_call =
+            call.is_some() || self.sent_from(&caller.id, sent_from).kind == ThreadKind::Call;
+        let (delivery, mut note) =
+            held::result_words(&targets, &mut sent, &landed, for_person, on_call);
+        // A reply to work a colleague asked of this teammate is a question
+        // about it: the item stays open, and its sender hears it is finished
+        // only when it closes. Said here, where a result sent this way is
+        // still in hand.
+        if let Some(asked) = replied.as_ref().filter(|asked| {
+            !answering
+                && asked.to == caller.id
+                && asked.wants == InboxWants::Work
+                && asked.state != InboxState::Closed
+        }) {
+            let _ = write!(
+                note,
+                " {} ({}) wants work and is still open: this reached them as a question about it. If it was your result, give it as the item's `answer` in `update_inbox`, which closes it.",
+                self.sender_of(asked),
+                short(&asked.id)
+            );
+        }
+        Ok(json!({ "sent": sent, "delivery": delivery, "note": note }).to_string())
+    }
+
+    /// What `send` does, whoever sends: a teammate of this desk by its tool
+    /// ([`Room::send_items`]), or a teammate on a linked desk whose desk
+    /// delivered the item (`inbox/across.rs`). One path for both, so the
+    /// caps, the brake, the first-contact card and the held items' rules
+    /// are the same code. Each item is kept, counted, woken or held for its
+    /// card here; what it returns is where each landed, and the waits on the
+    /// cards that held ones raised, for the tool to wait on.
+    pub(super) async fn send_core(
+        self: &Arc<Self>,
+        from: &str,
+        sent_from: &ThreadId,
+        sending: &Sending,
+        capability: Option<CapabilityLease>,
+        origin: &Origin,
+    ) -> Result<Made, String> {
         let caller = self.participant(from)?;
+        let linked_origin = matches!(origin, Origin::Linked { .. });
         let call = self.attached_voice(sent_from);
         let (title, body) = match &sending.title {
             Some(title) => (title_of(title)?, sending.message.trim().to_string()),
@@ -368,6 +469,22 @@ impl Room {
             ));
         }
         let targets = self.recipients(&caller, &sending.to)?;
+        // What a linked desk delivers reaches a teammate of this desk, never
+        // one on another desk: a link carries nothing on.
+        if linked_origin && targets.iter().any(|target| target.node.is_some()) {
+            return Err("An item from a linked desk is for a teammate of this desk.".into());
+        }
+        if !sending.files.is_empty() && targets.iter().any(|target| target.node.is_some()) {
+            return Err(format!(
+                "Files do not cross a link yet, so nothing was sent: send {} the words alone.",
+                targets
+                    .iter()
+                    .filter(|target| target.node.is_some())
+                    .map(super::links::shown)
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            ));
+        }
         if let Some(capability) = &capability {
             capability.check()?;
         }
@@ -381,10 +498,13 @@ impl Room {
                 Some(item)
             }
         };
-        // An answer to a question wants nothing back unless it says so.
-        let answering = replied
-            .as_ref()
-            .is_some_and(|asked| topics::answers(&caller, &targets, asked));
+        // An answer to a question wants nothing back unless it says so. From
+        // a linked desk, so is the result of work this desk asked of it,
+        // which comes as an item there as at home it comes as a reply.
+        let answering = replied.as_ref().is_some_and(|asked| {
+            topics::answers(&caller, &targets, asked)
+                || (linked_origin && topics::results(&caller, &targets, asked))
+        });
         let wants = sending.wants.unwrap_or(if answering {
             InboxWants::Nothing
         } else {
@@ -410,6 +530,12 @@ impl Room {
                     "`about` names one teammate's thread: send to that teammate alone.".into(),
                 );
             }
+            Some(_) if targets[0].node.is_some() => {
+                return Err(format!(
+                    "`about` names a thread here; {}'s threads are on their own desk. Leave `about` out.",
+                    super::links::shown(&targets[0])
+                ));
+            }
             Some(named) => Some(self.thread_of(&targets[0].id, named).ok_or_else(|| {
                 format!(
                     "{named} is not a thread of {}'s. Name one of theirs as kind:key, or leave `about` out.",
@@ -430,11 +556,19 @@ impl Room {
             }
         }
         // The lead answering a desk call hands named work on by the call's
-        // grant, as its handoffs always did.
-        let lead = self.lead_call(&caller.id, sent_from);
+        // grant, as its handoffs always did. A linked desk's teammate leads
+        // no call here.
+        let lead = !linked_origin && caller.node.is_none() && self.lead_call(&caller.id, sent_from);
+        // An item for a teammate on a linked desk is let in by that desk,
+        // where the card for it is: this desk neither asks nor grants.
         let granted: Vec<bool> = targets
             .iter()
-            .map(|target| answer.is_some() || lead || self.collaboration_granted(&caller, target))
+            .map(|target| {
+                target.node.is_some()
+                    || answer.is_some()
+                    || lead
+                    || self.collaboration_granted(&caller, target)
+            })
             .collect();
         // A card waits for the person as long as it takes, so what waits on
         // one is bounded: past it nothing is sent, and nothing is staged.
@@ -461,7 +595,8 @@ impl Room {
                 Some(crate::contract::InboxWorkOwner { name, item })
             }
         };
-        let for_person = work_owner.is_none()
+        let for_person = !linked_origin
+            && work_owner.is_none()
             && sent_from.kind == ThreadKind::Dm
             && self.is_read_turn(sent_from);
         // A card this send raises names the colleague's item that woke the
@@ -484,6 +619,9 @@ impl Room {
             new.waiting = sending.waiting;
             new.for_person = for_person;
             new.work_owner.clone_from(&work_owner);
+            if let Origin::Linked { far_id } = origin {
+                new.far_id = Some(far_id.clone());
+            }
             if wants != InboxWants::Nothing {
                 new.asked_on_call = call.as_ref().map(|origin| origin.call_id.clone());
             } else if let Some(asked) = replied
@@ -499,12 +637,16 @@ impl Room {
                 .map(|other| other.id.clone())
                 .collect();
             new.reply_to = replied.as_ref().map(|asked| asked.id.clone());
-            new.about = if wants == InboxWants::Nothing && new.asked_on_call.is_some() {
+            new.about = if target.node.is_some() {
+                None
+            } else if wants == InboxWants::Nothing && new.asked_on_call.is_some() {
                 replied.as_ref().map(|asked| asked.from_thread.clone())
             } else {
                 about.clone()
             };
-            let delivery = if granted {
+            let delivery = if target.node.is_some() {
+                Delivery::Out { count: true }
+            } else if granted {
                 Delivery::Send(&files)
             } else {
                 Delivery::Hold {
@@ -515,45 +657,46 @@ impl Room {
             if let Some(wait) = self.deliver(&mut new, delivery)? {
                 waits.push((landed.len(), wait));
                 landed.push(Landed::Held);
+            } else if new.crossing.is_some() {
+                landed.push(Landed::Away(
+                    target
+                        .node
+                        .as_ref()
+                        .map_or_else(String::new, |node| node.name.clone()),
+                ));
             } else {
                 landed.push(Landed::In);
             }
             sent.push(json!({ "id": new.id, "to": target.name }));
         }
-        // What it answers is answered, as `update_inbox`'s `answer` closes it.
+        // What it answers is answered, as `update_inbox`'s `answer` closes it:
+        // done, for the result of work.
         if let Some(asked) = replied.as_ref().filter(|_| answering) {
-            self.close_item(&caller.id, &asked.id, InboxOutcome::Answered, None);
+            let outcome = if asked.wants == InboxWants::Work {
+                InboxOutcome::Done
+            } else {
+                InboxOutcome::Answered
+            };
+            self.close_item(&caller.id, &asked.id, outcome, None);
             self.finish_work_for(sent_from, &asked.id);
         }
-        self.wait_for_cards(waits, &targets, &sent, &mut landed)
-            .await;
-        let on_call =
-            call.is_some() || self.sent_from(&caller.id, sent_from).kind == ThreadKind::Call;
-        let (delivery, mut note) =
-            held::result_words(&targets, &mut sent, &landed, for_person, on_call);
-        // A reply to work a colleague asked of this teammate is a question
-        // about it: the item stays open, and its sender hears it is finished
-        // only when it closes. Said here, where a result sent this way is
-        // still in hand.
-        if let Some(asked) = replied.as_ref().filter(|asked| {
-            !answering
-                && asked.to == caller.id
-                && asked.wants == InboxWants::Work
-                && asked.state != InboxState::Closed
-        }) {
-            let _ = write!(
-                note,
-                " {} ({}) wants work and is still open: this reached them as a question about it. If it was your result, give it as the item's `answer` in `update_inbox`, which closes it.",
-                self.sender_of(asked),
-                short(&asked.id)
-            );
-        }
-        Ok(json!({ "sent": sent, "delivery": delivery, "note": note }).to_string())
+        Ok(Made {
+            caller,
+            targets,
+            sent,
+            landed,
+            waits,
+            for_person,
+            call,
+            replied,
+            answering,
+        })
     }
 
     /// The teammates `to` names, each once: by name or id, or every teammate
-    /// on this desk but the sender for a whole-team alias. Refused for the sender
-    /// itself and for a teammate on a linked desk.
+    /// on this desk but the sender for a whole-team alias, which reaches no
+    /// linked desk. Refused for the sender itself, and for a teammate on a
+    /// linked desk that does not take items (`inbox/across.rs`).
     fn recipients(&self, caller: &Persona, to: &[String]) -> Result<Vec<Persona>, String> {
         let mut found: Vec<Persona> = Vec::new();
         let add = |persona: Persona, found: &mut Vec<Persona>| {
@@ -576,10 +719,7 @@ impl Room {
                 return Err("An item goes to a colleague, not to yourself.".into());
             }
             if target.node.is_some() {
-                return Err(format!(
-                    "{} is on a linked desk, and the inbox does not cross a link yet. Nothing was sent.",
-                    super::links::shown(&target)
-                ));
+                self.reaches_linked(&target)?;
             }
             add(target, &mut found);
         }
@@ -616,9 +756,12 @@ impl Room {
         self.log
             .append(&StreamId::Inbox(item.to.clone()), &kept::line(item))
             .map_err(|error| format!("The item could not be kept: {error}"))?;
-        let _ = self.info_changes.send(self.info(&item.to));
-        if item.from != item.to {
-            let _ = self.info_changes.send(self.info(&item.from));
+        // A teammate on a linked desk has no roster row here to wake.
+        for id in [&item.to, &item.from] {
+            if crate::linked::is_linked(id) || (id == &item.from && item.from == item.to) {
+                continue;
+            }
+            let _ = self.info_changes.send(self.info(id));
         }
         Ok(())
     }
@@ -808,11 +951,8 @@ impl Room {
             ),
             Listing::Sent => {
                 let roster = crate::room::roster(&self.log);
-                let mut sent = kept::sent_by(
-                    &self.log,
-                    persona_id,
-                    roster.iter().map(|persona| persona.id.as_str()),
-                );
+                let ids = kept_ids(&self.log);
+                let mut sent = kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str));
                 sent.reverse();
                 let newer = roster
                     .iter()
@@ -839,6 +979,17 @@ impl Room {
                     if item.held {
                         shown["state"] = json!("held");
                         shown["note"] = json!("waits for the person's first-contact card");
+                    }
+                    match item.crossing.filter(|_| item.state != InboxState::Closed) {
+                        Some(InboxCrossing::Waiting) => {
+                            shown["state"] = json!("waiting");
+                            shown["note"] = json!("not delivered yet: its desk is away or has not answered; it goes by itself");
+                        }
+                        Some(InboxCrossing::Held) => {
+                            shown["state"] = json!("held");
+                            shown["note"] = json!("waits for the person's first-contact card on its desk");
+                        }
+                        _ => {}
                     }
                 }
                 (item.ts, shown)

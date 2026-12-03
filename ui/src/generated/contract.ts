@@ -635,7 +635,7 @@ silenceMs?: number, } } | { "cmd": "voice.front_audio", "params": { callId: stri
  * before it ended the turn, in milliseconds: diagnostics for the
  * desk's turn timing line. Older clients omit it.
  */
-silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -1086,7 +1086,13 @@ error?: string,
  * The other desk's teammates, live while connected and as last heard
  * of while not.
  */
-teammates: Array<LinkedTeammate>, };
+teammates: Array<LinkedTeammate>, 
+/**
+ * Whether this desk takes items from the other's teammates: the
+ * person's switch, on unless they turned it off. Off refuses each one
+ * at the door and keeps every Always.
+ */
+takesMessages: boolean, };
 
 /**
  * How a link is doing, as the Desks section shows it.
@@ -1314,6 +1320,14 @@ secret?: string,
 wakes?: number, createdAt: number, };
 
 /**
+ * How far an item sent to a teammate on a linked desk has got: `waiting`
+ * on this desk until that desk answers (it is away, or has not yet),
+ * `held` there for the person's first-contact card, or `in` that
+ * teammate's inbox. What comes of it after is the item's own state here.
+ */
+export type InboxCrossing = "waiting" | "held" | "in";
+
+/**
  * One item, as it is kept on its receiver's own stream (`inbox/<id>`),
  * written again under the same id each time it changes: the fold is the
  * latest line of each id.
@@ -1445,13 +1459,23 @@ wakeFailure?: InboxWakeFailure,
  * When a pick-up offers it again while it is still set aside: an hour
  * after a pick-up first offered it, then a day after each offer.
  */
-offerAgain?: number, };
+offerAgain?: number, 
+/**
+ * On an item this desk keeps for a teammate on a linked desk: how far
+ * it has got there while it is open.
+ */
+crossing?: InboxCrossing, };
 
 /**
  * One item with what came of it (`inbox.item`): the item, its receipts
  * and the work thread it started among them, and the items that answer it.
  */
-export type InboxItemDetail = { item: InboxItem, replies: Array<InboxItem>, };
+export type InboxItemDetail = { item: InboxItem, replies: Array<InboxItem>, 
+/**
+ * What to call each teammate on a linked desk these items name, as
+ * [`InboxView::names`].
+ */
+names?: { [key in string]: string }, };
 
 /**
  * An item a newer Hotline saved in a shape this build cannot read (a state
@@ -1533,7 +1557,12 @@ export type InboxState = "new" | "noticed" | "seen" | "taken" | "later" | "close
  * open items it has not read; and the items a newer Hotline saved that this
  * build cannot read, held for it or sent by it, newest first.
  */
-export type InboxView = { personaId: string, open: Array<InboxItem>, closed: Array<InboxItem>, sent: Array<InboxItem>, unread: number, newer?: Array<InboxNewerItem>, };
+export type InboxView = { personaId: string, open: Array<InboxItem>, closed: Array<InboxItem>, sent: Array<InboxItem>, unread: number, newer?: Array<InboxNewerItem>, 
+/**
+ * What to call each teammate on a linked desk these items name, by its
+ * id (`deskId/personaId`): its name and its desk's, "Lou on grizzly".
+ */
+names?: { [key in string]: string }, };
 
 /**
  * What Hotline knows about a failed inbox wake, saved on its notice only.
@@ -1590,6 +1619,15 @@ image?: string, };
  * open with none, or it is over (and `end` says how).
  */
 export type LinkState = "live" | "parked" | "closed";
+
+/**
+ * The answer to an item's `federation.deliver`.
+ */
+export type LinkedAnswer = { delivery: LinkedLanded, 
+/**
+ * Why it was refused, as a code.
+ */
+why?: LinkedRefusal, };
 
 /**
  * What crosses a link for the exchange queue: a teammate's message for one
@@ -1649,7 +1687,13 @@ about?: ThreadId,
  * whose handoff opened it: that handoff's request id, which the
  * receiving desk looks up in its own record, and which is its grant.
  */
-requestId?: string, files?: Array<LinkedFile>, };
+requestId?: string, files?: Array<LinkedFile>, } | { "kind": "item" } & LinkedItem | { "kind": "receipt" } & LinkedReceipt;
+
+/**
+ * What became of an item on the desk it was sent to, as a code the sending
+ * desk words itself: never that desk's own sentence.
+ */
+export type LinkedFate = "in" | "held" | "declined" | "dropped" | "closed" | "expired" | "stopped";
 
 /**
  * A file one teammate sent another across a link: its name and its bytes
@@ -1657,6 +1701,50 @@ requestId?: string, files?: Array<LinkedFile>, };
  * at most `files::LINKED_FILES_MAX` bytes, so they cross in its one frame.
  */
 export type LinkedFile = { name: string, data: string, };
+
+/**
+ * An inbox item as it crosses a link, and all of it: what this type names
+ * is everything that travels. Every other field an item has (its state,
+ * `held`, a notice, `about`, the thread it was sent from, its topic, its
+ * receipts, files) is set by the receiving desk or not at all, and a field
+ * this type does not name refuses the whole delivery.
+ */
+export type LinkedItem = { 
+/**
+ * The sending desk's id for it: the same id again from the same desk
+ * is the same item. The receiving desk keeps it beside an id of its
+ * own and never stores anything under it.
+ */
+id: string, 
+/**
+ * The sender on its own desk, which has published it on its roster.
+ */
+fromPersonaId: string, 
+/**
+ * The receiver's id on the desk receiving this.
+ */
+to: string, title: string, body: string, wants: InboxWants, waiting?: boolean, 
+/**
+ * The receiving desk's own id for an item it sent this teammate, which
+ * this one answers or follows up on. Any other id makes it a new item.
+ */
+replyTo?: string, };
+
+/**
+ * Where a delivered item landed: in, held for the card, or refused.
+ */
+export type LinkedLanded = "in" | "held" | "refused";
+
+/**
+ * Where an item the receiving desk sent stands now, by that desk's id.
+ */
+export type LinkedReceipt = { id: string, fate: LinkedFate, };
+
+/**
+ * Why a desk refused an item, as a code: the sending desk says it in its
+ * own words. A code this build does not know reads as `refused`.
+ */
+export type LinkedRefusal = "paused" | "sender" | "receiver" | "full" | "brake" | "invalid" | "refused";
 
 /**
  * What a linked desk publishes about one of its teammates: exactly what

@@ -351,7 +351,7 @@ impl From<Record> for Request {
                 by_person: r.stopped_by_person,
                 owed: if r.owed_to_thread {
                     Owed::Thread
-                } else if linked::is_linked(&r.from) && !r.returned {
+                } else if linked::is_linked(&r.from) && r.items.is_empty() && !r.returned {
                     Owed::Desk
                 } else {
                     Owed::Nobody
@@ -1113,7 +1113,10 @@ impl Room {
             } else if matches!(how, Ending::Unlinked) {
                 // Its desk is not linked to be told.
                 Owed::Nobody
-            } else if linked::is_linked(&request.from) {
+            } else if linked::is_linked(&request.from) && request.items.is_empty() {
+                // A request from before the inbox: its desk is told over
+                // the link. Work taken from a linked desk's item ends as
+                // any item's does, and its desk hears by a receipt.
                 Owed::Desk
             } else {
                 Owed::Nobody
@@ -1800,7 +1803,7 @@ impl Room {
                                     // as before the inbox is heard by the
                                     // turn that takes it up.
                                     if r.phase() == Phase::Done
-                                        && !linked::is_linked(&r.from)
+                                        && (!linked::is_linked(&r.from) || !r.items.is_empty())
                                         && r.answered_in_inbox()
                                     {
                                         r.advance(Event::Heard)
@@ -1844,9 +1847,12 @@ impl Room {
     /// back as it did then: a turn of the job, the work thread or the main
     /// conversation that sent it, which the person reads.
     async fn deliver_reply(self: &Arc<Self>, key: &str, request: &Request) -> Result<bool, String> {
-        if linked::is_linked(&request.from) {
-            // Answering a linked teammate: the answer goes back over
-            // the link, and waits saved while the link is down.
+        if linked::is_linked(&request.from) && request.items.is_empty() {
+            // Answering a linked teammate's request from before the inbox:
+            // the answer goes back over the link, and waits saved while the
+            // link is down. Work taken from a linked desk's item answers it
+            // by an item, as at home, which the link carries
+            // (`inbox/across.rs`).
             return Ok(self
                 .return_linked(
                     &request.id,

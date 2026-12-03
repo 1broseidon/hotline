@@ -22,6 +22,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
             dials: false,
             key: Some("a-key".into()),
             teammates: Vec::new(),
+            paused: false,
         },
     )
     .unwrap();

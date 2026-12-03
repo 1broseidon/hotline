@@ -316,6 +316,124 @@ pub enum LinkedDelivery {
         #[ts(as = "Option<Vec<LinkedFile>>", optional)]
         files: Vec<LinkedFile>,
     },
+    /// An item for the inbox of one of the receiving desk's teammates, sent
+    /// only to a desk whose roster said it takes them (`features` has
+    /// `inbox`). A desk older than this cannot read it and refuses it.
+    Item(LinkedItem),
+    /// Where an item the receiving desk sent here stands now, once the
+    /// answer to its delivery has been given: let in after the person's
+    /// card, or closed here without an answer going back.
+    Receipt(LinkedReceipt),
+}
+
+/// An inbox item as it crosses a link, and all of it: what this type names
+/// is everything that travels. Every other field an item has (its state,
+/// `held`, a notice, `about`, the thread it was sent from, its topic, its
+/// receipts, files) is set by the receiving desk or not at all, and a field
+/// this type does not name refuses the whole delivery.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedItem {
+    /// The sending desk's id for it: the same id again from the same desk
+    /// is the same item. The receiving desk keeps it beside an id of its
+    /// own and never stores anything under it.
+    pub id: String,
+    /// The sender on its own desk, which has published it on its roster.
+    pub from_persona_id: String,
+    /// The receiver's id on the desk receiving this.
+    pub to: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub wants: crate::InboxWants,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub waiting: bool,
+    /// The receiving desk's own id for an item it sent this teammate, which
+    /// this one answers or follows up on. Any other id makes it a new item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reply_to: Option<String>,
+}
+
+/// Where an item the receiving desk sent stands now, by that desk's id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedReceipt {
+    pub id: String,
+    pub fate: LinkedFate,
+}
+
+/// What became of an item on the desk it was sent to, as a code the sending
+/// desk words itself: never that desk's own sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedFate {
+    /// In the receiver's inbox.
+    In,
+    /// Kept, waiting for the person's first-contact card on that desk.
+    Held,
+    /// The person there answered the card no.
+    Declined,
+    /// Closed unseen there without the person's no: the pair stopped, the
+    /// receiver deleted, or it could not be let in.
+    Dropped,
+    /// The receiver closed it without anything coming back.
+    Closed,
+    /// Nobody allowed or picked it up there in three days.
+    Expired,
+    /// The person there stopped the work it was taken into. Their decision
+    /// on their desk, never a stop on the sending desk.
+    Stopped,
+}
+
+/// The answer to an item's `federation.deliver`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedAnswer {
+    pub delivery: LinkedLanded,
+    /// Why it was refused, as a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why: Option<LinkedRefusal>,
+}
+
+/// Where a delivered item landed: in, held for the card, or refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedLanded {
+    In,
+    Held,
+    Refused,
+}
+
+/// Why a desk refused an item, as a code: the sending desk says it in its
+/// own words. A code this build does not know reads as `refused`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedRefusal {
+    /// The person there turned off taking messages from this desk.
+    Paused,
+    /// The sender is not on the roster this desk last published there.
+    Sender,
+    /// There is no such teammate there.
+    Receiver,
+    /// That desk holds as many items from this one as it takes at once, or
+    /// as many waiting on the person's card for this pair.
+    Full,
+    /// The two teammates are paused or stopped at their brake there.
+    Brake,
+    /// It is not an item that desk can take: too long, an id it cannot
+    /// read.
+    Invalid,
+    #[serde(other)]
+    Refused,
 }
 
 /// A file one teammate sent another across a link: its name and its bytes
@@ -357,6 +475,10 @@ pub struct DeskLink {
     /// The other desk's teammates, live while connected and as last heard
     /// of while not.
     pub teammates: Vec<LinkedTeammate>,
+    /// Whether this desk takes items from the other's teammates: the
+    /// person's switch, on unless they turned it off. Off refuses each one
+    /// at the door and keeps every Always.
+    pub takes_messages: bool,
 }
 
 // ---------------------------------------------------------------------------

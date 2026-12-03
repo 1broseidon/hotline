@@ -62,6 +62,10 @@ pub trait CallRoom: Send + Sync {
     fn connected(&self) -> Connected;
     fn call_began(&self, call: &ThreadId, persona: Option<&str>, ts: i64);
     fn call_said(&self, call: &ThreadId, persona: Option<&str>, line: &Value);
+    /// The person spoke to `persona` on a call, which counts as hearing from
+    /// them as a typed line does. Told with the call list let go of: counting
+    /// takes the room's own locks.
+    fn person_heard(&self, persona: &str);
     /// Mark the current turn synchronously; recording the end may lag behind it.
     fn call_detached(&self, call: &ThreadId);
     fn call_ended(&self, call: &ThreadId, persona: Option<&str>, end: End, outcome: &str, ts: i64);

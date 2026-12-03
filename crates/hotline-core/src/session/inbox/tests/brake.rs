@@ -163,10 +163,25 @@ async fn after_stop_the_persons_line_on_a_call_starts_the_pair_again() {
         &json!({"kind": "agent", "id": "a1", "ts": now_ms(), "text": "Hi, it's Bob."}),
     );
     assert_eq!(pair(&room).unwrap()["stopped"], true);
+    // The person's line is written the same way, and the call tells the
+    // room it heard from them once it has let go of its call list.
     room.call_said(
         &ThreadId::call("c1"),
         "bob",
         &json!({"kind": "user", "id": "u1", "ts": now_ms(), "text": "Let Ada have the logs."}),
+    );
+    assert_eq!(pair(&room).unwrap()["stopped"], true);
+    let vault = Arc::new(
+        crate::vault::Vault::open_with_store(
+            room.log.root(),
+            room.log.clone(),
+            Arc::new(crate::credentials::MemoryStore::default()),
+        )
+        .unwrap(),
+    );
+    hotline_voice::call_room::CallRoom::person_heard(
+        crate::voice::room::RoomSide::new(Arc::downgrade(&room), vault).as_ref(),
+        "bob",
     );
     started_again(&room, "a line on a call").await;
 }

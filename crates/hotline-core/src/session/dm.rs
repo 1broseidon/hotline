@@ -517,7 +517,7 @@ impl Witness for Heard<'_> {
                 // are its start, and the rest of its spoken version follows.
                 let on_call = self.on_call();
                 if let Some(origin) = &on_call
-                    && let Some(voice) = lock(&room.voice).upgrade()
+                    && let Some(voice) = room.calls()
                 {
                     let name = room
                         .persona(&session.persona_id)
@@ -584,7 +584,7 @@ impl Witness for Heard<'_> {
         // what the agent wrote, tags and all; a message that may yet turn out
         // to be narration waits to be whole.
         if let Some(origin) = self.on_call()
-            && let Some(voice) = lock(&self.room.voice).upgrade()
+            && let Some(voice) = self.room.calls()
         {
             if kind == MessageKind::Thought {
                 voice.thinking_delta(&self.session.persona_id, &origin);
@@ -694,7 +694,7 @@ impl Room {
     /// teammate that it was said on listens once its reply is said.
     fn turn_ended(&self, session: &Session) {
         if let Some(origin) = lock(&session.voice_origin).clone()
-            && let Some(voice) = lock(&self.voice).upgrade()
+            && let Some(voice) = self.calls()
         {
             voice.turn_ended(&session.persona_id, &origin);
         }

@@ -414,7 +414,7 @@ impl Room {
             if let Some(turn) = lock(&self.posting).get_mut(from) {
                 turn.file_sent = true;
             }
-            if let Some(calls) = lock(&self.voice).upgrade() {
+            if let Some(calls) = self.calls() {
                 for attachment in attachments {
                     calls.file_posted(from, attachment["name"].as_str().unwrap_or("sent file"));
                 }
@@ -449,9 +449,7 @@ impl Room {
 
     /// Whether `thread` is a call the person is on now.
     pub(super) fn on_the_call(&self, thread: &ThreadId) -> bool {
-        lock(&self.voice)
-            .upgrade()
-            .is_some_and(|voice| voice.thread_is_up(thread))
+        self.calls().is_some_and(|voice| voice.thread_is_up(thread))
     }
 }
 

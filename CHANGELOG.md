@@ -8,6 +8,50 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.50.2] - 2026-12-02
+
+The notes for the person using Hotline are in `docs/releases/0.50.2.md`,
+with the known limits of this release.
+
+### Fixed
+
+- The desk could stop altogether when a voice call started: every teammate
+  silent, nothing written, until it was restarted. Starting a call held the
+  list of calls while it wrote the call's link into the teammate's
+  conversation, which reads the room's voice slot; twenty-two places in the
+  room held that slot while asking the calls a question (the sweep of quiet
+  calls, the lead's call, a post during a call, the inbox's on-call check).
+  The two orders could meet and wait on each other for good. A start now
+  writes to the room with the list released, under a lock of its own that
+  only a start takes, and nothing holds the voice slot while it asks the
+  calls anything (`Room::calls`).
+- The same kind of stop when the person spoke on a call while a request
+  between two teammates was being ended, as stopping a teammate or changing
+  what it may do does: a person's line was counted as "heard from the
+  person" with the list of calls held, and the ending held the exchanges'
+  lock while writing a card the calls read. The line is counted after the
+  list is released.
+- A call that replaces an unspoken one on the same thread keeps the agent
+  the first call started.
+
+### Changed
+
+- The name's pill has a pixel more room round its face and name (30 tall,
+  from 28), and the menu's key is the same height, re-centred on the top
+  line.
+- While it counts running threads, the menu's key has a faint line round
+  it, so the count and the lines read as one shape; at rest and with the
+  menu open it has none.
+- A turn the inbox woke reads one way whether or not it opened a chapter:
+  the inbox mark, "Picked up a question from Elvis", the item's title, then
+  the turn's time and the way into its steps, on one line. Mid-chapter it
+  read only "Read a message". The title opens the item and the time opens
+  the steps. "Read a message" stays for a turn the person started in which
+  the teammate also sorted its inbox, and for an item the window does not
+  know. The window works the waking items out from when each was first
+  offered to the teammate, as the chapter's line already did; the desk does
+  not record them on the turn.
+
 ## [0.50.1] - 2026-12-02
 
 The notes for the person using Hotline are in `docs/releases/0.50.1.md`,

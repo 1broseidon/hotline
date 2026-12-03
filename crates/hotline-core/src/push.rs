@@ -100,14 +100,15 @@ impl Push {
         persona_id: &str,
         waiting: Option<Waiting>,
     ) {
-        if waiting.is_some()
-            && self
-                .voice
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .upgrade()
-                .is_some_and(|voice| voice.carries_cards(persona_id))
-        {
+        // The slot's lock is let go before the calls are asked, as the
+        // room's is (`Room::calls`): it is never held while waiting on the
+        // call list.
+        let voice = self
+            .voice
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
+        if waiting.is_some() && voice.is_some_and(|voice| voice.carries_cards(persona_id)) {
             return;
         }
         if self.at_the_desk(now_ms()) {

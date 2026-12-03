@@ -129,12 +129,18 @@ describe("the floating band", () => {
 		const lifted = rule(".lifted");
 		expect(lifted).toContain("background: var(--raised);");
 		expect(lifted).not.toContain("backdrop-filter");
-		// One calm strip (owner, 2026-11-30): the band is the window's 40px top line, the pill and the menu's key the height of its keys.
+		// One calm strip (owner, 2026-11-30): the band is the window's 40px top line, the pill and the menu's key one height.
+		// That height is a pixel more all round than a key's 28 (owner, 2026-12-02): at 28 the face sat tight in the pill.
 		expect(rule(".band-float")).toContain("height: 40px;");
-		expect(rule(".name-pill")).toContain("height: 28px;");
-		expect(rule(".name-pill")).toContain("border-radius: 14px;");
-		expect(rule(".menu-key")).toContain("height: 28px;");
-		expect(rule(".menu-key-host > .menu-key")).toContain("top: 6px;");
+		expect(rule(".name-pill")).toContain("height: 30px;");
+		expect(rule(".name-pill")).toContain("border-radius: 15px;");
+		expect(rule(".name-pill")).toContain("padding: 0 13px 0 5px;");
+		// Counting running threads, the key has a faint line round it; at rest and open it has none.
+		expect(rule('.menu-key:has(> .menu-key-count):not([aria-expanded="true"])')).toContain("box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);");
+		expect(rule(".menu-key")).not.toContain("box-shadow");
+		// The menu's key is the pill's height, centred on the same line.
+		expect(rule(".menu-key")).toContain("height: 30px;");
+		expect(rule(".menu-key-host > .menu-key")).toContain("top: 5px;");
 	});
 
 	test("lets the conversation run under it to the window's top", () => {

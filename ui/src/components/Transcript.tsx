@@ -46,7 +46,7 @@ import { heightOf } from "./transcript/rowWindow";
 import { useRowWindow } from "./transcript/useRowWindow";
 import { ChapterOrigin, InboxRows, InboxSentRow, Prompted } from "./transcript/InboxLines";
 import { RefusalLine } from "./transcript/RefusalLine";
-import { chapterOrigins, foldRefusals, isChapter, layRows, tsOf } from "../tapeRows";
+import { chapterOrigins, foldRefusals, isChapter, layRows, stepsOrigins, type TurnOrigin, tsOf, turnOrigins } from "../tapeRows";
 
 /* What the transcript's importers read from here, wherever it now lives. */
 export {
@@ -529,6 +529,14 @@ export function Transcript({
 	}, [arrived, hidden, answered, reacted, onOpenThreads, personaId, inboxRows.work, thread]);
 	/* What started each chapter the person did not, from the tape and the teammate's inbox. */
 	const origins = useMemo(() => chapterOrigins(events, inboxRows.items, personaId), [events, inboxRows.items, personaId]);
+	/* What woke each quiet turn the inbox started, in the teammate's own
+	 * conversation, by the run of steps whose line says it (Steps): a
+	 * chapter's first turn says it there rather than under the chapter, so
+	 * the event reads one way. */
+	const woke = useMemo(
+		() => (thread === undefined ? stepsOrigins(written, turnOrigins(events, inboxRows.items, personaId, origins)) : new Map<string, TurnOrigin>()),
+		[thread, written, events, inboxRows.items, personaId, origins],
+	);
 	// A running turn's steps are the composer's to show, and the pane's; its
 	// caption comes once the turn has ended. Of the rest, only a block that
 	// draws something is a row: a time is drawn over a row, never over one
@@ -538,6 +546,8 @@ export function Transcript({
 		() => layRows(blocks.filter((block) => !(block.kind === "steps" && block.open === true && live && onOpenWork !== undefined)), origins),
 		[blocks, live, onOpenWork, origins],
 	);
+	/* The chapters whose first turn's line is drawn, and says what started them. */
+	const saidOnTurn = useMemo(() => new Set(laid.blocks.flatMap((block) => (block.kind === "steps" ? (woke.get(block.id)?.chapter ?? []) : []))), [laid, woke]);
 	const underway = useMemo(
 		() =>
 			onOpenThreads === undefined
@@ -631,6 +641,7 @@ export function Transcript({
 						live={(live || waiting) && block.open === true}
 						shown={workShown}
 						people={people}
+						origin={woke.get(block.id)?.items}
 						{...(onOpenWork !== undefined ? { onOpenWork, open: workOpen === block.id } : {})}
 					/>
 				) : block.kind === "sent" ? (
@@ -679,7 +690,7 @@ export function Transcript({
 						onJump={onJump}
 					/>
 				)}
-				{isChapter(block) && origins.has(id) && <ChapterOrigin itemIds={origins.get(id)!} people={people} />}
+				{isChapter(block) && origins.has(id) && !saidOnTurn.has(id) && <ChapterOrigin itemIds={origins.get(id)!} people={people} />}
 			</div>
 		);
 	};

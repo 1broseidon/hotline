@@ -905,11 +905,33 @@
 	/* What started a chapter the person did not, under its rule: as quiet
 	 * as what prompted a card, whom it was from kept whole and the title
 	 * cut short instead. */
-	.link-row[data-kind="chapter-origin"] .inbox-row-mark {
+	.link-row:is([data-kind="chapter-origin"], [data-kind="turn-origin"]) .inbox-row-mark {
 		color: var(--ink-4);
 	}
-	.link-row[data-kind="chapter-origin"] .link-row-outcome {
+	.link-row:is([data-kind="chapter-origin"], [data-kind="turn-origin"]) .link-row-outcome {
 		flex-shrink: 0;
+	}
+	/* The line under a turn the inbox woke: what it picked up, then the
+	 * turn's line on the same row, a dot between, each its own press. The
+	 * title gives way first; the time and the chevron are never cut. */
+	.steps-line {
+		display: flex;
+		max-width: 100%;
+		align-items: flex-start;
+	}
+	.steps-line > .link-row {
+		min-width: 0;
+		max-width: none;
+		margin: 0 0 0 -6px;
+		padding-inline-end: 2px;
+	}
+	.steps-line > .steps-caption {
+		margin-inline-start: 0;
+		padding-inline-start: 2px;
+	}
+	.steps-line > .steps-caption::before {
+		content: "·\00a0";
+		color: var(--ink-4);
 	}
 	/* What a turn sent, as a row of its path: quiet, the title in plain
 	 * weight and the tray in grey. */

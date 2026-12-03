@@ -1,0 +1,28 @@
+/* The privacy and support pages: the landing page's own system (page.css), set for reading.
+   The same grid, a hairline over each part, its head on 1 to 5 and its text on 6 to 12, only
+   closer together than the landing page's bands, and the head a step smaller. No script. */
+.doc-head { padding-top: var(--space-3xl); }
+.doc-head h1 { font-size: var(--text-section); line-height: 1.1; letter-spacing: var(--tracking-section); font-weight: 600; }
+.doc-head .fine { margin-top: var(--space-md); }
+.doc .section { margin-top: var(--space-2xl); padding-top: var(--space-lg); }
+.doc .section h2 { font-size: var(--text-xl); line-height: 1.2; max-width: 16ch; }
+
+.prose > * + * { margin-top: var(--space-md); }
+.prose p, .prose li { color: var(--color-ink-2); max-width: 64ch; }
+.prose strong { color: var(--color-ink); font-weight: 600; }
+.prose a { color: var(--color-ink); }
+.prose h3 { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); }
+.prose > * + h3 { margin-top: var(--space-lg); }
+.prose h3 + p { margin-top: var(--space-2xs); }
+.prose ul, .prose ol { margin-block: 0; padding-left: 1.2em; }
+.prose li + li { margin-top: var(--space-xs); }
+.prose li::marker { color: var(--color-muted); }
+.prose code { font-family: var(--font-mono); font-size: 0.875em; padding: 0.1em 0.35em; border-radius: 5px; background: var(--color-paper-2); color: var(--color-ink); overflow-wrap: anywhere; }
+
+@media (max-width: 60rem) {
+  .doc .grid:not(.proofs) { row-gap: var(--space-md); }
+  .doc .section h2 { max-width: none; }
+}
+@media (max-width: 40rem) {
+  .doc-head { padding-top: var(--space-xl); }
+}

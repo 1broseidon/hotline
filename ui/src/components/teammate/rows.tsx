@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon, InfoIcon } from "../../icons";
 
 /** The words for the access switches, shared with the new-teammate form so both say the same thing. */
@@ -107,6 +107,7 @@ export function FoldRow({
 	onToggle,
 	mark,
 	action,
+	ref,
 }: {
 	title: string;
 	value?: string;
@@ -114,12 +115,14 @@ export function FoldRow({
 	onToggle(): void;
 	mark?: ReactNode;
 	action?: ReactNode;
+	/** The key that opens it, for a page to bring into sight and focus. */
+	ref?: Ref<HTMLButtonElement> | undefined;
 }) {
 	const chevron = open ? <ChevronDownIcon className="shrink-0 text-ink-3" /> : <ChevronRightIcon className="shrink-0 text-ink-3" />;
 	if (action !== undefined && action !== null) {
 		return (
 			<div className="group-row fold-row-acted">
-				<button type="button" className="group-row-choice fold-row-open text-left" aria-expanded={open} onClick={onToggle}>
+				<button ref={ref} type="button" className="group-row-choice fold-row-open text-left" aria-expanded={open} onClick={onToggle}>
 					<RowText title={title} {...(value !== undefined ? { value } : {})} />
 					{mark}
 				</button>
@@ -131,7 +134,7 @@ export function FoldRow({
 		);
 	}
 	return (
-		<button type="button" className="group-row group-row-choice w-full text-left" aria-expanded={open} onClick={onToggle}>
+		<button ref={ref} type="button" className="group-row group-row-choice w-full text-left" aria-expanded={open} onClick={onToggle}>
 			<RowText title={title} {...(value !== undefined ? { value } : {})} />
 			{mark}
 			{chevron}

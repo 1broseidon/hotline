@@ -855,6 +855,7 @@ impl Room {
         {
             let policy_updates = self.policy_update_lock();
             let _held = policy_updates.lock().await;
+            self.chapter_sets_checkpoint(persona_id);
             if let Some(session_id) = reopen.previous.get("sessionId").and_then(Value::as_str) {
                 if let Err(error) =
                     room::checkpoint_session(&self.log, persona_id, &persona.backend_id, session_id)
@@ -987,6 +988,7 @@ impl Room {
         {
             let policy_updates = self.policy_update_lock();
             let _held = policy_updates.lock().await;
+            self.chapter_sets_checkpoint(persona_id);
             if let Err(error) = room::clear_checkpoint(&self.log, persona_id, &persona.backend_id) {
                 eprintln!("{}'s checkpoint was not withdrawn: {error}", persona.name);
             }

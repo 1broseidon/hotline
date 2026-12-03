@@ -165,7 +165,7 @@ describe("the path in the pane", () => {
 	let tape: TranscriptEvent[] = [];
 	/** Whose conversation it is: each test has its own, since the window keeps a tape it has read for the process. */
 	let who = { id: "hana", name: "Hana" };
-	const persona = () => ({ ...who, goal: "", backendId: "hotline", cwd: "/work/hana", mcpPolicy: { mode: "none" as const, serverIds: [] }, skillPolicy: { mode: "none" as const, names: [] }, backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 0, updatedAt: 0 });
+	const persona = () => ({ ...who, goal: "", backendId: "hotline", cwd: "/work/hana", mcpPolicy: { mode: "none" as const, serverIds: [] }, skillPolicy: { mode: "none" as const, names: [] }, backgroundWork: false, sessionCheckpoints: [], createdAt: 0, updatedAt: 0 });
 	const live: RunningSubagent = { runId: "r-h5", title: "Profile group D", startedAt: Date.now() - 5_000 };
 	const hana = (): RosterEntry => ({
 		persona: persona(),

@@ -182,6 +182,20 @@ teammates here: an item between them, the person's Stop of them, and a
 taken item's work are refused, saying a newer Hotline saved their
 messages.
 
+The person's Always for one teammate to hand another work is a
+`collaboration_informed` record, `{"kind": "collaboration_informed", "id":
+"collaboration:<from>:<to>", "from", "to", "footings": [..]}`, the footings
+being where the receiver stood each time the person said Always: an agent's
+id, or `hotline` and `hotline+machine` for Hotline Agent with Whole machine
+off and on. A footing this build does not know, or one in a shape it cannot
+read, is never in force here, and a grant or a Revoke rewrites the record
+from the line found, so it and any field a newer build added stay. Revoke,
+a deleted teammate and an unlinked desk write it `deleted: true`. A record
+from before footings (0.50) is settled once as the room opens
+(`session/consent.rs`, `upgrade`), and 0.50 reads one this build wrote as no
+standing grant, since the teammate's `allowedSenders` it also needed is
+never written now.
+
 A teammate held at its hourly limit on quiet turns has a `quiet_limit`
 record, `{"kind": "quiet_limit", "id": "quiet-limit:<personaId>",
 "teammate", "held"}`, `held` being `paused` or `stopped` and null once the

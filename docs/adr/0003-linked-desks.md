@@ -97,8 +97,9 @@ about the laptop's crosses to grizzly.
 durable `exchange_pair` queue like any other. When the queue takes it up it
 is forwarded over the link; while the link is down it waits there, queued.
 On grizzly it enters grizzly's own queue as a request from
-`laptopId/clementine`, where Lou's `allowedSenders` and the person's
-first-contact card decide it exactly as for a local sender. The card is
+`laptopId/clementine`, where the person's Always for that sender on Lou
+(in force where Lou stands) and the person's first-contact card decide it
+exactly as for a local sender. The card is
 raised on Lou's tape, on grizzly: the sender has no tape there, and the
 sender's desk can neither raise, answer nor pre-approve it. A standing
 grant is kept on Lou by the qualified id.

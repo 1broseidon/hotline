@@ -11,6 +11,7 @@ import { OpenLoops } from "../OpenLoops";
 import { Schedules } from "../Schedules";
 import { FolderRows, foldersNote } from "../Teammate";
 import { ComputerRows } from "./ComputerRows";
+import { ToldHint } from "./Always";
 import { McpRows, SkillRows } from "./GrantRows";
 import { InfoKey, NESTED, RowText } from "./rows";
 import { useTeammateSave } from "./save";
@@ -36,6 +37,8 @@ type PageProps = {
 	onOpenInboxItem?: ((itemId: string) => void) | undefined;
 	/** Prefills the conversation composer to ask about an open loop. */
 	onAskLoop?: ((text: string) => void) | undefined;
+	/** Settings' first page with Permissions › Collaboration open: where the line under a change that grew access points. */
+	onShowCollaboration?: (() => void) | undefined;
 };
 
 /**
@@ -43,7 +46,8 @@ type PageProps = {
  * first page: what the folds and cards of the one long page held, each on
  * a page of its own in flat rows under mono labels, the way the menu's
  * pages are drawn. Each saves through its own `persona.update` and says a
- * refusal at its own foot.
+ * refusal at its own foot, and under the change that grew what the teammate
+ * reaches while senders hand it work unasked, the one line saying so.
  */
 export function SettingsPage({ section, ...props }: PageProps & { section: SettingsSection }) {
 	switch (section) {
@@ -82,8 +86,8 @@ function Body({ refusal, children }: { refusal?: string | null; children: ReactN
  * picked rather than typed. Under it the folders it may also read, each
  * with its own "Can edit", and who holds it to them.
  */
-function FoldersPage({ persona, session }: PageProps) {
-	const { busy, refusal, save } = useTeammateSave(persona);
+function FoldersPage({ persona, session, roster, onShowCollaboration }: PageProps) {
+	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
 	const [pathShown, setPathShown] = useState(false);
 	const folders = persona.folders ?? [];
 	const hotline = persona.backendId === "hotline";
@@ -142,10 +146,12 @@ function FoldersPage({ persona, session }: PageProps) {
 					</div>
 				)}
 			</div>
+			{told?.under === "workspace" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 			<h3 className="label">Also reads</h3>
 			<div className="grouped">
 				<FolderRows folders={folders} disabled={busy} onChange={(next) => save({ folders: next })} />
 			</div>
+			{told?.under === "folders" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 			{folders.length > 0 && (
 				<p className="group-hint">
 					{foldersNote({
@@ -161,18 +167,19 @@ function FoldersPage({ persona, session }: PageProps) {
 }
 
 /** Its computer: the switch, the desktop and what it is built with (ComputerRows). */
-function ComputerPage({ persona }: PageProps) {
-	const { busy, refusal, save } = useTeammateSave(persona);
+function ComputerPage({ persona, roster, onShowCollaboration }: PageProps) {
+	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
 	return (
 		<Body refusal={refusal}>
 			<ComputerRows personaId={persona.id} computer={persona.computer} disabled={busy} onChange={(computer) => save({ computer })} />
+			{told?.under === "computer" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 		</Body>
 	);
 }
 
 /** The logins, passkeys and keys it may use, and the cookies shared with its browser (SecretRows). */
-function SecretsPage({ persona }: PageProps) {
-	const { busy, refusal, save } = useTeammateSave(persona);
+function SecretsPage({ persona, roster, onShowCollaboration }: PageProps) {
+	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
 	const hotline = persona.backendId === "hotline";
 	return (
 		<Body refusal={refusal}>
@@ -185,13 +192,14 @@ function SecretsPage({ persona }: PageProps) {
 				disabled={busy}
 				onChange={(secretGrants) => save({ secretGrants })}
 			/>
+			{told?.under === "secrets" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 		</Body>
 	);
 }
 
 /** What it is given to work with, MCP servers and skills, and what actually attached at its last start. */
-function ToolsPage({ persona, session }: PageProps) {
-	const { busy, refusal, save } = useTeammateSave(persona);
+function ToolsPage({ persona, session, roster, onShowCollaboration }: PageProps) {
+	const { busy, refusal, save, told } = useTeammateSave(persona, roster);
 	const servers = useRoomSettings().mcpServers;
 	return (
 		<Body refusal={refusal}>
@@ -199,6 +207,7 @@ function ToolsPage({ persona, session }: PageProps) {
 			<div className="grouped">
 				<McpRows policy={persona.mcpPolicy} servers={servers} disabled={busy} onChange={(mcpPolicy) => save({ mcpPolicy })} />
 			</div>
+			{told?.under === "tools" && <ToldHint line={told.line} onShow={onShowCollaboration} />}
 			<h3 className="label">Skills</h3>
 			<div className="grouped">
 				<SkillRows personaId={persona.id} policy={persona.skillPolicy} disabled={busy} onChange={(skillPolicy) => save({ skillPolicy })} />

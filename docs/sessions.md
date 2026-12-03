@@ -1678,31 +1678,35 @@ runs on <agent>, which sets its own access. If you allow this, <recipient>
 does the work with that access.`, the agent by the name its settings show
 (`registry::name_of`). Its keys are `Allow`, `Always` and `Deny`. `Allow`
 lets this one request through and keeps nothing: the next request up in
-access asks again. `Always` appends the caller's stable id to the
-recipient's `allowedSenders` list and records, in a `collaboration_informed`
-room event, that the person was shown what a handoff means; an item that
-wants work needs both. `Deny` drops the item unseen, closed as dropped with
-why, which its sender is told at its next turn. In Needs you the waiting card
-is one short question, `Allow <recipient> to do work for <caller>?`. The
-recipient's settings show that list under Permissions as Collaboration,
-"<caller> may hand it work", and Revoke removes one, which revokes active
-and queued delegated work. New and imported records have an empty list.
+access asks again. `Always` adds the recipient's footing (its agent, and
+for Hotline Agent whether Whole machine is on) to the direction's
+`collaboration_informed` room record, keyed by the caller's stable id; that
+one record stands for a question and work alike. `Deny` drops the item
+unseen, closed as dropped with why, which its sender is told at its next
+turn. In Needs you the waiting card is one short question, `Allow
+<recipient> to do work for <caller>?`. The recipient's roster row lists each
+sender's Always as `always`, with the footings it covers and whether it is
+in force where the recipient stands now; its settings show them under
+Permissions as Collaboration, and Revoke (`collaboration.revoke`, the
+person's seats only) takes one direction away on every footing, which
+revokes active and queued delegated work. No teammate record carries a list
+of senders any more: `allowedSenders` is served `[]` on every teammate for
+the phone before 0.51, and a patch naming it is refused.
 
-An Always grant stands until the person removes it or the recipient comes to
-reach more than it did (`session/consent.rs`): its reach set to the whole
-machine, its agent switched (`session.set_backend` or a `backendId` patch:
-the access the person agreed to was the old agent's), its workspace moved, a
-folder or a computer mount added or made writable, a secret granted to its
-computer, its computer turned on, or an MCP server granted, by its policy or
-by a server added to the desk while its policy grants all. Then every caller
-leaves its `allowedSenders` and each direction's informed event is
-tombstoned with what grew, so the settings never say Always where a handoff
-would ask, and the next request that needs the card asks again, with the
-card's own words. Nothing else clears it: a goal edited, a model switched, a
-reattach, a restart, a chapter, a narrowing, or an MCP sign-in or sign-out. The check
-reads the room stream's fold by id, so a tombstone counts the moment it is
-written and the same after the stream is compacted. Deleting a teammate
-forgets its informed consent in both directions.
+An Always stands until the person revokes it, either teammate is deleted,
+or the sender's desk is unlinked (`session/consent.rs`). It is in force while
+the recipient stands on a footing it covers: moved to another agent, or to
+Whole machine on Hotline Agent, it is suspended and the next request asks
+once, and moved back it is in force again; an Always given on the second
+footing covers both from then on. Growing access on the same footing (its
+workspace moved, a folder or a computer mount added or made writable, a
+secret granted, its computer turned on, or an MCP server granted, by its
+policy or by a server added to the desk while its policy grants all) keeps
+it, and the person making that change is told in one line who hands the
+recipient work unasked. Nothing else touches it: a goal edited, a model
+switched, a reattach, a restart, a chapter, a narrowing, or an MCP sign-in or
+sign-out. The check reads the room stream's fold by id, so a tombstone counts
+the moment it is written and the same after the stream is compacted.
 
 An authorized exchange does not need a reverse grant for its reply or receipt,
 and it does not authorize a reverse or transitive request. Further delegated

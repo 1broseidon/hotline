@@ -22,7 +22,7 @@ const NOW = 1_000_000_000;
 const persona = (id: string, name: string) => ({
 	id, name, goal: "", backendId: "hotline", cwd: `/work/${id}`,
 	mcpPolicy: { mode: "none" as const, serverIds: [] }, skillPolicy: { mode: "none" as const, names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
 });
 const session = (personaId: string, state: "ready" | "thinking" = "ready") => ({
 	personaId, state, contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],

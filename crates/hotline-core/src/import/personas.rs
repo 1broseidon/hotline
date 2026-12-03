@@ -372,7 +372,6 @@ mod tests {
         );
         let imported: Persona = serde_json::from_value(personas[0].clone()).unwrap();
         assert!(!imported.background_work);
-        assert_eq!(imported.allowed_senders, [] as [String; 0]);
     }
 
     #[test]

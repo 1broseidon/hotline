@@ -78,8 +78,8 @@ These are George's, and what the inbox holds to.
     no card.
   - **No:** "not sent, the person declined"; the note says nothing was
     sent, the item was closed as dropped, unseen, and not to send it again
-    or reach that colleague another way for it. A card taken down
-    unanswered (an expiry, the person's Stop) says "not sent" and why.
+    or reach that colleague another way for it. The person's Stop of the
+    two says "not sent" and why.
   - **No answer by then:** "not sent yet, waiting on the person's card";
     the note says not to say it was sent or delivered, to say one short
     line that a card needs their answer before the teammate can do what it
@@ -179,11 +179,19 @@ new ──▶ noticed ──▶ seen ──▶ taken ──▶ closed (answered 
   hour later and then daily (the pick-up, below).
 - `expired` is Hotline's outcome, never a sort: an item still open (`new`,
   `noticed`, `seen` or `later`) three days after it arrived closes by itself
-  (the clock, below). A `taken` or held item never expires.
+  (the clock, below). A `taken` item never expires; a held one expires three
+  days after it was sent.
 - An item that the person's first-contact card has yet to allow is kept
-  `held`: the receiver cannot read it, and it does not count as unread. A yes
-  lets it in as `new`; a no, an expiry or the person's Stop exchange closes it
-  `dropped`, with why, unseen. A `send` whose result already said which
+  `held`: the receiver cannot read it, and it does not count as unread. The
+  card waits for the person as long as it takes: there is one per
+  direction, a second item from the same sender to the same receiver joins
+  it, and its answer is each one's; one taken down for anything but the
+  person's answer (a lease that ended, a restart, the receiver moving) is
+  raised again in its place. At most five items wait per direction: a sixth
+  `send` is refused at once, nothing staged. A yes lets it in as `new`; a no,
+  the person's Stop exchange, either teammate deleted or the sender's desk
+  unlinked closes it `dropped`, with why, unseen, and three days unanswered
+  closes it `expired`. A `send` whose result already said which
   (it waited, above) marks it told, so the next turn does not say it again;
   one answered after the wait is told at the sender's next turn.
 
@@ -424,9 +432,11 @@ are on disk, and what came back meanwhile wakes it as the desk opens.
     by the pick-up at start, which counts as the offer.
   - Work threads and calls have no pick-up.
 - **Expiry** (`inbox/clock.rs`). An item still open three days after it
-  arrived (when it was let in, for one the first-contact card held) closes
-  as `closed`, outcome `expired`, with its receipt and the reason "Not picked
-  up in 3 days.", so its sender's row and `read_inbox list: sent` and the
+  arrived (when it was let in, for one the first-contact card held), or
+  still held for its card three days after it was sent, closes as `closed`,
+  outcome `expired`, with its receipt and the reason "Not picked up in 3
+  days." ("Not allowed by the person in 3 days." for a held one, whose card
+  is taken down when nothing else waits on it), so its sender's row and `read_inbox list: sent` and the
   receiver's closed list and the desk's panes say Expired, and the sender is
   told at its next turn as of any move. The sender also gets one item back,
   Hotline's notice: a reply to the expired item (`replyTo`), `wants:
@@ -589,16 +599,17 @@ the items, not a record of its own.
   in the sender's chat, "Goldie wants Huck to do work", "Huck has more
   access than Goldie. If you allow this, Huck does the work with its own
   access: your whole Mac.", with Allow (this item only: the next asks
-  again), Always (this direction, until the receiver's access grows; the
-  informed consent an item that wants work needs) and Deny (the item is
+  again), Always (this direction, where the receiver stands, for questions
+  and work alike: `session/consent.rs`) and Deny (the item is
   dropped unseen, and its sender told). A receiver on another agent (an
   ACP harness) sets its own access, which Hotline cannot see, so asking one
   raises the same card unless the sender has the whole machine, which
   nothing is above; a sender on another agent is not known to have it and
   is asked about too (`consent::asks_the_person`). Its words name the
   agent as its settings do: "Huck runs on Codex, which sets its own access.
-  If you allow this, Huck does the work with that access." Always for it
-  stands until the receiver's access grows or it moves to a different agent. In Needs you it is one question,
+  If you allow this, Huck does the work with that access." Always for it is
+  suspended while the receiver runs on an agent it was not given on, and a
+  card there says first where it was allowed. In Needs you it is one question,
   "Allow Huck to do work for Goldie?". On a call that can answer it, the
   call says it from the wait behind it, never its title: "Goldie wants to
   reach Huck. Say yes to allow it this once, or no to decline." ("I want to

@@ -18,7 +18,8 @@ import { wire } from "../wire";
 import type { RosterEntry } from "../wire";
 import { MenuRow } from "./MenuPane";
 import { LocalAddresses } from "./teammate/LocalAddresses";
-import { BACKGROUND_ABOUT, FoldRow, MACHINE_ABOUT, NESTED, RowText, SwitchRow } from "./teammate/rows";
+import { asksOnceLine, CollaborationRows, footingOf, pausedSenders } from "./teammate/Always";
+import { BACKGROUND_ABOUT, MACHINE_ABOUT, RowText, SwitchRow } from "./teammate/rows";
 import { useTeammateSave } from "./teammate/save";
 import { computerSummary, foldersSummary, schedulesSummary, secretsSummary, toolsSummary } from "./teammate/summaries";
 
@@ -51,6 +52,7 @@ export function Teammate({
 	jobs,
 	roster,
 	returnTo,
+	showCollaboration = false,
 	onSection,
 	onOpenInbox,
 	onDeleted,
@@ -61,6 +63,8 @@ export function Teammate({
 	roster: RosterEntry[];
 	/** The row Back came back to the page from, to take the focus again. */
 	returnTo?: SettingsReturn | undefined;
+	/** Opened from the line under a change on one of its pages: Permissions › Collaboration open, in sight, with the focus. */
+	showCollaboration?: boolean | undefined;
 	/** Opens one of its pages in the menu's place. */
 	onSection(section: SettingsSection): void;
 	/** Opens the teammate's inbox, a page of the menu. */
@@ -73,6 +77,13 @@ export function Teammate({
 	const { busy, setBusy, refusal, setRefusal, save } = useTeammateSave(persona);
 	const goalField = useRef<HTMLTextAreaElement>(null);
 	const sections = useRef<HTMLUListElement>(null);
+	const always = roster.find((entry) => entry.persona.id === persona.id)?.always ?? [];
+	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
+	// Permissions › Collaboration, which the line under a change on one of its pages points to.
+	const [collaborationOpen, setCollaborationOpen] = useState(showCollaboration);
+	const collaboration = useRef<HTMLButtonElement>(null);
+	// Whole machine moved here: who will ask once on the new footing.
+	const [machineMoved, setMachineMoved] = useState(false);
 	const hotline = persona.backendId === "hotline";
 
 	useEffect(() => {
@@ -80,12 +91,23 @@ export function Teammate({
 		setGoal(persona.goal);
 	}, [persona.name, persona.goal]);
 
-	// Back from one of its pages puts the focus on the row that opened it, scrolled into sight.
+	// Back from one of its pages puts the focus on the row that opened it, scrolled into sight; the
+	// line under a change there puts it on Collaboration instead.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: where it came back from is read once, as the page opens.
 	useEffect(() => {
+		if (showCollaboration && collaboration.current !== null) {
+			collaboration.current.focus({ preventScroll: true });
+			collaboration.current.scrollIntoView?.({ block: "nearest" });
+			return;
+		}
 		if (returnTo === undefined) return;
 		sections.current?.querySelector<HTMLElement>(`[data-section="${returnTo}"] > button`)?.focus();
 	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what forgets the last one's move.
+	useEffect(() => {
+		setMachineMoved(false);
+	}, [persona.id]);
 
 	// Opened on a harness teammate, the core looks at its agent when due and
 	// reads its plan when old, so the modes the agent offers are here to
@@ -107,8 +129,12 @@ export function Teammate({
 		setGoalClipped(field.scrollHeight > field.clientHeight + 1);
 	}, [goal]);
 
-	const backends = useRoomRead("backends.list", "", !hotline && !session.agentName);
+	// The agents are named for the harness's row, and for what each Always covers.
+	const backends = useRoomRead("backends.list", "", (!hotline && !session.agentName) || always.length > 0);
 	const harnessName = session.agentName || backends?.find((one) => one.id === persona.backendId)?.name || null;
+	const machineLine = machineMoved
+		? asksOnceLine(pausedSenders(always).map(nameOf), persona.reach === "machine" ? "With Whole machine on" : "With Whole machine off", persona.name)
+		: null;
 
 	const saveName = () => {
 		const trimmed = name.trim();
@@ -261,13 +287,20 @@ export function Teammate({
 					<h3 className="label">Permissions</h3>
 					<div className="grouped">
 						{hotline ? (
-							<SwitchRow
-								title="Whole machine"
-								about={MACHINE_ABOUT}
-								checked={persona.reach === "machine"}
-								disabled={busy}
-								onChange={(on) => save({ reach: on ? "machine" : "workspace" })}
-							/>
+							<>
+								<SwitchRow
+									title="Whole machine"
+									about={MACHINE_ABOUT}
+									checked={persona.reach === "machine"}
+									disabled={busy}
+									onChange={(on) => {
+										setMachineMoved(true);
+										save({ reach: on ? "machine" : "workspace" });
+									}}
+								/>
+								{/* Moved on or off Whole machine, who will ask once there, under the switch that moved it. */}
+								{machineLine !== null && <p className="group-hint">{machineLine}</p>}
+							</>
 						) : (
 							<HarnessRows
 								personaId={persona.id}
@@ -285,10 +318,16 @@ export function Teammate({
 							onChange={(backgroundWork) => save({ backgroundWork })}
 						/>
 						<CollaborationRows
-							allowed={persona.allowedSenders}
-							roster={roster}
+							personaId={persona.id}
+							always={always}
+							currentFooting={footingOf(persona)}
+							nameOf={nameOf}
+							backends={backends}
+							open={collaborationOpen}
+							onToggle={() => setCollaborationOpen((was) => !was)}
+							foldRef={collaboration}
 							disabled={busy}
-							onChange={(allowedSenders) => save({ allowedSenders })}
+							onRefusal={setRefusal}
 						/>
 						<LocalAddresses personaId={persona.id} disabled={busy} />
 					</div>
@@ -461,61 +500,6 @@ function HarnessRows({
 				}}
 			/>
 		</div>
-	);
-}
-
-/**
- * Who may hand this teammate work without asking first. Only a teammate
- * with less access than this one, or, for a teammate on another agent, any
- * without the whole machine, is asked about at all, and the answer Always
- * lands here as a row you can revoke, until this one's access grows or it
- * moves to another agent.
- */
-function CollaborationRows({
-	allowed,
-	roster,
-	disabled,
-	onChange,
-}: {
-	allowed: string[];
-	roster: RosterEntry[];
-	disabled: boolean;
-	onChange(allowed: string[]): void;
-}) {
-	const [open, setOpen] = useState(false);
-	const nameFor = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
-
-	if (allowed.length === 0) {
-		return (
-			<div className="group-row">
-				<RowText title="Collaboration" value="None" />
-			</div>
-		);
-	}
-
-	return (
-		<>
-			<FoldRow
-				title="Collaboration"
-				value={allowed.map(nameFor).join(", ")}
-				open={open}
-				onToggle={() => setOpen((was) => !was)}
-			/>
-			{open &&
-				allowed.map((senderId) => (
-					<div className={NESTED} key={senderId}>
-						<RowText title={nameFor(senderId)} value="may hand it work" />
-						<button
-							type="button"
-							className="control btn-quiet btn-sm"
-							disabled={disabled}
-							onClick={() => onChange(allowed.filter((id) => id !== senderId))}
-						>
-							Revoke
-						</button>
-					</div>
-				))}
-		</>
 	);
 }
 

@@ -429,15 +429,58 @@ impl Room {
                 return Err(brake.refusal(&target.name, "Nothing was sent."));
             }
         }
+        // The lead answering a desk call hands named work on by the call's
+        // grant, as its handoffs always did.
+        let lead = self.lead_call(&caller.id, sent_from);
+        let granted: Vec<bool> = targets
+            .iter()
+            .map(|target| answer.is_some() || lead || self.collaboration_granted(&caller, target))
+            .collect();
+        // A card waits for the person as long as it takes, so what waits on
+        // one is bounded: past it nothing is sent, and nothing is staged.
+        let within_cap = |granted: &[bool]| -> Result<(), String> {
+            for (target, granted) in targets.iter().zip(granted) {
+                if !granted && self.held_between(&caller.id, &target.id) >= held::HELD_MOST {
+                    return Err(format!(
+                        "Nothing was sent: {} items to {} already wait on the person's answer to a card. Do not send it again; each one goes by itself once they allow it.",
+                        held::HELD_MOST,
+                        target.name
+                    ));
+                }
+            }
+            Ok(())
+        };
+        within_cap(&granted)?;
         let files = if sending.files.is_empty() {
             Vec::new()
         } else {
             self.take_files(&caller.id, sent_from, &sending.files, capability.clone())
                 .await?
         };
-        // The lead answering a desk call hands named work on by the call's
-        // grant, as its handoffs always did.
-        let lead = self.lead_call(&caller.id, sent_from);
+        #[cfg(test)]
+        let hold = lock(&self.staged_hold).clone();
+        #[cfg(test)]
+        if let Some((reached, release)) = hold {
+            reached.add_permits(1);
+            release.acquire().await.expect("the hold closed").forget();
+        }
+        // Staging the files waited, and a Revoke may have landed meanwhile:
+        // an item let in by the person's Always is let in only while it is
+        // still in force, read again as it is delivered and where the
+        // receiver stands now. One it no longer covers waits on the card.
+        let granted: Vec<bool> = targets
+            .iter()
+            .zip(granted)
+            .map(|(target, granted)| {
+                granted
+                    && (answer.is_some()
+                        || lead
+                        || self
+                            .persona(&target.id)
+                            .is_ok_and(|now| self.collaboration_granted(&caller, &now)))
+            })
+            .collect();
+        within_cap(&granted)?;
         // What the person asked for is sent in a main conversation's turn
         // they read; a quiet turn's, a thread's or a job's is not theirs.
         let work_owner = match self.work_for(sent_from) {
@@ -455,7 +498,7 @@ impl Room {
         let mut sent = Vec::new();
         let mut landed = Vec::new();
         let mut waits = Vec::new();
-        for target in &targets {
+        for (target, granted) in targets.iter().zip(granted) {
             let mut new = item(
                 &caller,
                 sent_from,
@@ -489,9 +532,6 @@ impl Room {
             } else {
                 about.clone()
             };
-            let granted = answer.is_some()
-                || lead
-                || self.collaboration_granted(&caller, target, wants == InboxWants::Work);
             let delivery = if granted {
                 Delivery::Send(&files)
             } else {

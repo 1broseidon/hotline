@@ -7,7 +7,7 @@ import { withTurns } from "../dock";
 import { useInbox, useInboxWork } from "../inbox";
 import { type MenuPage, useFocusReturn } from "../menu";
 import { MENU_ID } from "./MenuPane";
-import { refreshRoomRead } from "../roomReads";
+import { refreshRoomRead, useRoomRead } from "../roomReads";
 import { type SharedFile, type SharedLink, sharedIn } from "../sharedFiles";
 import { sizeText } from "../sizes";
 import { dmOf, useThread } from "../tape";
@@ -23,6 +23,7 @@ import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
 import { ModelPage } from "./ModelPicker";
+import { asksOnceLine, footingOf, pausedSenders } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
 import { openWayOf, SentOpened } from "./SentFile";
@@ -92,7 +93,7 @@ export function MenuPageView({
 	}
 	switch (page.kind) {
 		case "model":
-			return <ModelPageFor entry={entry} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
+			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
 			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
 			if (page.section !== undefined)
@@ -107,6 +108,7 @@ export function MenuPageView({
 							roster={roster}
 							onOpenInboxItem={(item) => onPage({ kind: "inbox", item, from: page })}
 							onAskLoop={onAskLoop}
+							onShowCollaboration={() => onPage({ kind: "settings", collaboration: true })}
 						/>
 					</Frame>
 				);
@@ -119,8 +121,9 @@ export function MenuPageView({
 						jobs={jobs}
 						roster={roster}
 						returnTo={settingsReturn(cameFrom.current)}
+						showCollaboration={page.collaboration === true}
 						onSection={(section) => onPage({ kind: "settings", section })}
-						onOpenInbox={() => onPage({ kind: "inbox", from: page })}
+						onOpenInbox={() => onPage({ kind: "inbox", from: { kind: "settings" } })}
 						onDeleted={onDeleted}
 					/>
 				</Frame>
@@ -198,15 +201,54 @@ function settingsReturn(before: MenuPage | null): SettingsReturn | undefined {
 }
 
 /** The Model page: what the band's pill held, read fresh as it opens. */
-function ModelPageFor({ entry, models, onBack, onSaid, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onBack(): void; onSaid(said: string | null): void; onProviders(): void }) {
+function ModelPageFor({
+	entry,
+	roster,
+	models,
+	onBack,
+	onSaid,
+	onProviders,
+}: {
+	entry: RosterEntry;
+	roster: RosterEntry[];
+	models: ConfigChoice[];
+	onBack(): void;
+	onSaid(said: string | null): void;
+	onProviders(): void;
+}) {
 	const { choices, extra } = useModelChoices({ entry, models, onSaid, onAddAccount: onProviders });
 	const personaId = entry.persona.id;
+	// Moved to another agent here, the senders whose Always does not cover it
+	// are named once: they ask before handing it work there.
+	const [openedOn] = useState(() => footingOf(entry.persona));
+	const backends = useRoomRead("backends.list");
+	const footing = footingOf(entry.persona);
+	const agent = entry.persona.backendId === "hotline" ? "Hotline Agent" : (backends?.find((one) => one.id === footing)?.name ?? footing);
+	const asks =
+		footing === openedOn
+			? null
+			: asksOnceLine(
+					pausedSenders(entry.always).map((id) => roster.find((one) => one.persona.id === id)?.persona.name ?? id),
+					`On ${agent}`,
+					entry.persona.name,
+				);
 	// The agents' lists fill in later; the plan named beside the agent is read again when a few minutes old.
 	useEffect(() => {
 		refreshRoomRead("backends.list");
 		void wire.command("plan.refresh", { personaId }).catch(() => {});
 	}, [personaId]);
-	return <ModelPage {...choices} extra={extra} onBack={onBack} />;
+	return (
+		<ModelPage
+			{...choices}
+			extra={
+				<>
+					{extra}
+					{asks !== null && <p className="group-hint">{asks}</p>}
+				</>
+			}
+			onBack={onBack}
+		/>
+	);
 }
 
 /** Every thread of the teammate, its filters and search: what the menu's tree leaves out. */

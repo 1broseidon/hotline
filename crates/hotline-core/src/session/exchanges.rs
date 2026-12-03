@@ -764,10 +764,10 @@ impl Room {
             target,
             a,
             b,
-            request.intent == Intent::Handoff,
             peers::delivery::Asked {
                 thread: origin.as_ref(),
                 prompted: None,
+                item: None,
             },
         )
         .await

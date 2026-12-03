@@ -431,11 +431,8 @@ pub(super) async fn set_backend(
         moved.config_choices.clear();
         moved.updated_at = chrono::Utc::now().timestamp_millis();
         // The person's Always to hand it work was given for the agent it ran
-        // on; on another one it asks again (`session/consent.rs`).
-        let servers = super::settings::server_ids(log);
-        if let Some(why) = crate::session::consent::widened(&previous, &moved, &servers, &servers) {
-            crate::session::consent::clear(log, &mut moved, why)?;
-        }
+        // on: on another one it is suspended and asks once, and back on that
+        // one it is in force again (`session/consent.rs`).
         room::append_persona(log, &moved)?;
         room::clear_checkpoint(log, persona_id, backend_id)?;
         // A harness runs as the person, who could read a protected key out

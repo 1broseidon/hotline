@@ -85,7 +85,7 @@ describe("the files and links in a conversation", () => {
 const persona = (id: string, name: string, more: Partial<Persona> = {}): Persona => ({
 	id, name, goal: "", backendId: "hotline", cwd: `/work/${id}`,
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1, ...more,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1, ...more,
 });
 const session = (personaId: string, browser?: BrowserView): SessionInfo => ({
 	personaId, state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],

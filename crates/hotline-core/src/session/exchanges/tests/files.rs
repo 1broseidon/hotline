@@ -113,6 +113,61 @@ async fn an_item_carries_files_into_the_recipients_inbox_once_it_is_let_in() {
     );
 }
 
+/// A held item and its files wait for the person's card past the ten
+/// minutes a card once lived, and across a restart, where the card stands
+/// again in its place: the person's yes then lets it in, files and all.
+#[tokio::test]
+async fn a_held_item_and_its_files_wait_for_the_card_past_ten_minutes_and_a_restart() {
+    let (room, agents, ada, _bob) = apart("files-held-waits");
+    std::fs::write(ada.path().join("q3.csv"), "quarter,total\nq3,12").unwrap();
+    let sent = crate::session::tests::send_past_card(
+        &room,
+        "ada",
+        json!({"to": ["bob"], "title": "Q3", "message": "The Q3 numbers.", "files": ["q3.csv"]}),
+    )
+    .await
+    .unwrap();
+    let id = sent["sent"][0]["id"].as_str().unwrap().to_string();
+    until("the person's card", || collaboration_card(&room).is_some()).await;
+    let request = collaboration_card(&room).unwrap()["requestId"].clone();
+    let staged = room
+        .log
+        .root()
+        .join("files-between")
+        .join(format!("inbox-{id}"));
+    let waiting = |room: &Room| {
+        let kept = kept(room, &id);
+        kept.held
+            && kept.state != crate::contract::InboxState::Closed
+            && staged.join("q3.csv").exists()
+            && collaboration_card(room).is_some_and(|card| card["requestId"] == request)
+    };
+
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_mins(11)).await;
+    tokio::time::resume();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(waiting(&room), "still held, card up, after ten minutes");
+
+    // The desk stops for a restart, and every card goes down with it.
+    room.stop_for_restart(std::time::Duration::ZERO).await;
+    room.invalidate_all().unwrap();
+    let log = room.log.clone();
+    drop(room);
+    let room = Room::with_agents(log, Arc::new(DeskKeys), agents);
+    room.recover_exchanges().await;
+    until("the card stands again after the restart", || waiting(&room)).await;
+
+    room.answer_permission("ada", request.as_str().unwrap(), "allow")
+        .await
+        .unwrap();
+    until("it lands", || !kept(&room, &id).held).await;
+    assert_eq!(
+        std::fs::read_to_string(from_ada(&room, "q3.csv")).unwrap(),
+        "quarter,total\nq3,12"
+    );
+}
+
 /// An item between two who may already reach each other lands its files as
 /// it is sent; a second file of the same name never overwrites the first.
 #[tokio::test]

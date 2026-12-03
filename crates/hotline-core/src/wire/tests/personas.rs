@@ -27,8 +27,10 @@ async fn a_new_teammate_takes_the_rooms_defaults() {
     // No room default and no last model used: the driver picks at start.
     assert!(created.get("modelId").is_none(), "{created}");
 
-    // And it is the room's own record, not a value the door made up.
-    assert_eq!(json!(room::roster(&log)), json!([created]));
+    // And it is the room's own record, not a value the door made up, as a
+    // client is served it.
+    let served: Vec<Value> = room::roster(&log).iter().map(Persona::served).collect();
+    assert_eq!(json!(served), json!([created]));
 }
 
 #[tokio::test]
@@ -131,7 +133,11 @@ async fn a_chosen_working_directory_that_is_a_link_is_kept_as_its_folder() {
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(
         updated,
-        json!(room::roster(&log).into_iter().find(|p| p.id == id).unwrap())
+        room::roster(&log)
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .served()
     );
 
     // Which directory it is, the desk reads when the folder is chosen and
@@ -174,7 +180,8 @@ async fn a_patch_is_folded_over_the_teammate_and_the_whole_record_is_written_aga
     assert_eq!(updated["name"], "Ada Lovelace");
     assert_eq!(updated["goal"], ada["goal"]);
     assert_eq!(updated["createdAt"], ada["createdAt"]);
-    assert_eq!(json!(room::roster(&log)), json!([updated]));
+    let served: Vec<Value> = room::roster(&log).iter().map(Persona::served).collect();
+    assert_eq!(json!(served), json!([updated]));
 
     ask(
         &mut socket,

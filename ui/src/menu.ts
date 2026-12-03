@@ -26,13 +26,15 @@ import type { RosterEntry } from "./wire";
  * picker, the teammate's Settings, a turn's path and steps, All threads,
  * the teammate's inbox or one item in it (`from`: the page Back goes to,
  * when it is not the menu), Search in the conversation, and its Files and
- * links. Settings has pages of its own under its first one (`section`).
+ * links. Settings has pages of its own under its first one (`section`);
+ * the line under a change on one of them opens the first page on its
+ * Permissions › Collaboration (`collaboration`).
  */
 export type MenuPage =
 	| { kind: "model" }
 	| { kind: "search"; query?: string }
 	| { kind: "files"; tab?: "files" | "links" }
-	| { kind: "settings"; section?: SettingsSection }
+	| { kind: "settings"; section?: SettingsSection; collaboration?: true }
 	| { kind: "path"; personaId: string; blockId: string | null; stepId?: string }
 	| { kind: "threads" }
 	| { kind: "inbox"; item?: string; tab?: InboxTab; query?: string; from?: MenuPage };

@@ -1,6 +1,5 @@
 //! Which teammate has more access than another, and the person's standing
-//! consent to one asking another with more to work, with the one thing that
-//! clears it: the recipient's access growing.
+//! consent, Always, to one handing another with more of it work.
 //!
 //! A teammate's access is the level its settings give it: its own folders,
 //! or the whole machine (Hotline Agent's Whole machine switch, `reach`). A
@@ -10,50 +9,222 @@
 //! nothing is above ([`asks_the_person`]); between equals, or down, the
 //! receiver can do nothing the sender could not, so nothing asks.
 //!
-//! "Always" on that card is two records. The caller's id in the recipient's
-//! `allowedSenders`, which lets it ask, and a `collaboration_informed` room
-//! event for the direction, which says the person was shown what a handoff
-//! means and lets it hand work over. Both stand until the person takes them
-//! away (Permissions › Collaboration, Revoke) or the recipient comes to reach
-//! more than it did when they were given, or moves to another agent, whose
-//! access the person was not shown: then the work the person agreed to could
-//! do more than they agreed to, so both go, and the next request asks again.
-//! A goal edited, a model switched, a restart, a chapter, a rebuild or a
-//! sign-out that narrows nothing leaves them alone.
+//! An Always is one record, the `collaboration_informed` room event for the
+//! direction (`collaboration:<from>:<to>`), with the receiver's footings the
+//! person said yes on ([`footing`]: the agent it runs on, and for Hotline
+//! Agent whether Whole machine is on). It is in force while the receiver
+//! stands on one of them ([`in_force`]), for a question and for work alike.
+//! A receiver that moves elsewhere suspends it; moving back restores it,
+//! silently; a new footing asks once, and the person's Always on that card
+//! adds it ([`grant`]). Growing access on the same footing (a workspace, a
+//! folder, a computer, a login, a tool server) keeps it, and the person,
+//! who is making that change, is told who hands the teammate work unasked
+//! ([`told`]). Only the person takes an Always away: Revoke ([`revoke`]),
+//! deleting either teammate ([`forget`]), or unlinking the sender's desk.
+//!
+//! A record is rewritten from the line found, so a field a newer build
+//! added stays. Records from before footings are settled once as the room
+//! opens ([`upgrade`]).
 
-use crate::contract::{Persona, PolicyMode, Reach};
+use crate::contract::{AccessGrowth, AlwaysGrant, AlwaysTold, Persona, PolicyMode, Reach};
 use crate::log::{Log, StreamId};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 const INFORMED: &str = "collaboration_informed";
 
+/// Hotline Agent with Whole machine on, as a footing.
+const HOTLINE_MACHINE: &str = "hotline+machine";
+
 fn informed_id(caller: &str, target: &str) -> String {
     format!("collaboration:{caller}:{target}")
 }
 
-/// The direction's informed-consent record as the room stream folds it: the
-/// latest line under its id, so a tombstone counts the moment it is written.
+/// Where a receiver stands, which an Always is given for: the agent it runs
+/// on, and for Hotline Agent whether Whole machine is on. Read through
+/// [`whole_machine`], never the raw `reach`: a teammate on another agent may
+/// carry a `reach: machine` left from before it moved, which means nothing
+/// there.
+pub(crate) fn footing(persona: &Persona) -> String {
+    if persona.backend_id != crate::driver::HOTLINE_BACKEND_ID {
+        persona.backend_id.clone()
+    } else if whole_machine(persona) {
+        HOTLINE_MACHINE.to_string()
+    } else {
+        crate::driver::HOTLINE_BACKEND_ID.to_string()
+    }
+}
+
+/// The direction's record as the room stream folds it: the latest line under
+/// its id, so a tombstone counts the moment it is written.
 fn record<'a>(room: &'a [Value], caller: &str, target: &str) -> Option<&'a Value> {
     let id = informed_id(caller, target);
     room.iter()
         .find(|event| event["kind"] == INFORMED && event["id"] == id.as_str())
 }
 
-/// Whether the person has been shown what a handoff from `caller` to
-/// `target` means and allowed it for good. `room` is the room stream's fold.
-pub(crate) fn informed(room: &[Value], caller: &str, target: &str) -> bool {
-    record(room, caller, target).is_some_and(|event| event["deleted"] != true)
+fn live(event: &Value) -> bool {
+    event["deleted"] != true
 }
 
-/// Records the person's informed, standing consent for one direction.
-pub(crate) fn record_informed(log: &Log, caller: &str, target: &str) -> Result<(), String> {
-    log.append(
-        &StreamId::Room,
-        &json!({"kind": INFORMED, "id": informed_id(caller, target), "from": caller, "to": target}),
-    )
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+/// The footings a record covers. One from before footings covers none.
+fn footings(event: &Value) -> Vec<&str> {
+    event["footings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// Whether the person's Always lets `caller` hand `target` work, a question
+/// or a job alike, with `target` standing on `footing` now. `room` is the
+/// room stream's fold.
+pub(crate) fn in_force(room: &[Value], caller: &str, target: &str, footing: &str) -> bool {
+    record(room, caller, target)
+        .is_some_and(|event| live(event) && footings(event).contains(&footing))
+}
+
+/// Records the person's Always on the card for one direction, on the
+/// footing the card showed: added to those the record covers, or a new
+/// record when there is none or it was taken away, which starts from that
+/// footing alone. The caller holds the policy lock.
+pub(crate) fn grant(log: &Log, caller: &str, target: &str, footing: &str) -> Result<(), String> {
+    let room = log.load(&StreamId::Room);
+    let mut event = match record(&room, caller, target) {
+        Some(found) if live(found) => found.clone(),
+        Some(found) => {
+            let mut fresh = found.clone();
+            if let Some(fields) = fresh.as_object_mut() {
+                for gone in ["deleted", "widened", "footings"] {
+                    fields.remove(gone);
+                }
+            }
+            fresh
+        }
+        None => json!({"kind": INFORMED, "id": informed_id(caller, target),
+            "from": caller, "to": target}),
+    };
+    let mut covered: Vec<Value> = event["footings"].as_array().cloned().unwrap_or_default();
+    if covered.iter().any(|one| one == footing) {
+        return Ok(());
+    }
+    covered.push(json!(footing));
+    event["footings"] = Value::Array(covered);
+    append(log, &event)
+}
+
+/// The record taken away, on every footing it covered, written from the
+/// line found. False when there was nothing live to take.
+fn tombstone(log: &Log, event: &Value) -> Result<bool, String> {
+    if !live(event) {
+        return Ok(false);
+    }
+    let mut gone = event.clone();
+    if let Some(fields) = gone.as_object_mut() {
+        fields.remove("footings");
+    }
+    gone["deleted"] = json!(true);
+    append(log, &gone).map(|()| true)
+}
+
+fn append(log: &Log, event: &Value) -> Result<(), String> {
+    log.append(&StreamId::Room, event)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Whether the direction has a live Always, in force where the receiver
+/// stands or suspended: what a Revoke would take away.
+pub(crate) fn standing(room: &[Value], caller: &str, target: &str) -> bool {
+    record(room, caller, target).is_some_and(live)
+}
+
+/// The person's Revoke of one direction. The caller holds the policy lock.
+pub(crate) fn revoke(log: &Log, caller: &str, target: &str) -> Result<bool, String> {
+    match record(&log.load(&StreamId::Room), caller, target) {
+        Some(found) => tombstone(log, found),
+        None => Ok(false),
+    }
+}
+
+/// Every live record naming a teammate `gone` says is gone, either way:
+/// a deleted teammate, or one of an unlinked desk.
+pub(crate) fn forget_where(log: &Log, gone: impl Fn(&str) -> bool) -> Result<(), String> {
+    for event in log.load(&StreamId::Room) {
+        let names = [&event["from"], &event["to"]]
+            .iter()
+            .any(|id| id.as_str().is_some_and(&gone));
+        if event["kind"] == INFORMED && names {
+            tombstone(log, &event)?;
+        }
+    }
+    Ok(())
+}
+
+/// A deleted teammate's Always records, in both directions: they name
+/// nobody any more.
+pub(crate) fn forget(log: &Log, persona: &str) {
+    if let Err(error) = forget_where(log, |id| id == persona) {
+        eprintln!("forget informed collaboration: {error}");
+    }
+}
+
+/// Each sender's Always for `target`, in the room stream's order, and
+/// whether it is in force where `target` stands now: what its settings
+/// list.
+pub(crate) fn always_for(room: &[Value], target: &Persona) -> Vec<AlwaysGrant> {
+    let now = footing(target);
+    room.iter()
+        .filter(|event| event["kind"] == INFORMED && event["to"] == target.id.as_str())
+        .filter(|event| live(event))
+        .filter_map(|event| {
+            let covered = footings(event);
+            let grant = AlwaysGrant {
+                from: event["from"].as_str()?.to_string(),
+                in_force: covered.contains(&now.as_str()),
+                footings: covered.into_iter().map(str::to_string).collect(),
+            };
+            (!grant.footings.is_empty()).then_some(grant)
+        })
+        .collect()
+}
+
+/// The senders whose Always for `target` is in force now.
+pub(crate) fn senders_in_force(room: &[Value], target: &Persona) -> Vec<String> {
+    always_for(room, target)
+        .into_iter()
+        .filter(|grant| grant.in_force)
+        .map(|grant| grant.from)
+        .collect()
+}
+
+/// The footings the person said Always on for this direction when none of
+/// them is where `target` stands now: what the card that asks again says
+/// it was allowed for.
+pub(crate) fn allowed_elsewhere(room: &[Value], caller: &str, target: &Persona) -> Vec<String> {
+    let now = footing(target);
+    record(room, caller, &target.id)
+        .filter(|event| live(event))
+        .map(footings)
+        .filter(|covered| !covered.contains(&now.as_str()))
+        .map(|covered| covered.into_iter().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// What the person is told of a change to a teammate's settings that grew
+/// what it reaches on the footing it stands on: the senders who hand it
+/// work unasked, that work reaching what was added too. Nothing when no
+/// Always is in force, or nothing grew.
+pub(crate) fn told(
+    room: &[Value],
+    previous: &Persona,
+    updated: &Persona,
+    servers: &[String],
+) -> Option<AlwaysTold> {
+    let grew = widened(previous, updated, servers)?;
+    let senders = senders_in_force(room, updated);
+    (!senders.is_empty()).then_some(AlwaysTold { senders, grew })
 }
 
 /// Whether `caller` asking `target` to work needs the person's card: when
@@ -96,31 +267,46 @@ pub(crate) fn access_words(target: &Persona) -> &'static str {
     }
 }
 
-/// How a teammate's access grew, kept on the record of the consent it
-/// cleared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Widening {
-    Machine,
-    Agent,
-    Workspace,
-    Folder,
-    McpServer,
-    Computer,
-    Secret,
-}
-
-impl Widening {
-    fn code(self) -> &'static str {
-        match self {
-            Self::Machine => "machine",
-            Self::Agent => "agent",
-            Self::Workspace => "workspace",
-            Self::Folder => "folder",
-            Self::McpServer => "mcp",
-            Self::Computer => "computer",
-            Self::Secret => "secret",
+/// Why the card asks again when the person said Always on other footings
+/// than the one `target` stands on now: where it was allowed, and where
+/// the receiver is now, as its settings name them.
+pub(crate) fn asked_again_words(
+    root: &std::path::Path,
+    target: &Persona,
+    allowed: &[String],
+) -> String {
+    let name = &target.name;
+    let now = footing(target);
+    let hotline = |one: &str| one == crate::driver::HOTLINE_BACKEND_ID || one == HOTLINE_MACHINE;
+    if hotline(&now) && allowed.iter().all(|one| hotline(one)) {
+        let (was, is) = if now == HOTLINE_MACHINE {
+            ("off", "on")
+        } else {
+            ("on", "off")
+        };
+        return format!(
+            "You allowed this while {name} had Whole machine {was}. It has it {is} now."
+        );
+    }
+    let agent = |one: &str| {
+        if hotline(one) {
+            "Hotline Agent".to_string()
+        } else {
+            crate::driver::acp::registry::name_of(root, one).unwrap_or_else(|| one.to_string())
+        }
+    };
+    let mut was: Vec<String> = Vec::new();
+    for one in allowed {
+        let named = agent(one);
+        if !was.contains(&named) {
+            was.push(named);
         }
     }
+    format!(
+        "You allowed this while {name} ran on {}. It runs on {} now.",
+        was.join(" or "),
+        agent(&now)
+    )
 }
 
 /// The servers a policy grants out of those the desk has.
@@ -137,34 +323,27 @@ fn granted<'a>(persona: &'a Persona, servers: &'a [String]) -> HashSet<&'a str> 
     }
 }
 
-/// Whether `updated` reaches more than `previous` did, and how. `before` and
-/// `after` are the desk's MCP servers around the change: the same list for a
-/// teammate's own update, two for a server added in settings. Only what lets
-/// the teammate touch more counts, and a move to another agent, whose access
-/// the person agreed to was not this one's; a narrowing, its goal or its
-/// model do not.
+/// Whether `updated` reaches more than `previous` did on the footing it
+/// stands on, and how: what the person is told of an Always in force
+/// ([`told`]). `servers` are the desk's MCP servers. Only what lets the
+/// teammate touch more counts; a
+/// narrowing, its goal or its model do not, and a move to another agent or
+/// Whole machine is a new footing, which suspends an Always rather than
+/// growing it.
 pub(crate) fn widened(
     previous: &Persona,
     updated: &Persona,
-    before: &[String],
-    after: &[String],
-) -> Option<Widening> {
-    let machine = |persona: &Persona| persona.reach.unwrap_or_default() == Reach::Machine;
-    if machine(updated) && !machine(previous) {
-        return Some(Widening::Machine);
-    }
-    if updated.backend_id != previous.backend_id {
-        return Some(Widening::Agent);
-    }
+    servers: &[String],
+) -> Option<AccessGrowth> {
     if updated.cwd != previous.cwd {
-        return Some(Widening::Workspace);
+        return Some(AccessGrowth::Workspace);
     }
     if folder_grown(previous, updated) {
-        return Some(Widening::Folder);
+        return Some(AccessGrowth::Folder);
     }
     let on = |persona: &Persona| persona.computer.clone().filter(|computer| computer.enabled);
     match (on(previous), on(updated)) {
-        (None, Some(_)) => return Some(Widening::Computer),
+        (None, Some(_)) => return Some(AccessGrowth::Computer),
         (Some(was), Some(now)) => {
             let mounts = was.mounts.unwrap_or_default();
             let mount_grown = now.mounts.iter().flatten().any(|mount| {
@@ -175,7 +354,7 @@ pub(crate) fn widened(
                 })
             });
             if mount_grown {
-                return Some(Widening::Folder);
+                return Some(AccessGrowth::Folder);
             }
         }
         _ => {}
@@ -187,11 +366,11 @@ pub(crate) fn widened(
         .flatten()
         .any(|name| !secrets.contains(name))
     {
-        return Some(Widening::Secret);
+        return Some(AccessGrowth::Secret);
     }
-    let had = granted(previous, before);
-    if !granted(updated, after).is_subset(&had) {
-        return Some(Widening::McpServer);
+    let had = granted(previous, servers);
+    if !granted(updated, servers).is_subset(&had) {
+        return Some(AccessGrowth::McpServer);
     }
     None
 }
@@ -205,48 +384,72 @@ fn folder_grown(previous: &Persona, updated: &Persona) -> bool {
     })
 }
 
-/// Takes every standing consent to hand `target` work away, because its
-/// access grew: each sender leaves `allowedSenders` on the record the caller
-/// is about to write, and each direction's informed consent is tombstoned
-/// with why, for the next card to say.
-pub(crate) fn clear(log: &Log, target: &mut Persona, why: Widening) -> Result<(), String> {
+/// A desk from before footings, settled once as the room opens, under the
+/// policy lock, and safe to run again. Its Always was two records: the
+/// sender's id in the receiver's `allowedSenders` and the informed record
+/// beside it.
+///
+/// 1. A live record whose sender the receiver's `allowedSenders` lists
+///    covers the footing the receiver stands on now: a grant alive then can
+///    only have been given there, or, for a Hotline Agent whose Whole
+///    machine was turned off since, the narrower of the two.
+/// 2. A live record from before footings whose sender is not listed is
+///    taken away: the person revoked it in the window and the record was
+///    left behind.
+/// 3. A listed sender with no live record is dropped: it never let work
+///    through.
+/// 4. `allowedSenders` is written empty everywhere, which is every teammate
+///    written without it, since this build no longer has the field.
+/// 5. A record already taken away stays so: it does not say which agent it
+///    was given on.
+///
+/// A sender an older build lists again, having written the record again
+/// without footings, is settled the same way the next time the room opens.
+pub(crate) fn upgrade(log: &Log) -> Result<(), String> {
     let room = log.load(&StreamId::Room);
-    let mut senders: Vec<String> = std::mem::take(&mut target.allowed_senders);
-    for event in &room {
-        if event["kind"] == INFORMED
-            && event["to"] == target.id.as_str()
-            && event["deleted"] != true
-            && let Some(from) = event["from"].as_str()
-            && !senders.iter().any(|sender| sender == from)
-        {
-            senders.push(from.to_string());
+    let listed = |receiver: &str| -> Option<Vec<String>> {
+        room.iter()
+            .find(|event| event["kind"] == "persona" && event["id"] == receiver)
+            .filter(|event| live(event))
+            .and_then(|event| event["allowedSenders"].as_array())
+            .map(|senders| {
+                senders
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+    };
+    let roster = crate::room::roster(log);
+    for event in room
+        .iter()
+        .filter(|event| event["kind"] == INFORMED && live(event))
+    {
+        let (Some(from), Some(to)) = (event["from"].as_str(), event["to"].as_str()) else {
+            continue;
+        };
+        let Some(receiver) = roster.iter().find(|persona| persona.id == to) else {
+            continue;
+        };
+        if listed(to).is_some_and(|senders| senders.iter().any(|sender| sender == from)) {
+            let now = footing(receiver);
+            if !footings(event).contains(&now.as_str()) {
+                let mut covered = event["footings"].as_array().cloned().unwrap_or_default();
+                covered.push(json!(now));
+                let mut settled = event.clone();
+                settled["footings"] = Value::Array(covered);
+                append(log, &settled)?;
+            }
+        } else if event.get("footings").is_none() {
+            tombstone(log, event)?;
         }
     }
-    for sender in senders {
-        log.append(
-            &StreamId::Room,
-            &json!({"kind": INFORMED, "id": informed_id(&sender, &target.id),
-                "from": sender, "to": target.id, "deleted": true, "widened": why.code()}),
-        )
-        .map_err(|error| error.to_string())?;
+    for persona in &roster {
+        if listed(&persona.id).is_some_and(|senders| !senders.is_empty()) {
+            crate::room::append_persona(log, persona)?;
+        }
     }
     Ok(())
-}
-
-/// A deleted teammate's informed consent, in both directions: it names
-/// nobody any more.
-pub(crate) fn forget(log: &Log, persona: &str) {
-    for mut event in log.load(&StreamId::Room) {
-        if event["kind"] == INFORMED
-            && event["deleted"] != true
-            && (event["from"] == persona || event["to"] == persona)
-        {
-            event["deleted"] = json!(true);
-            if let Err(error) = log.append(&StreamId::Room, &event) {
-                eprintln!("forget informed collaboration: {error}");
-            }
-        }
-    }
 }
 
 #[cfg(test)]

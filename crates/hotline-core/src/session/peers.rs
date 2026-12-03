@@ -44,15 +44,18 @@ pub(super) const DENY: &str = "deny";
 pub const TEAMMATE_MESSAGE_MAX: usize = 24_000;
 
 /// The person's answer to the card a request up in access raises: this
-/// request only, this direction for good, or no; or no answer at all, the
-/// card taken down by an expiry, a Stop or a lease that ended, which is
-/// never told to the sender as the person's no.
+/// request only, this direction for good, or no; or no answer at all: the
+/// card taken down by something other than the person, which raises it
+/// again while an item still waits on it (`inbox/held.rs`), or by the
+/// person's Stop of the pair, which drops what waited. Neither is ever told
+/// to the sender as the person's no.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CollaborationDecision {
     Once,
     Permanent,
     Deny,
-    Expired,
+    TakenDown,
+    Stopped,
 }
 
 fn collaboration_options() -> Vec<PermissionOption> {
@@ -78,9 +81,15 @@ fn collaboration_options() -> Vec<PermissionOption> {
 /// The card's words: its heading, then why it asks, naming the receiver's
 /// access as its settings do ([`crate::session::consent::access_words`]),
 /// or, for a receiver on another agent, that agent by the name its settings
-/// show (`agent`), which sets its own access. The heading is the card's
-/// first paragraph.
-fn collaboration_title(caller_name: &str, target: &Persona, agent: Option<&str>) -> String {
+/// show (`agent`), which sets its own access. When the person said Always
+/// for this direction where the receiver stood before, `again` says so
+/// first. The heading is the card's first paragraph.
+fn collaboration_title(
+    caller_name: &str,
+    target: &Persona,
+    agent: Option<&str>,
+    again: Option<&str>,
+) -> String {
     let target_name = &target.name;
     let why = match agent {
         Some(agent) => format!(
@@ -91,7 +100,10 @@ fn collaboration_title(caller_name: &str, target: &Persona, agent: Option<&str>)
             crate::session::consent::access_words(target)
         ),
     };
-    format!("{caller_name} wants {target_name} to do work\n\n{why}")
+    match again {
+        Some(again) => format!("{caller_name} wants {target_name} to do work\n\n{again} {why}"),
+        None => format!("{caller_name} wants {target_name} to do work\n\n{why}"),
+    }
 }
 
 pub(super) fn collaboration_decision(option_id: &str) -> Option<(CollaborationDecision, String)> {
@@ -113,7 +125,17 @@ pub(super) struct CollaborationScope {
     target_generation: u64,
 }
 
-/// One operator decision waiting for the caller's delivery to continue.
+/// One request waiting on a card: its own place in the card's queue, and
+/// the held item it is, when it is one.
+pub(crate) struct Joined {
+    ticket: u64,
+    item: Option<String>,
+    sender: oneshot::Sender<CollaborationDecision>,
+}
+
+/// One card waiting on the person, and every request from the same sender
+/// to the same receiver waiting on it: one card per direction, whose answer
+/// is each one's.
 pub(crate) struct CollaborationWait {
     pub(crate) request_id: String,
     /// Whose tape the card is on, and so who answers it.
@@ -122,13 +144,30 @@ pub(crate) struct CollaborationWait {
     pub(crate) target_id: String,
     /// The card's words as it was raised, which its decision repeats.
     pub(crate) title: String,
+    /// Where the receiver stood when the card was raised, which an Always
+    /// on it is given for ([`crate::session::consent::footing`]).
+    pub(crate) footing: String,
     pub(crate) caller_capability: CapabilityLease,
     pub(crate) target_capability: CapabilityLease,
     pub(crate) scope: CollaborationScope,
-    pub(crate) sender: oneshot::Sender<CollaborationDecision>,
+    joined: Vec<Joined>,
     /// The inbox item whose quiet turn made the request, which the card's
     /// decision names as the card did.
     pub(crate) from_item: Option<String>,
+}
+
+impl CollaborationWait {
+    /// Nobody waits on the card any more.
+    pub(crate) fn abandoned(&self) -> bool {
+        self.joined.iter().all(|joined| joined.sender.is_closed())
+    }
+
+    /// The card's answer, to every request waiting on it.
+    pub(crate) fn decide(self, decision: CollaborationDecision) {
+        for joined in self.joined {
+            let _ = joined.sender.send(decision);
+        }
+    }
 }
 
 struct CollaborationRequest {
@@ -137,20 +176,33 @@ struct CollaborationRequest {
     caller_id: String,
     target_id: String,
     title: String,
+    footing: String,
     caller_capability: CapabilityLease,
     target_capability: CapabilityLease,
     scope: CollaborationScope,
     from_item: Option<String>,
+    item: Option<String>,
 }
 
-/// Removes a collaboration wait if the delivery future is cancelled while
-/// it is waiting for the operator. Without this guard, its sender would stay
-/// in [`Peers::waiting`] and a later card answer could grant authority to a
+/// A request's place behind a card: the card's id, its ticket in the
+/// card's queue, the answer when it comes, and whether this request raised
+/// the card (and writes it) or joined one already up.
+struct Waiting {
+    request_id: String,
+    ticket: u64,
+    answer: oneshot::Receiver<CollaborationDecision>,
+    raised: bool,
+}
+
+/// Leaves a card's queue if the delivery future is cancelled while it is
+/// waiting for the operator; the card is taken down when nobody is left
+/// behind it. Without this guard, its sender would stay in
+/// [`Peers::waiting`] and a later card answer could grant authority to a
 /// caller that no longer exists.
 struct CollaborationWaitGuard {
     room: Weak<Room>,
     request_id: String,
-    card_on: String,
+    ticket: u64,
 }
 
 impl Drop for CollaborationWaitGuard {
@@ -158,11 +210,13 @@ impl Drop for CollaborationWaitGuard {
         let Some(room) = self.room.upgrade() else {
             return;
         };
-        let Some(wait) = room.take_collaboration_wait(&self.request_id, &self.card_on) else {
-            return;
-        };
-        room.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-        let _ = wait.sender.send(CollaborationDecision::Expired);
+        if let Some(wait) = room
+            .peers
+            .leave(&self.request_id, |joined| joined.ticket == self.ticket)
+        {
+            room.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+            wait.decide(CollaborationDecision::TakenDown);
+        }
     }
 }
 
@@ -172,6 +226,8 @@ pub(super) struct Peers {
     /// First-contact approvals waiting for the operator, at most one per
     /// direction ([`Self::wait`]).
     waiting: Mutex<HashMap<String, CollaborationWait>>,
+    /// The last ticket handed to a request joining a card.
+    tickets: std::sync::atomic::AtomicU64,
     /// Per-persona collaboration generations. A chapter close advances one
     /// entry without stopping the persona's main session.
     collaboration_generations: Mutex<HashMap<String, u64>>,
@@ -183,7 +239,7 @@ impl Peers {
             wait.card_on == persona
                 && wait.caller_capability.is_current()
                 && wait.target_capability.is_current()
-                && !wait.sender.is_closed()
+                && !wait.abandoned()
                 && self.scope_current(&wait.caller_id, &wait.target_id, wait.scope)
         })
     }
@@ -226,34 +282,85 @@ impl Peers {
         }
     }
 
-    fn wait(
-        &self,
-        request: CollaborationRequest,
-    ) -> Result<oneshot::Receiver<CollaborationDecision>, String> {
+    /// A place behind the card for this request's direction: the card up
+    /// already, which it joins, or a new one it raises.
+    fn wait(&self, request: CollaborationRequest) -> Waiting {
+        let (sender, answer) = oneshot::channel();
+        let ticket = self
+            .tickets
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let joined = Joined {
+            ticket,
+            item: request.item,
+            sender,
+        };
         let mut waiting = lock(&self.waiting);
-        if waiting
-            .values()
-            .any(|held| held.caller_id == request.caller_id && held.target_id == request.target_id)
+        if let Some(up) = waiting
+            .values_mut()
+            .find(|up| up.caller_id == request.caller_id && up.target_id == request.target_id)
         {
-            return Err("That collaboration request is already waiting for an answer.".to_string());
+            up.joined.push(joined);
+            return Waiting {
+                request_id: up.request_id.clone(),
+                ticket,
+                answer,
+                raised: false,
+            };
         }
-        let (sender, receiver) = oneshot::channel();
         waiting.insert(
             request.request_id.clone(),
             CollaborationWait {
-                sender,
-                request_id: request.request_id,
+                request_id: request.request_id.clone(),
                 card_on: request.card_on,
                 caller_id: request.caller_id,
                 target_id: request.target_id,
                 title: request.title,
+                footing: request.footing,
                 caller_capability: request.caller_capability,
                 target_capability: request.target_capability,
                 scope: request.scope,
+                joined: vec![joined],
                 from_item: request.from_item,
             },
         );
-        Ok(receiver)
+        Waiting {
+            request_id: request.request_id,
+            ticket,
+            answer,
+            raised: true,
+        }
+    }
+
+    /// Takes the requests `leaving` picks out of the card `request_id`'s
+    /// queue, letting their waits end; answers the card itself, taken from
+    /// the map, when nobody is left behind it.
+    fn leave(
+        &self,
+        request_id: &str,
+        leaving: impl Fn(&Joined) -> bool,
+    ) -> Option<CollaborationWait> {
+        let mut waiting = lock(&self.waiting);
+        let wait = waiting.get_mut(request_id)?;
+        wait.joined.retain(|joined| !leaving(joined));
+        if wait.joined.is_empty() {
+            waiting.remove(request_id)
+        } else {
+            None
+        }
+    }
+
+    /// A held item that no longer waits on its card: its place behind it,
+    /// and the card when it was the last.
+    pub(super) fn leave_item(&self, item: &str) -> Option<CollaborationWait> {
+        let request = lock(&self.waiting)
+            .values()
+            .find(|wait| {
+                wait.joined
+                    .iter()
+                    .any(|joined| joined.item.as_deref() == Some(item))
+            })
+            .map(|wait| wait.request_id.clone())?;
+        self.leave(&request, |joined| joined.item.as_deref() == Some(item))
     }
 
     fn take_wait(&self, request_id: &str, card_on: &str) -> Option<CollaborationWait> {

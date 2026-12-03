@@ -59,7 +59,6 @@ use super::{Glance, Room, Session, Wired, call_origin, lock};
 use crate::contract::{Reach, SessionState, TranscriptEvent};
 use crate::contract::{ThreadId, ThreadKind};
 use crate::driver::{MessageKind, Update};
-use crate::room;
 use crate::voice::spoken::versions;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -495,8 +494,11 @@ impl Witness for Heard<'_> {
                 room.fail_in_flight(session, in_flight);
                 if !session.driver.checkpoint_valid() || stop_reason == "failed" {
                     lock(&session.pending_checkpoint).take();
-                    let _ =
-                        room::clear_checkpoint(&room.log, &session.persona_id, &session.backend_id);
+                    room.write_checkpoint(room.checkpoint_write(
+                        &session.persona_id,
+                        &session.backend_id,
+                        None,
+                    ));
                 } else {
                     room.checkpoint(session);
                 }

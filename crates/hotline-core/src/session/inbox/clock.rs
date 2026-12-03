@@ -12,7 +12,9 @@
 //!   and a pick-up's turn still arms nothing.
 //! - **Expired.** An item left open (unread, read and unsorted, or `later`)
 //!   for [`expire_after`] since it arrived closes by itself as `expired`,
-//!   with its receipt; a `taken` or held one never does. Its sender gets one
+//!   with its receipt; a `taken` one never does. One held for the person's
+//!   first-contact card expires the same time after it was sent, and its
+//!   card is taken down when nothing else waits on it. Its sender gets one
 //!   item back, Hotline's notice (`notice: expired`, a reply to it that
 //!   wants nothing and gives the receiver's last reason for later), which
 //!   wakes an idle sender quietly as any item does. The receiver is not
@@ -87,14 +89,13 @@ pub(in crate::session) fn arrived_at(item: &InboxItem) -> i64 {
         .map_or(item.ts, |receipt| receipt.at)
 }
 
-/// Whether an item is open in a way that expires: not held, not taken, not
-/// closed.
+/// Whether an item is open in a way that expires: held for its card, or
+/// in the inbox and not taken; never closed.
 fn may_expire(item: &InboxItem) -> bool {
-    !item.held
-        && matches!(
-            item.state,
-            InboxState::New | InboxState::Noticed | InboxState::Seen | InboxState::Later
-        )
+    matches!(
+        item.state,
+        InboxState::New | InboxState::Noticed | InboxState::Seen | InboxState::Later
+    ) || (item.held && item.state != InboxState::Closed)
 }
 
 /// The last reason the receiver gave for leaving an item for later.
@@ -155,11 +156,16 @@ impl Room {
     fn expire_overdue(self: &Arc<Self>, now: i64) {
         let after = expire_after();
         for persona in crate::room::roster(&self.log) {
-            for item in kept::received(&self.log, &persona.id) {
+            // Every item, held ones too: one held for its card expires.
+            for item in kept::of(&self.log, &persona.id) {
                 if !may_expire(&item) || arrived_at(&item) + after > now {
                     continue;
                 }
-                let reason = format!("Not picked up in {}.", span_words(after));
+                let reason = if item.held {
+                    format!("Not allowed by the person in {}.", span_words(after))
+                } else {
+                    format!("Not picked up in {}.", span_words(after))
+                };
                 let expired = self.change_item(&persona.id, &item.id, |kept| {
                     if !may_expire(kept) {
                         return false;
@@ -173,6 +179,9 @@ impl Room {
                     );
                     true
                 });
+                if let Some(expired) = expired.as_ref().filter(|expired| expired.held) {
+                    self.held_expired(expired);
+                }
                 // A notice that expires sends none: no notice of a notice.
                 if let Some(expired) = expired
                     && expired.notice.is_none()
@@ -196,11 +205,19 @@ impl Room {
         let name = self.name_of(&receiver.id);
         // The title and the reason are teammates' words inside Hotline's:
         // quoted, so neither can end its quote and speak as the notice.
-        let mut body = format!(
-            "This is Hotline's notice, not {name}'s words. Your item {} to {name} was not picked up and expired after {}: Hotline closed it unanswered.",
-            crate::fence::quoted(&expired.title),
-            span_words(after)
-        );
+        let mut body = if expired.held {
+            format!(
+                "This is Hotline's notice, not {name}'s words. Your item {} to {name} waited {} for the person to allow it on their card and expired: Hotline closed it unsent, and {name} never saw it.",
+                crate::fence::quoted(&expired.title),
+                span_words(after)
+            )
+        } else {
+            format!(
+                "This is Hotline's notice, not {name}'s words. Your item {} to {name} was not picked up and expired after {}: Hotline closed it unanswered.",
+                crate::fence::quoted(&expired.title),
+                span_words(after)
+            )
+        };
         let because = last_later_reason(expired).map_or_else(String::new, |reason| {
             format!(
                 " {name}'s last reason for leaving it for later: {}.",

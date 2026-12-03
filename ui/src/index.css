@@ -4799,6 +4799,21 @@
 	.menu-pane .menu-row[data-kid]:has(.menu-row-under)::before {
 		height: 24px;
 	}
+	/* A child reached by the keyboard: its branch comes down from above its
+	 * box and would cross the ring's top edge, so the ring is drawn over the
+	 * branch, on a layer of its own, in place of the row's outline. */
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row[data-kid], .group-row-kid):focus-visible {
+		outline: none;
+	}
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row[data-kid], .group-row-kid):focus-visible::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 2px var(--accent);
+		pointer-events: none;
+	}
 	.menu-row[data-quiet] .menu-row-title {
 		color: var(--ink-2);
 	}
@@ -5295,7 +5310,8 @@
 	.plan-meter-share {
 		flex: none;
 		font-family: var(--font-mono);
-		font-size: var(--text-xs);
+		/* The figure shares its name's line: the same 12px, in the instrument face. */
+		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink-2);
 	}

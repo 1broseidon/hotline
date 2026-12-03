@@ -448,6 +448,50 @@ fn unreadable_here(browser: &str) -> String {
     )
 }
 
+/// What the desk says when a browser it can launch gives back none of the
+/// cookies its store holds: the browser would not read the copy, so no site
+/// from it can be offered right now. It does not blame the person's cookies.
+#[cfg(unix)]
+fn unreadable_now(browser: &str) -> String {
+    format!(
+        "Hotline couldn't read {browser}'s cookies, so it can't offer your sessions from it. Sign in on the teammate's browser instead."
+    )
+}
+
+/// Seconds between 1601-01-01 (Chromium's cookie epoch) and 1970-01-01.
+#[cfg(unix)]
+const CHROMIUM_EPOCH_OFFSET: i64 = 11_644_473_600;
+
+/// How many persistent cookies in the staged store have not expired: rows
+/// any working browser would hand back. Counted from the copy, read-only;
+/// no value is read. Zero when the store can't be opened, so an unreadable
+/// file never turns into a refusal of its own.
+#[cfg(unix)]
+fn live_chromium_rows(staging: &Path, profile_id: &str) -> u64 {
+    use rusqlite::OpenFlags;
+    let Some(store) = chromium_cookie_store(staging, profile_id) else {
+        return 0;
+    };
+    let uri = format!(
+        "file:{}?immutable=1",
+        store.to_string_lossy().replace('?', "%3f")
+    );
+    let Ok(connection) = rusqlite::Connection::open_with_flags(
+        &uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    ) else {
+        return 0;
+    };
+    let now = (unix_now() + CHROMIUM_EPOCH_OFFSET).saturating_mul(1_000_000);
+    connection
+        .query_row(
+            "SELECT count(*) FROM cookies WHERE is_persistent = 1 AND expires_utc > ?1",
+            [now],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_or(0, |count| u64::try_from(count).unwrap_or(0))
+}
+
 fn access_app_name(executable: &Path) -> String {
     executable
         .ancestors()
@@ -771,6 +815,7 @@ async fn read_chromium_with(
     }
     let staging = Staging::new(&candidate.confinement)?;
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
+    let live_rows = live_chromium_rows(staging.path(), profile_id);
 
     let mut command = Command::new(&binary);
     command
@@ -797,6 +842,13 @@ async fn read_chromium_with(
     // The staging copy goes here regardless of the outcome.
     drop(launched);
     match result {
+        // The store held cookies that had not expired, yet the browser gave
+        // none back: it threw them away rather than read them, as Chromium
+        // does with cookies it cannot decrypt. That is this browser refusing
+        // the copy, not the person being signed out, and it is said so.
+        Ok(Ok(cookies)) if cookies.is_empty() && live_rows > 0 => {
+            Err(unreadable_now(candidate.name))
+        }
         Ok(cookies) => cookies,
         Err(_) => Err(format!(
             "{} did not answer for its cookies in time.",
@@ -853,6 +905,23 @@ impl Drop for Launched {
     }
 }
 
+/// Features switched off in the throwaway instance, as ONE switch: Chromium
+/// honours only the last `--disable-features` it is given.
+///
+/// `KeychainKeyProviderUserDataDirProtection` (Chromium 158+, macOS only,
+/// on by default) gives any user-data directory other than the browser's
+/// default its own cookie key: the Keychain password salted `pepper`, tag
+/// `v11`, with the usual `v10` key registered as unavailable. Our staged copy
+/// is such a directory, so every `v10` cookie in it fails to decrypt and the
+/// cookie store deletes it on load (`LoadCookiesForDomains` drops the whole
+/// eTLD+1 group on a decrypt failure), and the read comes back empty for every
+/// site. Off, the copy decrypts with the same key the person's own browser
+/// uses. Unknown feature names are ignored, so it is harmless on Linux and on
+/// a Chromium older than 158.
+#[cfg(unix)]
+const DISABLED_FEATURES: &str =
+    "--disable-features=Translate,KeychainKeyProviderUserDataDirProtection";
+
 /// How the throwaway instance is launched: headless on the staged copy, with
 /// DevTools on the pipe only. No `--remote-debugging-port`, so nothing on the
 /// machine can connect to it, and so no `--remote-allow-origins` either.
@@ -873,7 +942,7 @@ fn chromium_args(staging: &Path, profile_id: &str) -> Vec<std::ffi::OsString> {
             "--disable-gpu",
             "--disable-sync",
             "--disable-background-networking",
-            "--disable-features=Translate",
+            DISABLED_FEATURES,
             "--no-sandbox",
             "about:blank",
         ]
@@ -1362,6 +1431,78 @@ mod tests {
         let request: Value = serde_json::from_slice(&request[..request.len() - 1]).unwrap();
         assert_eq!(request["id"], 1);
         assert_eq!(request["method"], "Storage.getCookies");
+    }
+
+    /// Chromium 158+ on macOS gives a non-default user-data directory its own
+    /// cookie key unless `KeychainKeyProviderUserDataDirProtection` is off,
+    /// and deletes every cookie of the staged copy on load. It is switched off
+    /// in the one `--disable-features` the browser honours (the last one).
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_keeps_the_browsers_own_cookie_key() {
+        let arguments: Vec<String> = chromium_args(Path::new("/staging"), "Default")
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        let disabled: Vec<&String> = arguments
+            .iter()
+            .filter(|arg| arg.starts_with("--disable-features="))
+            .collect();
+        assert_eq!(disabled.len(), 1, "{arguments:?}");
+        let features: Vec<&str> = disabled[0]["--disable-features=".len()..]
+            .split(',')
+            .collect();
+        assert!(
+            features.contains(&"KeychainKeyProviderUserDataDirProtection"),
+            "{features:?}"
+        );
+        assert!(features.contains(&"Translate"), "{features:?}");
+    }
+
+    /// A Chromium cookie store holding one cookie for `example.com` that
+    /// expires at `expires` (seconds since 1970), as SQLite.
+    #[cfg(unix)]
+    fn chromium_store(path: &Path, expires: i64) {
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE cookies (host_key TEXT, name TEXT, is_persistent INTEGER, expires_utc INTEGER);",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO cookies VALUES ('.example.com', 'sid', 1, ?1)",
+                [(expires + CHROMIUM_EPOCH_OFFSET) * 1_000_000],
+            )
+            .unwrap();
+    }
+
+    /// When the store holds unexpired cookies and the browser gives none
+    /// back, the browser threw them away: the read says the browser couldn't
+    /// be read, not that the person has no cookies. A store whose cookies
+    /// have all expired still reads as empty.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_empty_answer_over_live_cookies_says_the_browser_could_not_be_read() {
+        for (expires, refused) in [(unix_now() + 3600, true), (unix_now() - 3600, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("profile");
+            std::fs::create_dir_all(root.join("Default")).unwrap();
+            chromium_store(&root.join("Default").join("Cookies"), expires);
+            let fake = FakeChromium::new(dir.path(), &json!({"id": 1, "result": {"cookies": []}}));
+            let candidate = Candidate {
+                binaries: vec![fake.binary.clone()],
+                ..installed(Family::Chromium, &root)
+            };
+
+            let read = read_chromium(&candidate, "Default").await;
+
+            if refused {
+                assert_eq!(read, Err(unreadable_now("Test Browser")));
+            } else {
+                assert_eq!(read, Ok(Vec::new()));
+            }
+        }
     }
 
     /// H-04: the profile copy is private to the person's user from the call

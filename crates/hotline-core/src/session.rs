@@ -186,7 +186,8 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// While a turn is running at the idle mark, look again after this long.
 const BUSY_RECHECK_MS: i64 = 10 * 60_000;
 
-/// How long a collaboration card waits for the person before it expires.
+/// How long a desk browser card waits for the person before it expires.
+/// A collaboration card has no deadline: it waits for the person.
 pub const HUMAN_DEADLINE: Duration = Duration::from_mins(10);
 
 /// How long a `request_human` card that delivers stays up unanswered before
@@ -935,6 +936,9 @@ pub struct Room {
     /// Serializes policy changes across sockets, including the interval from
     /// capability invalidation through the durable append and reattach.
     policy_updates: Arc<TokioMutex<()>>,
+    /// A teammate's agent session ids to remember or forget, written in
+    /// order, each under the policy lock ([`Room::checkpoint`]).
+    checkpoints: tokio::sync::mpsc::UnboundedSender<CheckpointWrite>,
     /// Work holds a read lease; an installer can pause an idle room atomically.
     activity: Arc<tokio::sync::RwLock<()>>,
     /// Set once the desk is stopping for a restart: new work is refused while
@@ -1074,6 +1078,7 @@ impl Room {
             }
         };
         let plans = plan::Plans::load(log.root());
+        let (checkpoints, checkpoint_writes) = tokio::sync::mpsc::unbounded_channel();
         let room = Arc::new(Self {
             spending: crate::spending::SpendLedger::new(log.root().to_path_buf()),
             #[cfg(test)]
@@ -1145,6 +1150,7 @@ impl Room {
             cookie_lending: cookie_lends::Lending::default(),
             captures: Mutex::new(HashMap::new()),
             policy_updates: Arc::new(TokioMutex::new(())),
+            checkpoints,
             activity: Arc::new(tokio::sync::RwLock::new(())),
             closing: std::sync::atomic::AtomicBool::new(false),
             plans,
@@ -1157,6 +1163,14 @@ impl Room {
             browser_passkey_asks: Mutex::default(),
         });
         *lock(&room.me) = Arc::downgrade(&room);
+        write_checkpoints(Arc::downgrade(&room), checkpoint_writes);
+        // A desk from before footings has its Always records settled before
+        // anything reads them. Nothing else runs yet, so the lock is free.
+        if let Ok(_held) = room.policy_updates.try_lock()
+            && let Err(error) = consent::upgrade(&room.log)
+        {
+            eprintln!("The Always records were not settled: {error}");
+        }
         room.settle_secret_grants();
         room.settle();
         secret_uses::watch(Arc::downgrade(&room));
@@ -1524,6 +1538,12 @@ impl Room {
     /// agents issue an id they cannot reopen until a prompt has committed —
     /// and a checkpoint that fails to load is a teammate that starts cold
     /// believing it did not have to.
+    ///
+    /// The write is the teammate's whole record, so it is queued for the
+    /// policy lock that every other write of it holds: a record read before
+    /// a Revoke, a narrowing or a grant and appended after would put back
+    /// what that change took away. The lifecycle lock is held here, which
+    /// must never wait on the policy lock.
     fn checkpoint(&self, session: &Session) {
         let _lifecycle = lock(&self.lifecycle);
         if !session.capability.is_current() {
@@ -1532,22 +1552,23 @@ impl Room {
         let Some(session_id) = lock(&session.pending_checkpoint).take() else {
             return;
         };
-        if let Err(error) = room::checkpoint_session(
-            &self.log,
-            &session.persona_id,
-            &session.backend_id,
-            &session_id,
-        ) {
-            eprintln!(
-                "the session for {} was not remembered: {error}",
-                session.persona_id
-            );
-        }
+        self.write_checkpoint(CheckpointWrite {
+            persona_id: session.persona_id.clone(),
+            backend_id: session.backend_id.clone(),
+            remember: Some(session_id.clone()),
+        });
         // The marker keeps the id, which is what makes reopening this
         // chapter possible later. The persona record is what the next
         // start will find; the marker is what a resume points that record
         // back at.
         self.stamp_chapter_session(&session.persona_id, &session_id);
+    }
+
+    /// Queues a checkpoint write for [`write_checkpoints`].
+    pub(super) fn write_checkpoint(&self, write: CheckpointWrite) {
+        if self.checkpoints.send(write).is_err() {
+            eprintln!("a checkpoint was not written: the room is closing");
+        }
     }
 
     /// Writes the agent's session id onto the open chapter marker, so a
@@ -2084,4 +2105,45 @@ impl Drop for Drawing<'_> {
             .info_changes
             .send(self.room.info(&self.persona_id));
     }
+}
+
+/// One change to a teammate's remembered agent sessions: the id to
+/// remember, or none to forget the backend's.
+pub(super) struct CheckpointWrite {
+    pub(super) persona_id: String,
+    pub(super) backend_id: String,
+    pub(super) remember: Option<String>,
+}
+
+/// Writes the queued checkpoints in the order they came, each under the
+/// policy lock, so none rewrites a teammate's record between another
+/// writer's read of it and its append.
+fn write_checkpoints(
+    room: Weak<Room>,
+    mut writes: tokio::sync::mpsc::UnboundedReceiver<CheckpointWrite>,
+) {
+    tokio::spawn(async move {
+        while let Some(write) = writes.recv().await {
+            let Some(room) = room.upgrade() else {
+                return;
+            };
+            let policy = room.policy_update_lock();
+            let _held = policy.lock().await;
+            let written = match &write.remember {
+                Some(session_id) => room::checkpoint_session(
+                    &room.log,
+                    &write.persona_id,
+                    &write.backend_id,
+                    session_id,
+                ),
+                None => room::clear_checkpoint(&room.log, &write.persona_id, &write.backend_id),
+            };
+            if let Err(error) = written {
+                eprintln!(
+                    "the session for {} was not remembered: {error}",
+                    write.persona_id
+                );
+            }
+        }
+    });
 }

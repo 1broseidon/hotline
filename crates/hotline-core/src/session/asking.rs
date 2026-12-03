@@ -9,10 +9,13 @@ impl Room {
     ///
     /// Collaboration cards belong to the room, not to a driver. They are
     /// routed here before the normal driver answer path so an ACP child cannot
-    /// decide whether another teammate may use its workspace. A standing
-    /// grant is appended while the policy lock is held; the lock is acquired
-    /// only after the pending wait has been taken, so it is never held while
-    /// the delivery waits for the operator.
+    /// decide whether another teammate may use its workspace. The answer
+    /// applies to where the receiver stood when the card was raised: one
+    /// that has moved since has its card raised again in the new words, and
+    /// the answer records nothing. An Always is recorded while the policy
+    /// lock is held; the lock is acquired only after the pending wait has
+    /// been taken, so it is never held while the delivery waits for the
+    /// operator.
     pub async fn answer_permission(
         &self,
         persona_id: &str,
@@ -25,45 +28,62 @@ impl Room {
             };
             let Some((decision, option_name)) = peers::collaboration_decision(option_id) else {
                 self.write_collaboration_decision(&wait, "expired", "Invalid answer");
-                let _ = wait.sender.send(peers::CollaborationDecision::Expired);
+                wait.decide(peers::CollaborationDecision::TakenDown);
                 return Err("That collaboration card has no such answer.".to_string());
             };
-
-            if wait.caller_capability.check().is_err()
-                || wait.target_capability.check().is_err()
-                || !self
-                    .peers
-                    .scope_current(&wait.caller_id, &wait.target_id, wait.scope)
-                || wait.sender.is_closed()
-            {
-                self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-                let _ = wait.sender.send(peers::CollaborationDecision::Expired);
-                return Err("That request is no longer waiting for an answer.".to_string());
-            }
-
-            if decision == peers::CollaborationDecision::Permanent {
-                let policy_updates = self.policy_update_lock();
-                let _held = policy_updates.lock().await;
-                if wait.caller_capability.check().is_err()
+            let gone = |wait: &peers::CollaborationWait| {
+                wait.caller_capability.check().is_err()
                     || wait.target_capability.check().is_err()
                     || !self
                         .peers
                         .scope_current(&wait.caller_id, &wait.target_id, wait.scope)
-                    || wait.sender.is_closed()
-                {
+                    || wait.abandoned()
+            };
+            if gone(&wait) {
+                self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+                wait.decide(peers::CollaborationDecision::TakenDown);
+                return Err("That request is no longer waiting for an answer.".to_string());
+            }
+            if decision == peers::CollaborationDecision::Deny {
+                self.write_collaboration_decision(&wait, option_id, &option_name);
+                wait.decide(decision);
+                return Ok(());
+            }
+
+            let policy_updates = self.policy_update_lock();
+            let _held = policy_updates.lock().await;
+            if gone(&wait) {
+                self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+                wait.decide(peers::CollaborationDecision::TakenDown);
+                return Err("That request is no longer waiting for an answer.".to_string());
+            }
+            let target = match self.persona(&wait.target_id) {
+                Ok(target) => target,
+                Err(error) => {
                     self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-                    let _ = wait.sender.send(peers::CollaborationDecision::Expired);
-                    return Err("That request is no longer waiting for an answer.".to_string());
-                }
-                if let Err(error) = self.allow_sender(&wait.target_id, &wait.caller_id) {
-                    self.write_collaboration_decision(&wait, "expired", "Grant failed");
-                    let _ = wait.sender.send(peers::CollaborationDecision::Expired);
+                    wait.decide(peers::CollaborationDecision::TakenDown);
                     return Err(error);
                 }
+            };
+            if consent::footing(&target) != wait.footing {
+                self.write_collaboration_decision(&wait, "expired", "Asked again");
+                wait.decide(peers::CollaborationDecision::TakenDown);
+                return Err(format!(
+                    "{} moved while this card was up, so it asks again.",
+                    target.name
+                ));
+            }
+            if decision == peers::CollaborationDecision::Permanent
+                && let Err(error) =
+                    consent::grant(&self.log, &wait.caller_id, &wait.target_id, &wait.footing)
+            {
+                self.write_collaboration_decision(&wait, "expired", "Grant failed");
+                wait.decide(peers::CollaborationDecision::TakenDown);
+                return Err(error);
             }
 
             self.write_collaboration_decision(&wait, option_id, &option_name);
-            let _ = wait.sender.send(decision);
+            wait.decide(decision);
             return Ok(());
         }
 

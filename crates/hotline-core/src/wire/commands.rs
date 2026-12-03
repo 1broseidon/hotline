@@ -290,6 +290,24 @@ pub(crate) async fn run(
             }
             Ok(Value::Null)
         }
+        Command::CollaborationRevoke { from, to } => {
+            // Work the Always already let in stops with it: the receiver's
+            // authority is revoked before the record is, and started again
+            // after, as any change to what may reach it is.
+            let held = room.policy_update_lock().lock_owned().await;
+            let receiver = room::roster(log)
+                .into_iter()
+                .any(|persona| persona.id == to);
+            if receiver {
+                room.invalidate(&to)?;
+            }
+            let revoked = crate::session::consent::revoke(log, &from, &to);
+            drop(held);
+            if receiver {
+                room.reattach_soon(&to).await?;
+            }
+            revoked.map(|_| Value::Null)
+        }
         Command::PersonaPin { id, slot } => {
             let gate = room.policy_update_lock();
             let _held = gate.lock().await;

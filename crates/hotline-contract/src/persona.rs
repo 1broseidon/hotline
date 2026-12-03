@@ -212,10 +212,6 @@ pub struct Persona {
     /// depend on this grant. Absent means off, including for older records.
     #[serde(default)]
     pub background_work: bool,
-    /// Stable ids of teammates this teammate accepts work requests from.
-    /// Missing on older records means no permanent collaboration grants.
-    #[serde(default)]
-    pub allowed_senders: Vec<String>,
     /// Absent means inherit the desk's web search entirely.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_search_policy: Option<WebSearchPolicy>,
@@ -581,4 +577,67 @@ pub struct PersonaDraft {
     /// is off, as on the pane.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_work: Option<bool>,
+}
+
+// ---------------------------------------------------------------------------
+// Always: the person's standing consent to hand a teammate work
+// ---------------------------------------------------------------------------
+
+/// One sender's Always for a receiver, as the receiver's roster row lists
+/// it: who may hand it work without the person's card, the footings that
+/// covers, and whether the receiver stands on one of them now. A footing is
+/// where the receiver stands: its agent's id, or `hotline` and
+/// `hotline+machine` for Hotline Agent with Whole machine off and on. Taken
+/// away only by `collaboration.revoke`, or by deleting either teammate or
+/// unlinking the sender's desk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct AlwaysGrant {
+    /// The sender's id: a teammate of this desk, or of a linked desk by its
+    /// qualified id.
+    pub from: String,
+    /// The receiver's footings the person said Always on, oldest first.
+    pub footings: Vec<String>,
+    /// The receiver stands on one of `footings` now, so the sender hands it
+    /// work unasked. False is a suspended Always: the next request asks once.
+    pub in_force: bool,
+}
+
+/// What a teammate's access grew by, in a change the person made in its
+/// settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum AccessGrowth {
+    Workspace,
+    Folder,
+    Computer,
+    Secret,
+    McpServer,
+}
+
+/// A change that grew what a teammate reaches while senders hand it work
+/// under an Always in force: the person is told in one line who those
+/// senders are, since that work now reaches what was added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct AlwaysTold {
+    /// The senders' ids, as the receiver's `always` lists them.
+    pub senders: Vec<String>,
+    pub grew: AccessGrowth,
+}
+
+/// `persona.update`'s answer: the record as written, and what the person is
+/// told of it when it grew access that senders' standing Always now reaches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct PersonaSaved {
+    #[serde(flatten)]
+    pub persona: Persona,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub told: Option<AlwaysTold>,
 }

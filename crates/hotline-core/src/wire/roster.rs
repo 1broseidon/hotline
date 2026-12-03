@@ -92,6 +92,10 @@ pub(super) async fn view(
                     {
                         continue;
                     }
+                    // An Always given or taken away is the receiver's row's.
+                    if standing.follow_always(&event, &dirty) {
+                        continue;
+                    }
                     if event.get("kind").and_then(Value::as_str) != Some("persona") {
                         continue;
                     }
@@ -181,13 +185,16 @@ pub(super) async fn view(
     }
 }
 
-/// What the room's settings say of each row: its pin, its place in the
-/// desk's order, and whether it leads. Read when the view opens and after
-/// lag, and kept by the setting events in between.
+/// What the room says of each row besides the teammate's record: its pin,
+/// its place in the desk's order and whether it leads, from the settings,
+/// and the Always each sender holds for it. Read when the view opens and
+/// after lag, and kept by the room's events in between.
 struct Standing {
     pins: Vec<String>,
     order: Vec<String>,
     lead: Option<String>,
+    /// The `collaboration_informed` records, latest line per id.
+    always: Vec<Value>,
 }
 
 impl Standing {
@@ -196,7 +203,32 @@ impl Standing {
             pins: room::pinned_teammates(log),
             order: room::team_order(log),
             lead: room::team_lead(log),
+            always: log
+                .load(&StreamId::Room)
+                .into_iter()
+                .filter(|event| event["kind"] == "collaboration_informed")
+                .collect(),
         }
+    }
+
+    /// Takes in an Always record, marking its receiver's row. False when
+    /// the event is none.
+    fn follow_always(&mut self, event: &Value, dirty: &Dirty) -> bool {
+        if event["kind"] != "collaboration_informed" {
+            return false;
+        }
+        match self
+            .always
+            .iter_mut()
+            .find(|kept| kept["id"] == event["id"])
+        {
+            Some(kept) => kept.clone_from(event),
+            None => self.always.push(event.clone()),
+        }
+        if let Some(receiver) = event["to"].as_str() {
+            dirty.mark(receiver);
+        }
+        true
     }
 
     /// Takes in a setting event, marking each row whose standing it moved.
@@ -413,6 +445,7 @@ fn roster_entry(
             .position(|one| *one == persona.id)
             .and_then(|place| u32::try_from(place).ok()),
         lead: standing.lead.as_deref() == Some(persona.id.as_str()),
+        always: crate::session::consent::always_for(&standing.always, &persona),
         subagents,
         sides: room.sides(&persona.id),
         working_jobs: room.working_jobs(&persona.id),

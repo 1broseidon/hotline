@@ -215,7 +215,6 @@ async fn collaboration_rechecks_reach_after_discovery() {
                 &target,
                 &room.capability_lease("ada"),
                 &room.capability_lease("bob"),
-                false,
                 crate::session::peers::delivery::Asked::default(),
             )
             .await
@@ -283,15 +282,21 @@ fn agent_room(
 
 /// Bob moves to `backend` the way Settings moves him
 /// (`wire/commands/models.rs`, `set_backend`): the person's Always for him
-/// goes with the agent it was given for.
+/// stays with the agent it was given for.
 fn move_bob_to(room: &Room, backend: &str) {
-    let previous = room.persona("bob").unwrap();
-    let mut moved = previous.clone();
+    let mut moved = room.persona("bob").unwrap();
     moved.backend_id = backend.to_string();
-    if let Some(why) = crate::session::consent::widened(&previous, &moved, &[], &[]) {
-        crate::session::consent::clear(&room.log, &mut moved, why).unwrap();
-    }
     crate::room::append_persona(&room.log, &moved).unwrap();
+}
+
+/// Whether the person's Always lets Ada hand Bob work where he stands now.
+fn always(room: &Room) -> bool {
+    crate::session::consent::in_force(
+        &room.log.load(&crate::log::StreamId::Room),
+        "ada",
+        "bob",
+        &crate::session::consent::footing(&room.persona("bob").unwrap()),
+    )
 }
 
 /// A teammate on another agent sets its own access, which Hotline cannot
@@ -348,9 +353,10 @@ async fn asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_ha
 
 /// Always for a teammate on another agent lets the next request through
 /// unasked, until it moves to a different agent, whose access the person
-/// was not shown: then the next request asks again.
+/// was not shown: there it is suspended, and the next request asks again,
+/// saying why.
 #[tokio::test]
-async fn always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another() {
+async fn always_for_a_teammate_on_another_agent_is_suspended_when_it_moves_to_another() {
     let room = agent_room(
         "other-agent-always",
         Fake::new(Scripted::new(answers("a1", "done"))),
@@ -366,7 +372,7 @@ async fn always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another(
         answer(&room, "ada", &first).await["cause"]["status"],
         "done"
     );
-    assert_eq!(room.persona("bob").unwrap().allowed_senders, ["ada"]);
+    assert!(always(&room));
 
     let second = ask(&room, "ada", "bob", "two").await.unwrap();
     assert_eq!(
@@ -377,16 +383,15 @@ async fn always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another(
 
     room.stop("bob").unwrap();
     move_bob_to(&room, "claude-acp");
-    assert_eq!(
-        room.persona("bob").unwrap().allowed_senders,
-        [] as [String; 0],
-        "Always went with the agent it was given for"
+    assert!(
+        !always(&room),
+        "Always stays with the agent it was given for"
     );
     let third = ask(&room, "ada", "bob", "three").await.unwrap();
     let card = collaboration_card(&room, "ada").await;
     assert_eq!(
         card["title"],
-        "Ada wants Bob to do work\n\nBob runs on Claude Code, which sets its own access. If you allow this, Bob does the work with that access."
+        "Ada wants Bob to do work\n\nYou allowed this while Bob ran on Codex. It runs on Claude Code now. Bob runs on Claude Code, which sets its own access. If you allow this, Bob does the work with that access."
     );
     room.answer_permission("ada", card["requestId"].as_str().unwrap(), DENY)
         .await
@@ -420,17 +425,14 @@ async fn allow_lets_one_request_through_and_the_next_asks_again() {
         .rfind(|event| kind_of(event) == "permission")
         .unwrap();
     assert_eq!(settled["decidedOptionName"], "Allow");
-    assert_eq!(
-        room.persona("bob").unwrap().allowed_senders,
-        [] as [String; 0],
-        "Allow keeps nothing"
-    );
+    assert!(!always(&room), "Allow keeps nothing");
 }
 
 /// The person's Interrupt of either teammate's main-conversation turn
 /// redirects that turn and decides nothing about a colleague: a
 /// first-contact card up meanwhile stays up, and the person's answer to it
-/// still lets the request through. Their Stop expires it.
+/// still lets the request through. Their Stop takes the card down, and it
+/// is raised again in its place while the item waits on it.
 #[tokio::test]
 async fn an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up() {
     for whose in ["ada", "bob"] {
@@ -471,16 +473,18 @@ async fn an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up
     room.start("ada").await.unwrap();
     room.prompt("ada", "busy", None, None).await.unwrap();
     until("the person's turn is running", || room.mid_turn("ada")).await;
-    ask(&room, "ada", "bob", "one").await.unwrap();
+    let id = ask(&room, "ada", "bob", "one").await.unwrap();
     let card = collaboration_card(&room, "ada").await;
     room.cancel("ada").unwrap();
-    until("the card has expired", || {
-        room.tape("ada")
-            .into_iter()
-            .any(|event| event["requestId"] == card["requestId"] && event.get("decision").is_some())
-    })
-    .await;
+    // Raised again in the same place: the same card, waiting.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let again = collaboration_card(&room, "ada").await;
+    assert_eq!(again["requestId"], card["requestId"]);
     gate.add_permits(100);
+    room.answer_permission("ada", again["requestId"].as_str().unwrap(), ALLOW)
+        .await
+        .unwrap();
+    assert_eq!(answer(&room, "ada", &id).await["cause"]["status"], "done");
 }
 
 #[tokio::test]
@@ -498,7 +502,7 @@ async fn permanent_consent_survives_peer_restart_and_uses_stable_sender_id() {
         answer(&room, "ada", &first).await["cause"]["status"],
         "done"
     );
-    assert_eq!(room.persona("bob").unwrap().allowed_senders, ["ada"]);
+    assert!(always(&room));
 
     room.stop("bob").unwrap();
     let mut renamed = room.persona("bob").unwrap();
@@ -509,7 +513,7 @@ async fn permanent_consent_survives_peer_restart_and_uses_stable_sender_id() {
     assert_eq!(answered["cause"]["name"], "Morgan");
     assert_eq!(answered["cause"]["status"], "done");
     assert!(room.persona("morgan").is_err());
-    assert_eq!(room.persona("bob").unwrap().allowed_senders, ["ada"]);
+    assert!(always(&room));
     let third = ask(&room, "ada", "bob", "three").await.unwrap();
     assert_eq!(
         answer(&room, "ada", &third).await["cause"]["status"],
@@ -541,9 +545,7 @@ async fn removing_a_permanent_grant_revokes_cached_work_and_requires_consent_aga
     // writing the replacement record, then reactivate the new epoch. The old
     // tools must remain dead after removal.
     room.invalidate("bob").unwrap();
-    let mut bob = room.persona("bob").unwrap();
-    bob.allowed_senders.clear();
-    crate::room::append_persona(&room.log, &bob).unwrap();
+    crate::session::consent::revoke(&room.log, "ada", "bob").unwrap();
     room.reattach("bob").await.unwrap();
     assert!(answering.call("list_teammates", &json!({})).await.is_err());
 
@@ -777,10 +779,7 @@ async fn a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later() 
         .find(|event| event["requestId"] == request_id)
         .expect("the dropped wait leaves an expired collaboration card");
     assert_eq!(settled["decision"], "expired");
-    assert_eq!(
-        room.persona("bob").unwrap().allowed_senders,
-        [] as [String; 0]
-    );
+    assert!(!always(&room));
     assert!(
         crate::store::inbox::received(&room.log, "bob").is_empty(),
         "nothing was handed to Bob"
@@ -802,14 +801,15 @@ async fn an_answered_collaboration_cannot_start_after_a_chapter_generation_chang
         .unwrap();
     room.peers.advance_generation("ada");
 
-    let refused = answer(&room, "ada", &id).await;
-    assert_eq!(refused["cause"]["status"], "failed");
+    // The approval lets nothing start in the new generation: the card is
+    // raised again in its place, and the item still waits on it.
+    let again = collaboration_card(&room, "ada").await;
+    assert_eq!(again["requestId"], card["requestId"]);
+    let (receiver, item) = id.split_once('/').unwrap();
     assert!(
-        refused["text"]
-            .as_str()
-            .unwrap()
-            .contains("approval expired"),
-        "{refused}"
+        crate::store::inbox::of(&room.log, receiver)
+            .iter()
+            .any(|kept| kept.id == item && kept.held)
     );
     assert_eq!(thread_of(&room, "ada~bob"), [] as [Value; 0]);
     assert_eq!(

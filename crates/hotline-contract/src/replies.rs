@@ -257,6 +257,12 @@ pub struct RosterEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub lead: bool,
+    /// Each sender's Always to hand this teammate work, in force now or
+    /// suspended, oldest first: what Permissions › Collaboration lists.
+    /// Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<AlwaysGrant>>", optional)]
+    pub always: Vec<AlwaysGrant>,
     /// Subagents this teammate has running, oldest first, so the
     /// conversation can show them without scrolling back to their lines.
     /// Absent when there are none.

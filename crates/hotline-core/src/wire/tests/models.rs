@@ -426,11 +426,11 @@ async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     assert_eq!(quiet.reattached(), vec![id]);
 }
 
-/// Moving a teammate to another agent takes away the person's Always for a
-/// colleague to hand it work: it was given for the agent it ran on, and the
-/// next request asks again. Settings stop listing it.
+/// Moving a teammate to another agent suspends the person's Always for a
+/// colleague to hand it work, which was given for the agent it ran on, and
+/// moving back puts it in force again: the record itself is never touched.
 #[tokio::test]
-async fn session_set_backend_takes_away_always_for_the_agent_it_left() {
+async fn session_set_backend_suspends_always_and_a_return_puts_it_back_in_force() {
     let quiet = Arc::new(Quiet::new());
     let (_root, log, port) = door_with("set-backend-always", quiet.clone());
     let mut socket = desk(port).await;
@@ -442,27 +442,41 @@ async fn session_set_backend_takes_away_always_for_the_agent_it_left() {
         .as_str()
         .unwrap()
         .to_string();
-    let mut record = room::roster(&log)
+    let was = room::roster(&log)
         .into_iter()
         .find(|persona| persona.id == huck)
         .unwrap();
-    record.allowed_senders = vec![goldie.clone()];
-    room::append_persona(&log, &record).unwrap();
-    crate::session::consent::record_informed(&log, &goldie, &huck).unwrap();
+    let footing = crate::session::consent::footing(&was);
+    crate::session::consent::grant(&log, &goldie, &huck, &footing).unwrap();
+    let record = || {
+        log.load(&StreamId::Room)
+            .into_iter()
+            .find(|event| event["id"] == format!("collaboration:{goldie}:{huck}"))
+            .unwrap()
+    };
+    let granted = record();
+    let in_force = || {
+        let now = room::roster(&log)
+            .into_iter()
+            .find(|persona| persona.id == huck)
+            .unwrap();
+        crate::session::consent::in_force(
+            &log.load(&StreamId::Room),
+            &goldie,
+            &huck,
+            &crate::session::consent::footing(&now),
+        )
+    };
+    assert!(in_force());
 
     let moved = set_backend(&mut socket, 3, &huck, "codex").await;
     assert_eq!(moved["ok"], true, "{moved}");
-    let huck_now = room::roster(&log)
-        .into_iter()
-        .find(|persona| persona.id == huck)
-        .unwrap();
-    assert_eq!(huck_now.backend_id, "codex");
-    assert!(huck_now.allowed_senders.is_empty(), "{huck_now:?}");
-    assert!(!crate::session::consent::informed(
-        &log.load(&StreamId::Room),
-        &goldie,
-        &huck
-    ));
+    assert!(!in_force(), "suspended on codex");
+    assert_eq!(record(), granted, "the record is left as it was");
+
+    let back = set_backend(&mut socket, 4, &huck, &was.backend_id).await;
+    assert_eq!(back["ok"], true, "{back}");
+    assert!(in_force(), "back in force on return");
 }
 
 #[tokio::test]

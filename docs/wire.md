@@ -137,8 +137,9 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `mobile.prompt` | `{operationId, personaId, text, attachmentIds?, replyTo?, thread?, aboutItem?}` | `{state: "accepted"\|"unknown"}`; the phone's `session.prompt`, which brings the teammate up first. `operationId` is the phone's own id for the message, so a retry is answered from its receipt and never runs twice. A retry while another call is still sending the operation waits up to 12 s for that call's answer and gives it, and past that is refused with "Your desktop is still sending this message.", which the phone keeps checking on. Once the receipt is written the send is the desk's to finish, so a phone wire that closes mid-send leaves it running to its answer; only the pairing ending (or Remote turned off) stops it. `unknown` means the desk lost track of whether it ran: it restarted mid-send, or could not record the result. A teammate that cannot be started for it is refused with the reason, which is also written on its tape as `session.start` writes it. `attachmentIds` name files this phone uploaded with `mobile.attachment`; `thread` says it in one of the teammate's work threads instead; `aboutItem` as on `session.prompt`, in the conversation only. A paired phone only |
 | `mobile.attachment` | `{upload: {id, name, mimeType?, size, offset, data}}` | `{offset, complete}`; one base64 chunk of at most 32 KiB, in order from offset zero, of a file of at most 10 MB, kept for this phone alone (256 MB in all) until a `mobile.prompt` names its `id`. A paired phone only |
 | `mobile.push_register` | `{token, platform}` | none; where to notify this phone: an Expo push token, for `ios` or `android` ([Pushes](#pushes)). A paired phone only |
-| `persona.update` | `{id, patch}` | the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped; a restart the patch asks for goes on after the answer (see the patch rules below) |
+| `persona.update` | `{id, patch}` | `PersonaSaved`: the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped, with `told` `{senders, grew}` when the change grew what it reaches while senders' Always is in force for it; a restart the patch asks for goes on after the answer (see the patch rules below). A patch naming `allowedSenders` is refused |
 | `persona.delete` | `{id}` | none — the agent is stopped, its exchanges stopped, its tape kept, and a computer it had on removed before the answer |
+| `collaboration.revoke` | `{from, to}` | none — the person's Always for `from` to hand `to` work is taken away on every footing, and `to` is restarted so work it let in stops. Desk and owner seats only |
 | `persona.pin` | `{id, slot?}` | the desk's pinned ids, in order — pins the teammate at `slot` (0-based, shifting the rest along, past the end appends) or unpins it when `slot` is absent; a pinned teammate given a slot moves; a fourth pin is refused; owner or local desk only |
 | `persona.arrange` | `{ids}` | the desk's order of its team, as it now stands — the teammates in the order `ids` names, first to last (`teamOrder` below); an id that is no teammate on the desk, or a repeat, is dropped; an empty list leaves the desk unarranged; owner or local desk only |
 | `persona.lead` | `{id?}` | the desk's lead id, or `null` — makes the teammate lead, moving the role from whoever had it, or clears the lead when `id` is absent; clearing a desk of one teammate is refused (`teamLead` below); owner or local desk only |
@@ -409,9 +410,15 @@ your whole Mac.`, or for a recipient on another agent `<recipient> runs on
 <agent>, which sets its own access. If you allow this, <recipient> does the
 work with that access.` Its options are `allow` ("Allow", this request
 only), `allow_always` ("Always") and `deny` ("Deny"). An always choice
-appends the caller's stable id to the recipient's `allowedSenders` list,
-until the recipient's access grows or it moves to another agent
-(`session.set_backend`). ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
+adds the recipient's footing (its agent, and for Hotline Agent whether
+Whole machine is on) to the direction's `collaboration_informed` room record,
+`{"kind": "collaboration_informed", "id": "collaboration:<from>:<to>",
+"from", "to", "footings": [..]}`; it is in force while the recipient stands
+on one of them, for a question or work alike, and is taken away only by
+`collaboration.revoke`, deleting either teammate or unlinking the sender's
+desk. The roster row lists each sender's as `always`. An answer given on a
+card whose recipient has moved since records nothing, and the card is raised
+again in the new words. The card waits for the person with no deadline. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
 `personaId` and `name`, plus what the roster already knows about it: `state`
 (`idle`, `working`, `waiting` or `stopped`), the words beside its mark as
 `activity` (the roster row's, below), and `workingOn` (`title` — the open chapter's or the goal's,
@@ -464,11 +471,11 @@ uuid, name `"Untitled"` if blank, empty goal, `backendId` from the room's
 `defaultBackendId` or `"hotline"`, a workspace under the data directory,
 `mcpPolicy` `{mode: "none", serverIds: []}`, and no `reach` unless the
 draft asked for `"machine"`. Background work is off unless the draft turned
-it on, and `allowedSenders` defaults to an empty list. The whole teammate is written as one room
+it on. The whole teammate is written as one room
 event; a patch is folded over the record and the whole record is written
 again, because a stream folds by id and a partial line would leave half a
 teammate. A patch that names `cwd`, `reach`, `folders`, `goal`, `mcpPolicy`,
-`skillPolicy`, `backgroundWork`, `allowedSenders`, `backendId` or
+`skillPolicy`, `backgroundWork`, `backendId` or
 `harnessOverride`, turns `computer.enabled` on or off, or takes something
 from a computer that is on (a mount or a computer secret), invalidates
 current main and peer execution before writing the record, clears queued

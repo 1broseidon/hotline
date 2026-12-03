@@ -393,6 +393,11 @@ pub enum Command {
     },
     #[serde(rename = "persona.delete")]
     PersonaDelete { id: String },
+    /// Takes the person's Always for `from` to hand `to` work away, on every
+    /// agent it covered: the next request asks again. The person's own
+    /// seats only; a companion phone is refused.
+    #[serde(rename = "collaboration.revoke")]
+    CollaborationRevoke { from: String, to: String },
     /// Pins a teammate to the top of the desk at `slot` (0-based), or unpins
     /// it when `slot` is absent. Pinning shifts the pins at and after the slot
     /// along, moving an already pinned teammate reorders, and a fourth pin is

@@ -46,7 +46,6 @@ fn grant_log(background_work: bool) -> Log {
         },
         skill_policy: SkillPolicy::default(),
         background_work,
-        allowed_senders: Vec::new(),
         web_search_policy: None,
         folders: None,
         computer: None,

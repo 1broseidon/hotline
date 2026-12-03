@@ -270,7 +270,6 @@ async fn a_linked_desk_is_sent_roster_rows_and_nothing_else() {
     let mut lou = grizzly.persona("lou").unwrap();
     lou.cwd = "/Users/lou/sk-live-CWDTOKEN".into();
     lou.model_id = Some("openai/gpt-5".into());
-    lou.allowed_senders = vec!["someone-allowed".into()];
     lou.mcp_policy = crate::contract::McpPolicy {
         mode: crate::contract::PolicyMode::All,
         server_ids: Vec::new(),

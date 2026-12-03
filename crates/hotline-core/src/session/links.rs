@@ -383,33 +383,13 @@ impl Room {
         self.forget_linked_grants(desk_id).await
     }
 
-    /// Takes every standing grant a teammate of that desk held here off its
-    /// recipients, and the informed consent beside it.
+    /// Takes away every Always a teammate of that desk held here, and any
+    /// one of this desk's held for one of theirs.
     async fn forget_linked_grants(&self, desk_id: &str) -> Result<(), String> {
-        let theirs = |id: &str| linked::split(id).is_some_and(|(desk, _)| desk == desk_id);
         let _held = self.policy_updates.lock().await;
-        for mut persona in room::roster(&self.log) {
-            if !persona.allowed_senders.iter().any(|id| theirs(id)) {
-                continue;
-            }
-            persona.allowed_senders.retain(|id| !theirs(id));
-            persona.updated_at = super::now_ms();
-            room::append_persona(&self.log, &persona)?;
-        }
-        for mut event in self.log.load(&crate::log::StreamId::Room) {
-            let informed = event["kind"] == "collaboration_informed"
-                && event["deleted"] != true
-                && [&event["from"], &event["to"]]
-                    .iter()
-                    .any(|id| id.as_str().is_some_and(theirs));
-            if informed {
-                event["deleted"] = json!(true);
-                self.log
-                    .append(&crate::log::StreamId::Room, &event)
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(())
+        super::consent::forget_where(&self.log, |id| {
+            linked::split(id).is_some_and(|(desk, _)| desk == desk_id)
+        })
     }
 }
 

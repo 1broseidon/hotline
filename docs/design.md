@@ -538,12 +538,13 @@ nothing the sender could not. Up in access, the person is asked each time,
 by a card in the sender's chat: "Goldie wants Huck to do work", "Huck has
 more access than Goldie. If you allow this, Huck does the work with its own
 access: your whole Mac.", with Allow (this request only), Always (this
-direction, until the recipient's access grows) and Deny. A recipient on
+direction, where the recipient stands) and Deny. A recipient on
 another agent sets its own access, which Hotline cannot see, so asking one
 raises the card too, unless the sender has the whole machine: "Huck runs on
 Codex, which sets its own access. If you allow this, Huck does the work with
-that access.", and Always for it also ends when it moves to another agent. Always is an
-`allowedSenders` id on the recipient; it survives rename and restart.
+that access." Always is one `collaboration_informed` record for the
+direction, with the recipient's footings it covers; it survives rename and
+restart, and only the person takes it away (below).
 Revocation clears waits and queued work. An authorized reply does not grant
 the reverse direction or any third party. Discovery gives any caller only
 public teammate names and ids.
@@ -1455,12 +1456,20 @@ policy change narrow reach and still revoke.
 The person's "Always allow" is consent, not a session's authority, so no
 reattach, restart or sign-out ends it (decided 2026-10-30, task-316; before,
 every reattach tombstoned it and the next restart asked again while the
-settings still said Always). Only the recipient's access growing clears it,
-because the work agreed to could then do more than the person agreed to:
-reach to the whole machine, a new workspace, a folder or mount added or made
-writable, a secret given to its computer, its computer turned on, or an MCP
-server granted. Clearing takes the caller off `allowedSenders` as well, and
-the next card names what grew.
+settings still said Always). Since 0.51 (George, 2 Dec 2026: "I feel like I'm
+always reinstating always access") it is keyed by the recipient's footing:
+the agent it runs on, and for Hotline Agent whether Whole machine is on.
+Moving to another footing suspends it, and moving back puts it in force
+again, silently; a new footing asks once, and the card says where it was
+allowed before. Growing access on the same footing (a workspace, a folder or
+mount added or made writable, its computer turned on, a login, a tool server,
+one added to the desk) keeps it: the person is the one making that change,
+so the teammate's settings say there, in one line, who hands it work
+unasked. Only Revoke, deleting either teammate or unlinking the sender's desk
+takes it away. A first-contact card stands until the person answers it, one
+per direction; an item held for it waits up to three days, at most five per
+direction. A desk from 0.50 has its live grants settled as the room opens on
+the footing each recipient stands on; the ones 0.50 cleared stay cleared.
 
 ### The team lead
 

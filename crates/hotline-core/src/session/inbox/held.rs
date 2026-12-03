@@ -3,9 +3,19 @@
 //! own waits on the card and lets it in or drops it, and the `send` itself
 //! waits a little while for that answer, so the teammate's one message about
 //! it is true: in their inbox, declined, or not sent yet.
+//!
+//! The card waits for the person, one per direction: a second item from the
+//! same sender to the same receiver joins the card up already, and its
+//! answer is each one's. A card taken down by anything but the person's
+//! answer (a lease that ended, a restart, the receiver moving) is raised
+//! again while the item is still held and both teammates exist. A held item
+//! is dropped only by the person's Deny, their Stop of the pair, either
+//! teammate deleted, the sender's desk unlinked, or its expiry three days
+//! after it was sent (`inbox/clock.rs`). At most [`HELD_MOST`] wait on the
+//! person per direction.
 
 use super::{IN_INBOX, Room, SAY_WHAT_YOU_ASKED, lock, moved, topics};
-use crate::contract::{InboxItem, InboxOutcome, InboxState, InboxWants, Persona};
+use crate::contract::{InboxItem, InboxOutcome, InboxState, Persona};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -19,6 +29,19 @@ use std::sync::Arc;
 /// not set); Claude Code allows hours, and Hotline Agent calls in process
 /// with no bound. Under 60 with room for the answer to land is 45.
 const HELD_SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// The most items from one teammate to another that wait on the person's
+/// card at once: past it a `send` is refused at once, nothing staged.
+pub(super) const HELD_MOST: usize = 5;
+
+/// How long a held item's task waits before raising its card again after
+/// it was taken down, so a teammate whose authority is being replaced has
+/// it back first.
+const RAISE_AGAIN_AFTER: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(20)
+} else {
+    std::time::Duration::from_secs(1)
+};
 
 /// Where one item a send made stands when its result is written.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,9 +174,11 @@ impl Room {
     /// Waits on a task of its own for the person's first-contact card that
     /// a held item needs, and lets it in on yes, or closes it as dropped,
     /// unseen by its receiver, on no. `prompted` is the item whose quiet
-    /// turn sent it, which the card names. The answer says where the item
-    /// stands once that is done, to whoever still listens: the card and the
-    /// item outlive the `send` that waited on them.
+    /// turn sent it, which the card names. A card taken down unanswered is
+    /// raised again while the item is still held; a room closing leaves the
+    /// item held for the next start's recovery. The answer says where the
+    /// item stands once that is done, to whoever still listens: the card and
+    /// the item outlive the `send` that waited on them.
     pub(super) fn await_consent(
         self: &Arc<Self>,
         item: InboxItem,
@@ -167,30 +192,69 @@ impl Room {
         }
         let room = self.clone();
         tokio::spawn(async move {
-            let decided = async {
-                let caller = room.participant(&item.from)?;
-                let target = room.persona(&item.to)?;
-                let caller_lease = room.request_lease(&caller.id);
-                let target_lease = room.request_lease(&target.id);
-                room.authorize_collaboration(
-                    &caller,
-                    &target,
-                    &caller_lease,
-                    &target_lease,
-                    item.wants == InboxWants::Work,
-                    crate::session::peers::delivery::Asked {
-                        thread: Some(&item.from_thread),
-                        prompted,
-                    },
-                )
-                .await
-            }
-            .await;
+            let decided = loop {
+                if room.closing() {
+                    lock(&room.held_awaited).remove(&item.id);
+                    return;
+                }
+                if !room.still_held(&item) {
+                    break Err("It was closed before the card was answered."
+                        .to_string()
+                        .into());
+                }
+                let attempt = async {
+                    let caller = room.participant(&item.from)?;
+                    let target = room.persona(&item.to)?;
+                    let caller_lease = room.request_lease(&caller.id);
+                    let target_lease = room.request_lease(&target.id);
+                    room.authorize_collaboration(
+                        &caller,
+                        &target,
+                        &caller_lease,
+                        &target_lease,
+                        crate::session::peers::delivery::Asked {
+                            thread: Some(&item.from_thread),
+                            prompted: prompted.clone(),
+                            item: Some(&item.id),
+                        },
+                    )
+                    .await
+                }
+                .await;
+                match attempt {
+                    Err(refused) if refused.again => tokio::time::sleep(RAISE_AGAIN_AFTER).await,
+                    decided => break decided,
+                }
+            };
             let landed = room.consent_decided(&item, decided);
             lock(&room.held_awaited).remove(&item.id);
             let _ = tell.send(landed);
         });
         told
+    }
+
+    /// Whether an item is still held for its card, open.
+    fn still_held(&self, item: &InboxItem) -> bool {
+        crate::store::inbox::of(&self.log, &item.to)
+            .iter()
+            .any(|kept| kept.id == item.id && kept.held && kept.state != InboxState::Closed)
+    }
+
+    /// How many items from `from` to `to` wait on the person's card now.
+    pub(super) fn held_between(&self, from: &str, to: &str) -> usize {
+        crate::store::inbox::of(&self.log, to)
+            .iter()
+            .filter(|kept| kept.from == from && kept.held && kept.state != InboxState::Closed)
+            .count()
+    }
+
+    /// A held item that expired leaves its card: the card is taken down
+    /// when nothing else waits on it.
+    pub(super) fn held_expired(&self, item: &InboxItem) {
+        if let Some(wait) = self.peers.leave_item(&item.id) {
+            self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+            wait.decide(crate::session::peers::CollaborationDecision::TakenDown);
+        }
     }
 
     pub(super) fn consent_decided(

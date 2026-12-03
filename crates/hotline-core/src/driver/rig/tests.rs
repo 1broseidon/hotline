@@ -1321,7 +1321,6 @@ fn test_persona(id: &str) -> crate::contract::Persona {
         },
         skill_policy: crate::contract::SkillPolicy::default(),
         background_work: false,
-        allowed_senders: Vec::new(),
         web_search_policy: None,
         folders: None,
         computer: None,

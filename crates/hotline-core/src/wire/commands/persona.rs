@@ -8,7 +8,7 @@ use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
 };
 use crate::driver::HOTLINE_BACKEND_ID;
-use crate::log::Log;
+use crate::log::{Log, StreamId};
 use crate::session::consent;
 use crate::wire::RoomHandle;
 use crate::{paths, room};
@@ -105,7 +105,6 @@ pub(crate) fn drafted_persona(
         },
         skill_policy: SkillPolicy::default(),
         background_work: draft.background_work.unwrap_or(false),
-        allowed_senders: Vec::new(),
         web_search_policy: None,
         computer: draft.computer,
         secrets: None,
@@ -512,7 +511,8 @@ async fn apply_persona_update_locked(
 
 /// What a saved change of a teammate leaves to do after its write.
 pub(super) struct Updated {
-    /// The record as written.
+    /// The record as written, and what the person is told of it
+    /// ([`crate::contract::PersonaSaved`]).
     pub(super) record: Value,
     /// A live session restarts for it ([`persona_update_reattaches`]).
     pub(super) reattaches: bool,
@@ -620,6 +620,12 @@ pub(super) fn update_persona(
         .as_object()
         .ok_or("A patch is an object of fields to change.")?
         .clone();
+    // Who may hand a teammate work unasked is the person's answer on a
+    // card, taken back with `collaboration.revoke`, never a list a client
+    // writes.
+    if changes.contains_key("allowedSenders") {
+        return Err("Who may hand a teammate work is no longer set here: the person allows it on its card, and revokes it under Permissions › Collaboration.".into());
+    }
     // Which directory the workspace is, is the desk's to read when the
     // person sets it, never a client's to say.
     changes.remove("cwdIdentity");
@@ -672,18 +678,25 @@ pub(super) fn update_persona(
     if reattaches {
         room.invalidate(id)?;
     }
-    // Reaching more than the person agreed to when they chose "Always allow"
-    // takes that consent away, with the reason for the next card.
-    let servers = super::settings::server_ids(log);
-    if let Some(why) = consent::widened(&previous, &updated, &servers, &servers) {
-        consent::clear(log, &mut updated, why)?;
-    }
+    // Reaching more on the footing the person said Always on keeps that
+    // consent, and the person, making this change, is told who hands the
+    // teammate work unasked (`session/consent.rs`). A new agent or Whole
+    // machine is a new footing, which suspends it until it asks once.
+    let told = consent::told(
+        &log.load(&StreamId::Room),
+        &previous,
+        &updated,
+        &super::settings::server_ids(log),
+    );
     room::append_persona(log, &updated)?;
     if updated.avatar.is_none() {
         crate::session::avatar::remove_except(log.root(), id, None);
     }
     Ok(Updated {
-        record: json!(updated),
+        record: json!(crate::contract::PersonaSaved {
+            persona: updated,
+            told,
+        }),
         reattaches,
         taken,
     })
@@ -716,7 +729,7 @@ fn persona_update_reattaches(patch: &Value, previous: &Persona, updated: &Person
 /// opened with: the restart revokes those handles, and the computer is made
 /// again with the new set when the session starts it.
 fn persona_patch_reattaches(patch: &Value) -> bool {
-    const KEYS: [&str; 11] = [
+    const KEYS: [&str; 10] = [
         "cwd",
         "reach",
         "folders",
@@ -727,7 +740,6 @@ fn persona_patch_reattaches(patch: &Value) -> bool {
         "backendId",
         "harnessOverride",
         "backgroundWork",
-        "allowedSenders",
     ];
     patch
         .as_object()

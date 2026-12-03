@@ -314,3 +314,53 @@ async fn every_teammate_a_client_is_served_carries_an_empty_allowed_senders() {
         assert!(record.get("allowedSenders").is_none(), "{record}");
     }
 }
+
+/// A Revoke of a direction that has no live Always takes nothing away, so
+/// it leaves the receiver's work alone: no restart. One that takes an
+/// Always away restarts the receiver once.
+#[tokio::test]
+async fn a_revoke_with_nothing_to_take_away_restarts_nobody() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("revoke-nothing", quiet.clone());
+    let mut socket = desk(port).await;
+    let ada = create(&mut socket, 1, "Ada").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bob = create(&mut socket, 2, "Bob").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let revoke = json!({"cmd": "collaboration.revoke", "params": {"from": ada, "to": bob}});
+    let mut asked = revoke.clone();
+    asked["id"] = json!(3);
+    ask(&mut socket, asked).await;
+    let answer = answered(&mut socket, 3).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(*quiet.invalidations.lock().unwrap(), [] as [String; 0]);
+    assert_eq!(quiet.reattached(), [] as [String; 0]);
+
+    let footing = consent::footing(
+        &room::roster(&log)
+            .into_iter()
+            .find(|persona| persona.id == bob)
+            .unwrap(),
+    );
+    consent::grant(&log, &ada, &bob, &footing).unwrap();
+    let mut asked = revoke;
+    asked["id"] = json!(4);
+    ask(&mut socket, asked).await;
+    let answer = answered(&mut socket, 4).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(
+        *quiet.invalidations.lock().unwrap(),
+        std::slice::from_ref(&bob)
+    );
+    assert_eq!(quiet.reattached(), std::slice::from_ref(&bob));
+    assert!(!consent::in_force(
+        &log.load(&StreamId::Room),
+        &ada,
+        &bob,
+        &footing
+    ));
+}

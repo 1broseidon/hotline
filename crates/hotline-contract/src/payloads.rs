@@ -385,6 +385,9 @@ pub enum LinkedFate {
     Closed,
     /// Nobody allowed or picked it up there in three days.
     Expired,
+    /// The receiver folded it there into another item; what comes of that
+    /// one answers it.
+    Combined,
     /// The person there stopped the work it was taken into. Their decision
     /// on their desk, never a stop on the sending desk.
     Stopped,

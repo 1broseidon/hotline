@@ -105,6 +105,7 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
         Some(InboxOutcome::Dropped) if crate::session::peers::the_persons_word(reason) => {
             LinkedFate::Stopped
         }
+        Some(InboxOutcome::Combined) => LinkedFate::Combined,
         _ => LinkedFate::Closed,
     }
 }
@@ -847,6 +848,12 @@ impl Room {
                 InboxOutcome::Expired,
                 format!("Nobody let it in or picked it up on {desk} in three days."),
             ),
+            LinkedFate::Combined => close(
+                InboxOutcome::Combined,
+                format!(
+                    "{to} combined it with another item on {desk}: what comes of that one answers it."
+                ),
+            ),
             LinkedFate::Stopped => close(
                 InboxOutcome::Dropped,
                 format!(
@@ -857,7 +864,8 @@ impl Room {
         // Expired there, or closed there with what it wanted never come, its
         // sender hears Hotline's notice as an expiry at home tells it: once,
         // by the receipt that closed it here. A note closed there once read
-        // is the end it wanted.
+        // is the end it wanted, and one combined there into another is
+        // answered by what comes of that one: neither tells anybody.
         let tells = match receipt.fate {
             LinkedFate::Expired => true,
             LinkedFate::Closed => closed

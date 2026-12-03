@@ -770,7 +770,7 @@ in a stage after text).
   or in the quiet turn it wakes.
 - **What comes back.** The answer to a delivery is `in`, `held` or `refused`
   with a code; later, a receipt (`in`, `declined`, `dropped`, `closed`,
-  `expired`, `stopped`), sent once each and moving the sender's copy forward
+  `expired`, `combined`, `stopped`), sent once each and moving the sender's copy forward
   once. The sending desk words each in its own sentences; the other desk's
   free text is never shown as Hotline's. `stopped` is that desk's report of
   its own person's Stop: it closes the one item and touches no brake here.
@@ -782,7 +782,15 @@ in a stage after text).
   runner?" to Lou on grizzly was closed on grizzly, and no answer to it
   reached this desk."), and only the receipt that closes the item sends
   one, however often it comes. A note that wants nothing, closed there once
-  read, sends none: that is the end it wanted.
+  read, sends none: that is the end it wanted. Nor does `combined`: the
+  receiver folded the item there into another, the copy here closes as
+  combined ("Lou on grizzly combined it with another item on grizzly: what
+  comes of that one answers it."), and the result of that other item is
+  what comes back, as a combine at home wakes nobody. A desk that does not
+  know a code refuses the whole receipt, the desk that sent it counts it as
+  told, and the copy there stays open; so a desk without `combined` (none
+  released spoke these codes) keeps a combined item open for ever. Both
+  desks need a build that has it.
 - **Unlinking** closes every item in flight on both desks with "grizzly isn't
   linked any more.", takes their cards down, stops their work and clears
   every Always their teammates held.

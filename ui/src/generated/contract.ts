@@ -1693,7 +1693,7 @@ requestId?: string, files?: Array<LinkedFile>, } | { "kind": "item" } & LinkedIt
  * What became of an item on the desk it was sent to, as a code the sending
  * desk words itself: never that desk's own sentence.
  */
-export type LinkedFate = "in" | "held" | "declined" | "dropped" | "closed" | "expired" | "stopped";
+export type LinkedFate = "in" | "held" | "declined" | "dropped" | "closed" | "expired" | "combined" | "stopped";
 
 /**
  * A file one teammate sent another across a link: its name and its bytes

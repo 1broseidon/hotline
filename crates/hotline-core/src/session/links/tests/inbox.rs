@@ -1727,3 +1727,88 @@ async fn an_item_expired_or_closed_on_the_other_desk_tells_its_sender_once_in_ho
     );
     assert_eq!(kept::of(&laptop.log, "clementine").len(), 1);
 }
+
+/// An item the receiver folds into another on its desk closes on the sender
+/// as combined, with that desk's code worded here, and tells nobody: no
+/// notice, nothing to wake the sender, as a combine at home. The result of
+/// the item it was folded into still comes back and closes that one.
+#[tokio::test]
+async fn an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_nobody() {
+    let (laptop, grizzly) = pair("combined-there");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    for title in ["Fix runner 3", "Fix runner 4"] {
+        tool(
+            &laptop,
+            "clementine",
+            "send",
+            json!({"to": ["Lou on grizzly"], "title": title, "message": "Please fix it.", "wants": "work"}),
+        )
+        .await
+        .unwrap();
+    }
+    until("both in", || lous(&grizzly).len() == 2).await;
+    let there = |title: &str| {
+        lous(&grizzly)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    let here = |title: &str| {
+        sent_there(&laptop)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    let first = there("Fix runner 3");
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": there("Fix runner 4").id, "state": "combined", "into": first.id}]}),
+    )
+    .await
+    .unwrap();
+    grizzly.forward_to(LAPTOP);
+    until("the folded one is closed on the laptop", || {
+        here("Fix runner 4").state == InboxState::Closed
+    })
+    .await;
+    let folded = here("Fix runner 4");
+    assert_eq!(folded.outcome, Some(InboxOutcome::Combined));
+    assert_eq!(
+        folded.reason.as_deref(),
+        Some(
+            "Lou on grizzly combined it with another item on grizzly: what comes of that one answers it."
+        )
+    );
+    assert!(notices_about(&laptop, &folded.id).is_empty(), "no notice");
+    assert!(
+        kept::of(&laptop.log, "clementine").is_empty(),
+        "nothing in Clementine's inbox to wake her"
+    );
+    assert_ne!(here("Fix runner 3").state, InboxState::Closed);
+
+    // Lou does the work: its result answers the first and closes it.
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": first.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("the first is done on the laptop", || {
+        here("Fix runner 3").outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    let arrived = kept::of(&laptop.log, "clementine");
+    assert_eq!(arrived.len(), 1, "{arrived:?}");
+    assert!(arrived[0].notice.is_none());
+    assert_eq!(arrived[0].from, LOU_THERE);
+    assert_eq!(
+        arrived[0].reply_to.as_deref(),
+        Some(here("Fix runner 3").id.as_str())
+    );
+    assert_eq!(here("Fix runner 4").outcome, Some(InboxOutcome::Combined));
+}

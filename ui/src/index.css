@@ -4489,14 +4489,21 @@
 	 * (`.menu-body`, `.settings-body`, `.model-page-body`, the search's
 	 * results) set in 8, or the spine's content column set in 16 whose rows
 	 * reach back 8. Each part below is said once, for every page. */
-	/* The rows' type, said once for the pane. */
+	/* The rows' type, said once for the pane: one step quieter than the
+	 * conversation's reading size, as an instrument beside it is. A row's
+	 * title is 500 where it opens something or names one, 400 for a plain
+	 * setting; its second line is the small size. 600 is the page title's
+	 * and the Settings name's alone. */
 	.menu-pane {
-		--row-title-size: var(--text-read);
-		--row-title-line: 20px;
-		--row-title-weight: 600;
+		--row-title-size: var(--text-md);
+		--row-title-line: 18px;
+		--row-title-weight: 500;
 		--row-name-weight: 400;
-		--row-under-size: var(--text-md);
-		--row-under-line: 18px;
+		--row-under-size: var(--text-sm);
+		--row-under-line: 16px;
+	}
+	.menu-pane .model-page-row .model-page-name {
+		font-weight: var(--row-title-weight);
 	}
 	.menu-body,
 	.settings-body,

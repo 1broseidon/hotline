@@ -278,6 +278,12 @@ pub(crate) fn discover(mut candidates: Vec<Candidate>, gate: &Gate) -> Discovery
     discovery
 }
 
+/// What a share or a card says when the browser has nothing live for the
+/// site: the person is not signed in there in that browser now.
+pub(crate) fn no_current_sign_in(browser: &str, site: &str) -> String {
+    format!("{browser} has no current sign-in for {site}.")
+}
+
 pub(crate) fn registrable(host: &str) -> Option<String> {
     let host = host.trim_start_matches('.').trim_end_matches('.');
     let host = url::Host::parse(host).ok()?;

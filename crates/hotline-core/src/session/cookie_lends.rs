@@ -432,7 +432,7 @@ impl Room {
             })?;
         let cookies = source.read(&site).await?;
         if cookies.is_empty() {
-            return Err("This browser no longer has live cookies for the site.".into());
+            return Err(lending::no_current_sign_in(source.browser_name(), &site));
         }
         let id = new_id();
         let mut lend = Lend {
@@ -748,7 +748,10 @@ impl Room {
             .ok_or("This share's browser is gone or switched off.")?;
         let cookies = source.read(&lend.site).await?;
         if cookies.is_empty() {
-            return Err("This browser no longer has live cookies for the site.".into());
+            return Err(lending::no_current_sign_in(
+                source.browser_name(),
+                &lend.site,
+            ));
         }
         Ok(cookies)
     }

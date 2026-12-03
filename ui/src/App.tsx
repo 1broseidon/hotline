@@ -730,7 +730,7 @@ export function App() {
 							section={settingsSection}
 							onSection={setSettingsSection}
 							onAddDesk={() => togglePane("add-desk")}
-							team={roster.map((entry) => entry.persona)}
+							team={roster.map((entry) => ({ ...entry.persona, ...(entry.always !== undefined ? { always: entry.always } : {}) }))}
 							onOpenTeammate={(personaId) => {
 								closePane();
 								select(personaId);

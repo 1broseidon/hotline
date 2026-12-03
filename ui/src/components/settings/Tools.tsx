@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { WebSearchProviderStatus } from "../../generated/contract";
+import type { AlwaysGrant, McpPolicy, Persona, WebSearchProviderStatus } from "../../generated/contract";
 import { openLink } from "../../native";
 import { ChevronRightIcon, PlusIcon } from "../../icons";
 import { envToLines, linesToEnv } from "../../envLines";
@@ -12,6 +12,7 @@ import { Refusal } from "../../ui/Refusal";
 import { Scroll } from "../../ui/Scroll";
 import { wire } from "../../wire";
 import { McpPasteBack } from "../McpPasteBack";
+import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
@@ -44,6 +45,26 @@ function holdsToken(auth: McpHttpAuth): boolean {
 	return auth.mode === "bearer" || auth.mode === "header";
 }
 
+/** A teammate as settings name it, with what a new tool server reaches of it. */
+export type TeamMember = {
+	id: string;
+	name: string;
+	avatar?: Persona["avatar"];
+	mcpPolicy?: McpPolicy;
+	always?: AlwaysGrant[];
+};
+
+/**
+ * A server added to the desk reaches every teammate granted all of them:
+ * the one line saying which of those take work from colleagues without
+ * asking, whose work now reaches it too. Null when none does.
+ */
+export function newServerLine(team: readonly TeamMember[]): string | null {
+	const reached = team.filter((one) => one.mcpPolicy?.mode === "all" && (one.always ?? []).some((grant) => grant.inForce));
+	if (reached.length === 0) return null;
+	return `${namesSaid(reached.map((one) => one.name))} ${reached.length === 1 ? "takes" : "take"} work from teammates without asking. That now includes this tool server.`;
+}
+
 /**
  * Tools: the MCP servers the room has, drawn the way Providers is. An add
  * row over the list opens the form in place; a row opens the server's own
@@ -52,13 +73,17 @@ function holdsToken(auth: McpHttpAuth): boolean {
  */
 export function ToolsSection({
 	servers,
+	team = [],
 	onBack,
 }: {
 	servers: McpServer[];
+	team?: readonly TeamMember[];
 	onBack?: (() => void) | undefined;
 }) {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [adding, setAdding] = useState(false);
+	// Said once a server is added, under the list.
+	const [added, setAdded] = useState<string | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
 	const [writing, setWriting] = useState(false);
 
@@ -103,7 +128,13 @@ export function ToolsSection({
 							title="Add a server"
 							submit="Add server"
 							writing={writing}
-							onSubmit={(next) => void persist([...servers, next]).then((ok) => ok && setAdding(false))}
+							onSubmit={(next) =>
+								void persist([...servers, next]).then((ok) => {
+									if (!ok) return;
+									setAdding(false);
+									setAdded(newServerLine(team));
+								})
+							}
 							onCancel={() => setAdding(false)}
 						/>
 					)}
@@ -138,6 +169,7 @@ export function ToolsSection({
 							)}
 						</div>
 						<p className="group-hint">Allow servers per teammate, in that teammate's settings.</p>
+						{added !== null && <p className="group-hint">{added}</p>}
 					</section>
 					<WebSearchGroup />
 					{refusal !== null && <Refusal message={refusal} />}

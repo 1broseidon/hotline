@@ -12,7 +12,7 @@ const { replaceDesks } = await import("../src/desks");
 const persona: Persona = {
 	id: "ada", name: "Ada", goal: "", backendId: "hotline", cwd: "/work/ada",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 	folders: [{ path: "/private/tmp/notes", writable: false }],
 };
 const session: SessionInfo = {

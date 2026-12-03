@@ -13,7 +13,7 @@ const entry = (id: string, backendId = "hotline", modelId?: string): RosterEntry
 	persona: {
 		id, name: id, goal: "", backendId, ...(modelId === undefined ? {} : { modelId }), cwd: "/work",
 		mcpPolicy: { mode: "all", serverIds: [] }, skillPolicy: { mode: "all", names: [] },
-		backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
+		backgroundWork: false, sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
 	},
 	session: {
 		personaId: id, state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],

@@ -17,7 +17,7 @@ const { standingOf } = await import("../src/components/thread/Pane");
 const persona: Persona = {
 	id: "pill-goldie", name: "Goldie", goal: "", backendId: "hotline", cwd: "/work",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 };
 const session = (state: SessionState): SessionInfo => ({
 	personaId: persona.id, state, contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],

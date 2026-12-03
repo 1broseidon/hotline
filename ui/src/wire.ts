@@ -37,6 +37,7 @@ import type {
 	PairedRelay,
 	ProcessOutput,
 	Persona,
+	PersonaSaved,
 	Provider,
 	Report,
 	RemoteDevice,
@@ -153,8 +154,10 @@ type Results = {
     "agent.auth.input": null;
     "agent.auth.cancel": null;
 	"persona.create": Persona;
-	"persona.update": Persona;
+	/** The record as written, and who now hands it work further unasked when the change grew its access. */
+	"persona.update": PersonaSaved;
 	"persona.delete": null;
+	"collaboration.revoke": null;
 	"persona.pin": string[];
 	/** The desk's order of its team, as it now stands. */
 	"persona.arrange": string[];

@@ -100,7 +100,7 @@ function entry({ backendId = "hotline", modelId = SOL, configs = [] as SessionCo
 		persona: {
 			id: "sol", name: "Sol", goal: "", backendId, modelId, cwd: "/work", configChoices,
 			mcpPolicy: { mode: "all", serverIds: [] }, skillPolicy: { mode: "all", names: [] },
-			backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
+			backgroundWork: false, sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
 		},
 		session: {
 			personaId: "sol", state: live ? "ready" : "idle", contextRestored: false, modes: [], configs, slashCommands: [],

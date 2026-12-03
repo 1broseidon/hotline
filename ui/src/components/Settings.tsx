@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import type { Persona } from "../generated/contract";
 import { appVersion, watchUpdates } from "../native";
 import { chordKeys } from "../chords";
 import { ArrowLeftIcon, KeyboardIcon } from "../icons";
@@ -23,7 +22,7 @@ import { GeneralSection } from "./settings/General";
 import { ImportSection } from "./settings/Import";
 import { InboundSection } from "./settings/Inbound";
 import { ProvidersSection } from "./settings/Providers";
-import { ToolsSection } from "./settings/Tools";
+import { type TeamMember, ToolsSection } from "./settings/Tools";
 import { VoiceSection } from "./settings/Voice";
 
 export { McpOAuthControls } from "./settings/Tools";
@@ -196,8 +195,8 @@ export function Settings({
 	onSection?: (section: SettingsSection) => void;
 	onBack?: () => void;
 	onAddDesk?: () => void;
-	/** Who is on the team, to name whom an inbound source may aside. */
-	team?: readonly { id: string; name: string; avatar?: Persona["avatar"] }[];
+	/** Who is on the team, to name whom an inbound source may aside, and who takes work unasked, to say what a new tool server reaches. */
+	team?: readonly TeamMember[];
 	/** Opens a teammate's pane, from a row naming it. */
 	onOpenTeammate?: (personaId: string) => void;
 }) {
@@ -213,7 +212,7 @@ export function Settings({
 	// are their own; Secrets keeps its own list, so it draws itself the same way.
 	if (section === "providers") return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} />;
 	if (section === "voice") return <VoiceSection onBack={onBack} />;
-	if (section === "tools") return <ToolsSection servers={settings.mcpServers} onBack={onBack} />;
+	if (section === "tools") return <ToolsSection servers={settings.mcpServers} team={team} onBack={onBack} />;
 	if (section === "skills") return <SkillsSection onBack={onBack} />;
 	if (section === "secrets") return <SecretsSection onBack={onBack} team={team} onOpenTeammate={onOpenTeammate} />;
 

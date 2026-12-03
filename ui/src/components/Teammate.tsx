@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { usePeople } from "../avatars";
 import { useCommitOnLeave } from "../commitOnLeave";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
@@ -22,7 +22,8 @@ import { LocalAddresses } from "./teammate/LocalAddresses";
 import { ComputerRows } from "./teammate/ComputerRows";
 import { McpRows, SkillRows } from "./teammate/GrantRows";
 import { SecretRows } from "./teammate/SecretRows";
-import { BACKGROUND_ABOUT, FoldRow, InfoKey, MACHINE_ABOUT, NESTED, RowText, SwitchRow } from "./teammate/rows";
+import { asksOnceLine, CollaborationRows, footingOf, pausedSenders, ToldHint, toldLine } from "./teammate/Always";
+import { BACKGROUND_ABOUT, InfoKey, MACHINE_ABOUT, NESTED, RowText, SwitchRow } from "./teammate/rows";
 import { ToolLedger } from "./teammate/ToolLedger";
 
 // The pane's rows live in ./teammate by concern; what other components take from here is re-exported.
@@ -79,6 +80,19 @@ export function Teammate({
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const goalField = useRef<HTMLTextAreaElement>(null);
+	const always = roster.find((entry) => entry.persona.id === persona.id)?.always ?? [];
+	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
+	// Permissions › Collaboration, which a line under a change points to.
+	const [collaborationOpen, setCollaborationOpen] = useState(false);
+	const collaboration = useRef<HTMLDivElement>(null);
+	const showCollaboration = () => {
+		setCollaborationOpen(true);
+		collaboration.current?.scrollIntoView({ block: "nearest" });
+	};
+	// The one line said under the change just made, while the page is open.
+	const [told, setTold] = useState<{ under: Section; line: string } | null>(null);
+	// Whole machine moved here: who will ask once on the new footing.
+	const [machineMoved, setMachineMoved] = useState(false);
 	const hotline = persona.backendId === "hotline";
 	// Only a session that is up has said what it takes.
 	const running = session.state === "ready" || session.state === "thinking";
@@ -89,9 +103,11 @@ export function Teammate({
 		setGoal(persona.goal);
 	}, [persona.name, persona.goal]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what hides the path again.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what hides the path again, and what was said of the last one's changes.
 	useEffect(() => {
 		setPathShown(false);
+		setTold(null);
+		setMachineMoved(false);
 	}, [persona.id]);
 
 	// Opened on a harness teammate, the core looks at its agent when due and
@@ -114,18 +130,28 @@ export function Teammate({
 		setGoalClipped(field.scrollHeight > field.clientHeight + 1);
 	}, [goal]);
 
-	const backends = useRoomRead("backends.list", "", !hotline && !session.agentName);
+	const backends = useRoomRead("backends.list", "", (!hotline && !session.agentName) || always.length > 0);
 	const harnessName = session.agentName || backends?.find((one) => one.id === persona.backendId)?.name || null;
 
 	const save = (patch: Partial<Persona>) => {
 		if (busy) return;
 		setBusy(true);
 		setRefusal(null);
+		setTold(null);
 		void wire
 			.command("persona.update", { id: persona.id, patch })
+			.then((saved) => {
+				const under = sectionOf(patch);
+				if (saved.told !== undefined && under !== null) setTold({ under, line: toldLine(saved.told, nameOf, persona.name) });
+			})
 			.catch((error: Error) => setRefusal(error.message))
 			.finally(() => setBusy(false));
 	};
+	const toldUnder = (under: Section): ReactNode =>
+		told?.under === under ? <ToldHint line={told.line} onShow={showCollaboration} /> : null;
+	const machineLine = machineMoved
+		? asksOnceLine(pausedSenders(always).map(nameOf), persona.reach === "machine" ? "With Whole machine on" : "With Whole machine off", persona.name)
+		: null;
 
 	const saveName = () => {
 		const trimmed = name.trim();
@@ -325,6 +351,7 @@ export function Teammate({
 							)}
 							<FolderRows folders={folders} disabled={busy} onChange={(next) => save({ folders: next })} />
 						</div>
+						{toldUnder("folders")}
 						{folders.length > 0 && (
 							<p className="group-hint">
 								{foldersNote({
@@ -347,7 +374,10 @@ export function Teammate({
 									about={MACHINE_ABOUT}
 									checked={persona.reach === "machine"}
 									disabled={busy}
-									onChange={(on) => save({ reach: on ? "machine" : "workspace" })}
+									onChange={(on) => {
+										setMachineMoved(true);
+										save({ reach: on ? "machine" : "workspace" });
+									}}
 								/>
 							) : (
 								<HarnessRows
@@ -365,14 +395,22 @@ export function Teammate({
 								disabled={busy}
 								onChange={(backgroundWork) => save({ backgroundWork })}
 							/>
-							<CollaborationRows
-								allowed={persona.allowedSenders}
-								roster={roster}
-								disabled={busy}
-								onChange={(allowedSenders) => save({ allowedSenders })}
-							/>
+							<div ref={collaboration} className="contents">
+								<CollaborationRows
+									personaId={persona.id}
+									always={always}
+									currentFooting={footingOf(persona)}
+									nameOf={nameOf}
+									backends={backends}
+									open={collaborationOpen}
+									onToggle={() => setCollaborationOpen((was) => !was)}
+									disabled={busy}
+									onRefusal={setRefusal}
+								/>
+							</div>
 							<LocalAddresses personaId={persona.id} disabled={busy} />
 						</div>
+						{machineLine !== null && <p className="group-hint">{machineLine}</p>}
 					</section>
 
 					<section>
@@ -385,6 +423,7 @@ export function Teammate({
 								onChange={(computer) => save({ computer })}
 							/>
 						</div>
+						{toldUnder("computer")}
 					</section>
 
 					<SecretRows
@@ -396,6 +435,7 @@ export function Teammate({
 						disabled={busy}
 						onChange={(secretGrants) => save({ secretGrants })}
 					/>
+					{toldUnder("secrets")}
 
 					{/* What it is given to work with, and what actually attached at the last start. */}
 					<section>
@@ -415,6 +455,7 @@ export function Teammate({
 							/>
 							<ToolLedger personaId={persona.id} sessionState={session.state} servers={servers} />
 						</div>
+						{toldUnder("tools")}
 					</section>
 
 					<OpenLoops personaId={persona.id} onAskLoop={onAskLoop} />
@@ -584,59 +625,15 @@ function HarnessRows({
 	);
 }
 
-/**
- * Who may hand this teammate work without asking first. Only a teammate
- * with less access than this one, or, for a teammate on another agent, any
- * without the whole machine, is asked about at all, and the answer Always
- * lands here as a row you can revoke, until this one's access grows or it
- * moves to another agent.
- */
-function CollaborationRows({
-	allowed,
-	roster,
-	disabled,
-	onChange,
-}: {
-	allowed: string[];
-	roster: RosterEntry[];
-	disabled: boolean;
-	onChange(allowed: string[]): void;
-}) {
-	const [open, setOpen] = useState(false);
-	const nameFor = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
+/** The part of the page a change was made in, where the line about it is said. */
+type Section = "folders" | "computer" | "secrets" | "tools";
 
-	if (allowed.length === 0) {
-		return (
-			<div className="group-row">
-				<RowText title="Collaboration" value="none" />
-			</div>
-		);
-	}
-
-	return (
-		<>
-			<FoldRow
-				title="Collaboration"
-				value={allowed.map(nameFor).join(", ")}
-				open={open}
-				onToggle={() => setOpen((was) => !was)}
-			/>
-			{open &&
-				allowed.map((senderId) => (
-					<div className={NESTED} key={senderId}>
-						<RowText title={nameFor(senderId)} value="may hand it work" />
-						<button
-							type="button"
-							className="control btn-quiet btn-sm"
-							disabled={disabled}
-							onClick={() => onChange(allowed.filter((id) => id !== senderId))}
-						>
-							Revoke
-						</button>
-					</div>
-				))}
-		</>
-	);
+function sectionOf(patch: Partial<Persona>): Section | null {
+	if ("cwd" in patch || "folders" in patch) return "folders";
+	if ("computer" in patch) return "computer";
+	if ("secretGrants" in patch || "secrets" in patch) return "secrets";
+	if ("mcpPolicy" in patch) return "tools";
+	return null;
 }
 
 /**

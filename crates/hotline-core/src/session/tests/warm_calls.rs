@@ -158,6 +158,56 @@ async fn hanging_up_with_nothing_said_lets_the_agent_go_and_leaves_the_thread_as
     assert_eq!(fake.prompts(), Vec::<String>::new());
 }
 
+/// A newer call placed on the thread of a call nobody spoke on keeps the
+/// agent the first call started: the first call's end asks whether anyone
+/// is on the thread, and the newer call is, from before that question can be
+/// asked. Over and over, since the two run on threads of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_newer_call_on_the_same_thread_keeps_the_agent_an_unspoken_call_started() {
+    let (room, fake, calls) = calling("warm-call-replaced", Scripted::new(spoken_turn())).await;
+    for _ in 0..20 {
+        let first = call_ada(&room, &calls);
+        let thread = ThreadId::call(&first);
+        until("the call's agent is up", || ready(&room, &first)).await;
+        let cancels = fake.cancel_count();
+        let second = uuid::Uuid::new_v4().to_string();
+        calls
+            .start_call(
+                &second,
+                CallRequest {
+                    target: Some("ada".into()),
+                    thread: Some(thread.clone()),
+                    stream_audio: false,
+                    input_mode: VoiceInputMode::Text,
+                    mode: VoiceCallMode::Pipeline,
+                    mic_rate: None,
+                    endpoint: false,
+                    locale: None,
+                },
+                handle(&room),
+            )
+            .unwrap();
+        until("the first call's end is recorded", || {
+            room.log
+                .load(&StreamId::of_thread(&thread).unwrap())
+                .iter()
+                .any(|event| {
+                    event["kind"] == "notice"
+                        && event["text"] == "Voice disconnected. This thread stays open."
+                })
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(ready(&room, &first), "the thread's agent is still up");
+        assert_eq!(fake.cancel_count(), cancels, "its driver is not stopped");
+        calls.end(&second).unwrap();
+        until("the agent is let go of with the newer call", || {
+            room.sides.get(&first).is_none()
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn hanging_up_while_the_agent_is_still_starting_lets_it_go_once_it_is_up() {
     let gate = Arc::new(Semaphore::new(1));

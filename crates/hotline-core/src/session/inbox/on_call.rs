@@ -74,9 +74,7 @@ impl Room {
     }
 
     fn inbox_call_is_up(&self, call: &str) -> bool {
-        lock(&self.voice)
-            .upgrade()
-            .is_some_and(|voice| voice.is_up(call))
+        self.calls().is_some_and(|voice| voice.is_up(call))
     }
 
     pub(in crate::session) fn post_ended_call_inbox(&self, persona: &str) {

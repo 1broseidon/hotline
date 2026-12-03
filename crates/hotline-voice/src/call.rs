@@ -135,11 +135,29 @@ impl Calls {
                 .validate_call_thread(target, thread)?;
         }
         Uuid::parse_str(id).map_err(|_| "A voice call needs a UUID.".to_string())?;
+        // Starting writes to the room: what the replaced calls leave, this
+        // call's link in the teammate's chat, then the replaced calls' ends.
+        // A write to the room takes the room's own locks, and the room asks
+        // the calls things from its own code, so the start never writes with
+        // `calls` held, whatever the room holds while it asks. It decides
+        // under `calls`; with it let go of, writes what the replaced calls
+        // leave and this call's link; puts the call in under `calls` again;
+        // and with it let go of again, queues the replaced calls' ends. The
+        // room answers an end by asking whether anyone is still on its
+        // thread, so it is asked only once this call is in the list to say
+        // yes for a thread the two share. Starts are one at a time
+        // (`starting`), so no other start comes between the steps; anything
+        // else that looks in between finds the older calls ended and this
+        // one not in the list yet.
+        let _starting = lock(&self.starting);
         // A front hears for itself; a desk that cannot load its voice
         // detector says so, and the client ends turns as before. The
         // detector loads its model, so it is made before the calls are
-        // locked, and only for a call not already made.
-        let mut listener = (endpoint && !live && !self.is_up(id))
+        // locked, and only for a call not already made. It is made under
+        // `starting`, which is always taken before `calls` (`is_up` takes
+        // `calls` and lets it go at once), so a second start of the same
+        // call waits for the first to put it in and makes no listener.
+        let listener = (endpoint && !live && !self.is_up(id))
             .then(|| {
                 let loading = Instant::now();
                 let made = super::listen::Listener::new(
@@ -171,217 +189,199 @@ impl Calls {
         {
             return Err("A call cannot change its target or input/output mode.".into());
         }
-        if !calls.iter().any(|call| call.id == id) {
-            let realtime = if live {
-                Some(self.required_front()?)
-            } else {
-                eprintln!("[voice] call {id}: turn by turn, chosen for this call or in Settings");
-                None
-            };
-            let speech_services = match &realtime {
-                Some(front) => CallSpeech::front(front.as_ref()),
-                None => self.resolve_speech(input_mode, target.as_deref())?,
-            };
-            if target.is_none() && !live {
-                self.dispatcher()?;
-            }
-            // Only the budgets this call would pay into can refuse it.
-            if !live {
-                let assistant = self.assistant_for(target.as_deref());
-                self.ledger
-                    .ready(&paid_kinds(Some(&speech_services), assistant.as_deref()))
-                    .map_err(|e| e.to_string())?;
-            }
-            for call in calls
-                .iter_mut()
-                .filter(|call| call.state != VoiceState::Ended)
-            {
-                call.state(VoiceState::Ended, Some(VoiceEndReason::Replaced));
-            }
-            while calls.len() >= 32 {
-                calls.pop_front();
-            }
-            // A call to a teammate, not the desk, has its thread's agent
-            // started now, below, when it is Turn by turn.
-            let prepare = (!desk)
-                .then(|| target.clone().zip(thread.clone()))
-                .flatten();
-            let (tx, rx) = mpsc::channel(16);
-            let cancel = CancellationToken::new();
-            // A local front answers first on a Turn by turn call to a
-            // teammate, when the room set one; it loads now, beside the call.
-            let local = (realtime.is_none() && !desk && target.is_some())
-                .then(|| super::local_front::configured(self))
-                .flatten()
-                .and_then(super::local_front::LocalFront::new);
-            if let Some(local) = &local {
-                eprintln!("[voice] call {id}: turn by turn with a local front");
-                let (local, calls, id) = (local.clone(), self.clone(), id.to_string());
-                tokio::spawn(async move { local.warm(&calls, &id).await });
-            }
-            calls.push_back(Call {
-                conversation: super::spoken::CallContext::default(),
-                id: id.into(),
-                output: speech_services.tts.output_mime().into(),
-                target: target.clone(),
-                desk,
-                thread: thread.clone(),
-                stream_audio,
-                input_mode,
-                speech_services,
-                input: None,
-                spoken_events: VecDeque::new(),
-                connection: None,
-                hold: Hold::Off,
-                reconnecting: false,
-                state: VoiceState::Listening,
-                reason: None,
-                seq: None,
-                activity: Instant::now(),
-                events: broadcast::channel(128).0,
-                work: tx,
-                cancel: cancel.clone(),
-                admission: cancel.child_token(),
-                waiting_for_call: None,
-                speech: CancellationToken::new(),
-                deliveries: CancellationToken::new(),
-                utterance_pending: false,
-                first_clip_started: None,
-                turn_timing: None,
-                endpoint_marks: None,
-                waiting_sound: false,
-                last_spoken_at: None,
-                overrun_nudged: false,
-                feedback_at: None,
-                answering: None,
-                streams: HashMap::new(),
-                cut: VecDeque::new(),
-                speech_line: super::heard::SpeechLine::default(),
-                interrupted_through: None,
-                record: Some(Record::open(
-                    self.room.clone(),
-                    &thread.unwrap_or_else(|| hotline_contract::ThreadId::call(id)),
-                    target.as_deref(),
-                )),
-                words: String::new(),
-                acknowledging: false,
-                ack_line: None,
-                progress: super::progress::Progress::default(),
-                last_llm_spoken: None,
-                session_ready: Some(None),
-                front: realtime.is_some().then(|| Front::new(mic_rate)),
-                local,
-                live_error: None,
-                cards: super::cards::Queue::default(),
-                caller_speaking: false,
-                voiced: Voiced::Silent,
-                listener: listener.take(),
-                last_line: None,
-                teammate_asked: None,
-            });
-            if let Some(wake) = calls
-                .iter()
-                .find(|call| call.id == id)
-                .and_then(|call| call.listener.as_ref())
-                .filter(|listener| listener.hears_words())
-                .map(|listener| listener.wake.clone())
-            {
-                tokio::spawn(self.clone().endpoint_timer(id.into(), cancel.clone(), wake));
-            }
-            if let Some(realtime) = realtime {
-                tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
-            } else {
-                tokio::spawn(self.clone().waiting_sound(id.into(), cancel.clone()));
-                let speech_services = calls
-                    .iter()
-                    .find(|call| call.id == id)
-                    .map(|call| call.speech_services.clone());
-                // The desk's own models are let go when idle and take seconds
-                // to load, so they load now rather than inside the first
-                // utterance or reply, and stay loaded through a long work
-                // turn. Every other provider's ears and voice return at once.
-                if let Some(stt) = speech_services.as_ref().and_then(|s| s.stt.clone()) {
-                    let cancel = cancel.clone();
-                    tokio::spawn(async move { stt.stay_ready(cancel).await });
-                }
-                if let Some(tts) = speech_services.as_ref().map(|s| s.tts.clone()) {
-                    let cancel = cancel.clone();
-                    tokio::spawn(async move { tts.stay_ready(cancel).await });
-                }
-                if let Some((persona, thread)) = prepare {
-                    tokio::spawn(self.clone().prepare_thread(
-                        id.into(),
-                        persona,
-                        thread,
-                        cancel.clone(),
-                    ));
-                }
-                if let Some(tts) = speech_services
-                    .map(|services| services.tts)
-                    .filter(|tts| tts.id().provider_id == super::speech::ollama::PROVIDER_ID)
-                {
-                    let cancel = cancel.clone();
-                    tokio::spawn(async move {
-                        tokio::select! {
-                            () = cancel.cancelled() => {}
-                            _ = tokio::time::timeout(std::time::Duration::from_secs(15), tts.speak("ok")) => {}
-                        }
-                    });
-                }
-            }
-            self.thinking_again(id, cancel.clone());
-            let this = self.clone();
-            let id = id.to_string();
-            let context = Context::new(self.log.clone(), room, self.clone(), cancel).on_call(&id);
-            // What the person says on this call carries the app they called from.
-            let client = crate::call_room::prompt_client();
-            tokio::spawn(async move {
-                let run = this.run(id, context, rx);
-                match client {
-                    Some(client) => {
-                        crate::call_room::PROMPT_CLIENT.scope(client, run).await;
-                    }
-                    None => run.await,
-                }
-            });
+        if calls.iter().any(|call| call.id == id) {
+            return Ok(started(&calls, id, target, input_mode, stream_audio));
         }
-        Ok(VoiceCall {
-            call_id: id.into(),
-            front: calls
-                .iter()
-                .find(|call| call.id == id)
-                .and_then(|call| call.front.as_ref().map(Front::description)),
-            persona_id: target,
+        let realtime = if live {
+            Some(self.required_front()?)
+        } else {
+            eprintln!("[voice] call {id}: turn by turn, chosen for this call or in Settings");
+            None
+        };
+        let speech_services = match &realtime {
+            Some(front) => CallSpeech::front(front.as_ref()),
+            None => self.resolve_speech(input_mode, target.as_deref())?,
+        };
+        if target.is_none() && !live {
+            self.dispatcher()?;
+        }
+        // Only the budgets this call would pay into can refuse it.
+        if !live {
+            let assistant = self.assistant_for(target.as_deref());
+            self.ledger
+                .ready(&paid_kinds(Some(&speech_services), assistant.as_deref()))
+                .map_err(|e| e.to_string())?;
+        }
+        let replaced: Vec<_> = calls
+            .iter_mut()
+            .filter_map(|call| call.end_unwritten(VoiceEndReason::Replaced))
+            .collect();
+        drop(calls);
+        for closing in &replaced {
+            closing.detach();
+        }
+        let record = Record::open(
+            self.room.clone(),
+            &thread
+                .clone()
+                .unwrap_or_else(|| hotline_contract::ThreadId::call(id)),
+            target.as_deref(),
+        );
+        // A local front answers first on a Turn by turn call to a
+        // teammate, when the room set one. Which one is read from the
+        // room's settings and the connected providers, so with `calls` let
+        // go of; it warms on a task of its own once the call is in the list.
+        let local = (realtime.is_none() && !desk && target.is_some())
+            .then(|| super::local_front::configured(self))
+            .flatten()
+            .and_then(super::local_front::LocalFront::new);
+        if local.is_some() {
+            eprintln!("[voice] call {id}: turn by turn with a local front");
+        }
+        let mut calls = lock(&self.calls);
+        while calls.len() >= 32 {
+            calls.pop_front();
+        }
+        // A call to a teammate, not the desk, has its thread's agent
+        // started now, below, when it is Turn by turn.
+        let prepare = (!desk)
+            .then(|| target.clone().zip(thread.clone()))
+            .flatten();
+        let (tx, rx) = mpsc::channel(16);
+        let cancel = CancellationToken::new();
+        calls.push_back(Call {
+            conversation: super::spoken::CallContext::default(),
+            id: id.into(),
+            output: speech_services.tts.output_mime().into(),
+            target: target.clone(),
+            desk,
+            thread,
+            stream_audio,
             input_mode,
-            input: {
-                let mut input = if input_mode == VoiceInputMode::Text {
-                    vec!["text/plain".into()]
-                } else {
-                    vec!["audio/wav".into(), "audio/mp4".into()]
-                };
-                if stream_audio
-                    && calls.iter().find(|c| c.id == id).is_some_and(|c| {
-                        c.speech_services
-                            .stt
-                            .as_ref()
-                            .is_some_and(|s| s.supports_live_input())
-                    })
-                {
-                    input.push("audio/pcm".into());
+            speech_services,
+            input: None,
+            spoken_events: VecDeque::new(),
+            connection: None,
+            hold: Hold::Off,
+            reconnecting: false,
+            state: VoiceState::Listening,
+            reason: None,
+            seq: None,
+            activity: Instant::now(),
+            events: broadcast::channel(128).0,
+            work: tx,
+            cancel: cancel.clone(),
+            admission: cancel.child_token(),
+            waiting_for_call: None,
+            speech: CancellationToken::new(),
+            deliveries: CancellationToken::new(),
+            utterance_pending: false,
+            first_clip_started: None,
+            turn_timing: None,
+            endpoint_marks: None,
+            waiting_sound: false,
+            last_spoken_at: None,
+            overrun_nudged: false,
+            feedback_at: None,
+            answering: None,
+            streams: HashMap::new(),
+            cut: VecDeque::new(),
+            speech_line: super::heard::SpeechLine::default(),
+            interrupted_through: None,
+            record: Some(record),
+            words: String::new(),
+            acknowledging: false,
+            ack_line: None,
+            progress: super::progress::Progress::default(),
+            last_llm_spoken: None,
+            session_ready: Some(None),
+            front: realtime.is_some().then(|| Front::new(mic_rate)),
+            local: local.clone(),
+            live_error: None,
+            cards: super::cards::Queue::default(),
+            caller_speaking: false,
+            voiced: Voiced::Silent,
+            listener,
+            last_line: None,
+            teammate_asked: None,
+        });
+        // The local front's warm-up looks the call up first, so it starts
+        // once the call is in the list.
+        if let Some(local) = local {
+            let (this, id) = (self.clone(), id.to_string());
+            tokio::spawn(async move { local.warm(&this, &id).await });
+        }
+        if let Some(wake) = calls
+            .iter()
+            .find(|call| call.id == id)
+            .and_then(|call| call.listener.as_ref())
+            .filter(|listener| listener.hears_words())
+            .map(|listener| listener.wake.clone())
+        {
+            tokio::spawn(self.clone().endpoint_timer(id.into(), cancel.clone(), wake));
+        }
+        if let Some(realtime) = realtime {
+            tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
+        } else {
+            tokio::spawn(self.clone().waiting_sound(id.into(), cancel.clone()));
+            let speech_services = calls
+                .iter()
+                .find(|call| call.id == id)
+                .map(|call| call.speech_services.clone());
+            // The desk's own models are let go when idle and take seconds
+            // to load, so they load now rather than inside the first
+            // utterance or reply, and stay loaded through a long work
+            // turn. Every other provider's ears and voice return at once.
+            if let Some(stt) = speech_services.as_ref().and_then(|s| s.stt.clone()) {
+                let cancel = cancel.clone();
+                tokio::spawn(async move { stt.stay_ready(cancel).await });
+            }
+            if let Some(tts) = speech_services.as_ref().map(|s| s.tts.clone()) {
+                let cancel = cancel.clone();
+                tokio::spawn(async move { tts.stay_ready(cancel).await });
+            }
+            if let Some((persona, thread)) = prepare {
+                tokio::spawn(self.clone().prepare_thread(
+                    id.into(),
+                    persona,
+                    thread,
+                    cancel.clone(),
+                ));
+            }
+            if let Some(tts) = speech_services
+                .map(|services| services.tts)
+                .filter(|tts| tts.id().provider_id == super::speech::ollama::PROVIDER_ID)
+            {
+                let cancel = cancel.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        () = cancel.cancelled() => {}
+                        _ = tokio::time::timeout(std::time::Duration::from_secs(15), tts.speak("ok")) => {}
+                    }
+                });
+            }
+        }
+        self.thinking_again(id, cancel.clone());
+        let this = self.clone();
+        let call_id = id.to_string();
+        let context = Context::new(self.log.clone(), room, self.clone(), cancel).on_call(&call_id);
+        // What the person says on this call carries the app they called from.
+        let client = crate::call_room::prompt_client();
+        tokio::spawn(async move {
+            let run = this.run(call_id, context, rx);
+            match client {
+                Some(client) => {
+                    crate::call_room::PROMPT_CLIENT.scope(client, run).await;
                 }
-                input
-            },
-            output: calls
-                .iter()
-                .find(|call| call.id == id)
-                .expect("inserted call")
-                .output
-                .clone(),
-            endpoint: calls
-                .iter()
-                .find(|call| call.id == id)
-                .is_some_and(|call| call.listener.is_some()),
-        })
+                None => run.await,
+            }
+        });
+        let answer = started(&calls, id, target, input_mode, stream_audio);
+        drop(calls);
+        for closing in replaced {
+            closing.end();
+        }
+        Ok(answer)
     }
 
     /// Starts the teammate's agent for the call's thread while the person is
@@ -670,5 +670,42 @@ impl Calls {
             }
             Ok(())
         })
+    }
+}
+
+/// What the client is told of the call `id` it started, which is in `calls`.
+fn started(
+    calls: &VecDeque<Call>,
+    id: &str,
+    target: Option<String>,
+    input_mode: VoiceInputMode,
+    stream_audio: bool,
+) -> VoiceCall {
+    let call = calls
+        .iter()
+        .find(|call| call.id == id)
+        .expect("a started call is in the list");
+    let mut input = if input_mode == VoiceInputMode::Text {
+        vec!["text/plain".into()]
+    } else {
+        vec!["audio/wav".into(), "audio/mp4".into()]
+    };
+    if stream_audio
+        && call
+            .speech_services
+            .stt
+            .as_ref()
+            .is_some_and(|s| s.supports_live_input())
+    {
+        input.push("audio/pcm".into());
+    }
+    VoiceCall {
+        call_id: id.into(),
+        front: call.front.as_ref().map(Front::description),
+        persona_id: target,
+        input_mode,
+        input,
+        output: call.output.clone(),
+        endpoint: call.listener.is_some(),
     }
 }

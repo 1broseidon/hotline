@@ -19,8 +19,7 @@ const SUMMARY_CURSOR: &str = "call-closing-note";
 
 impl Room {
     pub(super) fn call_instruction(&self, thread: &ThreadId) -> String {
-        lock(&self.voice)
-            .upgrade()
+        self.calls()
             .and_then(|calls| {
                 calls
                     .thread_origin(thread)
@@ -30,8 +29,7 @@ impl Room {
     }
 
     pub(crate) fn lead_call(&self, persona: &str, thread: &ThreadId) -> bool {
-        lock(&self.voice)
-            .upgrade()
+        self.calls()
             .is_some_and(|calls| calls.lead_call(persona, thread))
     }
 
@@ -119,19 +117,18 @@ impl Room {
         true
     }
 
-    /// A line of a call, written as it is said. The person's own is the
-    /// person speaking to the teammate, as a typed line is.
+    /// A line of a call, written as it is said. The calls write it with
+    /// their call list held, so it takes no lock of the room's that the room
+    /// holds while it asks the calls or writes a card they are told of: the
+    /// person's own line counts as hearing from them, as a typed line does,
+    /// once the calls have let go (`CallRoom::person_heard`), since that
+    /// takes the exchange lock.
     pub(crate) fn call_said(&self, thread: &ThreadId, persona: &str, line: &Value) {
-        if line["kind"] == "user" {
-            self.heard_from_person(persona);
-        }
         self.threads().write(thread, persona, line);
     }
 
     pub(super) fn attached_voice(&self, thread: &ThreadId) -> Option<crate::voice::Origin> {
-        lock(&self.voice)
-            .upgrade()
-            .and_then(|voice| voice.thread_origin(thread))
+        self.calls().and_then(|voice| voice.thread_origin(thread))
     }
 
     /// Capture the turn at disconnection, before the asynchronous call log
@@ -227,8 +224,9 @@ impl Room {
                 {
                     continue;
                 }
-                // Claim publication atomically with call admission, without holding this
-                // lock across voice lookups (call start holds the voice lock first).
+                // Claim publication atomically with call admission, which takes this
+                // lock in `call_began`. It is let go before anything asks the calls, so
+                // it never waits on the call list.
                 {
                     let mut closings = lock(&room.call_closings);
                     if closings

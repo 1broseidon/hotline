@@ -38,6 +38,13 @@ pub(crate) fn source_key(browser_id: &str, profile_id: &str) -> String {
 pub(crate) const SWITCHED_OFF: &str =
     "This browser is switched off as a cookie source in Settings › Secrets.";
 
+/// Where a copy of a cookie store is read from: a staged, locked copy on
+/// Unix, a plain temporary directory elsewhere.
+#[cfg(unix)]
+type StoreCopy = super::Staging;
+#[cfg(not(unix))]
+type StoreCopy = tempfile::TempDir;
+
 #[derive(Clone)]
 pub(crate) struct Source {
     candidate: Candidate,
@@ -142,7 +149,9 @@ impl Source {
 
     /// The profile's cookie store copied aside, with its write-ahead log,
     /// and opened read-only: SQLite never takes a lock on the live profile.
-    fn store_copy(&self) -> Result<(tempfile::TempDir, rusqlite::Connection), String> {
+    /// On Unix the copy is staged like a read's, so one left by a desk that
+    /// stopped part way is swept too (Firefox's is plaintext).
+    fn store_copy(&self) -> Result<(StoreCopy, rusqlite::Connection), String> {
         let store = match self.candidate.family {
             Family::Chromium => chromium_cookie_store(&self.candidate.root, &self.profile.id),
             Family::Firefox => Some(
@@ -153,6 +162,10 @@ impl Source {
             ),
         }
         .ok_or("No cookie store.")?;
+        #[cfg(unix)]
+        let copy = super::Staging::new(&super::Confinement::Native)
+            .map_err(|_| "Could not stage cookie sites.")?;
+        #[cfg(not(unix))]
         let copy = tempfile::tempdir().map_err(|_| "Could not stage cookie sites.")?;
         let dest = copy.path().join("Cookies");
         std::fs::copy(&store, &dest).map_err(|_| "Could not copy cookie sites.")?;

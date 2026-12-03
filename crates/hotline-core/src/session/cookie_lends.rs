@@ -174,6 +174,10 @@ fn sources_off(log: &Log) -> HashSet<String> {
 /// The room's gate from its record, and the watch over its shares.
 pub(super) fn start(room: &Arc<Room>) {
     room.cookie_lending.gate.replace(sources_off(&room.log));
+    // Copies of the person's cookies a desk left on disk when it stopped
+    // mid-read (quit, restarted or killed) go when the next one starts.
+    #[cfg(all(unix, not(test)))]
+    tokio::task::spawn_blocking(crate::computer::cookies::sweep_staging);
     let room = Arc::downgrade(room);
     tokio::spawn(async move {
         loop {

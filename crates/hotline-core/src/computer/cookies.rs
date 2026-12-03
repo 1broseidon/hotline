@@ -813,6 +813,11 @@ async fn read_chromium_with(
     if chromium_cookie_store(&candidate.root, profile_id).is_none() {
         return Err(format!("{} has no profile {profile_id:?}.", candidate.name));
     }
+    // A copy a desk left when it stopped mid-read goes before another is made.
+    let base = staging_base(&candidate.confinement);
+    tokio::task::spawn_blocking(move || sweep_in(&base, std::time::SystemTime::now()))
+        .await
+        .ok();
     let staging = Staging::new(&candidate.confinement)?;
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
     let live_rows = live_chromium_rows(staging.path(), profile_id);
@@ -997,37 +1002,179 @@ async fn all_cookies(pipe: &mut devtools::Pipe) -> Result<Vec<Value>, String> {
         .unwrap_or_default())
 }
 
-/// A temporary user-data directory for the throwaway instance, placed where
-/// the browser's confinement allows it to be opened, and removed on drop. It
-/// is made 0700 in the one call that creates it, under a name no one can
-/// guess, so no other user ever sees into it, not even for a moment.
+/// What every staged copy's directory is named from, wherever it is made.
+#[cfg(unix)]
+const STAGING_PREFIX: &str = "hotline-cookie-";
+
+/// The file in a staged copy that the desk making it holds an exclusive lock
+/// on for as long as the copy is in use. The kernel lets go of the lock when
+/// that desk's process ends, however it ends, so a copy whose lock can be
+/// taken is one no running desk is using.
+#[cfg(unix)]
+const STAGING_LOCK: &str = "hotline-staging.lock";
+
+/// A lock file younger than this may belong to a desk that has made it and
+/// not yet taken the lock, so the sweep leaves it alone.
+#[cfg(unix)]
+const LOCK_GRACE: Duration = Duration::from_secs(30);
+
+/// A copy with no lock file was made by a desk from before the lock (an
+/// older Hotline running beside this one). Such a desk uses a copy for one
+/// read at most, its deadline and the removal after it, so one untouched for
+/// this long is left over.
+#[cfg(unix)]
+const UNLOCKED_STALE: Duration = Duration::from_mins(10);
+
+/// A temporary directory for a copy of a browser's cookie store: the
+/// throwaway instance's user-data directory, or the copy the site list is
+/// read from. It is placed where the browser's confinement allows it to be
+/// opened, and removed on drop. It is made 0700 in the one call that creates
+/// it, under a name no one can guess, so no other user ever sees into it, not
+/// even for a moment. The desk holds [`STAGING_LOCK`] in it while it lives,
+/// so [`sweep_staging`] can tell a copy in use from one left by a desk that
+/// died part way.
 #[cfg(unix)]
 struct Staging {
+    // Declared first, so the copy is removed before the lock is let go.
     dir: tempfile::TempDir,
+    _lock: std::fs::File,
 }
 
 #[cfg(unix)]
 impl Staging {
     fn new(confinement: &Confinement) -> Result<Staging, String> {
+        Staging::new_in(&staging_base(confinement))
+    }
+
+    fn new_in(base: &Path) -> Result<Staging, String> {
         use std::os::unix::fs::PermissionsExt;
-        let base = match confinement {
-            Confinement::Native => std::env::temp_dir(),
-            // A snap can only open a profile under its own writable home.
-            #[cfg(target_os = "linux")]
-            Confinement::Snap(name) => home().join("snap").join(name).join("common"),
-        };
-        std::fs::create_dir_all(&base)
-            .map_err(|error| format!("Could not make a staging directory: {error}"))?;
+        let failed = |error: std::io::Error| format!("Could not make a staging directory: {error}");
+        std::fs::create_dir_all(base).map_err(failed)?;
         let dir = tempfile::Builder::new()
-            .prefix("hotline-cookie-")
+            .prefix(STAGING_PREFIX)
             .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir_in(&base)
-            .map_err(|error| format!("Could not make a staging directory: {error}"))?;
-        Ok(Staging { dir })
+            .tempdir_in(base)
+            .map_err(failed)?;
+        let lock = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join(STAGING_LOCK))
+            .map_err(failed)?;
+        lock.try_lock()
+            .map_err(|error| failed(std::io::Error::other(error.to_string())))?;
+        Ok(Staging { dir, _lock: lock })
     }
 
     fn path(&self) -> &Path {
         self.dir.path()
+    }
+}
+
+/// Where a browser's staged copies are made.
+#[cfg(unix)]
+fn staging_base(confinement: &Confinement) -> PathBuf {
+    match confinement {
+        Confinement::Native => std::env::temp_dir(),
+        // A snap can only open a profile under its own writable home.
+        #[cfg(target_os = "linux")]
+        Confinement::Snap(name) => home().join("snap").join(name).join("common"),
+    }
+}
+
+/// Removes the staged copies of the person's cookies that no running desk is
+/// using: those left behind when a desk was quit, restarted or killed while
+/// it read a browser. The read cleans up after itself however it ends, but a
+/// process that exits mid-read runs none of that, and its copy would stay on
+/// disk for good. Run when the desk starts and before each read.
+///
+/// Another desk running beside this one (the dev window and the installed
+/// app) is told apart by the lock, not by name or process id: each copy's
+/// lock is held by the desk using it until it is done or dead, so a copy in
+/// another desk's read is never taken. Only this user's directories with the
+/// staging prefix are looked at, and nothing is followed through a link.
+#[cfg(unix)]
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "a room under test sweeps no folder of the host")
+)]
+pub(crate) fn sweep_staging() {
+    let mut bases = vec![staging_base(&Confinement::Native)];
+    for candidate in candidates() {
+        let base = staging_base(&candidate.confinement);
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    let now = std::time::SystemTime::now();
+    for base in bases {
+        sweep_in(&base, now);
+    }
+}
+
+/// [`sweep_staging`] over one folder, as at `now`. Returns how many copies
+/// it removed.
+#[cfg(unix)]
+fn sweep_in(base: &Path, now: std::time::SystemTime) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return 0;
+    };
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.uid() != me {
+            continue;
+        }
+        // The lock, when there is one, is held until the copy is gone.
+        if let Some(_held) = abandoned(&path, &meta, now)
+            && std::fs::remove_dir_all(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Whether a staged copy is left over, and if so its lock, held until it is
+/// removed. Nothing is claimed that a running desk might still use.
+#[cfg(unix)]
+fn abandoned(
+    dir: &Path,
+    meta: &std::fs::Metadata,
+    now: std::time::SystemTime,
+) -> Option<Option<std::fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let older_than = |modified: std::io::Result<std::time::SystemTime>, age: Duration| {
+        modified
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|since| since > age)
+    };
+    match std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(STAGING_LOCK))
+    {
+        Ok(lock) => {
+            let made = lock.metadata().and_then(|meta| meta.modified());
+            (older_than(made, LOCK_GRACE) && lock.try_lock().is_ok()).then_some(Some(lock))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            older_than(meta.modified(), UNLOCKED_STALE).then_some(None)
+        }
+        Err(_) => None,
     }
 }
 
@@ -1503,6 +1650,147 @@ mod tests {
                 assert_eq!(read, Ok(Vec::new()));
             }
         }
+    }
+
+    /// The sweep takes a staged copy only once no running desk can be using
+    /// it: never one whose lock is held, never a lock file made a moment ago
+    /// whose desk has yet to take it, never a copy from a desk without the
+    /// lock while it could still be mid-read, never anything but this
+    /// prefix, and never through a link.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_takes_only_copies_no_running_desk_holds() {
+        let base = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        let mine = Staging::new_in(base.path()).unwrap();
+        let fresh = base.path().join("hotline-cookie-fresh");
+        std::fs::create_dir(&fresh).unwrap();
+        std::fs::write(fresh.join(STAGING_LOCK), b"").unwrap();
+        let unlocked = base.path().join("hotline-cookie-older-desk");
+        std::fs::create_dir(&unlocked).unwrap();
+        std::fs::write(unlocked.join("Cookies"), b"x").unwrap();
+        let unrelated = base.path().join("unrelated");
+        std::fs::create_dir(&unrelated).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(STAGING_LOCK), b"").unwrap();
+        let link = base.path().join("hotline-cookie-link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+
+        assert_eq!(sweep_in(base.path(), now), 0);
+
+        // An hour on, the fresh lock is free and the copy without one has sat
+        // untouched past any read: both go. This desk's copy, the unrelated
+        // folder and the link's target stay.
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(sweep_in(base.path(), later), 2);
+        assert!(!fresh.exists() && !unlocked.exists());
+        assert!(mine.path().join(STAGING_LOCK).exists());
+        assert!(unrelated.exists());
+        assert!(outside.path().join(STAGING_LOCK).exists());
+
+        let gone = mine.path().to_path_buf();
+        drop(mine);
+        assert!(!gone.exists(), "a read's copy goes with it");
+    }
+
+    /// Why copies were left: a desk that stops mid-read (quit, restarted,
+    /// killed) runs none of the read's own cleanup, so its copy of the
+    /// person's cookie store stays on disk. Its browser is not what holds it:
+    /// the lock is not inherited. While the desk runs, its copy is kept by a
+    /// sweep from any desk, however old; once it is gone, the next sweep takes
+    /// it. The desk here is this test binary, re-run as a child that reads a
+    /// browser which never answers, and killed.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_left_by_a_desk_that_died_mid_read_goes_at_the_next_sweep() {
+        use std::os::unix::process::CommandExt;
+        let base = tempfile::tempdir().unwrap();
+        let pidfile = base.path().join("browser.pid");
+        let mut desk = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "computer::cookies::tests::desk_reading_until_killed",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("TMPDIR", base.path())
+            .env("HOTLINE_TEST_DESK_PIDFILE", &pidfile)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let staged = || -> Vec<PathBuf> {
+            std::fs::read_dir(base.path())
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+                })
+                .collect()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !(pidfile.exists() && staged().len() == 1) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the desk never launched"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let browser: libc::pid_t = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let copy = staged().remove(0);
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+
+        assert_eq!(sweep_in(base.path(), later), 0, "a running desk's copy");
+
+        desk.kill().unwrap();
+        desk.wait().unwrap();
+        assert!(
+            copy.join("Default").join("Cookies").exists(),
+            "the dead desk's copy is still on disk"
+        );
+        assert_eq!(sweep_in(base.path(), later), 1);
+        assert!(!copy.exists());
+        // SAFETY: `kill` on the stand-in browser this test's desk started.
+        unsafe {
+            libc::kill(browser, libc::SIGKILL);
+        }
+    }
+
+    /// The desk for the test above: only when it is run as that child does
+    /// it read, from a stand-in browser that writes its process id and never
+    /// answers.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run only as the child of the test above"]
+    async fn desk_reading_until_killed() {
+        let Some(pidfile) = std::env::var_os("HOTLINE_TEST_DESK_PIDFILE") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profile");
+        std::fs::create_dir_all(root.join("Default")).unwrap();
+        std::fs::write(root.join("Default").join("Cookies"), b"x").unwrap();
+        crate::computer::fixtures::write_script(
+            dir.path(),
+            "browser",
+            &format!(
+                "#!/bin/sh\necho $$ > '{}.partial'\nmv '{0}.partial' '{0}'\nexec sleep 30\n",
+                Path::new(&pidfile).display()
+            ),
+        );
+        let candidate = Candidate {
+            binaries: vec![dir.path().join("browser")],
+            ..installed(Family::Chromium, &root)
+        };
+        read_chromium(&candidate, "Default").await.ok();
     }
 
     /// H-04: the profile copy is private to the person's user from the call

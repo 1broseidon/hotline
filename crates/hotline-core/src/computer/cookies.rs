@@ -628,8 +628,30 @@ async fn read_all(browser_id: &str, profile_id: &str) -> Result<Vec<Value>, Stri
     let cookies = match candidate.family {
         Family::Chromium => read_chromium(&candidate, profile_id).await,
         Family::Firefox => read_firefox(&candidate, profile_id),
-    }?;
+    }
+    .map_err(String::from)?;
     Ok(unexpired(cookies, unix_now()))
+}
+
+/// Why a browser's cookies could not be read, so each caller can say the
+/// right thing to the person.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReadError {
+    /// The browser could not be read at all: it threw its copy away, or this
+    /// desk cannot read it. Worded for the person, and said as it is.
+    Unreadable(String),
+    /// The host refused the desk the browser's files.
+    Access(String),
+    /// Anything else, with detail for the operator who asked (paths too).
+    Failed(String),
+}
+
+impl From<ReadError> for String {
+    fn from(error: ReadError) -> String {
+        match error {
+            ReadError::Unreadable(said) | ReadError::Access(said) | ReadError::Failed(said) => said,
+        }
+    }
 }
 
 /// Only what the browser would still send. A cookie past its expiry is one
@@ -772,8 +794,8 @@ fn sites(cookies: &[Value]) -> Vec<CookieSite> {
 // ---- Chromium: ask the browser for its own cookies over CDP ---------------
 
 #[cfg(not(unix))]
-async fn read_chromium(candidate: &Candidate, _profile_id: &str) -> Result<Vec<Value>, String> {
-    Err(unreadable_here(candidate.name))
+async fn read_chromium(candidate: &Candidate, _profile_id: &str) -> Result<Vec<Value>, ReadError> {
+    Err(ReadError::Unreadable(unreadable_here(candidate.name)))
 }
 
 /// What one launch of the throwaway instance adds to the shipped one. Only
@@ -792,7 +814,7 @@ const SHIPPED: Launch<'static> = Launch {
 };
 
 #[cfg(unix)]
-async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, String> {
+async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, ReadError> {
     read_chromium_with(candidate, profile_id, &SHIPPED).await
 }
 
@@ -805,20 +827,31 @@ async fn read_chromium_with(
     candidate: &Candidate,
     profile_id: &str,
     launch: &Launch<'_>,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<Value>, ReadError> {
     let binary = candidate
         .first_binary()
-        .ok_or_else(|| format!("{} is not installed on this machine.", candidate.name))?
+        .ok_or_else(|| {
+            ReadError::Failed(format!(
+                "{} is not installed on this machine.",
+                candidate.name
+            ))
+        })?
         .to_path_buf();
+    if candidate.refused() {
+        return Err(ReadError::Access(access_notice(candidate.name, None)));
+    }
     if chromium_cookie_store(&candidate.root, profile_id).is_none() {
-        return Err(format!("{} has no profile {profile_id:?}.", candidate.name));
+        return Err(ReadError::Failed(format!(
+            "{} has no profile {profile_id:?}.",
+            candidate.name
+        )));
     }
     // A copy a desk left when it stopped mid-read goes before another is made.
     let base = staging_base(&candidate.confinement);
     tokio::task::spawn_blocking(move || sweep_in(&base, std::time::SystemTime::now()))
         .await
         .ok();
-    let staging = Staging::new(&candidate.confinement)?;
+    let staging = Staging::new(&candidate.confinement).map_err(ReadError::Failed)?;
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
     let live_rows = live_chromium_rows(staging.path(), profile_id);
 
@@ -831,8 +864,9 @@ async fn read_chromium_with(
         // Its own process group, so its helpers can be stopped with it.
         .process_group(0)
         .kill_on_drop(true);
-    let (mut child, mut pipe) = devtools::spawn(&mut command)
-        .map_err(|error| format!("Could not launch {}: {error}", candidate.name))?;
+    let (mut child, mut pipe) = devtools::spawn(&mut command).map_err(|error| {
+        ReadError::Failed(format!("Could not launch {}: {error}", candidate.name))
+    })?;
     // Declared after `child`, so that if this read is dropped part way the
     // group is killed while the browser is still unreaped.
     let mut launched = Launched {
@@ -852,13 +886,13 @@ async fn read_chromium_with(
         // does with cookies it cannot decrypt. That is this browser refusing
         // the copy, not the person being signed out, and it is said so.
         Ok(Ok(cookies)) if cookies.is_empty() && live_rows > 0 => {
-            Err(unreadable_now(candidate.name))
+            Err(ReadError::Unreadable(unreadable_now(candidate.name)))
         }
-        Ok(cookies) => cookies,
-        Err(_) => Err(format!(
+        Ok(cookies) => cookies.map_err(ReadError::Failed),
+        Err(_) => Err(ReadError::Failed(format!(
             "{} did not answer for its cookies in time.",
             candidate.name
-        )),
+        ))),
     }
 }
 
@@ -961,17 +995,23 @@ fn chromium_args(staging: &Path, profile_id: &str) -> Vec<std::ffi::OsString> {
 /// store and preferences. Caches and history are left behind, so the copy is
 /// small and quick.
 #[cfg(unix)]
-fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Result<(), String> {
-    let map = |from: PathBuf, to: PathBuf| -> Result<(), String> {
+fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Result<(), ReadError> {
+    let map = |from: PathBuf, to: PathBuf| -> Result<(), ReadError> {
         if !from.exists() {
             return Ok(());
         }
         if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| ReadError::Failed(error.to_string()))?;
         }
-        std::fs::copy(&from, &to)
-            .map(|_| ())
-            .map_err(|error| format!("Could not stage {}: {error}", from.display()))
+        std::fs::copy(&from, &to).map(|_| ()).map_err(|error| {
+            let said = format!("Could not stage {}: {error}", from.display());
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                ReadError::Access(said)
+            } else {
+                ReadError::Failed(said)
+            }
+        })
     };
     map(root.join("Local State"), staging.join("Local State"))?;
     let dir = root.join(profile_id);
@@ -1180,12 +1220,18 @@ fn abandoned(
 
 // ---- Firefox: read the plaintext cookie store -----------------------------
 
-fn read_firefox(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, String> {
+fn read_firefox(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, ReadError> {
+    if candidate.refused() {
+        return Err(ReadError::Access(access_notice(candidate.name, None)));
+    }
     let store = candidate.root.join(profile_id).join("cookies.sqlite");
     if !store.exists() {
-        return Err(format!("{} has no profile {profile_id:?}.", candidate.name));
+        return Err(ReadError::Failed(format!(
+            "{} has no profile {profile_id:?}.",
+            candidate.name
+        )));
     }
-    firefox_cookies(&store)
+    firefox_cookies(&store).map_err(ReadError::Failed)
 }
 
 /// Read `moz_cookies` and map each row to the same CDP cookie shape the
@@ -1645,7 +1691,10 @@ mod tests {
             let read = read_chromium(&candidate, "Default").await;
 
             if refused {
-                assert_eq!(read, Err(unreadable_now("Test Browser")));
+                assert_eq!(
+                    read,
+                    Err(ReadError::Unreadable(unreadable_now("Test Browser")))
+                );
             } else {
                 assert_eq!(read, Ok(Vec::new()));
             }

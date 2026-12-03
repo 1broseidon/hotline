@@ -20,7 +20,8 @@ pub(crate) fn fixture(root: &Path, firefox: bool) -> Source {
     } else {
         // No encryption key or even value column exists: discovery can only
         // succeed by reading hosts. The binary is deliberately unlaunchable.
-        "CREATE TABLE cookies (host_key TEXT); INSERT INTO cookies VALUES ('.porkbun.com'), ('account.porkbun.com'), ('unrelated.com');"
+        // Every cookie is persistent and expires in the year 4000.
+        "CREATE TABLE cookies (host_key TEXT, is_persistent INTEGER, expires_utc INTEGER); INSERT INTO cookies VALUES ('.porkbun.com', 1, 75000000000000000), ('account.porkbun.com', 1, 75000000000000000), ('unrelated.com', 1, 75000000000000000);"
     }).unwrap();
     if firefox {
         std::fs::write(
@@ -228,6 +229,51 @@ async fn discovery_never_launches_or_calls_the_browser_keychain_until_use() {
     );
     assert_eq!(result.len(), 1);
     assert_eq!(result[0]["value"], "fake-keychain-cookie");
+}
+
+/// A browser that gives back none of the live cookies its store holds threw
+/// its copy away: the share hears that the browser can't be read, worded as
+/// the read words it, not that its access needs checking.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_browser_that_will_not_read_its_copy_is_said_to_be_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut source = fixture(root.path(), false);
+    let fake = super::super::tests::FakeChromium::new(
+        root.path(),
+        &json!({"id":1,"result":{"cookies":[]}}),
+    );
+    source.candidate.binaries = vec![fake.binary.clone()];
+
+    let read = source.read("porkbun.com").await;
+
+    assert_eq!(read, Err(super::super::unreadable_now("Brave")));
+}
+
+/// Only a host that refuses the desk the browser's files is answered with
+/// the access wording.
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_refused_browser_is_told_to_check_its_access() {
+    let root = tempfile::tempdir().unwrap();
+    for firefox in [false, true] {
+        let browser = RefusingBrowser::new(root.path(), firefox);
+        let source = Source {
+            candidate: browser.candidate.clone(),
+            profile: BrowserProfile {
+                id: "Default".into(),
+                name: "Default".into(),
+            },
+            gate: Gate::default(),
+        };
+
+        let read = source.read("porkbun.com").await;
+
+        assert_eq!(
+            read,
+            Err("Could not read this browser's cookies. Check its access on the desk, then try again.".into())
+        );
+    }
 }
 
 /// Names in the temp dir a cookie read stages: the profile copy and, on

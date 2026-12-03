@@ -191,7 +191,17 @@ impl Source {
         let all = match self.candidate.family {
             Family::Chromium => read_chromium(&self.candidate, &self.profile.id).await,
             Family::Firefox => read_firefox(&self.candidate, &self.profile.id),
-        }.map_err(|_| "Could not read this browser's cookies. Check its access on the desk, then try again.")?;
+        }
+        .map_err(|error| match error {
+            // Worded for the person already: the browser can't be read.
+            ReadError::Unreadable(said) => said,
+            ReadError::Access(_) => {
+                "Could not read this browser's cookies. Check its access on the desk, then try again."
+                    .to_owned()
+            }
+            // The detail may hold paths of the machine: not passed on.
+            ReadError::Failed(_) => "Could not read this browser's cookies. Try again.".to_owned(),
+        })?;
         Ok(for_site(unexpired(all, unix_now()), site))
     }
 }

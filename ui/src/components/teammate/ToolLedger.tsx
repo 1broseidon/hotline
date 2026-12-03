@@ -56,7 +56,7 @@ export function ToolLedger({
 	const foldable = rows.length > missing.length;
 	const shown = open ? rows : missing;
 	const value =
-		ledger === null ? "none yet" : `${rows.length}${missing.length > 0 ? `, ${missing.length} missing` : ""}`;
+		ledger === null ? "None yet" : `${rows.length}${missing.length > 0 ? `, ${missing.length} missing` : ""}`;
 
 	return (
 		<section>

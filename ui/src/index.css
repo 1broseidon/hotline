@@ -4868,14 +4868,20 @@
 	.menu-pane .spine-head-list > :first-child {
 		margin-top: 0;
 	}
+	/* A labelled field is one part with fixed insides: its 28px label line (a
+	 * slider row's), 4, the 28px well, 8 below, so Image, Memory and CPU step
+	 * down at one rhythm. */
 	.menu-field {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		padding: 0;
+		display: grid;
+		grid-template-rows: 28px 28px;
+		row-gap: 4px;
+		align-items: center;
+		padding: 0 0 8px;
 	}
-	.menu-field {
-		gap: 4px;
+	/* What the well holds until something is typed is words, not a value. */
+	.menu-field > .field::placeholder {
+		font-family: var(--font-sans);
+		color: var(--ink-4);
 	}
 	.menu-field > label {
 		padding: 0 8px;
@@ -5245,7 +5251,7 @@
 	.plan-meters {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px 14px;
+		gap: 10px 16px;
 		padding: 0 8px;
 	}
 	/* One meter alone runs the foot's width. */
@@ -5277,6 +5283,8 @@
 	}
 	.plan-meter-share {
 		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink-2);
 	}

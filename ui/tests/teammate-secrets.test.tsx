@@ -137,7 +137,7 @@ test("a plain variable is granted only as readable", async () => {
 	await mount({ ...persona, secrets: ["NPM_TOKEN"], secretGrants: [{ name: "NPM_TOKEN", readable: true }] });
 	const again = section("Secrets")!;
 	const row = [...again.querySelectorAll("label")].find((node) => node.textContent?.includes("NPM_TOKEN"))!;
-	expect(row.textContent).toContain("Readable by this teammate's programs");
+	expect(row.textContent).toContain("Readable by its programs");
 });
 
 test("a teammate with a computer is offered its computer and its shell for a variable", async () => {
@@ -171,7 +171,7 @@ test("a whole-machine teammate is given every key readable, and every grant says
 	await mount({ ...persona, reach: "machine", secrets: ["GITHUB_TOKEN"], secretGrants: [{ name: "GITHUB_TOKEN", readable: true }] });
 	const secrets = section("Secrets")!;
 	const row = (name: string) => [...secrets.querySelectorAll("label")].find((node) => node.textContent?.includes(name))!;
-	expect(row("GITHUB_TOKEN").textContent).toContain("Readable by this teammate's programs");
+	expect(row("GITHUB_TOKEN").textContent).toContain("Readable by its programs");
 	await act(async () => root.render(null));
 	await mount({ ...persona, backendId: "claude-code", secrets: [], secretGrants: [] });
 	const harness = section("Secrets")!;
@@ -303,14 +303,14 @@ test("on a computer that has not shown it keeps them from its programs, logins a
 		expect(calls.at(-1)?.params).toEqual({ id: "ada", patch: { secretGrants: [{ name: "GITHUB_LOGIN" }] } });
 		await act(async () => root.render(null));
 		const granted = await openSecrets({ ...persona, secrets: ["GITHUB_LOGIN", "GITHUB_PASSKEY"], secretGrants: [{ name: "GITHUB_LOGIN" }, { name: "GITHUB_PASSKEY" }] });
-		expect(rowOf(granted, "GITHUB_LOGIN").textContent).toContain("Readable by this teammate's programs");
-		expect(rowOf(granted, "GITHUB_PASSKEY").textContent).toContain("Readable by this teammate's programs");
+		expect(rowOf(granted, "GITHUB_LOGIN").textContent).toContain("Readable by its programs");
+		expect(rowOf(granted, "GITHUB_PASSKEY").textContent).toContain("Readable by its programs");
 		await act(async () => root.render(null));
 	}
 	status = { state: "stopped", protection: "protected" };
 	const shown = await openSecrets({ ...persona, secrets: ["GITHUB_LOGIN"], secretGrants: [{ name: "GITHUB_LOGIN" }] });
 	expect(shown.textContent).not.toContain(TRUSTS);
-	expect(rowOf(shown, "GITHUB_LOGIN").textContent).not.toContain("Readable by this teammate's programs");
+	expect(rowOf(shown, "GITHUB_LOGIN").textContent).not.toContain("Readable by its programs");
 });
 
 test("a login or passkey for this machine, and a key used with Other, are readable wherever they go", async () => {
@@ -321,8 +321,8 @@ test("a login or passkey for this machine, and a key used with Other, are readab
 	restores.push(() => stored.splice(2));
 	status = { state: "running", protection: "protected" };
 	const secrets = await openSecrets({ ...persona, secrets: ["DEV_LOGIN", "DEV_PASSKEY", "API_KEY", "GITHUB_TOKEN"], secretGrants: [{ name: "DEV_LOGIN" }, { name: "DEV_PASSKEY" }, { name: "API_KEY" }, { name: "GITHUB_TOKEN" }] });
-	for (const name of ["DEV_LOGIN", "DEV_PASSKEY", "API_KEY"]) expect(rowOf(secrets, name).textContent, name).toContain("Readable by this teammate's programs");
-	expect(rowOf(secrets, "GITHUB_TOKEN").textContent).not.toContain("Readable by this teammate's programs");
+	for (const name of ["DEV_LOGIN", "DEV_PASSKEY", "API_KEY"]) expect(rowOf(secrets, name).textContent, name).toContain("Readable by its programs");
+	expect(rowOf(secrets, "GITHUB_TOKEN").textContent).not.toContain("Readable by its programs");
 	await act(async () => root.render(null));
 
 	// Ticked, a key used with Other asks first, and stays a key.
@@ -340,8 +340,8 @@ test("what a protected computer says it cannot keep from its programs is labelle
 	// A key used with GitHub on an enterprise host is Other to the computer.
 	status = { state: "running", protection: "protected", readable: ["GITHUB_TOKEN", "GITHUB_LOGIN"] };
 	const secrets = await openSecrets({ ...persona, secrets: ["GITHUB_TOKEN", "GITHUB_LOGIN", "GITHUB_PASSKEY"], secretGrants: [{ name: "GITHUB_TOKEN" }, { name: "GITHUB_LOGIN" }, { name: "GITHUB_PASSKEY" }] });
-	for (const name of ["GITHUB_TOKEN", "GITHUB_LOGIN"]) expect(rowOf(secrets, name).textContent, name).toContain("Readable by this teammate's programs");
-	expect(rowOf(secrets, "GITHUB_PASSKEY").textContent).not.toContain("Readable by this teammate's programs");
+	for (const name of ["GITHUB_TOKEN", "GITHUB_LOGIN"]) expect(rowOf(secrets, name).textContent, name).toContain("Readable by its programs");
+	expect(rowOf(secrets, "GITHUB_PASSKEY").textContent).not.toContain("Readable by its programs");
 });
 
 test("a site on this machine is one whatever its spelling, and a public one is not", async () => {

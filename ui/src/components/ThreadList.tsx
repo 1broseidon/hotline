@@ -287,7 +287,7 @@ function Row({
 					</span>
 				</span>
 				<span className="list-line">
-					{line === undefined ? line : excerptText(line)}
+					{line === undefined ? line : preview(line)}
 					{item.kind === "note" && item.open !== undefined && " ›"}
 				</span>
 			</span>
@@ -322,6 +322,12 @@ function Row({
 		</button>
 	);
 }
+
+/** A row's line as one sentence of plain words: its markdown resolved and list marks gone, even where they fell mid-line. */
+const preview = (line: string): string =>
+	excerptText(line)
+		.replace(/(^|[:.;!?])\s*(?:[-*+•]|\d+[.)])\s+/g, (_, before: string) => (before === "" ? "" : `${before} `))
+		.trim();
 
 /** The clock the list's times and countdowns read, ticking every `every` ms. */
 function useNow(every: number): number {

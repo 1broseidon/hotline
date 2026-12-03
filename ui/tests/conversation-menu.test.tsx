@@ -447,7 +447,7 @@ describe("the key and the pane", () => {
 		const permissions = [...container.querySelectorAll("section")].find((one) => one.querySelector("h3")?.textContent === "Permissions")!;
 		expect(permissions.textContent).toContain("Managed by");
 		expect(permissions.textContent).toContain("Background work");
-		expect(permissions.textContent).toContain("Collaboration · none");
+		expect(permissions.textContent).toContain("Collaboration · None");
 		// The rows with a list behind them open pages, in the menu's order, each with its chevron.
 		const rows = [...container.querySelectorAll(".menu-page button.menu-row")];
 		expect(rows.map((one) => one.querySelector(".menu-row-title")?.textContent)).toEqual(["Folders", "Computer", "Secrets", "Tools", "Schedules", "Inbox"]);

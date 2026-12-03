@@ -69,12 +69,12 @@ test("the desktop row starts a stopped computer and stops a running one with its
 	for (const label of ["Size", "Mounted folders"]) expect([...container.querySelectorAll("h3.label")].map((head) => head.textContent)).toContain(label);
 	await act(async () => start!.click());
 	expect(calls).toContain("computer.start");
-	expect(desktop()?.textContent).toContain("running");
+	expect(desktop()?.textContent).toContain("Running");
 	const stop = key("Stop the computer");
 	expect(stop).not.toBeNull();
 	await act(async () => stop!.click());
 	expect(calls).toContain("computer.stop");
-	expect(desktop()?.textContent).toContain("stopped");
+	expect(desktop()?.textContent).toContain("Stopped");
 });
 
 test("a computer whose grant is off is not started from the row, but one still running can be stopped", async () => {

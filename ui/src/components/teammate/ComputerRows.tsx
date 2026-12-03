@@ -8,9 +8,9 @@ import { PathField } from "../PathField";
 import { COMPUTER_ABOUT, InfoKey, NESTED, RowText, SwitchRow } from "./rows";
 
 const STATE_WORDS: Record<ComputerStatus["state"], { value: string; action: string }> = {
-	running: { value: "running", action: "Stopping keeps the container for the next start." },
-	stopped: { value: "stopped", action: "Kept for the next start. Removing it starts over." },
-	absent: { value: "no container yet", action: "Built the first time this teammate starts." },
+	running: { value: "Running", action: "Stopping keeps the container for the next start." },
+	stopped: { value: "Stopped", action: "Kept for the next start. Removing it starts over." },
+	absent: { value: "No container yet", action: "Built the first time this teammate starts." },
 };
 
 const UPDATE_ABOUT =
@@ -236,7 +236,7 @@ export function ComputerRows({
 	const desktop = current.enabled || state !== "absent";
 	// The desktop row's key: Stop while it runs, Start while the grant is on
 	// and it does not, each saying it at once while the desk works on it.
-	const shown = asked === "start" ? "starting…" : asked === "stop" ? "stopping…" : words.value;
+	const shown = asked === "start" ? "Starting…" : asked === "stop" ? "Stopping…" : words.value;
 	const desktopKey =
 		state === "running" ? (
 			<button type="button" className="control btn-icon" title="Stop" aria-label="Stop the computer" disabled={acting} onClick={() => void act("computer.stop")}>

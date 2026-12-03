@@ -17,6 +17,8 @@ const UNSAVED = "Couldn't store secret";
 
 /** The label a readable grant carries, and the line that confirms one. */
 export const READABLE = "Readable by this teammate's programs";
+/** The same, short enough to stand as a checked row's one second line at the pane's narrowest. */
+const READABLE_SHORT = "Readable by its programs";
 
 /**
  * Said before a login or passkey is given to a computer that has not shown
@@ -846,24 +848,22 @@ export function TeammateSecrets({
 				const readableHere = grant !== undefined && (grant.readable === true || readable(record));
 				return (
 					<Fragment key={name}>
-						{/* A checked row: the tick in the icon column, the name on the text edge, and one quiet line under it: what is wrong, else that its programs can read it, else its variable's name. */}
+						{/* A checked row: the tick in the icon column, the name on the text edge. */}
 						<label className="group-row group-row-choice check-row">
 							<input type="checkbox" className="check" checked={grant !== undefined} disabled={disabled} onChange={() => toggle(name, record)} />
 							<span className="group-row-text">
-								<span className="group-row-title truncate">{record !== undefined ? describeShort(record, services, true) : name}</span>
+								<span className="group-row-title truncate">{name}</span>
+								{/* One line under its name: what is wrong, else that its programs read the value itself, else what it is. */}
 								{missing ? (
-									<span className="group-row-detail check-row-status" title="Store it in Secrets">
+									<span className="group-row-detail check-row-status truncate" title="Store it in Secrets">
 										Not stored
 									</span>
+								) : readableHere ? (
+									<span className="group-row-detail truncate" title={READABLE}>
+										{READABLE_SHORT}
+									</span>
 								) : (
-									(record !== undefined || readableHere) && (
-										// Its variable's name, and that its programs read the value itself, said whole.
-										<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-											{record !== undefined && <span className="font-mono">{name}</span>}
-											{record !== undefined && readableHere && " · "}
-											{readableHere && READABLE}
-										</span>
-									)
+									record !== undefined && <span className="group-row-detail truncate">{describeShort(record, services, true)}</span>
 								)}
 							</span>
 						</label>

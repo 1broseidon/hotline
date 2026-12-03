@@ -488,7 +488,7 @@ function CollaborationRows({
 	if (allowed.length === 0) {
 		return (
 			<div className="group-row">
-				<RowText title="Collaboration" value="none" />
+				<RowText title="Collaboration" value="None" />
 			</div>
 		);
 	}

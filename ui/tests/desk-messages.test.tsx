@@ -75,3 +75,12 @@ test("an item on its way to a linked desk reads as not delivered yet, and held t
 	expect(senderWords(item({ from: "grizzly-desk/lou" }), () => undefined)).toBe("A teammate");
 	expect(toWords(["grizzly-desk/lou"], () => undefined)).toBe("a teammate");
 });
+
+test("an Always held by a teammate on a linked desk names it by its desk, and says when it has left", async () => {
+	const { linkedTeammateName } = await import("../src/deskLinks");
+	const links = [{ deskId: "grizzly-desk", name: "grizzly", dials: true, state: "connected" as const, teammates: [{ personaId: "lou", name: "Lou", state: "idle", workingOn: { title: "" } }], takesMessages: true }] as unknown as Parameters<typeof linkedTeammateName>[1];
+	expect(linkedTeammateName("grizzly-desk/lou", links)).toBe("Lou on grizzly");
+	expect(linkedTeammateName("grizzly-desk/mo", links)).toBe("A teammate no longer on grizzly");
+	expect(linkedTeammateName("other-desk/lou", links)).toBeUndefined();
+	expect(linkedTeammateName("lou", links)).toBeUndefined();
+});

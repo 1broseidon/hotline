@@ -99,6 +99,20 @@ export async function takeMessages(deskId: string, on: boolean): Promise<void> {
 	await readDeskLinks();
 }
 
+/**
+ * A teammate on a linked desk, by its `deskId/personaId`, as "Lou on
+ * grizzly", or as no longer on that desk once its desk stops publishing it;
+ * nothing for any other id.
+ */
+export function linkedTeammateName(id: string, links: readonly DeskLink[]): string | undefined {
+	const at = id.indexOf("/");
+	if (at < 1) return undefined;
+	const link = links.find((one) => one.deskId === id.slice(0, at));
+	if (link === undefined) return undefined;
+	const teammate = link.teammates.find((one) => one.personaId === id.slice(at + 1));
+	return teammate === undefined ? `A teammate no longer on ${link.name}` : `${teammate.name} on ${link.name}`;
+}
+
 /** How a link is doing, in a few words for a menu or a row. */
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";

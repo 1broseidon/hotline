@@ -537,7 +537,12 @@ impl Room {
                     continue;
                 };
                 // An answer or result that never got there leaves the item
-                // it answered owing `closed`, as one refused there does.
+                // it answered owing `closed`, as one refused there does. One
+                // held there, at the backstop, is a reply that did not ride
+                // the grant: the item it names was already closed there, or
+                // wanted nothing (`send_core`'s `answer`). So the `closed`
+                // that follows meets a closed item there, or closes a note
+                // as noted, and tells nobody.
                 self.answer_refused(&expired);
                 if let Err(error) = self.notify_unsent(&expired, &desk, held) {
                     eprintln!("an unsent item's sender could not be told: {error}");
@@ -621,9 +626,7 @@ impl Room {
             )
         };
         let tell = if closed.for_person {
-            format!(
-                " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that {name} never answered it."
-            )
+            " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that no answer to it reached this desk.".to_string()
         } else {
             " Tell the person only if it is theirs to know.".to_string()
         };

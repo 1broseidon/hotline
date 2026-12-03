@@ -256,7 +256,66 @@ pub struct Persona {
     pub updated_at: i64,
 }
 
+/// `allowedSenders` as every client is served it on a teammate: `[]`,
+/// always. The list it was is gone: who may hand a teammate work unasked is
+/// the person's Always ([`AlwaysGrant`], on the roster row), never a list a
+/// client reads or writes. The phone before 0.51 reads `.length` on the key
+/// unguarded, so it is served empty until the phone's minimum version has
+/// moved off it, which that phone shows as "None" with no Revoke row. Read
+/// from a client or an old record, whatever it held is let go; no stored
+/// record carries it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoSenders;
+
+impl Serialize for NoSenders {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        serializer.serialize_seq(Some(0))?.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for NoSenders {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer)?;
+        Ok(Self)
+    }
+}
+
+/// A teammate as a client is served it: the record, and `allowedSenders`
+/// empty ([`NoSenders`]).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Served<'a> {
+    #[serde(flatten)]
+    persona: &'a Persona,
+    allowed_senders: NoSenders,
+}
+
+/// Serializes a teammate as a client is served it ([`Persona::served`]),
+/// for a field that holds one.
+pub fn serve_persona<S: serde::Serializer>(
+    persona: &Persona,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    Served {
+        persona,
+        allowed_senders: NoSenders,
+    }
+    .serialize(serializer)
+}
+
 impl Persona {
+    /// The teammate as a client is served it: the record with
+    /// `allowedSenders: []` ([`NoSenders`]). What the room stores is the
+    /// record alone.
+    pub fn served(&self) -> serde_json::Value {
+        serde_json::to_value(Served {
+            persona: self,
+            allowed_senders: NoSenders,
+        })
+        .expect("a teammate serializes as an object")
+    }
+
     /// The teammate a room record holds. A record written before secrets
     /// were the teammate's own carries them as `computer.secrets`; they were
     /// always this teammate's grant, so they are read as its `secrets`, and
@@ -637,6 +696,10 @@ pub struct AlwaysTold {
 pub struct PersonaSaved {
     #[serde(flatten)]
     pub persona: Persona,
+    /// `[]`, always ([`NoSenders`]).
+    #[serde(default)]
+    #[ts(type = "[]")]
+    pub allowed_senders: NoSenders,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub told: Option<AlwaysTold>,

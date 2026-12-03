@@ -100,7 +100,7 @@ beforeEach(async () => {
 	({ teardown } = installDom({ ResizeObserver: NoResize }));
 	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "", token: "" }]);
 	calls = [];
-	saved = persona;
+	saved = { ...persona, allowedSenders: [] };
 	const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 		calls.push({ cmd, params });
 		if (cmd === "persona.update") return saved;
@@ -155,7 +155,7 @@ test("Collaboration lists each Always with what it covers, marks a paused one, a
 });
 
 test("a change that grows access while an Always is in force says so under the change, with the way to Collaboration", async () => {
-	saved = { ...persona, folders: [{ path: "/srv/notes", writable: true }], told: { senders: ["bob"], grew: "folder" } };
+	saved = { ...persona, allowedSenders: [], folders: [{ path: "/srv/notes", writable: true }], told: { senders: ["bob"], grew: "folder" } };
 	await mount(persona, [{ from: "bob", footings: ["hotline"], inForce: true }]);
 	const folders = section("Folders")!;
 	const canEdit = [...folders.querySelectorAll("label")].find((node) => node.textContent?.includes("Can edit"))!.querySelector("input")!;
@@ -166,7 +166,7 @@ test("a change that grows access while an Always is in force says so under the c
 	expect(section("Permissions")!.textContent).toContain("Bob · On Hotline Agent");
 
 	// Nothing told, nothing said.
-	saved = { ...persona };
+	saved = { ...persona, allowedSenders: [] };
 	await act(async () => canEdit.click());
 	expect(folders.textContent).not.toContain("without asking");
 });

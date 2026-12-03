@@ -232,3 +232,135 @@ fn only_the_persons_seats_revoke() {
     assert!(!Seat::Phone.permits(&revoke));
     assert!(!Seat::Link.permits(&revoke));
 }
+
+/// The phone before 0.51 reads `allowedSenders.length` on every teammate it
+/// is served, unguarded, so every path that serves a teammate to a client
+/// carries the key, and always empty, whatever Always stands: the window's
+/// and the phone's answers, and the roster's rows, sent whole and sent again.
+/// No stored record carries it.
+#[tokio::test]
+async fn every_teammate_a_client_is_served_carries_an_empty_allowed_senders() {
+    let (_root, log, port) = door("served-allowed-senders");
+    let mut socket = desk(port).await;
+    let empty = |served: &Value, path: &str| {
+        assert_eq!(served["allowedSenders"], json!([]), "{path}: {served}");
+    };
+    let ada = create(&mut socket, 1, "Ada").await;
+    empty(&ada, "persona.create");
+    let bob = create(&mut socket, 2, "Bob").await;
+    let (ada, bob) = (
+        ada["id"].as_str().unwrap().to_string(),
+        bob["id"].as_str().unwrap().to_string(),
+    );
+    let stored = |id: &str| {
+        room::roster(&log)
+            .into_iter()
+            .find(|persona| persona.id == id)
+            .unwrap()
+    };
+    consent::grant(&log, &ada, &bob, &consent::footing(&stored(&bob))).unwrap();
+
+    let commands = [
+        (
+            "persona.update",
+            json!({"id": bob, "patch": {"goal": "Ship it."}}),
+        ),
+        (
+            "mobile.persona_update",
+            json!({"id": bob, "goal": "Ship it today."}),
+        ),
+        (
+            "mobile.persona_access",
+            json!({"id": bob, "backgroundWork": true}),
+        ),
+        (
+            "mobile.persona_computer",
+            json!({"id": bob, "enabled": false}),
+        ),
+        (
+            "mobile.persona_create",
+            json!({"requestId": bob, "name": "Bob"}),
+        ),
+    ];
+    for (n, (cmd, params)) in (10..).zip(commands) {
+        ask(&mut socket, json!({"id": n, "cmd": cmd, "params": params})).await;
+        let answer = answered(&mut socket, n).await;
+        assert_eq!(answer["ok"], true, "{cmd}: {answer}");
+        empty(&answer["result"], cmd);
+    }
+
+    ask(&mut socket, json!({"id": 20, "sub": {"view": "roster"}})).await;
+    let snapshot = heard_where(&mut socket, |frame| frame["snapshot"].is_array()).await;
+    let rows = snapshot["snapshot"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{snapshot}");
+    for row in rows {
+        empty(&row["persona"], "a roster row");
+    }
+    ask(
+        &mut socket,
+        json!({"id": 21, "cmd": "persona.update", "params": {"id": bob, "patch": {"goal": "Again."}}}),
+    )
+    .await;
+    let again = heard_where(&mut socket, |frame| frame["event"]["persona"]["id"] == bob).await;
+    empty(&again["event"]["persona"], "a roster row sent again");
+
+    let records: Vec<Value> = log
+        .load(&StreamId::Room)
+        .into_iter()
+        .filter(|event| event["kind"] == "persona")
+        .collect();
+    assert!(records.len() >= 2, "{records:?}");
+    for record in &records {
+        assert!(record.get("allowedSenders").is_none(), "{record}");
+    }
+}
+
+/// A Revoke of a direction that has no live Always takes nothing away, so
+/// it leaves the receiver's work alone: no restart. One that takes an
+/// Always away restarts the receiver once.
+#[tokio::test]
+async fn a_revoke_with_nothing_to_take_away_restarts_nobody() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("revoke-nothing", quiet.clone());
+    let mut socket = desk(port).await;
+    let ada = create(&mut socket, 1, "Ada").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bob = create(&mut socket, 2, "Bob").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let revoke = json!({"cmd": "collaboration.revoke", "params": {"from": ada, "to": bob}});
+    let mut asked = revoke.clone();
+    asked["id"] = json!(3);
+    ask(&mut socket, asked).await;
+    let answer = answered(&mut socket, 3).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(*quiet.invalidations.lock().unwrap(), [] as [String; 0]);
+    assert_eq!(quiet.reattached(), [] as [String; 0]);
+
+    let footing = consent::footing(
+        &room::roster(&log)
+            .into_iter()
+            .find(|persona| persona.id == bob)
+            .unwrap(),
+    );
+    consent::grant(&log, &ada, &bob, &footing).unwrap();
+    let mut asked = revoke;
+    asked["id"] = json!(4);
+    ask(&mut socket, asked).await;
+    let answer = answered(&mut socket, 4).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(
+        *quiet.invalidations.lock().unwrap(),
+        std::slice::from_ref(&bob)
+    );
+    assert_eq!(quiet.reattached(), std::slice::from_ref(&bob));
+    assert!(!consent::in_force(
+        &log.load(&StreamId::Room),
+        &ada,
+        &bob,
+        &footing
+    ));
+}

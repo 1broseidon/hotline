@@ -139,7 +139,7 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `mobile.push_register` | `{token, platform}` | none; where to notify this phone: an Expo push token, for `ios` or `android` ([Pushes](#pushes)). A paired phone only |
 | `persona.update` | `{id, patch}` | `PersonaSaved`: the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped, with `told` `{senders, grew}` when the change grew what it reaches while senders' Always is in force for it; a restart the patch asks for goes on after the answer (see the patch rules below). A patch naming `allowedSenders` is refused |
 | `persona.delete` | `{id}` | none — the agent is stopped, its exchanges stopped, its tape kept, and a computer it had on removed before the answer |
-| `collaboration.revoke` | `{from, to}` | none — the person's Always for `from` to hand `to` work is taken away on every footing, and `to` is restarted so work it let in stops. Desk and owner seats only |
+| `collaboration.revoke` | `{from, to}` | none — the person's Always for `from` to hand `to` work is taken away on every footing, and `to` is restarted so work it let in stops; a direction with no live Always takes nothing away and restarts nobody. Desk and owner seats only |
 | `persona.pin` | `{id, slot?}` | the desk's pinned ids, in order — pins the teammate at `slot` (0-based, shifting the rest along, past the end appends) or unpins it when `slot` is absent; a pinned teammate given a slot moves; a fourth pin is refused; owner or local desk only |
 | `persona.arrange` | `{ids}` | the desk's order of its team, as it now stands — the teammates in the order `ids` names, first to last (`teamOrder` below); an id that is no teammate on the desk, or a repeat, is dropped; an empty list leaves the desk unarranged; owner or local desk only |
 | `persona.lead` | `{id?}` | the desk's lead id, or `null` — makes the teammate lead, moving the role from whoever had it, or clears the lead when `id` is absent; clearing a desk of one teammate is refused (`teamLead` below); owner or local desk only |
@@ -416,9 +416,17 @@ Whole machine is on) to the direction's `collaboration_informed` room record,
 "from", "to", "footings": [..]}`; it is in force while the recipient stands
 on one of them, for a question or work alike, and is taken away only by
 `collaboration.revoke`, deleting either teammate or unlinking the sender's
-desk. The roster row lists each sender's as `always`. An answer given on a
+desk. The roster row lists each sender's as `always`. Every teammate a
+client is served (a roster row, and the answers to `persona.create`,
+`persona.update` and the `mobile.persona_*` commands) still carries
+`allowedSenders: []`, always empty and never a list, because the phone
+before 0.51 reads its length on every teammate; no stored record carries
+it. An answer given on a
 card whose recipient has moved since records nothing, and the card is raised
-again in the new words. The card waits for the person with no deadline. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
+again in the new words as a new card: a held item's card is
+`collab:<item>@<footing>`, the same across a Stop or a restart and new
+exactly when its words are, so an answer to the old words finds nothing
+waiting. A held inbox item's card waits for the person until the item expires at three days; a request that is no inbox item (a handoff or question, which a linked desk's teammate sends) waits ten minutes and is then refused, its card expired. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
 `personaId` and `name`, plus what the roster already knows about it: `state`
 (`idle`, `working`, `waiting` or `stopped`), the words beside its mark as
 `activity` (the roster row's, below), and `workingOn` (`title` — the open chapter's or the goal's,

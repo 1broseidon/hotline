@@ -450,6 +450,59 @@ async fn a_lease_that_ends_raises_the_card_again_and_keeps_the_item() {
     assert_eq!(send.await.unwrap().unwrap()["delivery"], "Bob: in inbox");
 }
 
+/// A held item waits on its card as long as it is held, not the ten
+/// minutes a request that is no inbox item waits: past them the item is
+/// still held, the card still up, and an Allow then lets it in.
+#[tokio::test(start_paused = true)]
+async fn a_held_item_waits_on_its_card_past_ten_minutes() {
+    let room = up("held-past-ten");
+    let send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    send.await.unwrap().unwrap();
+    tokio::time::advance(crate::session::HUMAN_DEADLINE + std::time::Duration::from_secs(60)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(held_for_bob(&room).len(), 1, "still held");
+    assert!(still_up(&room, &request), "the card is still up");
+    room.answer_permission("ada", &request, "allow")
+        .await
+        .unwrap();
+    until("it lands", || held_for_bob(&room).is_empty()).await;
+}
+
+/// Ada's Always for Bob is taken away while the files her send carries are
+/// being staged: the grant is read again as the item is delivered, so it
+/// waits on the person's card, held, rather than landing on the answer
+/// read before the Revoke.
+#[tokio::test(start_paused = true)]
+async fn a_revoke_while_the_files_are_staged_holds_the_item_for_the_card() {
+    let room = up("held-revoked-staging");
+    room.allow_sender("bob", "ada").unwrap();
+    let file = format!("held-revoked-staging-{}.txt", std::process::id());
+    std::fs::write(std::env::temp_dir().join(&file), "the notes").unwrap();
+    let (reached, release) = (
+        Arc::new(tokio::sync::Semaphore::new(0)),
+        Arc::new(tokio::sync::Semaphore::new(0)),
+    );
+    *crate::session::lock(&room.staged_hold) = Some((reached.clone(), release.clone()));
+    let send = sending(
+        &room,
+        json!({"to": ["bob"], "title": "Notes", "files": [file]}),
+    );
+    reached.acquire().await.unwrap().forget();
+    assert!(crate::session::consent::revoke(&room.log, "ada", "bob").unwrap());
+    release.add_permits(1);
+
+    let sent = send.await.unwrap().unwrap();
+    assert_ne!(sent["delivery"], "Bob: in inbox", "{sent}");
+    assert_eq!(held_for_bob(&room).len(), 1, "held for the card");
+    assert_eq!(
+        crate::store::inbox::received(&room.log, "bob"),
+        [] as [InboxItem; 0],
+        "nothing reached Bob"
+    );
+    card(&room).await;
+}
+
 /// A second item from Ada to Bob while the card is up joins it: one card,
 /// whose Allow lets both in, and whose Deny drops both.
 #[tokio::test]
@@ -554,13 +607,7 @@ async fn the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_an
         "no footing recorded"
     );
     until("the card is raised again in the new words", || {
-        room.tape("ada").into_iter().any(|event| {
-            event["requestId"] == request
-                && event.get("decision").is_none()
-                && event["title"]
-                    .as_str()
-                    .is_some_and(|title| title.contains("Bob runs on Claude Code"))
-        })
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
     })
     .await;
     assert_eq!(held_for_bob(&room).len(), 1);
@@ -577,15 +624,62 @@ async fn the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_an
     }
     room.reattach("bob").await.unwrap();
     until("the card says Codex", || {
-        room.tape("ada").into_iter().any(|event| {
-            event["requestId"] == request
-                && event.get("decision").is_none()
-                && event["title"]
-                    .as_str()
-                    .is_some_and(|title| title.contains("Bob runs on Codex"))
-        })
+        open_card_saying(&room, "Bob runs on Codex").is_some()
     })
     .await;
+}
+
+/// The card up on Ada's tape whose words say `words`, by request id.
+fn open_card_saying(room: &Room, words: &str) -> Option<String> {
+    room.tape("ada")
+        .into_iter()
+        .filter(|event| event["kind"] == "permission" && event.get("decision").is_none())
+        .find(|event| {
+            event["title"]
+                .as_str()
+                .is_some_and(|title| title.contains(words))
+        })
+        .and_then(|event| event["requestId"].as_str().map(str::to_string))
+}
+
+/// Raised again in new words, the card is a new card: an Always pressed on
+/// the old words after that moment records nothing, on either footing, and
+/// the new card still waits with the item behind it. A card that comes
+/// down and goes up on the same footing keeps its id
+/// (`a_lease_that_ends_raises_the_card_again_and_keeps_the_item`).
+#[tokio::test]
+async fn an_answer_on_the_old_words_after_the_card_is_raised_again_records_nothing() {
+    let room = up("held-late-answer");
+    let _send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    let policy = room.policy_update_lock();
+    {
+        let _held = policy.lock().await;
+        room.invalidate("bob").unwrap();
+        let mut bob = room.persona("bob").unwrap();
+        bob.backend_id = "claude-acp".into();
+        crate::room::append_persona(&room.log, &bob).unwrap();
+    }
+    room.reattach("bob").await.unwrap();
+    until("the card is raised again in the new words", || {
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
+    })
+    .await;
+    let raised = open_card_saying(&room, "Bob runs on Claude Code").unwrap();
+    assert_ne!(raised, request, "a new card for the new words");
+
+    let refused = room
+        .answer_permission("ada", &request, "allow_always")
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no longer waiting"), "{refused}");
+    let room_stream = room.log.load(&crate::log::StreamId::Room);
+    assert!(
+        crate::session::consent::always_for(&room_stream, &room.persona("bob").unwrap()).is_empty(),
+        "no footing recorded"
+    );
+    assert!(still_up(&room, &raised), "the new card still waits");
+    assert_eq!(held_for_bob(&room).len(), 1);
 }
 
 /// A held item expires three days after it was sent: closed as expired,

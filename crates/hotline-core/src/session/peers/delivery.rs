@@ -4,8 +4,9 @@
 //! answered Allow (this request), Always (this direction, where the
 //! receiver stands: `session/consent.rs`) or Deny. A receiver on another
 //! agent sets its own access, which Hotline cannot see, so asking one
-//! raises the card too, unless the sender has the whole machine. The card
-//! stands until the person answers it: there is no deadline.
+//! raises the card too, unless the sender has the whole machine. A held
+//! inbox item's card stands until the person answers it or the item
+//! expires; a request that is no inbox item waits ten minutes.
 
 use super::*;
 use crate::session::{new_id, now_ms};
@@ -13,7 +14,7 @@ use crate::session::{new_id, now_ms};
 /// Where a request up in access was made: the thread it was said in (a
 /// call's card is the call's), the inbox item whose quiet turn said it,
 /// which its card names, and the held item it is, when it is one, whose
-/// card keeps its id each time it is raised.
+/// card keeps its id each time it is raised on the same footing.
 #[derive(Default)]
 pub(in crate::session) struct Asked<'a> {
     pub(in crate::session) thread: Option<&'a crate::contract::ThreadId>,
@@ -103,11 +104,16 @@ impl Room {
         if self.collaboration_granted(&caller, &target) {
             return Ok(());
         }
-        // A held item's card keeps one id each time it is raised, so a card
-        // raised again stands in the same place, pending, as it was.
+        // A held item's card keeps one id each time it is raised on the
+        // same footing, so a card raised again after a Stop or a restart
+        // stands in the same place, pending, as it was. The footing is in
+        // the id: a receiver that moved is asked in new words on a new
+        // card, and an answer to the old words, which carries only the old
+        // id, finds nothing waiting rather than recording on the new footing.
+        let footing = crate::session::consent::footing(&target);
         let request_id = format!(
             "{COLLAB_REQUEST_PREFIX}{}",
-            item.map_or_else(new_id, str::to_string)
+            item.map_or_else(new_id, |item| format!("{item}@{footing}"))
         );
         let caller_name = crate::session::links::shown(&caller);
         let agent = crate::session::consent::another_agent(&target).then(|| {
@@ -138,7 +144,7 @@ impl Room {
             caller_id: caller.id.clone(),
             target_id: target.id.clone(),
             title: title.clone(),
-            footing: crate::session::consent::footing(&target),
+            footing,
             caller_capability: caller_capability.clone(),
             target_capability: target_capability.clone(),
             scope,
@@ -177,7 +183,23 @@ impl Room {
                 },
             );
         }
-        let Ok(decision) = waiting.answer.await else {
+        // A held item waits on its card for as long as it is held, three
+        // days at most (`inbox/clock.rs`), and at most five wait between
+        // two teammates. A request that is no inbox item has neither bound,
+        // so it waits ten minutes, as every card did before held items.
+        let answer = if item.is_some() {
+            waiting.answer.await
+        } else {
+            match tokio::time::timeout(crate::session::HUMAN_DEADLINE, waiting.answer).await {
+                Ok(answer) => answer,
+                Err(_) => {
+                    return Err("The collaboration request expired before it was answered."
+                        .to_string()
+                        .into());
+                }
+            }
+        };
+        let Ok(decision) = answer else {
             return Err(Refused::again("The collaboration request was cancelled."));
         };
         caller_capability.check().map_err(Refused::again)?;

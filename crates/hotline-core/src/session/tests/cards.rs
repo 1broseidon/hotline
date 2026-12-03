@@ -275,11 +275,7 @@ async fn a_checkpoint_waits_for_the_policy_lock_so_a_narrowing_and_a_grant_made_
     );
     let policy = room.policy_update_lock();
     let held = policy.lock().await;
-    room.write_checkpoint(super::CheckpointWrite {
-        persona_id: "ada".to_string(),
-        backend_id: "hotline".to_string(),
-        remember: Some("s-1".to_string()),
-    });
+    room.write_checkpoint(room.checkpoint_write("ada", "hotline", Some("s-1".to_string())));
     // The write is waiting on the lock, between nothing and its read.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let mut narrowed = room.persona("ada").unwrap();
@@ -307,6 +303,57 @@ async fn a_checkpoint_waits_for_the_policy_lock_so_a_narrowing_and_a_grant_made_
         "ada",
         &crate::session::consent::footing(&ada)
     ));
+}
+
+/// A "remember" queued before a chapter close and written after the
+/// close's clear would put the closed chapter's session back, so the next
+/// chapter would reopen it. The worker is busy on another teammate's write,
+/// held behind the policy lock with Ada's queued after it, while the close
+/// queues its clear on the same lock: the clear goes first, and Ada's
+/// remember from before the close must be dropped, not written after it.
+#[tokio::test]
+async fn a_remember_queued_before_a_chapter_close_does_not_land_after_its_clear() {
+    let log = scratch("checkpoint-after-close");
+    enrol(&log, &persona("ada"));
+    enrol(&log, &persona("bob"));
+    let room = Room::with_agents(
+        log,
+        Arc::new(DeskKeys),
+        Fake::new(Scripted::new(Vec::new())),
+    );
+    room.begin_chapter("ada", "hotline");
+    let policy = room.policy_update_lock();
+    let held = policy.clone().lock_owned().await;
+    let remember = |persona: &str, session: &str| {
+        room.checkpoint_write(persona, "hotline", Some(session.to_string()))
+    };
+    // The worker takes Bob's write and waits on the lock with it.
+    room.write_checkpoint(remember("bob", "b-1"));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Ada's turn ended on the chapter about to close: queued behind Bob's.
+    room.write_checkpoint(room.checkpoint_write("ada", "hotline", Some("s-old".into())));
+    let closing = {
+        let room = room.clone();
+        tokio::spawn(async move {
+            room.start_fresh_chapter("ada", crate::contract::ChapterClose::User)
+                .await
+        })
+    };
+    // The close's clear waits on the lock too, behind the worker.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(held);
+    closing.await.unwrap().unwrap();
+    // A last write behind Ada's says when the worker is past it.
+    room.write_checkpoint(remember("bob", "b-2"));
+    until("the queue is written through", || {
+        checkpoints(&room, "bob") == ["hotline/b-2"]
+    })
+    .await;
+    assert_eq!(
+        checkpoints(&room, "ada"),
+        [] as [String; 0],
+        "the closed chapter's session was put back"
+    );
 }
 
 /// Resume reopens only the chapter immediately before: the interim closes as

@@ -216,6 +216,10 @@ pub enum ViewName {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts", optional_fields)]
 pub struct RosterEntry {
+    /// The teammate, with `allowedSenders: []` for the phone before 0.51
+    /// ([`crate::persona::NoSenders`]); the window reads `always`.
+    #[serde(serialize_with = "crate::persona::serve_persona")]
+    #[ts(type = "Persona & { allowedSenders?: [] }")]
     pub persona: Persona,
     /// Absent for a teammate that has never spoken.
     #[serde(skip_serializing_if = "Option::is_none")]

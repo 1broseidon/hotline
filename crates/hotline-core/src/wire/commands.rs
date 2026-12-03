@@ -297,8 +297,13 @@ pub(crate) async fn run(
         Command::CollaborationRevoke { from, to } => {
             // Work the Always already let in stops with it: the receiver's
             // authority is revoked before the record is, and started again
-            // after, as any change to what may reach it is.
+            // after, as any change to what may reach it is. A direction with
+            // no live Always has nothing to take away, and its receiver's
+            // work is left alone.
             let held = room.policy_update_lock().lock_owned().await;
+            if !crate::session::consent::standing(&log.load(&StreamId::Room), &from, &to) {
+                return Ok(Value::Null);
+            }
             let receiver = room::roster(log)
                 .into_iter()
                 .any(|persona| persona.id == to);
@@ -307,8 +312,10 @@ pub(crate) async fn run(
             }
             let revoked = crate::session::consent::revoke(log, &from, &to);
             drop(held);
-            if receiver {
-                room.reattach_soon(&to).await?;
+            // The Revoke is written by now: a restart that cannot be placed
+            // is the receiver's to say on its session, not this answer's.
+            if receiver && let Err(error) = room.reattach_soon(&to).await {
+                eprintln!("{to} was not started again after a Revoke: {error}");
             }
             revoked.map(|_| Value::Null)
         }

@@ -134,6 +134,12 @@ fn append(log: &Log, event: &Value) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Whether the direction has a live Always, in force where the receiver
+/// stands or suspended: what a Revoke would take away.
+pub(crate) fn standing(room: &[Value], caller: &str, target: &str) -> bool {
+    record(room, caller, target).is_some_and(live)
+}
+
 /// The person's Revoke of one direction. The caller holds the policy lock.
 pub(crate) fn revoke(log: &Log, caller: &str, target: &str) -> Result<bool, String> {
     match record(&log.load(&StreamId::Room), caller, target) {

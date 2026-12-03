@@ -1539,10 +1539,276 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
         "{:?}",
         work.reason
     );
-    assert_eq!(
-        kept::of(&laptop.log, "clementine").len(),
-        0,
-        "nothing reached Clementine"
-    );
+    // Nothing of Lou's reached Clementine: only Hotline's one notice that
+    // the work closed with no answer.
+    assert_eq!(notices_about(&laptop, &work.id).len(), 1);
+    assert_eq!(kept::of(&laptop.log, "clementine").len(), 1);
     assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Closed));
+}
+
+/// A result of linked work that waits unsent until it expires (the asking
+/// desk slept three days) closes the work there by a receipt once that desk
+/// is back, as a refused one does, so the asking desk's copy is not left
+/// open for ever.
+#[tokio::test]
+async fn a_result_of_linked_work_that_expires_unsent_closes_the_work_there() {
+    let (laptop, grizzly) = pair("expired-result");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    tool(
+        &laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(&grizzly).len() == 1).await;
+    // The laptop sleeps; Lou does the work, and its result waits for it.
+    channel.close(&laptop, &grizzly);
+    let taken = lous(&grizzly).remove(0);
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": taken.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("grizzly's item is done", || {
+        lous(&grizzly)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    until("the result waits", || {
+        kept::of(&grizzly.log, CLEM_THERE)
+            .iter()
+            .any(|reply| reply.crossing == Some(InboxCrossing::Waiting))
+    })
+    .await;
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    grizzly.inbox_due(later).await;
+    let reply = kept::of(&grizzly.log, CLEM_THERE).remove(0);
+    assert_eq!(reply.outcome, Some(InboxOutcome::Expired));
+    assert!(
+        lous(&grizzly)[0].far_closed,
+        "the work it answered owes closed"
+    );
+
+    // The laptop is back: the work closes there, and no result ever came.
+    let _channel = Channel::open(&laptop, &grizzly);
+    grizzly.forward_to(LAPTOP);
+    until("the laptop's item is closed", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    assert_eq!(sent_there(&laptop)[0].outcome, Some(InboxOutcome::Noted));
+    assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Closed));
+    assert!(
+        kept::of(&laptop.log, "clementine")
+            .iter()
+            .all(|item| item.notice.is_some()),
+        "no result reached Clementine"
+    );
+}
+
+/// Hotline's notices in Clementine's inbox about one item she sent Lou.
+fn notices_about(laptop: &Room, id: &str) -> Vec<InboxItem> {
+    kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .filter(|notice| notice.notice.is_some() && notice.reply_to.as_deref() == Some(id))
+        .collect()
+}
+
+/// An item that wanted something, closed on the other desk as `expired` or
+/// `closed`, wakes its sender with Hotline's own notice, as an expiry at
+/// home does, once however often the receipt comes; a note that wants
+/// nothing, closed there once read, tells nobody.
+#[tokio::test]
+async fn an_item_expired_or_closed_on_the_other_desk_tells_its_sender_once_in_hotlines_words() {
+    // Expired there: held for the card on grizzly, and its clock runs out.
+    let (laptop, grizzly) = pair("closed-there-expired");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
+        .await
+        .unwrap();
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    grizzly.inbox_due(later).await;
+    until("closed on the laptop", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    let item = sent_there(&laptop).remove(0);
+    assert_eq!(item.outcome, Some(InboxOutcome::Expired));
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let notice = &notices[0];
+    assert_eq!(notice.notice, Some(crate::contract::InboxNotice::Expired));
+    assert_eq!(notice.wants, crate::contract::InboxWants::Nothing);
+    assert_eq!(notice.from, LOU_THERE);
+    assert!(
+        notice
+            .body
+            .starts_with("This is Hotline's notice, not Lou on grizzly's words."),
+        "{}",
+        notice.body
+    );
+    assert!(notice.body.contains("\"Held there\""), "{}", notice.body);
+    assert!(notice.body.contains("in three days"), "{}", notice.body);
+    // The same receipt again, or another after it, tells nobody again.
+    for fate in [LinkedFate::Expired, LinkedFate::Closed] {
+        let again = LinkedReceipt {
+            id: item.id.clone(),
+            fate,
+        };
+        laptop.linked_receipt(GRIZZLY, &again).unwrap();
+    }
+    assert_eq!(notices_about(&laptop, &item.id).len(), 1);
+
+    // Closed there without an answer: Lou reads a question and notes it.
+    let (laptop, grizzly) = pair("closed-there-noted");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Which runner?")
+        .await
+        .unwrap();
+    tool(
+        &laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "FYI", "message": "Runner 3 is back.", "wants": "nothing"}),
+    )
+    .await
+    .unwrap();
+    until("both in", || lous(&grizzly).len() == 2).await;
+    for there in lous(&grizzly) {
+        tool(
+            &grizzly,
+            "lou",
+            "update_inbox",
+            json!({"items": [{"id": there.id, "state": "closed", "outcome": "noted"}]}),
+        )
+        .await
+        .unwrap();
+    }
+    grizzly.forward_to(LAPTOP);
+    until("both closed on the laptop", || {
+        sent_there(&laptop)
+            .iter()
+            .all(|item| item.state == InboxState::Closed)
+    })
+    .await;
+    let asked = sent_there(&laptop)
+        .into_iter()
+        .find(|item| item.title == "Which runner?")
+        .unwrap();
+    let note = sent_there(&laptop)
+        .into_iter()
+        .find(|item| item.title == "FYI")
+        .unwrap();
+    let notices = notices_about(&laptop, &asked.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0]
+            .body
+            .starts_with("This is Hotline's notice, not Lou on grizzly's words."),
+        "{}",
+        notices[0].body
+    );
+    assert!(
+        notices[0]
+            .body
+            .contains("no answer to it reached this desk"),
+        "{}",
+        notices[0].body
+    );
+    assert!(
+        notices_about(&laptop, &note.id).is_empty(),
+        "a note tells nobody"
+    );
+    assert_eq!(kept::of(&laptop.log, "clementine").len(), 1);
+}
+
+/// An item the receiver folds into another on its desk closes on the sender
+/// as combined, with that desk's code worded here, and tells nobody: no
+/// notice, nothing to wake the sender, as a combine at home. The result of
+/// the item it was folded into still comes back and closes that one.
+#[tokio::test]
+async fn an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_nobody() {
+    let (laptop, grizzly) = pair("combined-there");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    for title in ["Fix runner 3", "Fix runner 4"] {
+        tool(
+            &laptop,
+            "clementine",
+            "send",
+            json!({"to": ["Lou on grizzly"], "title": title, "message": "Please fix it.", "wants": "work"}),
+        )
+        .await
+        .unwrap();
+    }
+    until("both in", || lous(&grizzly).len() == 2).await;
+    let there = |title: &str| {
+        lous(&grizzly)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    let here = |title: &str| {
+        sent_there(&laptop)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    let first = there("Fix runner 3");
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": there("Fix runner 4").id, "state": "combined", "into": first.id}]}),
+    )
+    .await
+    .unwrap();
+    grizzly.forward_to(LAPTOP);
+    until("the folded one is closed on the laptop", || {
+        here("Fix runner 4").state == InboxState::Closed
+    })
+    .await;
+    let folded = here("Fix runner 4");
+    assert_eq!(folded.outcome, Some(InboxOutcome::Combined));
+    assert_eq!(
+        folded.reason.as_deref(),
+        Some(
+            "Lou on grizzly combined it with another item on grizzly: what comes of that one answers it."
+        )
+    );
+    assert!(notices_about(&laptop, &folded.id).is_empty(), "no notice");
+    assert!(
+        kept::of(&laptop.log, "clementine").is_empty(),
+        "nothing in Clementine's inbox to wake her"
+    );
+    assert_ne!(here("Fix runner 3").state, InboxState::Closed);
+
+    // Lou does the work: its result answers the first and closes it.
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": first.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("the first is done on the laptop", || {
+        here("Fix runner 3").outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    let arrived = kept::of(&laptop.log, "clementine");
+    assert_eq!(arrived.len(), 1, "{arrived:?}");
+    assert!(arrived[0].notice.is_none());
+    assert_eq!(arrived[0].from, LOU_THERE);
+    assert_eq!(
+        arrived[0].reply_to.as_deref(),
+        Some(here("Fix runner 3").id.as_str())
+    );
+    assert_eq!(here("Fix runner 4").outcome, Some(InboxOutcome::Combined));
 }

@@ -30,7 +30,9 @@
 //! - **What comes back is codes**, never the other desk's sentences: the
 //!   answer to a delivery (`in`, `held`, `refused` with why), and a
 //!   receipt for what later became of a held or open item. Each moves an
-//!   item this desk sent there forward once, and nothing else.
+//!   item this desk sent there forward once, and nothing else; the receipt
+//!   that closes one as `expired`, or as `closed` when it wanted something,
+//!   also gives its sender Hotline's notice, as an expiry at home does.
 
 use super::{Origin, Room, Sending, kept, lock, moved, now_ms, title_of};
 use crate::contract::{
@@ -103,6 +105,7 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
         Some(InboxOutcome::Dropped) if crate::session::peers::the_persons_word(reason) => {
             LinkedFate::Stopped
         }
+        Some(InboxOutcome::Combined) => LinkedFate::Combined,
         _ => LinkedFate::Closed,
     }
 }
@@ -378,10 +381,11 @@ impl Room {
         }
     }
 
-    /// An answer, or the result of work, refused at the other desk's door:
-    /// the item it answers, which that desk sent, is owed `closed` once it
-    /// is closed here, so that desk's copy closes too instead of waiting for
-    /// ever on what will not come. A question back answers nothing.
+    /// An answer, or the result of work, refused at the other desk's door or
+    /// expired here unsent: the item it answers, which that desk sent, is
+    /// owed `closed` once it is closed here, so that desk's copy closes too
+    /// instead of waiting for ever on what will not come. A question back
+    /// answers nothing.
     fn answer_refused(&self, refused: &InboxItem) {
         if refused.wants != InboxWants::Nothing {
             return;
@@ -492,7 +496,8 @@ impl Room {
     /// its `expired` receipt; this desk closes it only at
     /// [`super::held_there_backstop`] after that desk said it holds it, with
     /// a notice that says no word came. So a desk that never comes back
-    /// holds nothing waiting or held here for ever.
+    /// holds nothing waiting or held here for ever. An answer or result
+    /// closed so leaves the item it answered owing that desk `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
@@ -528,9 +533,18 @@ impl Room {
                     );
                     true
                 });
-                if let Some(expired) = expired
-                    && let Err(error) = self.notify_unsent(&expired, &desk, held)
-                {
+                let Some(expired) = expired else {
+                    continue;
+                };
+                // An answer or result that never got there leaves the item
+                // it answered owing `closed`, as one refused there does. One
+                // held there, at the backstop, is a reply that did not ride
+                // the grant: the item it names was already closed there, or
+                // wanted nothing (`send_core`'s `answer`). So the `closed`
+                // that follows meets a closed item there, or closes a note
+                // as noted, and tells nobody.
+                self.answer_refused(&expired);
+                if let Err(error) = self.notify_unsent(&expired, &desk, held) {
                     eprintln!("an unsent item's sender could not be told: {error}");
                 }
             }
@@ -574,17 +588,77 @@ impl Room {
         let body = format!(
             "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know."
         );
+        self.keep_notice(expired, &receiver, heading, body)
+    }
+
+    /// Hotline's notice to the sender of an item the other desk's receipt
+    /// closed here as `expired`, or as `closed` when it wanted something:
+    /// what an expiry at home tells, so a work thread, job or turn that
+    /// stopped to wait on it is told. Worded from the code alone, in this
+    /// desk's words; nothing of that desk's own is in it.
+    fn notify_closed_there(
+        self: &Arc<Self>,
+        closed: &InboxItem,
+        desk: &str,
+        fate: LinkedFate,
+    ) -> Result<(), String> {
+        if self.persona(&closed.from).is_err() {
+            return Ok(());
+        }
+        let Ok(receiver) = self.participant(&closed.to) else {
+            return Ok(());
+        };
+        let name = crate::session::links::shown(&receiver);
+        let title = crate::fence::quoted(&closed.title);
+        let (said, heading) = if fate == LinkedFate::Expired {
+            (
+                format!(
+                    "Your item {title} to {name} was not let in or picked up on {desk} in three days, and expired there. Hotline closed it here."
+                ),
+                "Expired",
+            )
+        } else {
+            (
+                format!(
+                    "Your item {title} to {name} was closed on {desk}, and no answer to it reached this desk. Hotline closed it here."
+                ),
+                "No answer",
+            )
+        };
+        let tell = if closed.for_person {
+            " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that no answer to it reached this desk.".to_string()
+        } else {
+            " Tell the person only if it is theirs to know.".to_string()
+        };
+        let body = format!(
+            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again.{tell}"
+        );
+        self.keep_notice(closed, &receiver, heading, body)
+    }
+
+    /// Keeps Hotline's notice `body` about `closed` in its sender's inbox
+    /// and wakes it: one item that answers it, wants nothing and is marked
+    /// as the desk's, from the teammate it was for, heard where an answer to
+    /// it would have been. It is no teammate's message, so it counts on no
+    /// brake.
+    fn keep_notice(
+        self: &Arc<Self>,
+        closed: &InboxItem,
+        receiver: &Persona,
+        heading: &str,
+        body: String,
+    ) -> Result<(), String> {
         let mut notice = super::item(
-            &receiver,
-            &ThreadId::dm(&expired.from),
-            &expired.from,
-            title_of(&format!("{heading}: {}", expired.title))?,
+            receiver,
+            &ThreadId::dm(&closed.from),
+            &closed.from,
+            title_of(&format!("{heading}: {}", closed.title))?,
             body,
             InboxWants::Nothing,
         );
         notice.notice = Some(InboxNotice::Expired);
-        notice.reply_to = Some(expired.id.clone());
-        notice.about = self.reply_about(expired);
+        notice.reply_to = Some(closed.id.clone());
+        notice.about = self.reply_about(closed);
         moved(&mut notice, InboxState::New, None, None, None);
         notice.sender_told = 1;
         self.keep_item(&notice)?;
@@ -727,8 +801,8 @@ impl Room {
     }
 
     /// A linked desk's receipt for an item this desk sent there: moves it
-    /// forward once. One for an item this desk never sent that desk changes
-    /// nothing.
+    /// forward once, and tells its sender when it closes it unanswered. One
+    /// for an item this desk never sent that desk changes nothing.
     pub(crate) fn linked_receipt(
         self: &Arc<Self>,
         desk_id: &str,
@@ -742,15 +816,24 @@ impl Room {
         let desk =
             linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.name);
         let to = self.name_of(&item.to);
+        // The item as this receipt closed it; none when it was closed before.
         let close = |outcome, why: String| {
-            self.close_item(&item.to, &item.id, outcome, Some(why));
+            self.change_item(&item.to, &item.id, |kept| {
+                if kept.state == InboxState::Closed {
+                    return false;
+                }
+                moved(kept, InboxState::Closed, Some(why), Some(outcome), None);
+                true
+            })
         };
-        match receipt.fate {
+        let closed = match receipt.fate {
             LinkedFate::In => {
                 self.advance(&item, InboxCrossing::In);
+                None
             }
             LinkedFate::Held => {
                 self.advance(&item, InboxCrossing::Held);
+                None
             }
             LinkedFate::Declined => close(
                 InboxOutcome::Dropped,
@@ -768,12 +851,35 @@ impl Room {
                 InboxOutcome::Expired,
                 format!("Nobody let it in or picked it up on {desk} in three days."),
             ),
+            LinkedFate::Combined => close(
+                InboxOutcome::Combined,
+                format!(
+                    "{to} combined it with another item on {desk}: what comes of that one answers it."
+                ),
+            ),
             LinkedFate::Stopped => close(
                 InboxOutcome::Dropped,
                 format!(
                     "The person on {desk} stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
                 ),
             ),
+        };
+        // Expired there, or closed there with what it wanted never come, its
+        // sender hears Hotline's notice as an expiry at home tells it: once,
+        // by the receipt that closed it here. A note closed there once read
+        // is the end it wanted, and one combined there into another is
+        // answered by what comes of that one: neither tells anybody.
+        let tells = match receipt.fate {
+            LinkedFate::Expired => true,
+            LinkedFate::Closed => closed
+                .as_ref()
+                .is_some_and(|closed| closed.wants != InboxWants::Nothing),
+            _ => false,
+        };
+        if let Some(closed) = closed.filter(|_| tells)
+            && let Err(error) = self.notify_closed_there(&closed, &desk, receipt.fate)
+        {
+            eprintln!("a linked item's sender could not be told: {error}");
         }
         Ok(Value::Null)
     }

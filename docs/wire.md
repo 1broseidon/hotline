@@ -416,7 +416,12 @@ Whole machine is on) to the direction's `collaboration_informed` room record,
 "from", "to", "footings": [..]}`; it is in force while the recipient stands
 on one of them, for a question or work alike, and is taken away only by
 `collaboration.revoke`, deleting either teammate or unlinking the sender's
-desk. The roster row lists each sender's as `always`. An answer given on a
+desk. The roster row lists each sender's as `always`. Every teammate a
+client is served (a roster row, and the answers to `persona.create`,
+`persona.update` and the `mobile.persona_*` commands) still carries
+`allowedSenders: []`, always empty and never a list, because the phone
+before 0.51 reads its length on every teammate; no stored record carries
+it. An answer given on a
 card whose recipient has moved since records nothing, and the card is raised
 again in the new words. The card waits for the person with no deadline. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
 `personaId` and `name`, plus what the roster already knows about it: `state`

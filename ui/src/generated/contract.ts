@@ -2147,7 +2147,11 @@ export type PersonaNode = { id: string, name: string, };
  * `persona.update`'s answer: the record as written, and what the person is
  * told of it when it grew access that senders' standing Always now reaches.
  */
-export type PersonaSaved = { told?: AlwaysTold, 
+export type PersonaSaved = { 
+/**
+ * `[]`, always ([`NoSenders`]).
+ */
+allowedSenders: [], told?: AlwaysTold, 
 /**
  * Set on a teammate who lives on a linked desktop: which one. Their id is
  * node-qualified (`nodeId/personaId`) and every call about them rides the
@@ -2501,7 +2505,12 @@ export type RingIntent = "attention" | "warning" | "problem";
  * Three sources — the room stream, the tape's tail, the live session — that
  * the window would otherwise have to join for itself on every change.
  */
-export type RosterEntry = { persona: Persona, 
+export type RosterEntry = { 
+/**
+ * The teammate, with `allowedSenders: []` for the phone before 0.51
+ * ([`crate::persona::NoSenders`]); the window reads `always`.
+ */
+persona: Persona & { allowedSenders?: [] }, 
 /**
  * Absent for a teammate that has never spoken.
  */

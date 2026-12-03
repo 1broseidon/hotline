@@ -48,7 +48,7 @@ pub(super) fn create_persona(log: &Log, draft: PersonaDraft) -> Result<Value, St
 fn build_persona(log: &Log, id: String, draft: PersonaDraft) -> Result<Value, String> {
     let persona = drafted_persona(log, id, draft)?;
     add_persona(log, &persona)?;
-    Ok(json!(persona))
+    Ok(persona.served())
 }
 
 /// The teammate a draft makes, with the room's defaults filled in, before
@@ -161,7 +161,7 @@ pub(super) async fn mobile_persona_create(
         .into_iter()
         .find(|persona| persona.id == id)
     {
-        return Ok(json!(existing));
+        return Ok(existing.served());
     }
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -266,7 +266,7 @@ pub(super) async fn mobile_persona_access(
     if !patch.is_empty() {
         apply_persona_update(log, room, id, &Value::Object(patch)).await?;
     }
-    living(log, id).map(|persona| json!(persona))
+    living(log, id).map(|persona| persona.served())
 }
 
 /// Merge only the owner's resource controls while holding the same gate as
@@ -695,6 +695,7 @@ pub(super) fn update_persona(
     Ok(Updated {
         record: json!(crate::contract::PersonaSaved {
             persona: updated,
+            allowed_senders: crate::contract::NoSenders,
             told,
         }),
         reattaches,

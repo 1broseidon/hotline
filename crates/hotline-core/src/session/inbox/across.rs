@@ -423,7 +423,13 @@ impl Room {
                         Some(Landed::Refused(now.reason.clone().unwrap_or_default()))
                     }
                     (_, Some(InboxCrossing::In)) => Some(Landed::In),
-                    (_, Some(InboxCrossing::Held)) => Some(Landed::Held),
+                    // The card is on that desk, for the person there.
+                    (_, Some(InboxCrossing::Held)) => Some(Landed::HeldThere(
+                        target
+                            .node
+                            .as_ref()
+                            .map_or_else(String::new, |node| node.name.clone()),
+                    )),
                     _ => None,
                 };
                 match told {

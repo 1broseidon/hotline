@@ -335,7 +335,7 @@ async fn the_first_item_from_a_linked_sender_is_held_and_carded_on_the_receivers
             .await
             .unwrap();
         assert_eq!(
-            said["delivery"], "Lou: not sent yet, waiting on the person's card",
+            said["delivery"], "Lou: held on grizzly, waiting on the person's card",
             "{kind}: {said}"
         );
         let held = lous(&grizzly);
@@ -467,7 +467,7 @@ async fn an_answer_to_an_open_question_crosses_without_a_card_once() {
     .await
     .unwrap();
     assert_eq!(
-        again["delivery"], "Lou: not sent yet, waiting on the person's card",
+        again["delivery"], "Lou: held on grizzly, waiting on the person's card",
         "{again}"
     );
     // One that asks something back meets the card too.
@@ -504,7 +504,7 @@ async fn an_answer_to_an_open_question_crosses_without_a_card_once() {
     .await
     .unwrap();
     assert_eq!(
-        asks["delivery"], "Lou: not sent yet, waiting on the person's card",
+        asks["delivery"], "Lou: held on grizzly, waiting on the person's card",
         "{asks}"
     );
 }
@@ -1248,4 +1248,32 @@ async fn a_question_about_linked_work_leaves_it_open_and_only_its_result_closes_
         .expect("the result");
     assert!(!result.held, "the result rides on the work's grant");
     assert!(result.body.contains("is green"), "{}", result.body);
+}
+
+/// An item held for the card on the other desk: the sender is told it waits
+/// on the person at that desk, by its name, and never to tell the person
+/// here that a card needs their answer, as the card is not here.
+#[tokio::test]
+async fn an_item_held_on_the_other_desk_is_said_to_wait_on_that_desks_card_not_one_here() {
+    let (laptop, grizzly) = pair("held-there-words");
+    let _channel = Channel::open(&laptop, &grizzly);
+    let said = send_to(&laptop, "clementine", "Lou on grizzly", "First")
+        .await
+        .unwrap();
+    assert_eq!(sent_there(&laptop)[0].crossing, Some(InboxCrossing::Held));
+    let delivery = said["delivery"].as_str().unwrap();
+    assert_eq!(
+        delivery, "Lou: held on grizzly, waiting on the person's card",
+        "{said}"
+    );
+    assert_eq!(
+        said["sent"][0]["delivery"],
+        "held on grizzly, waiting on the person's card"
+    );
+    let note = said["note"].as_str().unwrap();
+    assert!(!note.contains("A card needs your answer"), "{note}");
+    assert!(!note.contains("a card asks them"), "{note}");
+    assert!(note.contains("the person on grizzly"), "{note}");
+    assert!(note.contains("do not send it again"), "{note}");
+    assert_eq!(cards(&laptop, "clementine").len(), 0);
 }

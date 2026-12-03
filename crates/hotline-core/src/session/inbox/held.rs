@@ -50,6 +50,9 @@ pub(in crate::session) enum Landed {
     In,
     /// Held for the person's first-contact card, still unanswered.
     Held,
+    /// For a teammate on the linked desk named: delivered there, and held
+    /// for the card of the person at that desk, still unanswered.
+    HeldThere(String),
     /// The person answered the card no: closed as dropped, unseen.
     Declined,
     /// Closed as dropped, unseen, for this reason: the card was taken down
@@ -73,6 +76,15 @@ fn held_note(names: &str, on_call: bool) -> String {
     };
     format!(
         "Nothing was sent to {names} yet: the person has not yet allowed you to reach them, and a card asks them. Do not say it was sent or delivered. {say} It goes to {names} by itself once they allow it, and you are told at the start of your next turn; do not send it again. If the person asks where it stands, `read_inbox` with list `sent` says."
+    )
+}
+
+/// What a send's result says of an item for `name` held on the linked desk
+/// `desk` for the card of the person there. That card is not on this desk,
+/// so the person here is not told to answer it.
+fn held_there_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it is on {desk}, waiting for the person on {desk} to allow it on a card there. That card is not on this desk, so do not tell the person here that a card needs their answer. If you say anything of it, say in one line that it waits on the person on {desk}. It goes to {name} by itself once they allow it, and you are told at the start of a later turn; do not send it again."
     )
 }
 
@@ -140,8 +152,10 @@ pub(super) fn result_words(
         note.push(declined_note(&declined));
     }
     for (target, landed) in targets.iter().zip(landed) {
-        if let Landed::Away(desk) = landed {
-            note.push(away_note(&target.name, desk));
+        match landed {
+            Landed::HeldThere(desk) => note.push(held_there_note(&target.name, desk)),
+            Landed::Away(desk) => note.push(away_note(&target.name, desk)),
+            _ => {}
         }
     }
     for (target, landed) in targets.iter().zip(landed) {

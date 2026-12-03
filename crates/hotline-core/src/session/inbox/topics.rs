@@ -43,13 +43,14 @@ pub(super) fn untitled(message: &str) -> Result<(String, String), String> {
 
 /// Where a send to one teammate landed, as its result says it, the fact
 /// first: in their inbox, or not sent, never received before it is.
-pub(super) fn delivery(landed: &Landed) -> &'static str {
+pub(super) fn delivery(landed: &Landed) -> String {
     match landed {
-        Landed::In => "in inbox",
-        Landed::Held => "not sent yet, waiting on the person's card",
-        Landed::Declined => "not sent, the person declined",
-        Landed::Refused(_) => "not sent",
-        Landed::Away(_) => "not delivered yet, its desk is away",
+        Landed::In => "in inbox".into(),
+        Landed::Held => "not sent yet, waiting on the person's card".into(),
+        Landed::HeldThere(desk) => format!("held on {desk}, waiting on the person's card"),
+        Landed::Declined => "not sent, the person declined".into(),
+        Landed::Refused(_) => "not sent".into(),
+        Landed::Away(_) => "not delivered yet, its desk is away".into(),
     }
 }
 

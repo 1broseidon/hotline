@@ -1026,7 +1026,37 @@ fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Resul
         dest.join("Network").join("Cookies"),
     )?;
     map(dir.join("Preferences"), dest.join("Preferences"))?;
+    keep_last_sessions_cookies(&dest.join("Preferences"));
     Ok(())
+}
+
+/// Marks the STAGED copy's preferences as from a session that did not end,
+/// so the browser keeps last session's session cookies, as it does after a
+/// crash, instead of dropping them on start: a site signed in with session
+/// cookies only (Apple's are) reads empty from a browser that was quit.
+/// Chromium keeps them when `profile.exit_type` is "Crashed" or the person's
+/// startup setting restores the last session
+/// (`ProfileImpl::ShouldRestoreOldSessionCookies`). The startup setting is a
+/// tracked preference, reset on load when edited, so it is not touched;
+/// `exit_type` is not tracked. A copy taken while the browser runs already
+/// says "Crashed". The person's own file is never written; a copy that is not
+/// a JSON object is left as it is.
+#[cfg(unix)]
+fn keep_last_sessions_cookies(staged: &Path) {
+    let Ok(text) = std::fs::read(staged) else {
+        return;
+    };
+    let Ok(Value::Object(mut preferences)) = serde_json::from_slice::<Value>(&text) else {
+        return;
+    };
+    let profile = preferences.entry("profile").or_insert_with(|| json!({}));
+    let Some(profile) = profile.as_object_mut() else {
+        return;
+    };
+    profile.insert("exit_type".into(), json!("Crashed"));
+    if let Ok(text) = serde_json::to_vec(&Value::Object(preferences)) {
+        std::fs::write(staged, text).ok();
+    }
 }
 
 /// Ask the browser for its whole cookie jar over the pipe. The browser has
@@ -1705,6 +1735,58 @@ mod tests {
         }
     }
 
+    /// A browser that was quit wrote `exit_type: Normal`, and would drop
+    /// last session's session cookies on start. The staged copy says
+    /// "Crashed" so they are kept; every other preference stays as it was,
+    /// and the person's own file is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn the_staged_copy_keeps_last_sessions_session_cookies() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("Default");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("Cookies"), b"x").unwrap();
+        let theirs = json!({
+            "profile": {"exit_type": "Normal", "name": "Person 1"},
+            "session": {"restore_on_startup": 5},
+        })
+        .to_string();
+        std::fs::write(live.join("Preferences"), &theirs).unwrap();
+        let staging = tempfile::tempdir().unwrap();
+
+        copy_chromium_profile(root.path(), "Default", staging.path()).unwrap();
+
+        let staged: Value = serde_json::from_slice(
+            &std::fs::read(staging.path().join("Default").join("Preferences")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(staged["profile"]["exit_type"], "Crashed");
+        assert_eq!(staged["profile"]["name"], "Person 1");
+        assert_eq!(staged["session"]["restore_on_startup"], 5);
+        assert_eq!(
+            std::fs::read_to_string(live.join("Preferences")).unwrap(),
+            theirs
+        );
+
+        // No profile section yet: one is made. Not an object: left alone.
+        for (written, expected) in [
+            ("{}", Some(json!({"profile": {"exit_type": "Crashed"}}))),
+            ("[1]", None),
+            ("not json", None),
+        ] {
+            std::fs::write(live.join("Preferences"), written).unwrap();
+            let staging = tempfile::tempdir().unwrap();
+            copy_chromium_profile(root.path(), "Default", staging.path()).unwrap();
+            let staged = std::fs::read(staging.path().join("Default").join("Preferences")).unwrap();
+            match expected {
+                Some(expected) => {
+                    assert_eq!(serde_json::from_slice::<Value>(&staged).unwrap(), expected);
+                }
+                None => assert_eq!(staged, written.as_bytes()),
+            }
+        }
+    }
+
     /// The sweep takes a staged copy only once no running desk can be using
     /// it: never one whose lock is held, never a lock file made a moment ago
     /// whose desk has yet to take it, never a copy from a desk without the
@@ -1883,6 +1965,75 @@ mod tests {
         assert_eq!(candidate.listed().unwrap().blocked, !CHROMIUM_READABLE);
         let discovery = lending::discover(vec![candidate], &lending::Gate::default());
         assert_eq!(discovery.sources.is_empty(), !CHROMIUM_READABLE);
+    }
+
+    /// The shipped read against a real Chromium, on a profile of its own (a
+    /// mock keychain, never the person's): the browser sets a session and a
+    /// persistent cookie and is QUIT cleanly, so its preferences say the
+    /// session ended; the read still gives both back. Run with
+    /// `HOTLINE_COOKIE_PIPE_BROWSER=/path/to/chromium … -- --ignored`.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "needs a Chromium binary on the host"]
+    async fn a_quit_browsers_session_cookies_are_read() {
+        let binary = std::env::var("HOTLINE_COOKIE_PIPE_BROWSER")
+            .expect("HOTLINE_COOKIE_PIPE_BROWSER names a Chromium binary");
+        let profile = tempfile::tempdir().unwrap();
+        let mut command = Command::new(&binary);
+        command
+            .args(chromium_args(profile.path(), "Default"))
+            .arg("--use-mock-keychain")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let (mut child, mut pipe) = devtools::spawn(&mut command).unwrap();
+        let set = pipe
+            .call(
+                "Storage.setCookies",
+                json!({"cookies": [
+                    {"name": "session-probe", "value": "s", "domain": "example.test", "path": "/"},
+                    {"name": "kept-probe", "value": "k", "domain": "example.test", "path": "/",
+                     "expires": unix_now() + 3600},
+                ]}),
+            )
+            .await
+            .unwrap();
+        assert!(set.is_ok(), "{set:?}");
+        pipe.call("Browser.close", json!({})).await.ok();
+        tokio::time::timeout(LAUNCH_DEADLINE, child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        let preferences: Value = serde_json::from_slice(
+            &std::fs::read(profile.path().join("Default").join("Preferences")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            preferences["profile"]["exit_type"], "Normal",
+            "quit cleanly"
+        );
+
+        let candidate = Candidate {
+            binaries: vec![PathBuf::from(&binary)],
+            ..installed(Family::Chromium, profile.path())
+        };
+        let cookies = read_chromium_with(
+            &candidate,
+            "Default",
+            &Launch {
+                extra: &["--use-mock-keychain"],
+                deadline: LAUNCH_DEADLINE,
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut names: Vec<&str> = cookies
+            .iter()
+            .filter_map(|cookie| cookie["name"].as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["kept-probe", "session-probe"]);
     }
 
     /// The pipe against a real Chromium, on an EMPTY profile of its own (a

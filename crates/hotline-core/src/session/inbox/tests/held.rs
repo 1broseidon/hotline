@@ -573,13 +573,7 @@ async fn the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_an
         "no footing recorded"
     );
     until("the card is raised again in the new words", || {
-        room.tape("ada").into_iter().any(|event| {
-            event["requestId"] == request
-                && event.get("decision").is_none()
-                && event["title"]
-                    .as_str()
-                    .is_some_and(|title| title.contains("Bob runs on Claude Code"))
-        })
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
     })
     .await;
     assert_eq!(held_for_bob(&room).len(), 1);
@@ -596,15 +590,62 @@ async fn the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_an
     }
     room.reattach("bob").await.unwrap();
     until("the card says Codex", || {
-        room.tape("ada").into_iter().any(|event| {
-            event["requestId"] == request
-                && event.get("decision").is_none()
-                && event["title"]
-                    .as_str()
-                    .is_some_and(|title| title.contains("Bob runs on Codex"))
-        })
+        open_card_saying(&room, "Bob runs on Codex").is_some()
     })
     .await;
+}
+
+/// The card up on Ada's tape whose words say `words`, by request id.
+fn open_card_saying(room: &Room, words: &str) -> Option<String> {
+    room.tape("ada")
+        .into_iter()
+        .filter(|event| event["kind"] == "permission" && event.get("decision").is_none())
+        .find(|event| {
+            event["title"]
+                .as_str()
+                .is_some_and(|title| title.contains(words))
+        })
+        .and_then(|event| event["requestId"].as_str().map(str::to_string))
+}
+
+/// Raised again in new words, the card is a new card: an Always pressed on
+/// the old words after that moment records nothing, on either footing, and
+/// the new card still waits with the item behind it. A card that comes
+/// down and goes up on the same footing keeps its id
+/// (`a_lease_that_ends_raises_the_card_again_and_keeps_the_item`).
+#[tokio::test]
+async fn an_answer_on_the_old_words_after_the_card_is_raised_again_records_nothing() {
+    let room = up("held-late-answer");
+    let _send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    let policy = room.policy_update_lock();
+    {
+        let _held = policy.lock().await;
+        room.invalidate("bob").unwrap();
+        let mut bob = room.persona("bob").unwrap();
+        bob.backend_id = "claude-acp".into();
+        crate::room::append_persona(&room.log, &bob).unwrap();
+    }
+    room.reattach("bob").await.unwrap();
+    until("the card is raised again in the new words", || {
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
+    })
+    .await;
+    let raised = open_card_saying(&room, "Bob runs on Claude Code").unwrap();
+    assert_ne!(raised, request, "a new card for the new words");
+
+    let refused = room
+        .answer_permission("ada", &request, "allow_always")
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no longer waiting"), "{refused}");
+    let room_stream = room.log.load(&crate::log::StreamId::Room);
+    assert!(
+        crate::session::consent::always_for(&room_stream, &room.persona("bob").unwrap()).is_empty(),
+        "no footing recorded"
+    );
+    assert!(still_up(&room, &raised), "the new card still waits");
+    assert_eq!(held_for_bob(&room).len(), 1);
 }
 
 /// A held item expires three days after it was sent: closed as expired,

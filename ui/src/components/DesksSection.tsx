@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { forgetDesk } from "../native";
 import { useDesks, type Desk } from "../desks";
-import { linkDesk, linkWords, unlinkDesk, useDeskLinks } from "../deskLinks";
+import { linkDesk, linkWords, takeMessages, unlinkDesk, useDeskLinks } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { PlusIcon } from "../icons";
 import { Refusal } from "../ui/Refusal";
@@ -52,7 +52,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 					{desks.map((desk) => {
 						const link = linkOf(desk);
 						const asking = confirming?.deskId === desk.id ? confirming.action : null;
-						return (
+						return [
 							<div key={desk.id} className="group-row">
 								<span className="group-row-text min-w-0">
 									<span className="group-row-title">{desk.name}</span>
@@ -98,12 +98,14 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 											</button>
 										</span>
 									))}
-							</div>
-						);
+							</div>,
+							link !== undefined && <MessagesRow key={`${desk.id}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
+						];
 					})}
-					{elsewhere.map((link) => (
-						<LinkRow key={link.deskId} link={link} busy={linking === link.deskId} onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))} />
-					))}
+					{elsewhere.map((link) => [
+						<LinkRow key={link.deskId} link={link} busy={linking === link.deskId} onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))} />,
+						<MessagesRow key={`${link.deskId}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
+					])}
 				</div>
 				<p className="group-hint">
 					Linked desks' teammates see each other and message each other the way teammates on one desk do, each
@@ -114,6 +116,31 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 			</section>
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
+	);
+}
+
+/**
+ * The person's switch for one link: whether its teammates' messages reach
+ * this desk's teammates. Off turns them away and keeps what already waits,
+ * and every Always.
+ */
+function MessagesRow({ link, onSet }: { link: DeskLink; onSet(on: boolean): void }) {
+	return (
+		<label className="group-row group-row-choice">
+			<span className="group-row-text min-w-0">
+				<span className="group-row-title">Take messages from {link.name}</span>
+				{!link.takesMessages && <span className="group-row-detail">Turned away for now; waiting ones stay</span>}
+			</span>
+			<input
+				type="checkbox"
+				role="switch"
+				className="switch"
+				aria-label={`Take messages from ${link.name}`}
+				aria-checked={link.takesMessages}
+				checked={link.takesMessages}
+				onChange={(event) => onSet(event.target.checked)}
+			/>
+		</label>
 	);
 }
 

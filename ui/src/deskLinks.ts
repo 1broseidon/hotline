@@ -87,6 +87,18 @@ export async function unlinkDesk(deskId: string): Promise<void> {
 	await readDeskLinks();
 }
 
+/**
+ * The person's switch for a link: whether this computer's desk takes the
+ * other desk's teammates' messages. Off turns each one away and keeps what
+ * waits; on again, it applies.
+ */
+export async function takeMessages(deskId: string, on: boolean): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	await wire.command("desks.take_messages", { deskId, on });
+	await readDeskLinks();
+}
+
 /** How a link is doing, in a few words for a menu or a row. */
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/hotline-desktop-phone.webp" alt="Hotline on desktop and phone: a room of agents at work, with Toad thinking on both" width="100%">
+  <img src="assets/hotline-desktop-phone.webp" alt="Hotline on desktop and phone: Goldie hands Kit fixes for a coffee roaster's page, with the same conversation on the phone" width="100%">
 </p>
 
 Most AI coding tools give you one chat, with one assistant, welded to one

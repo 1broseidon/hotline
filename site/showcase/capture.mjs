@@ -3,6 +3,8 @@
 //
 //   node capture.mjs [--room DIR] [--hotline BIN] [--ui URL] [--only NAME,NAME]
 //   node capture.mjs frame IMAGE OUT [--title TITLE]
+//   node capture.mjs serve [--room DIR] [--hotline BIN]
+//   node capture.mjs compose [OUT] [--page HTML] [--width PX]
 //
 // The first form takes every shot in shots.json (`--only` names the ones to retake, by
 // their file's name without its extension). It never opens the room it is
@@ -16,6 +18,11 @@
 //
 // The second form frames an image that already exists, such as a still of a
 // teammate's computer, in a window with a title bar.
+//
+// The third makes the same cut copy and keeps its desk up until it is stopped
+// (Ctrl-C), for a capture this script does not take, such as a phone paired to
+// the copy: it says where the copy's room is, so `hotline pair --json --data`
+// can invite the phone, then stops the desk and removes the copy on the way out.
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -124,7 +131,7 @@ async function serve(hotline, room) {
 		if (desk.exitCode !== null) break;
 		if (fs.existsSync(doorFile)) {
 			try {
-				return { desk, door: JSON.parse(fs.readFileSync(doorFile, "utf8")) };
+				return { desk, port, door: JSON.parse(fs.readFileSync(doorFile, "utf8")) };
 			} catch {
 				// The core is still writing it.
 			}
@@ -306,6 +313,16 @@ async function shoot(browser, ui, door, roster, shot) {
 		else await (step.text ? page.getByText(step.text, { exact: true }) : page.locator(step.selector)).first().click();
 		await page.waitForTimeout(1500);
 	}
+	// A pane opened beside the tape narrows it, and the line seated at its top moves, either way: the
+	// tape goes back to its end and the line is climbed to again.
+	if (shot.top && shot.clicks) {
+		await page.evaluate(() => {
+			const tapes = [...document.querySelectorAll(".scroller")].sort((a, b) => b.scrollHeight - a.scrollHeight);
+			tapes[0].scrollTop = tapes[0].scrollHeight;
+		});
+		await page.waitForTimeout(800);
+		await seatTop();
+	}
 	// It shows only because the tape is scrolled back; the mouse goes where it hovers nothing. A shot
 	// may hide more by name: a key whose content the copy cannot load, such as a model whose
 	// provider key stayed in the room's vault.
@@ -415,12 +432,63 @@ function imageSize(file) {
 	throw new Error(`${file} is not a PNG; convert it first (dwebp in.webp -o in.png).`);
 }
 
+// A provider named in `keys` gets a placeholder key in the copy, so the window names its
+// models from the bundled catalogue (a teammate's chip reads "Grok 4.7 · High") where the
+// room's real key stayed in its vault. Nothing runs on it: no session is started here.
+// A desk that asks the provider about a key refuses the placeholder; the shots go on
+// without it, and a chip names that provider's model by its id.
+function placeholderKeys(hotline, room, keys) {
+	for (const providerId of keys) {
+		try {
+			execFileSync(hotline, ["wire", "credential.create", "--data", room], { input: JSON.stringify({ providerId, label: providerId, secret: "placeholder" }), stdio: ["pipe", "ignore", "ignore"] });
+		} catch {
+			console.warn(`the desk refused a placeholder ${providerId} key; its models are named by id`);
+		}
+	}
+}
+
+async function keepServing(named) {
+	const { cut, keys = [] } = JSON.parse(fs.readFileSync(path.join(HERE, "shots.json"), "utf8"));
+	const roomSource = path.resolve(named.room ?? path.join(REPO, ".hotline-dev"));
+	const { copy, room } = copyRoom(roomSource, Date.parse(cut));
+	const hotline = path.resolve(named.hotline ?? path.join(REPO, "target/debug/hotline"));
+	const { desk, port } = await serve(hotline, room);
+	placeholderKeys(hotline, room, keys);
+	console.log(`serving the copy cut at ${cut} on https://127.0.0.1:${port}`);
+	console.log(`its room: ${room}`);
+	console.log(`pair a phone: ${hotline} pair --json --data ${room}`);
+	console.log("Ctrl-C stops the desk and removes the copy.");
+	await new Promise((resolve) => {
+		process.once("SIGINT", resolve);
+		process.once("SIGTERM", resolve);
+		desk.once("exit", resolve);
+	});
+	await stop(desk);
+	fs.rmSync(copy, { recursive: true, force: true });
+	console.log("stopped");
+}
+
 async function main() {
 	const { named, plain } = options(process.argv.slice(2));
+	if (plain[0] === "serve") return keepServing(named);
 	const browser = await chromium.launch().catch((error) => {
 		throw new Error(`No Chromium for Playwright (${error.message.split("\n")[0]}); run \`bunx playwright-core install chromium\`.`);
 	});
 	try {
+		if (plain[0] === "compose") {
+			// compose.html at a device scale of 2: the window and the phones keep their own pixels.
+			const out = path.resolve(plain[1] ?? path.join(REPO, "assets/hotline-desktop-phone.webp"));
+			const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 });
+			await page.goto(pathToFileURL(path.resolve(HERE, named.page ?? "compose.html")).href);
+			await page.waitForTimeout(1000);
+			// The picture is the page's own size, and what the page leaves clear stays clear.
+			const size = await page.evaluate(() => ({ width: document.body.offsetWidth, height: document.body.offsetHeight }));
+			await page.setViewportSize(size);
+			write(await page.screenshot({ omitBackground: true }), out, named.width ? Number(named.width) : undefined);
+			await page.close();
+			console.log(`composed ${out}`);
+			return;
+		}
 		if (plain[0] === "frame") {
 			const [, image, out] = plain;
 			const { png, width, height } = imageSize(image);
@@ -439,16 +507,11 @@ async function main() {
 		const hotline = path.resolve(named.hotline ?? path.join(REPO, "target/debug/hotline"));
 		const { desk, door } = await serve(hotline, room);
 		try {
-			// A provider named in `keys` gets a placeholder key in the copy, so the window names its
-			// models from the bundled catalogue (a teammate's chip reads "Grok 4.7 · High") where the
-			// room's real key stayed in its vault. Nothing runs on it: no session is started here.
-			for (const providerId of keys) {
-				execFileSync(hotline, ["wire", "credential.create", "--data", room], { input: JSON.stringify({ providerId, label: providerId, secret: "placeholder" }) });
-			}
+			placeholderKeys(hotline, room, keys);
 			const only = named.only ? new Set(named.only.split(",")) : null;
 			for (const shot of shots) {
 				const out = path.resolve(HERE, shot.out);
-				if (only && !only.has(path.basename(out, ".webp"))) continue;
+				if (only && !only.has(path.basename(out, path.extname(out)))) continue;
 				const framed =
 					shot.kind === "browser"
 						? await frame(browser, await shootBrowser(browser, ui, roomSource, shot), 1280, `${shot.teammate}'s browser`, 2)

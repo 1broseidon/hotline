@@ -101,6 +101,21 @@ node capture.mjs frame computer.png ../public/screens/computer-window.webp --tit
 The computer still on the page is `public/screens/computer-run.webp` from
 commit `a0312a70`.
 
+The picture at the top of the repository's README, `assets/hotline-desktop-phone.webp`,
+is `showcase/compose.html` drawn at 2x on no background, so it sits on GitHub's
+own page in light and dark: the `desktop` shot in `shots.json`, whole, with one
+phone screenshot at its corner, `phone-chat.png`, taken in the iOS simulator from
+the phone app paired to the same cut copy (`phone.png` is the team list from the
+same session, kept for other uses). `serve` keeps the copy's
+desk up for that (it prints the `hotline pair --json` command to invite the phone)
+until Ctrl-C, and `compose` draws the page:
+
+```bash
+node capture.mjs serve --room ~/path/to/room   # the cut copy, served until Ctrl-C
+node capture.mjs --only desktop                # site/showcase/desktop.png
+node capture.mjs compose                       # assets/hotline-desktop-phone.webp
+```
+
 ## Installers
 
 Both installers report an existing installation and the available version before

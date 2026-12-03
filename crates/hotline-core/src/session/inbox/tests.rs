@@ -1174,7 +1174,7 @@ async fn loop_in_puts_an_item_in_the_colleagues_inbox_whose_answer_is_heard_in_t
 }
 
 #[tokio::test]
-async fn a_linked_teammate_is_refused_and_a_teammate_cannot_send_itself() {
+async fn a_teammate_cannot_send_itself_nobody_or_nothing() {
     let (room, _) = room("inbox-refusals");
     let itself = tool(&room, "ada", "send", json!({"to": ["ada"], "title": "Me"}))
         .await

@@ -494,11 +494,11 @@ impl Witness for Heard<'_> {
                 room.fail_in_flight(session, in_flight);
                 if !session.driver.checkpoint_valid() || stop_reason == "failed" {
                     lock(&session.pending_checkpoint).take();
-                    room.write_checkpoint(super::CheckpointWrite {
-                        persona_id: session.persona_id.clone(),
-                        backend_id: session.backend_id.clone(),
-                        remember: None,
-                    });
+                    room.write_checkpoint(room.checkpoint_write(
+                        &session.persona_id,
+                        &session.backend_id,
+                        None,
+                    ));
                 } else {
                     room.checkpoint(session);
                 }

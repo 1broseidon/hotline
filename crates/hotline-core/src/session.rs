@@ -946,6 +946,11 @@ pub struct Room {
     /// A teammate's agent session ids to remember or forget, written in
     /// order, each under the policy lock ([`Room::checkpoint`]).
     checkpoints: tokio::sync::mpsc::UnboundedSender<CheckpointWrite>,
+    /// How many times each teammate's checkpoint has been set by its
+    /// chapters, a close's clear or a resume's pointing back, each under the
+    /// policy lock. A "remember" queued before one of those is dropped
+    /// ([`write_checkpoints`]): it is the closed chapter's session.
+    checkpoint_epochs: Mutex<HashMap<String, u64>>,
     /// Work holds a read lease; an installer can pause an idle room atomically.
     activity: Arc<tokio::sync::RwLock<()>>,
     /// Set once the desk is stopping for a restart: new work is refused while
@@ -1160,6 +1165,7 @@ impl Room {
             captures: Mutex::new(HashMap::new()),
             policy_updates: Arc::new(TokioMutex::new(())),
             checkpoints,
+            checkpoint_epochs: Mutex::default(),
             activity: Arc::new(tokio::sync::RwLock::new(())),
             closing: std::sync::atomic::AtomicBool::new(false),
             plans,
@@ -1561,16 +1567,50 @@ impl Room {
         let Some(session_id) = lock(&session.pending_checkpoint).take() else {
             return;
         };
-        self.write_checkpoint(CheckpointWrite {
-            persona_id: session.persona_id.clone(),
-            backend_id: session.backend_id.clone(),
-            remember: Some(session_id.clone()),
-        });
+        self.write_checkpoint(self.checkpoint_write(
+            &session.persona_id,
+            &session.backend_id,
+            Some(session_id.clone()),
+        ));
         // The marker keeps the id, which is what makes reopening this
         // chapter possible later. The persona record is what the next
         // start will find; the marker is what a resume points that record
         // back at.
         self.stamp_chapter_session(&session.persona_id, &session_id);
+    }
+
+    /// A checkpoint write for the teammate's checkpoint as its chapters
+    /// have set it now: a "remember" made here is dropped if a chapter
+    /// sets it again before the write.
+    pub(super) fn checkpoint_write(
+        &self,
+        persona_id: &str,
+        backend_id: &str,
+        remember: Option<String>,
+    ) -> CheckpointWrite {
+        CheckpointWrite {
+            persona_id: persona_id.to_string(),
+            backend_id: backend_id.to_string(),
+            remember,
+            epoch: self.checkpoint_epoch(persona_id),
+        }
+    }
+
+    fn checkpoint_epoch(&self, persona_id: &str) -> u64 {
+        lock(&self.checkpoint_epochs)
+            .get(persona_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// A chapter sets the teammate's checkpoint, by a close's clear or a
+    /// resume's pointing back; the caller holds the policy lock and writes
+    /// it next. Every "remember" queued before this is the session of the
+    /// chapter that ended, and is dropped.
+    pub(super) fn chapter_sets_checkpoint(&self, persona_id: &str) {
+        let mut epochs = lock(&self.checkpoint_epochs);
+        let epoch = epochs.entry(persona_id.to_string()).or_default();
+        *epoch = epoch.wrapping_add(1);
     }
 
     /// Queues a checkpoint write for [`write_checkpoints`].
@@ -2117,16 +2157,21 @@ impl Drop for Drawing<'_> {
 }
 
 /// One change to a teammate's remembered agent sessions: the id to
-/// remember, or none to forget the backend's.
+/// remember, or none to forget the backend's, and the teammate's checkpoint
+/// epoch when it was queued ([`Room::checkpoint_write`]).
 pub(super) struct CheckpointWrite {
     pub(super) persona_id: String,
     pub(super) backend_id: String,
     pub(super) remember: Option<String>,
+    pub(super) epoch: u64,
 }
 
 /// Writes the queued checkpoints in the order they came, each under the
 /// policy lock, so none rewrites a teammate's record between another
-/// writer's read of it and its append.
+/// writer's read of it and its append. A "remember" queued before a chapter
+/// set the checkpoint since ([`Room::chapter_sets_checkpoint`]) is dropped:
+/// written after a close's clear, it would put the closed chapter's session
+/// back for the next chapter to reopen.
 fn write_checkpoints(
     room: Weak<Room>,
     mut writes: tokio::sync::mpsc::UnboundedReceiver<CheckpointWrite>,
@@ -2138,6 +2183,13 @@ fn write_checkpoints(
             };
             let policy = room.policy_update_lock();
             let _held = policy.lock().await;
+            if write.remember.is_some() && write.epoch != room.checkpoint_epoch(&write.persona_id) {
+                eprintln!(
+                    "a session for {} was not remembered: its chapter has ended since",
+                    write.persona_id
+                );
+                continue;
+            }
             let written = match &write.remember {
                 Some(session_id) => room::checkpoint_session(
                     &room.log,

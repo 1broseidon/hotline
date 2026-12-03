@@ -4654,6 +4654,14 @@
 	.menu-pane .group-row-choice:focus-visible {
 		background: var(--fill-hover);
 	}
+	/* Reached by the keyboard, a row says so with a ring inside its fill's
+	 * corners, so it never reads as the page on screen, which is filled too.
+	 * Only once the keys are in use (main.tsx): a row the window focuses
+	 * after a click shows nothing. */
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
 	.menu-row-icon,
 	.model-page-check {
 		display: flex;

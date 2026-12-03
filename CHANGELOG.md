@@ -8,6 +8,47 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.50.3] - 2026-12-03
+
+The notes for the person using Hotline are in `docs/releases/0.50.3.md`,
+with the known limits of this release.
+
+### Fixed
+
+- Reading a Chromium browser's cookies on macOS returned nothing for every
+  site once the browser was on Chromium 158 (Brave from 1.100, Chrome 158).
+  Chromium now gives a non-default `--user-data-dir` its own cookie key
+  (`KeychainKeyProviderUserDataDirProtection`), so every row of the staged
+  copy failed to decrypt and was deleted as the store loaded. The throwaway
+  copy is launched with that feature off, on the one `--disable-features`
+  switch.
+- A large answer from the throwaway browser could stall the read on macOS
+  until it timed out: the answers channel is a FIFO, and a wait got no new
+  wake-up as it refilled. The reader reads the descriptor directly when a
+  wait goes quiet, yielding before each read so the deadline still holds
+  against a browser that never stops writing.
+- A staged copy of a cookie store could outlive the desk that made it, when
+  the desk exited in the middle of a read. Each copy holds a lock its desk
+  keeps until the read ends; a sweep at start and before each read removes
+  copies whose lock is free.
+- A browser that was quit handed over no session cookies. The staged copy's
+  preferences say the last session did not end, so they are kept; the
+  person's own file is never written.
+
+### Changed
+
+- The throwaway browser resolves no names (`--host-resolver-rules=MAP *
+  ~NOTFOUND`), so it opens no connection while it holds the jar.
+- The cookie site list offers a site only when one of its cookies is a
+  session cookie or has not expired.
+- "<Browser> has no current sign-in for <site>." replaces "This browser no
+  longer has live cookies for the site.", and a browser whose copy came
+  back empty says "Hotline couldn't read <Browser>'s cookies".
+
+### Security
+
+- DOMPurify 3.5.1, past GHSA-qm7q-q8h9-jg8q.
+
 ## [0.50.2] - 2026-12-02
 
 The notes for the person using Hotline are in `docs/releases/0.50.2.md`,

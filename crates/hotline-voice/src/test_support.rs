@@ -35,6 +35,27 @@ impl Calls {
         })
         .unwrap();
     }
+    /// The front of call `id` is saying `text` as line `line`, not kept yet.
+    pub fn test_front_says(&self, id: &str, line: &str, text: &str) {
+        self.change(id, |call| {
+            call.speech_line.update(line, text);
+            Ok(())
+        })
+        .unwrap();
+    }
+    /// Ends call `id` as a newer call's start ends a call it replaces, and
+    /// writes what the end left as the start does. Answers `None` when the
+    /// end left nothing to write, else the front's line it kept.
+    pub fn test_replace(&self, id: &str) -> Option<Option<(String, String)>> {
+        let closing = lock(&self.calls)
+            .iter_mut()
+            .find(|call| call.id == id)?
+            .end_unwritten(VoiceEndReason::Replaced)?;
+        let line = closing.line().cloned();
+        closing.detach();
+        closing.end();
+        Some(line)
+    }
     pub fn test_writer(&self, persona: &str) -> String {
         self.writer(persona)
     }

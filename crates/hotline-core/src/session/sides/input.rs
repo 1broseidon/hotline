@@ -165,7 +165,7 @@ impl Room {
                     format!("Queued work did not start: {error}"),
                 );
                 if !cancel.is_cancelled()
-                    && let Some(voice) = lock(&room.voice).upgrade()
+                    && let Some(voice) = room.calls()
                 {
                     voice.turn_ended(&persona, &origin);
                 }
@@ -438,7 +438,7 @@ impl Room {
         let dropped: Vec<Line> = lock(&side.turns).waiting.drain(..).collect();
         // A call waiting on words dropped here stops waiting, and says nothing
         // came of them.
-        if let Some(voice) = lock(&self.voice).upgrade() {
+        if let Some(voice) = self.calls() {
             for origin in dropped.iter().filter_map(|line| line.voice.as_ref()) {
                 voice.turn_ended(&side.persona_id, origin);
             }

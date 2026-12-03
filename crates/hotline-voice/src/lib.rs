@@ -903,6 +903,11 @@ pub struct Calls {
     injected: Option<Services>,
     ledger: Arc<Budget>,
     calls: Mutex<VecDeque<Call>>,
+    /// Held through the whole of a call's start, so starts happen one at a
+    /// time: a start lets go of `calls` while it writes the call's link to
+    /// the room ([`Calls::start_call`]), and no other start can come between.
+    /// Only a start takes it, and always before `calls`.
+    starting: Mutex<()>,
     narration: Arc<tokio::sync::Semaphore>,
     /// The desk's own speech models and their downloads.
     installs: Arc<Installs>,
@@ -948,6 +953,7 @@ impl Calls {
             room,
             injected,
             calls: Mutex::new(VecDeque::new()),
+            starting: Mutex::new(()),
             narration: Arc::new(tokio::sync::Semaphore::new(1)),
         })
     }

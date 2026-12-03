@@ -530,9 +530,6 @@ impl Room {
         let refused = |why| Ok(answer(LinkedLanded::Refused, Some(why)));
         let record =
             linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
-        if record.paused {
-            return refused(LinkedRefusal::Paused);
-        }
         let plain_title = crate::fence::one_line(&wire.title);
         if !linked::valid_persona_id(&wire.id)
             || !linked::valid_persona_id(&wire.from_persona_id)
@@ -543,21 +540,15 @@ impl Room {
         {
             return refused(LinkedRefusal::Invalid);
         }
-        let on_roster = self.links.roster(desk_id).is_some_and(|roster| {
-            roster
-                .iter()
-                .any(|teammate| teammate.persona_id == wire.from_persona_id)
-        });
-        if !on_roster {
-            return refused(LinkedRefusal::Sender);
-        }
         let from = linked::qualified(desk_id, &wire.from_persona_id);
         let Ok(receiver) = self.persona(&wire.to) else {
             return refused(LinkedRefusal::Receiver);
         };
         let _door = self.linked_door.lock().await;
         let _working = self.working()?;
-        // The same item sent again, its answer lost: as it stands, kept once.
+        // The same item sent again, its answer lost: as it stands, kept
+        // once, whatever has changed here since, so the two desks never
+        // disagree about whether it arrived.
         if let Some(kept) = kept::of(&self.log, &receiver.id)
             .into_iter()
             .find(|kept| kept.from == from && kept.far_id.as_deref() == Some(wire.id.as_str()))
@@ -570,6 +561,17 @@ impl Room {
                 },
                 None,
             ));
+        }
+        if record.paused {
+            return refused(LinkedRefusal::Paused);
+        }
+        let on_roster = self.links.roster(desk_id).is_some_and(|roster| {
+            roster
+                .iter()
+                .any(|teammate| teammate.persona_id == wire.from_persona_id)
+        });
+        if !on_roster {
+            return refused(LinkedRefusal::Sender);
         }
         let open_from_desk: usize = crate::room::roster(&self.log)
             .iter()

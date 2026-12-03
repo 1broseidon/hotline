@@ -579,6 +579,12 @@ async fn an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_des
     assert_eq!(landed(&first), "held");
     assert_eq!(again, first);
     assert_eq!(lous(&grizzly).len(), 1);
+    // Sent again once the person has turned messages off: still the item
+    // that is here, never a refusal the sending desk would close it on.
+    grizzly.take_messages(LAPTOP, false).unwrap();
+    let paused = deliver(&grizzly, LAPTOP, frame).await.unwrap();
+    assert_eq!(paused, first);
+    assert_eq!(lous(&grizzly).len(), 1);
 }
 
 /// 11. The same item delivered twice at once, on two threads, is kept once:

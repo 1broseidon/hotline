@@ -350,6 +350,12 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub crossing: Option<InboxCrossing>,
+    /// On an item this desk keeps for a teammate on a linked desk: when that
+    /// desk said it holds it for its person's card. From then that desk's
+    /// clock closes it, and this desk's only backstop counts from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub held_there_at: Option<i64>,
     /// What a newer Hotline wrote on the item that this build does not
     /// read, written back exactly as it was found each time the item moves
     /// here, so going back to that build finds it as it left it. Nothing

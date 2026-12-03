@@ -721,9 +721,18 @@ in a stage after text).
   where it landed: in, waiting on the person's card on that desk, refused
   with why, or, with the desk away, "Lou is on grizzly, which is asleep. It
   goes when grizzly wakes. Nothing is delivered yet; do not send it again."
-  Three days after it was sent, unsent or still held for the card there, it
-  closes as expired, with Hotline's notice, and is never sent after; a desk
-  that never comes back holds nothing here for ever. A desk that is
+  Three days after it was sent and still unsent, it closes as expired, with
+  Hotline's notice, and is never sent after; nor is it sent in the last five
+  minutes before, so it cannot land there as this desk gives up on it. Once
+  the other desk has said `held`, its clock owns the item: it expires there
+  three days after it arrived there, and its `expired` receipt closes the
+  copy here. The sending desk keeps a backstop for a desk that never comes
+  back: five days after it was told `held`, it closes its copy with a notice
+  that says only that there was no word from that desk ("No word from
+  grizzly in five days."), never that the item was not seen. Five, not
+  three, so a desk asleep or offline when its own three days ran out, or
+  whose clock runs behind, has two days to wake and send its receipt first.
+  An item already `in` there waits on that desk's receipt. A desk that is
   restarting answers `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
   proved; refused while "Take messages" is off, for a sender not on the

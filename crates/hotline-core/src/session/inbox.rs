@@ -56,7 +56,7 @@ mod wake_notice;
 pub(in crate::session) use across::CARDS_FROM_DESK_MOST;
 #[cfg(test)]
 pub(in crate::session) use across::DESK_MOST;
-pub(in crate::session) use clock::{arrived_at, expire_after};
+pub(in crate::session) use clock::{arrived_at, expire_after, held_there_backstop, send_margin};
 use delivery::Delivery;
 pub(in crate::session) use heard::{QUIET_WAKE_LINE, WAKE_LINE};
 use held::{Landed, held_key};
@@ -377,6 +377,7 @@ fn item(
         far_told: None,
         far_closed: false,
         crossing: None,
+        held_there_at: None,
         newer: serde_json::Map::new(),
         nested: serde_json::Map::new(),
     }

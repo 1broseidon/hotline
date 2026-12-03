@@ -1159,11 +1159,12 @@ async fn an_item_for_a_desk_that_is_restarting_waits_and_goes_when_it_is_back() 
     .await;
 }
 
-/// An item held for the card on a desk that never comes back closes on the
-/// sending desk three days after it was sent, with one notice, as an
-/// undelivered one does.
+/// An item held for the card on a desk that never comes back is not closed
+/// here at three days, which is that desk's to say, but at the backstop
+/// counted from when that desk said it holds it, with one notice that says
+/// only what this desk knows: no word from that desk.
 #[tokio::test]
-async fn an_item_held_on_a_desk_that_never_returns_expires_here_at_three_days() {
+async fn an_item_held_on_a_desk_that_never_returns_closes_here_at_the_backstop_with_no_word() {
     let (laptop, grizzly) = pair("held-gone");
     let channel = Channel::open(&laptop, &grizzly);
     send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
@@ -1171,17 +1172,136 @@ async fn an_item_held_on_a_desk_that_never_returns_expires_here_at_three_days() 
         .unwrap();
     assert_eq!(sent_there(&laptop)[0].crossing, Some(InboxCrossing::Held));
     channel.close(&laptop, &grizzly);
-    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    let now = crate::session::now_ms();
+    laptop
+        .inbox_due(now + crate::session::inbox::expire_after() + 1_000)
+        .await;
+    let item = sent_there(&laptop).remove(0);
+    assert_ne!(item.state, InboxState::Closed, "{:?}", item.reason);
+    let later = now + crate::session::inbox::held_there_backstop() + 1_000;
     laptop.inbox_due(later).await;
     laptop.inbox_due(later + 1_000).await;
     let item = sent_there(&laptop).remove(0);
     assert_eq!(item.state, InboxState::Closed);
     assert_eq!(item.outcome, Some(InboxOutcome::Expired));
-    let notices = kept::of(&laptop.log, "clementine")
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("No word from grizzly in five days.")
+    );
+    let notices: Vec<InboxItem> = kept::of(&laptop.log, "clementine")
         .into_iter()
         .filter(|notice| notice.notice.is_some() && notice.reply_to.as_deref() == Some(&item.id))
-        .count();
-    assert_eq!(notices, 1);
+        .collect();
+    assert_eq!(notices.len(), 1);
+    let body = &notices[0].body;
+    assert!(body.contains("no word from grizzly in five days"), "{body}");
+    assert!(!body.contains("never saw it"), "{body}");
+    assert!(!body.contains("never delivered"), "{body}");
+}
+
+/// An item delivered late, a minute short of the sender's three days, is
+/// held on the receiving desk for three days from when it arrived there:
+/// the sender's clock does not close it as never delivered meanwhile, and
+/// the person's yes there lets it in on both desks.
+#[tokio::test]
+async fn an_item_delivered_late_stays_open_on_the_sender_while_its_card_stands_there() {
+    let (laptop, grizzly) = pair("late");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Late but held")
+        .await
+        .unwrap();
+    let waiting = sent_there(&laptop).remove(0);
+    assert_eq!(waiting.crossing, Some(InboxCrossing::Waiting));
+    let after = crate::session::inbox::expire_after();
+    laptop.change_item(LOU_THERE, &waiting.id, |kept| {
+        kept.ts -= after - 60_000;
+        true
+    });
+    let _channel = Channel::open(&laptop, &grizzly);
+    laptop.forward_to(GRIZZLY);
+    until("held on grizzly", || cards(&grizzly, "lou").len() == 1).await;
+    until("the laptop knows it is held", || {
+        sent_there(&laptop)[0].crossing == Some(InboxCrossing::Held)
+    })
+    .await;
+    // Two minutes on, both clocks look.
+    let later = crate::session::now_ms() + 120_000;
+    laptop.inbox_due(later).await;
+    grizzly.inbox_due(later).await;
+    let here = sent_there(&laptop).remove(0);
+    assert_ne!(here.state, InboxState::Closed, "{:?}", here.reason);
+    assert!(
+        kept::of(&laptop.log, "clementine").is_empty(),
+        "no notice that it was never delivered"
+    );
+    assert_eq!(cards(&grizzly, "lou").len(), 1, "the card still stands");
+    let request = cards(&grizzly, "lou")[0]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    grizzly
+        .answer_permission("lou", &request, "allow")
+        .await
+        .unwrap();
+    until("in on the laptop", || {
+        sent_there(&laptop)[0].crossing == Some(InboxCrossing::In)
+    })
+    .await;
+    assert_ne!(sent_there(&laptop)[0].state, InboxState::Closed);
+}
+
+/// An item held on the receiving desk closes on the sending desk by that
+/// desk's own expiry, three days after it arrived there, not by the
+/// sender's clock.
+#[tokio::test]
+async fn a_held_item_closes_on_the_sender_by_the_receiving_desks_expiry() {
+    let (laptop, grizzly) = pair("held-expires-there");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
+        .await
+        .unwrap();
+    assert_eq!(sent_there(&laptop)[0].crossing, Some(InboxCrossing::Held));
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    laptop.inbox_due(later).await;
+    assert_ne!(sent_there(&laptop)[0].state, InboxState::Closed);
+    grizzly.inbox_due(later).await;
+    assert_eq!(lous(&grizzly)[0].outcome, Some(InboxOutcome::Expired));
+    until("closed on the laptop", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    let item = sent_there(&laptop).remove(0);
+    assert_eq!(item.outcome, Some(InboxOutcome::Expired));
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("Nobody let it in or picked it up on grizzly in three days.")
+    );
+}
+
+/// An item that waits unsent is not sent in the last minutes before the
+/// sending desk's own expiry, so it cannot land on the other desk at the
+/// moment this one gives up on it.
+#[tokio::test]
+async fn an_item_within_minutes_of_its_expiry_is_never_sent() {
+    let (laptop, grizzly) = pair("last-minutes");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Too late")
+        .await
+        .unwrap();
+    let waiting = sent_there(&laptop).remove(0);
+    let left = crate::session::inbox::send_margin() / 2;
+    laptop.change_item(LOU_THERE, &waiting.id, |kept| {
+        kept.ts -= crate::session::inbox::expire_after() - left;
+        true
+    });
+    let _channel = Channel::open(&laptop, &grizzly);
+    laptop.forward_to(GRIZZLY);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(lous(&grizzly).len(), 0, "not sent");
+    assert_eq!(
+        sent_there(&laptop)[0].crossing,
+        Some(InboxCrossing::Waiting)
+    );
 }
 
 /// A question the worker asks about work a linked desk sent it, naming the

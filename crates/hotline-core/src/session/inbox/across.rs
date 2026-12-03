@@ -12,7 +12,11 @@
 //!   said it takes items; it is started when an item is kept, when the
 //!   other desk's roster opens a channel, and by the inbox's clock. Waiting
 //!   three days unsent, an item closes as expired with Hotline's notice and
-//!   is never sent after. Nothing is parked anywhere else.
+//!   is never sent after, nor in its last minutes before. Once that desk
+//!   holds it for its card, that desk's clock closes it (three days after it
+//!   arrived there, told here by its `expired` receipt); this desk closes it
+//!   only five days after it was told `held`, having had no word. Nothing is
+//!   parked anywhere else.
 //! - **One door on the receiving desk** ([`Room::receive_linked_item`]):
 //!   the desk the channel proved, never one a frame names; refused while
 //!   the person has turned off taking items from it, for a sender not on
@@ -244,8 +248,10 @@ impl Room {
                 );
                 continue;
             }
-            // Past its three days it is the clock's to close, and is never sent.
-            if item.ts + super::expire_after() <= now_ms() {
+            // In the last minutes of its three days it is the clock's to
+            // close, and is never sent: a delivery then could land there as
+            // this desk gives up on it.
+            if item.ts + super::expire_after() - super::send_margin() <= now_ms() {
                 continue;
             }
             let delivery = LinkedDelivery::Item(self.wire_item(&item));
@@ -344,8 +350,10 @@ impl Room {
                 return false;
             }
             kept.crossing = Some(to);
-            if to == InboxCrossing::In {
-                moved(kept, InboxState::New, None, None, None);
+            match to {
+                InboxCrossing::In => moved(kept, InboxState::New, None, None, None),
+                InboxCrossing::Held => kept.held_there_at = Some(now_ms()),
+                InboxCrossing::Waiting => {}
             }
             true
         })
@@ -478,20 +486,24 @@ impl Room {
     }
 
     /// Closes as expired each item for a teammate on a linked desk that has
-    /// waited unsent for [`super::expire_after`], or held there for the
-    /// person's card that long, with Hotline's notice to its sender: it is
-    /// never sent after, and a desk that never comes back holds nothing here
-    /// for ever. That desk's own clock closes its copy of a held one at the
-    /// same three days after it arrived there.
+    /// waited unsent for [`super::expire_after`], with Hotline's notice to
+    /// its sender: it is never sent after. One held there for the person's
+    /// card is that desk's to close, three days after it arrived there, by
+    /// its `expired` receipt; this desk closes it only at
+    /// [`super::held_there_backstop`] after that desk said it holds it, with
+    /// a notice that says no word came. So a desk that never comes back
+    /// holds nothing waiting or held here for ever.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
-        let after = super::expire_after();
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
-                let unanswered = matches!(
-                    item.crossing,
-                    Some(InboxCrossing::Waiting | InboxCrossing::Held)
-                );
-                if !unanswered || item.state == InboxState::Closed || item.ts + after > now {
+                let due = match item.crossing {
+                    Some(InboxCrossing::Waiting) => item.ts + super::expire_after(),
+                    Some(InboxCrossing::Held) => {
+                        item.held_there_at.unwrap_or(item.ts) + super::held_there_backstop()
+                    }
+                    Some(InboxCrossing::In) | None => continue,
+                };
+                if item.state == InboxState::Closed || due > now {
                     continue;
                 }
                 let held = item.crossing == Some(InboxCrossing::Held);
@@ -503,7 +515,7 @@ impl Room {
                         return false;
                     }
                     let why = if held {
-                        format!("Not allowed by the person on {desk} in three days.")
+                        format!("No word from {desk} in five days.")
                     } else {
                         format!("{desk} was not reached in three days.")
                     };
@@ -526,7 +538,9 @@ impl Room {
     }
 
     /// Hotline's notice to the sender of an item its linked desk was never
-    /// reached for: one item in its inbox that answers it and wants nothing.
+    /// reached for, or that desk held and then said nothing more of: one
+    /// item in its inbox that answers it and wants nothing. It says only
+    /// what this desk knows.
     fn notify_unsent(
         self: &Arc<Self>,
         expired: &InboxItem,
@@ -541,22 +555,30 @@ impl Room {
             return Ok(());
         };
         let name = crate::session::links::shown(&receiver);
-        let why = if held {
-            format!(
-                "it waited three days for the person on {desk} to allow it on their card, and {name} never saw it"
+        let title = crate::fence::quoted(&expired.title);
+        let (said, heading) = if held {
+            (
+                format!(
+                    "Your item {title} to {name} was held on {desk} for the person there to allow, and there has been no word from {desk} in five days. Hotline closed it here."
+                ),
+                "No word",
             )
         } else {
-            format!("{desk} was not reached in three days")
+            (
+                format!(
+                    "Your item {title} to {name} was never delivered: {desk} was not reached in three days. Hotline closed it here, and it will not be sent again."
+                ),
+                "Not delivered",
+            )
         };
         let body = format!(
-            "This is Hotline's notice, not {name}'s words. Your item {} to {name} was never delivered: {why}. Hotline closed it here, and it will not be sent again. Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know.",
-            crate::fence::quoted(&expired.title)
+            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know."
         );
         let mut notice = super::item(
             &receiver,
             &ThreadId::dm(&expired.from),
             &expired.from,
-            title_of(&format!("Not delivered: {}", expired.title))?,
+            title_of(&format!("{heading}: {}", expired.title))?,
             body,
             InboxWants::Nothing,
         );

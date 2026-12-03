@@ -1552,7 +1552,10 @@ apply because they are the same code; there is no second door.
 The sending desk holds the mail. An item for a linked teammate is kept here
 as the sender's own sent item, `waiting` until the other desk answers, then
 `held` there or `in`; it goes the moment both desks are up, and closes as
-expired, with Hotline's notice, three days unsent. The relay and any server
+expired, with Hotline's notice, three days unsent (never sent in its last
+five minutes). Once held there, the other desk's clock owns it: three days
+after it arrived there it expires, and its receipt closes the copy here; this
+desk closes it only after five days with no word. The relay and any server
 hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
 later receipts), which this desk words itself. Each link has a switch on each
 desk, "Take messages": off refuses items from that desk at the door, takes

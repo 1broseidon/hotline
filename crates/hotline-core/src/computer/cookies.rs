@@ -980,6 +980,11 @@ impl Drop for Launched {
 const DISABLED_FEATURES: &str =
     "--disable-features=Translate,KeychainKeyProviderUserDataDirProtection";
 
+/// Every host name fails to resolve in the throwaway instance, so it opens no
+/// connection while it holds the person's decrypted jar.
+#[cfg(unix)]
+const NO_NETWORK: &str = "--host-resolver-rules=MAP * ~NOTFOUND";
+
 /// How the throwaway instance is launched: headless on the staged copy, with
 /// DevTools on the pipe only. No `--remote-debugging-port`, so nothing on the
 /// machine can connect to it, and so no `--remote-allow-origins` either.
@@ -1000,6 +1005,11 @@ fn chromium_args(staging: &Path, profile_id: &str) -> Vec<std::ffi::OsString> {
             "--disable-gpu",
             "--disable-sync",
             "--disable-background-networking",
+            // No name resolves, so the instance holding the decrypted jar
+            // reaches no network at all: Brave's updater, component and
+            // usage-ping requests went out despite the switch above. The jar
+            // is read from the store and needs none.
+            NO_NETWORK,
             DISABLED_FEATURES,
             "--no-sandbox",
             "about:blank",
@@ -1782,6 +1792,24 @@ mod tests {
                 assert_eq!(read, Ok(Vec::new()));
             }
         }
+    }
+
+    /// The instance holding the decrypted jar reaches no network: every
+    /// name fails to resolve. `--disable-background-networking` alone did not
+    /// stop Brave's updater, component and usage-ping requests.
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_is_read_with_no_name_resolving() {
+        let arguments: Vec<String> = chromium_args(Path::new("/staging"), "Default")
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        let rules: Vec<&String> = arguments
+            .iter()
+            .filter(|arg| arg.starts_with("--host-resolver-rules="))
+            .collect();
+        assert_eq!(rules, ["--host-resolver-rules=MAP * ~NOTFOUND"]);
+        assert!(!arguments.iter().any(|arg| arg.starts_with("--proxy")));
     }
 
     /// A browser that was quit wrote `exit_type: Normal`, and would drop

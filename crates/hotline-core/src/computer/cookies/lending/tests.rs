@@ -20,7 +20,8 @@ pub(crate) fn fixture(root: &Path, firefox: bool) -> Source {
     } else {
         // No encryption key or even value column exists: discovery can only
         // succeed by reading hosts. The binary is deliberately unlaunchable.
-        "CREATE TABLE cookies (host_key TEXT); INSERT INTO cookies VALUES ('.porkbun.com'), ('account.porkbun.com'), ('unrelated.com');"
+        // Every cookie is persistent and expires in the year 4000.
+        "CREATE TABLE cookies (host_key TEXT, is_persistent INTEGER, expires_utc INTEGER); INSERT INTO cookies VALUES ('.porkbun.com', 1, 75000000000000000), ('account.porkbun.com', 1, 75000000000000000), ('unrelated.com', 1, 75000000000000000);"
     }).unwrap();
     if firefox {
         std::fs::write(
@@ -169,6 +170,40 @@ fn detection_reads_chromium_and_firefox_host_columns_without_launch_or_keychain(
     }
 }
 
+/// The site list offers only what a read would give: a site with a session
+/// cookie or one not yet expired. A site whose every cookie has expired is
+/// not offered, for Chromium and Firefox alike.
+#[test]
+fn a_site_whose_cookies_have_all_expired_is_not_offered() {
+    let root = tempfile::tempdir().unwrap();
+    for firefox in [false, true] {
+        let source = fixture(root.path(), firefox);
+        let store = source.candidate.root.join("Default").join(if firefox {
+            "cookies.sqlite"
+        } else {
+            "Cookies"
+        });
+        let db = rusqlite::Connection::open(store).unwrap();
+        db.execute_batch(if firefox {
+            "INSERT INTO moz_cookies VALUES ('stale.com','old','x','/',1000000000,1,1,1), ('.mixed.com','old','x','/',1000000000,1,1,1), ('mixed.com','live','x','/',75000000000,1,1,1);"
+        } else {
+            // 13000000000000000 is 2012; 0 is a session cookie's expiry.
+            "INSERT INTO cookies VALUES ('.stale.com', 1, 13000000000000000), ('.session-only.com', 0, 0), ('.mixed.com', 1, 13000000000000000), ('mixed.com', 1, 75000000000000000);"
+        })
+        .unwrap();
+        drop(db);
+
+        let sites = source.sites().unwrap();
+
+        assert!(!sites.contains("stale.com"), "{sites:?}");
+        assert!(sites.contains("mixed.com"), "{sites:?}");
+        assert!(sites.contains("porkbun.com"), "{sites:?}");
+        if !firefox {
+            assert!(sites.contains("session-only.com"), "{sites:?}");
+        }
+    }
+}
+
 #[test]
 fn only_the_registrable_site_and_its_subdomains_can_be_lent() {
     assert_eq!(
@@ -228,6 +263,51 @@ async fn discovery_never_launches_or_calls_the_browser_keychain_until_use() {
     );
     assert_eq!(result.len(), 1);
     assert_eq!(result[0]["value"], "fake-keychain-cookie");
+}
+
+/// A browser that gives back none of the live cookies its store holds threw
+/// its copy away: the share hears that the browser can't be read, worded as
+/// the read words it, not that its access needs checking.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_browser_that_will_not_read_its_copy_is_said_to_be_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut source = fixture(root.path(), false);
+    let fake = super::super::tests::FakeChromium::new(
+        root.path(),
+        &json!({"id":1,"result":{"cookies":[]}}),
+    );
+    source.candidate.binaries = vec![fake.binary.clone()];
+
+    let read = source.read("porkbun.com").await;
+
+    assert_eq!(read, Err(super::super::unreadable_now("Brave")));
+}
+
+/// Only a host that refuses the desk the browser's files is answered with
+/// the access wording.
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_refused_browser_is_told_to_check_its_access() {
+    let root = tempfile::tempdir().unwrap();
+    for firefox in [false, true] {
+        let browser = RefusingBrowser::new(root.path(), firefox);
+        let source = Source {
+            candidate: browser.candidate.clone(),
+            profile: BrowserProfile {
+                id: "Default".into(),
+                name: "Default".into(),
+            },
+            gate: Gate::default(),
+        };
+
+        let read = source.read("porkbun.com").await;
+
+        assert_eq!(
+            read,
+            Err("Could not read this browser's cookies. Check its access on the desk, then try again.".into())
+        );
+    }
 }
 
 /// Names in the temp dir a cookie read stages: the profile copy and, on

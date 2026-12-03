@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support · Hotline</title>
+<meta name="description" content="How to get help with Hotline and Hotline for iPhone: pairing, reaching your desk away from home, notifications, calls, and reporting a security problem.">
+<link rel="canonical" href="https://hotline.dev/support/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#06080b">
+<meta name="color-scheme" content="dark">
+<link rel="preload" href="/fonts/ibm-plex-sans-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/page.css?v=20261105k">
+<link rel="stylesheet" href="/doc.css?v=20261203a">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="mast">
+  <div class="mast-in container">
+    <a class="brand" href="/" aria-label="Hotline"><svg class="toad toad--mast" viewBox="4 19.5 56 28.5" aria-hidden="true"><g class="g-all"><g class="g-body"><rect x="4" y="30" width="56" height="18" rx="6"/></g><g class="g-eyeL"><circle cx="20" cy="30" r="10.5"/></g><g class="g-eyeR"><circle cx="44" cy="30" r="10.5"/></g><g class="g-pupils"><rect x="14.5" y="28" width="11" height="4" rx="2"/><rect x="38.5" y="28" width="11" height="4" rx="2"/></g></g></svg><span class="brand-word">hotline</span></a>
+    <nav class="mast-nav" aria-label="Site">
+      <div class="mast-links">
+        <a href="/docs/">Docs</a>
+        <a class="gh" href="https://github.com/1broseidon/hotline" aria-label="Hotline on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="doc">
+
+<section class="doc-head container" aria-labelledby="support-h">
+  <div class="grid">
+    <h1 id="support-h" class="col-l">Support</h1>
+    <div class="col-r">
+      <p class="sec-p">Help with the Hotline desktop app, the server and Hotline for iPhone.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section container" aria-labelledby="help-h">
+  <div class="grid">
+    <h2 id="help-h" class="col-l">Get help</h2>
+    <div class="col-r prose">
+      <ul>
+        <li><a href="/docs/">The docs</a> cover setup and every feature. <a href="/docs/phone/">Hotline on your phone</a> covers the iPhone app.</li>
+        <li><a href="https://github.com/1broseidon/hotline/issues">GitHub issues</a>: search for your problem, or open a new issue with the versions you run (desk and phone) and what you saw. On the desk, attach <code>logs/hotline.log</code> from the data folder. Issues are public, so leave out keys and anything private.</li>
+        <li>Email: <a href="mailto:support@hotline.dev">support@hotline.dev</a>.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="section container" aria-labelledby="phone-h">
+  <div class="grid">
+    <h2 id="phone-h" class="col-l">Common questions about the iPhone app</h2>
+    <div class="col-r prose">
+      <h3>How do I pair my phone?</h3>
+      <p>In Hotline on your computer, open Settings → Remote, turn on <strong>Remote access</strong> and press <strong>Link a phone</strong>. Scan the QR code with the phone. The code expires after two minutes and works for one phone, so press <strong>Link a phone</strong> again if it runs out. The phone must be able to reach the computer: the same Wi-Fi, your VPN, or a relay. For a server, run <code>hotline pair</code> there instead. <a href="/docs/phone/pair/">Link a desk</a></p>
+      <h3>I can’t reach my desk away from home</h3>
+      <p>At home the phone reaches your computer over Wi-Fi. Anywhere else it needs another way in: put the computer and the phone on the same VPN (Tailscale, for example), then restart Hotline on the computer; or choose a Hotline server under Settings → Remote → Relay on the computer. Afterwards, open the app once while you’re home so it learns the new way in. <a href="/docs/phone/away/">Use it away from home</a></p>
+      <h3>Notifications don’t arrive</h3>
+      <p>Allow notifications for Hotline in the iPhone’s Settings (Settings → Notifications in the app opens them). The phone stays quiet on purpose while you are using Hotline at your computer, and for the conversation already open on the phone. Your desk sends each notification, so it has to be running and online. <a href="/docs/phone/notifications/">Notifications</a></p>
+      <h3>I can’t call a teammate</h3>
+      <p>Calls need the phone connected to a desk you own, with calls switched on there: on the computer, Settings → Voice → Calls → Model must not be Off. To use the iPhone’s call screen and your car’s controls instead of the Dynamic Island, turn on <strong>Show calls as phone calls</strong> in the app’s Settings. Dictation on the phone uses on-device speech, so it appears only when your iPhone can recognize its language on the device. <a href="/docs/use/voice/">Calls and dictation</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="section container" aria-labelledby="security-h">
+  <div class="grid">
+    <h2 id="security-h" class="col-l">Report a security problem</h2>
+    <div class="col-r prose">
+      <p>Please report it privately, not in a public issue. On the repository’s Security tab, press <a href="https://github.com/1broseidon/hotline/security/advisories/new">Report a vulnerability</a> and say what you found, how to reproduce it, and which version you ran. <a href="https://github.com/1broseidon/hotline/blob/main/SECURITY.md">SECURITY.md</a> lists what is in scope.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section container" aria-labelledby="privacy-h">
+  <div class="grid">
+    <h2 id="privacy-h" class="col-l">Privacy</h2>
+    <div class="col-r prose">
+      <p>There is no Hotline account, and your conversations stay on your own computer. The <a href="/privacy/">privacy policy</a> lists what does leave your devices.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="foot-in container">
+    <a class="brand brand--foot" href="/" aria-label="Hotline"><svg viewBox="4 19.5 56 28.5" aria-hidden="true"><g class="f-body"><rect x="4" y="30" width="56" height="18" rx="6"/><circle cx="20" cy="30" r="10.5"/><circle cx="44" cy="30" r="10.5"/></g><g class="f-pupils"><rect x="14.5" y="28" width="11" height="4" rx="2"/><rect x="38.5" y="28" width="11" height="4" rx="2"/></g></svg><span>hotline</span></a>
+    <nav class="foot-nav" aria-label="Footer">
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/1broseidon/hotline">GitHub</a>
+      <a href="https://github.com/1broseidon/hotline/releases/latest">Releases</a>
+      <a href="/docs/server/">Server</a>
+      <a href="https://testflight.apple.com/join/wwK11AS7">iPhone beta</a>
+      <a href="https://github.com/1broseidon/hotline/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/1broseidon/hotline/blob/main/LICENSE-MIT">License</a>
+      <a href="/support/" aria-current="page">Support</a>
+      <a href="/privacy/">Privacy</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

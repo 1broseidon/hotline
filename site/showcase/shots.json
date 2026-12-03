@@ -139,6 +139,18 @@
         "top": 40,
         "height": 326
       }
+    },
+    {
+      "out": "desktop.png",
+      "teammate": "Goldie",
+      "window": [
+        1100,
+        800
+      ],
+      "fromEnd": 0,
+      "voice": true,
+      "top": "Yes, hand Kit",
+      "above": 104
     }
   ]
 }

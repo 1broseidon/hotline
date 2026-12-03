@@ -4,8 +4,9 @@
 //! answered Allow (this request), Always (this direction, where the
 //! receiver stands: `session/consent.rs`) or Deny. A receiver on another
 //! agent sets its own access, which Hotline cannot see, so asking one
-//! raises the card too, unless the sender has the whole machine. The card
-//! stands until the person answers it: there is no deadline.
+//! raises the card too, unless the sender has the whole machine. A held
+//! inbox item's card stands until the person answers it or the item
+//! expires; a request that is no inbox item waits ten minutes.
 
 use super::*;
 use crate::session::{new_id, now_ms};
@@ -163,7 +164,23 @@ impl Room {
                 },
             );
         }
-        let Ok(decision) = waiting.answer.await else {
+        // A held item waits on its card for as long as it is held, three
+        // days at most (`inbox/clock.rs`), and at most five wait between
+        // two teammates. A request that is no inbox item has neither bound,
+        // so it waits ten minutes, as every card did before held items.
+        let answer = if item.is_some() {
+            waiting.answer.await
+        } else {
+            match tokio::time::timeout(crate::session::HUMAN_DEADLINE, waiting.answer).await {
+                Ok(answer) => answer,
+                Err(_) => {
+                    return Err("The collaboration request expired before it was answered."
+                        .to_string()
+                        .into());
+                }
+            }
+        };
+        let Ok(decision) = answer else {
             return Err(Refused::again("The collaboration request was cancelled."));
         };
         caller_capability.check().map_err(Refused::again)?;

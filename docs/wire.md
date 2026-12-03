@@ -423,7 +423,7 @@ client is served (a roster row, and the answers to `persona.create`,
 before 0.51 reads its length on every teammate; no stored record carries
 it. An answer given on a
 card whose recipient has moved since records nothing, and the card is raised
-again in the new words. The card waits for the person with no deadline. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
+again in the new words. A held inbox item's card waits for the person until the item expires at three days; a request that is no inbox item (a handoff or question, which a linked desk's teammate sends) waits ten minutes and is then refused, its card expired. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
 `personaId` and `name`, plus what the roster already knows about it: `state`
 (`idle`, `working`, `waiting` or `stopped`), the words beside its mark as
 `activity` (the roster row's, below), and `workingOn` (`title` — the open chapter's or the goal's,

@@ -786,6 +786,59 @@ async fn a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later() 
     );
 }
 
+/// A request that is no inbox item (a handoff or a question between
+/// teammates, `exchanges/handover.rs`, what a linked desk's teammate uses)
+/// waits ten minutes for the card, as before held items: then it is refused
+/// in words, not raised again, and its card is expired. Only a held item
+/// waits for days.
+#[tokio::test(start_paused = true)]
+async fn a_request_that_is_no_inbox_item_waits_ten_minutes_for_the_card() {
+    let room = up_room(
+        "no-item-deadline",
+        Fake::new(Scripted::new(answers("a1", "should not run"))),
+    );
+    let asking = {
+        let room = room.clone();
+        tokio::spawn(async move {
+            let ada = room.persona("ada").unwrap();
+            let bob = room.persona("bob").unwrap();
+            let (ada_lease, bob_lease) = (room.request_lease("ada"), room.request_lease("bob"));
+            room.authorize_collaboration(
+                &ada,
+                &bob,
+                &ada_lease,
+                &bob_lease,
+                delivery::Asked::default(),
+            )
+            .await
+        })
+    };
+    let card = collaboration_card(&room, "ada").await;
+    tokio::time::advance(
+        crate::session::HUMAN_DEADLINE.saturating_sub(std::time::Duration::from_secs(1)),
+    )
+    .await;
+    tokio::task::yield_now().await;
+    assert!(!asking.is_finished(), "still waiting a second short of it");
+
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    let refused = tokio::time::timeout(crate::test_support::PATIENCE, asking)
+        .await
+        .expect("refused at ten minutes")
+        .unwrap()
+        .unwrap_err();
+    assert!(refused.why.contains("expired"), "{refused:?}");
+    assert!(!refused.again && !refused.declined, "{refused:?}");
+    let settled = room
+        .tape("ada")
+        .into_iter()
+        .rfind(|event| event["requestId"] == card["requestId"])
+        .unwrap();
+    assert_eq!(settled["decision"], "expired");
+    assert!(lock(&room.peers.waiting).is_empty());
+    assert!(!always(&room));
+}
+
 #[tokio::test]
 async fn an_answered_collaboration_cannot_start_after_a_chapter_generation_changes() {
     let room = up_room(

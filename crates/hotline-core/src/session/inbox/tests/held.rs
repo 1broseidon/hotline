@@ -450,6 +450,25 @@ async fn a_lease_that_ends_raises_the_card_again_and_keeps_the_item() {
     assert_eq!(send.await.unwrap().unwrap()["delivery"], "Bob: in inbox");
 }
 
+/// A held item waits on its card as long as it is held, not the ten
+/// minutes a request that is no inbox item waits: past them the item is
+/// still held, the card still up, and an Allow then lets it in.
+#[tokio::test(start_paused = true)]
+async fn a_held_item_waits_on_its_card_past_ten_minutes() {
+    let room = up("held-past-ten");
+    let send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    send.await.unwrap().unwrap();
+    tokio::time::advance(crate::session::HUMAN_DEADLINE + std::time::Duration::from_secs(60)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(held_for_bob(&room).len(), 1, "still held");
+    assert!(still_up(&room, &request), "the card is still up");
+    room.answer_permission("ada", &request, "allow")
+        .await
+        .unwrap();
+    until("it lands", || held_for_bob(&room).is_empty()).await;
+}
+
 /// A second item from Ada to Bob while the card is up joins it: one card,
 /// whose Allow lets both in, and whose Deny drops both.
 #[tokio::test]

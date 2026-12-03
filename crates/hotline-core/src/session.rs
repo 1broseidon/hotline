@@ -186,8 +186,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// While a turn is running at the idle mark, look again after this long.
 const BUSY_RECHECK_MS: i64 = 10 * 60_000;
 
-/// How long a desk browser card waits for the person before it expires.
-/// A collaboration card has no deadline: it waits for the person.
+/// How long a desk browser card waits for the person before it expires,
+/// and a collaboration request that is no inbox item. A held inbox item's
+/// card waits as long as the item is held.
 pub const HUMAN_DEADLINE: Duration = Duration::from_mins(10);
 
 /// How long a `request_human` card that delivers stays up unanswered before

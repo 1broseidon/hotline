@@ -867,9 +867,10 @@ async fn read_chromium_with(
     }
     // A copy a desk left when it stopped mid-read goes before another is made.
     let base = staging_base(&candidate.confinement);
-    tokio::task::spawn_blocking(move || sweep_in(&base, std::time::SystemTime::now()))
-        .await
-        .ok();
+    sweep_within(SWEEP_DEADLINE, move || {
+        sweep_in(&base, std::time::SystemTime::now());
+    })
+    .await;
     let staging = Staging::new(&candidate.confinement).map_err(ReadError::Failed)?;
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
     let live_rows = live_chromium_rows(staging.path(), profile_id);
@@ -1066,6 +1067,11 @@ fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Resul
 /// `exit_type` is not tracked. A copy taken while the browser runs already
 /// says "Crashed". The person's own file is never written; a copy that is not
 /// a JSON object is left as it is.
+///
+/// Done every time, not only for a browser that was quit: "Crashed" also puts
+/// the launch on Chromium's after-a-crash path, which opens the command
+/// line's tabs only (`about:blank`), so the person's pinned tabs, which a
+/// normal start appends, are not opened in the copy either.
 #[cfg(unix)]
 fn keep_last_sessions_cookies(staged: &Path) {
     let Ok(text) = std::fs::read(staged) else {
@@ -1210,6 +1216,24 @@ pub(crate) fn sweep_staging() {
     }
 }
 
+/// How long a read waits for the sweep before it: one that takes longer is
+/// skipped, and the read goes on.
+#[cfg(unix)]
+const SWEEP_DEADLINE: Duration = Duration::from_secs(2);
+
+/// Runs `sweep` on a thread of its own and waits at most `deadline` for it.
+/// A sweep that is stuck (a folder that will not answer) is left to finish
+/// on its own; it holds neither the read nor a thread of the runtime's.
+#[cfg(unix)]
+async fn sweep_within(deadline: Duration, sweep: impl FnOnce() + Send + 'static) {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        sweep();
+        done.send(()).ok();
+    });
+    tokio::time::timeout(deadline, finished).await.ok();
+}
+
 /// [`sweep_staging`] over one folder, as at `now`. Returns how many copies
 /// it removed.
 #[cfg(unix)]
@@ -1261,14 +1285,21 @@ fn abandoned(
             .and_then(|at| now.duration_since(at).ok())
             .is_some_and(|since| since > age)
     };
+    // Not followed through a link, and not waited on: a FIFO planted under
+    // the lock's name would hold the open until something wrote to it.
     match std::fs::File::options()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(dir.join(STAGING_LOCK))
     {
         Ok(lock) => {
-            let made = lock.metadata().and_then(|meta| meta.modified());
-            (older_than(made, LOCK_GRACE) && lock.try_lock().is_ok()).then_some(Some(lock))
+            // A desk's lock is a plain file; anything else is not judged.
+            let Ok(lock_meta) = lock.metadata() else {
+                return None;
+            };
+            let made = lock_meta.modified();
+            (lock_meta.is_file() && older_than(made, LOCK_GRACE) && lock.try_lock().is_ok())
+                .then_some(Some(lock))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             older_than(meta.modified(), UNLOCKED_STALE).then_some(None)
@@ -1903,6 +1934,59 @@ mod tests {
         let gone = mine.path().to_path_buf();
         drop(mine);
         assert!(!gone.exists(), "a read's copy goes with it");
+    }
+
+    /// Something planted under the lock's name that is not a plain file (a
+    /// FIFO, whose open would wait for a writer) neither holds the sweep up
+    /// nor is taken for a desk's lock: the sweep goes on at once and leaves
+    /// it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_under_the_locks_name_holds_up_no_sweep() {
+        let base = tempfile::tempdir().unwrap();
+        let planted = base.path().join("hotline-cookie-planted");
+        std::fs::create_dir(&planted).unwrap();
+        let fifo = std::ffi::CString::new(
+            planted
+                .join(STAGING_LOCK)
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        // SAFETY: `fifo` is a NUL-ended path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        let (told, heard) = std::sync::mpsc::channel();
+        let swept = base.path().to_path_buf();
+        std::thread::spawn(move || {
+            told.send(sweep_in(&swept, later)).ok();
+        });
+
+        let removed = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the sweep waited on the FIFO");
+
+        assert_eq!(removed, 0);
+        assert!(planted.exists());
+    }
+
+    /// A sweep before a read that does not finish in its time is left to
+    /// finish on its own, and the read goes on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stuck_sweep_holds_a_read_up_only_for_its_deadline() {
+        let started = std::time::Instant::now();
+
+        sweep_within(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(5));
+        })
+        .await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// Why copies were left: a desk that stops mid-read (quit, restarted,

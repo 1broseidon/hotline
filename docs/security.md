@@ -4449,7 +4449,12 @@ holding any in Settings › Secrets › In Use.
   can't be read, not that the person is signed out. The staged copy's
   preferences say its last session did not end (`profile.exit_type`), so a
   browser that was quit still gives the session cookies it would keep after
-  a crash; the person's own preferences are never written. Windows
+  a crash; the person's own preferences are never written. A session cookie
+  handed over does not end when the person quits their browser: it ends when
+  the share is removed or the site ends it. The sweep opens a lock without
+  following a link or waiting on what it finds (`O_NOFOLLOW | O_NONBLOCK`),
+  counts only a plain file as a lock, and a read waits at most two seconds
+  for the sweep before it. Windows
   has no such pipe yet: there a Chromium browser is listed as one Hotline
   cannot read, saying so, and only Firefox can be shared; no port is opened
   instead.
@@ -4513,7 +4518,7 @@ holding any in Settings › Secrets › In Use.
 | A switched-off source is read by no path, even one discovered before | `session/cookie_lends/tests.rs` `a_switched_off_source_is_never_read_by_any_path` | Unix |
 | A Chromium source is read over a DevTools pipe, never a debugging port, from a copy only the person's user can open; where the pipe is not wired (Windows) a Chromium browser is listed as unreadable and no source | `computer/cookies.rs` `read_chromium_opens_no_debugging_port`, `staging_dir_is_private`, `a_chromium_browser_is_blocked_where_its_pipe_is_not_wired`; `computer/cookies/devtools.rs` `a_pipe_message_is_its_json_ended_by_one_nul_and_reads_back_however_it_is_cut`, `an_answer_of_exactly_the_limit_is_read_and_one_byte_more_is_refused`, `every_pipe_end_is_close_on_exec_from_the_call_that_opens_it` | Unix but the third |
 | Against a real Chromium on a jar of its own (never the person's), only the chosen site's cookies are kept, and a read that times out or is dropped leaves no browser process or staged copy | `computer/cookies/lending/tests.rs` `a_real_chromium_jar_gives_only_the_chosen_site_and_leaves_nothing_behind` (ignored; run by hand with `HOTLINE_COOKIE_PIPE_BROWSER`) | Unix |
-| A copy left by a desk that died mid-read goes at the next start or read; a copy in another running desk's read, or any desk's within its grace, is never taken | `computer/cookies.rs` `a_copy_left_by_a_desk_that_died_mid_read_goes_at_the_next_sweep`, `the_sweep_takes_only_copies_no_running_desk_holds` | Unix |
+| A copy left by a desk that died mid-read goes at the next start or read; a copy in another running desk's read, or any desk's within its grace, is never taken | `computer/cookies.rs` `a_copy_left_by_a_desk_that_died_mid_read_goes_at_the_next_sweep`, `the_sweep_takes_only_copies_no_running_desk_holds`, `a_fifo_under_the_locks_name_holds_up_no_sweep`, `a_stuck_sweep_holds_a_read_up_only_for_its_deadline` | Unix |
 | The copy decrypts with the browser's own key on Chromium 158 and later (macOS); the instance resolves no host name; a whole jar arrives over the pipe, and the read's deadline holds against a browser that never stops writing; a browser that gives back none of its live cookies is said to be unreadable, only a host that refuses its files is told to check access, and a site with nothing live says it has no current sign-in | `computer/cookies.rs` `the_copy_keeps_the_browsers_own_cookie_key`, `the_copy_is_read_with_no_name_resolving`, `an_empty_answer_over_live_cookies_says_the_browser_could_not_be_read`; `computer/cookies/devtools.rs` `an_answer_larger_than_a_pipe_buffer_arrives_whole`, `a_browser_that_never_stops_writing_still_meets_the_deadline`; `computer/cookies/lending/tests.rs` `a_browser_that_will_not_read_its_copy_is_said_to_be_unreadable`, `only_a_refused_browser_is_told_to_check_its_access`; `wire/tests/cookie_asks.rs` `use_cookies_from_a_browser_signed_out_since_says_it_has_no_current_sign_in` | Unix |
 | Add Cookies offers only sites with a session cookie or one not yet expired | `computer/cookies/lending/tests.rs` `a_site_whose_cookies_have_all_expired_is_not_offered` | — |
 | A quit browser's session cookies are read; only the staged copy's preferences are changed | `computer/cookies.rs` `the_staged_copy_keeps_last_sessions_session_cookies`, `a_quit_browsers_session_cookies_are_read` (ignored; run by hand with `HOTLINE_COOKIE_PIPE_BROWSER`) | Unix |

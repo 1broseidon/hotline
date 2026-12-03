@@ -746,6 +746,13 @@ in a stage after text).
   open work is a question about it: the work stays open on both desks, and
   its result, later, still closes it. An item from the worker that wants
   nothing reads as the result, as the item cannot say which it is (stage 1).
+  A result longer than an item's words may be is cut on the worker's desk to
+  what crosses, at a word, ending "[Cut here to fit one item. The whole
+  result is in the work thread it came from, on Lou's desk.]". An answer or
+  result the asking desk's door refuses (paused, full, at the brake, or for
+  any other code) is not lost silently: the worker's desk owes the item it
+  answered `closed`, so the asking desk's copy closes instead of waiting for
+  ever.
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start

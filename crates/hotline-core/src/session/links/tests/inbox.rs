@@ -1277,3 +1277,152 @@ async fn an_item_held_on_the_other_desk_is_said_to_wait_on_that_desks_card_not_o
     assert!(note.contains("do not send it again"), "{note}");
     assert_eq!(cards(&laptop, "clementine").len(), 0);
 }
+
+/// Grizzly, its Lou answering every turn with `text`, linked with the
+/// laptop.
+fn grizzly_saying(name: &str, text: &str) -> Arc<Room> {
+    desk_with(
+        name,
+        ("lou", "Lou"),
+        (LAPTOP, "laptop"),
+        false,
+        Fake::new(Scripted::turns(
+            (0..20)
+                .map(|i| {
+                    vec![
+                        Update::Message {
+                            kind: MessageKind::Agent,
+                            id: format!("lou-{i}"),
+                            text: text.to_string(),
+                        },
+                        Update::Turn {
+                            stop_reason: "end_turn".into(),
+                            usage: None,
+                        },
+                    ]
+                })
+                .collect(),
+        )),
+    )
+}
+
+/// Clementine sends Lou work, and Lou takes it into a work thread.
+async fn lou_takes_work(laptop: &Arc<Room>, grizzly: &Arc<Room>) {
+    tool(
+        laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(grizzly).len() == 1).await;
+    let taken = lous(grizzly).remove(0);
+    tool(
+        grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": taken.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+}
+
+/// A result of linked work longer than an item may be is cut on the
+/// worker's desk to what crosses, saying so, and closes the work on the
+/// asking desk as done.
+#[tokio::test]
+async fn a_long_result_of_linked_work_is_cut_to_cross_and_closes_the_work_there() {
+    let long = "word ".repeat(crate::session::TEAMMATE_MESSAGE_MAX / 4);
+    let laptop = desk(
+        "long-result-laptop",
+        ("clementine", "Clementine"),
+        (GRIZZLY, "grizzly"),
+        true,
+    );
+    let grizzly = grizzly_saying("long-result-grizzly", &long);
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    lou_takes_work(&laptop, &grizzly).await;
+    until("grizzly's item is done", || {
+        lous(&grizzly)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    until("the laptop's item is done", || {
+        sent_there(&laptop)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    let result = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .find(|item| item.from == LOU_THERE)
+        .expect("the result");
+    assert!(!result.held);
+    let chars = result.body.chars().count();
+    assert!(chars <= crate::session::TEAMMATE_MESSAGE_MAX, "{chars}");
+    assert!(
+        result.body.starts_with("word word"),
+        "{}",
+        &result.body[..40]
+    );
+    assert!(
+        result.body.trim_end().ends_with("[Cut here to fit one item. The whole result is in the work thread it came from, on Lou's desk.]"),
+        "{}",
+        &result.body[result.body.len() - 200..]
+    );
+}
+
+/// A result of linked work the asking desk's door refuses (here, the person
+/// there has turned messages off) closes the work there by a receipt, so it
+/// is not left open for ever with no result and no word.
+#[tokio::test]
+async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there() {
+    let (laptop, grizzly) = pair("refused-result");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    tool(
+        &laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(&grizzly).len() == 1).await;
+    laptop.take_messages(GRIZZLY, false).unwrap();
+    let taken = lous(&grizzly).remove(0);
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": taken.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("the result was refused", || {
+        kept::of(&grizzly.log, CLEM_THERE)
+            .iter()
+            .any(|reply| reply.state == InboxState::Closed)
+    })
+    .await;
+    assert_eq!(lous(&grizzly)[0].outcome, Some(InboxOutcome::Done));
+    until("the laptop's item is closed", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    let work = sent_there(&laptop).remove(0);
+    assert_eq!(work.outcome, Some(InboxOutcome::Noted));
+    assert!(
+        work.reason
+            .as_deref()
+            .unwrap()
+            .contains("without an answer"),
+        "{:?}",
+        work.reason
+    );
+    assert_eq!(
+        kept::of(&laptop.log, "clementine").len(),
+        0,
+        "nothing reached Clementine"
+    );
+    assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Closed));
+}

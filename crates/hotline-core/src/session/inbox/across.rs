@@ -83,6 +83,10 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
             LinkedFate::In
         };
     }
+    // Its answer or result never got through that desk's door.
+    if item.far_closed {
+        return LinkedFate::Closed;
+    }
     let reason = item.reason.as_deref().unwrap_or_default();
     match item.outcome {
         Some(InboxOutcome::Expired) => LinkedFate::Expired,
@@ -360,9 +364,30 @@ impl Room {
             LinkedLanded::Refused => {
                 let why = self.refusal_words(item, said.why, desk);
                 self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why));
+                self.answer_refused(item);
             }
             LinkedLanded::Later => {}
         }
+    }
+
+    /// An answer, or the result of work, refused at the other desk's door:
+    /// the item it answers, which that desk sent, is owed `closed` once it
+    /// is closed here, so that desk's copy closes too instead of waiting for
+    /// ever on what will not come. A question back answers nothing.
+    fn answer_refused(&self, refused: &InboxItem) {
+        if refused.wants != InboxWants::Nothing {
+            return;
+        }
+        let Some(answered) = refused.reply_to.as_deref() else {
+            return;
+        };
+        self.change_item(&refused.from, answered, |kept| {
+            if kept.from != refused.to || kept.far_id.is_none() || kept.far_closed {
+                return false;
+            }
+            kept.far_closed = true;
+            true
+        });
     }
 
     /// Why the other desk refused an item, in this desk's words.

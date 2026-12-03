@@ -338,6 +338,13 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub far_told: Option<crate::LinkedFate>,
+    /// On an item that crossed a link to this desk: its answer, or the
+    /// result of its work, was refused at the sending desk's door, so once
+    /// it is closed that desk is owed `closed` rather than `in`, and does
+    /// not wait for ever on an answer that will never come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub far_closed: bool,
     /// On an item this desk keeps for a teammate on a linked desk: how far
     /// it has got there while it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]

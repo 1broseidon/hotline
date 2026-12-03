@@ -375,6 +375,7 @@ fn item(
         offer_again: None,
         far_id: None,
         far_told: None,
+        far_closed: false,
         crossing: None,
         newer: serde_json::Map::new(),
         nested: serde_json::Map::new(),

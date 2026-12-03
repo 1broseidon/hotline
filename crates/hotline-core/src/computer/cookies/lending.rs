@@ -84,15 +84,24 @@ impl Source {
     pub(crate) fn sites(&self) -> Result<HashSet<String>, String> {
         self.open()?;
         let (_copy, connection) = self.store_copy()?;
-        let query = match self.candidate.family {
-            Family::Chromium => "SELECT DISTINCT host_key FROM cookies",
-            Family::Firefox => "SELECT DISTINCT host FROM moz_cookies",
+        // Only sites a read would give something for: a session cookie, or
+        // one not yet expired. A site whose cookies have all expired is not
+        // offered, since the read would leave every one of them behind.
+        let (query, now) = match self.candidate.family {
+            Family::Chromium => (
+                "SELECT DISTINCT host_key FROM cookies WHERE is_persistent = 0 OR expires_utc > ?1",
+                chromium_now(),
+            ),
+            Family::Firefox => (
+                "SELECT DISTINCT host FROM moz_cookies WHERE expiry <= 0 OR expiry > ?1",
+                unix_now(),
+            ),
         };
         let mut query = connection
             .prepare(query)
             .map_err(|_| "Could not read cookie sites.")?;
         let rows = query
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([now], |row| row.get::<_, String>(0))
             .map_err(|_| "Could not read cookie sites.")?;
         let mut sites = HashSet::new();
         for host in rows {

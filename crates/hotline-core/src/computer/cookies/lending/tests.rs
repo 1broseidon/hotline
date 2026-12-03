@@ -170,6 +170,40 @@ fn detection_reads_chromium_and_firefox_host_columns_without_launch_or_keychain(
     }
 }
 
+/// The site list offers only what a read would give: a site with a session
+/// cookie or one not yet expired. A site whose every cookie has expired is
+/// not offered, for Chromium and Firefox alike.
+#[test]
+fn a_site_whose_cookies_have_all_expired_is_not_offered() {
+    let root = tempfile::tempdir().unwrap();
+    for firefox in [false, true] {
+        let source = fixture(root.path(), firefox);
+        let store = source.candidate.root.join("Default").join(if firefox {
+            "cookies.sqlite"
+        } else {
+            "Cookies"
+        });
+        let db = rusqlite::Connection::open(store).unwrap();
+        db.execute_batch(if firefox {
+            "INSERT INTO moz_cookies VALUES ('stale.com','old','x','/',1000000000,1,1,1), ('.mixed.com','old','x','/',1000000000,1,1,1), ('mixed.com','live','x','/',75000000000,1,1,1);"
+        } else {
+            // 13000000000000000 is 2012; 0 is a session cookie's expiry.
+            "INSERT INTO cookies VALUES ('.stale.com', 1, 13000000000000000), ('.session-only.com', 0, 0), ('.mixed.com', 1, 13000000000000000), ('mixed.com', 1, 75000000000000000);"
+        })
+        .unwrap();
+        drop(db);
+
+        let sites = source.sites().unwrap();
+
+        assert!(!sites.contains("stale.com"), "{sites:?}");
+        assert!(sites.contains("mixed.com"), "{sites:?}");
+        assert!(sites.contains("porkbun.com"), "{sites:?}");
+        if !firefox {
+            assert!(sites.contains("session-only.com"), "{sites:?}");
+        }
+    }
+}
+
 #[test]
 fn only_the_registrable_site_and_its_subdomains_can_be_lent() {
     assert_eq!(

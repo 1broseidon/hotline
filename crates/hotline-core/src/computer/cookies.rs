@@ -459,8 +459,12 @@ fn unreadable_now(browser: &str) -> String {
 }
 
 /// Seconds between 1601-01-01 (Chromium's cookie epoch) and 1970-01-01.
-#[cfg(unix)]
 const CHROMIUM_EPOCH_OFFSET: i64 = 11_644_473_600;
+
+/// Now as a Chromium cookie store writes times: microseconds since 1601.
+fn chromium_now() -> i64 {
+    (unix_now() + CHROMIUM_EPOCH_OFFSET).saturating_mul(1_000_000)
+}
 
 /// How many persistent cookies in the staged store have not expired: rows
 /// any working browser would hand back. Counted from the copy, read-only;
@@ -482,7 +486,7 @@ fn live_chromium_rows(staging: &Path, profile_id: &str) -> u64 {
     ) else {
         return 0;
     };
-    let now = (unix_now() + CHROMIUM_EPOCH_OFFSET).saturating_mul(1_000_000);
+    let now = chromium_now();
     connection
         .query_row(
             "SELECT count(*) FROM cookies WHERE is_persistent = 1 AND expires_utc > ?1",

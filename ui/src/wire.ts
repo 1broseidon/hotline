@@ -147,6 +147,7 @@ type Results = {
 	"desks.link": DeskLink;
 	"desks.link_accept": { deskId: string; name: string };
 	"desks.unlink": null;
+	"desks.take_messages": null;
 	/** Only a linked desk's channel sends these; the window never does. */
 	"federation.roster": null;
 	"federation.deliver": null;

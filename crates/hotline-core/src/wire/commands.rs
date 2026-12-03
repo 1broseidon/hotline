@@ -259,6 +259,10 @@ pub(crate) async fn run(
             remote(parts)?.unlink(&desk_id).await?;
             Ok(Value::Null)
         }
+        Command::DesksTakeMessages { desk_id, on } => {
+            remote(parts)?.take_messages(&desk_id, on)?;
+            Ok(Value::Null)
+        }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {} => Err("Only a linked desk sends that.".into()),

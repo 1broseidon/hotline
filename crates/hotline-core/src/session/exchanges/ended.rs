@@ -36,7 +36,8 @@ impl Room {
                     ) {
                         // The thread is closed already, so this revokes the
                         // request's leases and stops nothing else.
-                        let by_person = linked::is_linked(&request.from);
+                        let by_person =
+                            linked::is_linked(&request.from) && request.items.is_empty();
                         let reply = if by_person { text.as_str() } else { ENDED };
                         changed |= self.end_request(
                             request,

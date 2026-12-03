@@ -359,9 +359,13 @@ impl Room {
                         ..Wired::words(timed(now_ms(), &self.finished_line(&finished)))
                     }
                 };
+                // Another desk's item is never steered into a turn in
+                // flight: it is heard at the next turn's start.
                 let fresh: Vec<&InboxItem> = waiting
                     .iter()
-                    .filter(|item| item.state == InboxState::New)
+                    .filter(|item| {
+                        item.state == InboxState::New && !crate::linked::is_linked(&item.from)
+                    })
                     .collect();
                 let notice = (!fresh.is_empty()).then(|| self.notice(&fresh));
                 let mut noticed = false;
@@ -670,19 +674,15 @@ impl Room {
     /// Each item `persona_id` sent whose news is heard in `thread` and that
     /// has moved since its sender was last told.
     fn sent_untold(&self, persona_id: &str, thread: &ThreadId) -> Vec<InboxItem> {
-        let roster = crate::room::roster(&self.log);
-        kept::sent_by(
-            &self.log,
-            persona_id,
-            roster.iter().map(|persona| persona.id.as_str()),
-        )
-        .into_iter()
-        .filter(|item| {
-            let told = usize::try_from(item.sender_told).unwrap_or(usize::MAX);
-            item.receipts.len() > told
-                && live_or_main(self, Some(&item.from_thread), &item.from, item.ts) == *thread
-        })
-        .collect()
+        let ids = super::kept_ids(&self.log);
+        kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str))
+            .into_iter()
+            .filter(|item| {
+                let told = usize::try_from(item.sender_told).unwrap_or(usize::MAX);
+                item.receipts.len() > told
+                    && live_or_main(self, Some(&item.from_thread), &item.from, item.ts) == *thread
+            })
+            .collect()
     }
 
     /// Each item `persona_id` sent whose news is heard in `thread` and that

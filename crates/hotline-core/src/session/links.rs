@@ -7,10 +7,11 @@
 //! no tools and no standing grant of its own here.
 //!
 //! Teammates reach each other through their inbox (`session/inbox.rs`),
-//! which does not cross a link yet: `send` refuses a linked teammate, and a
-//! message or an aside a linked desk sends here is refused at the door. What
-//! still crosses is the roster, and the answer to a request an older version
-//! forwarded before the inbox.
+//! across a link too (`inbox/across.rs`): an item and a receipt cross as
+//! `federation.deliver` kinds. A request or an aside a linked desk sends
+//! here is refused at the door, so nothing from a linked desk waits on a
+//! card but an inbox item. What else crosses is the roster, and the answer
+//! to a request an older version forwarded before the inbox.
 
 use super::{Room, lock};
 use crate::contract::Persona;
@@ -23,8 +24,9 @@ use std::sync::Arc;
 /// The most of an answer that crosses back over a link, in characters and
 /// in bytes as JSON escapes it, so its frame fits in the link's 1 MiB.
 const REPLY_MAX: usize = 200_000;
-/// What a linked desk is told when it sends this desk a message or an aside.
-const INBOX_ONLY: &str = "This desk's teammates are reached through their inbox, which does not cross a link yet: nothing was delivered.";
+/// What a linked desk is told when it sends this desk a request or an aside.
+const INBOX_ONLY: &str =
+    "This desk's teammates are reached through their inbox, by an item: nothing was delivered.";
 const REPLY_BYTES: usize = 768 * 1024;
 
 /// An answer cut to what crosses a link, on the side that sends it as on the
@@ -177,6 +179,8 @@ impl Room {
                 name: teammate.name.clone(),
             })
             .collect();
+        // The first roster on a channel opens it for what waits to cross.
+        let opened = self.links.roster(desk_id).is_none();
         if self.links.names_to_write(desk_id, &known) {
             linked::update(&self.log, desk_id, |record| {
                 let moved = record.teammates != known;
@@ -186,6 +190,9 @@ impl Room {
             self.links.names_written(desk_id, known);
         }
         self.links.set_roster(desk_id, teammates, features);
+        if opened && let Some(room) = self.this() {
+            room.forward_to(desk_id);
+        }
         Ok(())
     }
 
@@ -274,13 +281,13 @@ impl Room {
         }
     }
 
-    /// A linked desk's frame for the exchange queue: a request for one of
-    /// this desk's teammates, the answer to one of theirs, or an aside. A
-    /// request and an aside are refused: this desk's teammates are reached
-    /// through their inbox, which does not cross a link yet
-    /// (`docs/design/agent-inbox.md`). The answer to a request this desk
-    /// sent before the inbox is still settled.
-    pub(crate) fn federation_deliver(
+    /// A linked desk's delivery: an item for one of this desk's teammates'
+    /// inboxes, a receipt for an item this desk sent there, or the answer
+    /// to a request this desk sent before the inbox, which is still
+    /// settled. A request and an aside are refused: this desk's teammates
+    /// are reached through their inbox (`docs/design/agent-inbox.md`), and
+    /// nothing a linked desk sends waits on a card here but an item.
+    pub(crate) async fn federation_deliver(
         self: &Arc<Self>,
         desk_id: &str,
         delivery: LinkedDelivery,
@@ -290,6 +297,8 @@ impl Room {
             LinkedDelivery::Request { .. } | LinkedDelivery::Aside { .. } => {
                 Err(INBOX_ONLY.to_string())
             }
+            LinkedDelivery::Item(item) => self.receive_linked_item(desk_id, item).await,
+            LinkedDelivery::Receipt(receipt) => self.linked_receipt(desk_id, &receipt),
             LinkedDelivery::Result {
                 request_id,
                 reply,
@@ -365,6 +374,7 @@ impl Room {
             .as_ref()
             .map_or("another desk", |record| record.name.as_str());
         self.stop_linked_exchanges(desk_id, name);
+        self.close_linked_inbox(desk_id, name);
         if record.is_some() {
             linked::remove(&self.log, desk_id)?;
         }

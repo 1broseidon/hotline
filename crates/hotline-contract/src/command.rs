@@ -250,6 +250,11 @@ pub enum Command {
     /// it hears. Messages waiting for it fail with a sentence.
     #[serde(rename = "desks.unlink")]
     DesksUnlink { desk_id: String },
+    /// Turns taking items from a linked desk's teammates off or on again.
+    /// Off refuses each one at the door, takes their cards down and keeps
+    /// what is held for them, and every Always; on again, they apply.
+    #[serde(rename = "desks.take_messages")]
+    DesksTakeMessages { desk_id: String, on: bool },
     /// Federation: a linked desk's teammates, as it publishes them. Only a
     /// linked desk's seat sends the `federation.*` commands, and they are
     /// all it may send. The first one on a channel is its hello: `features`

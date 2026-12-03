@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import type { InboxItem } from "../src/generated/contract";
+import { installDom } from "./dom";
+
+/*
+ * Settings › Desks has one switch per link, "Take messages from grizzly",
+ * the brake short of unlinking: off, the desk turns that desk's teammates'
+ * messages away and keeps what already waits. And the inbox names a
+ * teammate on a linked desk by its desk, and says an item still on its way
+ * to one is not delivered yet.
+ */
+
+let teardown: () => Promise<void>;
+let asked: { cmd: string; params: unknown }[];
+let takes: boolean;
+let restores: (() => void)[];
+
+beforeEach(async () => {
+	({ teardown } = installDom());
+	asked = [];
+	takes = true;
+	restores = [];
+	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
+	const desk = (id: string, kind: "local" | "remote") => ({ id, name: id === LOCAL_DESK ? "This computer" : "grizzly", kind, origin: "http://127.0.0.1:1", token: `t-${id}`, ...(kind === "remote" ? { state: "open" as const } : {}) });
+	replaceDesks([desk(LOCAL_DESK, "local"), desk("grizzly", "remote")]);
+	setActiveDesk(LOCAL_DESK);
+	const own = wireFor(LOCAL_DESK);
+	const command = spyOn(own, "command").mockImplementation((async (cmd: string, params: unknown) => {
+		asked.push({ cmd, params });
+		if (cmd === "desks.take_messages") takes = (params as { on: boolean }).on;
+		if (cmd === "desks.links") return [{ deskId: "grizzly", name: "grizzly", dials: true, state: "connected", teammates: [], takesMessages: takes }];
+		return null;
+	}) as typeof own.command);
+	restores.push(() => command.mockRestore());
+});
+
+afterEach(async () => {
+	const { replaceDesks } = await import("../src/desks");
+	for (const restore of restores.reverse()) restore();
+	replaceDesks([]);
+	await teardown();
+});
+
+test("a link's switch turns its teammates' messages away and back on", async () => {
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { DesksSection } = await import("../src/components/DesksSection");
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
+	await act(async () => new Promise((done) => setTimeout(done, 10)));
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Take messages from grizzly"]');
+	expect(box()?.checked).toBe(true);
+	expect(container.textContent).not.toContain("Turned away for now");
+	await act(async () => box()!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 10)));
+	expect(asked.some((one) => one.cmd === "desks.take_messages" && (one.params as { on: boolean }).on === false)).toBe(true);
+	expect(box()?.checked).toBe(false);
+	expect(container.textContent).toContain("Turned away for now; waiting ones stay");
+	await act(async () => box()!.click());
+	await act(async () => new Promise((done) => setTimeout(done, 10)));
+	expect(box()?.checked).toBe(true);
+	await act(async () => root.unmount());
+});
+
+test("an item on its way to a linked desk reads as not delivered yet, and held there as awaiting approval", async () => {
+	const { stateWord, senderWords, toWords } = await import("../src/inbox");
+	const item = (fields: Partial<InboxItem>) => ({ id: "i", ts: 1, from: "clementine", fromThread: { kind: "dm", key: "clementine" }, to: "grizzly-desk/lou", title: "t", body: "", wants: "answer", state: "new", receipts: [], senderTold: 0, ...fields }) as InboxItem;
+	expect(stateWord(item({ crossing: "waiting" }))).toBe("Not delivered yet");
+	expect(stateWord(item({ crossing: "held" }))).toBe("Awaiting approval");
+	expect(stateWord(item({ crossing: "in" }))).toBe("Sent");
+	expect(stateWord(item({ crossing: "waiting", state: "closed", outcome: "expired" }))).not.toBe("Not delivered yet");
+	// Unknown to the roster, a linked teammate is a teammate until the desk names it.
+	expect(senderWords(item({ from: "grizzly-desk/lou" }), () => undefined)).toBe("A teammate");
+	expect(toWords(["grizzly-desk/lou"], () => undefined)).toBe("a teammate");
+});
+
+test("an Always held by a teammate on a linked desk names it by its desk, and says when it has left", async () => {
+	const { linkedTeammateName } = await import("../src/deskLinks");
+	const links = [{ deskId: "grizzly-desk", name: "grizzly", dials: true, state: "connected" as const, teammates: [{ personaId: "lou", name: "Lou", state: "idle", workingOn: { title: "" } }], takesMessages: true }] as unknown as Parameters<typeof linkedTeammateName>[1];
+	expect(linkedTeammateName("grizzly-desk/lou", links)).toBe("Lou on grizzly");
+	expect(linkedTeammateName("grizzly-desk/mo", links)).toBe("A teammate no longer on grizzly");
+	expect(linkedTeammateName("other-desk/lou", links)).toBeUndefined();
+	expect(linkedTeammateName("lou", links)).toBeUndefined();
+});

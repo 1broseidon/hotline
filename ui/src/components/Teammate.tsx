@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useCommitOnLeave } from "../commitOnLeave";
+import { linkedTeammateName, useDeskLinks } from "../deskLinks";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
 import { ClockIcon, CloseIcon, ComputerIcon, FolderIcon, InboxIcon, LockIcon, PlugIcon, PlusIcon, TrashIcon } from "../icons";
 import type { SettingsSection } from "../menu";
@@ -78,7 +79,9 @@ export function Teammate({
 	const goalField = useRef<HTMLTextAreaElement>(null);
 	const sections = useRef<HTMLUListElement>(null);
 	const always = roster.find((entry) => entry.persona.id === persona.id)?.always ?? [];
-	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
+	// A sender on a linked desk is named by its desk, as its card named it.
+	const links = useDeskLinks();
+	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? linkedTeammateName(id, links) ?? id;
 	// Permissions › Collaboration, which the line under a change on one of its pages points to.
 	const [collaborationOpen, setCollaborationOpen] = useState(showCollaboration);
 	const collaboration = useRef<HTMLButtonElement>(null);

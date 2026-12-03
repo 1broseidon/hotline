@@ -70,6 +70,7 @@ impl Remote {
                     state,
                     error,
                     teammates,
+                    takes_messages: !record.paused,
                 }
             })
             .collect())
@@ -152,6 +153,7 @@ impl Remote {
                 dials: true,
                 key: None,
                 teammates: Vec::new(),
+                paused: false,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -199,6 +201,7 @@ impl Remote {
                 dials: false,
                 key: Some(key.to_string()),
                 teammates: Vec::new(),
+                paused: false,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))
@@ -226,6 +229,13 @@ impl Remote {
             let _ = tokio::time::timeout(STEP_WITHIN * 2, self.say_goodbye(desk_id)).await;
         }
         room.unlinked(desk_id).await
+    }
+
+    /// The person's switch for taking items from a linked desk's teammates
+    /// here (`inbox/across.rs`).
+    pub fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+        let Agents { room, .. } = self.agents()?;
+        room.take_messages(desk_id, on)
     }
 
     async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {

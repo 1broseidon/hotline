@@ -493,11 +493,15 @@ impl RoomHandle for Desk {
         desk_id: &str,
         delivery: crate::contract::LinkedDelivery,
     ) -> Result<serde_json::Value, String> {
-        self.room.federation_deliver(desk_id, delivery)
+        self.room.federation_deliver(desk_id, delivery).await
     }
 
     async fn unlinked(&self, desk_id: &str) -> Result<(), String> {
         self.room.unlinked(desk_id).await
+    }
+
+    fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+        self.room.take_messages(desk_id, on)
     }
 
     async fn agent_auth_start(

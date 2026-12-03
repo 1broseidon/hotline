@@ -50,11 +50,17 @@ pub(in crate::session) enum Landed {
     In,
     /// Held for the person's first-contact card, still unanswered.
     Held,
+    /// For a teammate on the linked desk named: delivered there, and held
+    /// for the card of the person at that desk, still unanswered.
+    HeldThere(String),
     /// The person answered the card no: closed as dropped, unseen.
     Declined,
     /// Closed as dropped, unseen, for this reason: the card was taken down
     /// unanswered, or the item could not be let in.
     Refused(String),
+    /// For a teammate on the linked desk named: kept here, not delivered,
+    /// because that desk is away or has not answered yet.
+    Away(String),
 }
 
 /// What a send's result says of the items held for a card still
@@ -73,11 +79,28 @@ fn held_note(names: &str, on_call: bool) -> String {
     )
 }
 
+/// What a send's result says of an item for `name` held on the linked desk
+/// `desk` for the card of the person there. That card is not on this desk,
+/// so the person here is not told to answer it.
+fn held_there_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it is on {desk}, waiting for the person on {desk} to allow it on a card there. That card is not on this desk, so do not tell the person here that a card needs their answer. If you say anything of it, say in one line that it waits on the person on {desk}. It goes to {name} by itself once they allow it, and you are told at the start of a later turn; do not send it again."
+    )
+}
+
 /// What a send's result says of the items the person's no on their card
 /// dropped, to `names`.
 fn declined_note(names: &str) -> String {
     format!(
         "The person declined your reaching {names}: nothing was sent to them, and the item was closed as dropped, unseen. Do not send it again, and do not reach {names} another way for it, through another colleague or a file. If you say anything of it, say in one line that you did not send it."
+    )
+}
+
+/// What a send's result says of an item for `name` on the linked desk
+/// `desk` that is kept here because that desk is away or has not answered.
+fn away_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} is on {desk}, which is asleep or has not answered yet. It goes when {desk} wakes. Nothing is delivered yet; do not send it again. You are told at the start of a later turn when it is delivered, and it closes by itself if {desk} is not reached in three days."
     )
 }
 
@@ -127,6 +150,13 @@ pub(super) fn result_words(
     let declined = names(&|landed| *landed == Landed::Declined);
     if !declined.is_empty() {
         note.push(declined_note(&declined));
+    }
+    for (target, landed) in targets.iter().zip(landed) {
+        match landed {
+            Landed::HeldThere(desk) => note.push(held_there_note(&target.name, desk)),
+            Landed::Away(desk) => note.push(away_note(&target.name, desk)),
+            _ => {}
+        }
     }
     for (target, landed) in targets.iter().zip(landed) {
         if let Landed::Refused(why) = landed {
@@ -295,6 +325,10 @@ impl Room {
             }
             true
         });
+        // What became of an item from a linked desk is owed to that desk.
+        if let Some((desk, _)) = crate::linked::split(&item.from) {
+            self.forward_to(desk);
+        }
         match changed {
             Some(released) if !released.held => {
                 self.finish_delivery(&released, true);

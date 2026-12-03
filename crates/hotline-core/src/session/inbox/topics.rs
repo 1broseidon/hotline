@@ -43,12 +43,14 @@ pub(super) fn untitled(message: &str) -> Result<(String, String), String> {
 
 /// Where a send to one teammate landed, as its result says it, the fact
 /// first: in their inbox, or not sent, never received before it is.
-pub(super) fn delivery(landed: &Landed) -> &'static str {
+pub(super) fn delivery(landed: &Landed) -> String {
     match landed {
-        Landed::In => "in inbox",
-        Landed::Held => "not sent yet, waiting on the person's card",
-        Landed::Declined => "not sent, the person declined",
-        Landed::Refused(_) => "not sent",
+        Landed::In => "in inbox".into(),
+        Landed::Held => "not sent yet, waiting on the person's card".into(),
+        Landed::HeldThere(desk) => format!("held on {desk}, waiting on the person's card"),
+        Landed::Declined => "not sent, the person declined".into(),
+        Landed::Refused(_) => "not sent".into(),
+        Landed::Away(_) => "not delivered yet, its desk is away".into(),
     }
 }
 
@@ -60,6 +62,19 @@ pub(super) fn answers(caller: &Persona, targets: &[Persona], asked: &InboxItem) 
         && asked.notice.is_none()
         && asked.state != InboxState::Closed
         && asked.wants == InboxWants::Answer
+        && targets.iter().any(|target| target.id == asked.from)
+}
+
+/// Whether an item from a linked desk's `caller` to `targets` that names
+/// `asked` in `reply_to` is the result of the work `asked` wanted of it: an
+/// item this desk sent it, still open, going back to whoever sent it. At
+/// home that result is a reply the work thread sends; across a link it
+/// comes as an item, and rides on the same grant.
+pub(super) fn results(caller: &Persona, targets: &[Persona], asked: &InboxItem) -> bool {
+    asked.to == caller.id
+        && asked.notice.is_none()
+        && asked.state != InboxState::Closed
+        && asked.wants == InboxWants::Work
         && targets.iter().any(|target| target.id == asked.from)
 }
 
@@ -87,12 +102,8 @@ impl Room {
             Err(why) => why,
         };
         let named = named.trim();
-        let roster = crate::room::roster(&self.log);
-        let sent = kept::sent_by(
-            &self.log,
-            persona_id,
-            roster.iter().map(|persona| persona.id.as_str()),
-        );
+        let ids = super::kept_ids(&self.log);
+        let sent = kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str));
         if let Some(found) = sent.iter().find(|item| item.id == named) {
             return Ok(found.clone());
         }

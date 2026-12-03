@@ -1377,8 +1377,8 @@ person read, nothing of it reaches them, and once every item it made is
 closed the sender's next wake there is a turn they read, told to tell them
 the result in its own words. The desk decides when the person hears it; the
 words are the teammate's, since a colleague's reply was written to the
-teammate and pasting it would address the wrong reader. The inbox does not
-cross a link yet.
+teammate and pasting it would address the wrong reader. The inbox crosses a
+link from 0.51 ([Linked desks](#linked-desks)).
 
 One directional collaboration approval covers every item, checked when it is
 sent; an item that wants work needs the informed consent a handoff needed,
@@ -1531,12 +1531,40 @@ dialled.
 
 A teammate on a linked desk is `deskId/personaId` here and never a persona
 in this roster. `list_teammates` lists it with its desk's name, from the
-roster rows the other desk publishes (exactly what a local row shows), and
-A message to it is refused for now: the inbox does not cross a link, and a
-linked desk's messages and asides are refused here. A shared name is still
-refused with every choice listed, and a local teammate never wins a tie.
-Ending a link withdraws the cards its teammates were waiting on and ends the
-standing grants they held, so a link made again starts from nothing.
+roster rows the other desk publishes (exactly what a local row shows). A
+shared name is still refused with every choice listed, and a local teammate
+never wins a tie.
+
+From 0.51 the inbox crosses a link (George, 2026-12-02, "Yes to all 7"):
+`send` reaches a teammate on a linked desk, and answers, follow-ups and the
+result of taken work come back as items. The rule is the one desk's own: a
+teammate on a linked desk has no access here, so every receiver here is above
+it, and its first item to each receiver raises the first-contact card **on
+the receiver's desk**, answered there and remembered by Always as part A
+remembers it (one yes per sender and receiver, never one per desk). This
+desk can prove which desk sent an item, never which teammate: the desk is
+the key the channel proved, and the teammate is a name that desk published,
+used for a label and a grant lookup and nothing more. A linked item enters
+`send`'s own code as a send from a participant with nothing granted, so the
+caps, the pair's brake, the hourly limit, the held items' rules and the card
+apply because they are the same code; there is no second door.
+
+The sending desk holds the mail. An item for a linked teammate is kept here
+as the sender's own sent item, `waiting` until the other desk answers, then
+`held` there or `in`; it goes the moment both desks are up, and closes as
+expired, with Hotline's notice, three days unsent (never sent in its last
+five minutes). Once held there, the other desk's clock owns it: three days
+after it arrived there it expires, and its receipt closes the copy here; this
+desk closes it only after five days with no word. The relay and any server
+hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
+later receipts), which this desk words itself. Each link has a switch on each
+desk, "Take messages": off refuses items from that desk at the door, takes
+its cards down and keeps what is held and every Always. Files do not cross
+yet; a linked desk's request or aside is refused at the door, so nothing from
+a linked desk waits on a card but an inbox item.
+Ending a link closes what is in flight on both sides, withdraws the cards
+its teammates were waiting on and ends the standing grants they held, so a
+link made again starts from nothing.
 
 The window lists every desk's teammates in one rail, with a desk filter
 where it had a switcher. The screen follows the teammate: opening one on

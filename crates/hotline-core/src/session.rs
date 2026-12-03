@@ -878,6 +878,16 @@ pub struct Room {
     /// start's recovery waits on each held item it finds, and a second wait
     /// on one would find the first card up and drop the item.
     held_awaited: Mutex<std::collections::HashSet<String>>,
+    /// Held while a linked desk's item is checked at the door and kept, so
+    /// the same item delivered twice at once is kept once and a desk's caps
+    /// are counted against what is kept (`inbox/across.rs`). Taken by
+    /// nothing else, and before every lock the `send` it runs takes:
+    /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`.
+    linked_door: TokioMutex<()>,
+    /// The linked desks whose waiting items and owed receipts a task is
+    /// sending now, each with whether it is to look again when it is done
+    /// (`inbox/across.rs`). Held only to read and change the map.
+    forwarding: Mutex<HashMap<String, bool>>,
     /// Serializes reads and appends to a teammate's open-loop stream (`session/loops.rs`).
     loops_lock: Mutex<()>,
     /// The threads waiting out the inbox's gather delay, by teammate and
@@ -1135,6 +1145,8 @@ impl Room {
             asides_lock: Mutex::new(()),
             inbox_lock: Mutex::new(()),
             held_awaited: Mutex::default(),
+            linked_door: TokioMutex::new(()),
+            forwarding: Mutex::default(),
             loops_lock: Mutex::new(()),
             inbox_gathers: Mutex::default(),
             quiet_turns: Mutex::default(),

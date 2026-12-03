@@ -1,4 +1,10 @@
 //! Persists and hands off a new colleague item after its caller checks admission.
+//!
+//! An item for a teammate on a linked desk, whichever way it was made (a
+//! `send`, an answer, the result of work), is kept here as this desk's own
+//! sent item, waiting for that desk, and the link carries it from there
+//! (`inbox/across.rs`): it is never woken, counted as arrived or held for a
+//! card on this desk.
 
 use super::held::{Landed, held_key};
 use super::{Room, moved};
@@ -19,6 +25,11 @@ pub(super) enum Delivery<'a> {
     },
     /// The operator's Loop in has its own transcript line, not a sent row.
     LoopIn,
+    /// For a teammate on a linked desk: kept here until that desk answers,
+    /// and counted on the pair's brake unless what it answers was.
+    Out {
+        count: bool,
+    },
 }
 
 impl Room {
@@ -29,15 +40,29 @@ impl Room {
         item: &mut InboxItem,
         via: Delivery<'_>,
     ) -> Result<Option<oneshot::Receiver<Landed>>, String> {
+        // Whatever made it, an item for a linked desk goes out by the link.
+        let via = if crate::linked::is_linked(&item.to) {
+            match via {
+                Delivery::Out { count } | Delivery::Reply { count } => Delivery::Out { count },
+                Delivery::Send(_) | Delivery::Hold { .. } | Delivery::LoopIn => {
+                    return Err("An item for a linked desk goes out by the link.".into());
+                }
+            }
+        } else {
+            via
+        };
+        if matches!(via, Delivery::Out { .. }) {
+            self.going_out(item)?;
+        }
         match &via {
             Delivery::Send(files) => self.with_files(item, files)?,
             Delivery::Hold { files, .. } => {
                 item.held = true;
                 item.files = self.hold(&held_key(&item.id), files)?;
             }
-            Delivery::Reply { .. } | Delivery::LoopIn => {}
+            Delivery::Reply { .. } | Delivery::LoopIn | Delivery::Out { .. } => {}
         }
-        if !item.held {
+        if !item.held && item.crossing.is_none() {
             moved(item, InboxState::New, None, None, None);
             item.sender_told = 1;
         }
@@ -54,8 +79,18 @@ impl Room {
             }
             Delivery::Reply { count } => (None, true, Some(count)),
             Delivery::LoopIn => (None, false, Some(true)),
+            // Counted on the pair's brake as it is sent, as an item here is
+            // as it lands; never woken here.
+            Delivery::Out { count } => {
+                if count && let Some(key) = thread_key(&item.from, &item.to) {
+                    self.count_wake(&key, &item.from, &item.to);
+                }
+                self.forward_linked(item);
+                (None, true, None)
+            }
         };
-        if sent_row {
+        // A linked desk's teammate has no thread here to write a row in.
+        if sent_row && !crate::linked::is_linked(&item.from) {
             self.threads().write(
                 &item.from_thread,
                 &item.from,

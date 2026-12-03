@@ -46,6 +46,19 @@ const AGAIN_EVERY_MS: i64 = if cfg!(test) { 120_000 } else { DAY_MS };
 /// How long an item may stay open since it arrived before it expires.
 const EXPIRE_AFTER_MS: i64 = if cfg!(test) { 300_000 } else { 3 * DAY_MS };
 
+/// How long after a linked desk said it holds an item for its person's
+/// card the sending desk stops waiting to hear what became of it. That
+/// desk's own clock closes the item three days after it arrived there and
+/// says so by a receipt; this is only for a desk that never comes back, so
+/// it is two days longer: a desk asleep or offline when its three days ran
+/// out, or whose clock runs behind this one's, has time to say so first.
+const HELD_THERE_BACKSTOP_MS: i64 = if cfg!(test) { 500_000 } else { 5 * DAY_MS };
+
+/// How long before its expiry an item waiting for a linked desk stops
+/// being sent: longer than a delivery waits for its answer (30 seconds)
+/// and the clock's look, so it never lands there as this desk gives up.
+const SEND_MARGIN_MS: i64 = if cfg!(test) { 10_000 } else { 5 * 60_000 };
+
 /// How often the clock looks: fine enough for an hour, cheap enough to
 /// read every inbox each time.
 const LOOK_EVERY_MS: u64 = if cfg!(test) { 1_000 } else { 30_000 };
@@ -64,6 +77,18 @@ pub(super) fn again_every() -> i64 {
 /// How long an item may stay open since it arrived: three days.
 pub(in crate::session) fn expire_after() -> i64 {
     EXPIRE_AFTER_MS
+}
+
+/// How long after a linked desk said it holds an item for the card there
+/// this desk closes its copy, having heard nothing: five days.
+pub(in crate::session) fn held_there_backstop() -> i64 {
+    HELD_THERE_BACKSTOP_MS
+}
+
+/// How long before its expiry an item for a linked desk is last sent: five
+/// minutes.
+pub(in crate::session) fn send_margin() -> i64 {
+    SEND_MARGIN_MS
 }
 
 /// A span as a notice says it: "3 days", "1 hour", "45 minutes".
@@ -120,6 +145,7 @@ impl Room {
             return;
         }
         self.expire_overdue(now_ms());
+        self.expire_unsent(now_ms());
         self.look_at_waiting_jobs(now_ms());
         self.pick_up_at_start();
         let room = Arc::downgrade(self);
@@ -143,6 +169,14 @@ impl Room {
     pub(in crate::session) async fn inbox_due(self: &Arc<Self>, now: i64) {
         self.inbox_tidy(now, false);
         self.expire_overdue(now);
+        self.expire_unsent(now);
+        // What waits to cross a link, and what a linked desk is owed, goes
+        // whenever its channel is open.
+        for record in crate::linked::records(&self.log) {
+            if self.links.is_open(&record.desk_id) {
+                self.forward_to(&record.desk_id);
+            }
+        }
         self.look_at_waiting_jobs(now);
         for persona in crate::room::roster(&self.log) {
             self.post_ended_call_inbox(&persona.id);

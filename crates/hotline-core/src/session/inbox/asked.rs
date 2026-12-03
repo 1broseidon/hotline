@@ -48,12 +48,8 @@ impl Room {
     /// The sends `persona_id` made for the person that are finished and not
     /// yet told, each as the items it made, oldest first.
     pub(super) fn finished_asks(&self, persona_id: &str) -> Vec<Vec<InboxItem>> {
-        let roster = crate::room::roster(&self.log);
-        let sent = kept::sent_by(
-            &self.log,
-            persona_id,
-            roster.iter().map(|persona| persona.id.as_str()),
-        );
+        let ids = super::kept_ids(&self.log);
+        let sent = kept::sent_by(&self.log, persona_id, ids.iter().map(String::as_str));
         let mut sends: Vec<(String, Vec<InboxItem>)> = Vec::new();
         for item in sent.into_iter().filter(may_finish_ask) {
             let send = item.send_id.clone().unwrap_or_else(|| item.id.clone());

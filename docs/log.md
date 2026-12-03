@@ -205,7 +205,16 @@ line found, so a field a newer build added stays, and a `held` this build
 does not know holds the teammate as a pause does until the person answers.
 
 An inbox item (`inbox_item` on a teammate's `inbox/<id>.jsonl`) is held to
-the same rule. One that carries a field this build does not know, on the
+the same rule. From 0.51 an item that crossed a link to this desk carries
+`farId`, the sending desk's id for it (never a key here), and `farTold`, the
+last of its fates that desk was told (`in`, `held`, `declined`, `dropped`,
+`closed`, `expired`, `stopped`); what this desk keeps of the items its
+teammates sent to a teammate on a linked desk is the same line on
+`inbox/<deskId>@<personaId>.jsonl`, with `crossing` (`waiting`, `held`,
+`in`) while it is open. A 0.50 build keeps all three as fields it does not
+know, and never opens a file whose name has an `@`. A `desk_link` record
+carries `paused: true` while the person has turned off taking items from
+that desk; absent, it takes them. One that carries a field this build does not know, on the
 item or on a receipt, is read and moved as any other, and every rewrite
 keeps that field as it was found (`InboxItem::newer`), and so is a field it
 wrote inside a thread the item names (`fromThread`, `about`, `work`) while

@@ -283,8 +283,11 @@ impl Peers {
     }
 
     /// A place behind the card for this request's direction: the card up
-    /// already, which it joins, or a new one it raises.
-    fn wait(&self, request: CollaborationRequest) -> Waiting {
+    /// already, which it joins, or a new one it raises. None when it would
+    /// raise one more card for a linked desk that has
+    /// [`crate::session::inbox::CARDS_FROM_DESK_MOST`] up already: it waits
+    /// without one, and asks again.
+    fn wait(&self, request: CollaborationRequest) -> Option<Waiting> {
         let (sender, answer) = oneshot::channel();
         let ticket = self
             .tickets
@@ -300,12 +303,21 @@ impl Peers {
             .find(|up| up.caller_id == request.caller_id && up.target_id == request.target_id)
         {
             up.joined.push(joined);
-            return Waiting {
+            return Some(Waiting {
                 request_id: up.request_id.clone(),
                 ticket,
                 answer,
                 raised: false,
-            };
+            });
+        }
+        if let Some((desk, _)) = linked::split(&request.caller_id) {
+            let up = waiting
+                .values()
+                .filter(|up| linked::split(&up.caller_id).is_some_and(|(other, _)| other == desk))
+                .count();
+            if up >= crate::session::inbox::CARDS_FROM_DESK_MOST {
+                return None;
+            }
         }
         waiting.insert(
             request.request_id.clone(),
@@ -323,12 +335,12 @@ impl Peers {
                 from_item: request.from_item,
             },
         );
-        Waiting {
+        Some(Waiting {
             request_id: request.request_id,
             ticket,
             answer,
             raised: true,
-        }
+        })
     }
 
     /// Takes the requests `leaving` picks out of the card `request_id`'s
@@ -380,6 +392,19 @@ impl Peers {
         let ids: Vec<String> = waiting
             .iter()
             .filter(|(_, wait)| wait.caller_id == persona_id || wait.target_id == persona_id)
+            .map(|(request_id, _)| request_id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|request_id| waiting.remove(&request_id))
+            .collect()
+    }
+
+    /// The waits for a card a teammate of the linked desk `desk` raised.
+    fn settle_desk_waits(&self, desk: &str) -> Vec<CollaborationWait> {
+        let mut waiting = lock(&self.waiting);
+        let ids: Vec<String> = waiting
+            .iter()
+            .filter(|(_, wait)| linked::split(&wait.caller_id).is_some_and(|(of, _)| of == desk))
             .map(|(request_id, _)| request_id.clone())
             .collect();
         ids.into_iter()
@@ -547,7 +572,7 @@ pub(super) const ANSWER_INTERRUPTED_BY_THE_PERSON: &str =
 
 /// Whether a failure ends on the person's own word about it, after whatever
 /// the turn it cut had said: its sender is then never told to send it again.
-fn the_persons_word(text: &str) -> bool {
+pub(in crate::session) fn the_persons_word(text: &str) -> bool {
     [
         STOPPED_BY_THE_PERSON,
         HANDOFF_STOPPED_BY_THE_PERSON,

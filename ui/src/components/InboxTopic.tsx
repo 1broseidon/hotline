@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { InboxItem, InboxView, ThreadId } from "../generated/contract";
 import type { Person } from "../avatars";
 import { ChevronRightIcon } from "../icons";
-import { bubbleText, isShort, lanes, movedAt, receiptRows, stateWord, type Topic, topic, topicOf, topicWord, useInboxItem } from "../inbox";
+import { bubbleText, isShort, lanes, linkedName, movedAt, receiptRows, stateWord, topic, type Topic, topicOf, topicWord, useInboxItem } from "../inbox";
 import { Band } from "../ui/Band";
 import { PageBack } from "../ui/PaneClose";
 import { Scroll } from "../ui/Scroll";
@@ -122,7 +122,7 @@ function TopicPage({
 	onFollowUp(followUp: FollowUp): void;
 	onGoToCard(to: string): void;
 }) {
-	const nameOf = (id: string) => people.get(id)?.name ?? "A teammate";
+	const nameOf = (id: string) => people.get(id)?.name ?? linkedName(id) ?? "A teammate";
 	const [history, setHistory] = useState<ReadonlySet<string>>(() => new Set());
 	const toggle = (id: string) =>
 		setHistory((was) => {

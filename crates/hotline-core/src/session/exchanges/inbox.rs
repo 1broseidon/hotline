@@ -13,7 +13,30 @@
 //! request needs none of its own.
 
 use super::*;
-use crate::contract::{InboxItem, InboxOutcome, Persona};
+use crate::contract::{InboxItem, InboxOutcome, InboxWants, Persona};
+
+/// A work result for a teammate on a linked desk, cut to the most an item's
+/// words may be there, at a word, with a line saying so and where the whole
+/// is: the other desk's door refuses an item any longer, and the result
+/// would be lost.
+fn cut_to_cross(result: &str, worker: &str) -> String {
+    let most = crate::session::TEAMMATE_MESSAGE_MAX;
+    if result.chars().count() <= most {
+        return result.to_string();
+    }
+    let line = format!(
+        "\n\n[Cut here to fit one item. The whole result is in the work thread it came from, on {worker}'s desk.]"
+    );
+    let kept: String = result
+        .chars()
+        .take(most.saturating_sub(line.chars().count()))
+        .collect();
+    let at_a_word = match kept.rfind(char::is_whitespace) {
+        Some(at) if at > kept.len() / 2 => &kept[..at],
+        _ => kept.as_str(),
+    };
+    format!("{}{line}", at_a_word.trim_end())
+}
 
 impl Room {
     /// Takes `items` into a work thread of `receiver`'s, as the request `id`
@@ -138,13 +161,22 @@ impl Room {
                 continue;
             }
             told.push(&item.from);
+            // A reply that asks something back was a question about the
+            // work, not its result.
             let answered = crate::store::inbox::of(&self.log, &item.from)
                 .iter()
                 .any(|reply| {
-                    reply.reply_to.as_deref() == Some(item.id.as_str()) && reply.from == worker.id
+                    reply.reply_to.as_deref() == Some(item.id.as_str())
+                        && reply.from == worker.id
+                        && reply.wants == InboxWants::Nothing
                 });
             if !answered {
-                self.reply_to_item(&worker, &thread, item, text.clone(), false)?;
+                let text = if crate::linked::is_linked(&item.from) {
+                    cut_to_cross(&text, &worker.name)
+                } else {
+                    text.clone()
+                };
+                self.reply_to_item(&worker, &thread, item, text, false)?;
             }
         }
         if request.failed() {
@@ -156,6 +188,11 @@ impl Room {
             );
         } else {
             self.close_item(&request.to, &taken.id, InboxOutcome::Done, None);
+        }
+        // A linked desk whose result was refused at its door before the item
+        // closed is owed its receipt now that it has.
+        if let Some((desk, _)) = crate::linked::split(&taken.from) {
+            self.forward_to(desk);
         }
         Ok(())
     }

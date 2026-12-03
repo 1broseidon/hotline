@@ -249,6 +249,160 @@ fn what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out() {
     );
 }
 
+/// What `federation.deliver` carried in 0.50.2, as that build reads it: the
+/// shape an older desk linked with this one has.
+mod desk_0502 {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Serialize, Deserialize)]
+    #[serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )]
+    pub enum LinkedDelivery {
+        Request {
+            request_id: String,
+            from_persona_id: String,
+            to: String,
+            message: String,
+            intent: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            continues: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            about: Option<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            files: Vec<serde_json::Value>,
+        },
+        Result {
+            request_id: String,
+            reply: String,
+            failed: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            stopped_by_person: bool,
+        },
+        Aside {
+            id: String,
+            from_persona_id: String,
+            to: String,
+            from: serde_json::Value,
+            text: String,
+            level: serde_json::Value,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            about: Option<serde_json::Value>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            files: Vec<serde_json::Value>,
+        },
+    }
+
+    /// The words 0.50.2 keeps of a roster's `features`.
+    pub const FEATURES: &[&str] = &["asides"];
+}
+
+/// A 0.50.2 desk linked with this build cannot read an item or a receipt,
+/// so its handler refuses the frame before anything runs, and drops the
+/// `inbox` feature word it does not know, so it is never sent one in the
+/// first place; this build reads every frame that desk sends as it did.
+#[test]
+fn an_older_desk_refuses_an_item_or_a_receipt_and_this_build_reads_its_frames() {
+    let item = LinkedDelivery::Item(LinkedItem {
+        id: "i1".into(),
+        from_persona_id: "clementine".into(),
+        to: "lou".into(),
+        title: "CI runners".into(),
+        body: "Check them.".into(),
+        wants: InboxWants::Answer,
+        waiting: false,
+        reply_to: None,
+    });
+    let receipt = LinkedDelivery::Receipt(LinkedReceipt {
+        id: "i1".into(),
+        fate: LinkedFate::In,
+    });
+    for new in [&item, &receipt] {
+        let frame = serde_json::to_value(new).unwrap();
+        assert!(
+            serde_json::from_value::<desk_0502::LinkedDelivery>(frame.clone()).is_err(),
+            "0.50.2 read {frame}"
+        );
+    }
+    let roster_features = ["asides", "inbox"];
+    let kept: Vec<&str> = roster_features
+        .into_iter()
+        .filter(|said| desk_0502::FEATURES.contains(said))
+        .collect();
+    assert_eq!(kept, ["asides"], "0.50.2 keeps no word it does not know");
+
+    for old in [
+        json!({"kind":"request","requestId":"r","fromPersonaId":"ada","to":"bob","message":"m","intent":"ask"}),
+        json!({"kind":"result","requestId":"r","reply":"done","failed":false,"stoppedByPerson":true}),
+        json!({"kind":"aside","id":"a","fromPersonaId":"lou","to":"clementine",
+               "from":{"kind":"side","key":"s1"},"text":"t","level":"note"}),
+    ] {
+        let read: LinkedDelivery = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        let back: desk_0502::LinkedDelivery = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), old);
+    }
+}
+
+/// An item crosses as exactly its allow-list: a field it does not name, a
+/// `wants` this build does not know or a receipt code it does not know
+/// refuses the whole frame, and what it does name writes back as it was.
+#[test]
+fn an_item_crosses_as_its_allow_list_and_a_field_beyond_it_refuses_the_frame() {
+    let plain = json!({"kind":"item","id":"i1","fromPersonaId":"clementine","to":"lou",
+        "title":"CI runners","body":"Check them.","wants":"answer"});
+    let read: LinkedDelivery = serde_json::from_value(plain.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), plain);
+    let mut full = plain.clone();
+    full["waiting"] = json!(true);
+    full["replyTo"] = json!("o1");
+    let read: LinkedDelivery = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), full);
+    for (field, value) in [
+        ("notice", json!("expired")),
+        ("held", json!(false)),
+        ("state", json!("taken")),
+        ("about", json!({"kind":"side","key":"s1"})),
+        ("fromThread", json!({"kind":"dm","key":"clementine"})),
+        ("files", json!([{"name":"q3.csv","data":"YSxi"}])),
+        ("topic", json!("t")),
+        ("receipts", json!([])),
+        ("fromDesk", json!("mallory-desk")),
+    ] {
+        let mut beyond = plain.clone();
+        beyond[field] = value;
+        assert!(
+            serde_json::from_value::<LinkedDelivery>(beyond).is_err(),
+            "{field} was let through"
+        );
+    }
+    let mut unknown = plain;
+    unknown["wants"] = json!("everything");
+    assert!(serde_json::from_value::<LinkedDelivery>(unknown).is_err());
+    let receipt = json!({"kind":"receipt","id":"i1","fate":"declined"});
+    let read: LinkedDelivery = serde_json::from_value(receipt.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), receipt);
+    for bad in [
+        json!({"kind":"receipt","id":"i1","fate":"approved"}),
+        json!({"kind":"receipt","id":"i1","fate":"in","approvedBy":"person"}),
+    ] {
+        assert!(serde_json::from_value::<LinkedDelivery>(bad).is_err());
+    }
+    // A refusal code a newer desk words that this one does not know reads
+    // as a plain refusal.
+    let answer: LinkedAnswer =
+        serde_json::from_value(json!({"delivery":"refused","why":"tomorrow"})).unwrap();
+    assert_eq!(answer.why, Some(LinkedRefusal::Refused));
+    let decl = LinkedItem::decl(&ts_rs::Config::default());
+    for optional in ["waiting?: boolean", "replyTo?: string"] {
+        assert!(decl.contains(optional), "{optional}: {decl}");
+    }
+}
+
 /// A model's speeds are an optional field beside `fast`: a choice kept or
 /// sent before it (an agent's offer on disk, a catalogue, a reply the
 /// phone reads) reads with none and writes back as it was, `fast`

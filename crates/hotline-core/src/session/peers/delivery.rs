@@ -91,6 +91,16 @@ impl Room {
         caller_capability.check().map_err(Refused::again)?;
         target_capability.check().map_err(Refused::again)?;
         let scope = self.peers.scope(&caller.id, &target.id);
+        // While the person takes nothing from a linked desk, nothing of its
+        // lets anything in here, an Always included: its items wait, with no
+        // card up, until they turn it on again.
+        if let Some((desk, _)) = linked::split(&caller.id)
+            && self.paused_link(desk)
+        {
+            return Err(Refused::again(
+                "The person is not taking items from that desk right now.",
+            ));
+        }
         if self.collaboration_granted(&caller, &target) {
             return Ok(());
         }
@@ -128,7 +138,7 @@ impl Room {
         } else {
             caller.id.clone()
         };
-        let waiting = self.peers.wait(CollaborationRequest {
+        let Some(waiting) = self.peers.wait(CollaborationRequest {
             request_id,
             card_on: card_on.clone(),
             caller_id: caller.id.clone(),
@@ -140,7 +150,11 @@ impl Room {
             scope,
             from_item: prompted.clone(),
             item: item.map(str::to_string),
-        });
+        }) else {
+            return Err(Refused::again(
+                "As many cards from that desk as it may have up at once are up already.",
+            ));
+        };
         let _wait_guard = CollaborationWaitGuard {
             room: Arc::downgrade(self),
             request_id: waiting.request_id.clone(),
@@ -310,6 +324,16 @@ impl Room {
         for wait in self.peers.settle_pair_waits(a, b) {
             self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
             wait.decide(CollaborationDecision::Stopped);
+        }
+    }
+
+    /// The person turned off taking items from a linked desk: each card
+    /// its teammates have up is taken down, and what waited on it stays
+    /// held, to be asked again once they turn it on.
+    pub(in crate::session) fn settle_desk_collaboration(&self, desk: &str) {
+        for wait in self.peers.settle_desk_waits(desk) {
+            self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+            wait.decide(CollaborationDecision::TakenDown);
         }
     }
 

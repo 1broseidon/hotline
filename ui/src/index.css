@@ -4884,6 +4884,9 @@
 		color: var(--ink-4);
 	}
 	.menu-field > label {
+		display: flex;
+		align-self: stretch;
+		align-items: center;
 		padding: 0 8px;
 		font-size: var(--row-title-size);
 		line-height: var(--row-title-line);

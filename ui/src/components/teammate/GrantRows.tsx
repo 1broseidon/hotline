@@ -46,6 +46,14 @@ export function McpRows({
 		onChange({ ...policy, serverIds });
 	};
 
+	// With no servers in the room there is nothing to choose among: the list says so, and how to add one.
+	if (servers.length === 0)
+		return (
+			<p className="menu-empty">
+				No servers yet
+				<span className="menu-empty-more">Add one in Settings</span>
+			</p>
+		);
 	return (
 		<>
 			<div className="group-row">
@@ -62,12 +70,7 @@ export function McpRows({
 				/>
 			</div>
 			{policy.mode === "some" &&
-				(servers.length === 0 ? (
-					<div className="group-row">
-						<RowText title="No servers yet" value="add one under Settings → Tools" />
-					</div>
-				) : (
-					servers.map((server) => (
+				servers.map((server) => (
 						<label key={server.id} className="group-row group-row-choice">
 							<input
 								type="checkbox"
@@ -78,8 +81,7 @@ export function McpRows({
 							/>
 							<RowText title={server.name} />
 						</label>
-					))
-				))}
+					))}
 		</>
 	);
 }
@@ -153,9 +155,10 @@ export function SkillRows({
 			</div>
 			{policy.mode === "some" &&
 				(offered.length === 0 ? (
-					<div className="group-row">
-						<RowText title="No skills available yet" value="switch one on under Settings → Skills" />
-					</div>
+					<p className="menu-empty">
+						No skills available yet
+						<span className="menu-empty-more">Switch one on in Settings</span>
+					</p>
 				) : (
 					offered.map((entry) => (
 						<label key={entry.name} className="group-row group-row-choice">

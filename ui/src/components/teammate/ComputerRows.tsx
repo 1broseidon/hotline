@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { type CSSProperties, useEffect, useState, type KeyboardEvent } from "react";
 import { type Capacity, CPU_STEP, MEMORY_STEP_MB, capacityNote, cpuCeiling, cpuLabel, memoryCeilingMb, memoryLabel, memoryMb, memorySpelling, snap } from "../../computer-limits";
 import type { ComputerMount, ComputerStatus, PersonaComputer, SnapshotAnswer } from "../../generated/contract";
 import { CloseIcon, PlayIcon, PlusIcon, StopIcon } from "../../icons";
@@ -290,15 +290,8 @@ export function ComputerRows({
 								</span>
 							</div>
 						)}
-						<div className="group-row">
-							<span className="group-row-text">
-								<span
-									className={`group-row-detail${refusal !== null ? " text-danger" : ""}`}
-									style={{ whiteSpace: "normal" }}
-								>
-									{refusal ?? words.action}
-								</span>
-							</span>
+						<div className={`group-hint${refusal !== null ? " text-danger" : ""}`}>
+							<span>{refusal ?? words.action}</span>
 							{state === "stopped" && (
 								<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
 									Remove
@@ -352,13 +345,11 @@ export function ComputerRows({
 				<>
 					<h3 className="label">Size</h3>
 					<div className="grouped">
-						<div className="group-row flex-col items-stretch gap-1.5">
-							<label className="group-row-text" htmlFor="edit-computer-image">
-								<span className="group-row-title">Image</span>
-							</label>
+						<div className="menu-field">
+							<label htmlFor="edit-computer-image">Image</label>
 							<input
 								id="edit-computer-image"
-								className="field w-full font-mono text-sm"
+								className="field font-mono text-sm"
 								placeholder="Room default"
 								autoComplete="off"
 								spellCheck={false}
@@ -396,27 +387,15 @@ export function ComputerRows({
 							}}
 							onCommit={commitCpus}
 						/>
-						<div className="group-row">
-							<span className="group-row-text">
-								<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-									Applies the next time the computer starts.
-								</span>
-							</span>
+						<div className="group-hint">
+							<span>Applies the next time the computer starts.</span>
 							{state === "running" && status?.limitsChanged === true && (
 								<button type="button" className="control btn-quiet btn-sm" disabled={acting || disabled} onClick={() => void act("computer.restart")}>
 									Restart to apply
 								</button>
 							)}
 						</div>
-						{capacity && capacityNote(capacity) && (
-							<div className="group-row">
-								<span className="group-row-text">
-									<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-										{capacityNote(capacity)}
-									</span>
-								</span>
-							</div>
-						)}
+						{capacity && capacityNote(capacity) && <p className="group-hint">{capacityNote(capacity)}</p>}
 						<LimitRow id="edit-computer-pids" title="Processes" about={LIMITS_ABOUT} placeholder="1024" numeric disabled={disabled} value={pids} onChange={setPids} onCommit={commitPids} />
 					</div>
 					<h3 className="label">Mounted folders</h3>
@@ -494,18 +473,16 @@ function SliderRow({
 	onCommit(): void;
 }) {
 	return (
-		<div className="group-row flex-wrap gap-y-1">
-			<label className="group-row-text" htmlFor={id}>
-				<span className="group-row-title">{title}</span>
-			</label>
-			<span className="font-mono text-sm tabular-nums" aria-hidden>
+		<div className="slider-row">
+			<label htmlFor={id}>{title}</label>
+			<span className="slider-value" aria-hidden>
 				{label}
 			</span>
 			<input
 				id={id}
 				type="range"
-				className="w-full"
-				style={{ accentColor: "var(--accent)" }}
+				className="menu-slider"
+				style={{ "--at": `${max > min ? ((value - min) / (max - min)) * 100 : 0}%` } as CSSProperties}
 				min={min}
 				max={max}
 				step={step}
@@ -551,7 +528,7 @@ function LimitRow({
 					<span className="group-row-title">{title}</span>
 				</label>
 				{about !== undefined && (
-					<span className="-my-1 -ml-2 flex">
+					<span className="-my-1 flex">
 						<InfoKey about={about} label={`About ${title}`} open={told} onToggle={() => setTold((was) => !was)} />
 					</span>
 				)}

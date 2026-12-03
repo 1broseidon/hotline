@@ -35,7 +35,7 @@ export function SwitchRow({
 			<label className="group-row group-row-choice">
 				<RowText title={title} {...(value !== undefined ? { value } : {})} />
 				{about !== undefined && (
-					<span className="-my-1 -ml-2 flex">
+					<span className="-my-1 flex">
 						<InfoKey about={about} label={`About ${title}`} open={told} onToggle={() => setTold((was) => !was)} />
 					</span>
 				)}
@@ -60,15 +60,22 @@ export function SwitchRow({
 	);
 }
 
-/** A row's words: the title, and after a dot the value, if it has one. */
+/**
+ * A row's words: the title, and its value, if it has one, as a fact at the
+ * row's right (a value read, not chosen; a picker is told apart by its
+ * chevron). Read aloud and copied, the two keep the dot between them.
+ */
 export function RowText({ title, value }: { title: string; value?: string }) {
 	return (
-		<span className="group-row-text">
-			<span className="group-row-title">
-				{title}
-				{value !== undefined && <span className="text-ink-3"> · {value}</span>}
+		<>
+			<span className="group-row-text">
+				<span className="group-row-title">
+					{title}
+					{value !== undefined && <span className="sr-only"> · </span>}
+				</span>
 			</span>
-		</span>
+			{value !== undefined && <span className="group-row-fact">{value}</span>}
+		</>
 	);
 }
 

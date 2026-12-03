@@ -109,7 +109,7 @@ function FoldersPage({ persona, session }: PageProps) {
 			<div className="grouped">
 				<div className="group-row">
 					<RowText title={workspaceName(persona)} />
-					<span className="-my-1 -mr-2 flex items-center gap-0.5">
+					<span className="-my-1 flex items-center">
 						<InfoKey about={persona.cwd} label="Show the full path" open={pathShown} onToggle={() => setPathShown((was) => !was)} />
 						<button
 							type="button"

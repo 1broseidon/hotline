@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { GrantPlace, Persona, SecretGrant, SecretService, SecretUse, SharedSecret, SharedSecretKind, UsedWith, VariableUse } from "../generated/contract";
-import { CloseIcon, PlusIcon, WarningIcon } from "../icons";
+import { CloseIcon, PlusIcon } from "../icons";
 import { BackKey, Band } from "../ui/Band";
 import { Chips } from "../ui/Chips";
 import { Fold } from "../ui/Fold";
@@ -834,40 +834,41 @@ export function TeammateSecrets({
 	};
 
 	return (
-		<div className="group-row flex-col items-stretch gap-0.5 py-2">
-			{stored === null && note === null && <span className="group-row-detail">Reading the keychain…</span>}
+		<>
+			{stored === null && note === null && <p className="group-hint">Reading the keychain…</p>}
 			{note !== null && <Refusal {...note} />}
-			{stored !== null && names.length === 0 && <span className="group-row-detail">None stored yet.</span>}
-			{unshown && (
-				<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-					{TRUSTS}
-				</span>
-			)}
+			{stored !== null && names.length === 0 && <p className="menu-empty">None stored yet</p>}
+			{unshown && <p className="group-hint">{TRUSTS}</p>}
 			{names.map((name) => {
 				const record = stored?.find((one) => one.name === name);
 				const missing = stored !== null && record === undefined;
 				const grant = grants.find((one) => one.name === name);
+				const readableHere = grant !== undefined && (grant.readable === true || readable(record));
 				return (
 					<Fragment key={name}>
-						<label className="flex cursor-pointer items-center gap-2.5 py-1.5">
+						{/* A checked row: the tick in the icon column, the name on the text edge, and one quiet line under it: what is wrong, else that its programs can read it, else its variable's name. */}
+						<label className="group-row group-row-choice check-row">
 							<input type="checkbox" className="check" checked={grant !== undefined} disabled={disabled} onChange={() => toggle(name, record)} />
-							<span className="min-w-0 flex-1">
-								<span className="block truncate text-sm">{record !== undefined ? describeShort(record, services, true) : name}</span>
-								{record !== undefined && <span className="group-row-detail font-mono">{name}</span>}
-								{grant !== undefined && (grant.readable === true || readable(record)) && <span className="group-row-detail block">{READABLE}</span>}
+							<span className="group-row-text">
+								<span className="group-row-title truncate">{record !== undefined ? describeShort(record, services, true) : name}</span>
+								{missing ? (
+									<span className="group-row-detail check-row-status" title="Store it in Secrets">
+										Not stored
+									</span>
+								) : (
+									(record !== undefined || readableHere) && (
+										// Its variable's name, and that its programs read the value itself, said whole.
+										<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+											{record !== undefined && <span className="font-mono">{name}</span>}
+											{record !== undefined && readableHere && " · "}
+											{readableHere && READABLE}
+										</span>
+									)
+								)}
 							</span>
-							{missing && (
-								<span
-									className="flex items-center gap-1 text-danger"
-									title="Store it in Secrets"
-								>
-									<WarningIcon />
-									<span className="group-row-detail text-danger">not stored</span>
-								</span>
-							)}
 						</label>
 						{asking === name && (
-							<div className="flex items-center gap-2 pb-1.5 pl-7">
+							<div className="group-row group-row-kid">
 								<span className="min-w-0 flex-1 text-sm text-ink-2">{READABLE}</span>
 								<button type="button" className="control btn-quiet btn-sm" disabled={disabled} onClick={() => setAsking(null)}>
 									Cancel
@@ -878,7 +879,7 @@ export function TeammateSecrets({
 							</div>
 						)}
 						{grant !== undefined && places.length === 2 && record?.kind === "variable" && (
-							<fieldset className="chips min-w-0 pb-1.5 pl-7" aria-label={`Where ${name} goes`}>
+							<fieldset className="chips group-row group-row-kid min-w-0" aria-label={`Where ${name} goes`}>
 								{([["computer", "Computer"], ["desk", "Shell"]] as const).map(([where, label]) => {
 									const on = reached(grant).includes(where);
 									return (
@@ -892,6 +893,6 @@ export function TeammateSecrets({
 					</Fragment>
 				);
 			})}
-		</div>
+		</>
 	);
 }

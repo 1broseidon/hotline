@@ -74,7 +74,7 @@ describe("a teammate's extra folders", () => {
 		await mount(persona, session);
 		expect(container.textContent).not.toContain("Also let it read");
 		expect(container.textContent).toContain("/private/tmp/notes");
-		expect(container.textContent).toContain("Add folder");
+		expect(container.textContent).toContain("Add a folder");
 		expect(container.textContent).toContain("Its file tools and protected shell reach these too");
 		const canEdit = [...container.querySelectorAll("label")].find((node) => node.textContent === "Can edit")?.querySelector("input");
 		if (!canEdit) throw new Error("No Can edit switch");

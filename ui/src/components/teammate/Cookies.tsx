@@ -22,10 +22,10 @@ export function endsWords(endsAt: number, now = Date.now()): string {
 
 /**
  * The person's cookies shared with this teammate's browser, its desk
- * browser's or its computer's alike: Add Cookies at the head, then a row a
+ * browser's or its computer's alike: Add cookies at the head, then a row a
  * site. Self-contained, so it can sit wherever the pane puts it. The rows
  * are read when the pane opens; the person's browsers are read only when
- * Add Cookies opens. A card the teammate raised and the person answered
+ * Add cookies opens. A card the teammate raised and the person answered
  * with Use lands here too, so the list follows the tape's cards as well as
  * the room's records.
  */
@@ -76,7 +76,7 @@ export function Cookies({ personaId, disabled }: { personaId: string; disabled: 
 			<div className="grouped">
 				<button type="button" className="group-row group-row-add" aria-expanded={adding} disabled={disabled} onClick={() => setAdding((was) => !was)}>
 					<PlusIcon />
-					Add Cookies
+					Add cookies
 				</button>
 				{adding && (
 					<AddCookies
@@ -108,7 +108,7 @@ export function Cookies({ personaId, disabled }: { personaId: string; disabled: 
 }
 
 /**
- * Add Cookies, open: a search field and the sites the person is signed
+ * Add cookies, open: a search field and the sites the person is signed
  * into across the sources switched on, each with where it is from. Reading
  * them is the desk's only look into the person's browsers before a press,
  * and it reads site names alone. A press shares the site.

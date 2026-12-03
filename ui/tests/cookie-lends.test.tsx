@@ -102,19 +102,19 @@ async function mountPane(computer: boolean) {
 	await act(async () => root.render(<SecretRows personaId="kit" teammate="Kit" grants={[]} computer={computer} asPerson={false} disabled={false} onChange={() => {}} />));
 }
 
-test("Cookies sits under the teammate's secrets, with Add Cookies at its head, and the pane reads no browser", async () => {
+test("Cookies sits under the teammate's secrets, with Add cookies at its head, and the pane reads no browser", async () => {
 	await mountPane(true);
 	expect(text()).toContain("Cookies");
-	expect(text()).toContain("Add Cookies");
+	expect(text()).toContain("Add cookies");
 	expect(text()).toContain("github.com");
 	expect(text()).toContain("From Brave");
 	expect(commands()).not.toContain("computer.cookies.lendable");
 	for (const word of ["lend", "Lend", "lent", "Lent"]) expect(text()).not.toContain(word);
 });
 
-test("Add Cookies reads the sites only when opened, and a press shares one that lands as a row", async () => {
+test("Add cookies reads the sites only when opened, and a press shares one that lands as a row", async () => {
 	await mountPane(false);
-	await act(async () => button("Add Cookies").click());
+	await act(async () => button("Add cookies").click());
 	expect(commands().filter((cmd) => cmd === "computer.cookies.lendable")).toHaveLength(1);
 	const search = container.querySelector<HTMLInputElement>("input[placeholder='Search sites']");
 	expect(search).not.toBeNull();

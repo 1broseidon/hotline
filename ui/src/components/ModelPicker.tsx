@@ -622,7 +622,7 @@ function EffortSlider({ levels, value, busy, backendId, onChoose }: { levels: Co
 			<h3 className="menu-label">Effort</h3>
 			<input
 				type="range"
-				className="effort-range"
+				className="effort-range menu-slider"
 				aria-label="Effort"
 				aria-valuetext={levels[at]?.name}
 				min={0}

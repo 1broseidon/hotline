@@ -486,7 +486,7 @@ describe("the key and the pane", () => {
 		expect(heads()).toEqual(["Workspace", "Also reads"]);
 		expect(container.textContent).toContain("Main workspace");
 		for (const name of ["Show the full path", "Choose another folder"]) expect(buttonNamed(name)).not.toBeNull();
-		expect(container.textContent).toContain("Add folder");
+		expect(container.textContent).toContain("Add a folder");
 
 		await open("Computer");
 		expect([...container.querySelectorAll("label.group-row")].some((one) => one.textContent?.startsWith("A computer of its own"))).toBe(true);
@@ -499,7 +499,9 @@ describe("the key and the pane", () => {
 
 		await open("Tools");
 		expect(heads()).toEqual(["MCP servers", "Skills", "At its last start"]);
-		expect(container.querySelectorAll(".group-row .picker, .group-row [aria-haspopup]").length).toBeGreaterThanOrEqual(2);
+		// With no servers in the room there is nothing for MCP's picker to choose among: its list says so, and Skills keeps its picker.
+		expect(container.textContent).toContain("No servers yetAdd one in Settings");
+		expect(container.querySelectorAll(".group-row .picker, .group-row [aria-haspopup]").length).toBeGreaterThanOrEqual(1);
 		expect(sentCommands).toContain("skills.list");
 
 		await open("Schedules");

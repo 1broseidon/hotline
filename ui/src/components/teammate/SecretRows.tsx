@@ -5,6 +5,9 @@ import { wire } from "../../wire";
 import { PasskeyArm } from "../PasskeyArm";
 import { TeammateSecrets } from "../Secrets";
 import { Cookies } from "./Cookies";
+import { InfoKey } from "./rows";
+
+const KEPT = "Kept in Settings › Secrets. A passkey made for this teammate is given by itself.";
 
 /**
  * The stored secrets this teammate is granted, its Settings' Secrets page:
@@ -50,6 +53,7 @@ export function SecretRows({
 	// The room ticks a passkey it stores, and the roster brings the tick.
 	const stored = useCallback(() => {}, []);
 	const [computerShown, setComputerShown] = useState(false);
+	const [kept, setKept] = useState(false);
 	const [computerReadable, setComputerReadable] = useState<string[]>([]);
 	useEffect(() => {
 		if (!computer) return;
@@ -69,13 +73,17 @@ export function SecretRows({
 
 	return (
 		<section>
-			<h3 className="label">Logins and passkeys</h3>
+			{/* Where they are kept is a second thought: it opens from the label's info glyph, under the label. */}
+			<h3 className="label">
+				Logins and passkeys
+				<InfoKey about={KEPT} label="Where these are kept" open={kept} onToggle={() => setKept((was) => !was)} />
+			</h3>
+			{kept && <p className="group-hint">{KEPT}</p>}
 			<div className="grouped">
 				<TeammateSecrets grants={grants} places={computer ? ["computer", "desk"] : ["desk"]} asPerson={asPerson} computerShown={computerShown} computerReadable={computerReadable} disabled={disabled} onChange={onChange} />
 				{deskSigner && <PasskeyArm personaId={personaId} teammate={teammate} desk disabled={disabled} onStored={stored} />}
 				{computer && <PasskeyArm personaId={personaId} teammate={teammate} disabled={disabled} onStored={stored} />}
 			</div>
-			<p className="group-hint">Kept in Settings › Secrets. A passkey made for this teammate is given by itself.</p>
 			{deskBrowser && granted > 0 && <p className="group-hint">{deskSigner ? "Its browser types these logins and signs in with these passkeys." : "Its browser types these logins."} Its shell gets the variables.</p>}
 			{!computer && !deskBrowser && granted > 0 && <p className="group-hint">Its shell gets the variables. It has no browser for a login or passkey here.</p>}
 			{(computer || deskBrowser) && <Cookies personaId={personaId} disabled={disabled} />}

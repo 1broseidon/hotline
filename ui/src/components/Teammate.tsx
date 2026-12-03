@@ -246,7 +246,7 @@ export function Teammate({
 						<RowText title="Team lead" {...(lead ? {} : { value: leader?.name ?? "none" })} />
 						<button
 							type="button"
-							className="control btn-quiet btn-sm -mr-1.5"
+							className="control btn-quiet btn-sm"
 							disabled={busy || (lead && alone)}
 							title={lead && alone ? "Only teammate" : undefined}
 							onClick={() => void toggleLead()}
@@ -572,11 +572,25 @@ export function FolderRows({
 		<>
 			{folders.map((folder) => (
 				<div key={folder.path} className="group-row items-start">
+					{/* The path with its Remove key, and under it the folder's one setting as its second line, the switch at the right. */}
 					<span className="group-row-text flex flex-col gap-1.5">
-						<span className="group-row-title selectable font-mono text-sm" style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
-							{folder.path}
+						<span className="flex items-start gap-2">
+							<span className="group-row-title selectable min-w-0 flex-1 font-mono text-sm" style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
+								{folder.path}
+							</span>
+							<button
+								type="button"
+								className="control btn-icon -my-1 -mr-1.5"
+								aria-label={`Remove ${folder.path}`}
+								title="Remove"
+								disabled={disabled}
+								onClick={() => onChange(folders.filter((one) => one.path !== folder.path))}
+							>
+								<CloseIcon />
+							</button>
 						</span>
-						<label className="flex items-center gap-2 text-sm text-ink-2">
+						<label className="group-row-detail flex items-center justify-between gap-2">
+							Can edit
 							<input
 								type="checkbox"
 								className="switch"
@@ -586,24 +600,13 @@ export function FolderRows({
 									onChange(folders.map((one) => (one.path === folder.path ? { ...one, writable: event.target.checked } : one)))
 								}
 							/>
-							Can edit
 						</label>
 					</span>
-					<button
-						type="button"
-						className="control btn-icon -mr-1.5"
-						aria-label={`Remove ${folder.path}`}
-						title="Remove"
-						disabled={disabled}
-						onClick={() => onChange(folders.filter((one) => one.path !== folder.path))}
-					>
-						<CloseIcon />
-					</button>
 				</div>
 			))}
 			<button type="button" className="group-row group-row-add" disabled={disabled} onClick={() => void add()}>
 				<PlusIcon />
-				Add folder
+				Add a folder
 			</button>
 		</>
 	);

@@ -237,6 +237,8 @@ export function ComputerRows({
 	// The desktop row's key: Stop while it runs, Start while the grant is on
 	// and it does not, each saying it at once while the desk works on it.
 	const shown = asked === "start" ? "Starting…" : asked === "stop" ? "Stopping…" : words.value;
+	// Stopped with nothing to tell, the desktop's state and Remove's warning are one row's.
+	const lone = state === "stopped" && refusal === null;
 	const desktopKey =
 		state === "running" ? (
 			<button type="button" className="control btn-icon" title="Stop" aria-label="Stop the computer" disabled={acting} onClick={() => void act("computer.stop")}>
@@ -259,10 +261,24 @@ export function ComputerRows({
 				<SwitchRow title="A computer of its own" about={COMPUTER_ABOUT} checked={current.enabled} disabled={disabled} onChange={(on) => onChange({ ...current, enabled: on })} />
 				{desktop && (
 					<>
-						<div className="group-row">
-							<RowText title="Desktop" value={shown} />
-							{desktopKey}
-						</div>
+						{/* A stopped desktop is one row: what it is, what Remove does, and Remove. */}
+						{lone ? (
+							<div className="group-row">
+								<span className="group-row-text">
+									<span className="group-row-title">Desktop</span>
+									<span className="group-row-detail">{asked === "start" ? "Starting…" : "Stopped. Removing it starts over."}</span>
+								</span>
+								<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
+									Remove
+								</button>
+								{desktopKey}
+							</div>
+						) : (
+							<div className="group-row">
+								<RowText title="Desktop" value={shown} />
+								{desktopKey}
+							</div>
+						)}
 						{/* The one notice a teammate gets when keys granted to it wait for a computer that runs its key proxy. One already on a release that splits, with nothing to update to, started before this desk took its boot's key: only a restart helps it. */}
 						{state === "running" && status?.protection === "needsUpdate" && (
 							<div className={NESTED}>
@@ -290,14 +306,16 @@ export function ComputerRows({
 								</span>
 							</div>
 						)}
-						<div className={`group-hint${refusal !== null ? " text-danger" : ""}`}>
-							<span>{refusal ?? words.action}</span>
-							{state === "stopped" && (
-								<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
-									Remove
-								</button>
-							)}
-						</div>
+						{!lone && (
+							<div className={`group-hint${refusal !== null ? " text-danger" : ""}`}>
+								<span>{refusal ?? words.action}</span>
+								{state === "stopped" && (
+									<button type="button" className="control btn-quiet btn-sm" disabled={acting} onClick={() => void act("computer.remove")}>
+										Remove
+									</button>
+								)}
+							</div>
+						)}
 						<div className="group-row">
 							<span className="group-row-text">
 								<span className="group-row-title">Updates</span>

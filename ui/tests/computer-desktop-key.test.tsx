@@ -64,7 +64,7 @@ test("the desktop row starts a stopped computer and stops a running one with its
 	expect(desktop()!.lastElementChild).toBe(start);
 	expect(container.querySelector("[aria-expanded]:not([aria-label^='About'])")).toBeNull();
 	// What the fold held is on the page: what the state means, the release, the size and the mounts.
-	expect(container.textContent).toContain("Kept for the next start. Removing it starts over.");
+	expect(container.textContent).toContain("Stopped. Removing it starts over.");
 	expect(container.textContent).toContain("Check now");
 	for (const label of ["Size", "Mounted folders"]) expect([...container.querySelectorAll("h3.label")].map((head) => head.textContent)).toContain(label);
 	await act(async () => start!.click());

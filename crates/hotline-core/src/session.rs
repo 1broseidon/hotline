@@ -775,6 +775,12 @@ pub struct Room {
     /// swap: a permit on the first says it got there, one on the second lets it on.
     #[cfg(test)]
     owed_swap_hold: Mutex<Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>>,
+    /// Where a test holds a `send` after its files are staged and before
+    /// its items are delivered: a permit on the first says it got there,
+    /// one on the second lets it on (`session/inbox.rs`).
+    #[cfg(test)]
+    pub(crate) staged_hold:
+        Mutex<Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>>,
     /// Where a test points web search: mock servers on localhost.
     #[cfg(test)]
     web_search_endpoints: Mutex<Option<crate::websearch::Endpoints>>,
@@ -1086,6 +1092,8 @@ impl Room {
             image_generators: Mutex::new(None),
             #[cfg(test)]
             owed_swap_hold: Mutex::new(None),
+            #[cfg(test)]
+            staged_hold: Mutex::new(None),
             #[cfg(test)]
             web_search_endpoints: Mutex::new(None),
             web_search_state: Arc::default(),

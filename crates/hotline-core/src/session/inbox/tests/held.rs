@@ -469,6 +469,40 @@ async fn a_held_item_waits_on_its_card_past_ten_minutes() {
     until("it lands", || held_for_bob(&room).is_empty()).await;
 }
 
+/// Ada's Always for Bob is taken away while the files her send carries are
+/// being staged: the grant is read again as the item is delivered, so it
+/// waits on the person's card, held, rather than landing on the answer
+/// read before the Revoke.
+#[tokio::test(start_paused = true)]
+async fn a_revoke_while_the_files_are_staged_holds_the_item_for_the_card() {
+    let room = up("held-revoked-staging");
+    room.allow_sender("bob", "ada").unwrap();
+    let file = format!("held-revoked-staging-{}.txt", std::process::id());
+    std::fs::write(std::env::temp_dir().join(&file), "the notes").unwrap();
+    let (reached, release) = (
+        Arc::new(tokio::sync::Semaphore::new(0)),
+        Arc::new(tokio::sync::Semaphore::new(0)),
+    );
+    *crate::session::lock(&room.staged_hold) = Some((reached.clone(), release.clone()));
+    let send = sending(
+        &room,
+        json!({"to": ["bob"], "title": "Notes", "files": [file]}),
+    );
+    reached.acquire().await.unwrap().forget();
+    assert!(crate::session::consent::revoke(&room.log, "ada", "bob").unwrap());
+    release.add_permits(1);
+
+    let sent = send.await.unwrap().unwrap();
+    assert_ne!(sent["delivery"], "Bob: in inbox", "{sent}");
+    assert_eq!(held_for_bob(&room).len(), 1, "held for the card");
+    assert_eq!(
+        crate::store::inbox::received(&room.log, "bob"),
+        [] as [InboxItem; 0],
+        "nothing reached Bob"
+    );
+    card(&room).await;
+}
+
 /// A second item from Ada to Bob while the card is up joins it: one card,
 /// whose Allow lets both in, and whose Deny drops both.
 #[tokio::test]

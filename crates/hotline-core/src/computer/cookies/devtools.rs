@@ -284,6 +284,11 @@ impl Pipe {
                     return read;
                 }
             }
+            // A read straight from the descriptor never waits, so without
+            // this a browser that keeps writing would keep the read from ever
+            // handing the runtime back, and the deadline around it would not
+            // be looked at until the pipe happened to be empty.
+            tokio::task::yield_now().await;
             // SAFETY: `read` on the desk's own end of the answers pipe, into
             // a buffer of `chunk.len()` bytes this function holds mutably.
             // The end is non-blocking, so this never waits.
@@ -299,7 +304,11 @@ impl Pipe {
                 return Ok(read);
             }
             let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::WouldBlock {
+            // Nothing there yet, or a signal came first: look again.
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) {
                 return Err(error);
             }
         }
@@ -438,5 +447,56 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(answer["s"].as_str().map(str::len), Some(1_000_000));
+    }
+
+    /// A browser that never stops writing (small frames, none the answer)
+    /// still meets the read's deadline: reading straight from the pipe while
+    /// bytes keep coming must hand the runtime back each time, or the
+    /// deadline around the read is never looked at. The deadline is 2 s; it
+    /// must fire within 3. The runtime is on a thread of its own, watched
+    /// from this one, so a read that pins it fails the test rather than
+    /// hanging it.
+    #[test]
+    fn a_browser_that_never_stops_writing_still_meets_the_deadline() {
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Unix only: no console window to keep off"
+                )]
+                let mut command = Command::new("/usr/bin/perl");
+                command
+                    .arg("-e")
+                    .arg(
+                        r#"open(my $w, ">&=", 4) or die; my $m = (qq({"method":"x"}\0) x 400000); while (1) { syswrite($w, $m) or exit }"#,
+                    )
+                    .kill_on_drop(true);
+                let (_child, mut pipe) = spawn(&mut command).unwrap();
+                let started = std::time::Instant::now();
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    pipe.call("Storage.getCookies", json!({})),
+                )
+                .await;
+                told.send((read.is_err(), started.elapsed())).ok();
+            });
+        });
+
+        let (timed_out, after) = heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the read pinned the runtime past its deadline");
+
+        assert!(timed_out, "the flood never answers, so the deadline fires");
+        eprintln!("the 2 s deadline fired after {after:?}");
+        assert!(
+            after < std::time::Duration::from_secs(3),
+            "the 2 s deadline fired after {after:?}"
+        );
     }
 }

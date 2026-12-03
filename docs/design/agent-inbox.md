@@ -726,7 +726,7 @@ in a stage after text).
   minutes before, so it cannot land there as this desk gives up on it. Once
   the other desk has said `held`, its clock owns the item: it expires there
   three days after it arrived there, and its `expired` receipt closes the
-  copy here. The sending desk keeps a backstop for a desk that never comes
+  copy here, with Hotline's notice to its sender. The sending desk keeps a backstop for a desk that never comes
   back: five days after it was told `held`, it closes its copy with a notice
   that says only that there was no word from that desk ("No word from
   grizzly in five days."), never that the item was not seen. Five, not
@@ -774,6 +774,15 @@ in a stage after text).
   once. The sending desk words each in its own sentences; the other desk's
   free text is never shown as Hotline's. `stopped` is that desk's report of
   its own person's Stop: it closes the one item and touches no brake here.
+  `expired`, and `closed` for an item that wanted something, also send its
+  sender Hotline's notice (`notice: expired`, a reply to it that wants
+  nothing), as an expiry at home does, so a work thread, job or quiet turn
+  that stopped to wait on it is told; it is heard where its answer would
+  have been. The notice is worded from the code alone ("Your item "Which
+  runner?" to Lou on grizzly was closed on grizzly, and no answer to it
+  reached this desk."), and only the receipt that closes the item sends
+  one, however often it comes. A note that wants nothing, closed there once
+  read, sends none: that is the end it wanted.
 - **Unlinking** closes every item in flight on both desks with "grizzly isn't
   linked any more.", takes their cards down, stops their work and clears
   every Always their teammates held.

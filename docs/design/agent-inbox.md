@@ -6,8 +6,8 @@ replaces 0.49's `message_teammate` (ask and handoff) and a colleague's
 `aside`. It builds on [thread-awareness.md](thread-awareness.md), whose §2
 and §3 it supersedes for teammates, and on the exchange queue of
 [sessions.md](../sessions.md). What a desk updated from 0.49 had in flight
-carries on as below (One path); a teammate on a linked desk is not reached
-yet (Not in 0.50).
+carries on as below (One path); a teammate on a linked desk is reached from
+0.51 (Across a link).
 
 ## Why
 
@@ -700,15 +700,65 @@ item's receipts say it now); lines on the pair's thread; a colleague's aside
 and its crossing to a linked desk; the linked desk's requests, notes and asides
 arriving here, and files crossing a link.
 
-## Not in 0.50
+## Across a link (0.51)
 
-- **Linked desks.** Messages between teammates cannot yet cross to a
-  teammate on a linked desk: 0.49 could pass a message to another desk, and
-  0.50 does not. `send` refuses a teammate on a linked desk with a sentence,
-  and a linked desk's request or aside is refused at `federation.deliver`.
-  The link still carries rosters, and the answer to a request an older
-  version forwarded. A message from another desk will be a message from
-  outside, with the protections inbound sources have, when it crosses.
+`inbox/across.rs`. Spec: Shield's `cross-desk-inbox-0.51.md`; George's
+answers 2026-12-02 (all seven as recommended, and files as the goal of 0.51,
+in a stage after text).
+
+- **What crosses.** An item, as `federation.deliver`'s `item` kind, carrying
+  exactly its allow-list (`LinkedItem`: the sending desk's id for it, the
+  sender's persona id, the receiver, title, body, wants, waiting, `replyTo`),
+  and a `receipt` of what later became of one. A field beyond the list
+  refuses the frame. Sent only to a desk whose roster names the `inbox`
+  feature; `send` to one that does not is refused with a sentence saying its
+  Hotline is older.
+- **The sending desk.** The item is kept on
+  `inbox/<deskId>@<personaId>.jsonl` with `crossing: waiting`, counted on the
+  pair's brake, and a task per linked desk sends what waits, oldest first,
+  one delivery at a time, whenever the channel is open. The sender's `send`
+  waits up to ten seconds for the answer while the channel is open and says
+  where it landed: in, waiting on the person's card on that desk, refused
+  with why, or, with the desk away, "Lou is on grizzly, which is asleep. It
+  goes when grizzly wakes. Nothing is delivered yet; do not send it again."
+  Three days unsent it closes as expired, with Hotline's notice, and is never
+  sent after.
+- **The receiving desk** (`Room::receive_linked_item`): the desk the channel
+  proved; refused while "Take messages" is off, for a sender not on the
+  roster that desk last published, for a receiver not here, past 48 items
+  from that desk held or unread, past five held for one receiver from that
+  desk (whatever senders it names), at the pair's brake, or over the local
+  caps. The same id again is the same item, answered as it stands. Past
+  that, a `send` from a participant with nothing granted, through
+  `Room::send_core`: the card, Always, the held items' rules and the brake are
+  the local ones. This desk mints the item's id; the far one is kept beside it
+  (`farId`) and never used as a key. `replyTo` resolves only to an item this
+  desk sent that teammate; any other makes a new item, which meets the card.
+  At most three cards from one linked desk are up at once; a fourth held item
+  waits without one until one is answered.
+- **Answers ride, once.** An answer that wants nothing and carries no file,
+  to an open question this desk sent that teammate, crosses without a card,
+  as at home, and closes the question; so does the result of work this desk
+  asked of it, which comes back as an item. A second answer, or one that
+  asks something back, meets the card.
+- **What the receiver hears.** "Clementine on laptop", from the plain roster
+  name, in the index's fence, as a colleague here is heard. A linked item is
+  never steered into a turn in flight: it is heard at the next turn's start
+  or in the quiet turn it wakes.
+- **What comes back.** The answer to a delivery is `in`, `held` or `refused`
+  with a code; later, a receipt (`in`, `declined`, `dropped`, `closed`,
+  `expired`, `stopped`), sent once each and moving the sender's copy forward
+  once. The sending desk words each in its own sentences; the other desk's
+  free text is never shown as Hotline's. `stopped` is that desk's report of
+  its own person's Stop: it closes the one item and touches no brake here.
+- **Unlinking** closes every item in flight on both desks with "grizzly isn't
+  linked any more.", takes their cards down, stops their work and clears
+  every Always their teammates held.
+- **Not yet.** Files (stage 2 of 0.51); "Always, for anyone on this desk";
+  seen and taken receipts; mid-turn notices for linked items; mail held by a
+  server desk for two laptops.
+
+## Not in 0.50
 - **Inbound sources** stay on their aside path (`inbound.rs`, `inbound_aside`),
   with their own grant, level and brake; turning them into inbox items would
   change the source grant model.

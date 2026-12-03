@@ -1256,6 +1256,14 @@ when the teammate is deleted. Closed and sent are the newest 200 each, and
 desk cannot read, held for the teammate or sent by it, as `InboxNewerItem
 {id, ts, from, to, title, state}` with the state as written: a client lists
 each as a row it cannot open. `inbox.item` reads one item with its replies.
+From 0.51 both may carry `names`, absent when empty: what to call each
+teammate on a linked desk the items name, by its `deskId/personaId`, as
+"Lou on grizzly". An item sent to a teammate on a linked desk is among
+`sent`, its `to` that qualified id, with `crossing` while it is open:
+`waiting` (kept on this desk, that desk away or not answered yet), `held`
+(waiting for the person's card on that desk) or `in`. An item from a
+teammate on a linked desk has that qualified id as its `from`. A client that
+does not know `names` or `crossing` shows the id, and the item as sent.
 The roster row counts the unread (`inbox`). On a thread, an item sent is an
 `{kind: "inbox_sent", id, ts, item, to, title}` line on the thread it was
 sent from, whose live state is the receiver's; each `update_inbox` is an
@@ -1862,16 +1870,18 @@ traffic controls.
 
 ## Linked desks
 
-Two desks the person links (ADR 0003) let their teammates see each other.
-The inbox does not cross a link yet: `send` refuses a linked teammate, and a
-linked desk's messages and asides are refused at `federation.deliver`. Links are managed from an owner or local desk seat:
+Two desks the person links (ADR 0003) let their teammates see each other
+and, from 0.51, reach each other's inboxes (`docs/design/agent-inbox.md`,
+Across a link). A linked desk's requests and asides are still refused at
+`federation.deliver`. Links are managed from an owner or local desk seat:
 
 | cmd | params | result |
 | --- | --- | --- |
-| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name`, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, and its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not |
+| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name`, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not, and `takesMessages`, the person's switch for taking items from it here |
 | `desks.link` | `{deskId}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
 | `desks.link_accept` | `{deskId, name, key}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a desk this one already dials |
 | `desks.unlink` | `{deskId}` | none; tells the other desk if it can, then ends the link here whatever it says |
+| `desks.take_messages` | `{deskId, on}` | none; off refuses every item from that desk at the door with a code, takes its teammates' cards down here and keeps what is held and every Always; on again, they apply. Owner or local desk seat only, as the other `desks.*` commands; the phone seat is refused |
 
 `desks.link` and `desks.unlink` wait on the other desk, so they are answered
 when they finish and hold up none of the socket's other commands.
@@ -1886,8 +1896,9 @@ the dialer takes as the link having ended. The channel then takes an
 authenticated admission seat named `link:<deskId>`.
 
 After the handshake the channel is symmetric. Its hello is the roster each
-side sends before anything else, whose `features` say what that desk takes;
-nothing is sent on them now. Either side
+side sends before anything else, whose `features` say what that desk takes:
+`inbox` (0.51) for items and receipts. A desk sends items only to one that
+said `inbox`. Either side
 sends `{id, cmd, params}` and answers the other's with `{id, ok, result?,
 error?, code?}`; a frame with `ok` is an answer. Each side's commands are
 answered under the link seat, for the desk the handshake proved:
@@ -1896,7 +1907,7 @@ answered under the link seat, for the desk the handshake proved:
 | --- | --- | --- |
 | `ping` | `{}` | none; sent every 25 s, and a channel that has heard nothing for three is closed |
 | `federation.roster` | `{teammates: LinkedTeammate[], features?: string[]}` | none; the sender's teammates, sent first on every channel and then when they change (looked at every 2 s), with `features`, what of the link's traffic it takes beyond requests and their answers: `asides` for now. A desk older than features sends none and is sent no aside; words the receiver does not know are dropped. Each row is `{personaId, name, state, activity, workingOn: {title, lastTurnAt}, goal, agent, model, effort, capabilities}`, the `list_teammates` row, and nothing more; rows are cut to plausible ids, known states and capability words, and bounded text, and a row from a desk older than the profile reads as the narrowest one |
-| `federation.deliver` | `{delivery}` | none for a result; a request (`{kind:"request", …}`) or an aside (`{kind:"aside", …}`) is refused, "This desk's teammates are reached through their inbox, which does not cross a link yet: nothing was delivered.", since the inbox does not cross a link ([The inbox](#the-inbox)). `{kind:"result", requestId, reply, failed, stoppedByPerson?}` answers a request this desk forwarded before the inbox: `stoppedByPerson` on a handoff says the person on the other desk stopped it and `reply` is what its sender is told of that, which the receiver ends the request with as its own person's stop |
+| `federation.deliver` | `{delivery}` | By `delivery.kind`: `item` (0.51), `{kind:"item", id, fromPersonaId, to, title, body, wants, waiting?, replyTo?}` and nothing else (a field beyond these refuses the frame), answered `LinkedAnswer` `{delivery: "in" \| "held" \| "refused", why?}`, `why` one of `paused`, `sender`, `receiver`, `full`, `brake`, `invalid`, `refused` (an unknown code reads as `refused`); the same `id` again from the same desk is the same item, answered as it stands. `receipt` (0.51), `{kind:"receipt", id, fate}`, `fate` one of `in`, `held`, `declined`, `dropped`, `closed`, `expired`, `stopped`, for an item this desk sent there, by this desk's id: refused for any other id, and moving the item forward once. `result`, `{kind:"result", requestId, reply, failed, stoppedByPerson?}`, answers a request this desk forwarded before the inbox: `stoppedByPerson` on a handoff says the person on the other desk stopped it and `reply` is what its sender is told of that. A request (`{kind:"request", …}`) or an aside (`{kind:"aside", …}`) is refused, "This desk's teammates are reached through their inbox, by an item: nothing was delivered." A 0.50 desk cannot read `item` or `receipt` and refuses the frame, and is never sent one, as its roster names no `inbox` |
 | `federation.unlink` | `{}` | none; the sender ended the link |
 
 Everything else, a subscription included, is answered `forbidden`. The desk

@@ -1546,3 +1546,68 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
     );
     assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Closed));
 }
+
+/// A result of linked work that waits unsent until it expires (the asking
+/// desk slept three days) closes the work there by a receipt once that desk
+/// is back, as a refused one does, so the asking desk's copy is not left
+/// open for ever.
+#[tokio::test]
+async fn a_result_of_linked_work_that_expires_unsent_closes_the_work_there() {
+    let (laptop, grizzly) = pair("expired-result");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    tool(
+        &laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(&grizzly).len() == 1).await;
+    // The laptop sleeps; Lou does the work, and its result waits for it.
+    channel.close(&laptop, &grizzly);
+    let taken = lous(&grizzly).remove(0);
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": taken.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("grizzly's item is done", || {
+        lous(&grizzly)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    until("the result waits", || {
+        kept::of(&grizzly.log, CLEM_THERE)
+            .iter()
+            .any(|reply| reply.crossing == Some(InboxCrossing::Waiting))
+    })
+    .await;
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    grizzly.inbox_due(later).await;
+    let reply = kept::of(&grizzly.log, CLEM_THERE).remove(0);
+    assert_eq!(reply.outcome, Some(InboxOutcome::Expired));
+    assert!(
+        lous(&grizzly)[0].far_closed,
+        "the work it answered owes closed"
+    );
+
+    // The laptop is back: the work closes there, and no result ever came.
+    let _channel = Channel::open(&laptop, &grizzly);
+    grizzly.forward_to(LAPTOP);
+    until("the laptop's item is closed", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    assert_eq!(sent_there(&laptop)[0].outcome, Some(InboxOutcome::Noted));
+    assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Closed));
+    assert!(
+        kept::of(&laptop.log, "clementine")
+            .iter()
+            .all(|item| item.notice.is_some()),
+        "no result reached Clementine"
+    );
+}

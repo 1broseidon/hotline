@@ -761,7 +761,9 @@ in a stage after text).
   result the asking desk's door refuses (paused, full, at the brake, or for
   any other code) is not lost silently: the worker's desk owes the item it
   answered `closed`, so the asking desk's copy closes instead of waiting for
-  ever.
+  ever. So does one that waited three days unsent, the asking desk asleep,
+  and closed as expired on the worker's desk: the receipt goes when that desk
+  is back.
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start

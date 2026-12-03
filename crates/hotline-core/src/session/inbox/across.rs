@@ -378,10 +378,11 @@ impl Room {
         }
     }
 
-    /// An answer, or the result of work, refused at the other desk's door:
-    /// the item it answers, which that desk sent, is owed `closed` once it
-    /// is closed here, so that desk's copy closes too instead of waiting for
-    /// ever on what will not come. A question back answers nothing.
+    /// An answer, or the result of work, refused at the other desk's door or
+    /// expired here unsent: the item it answers, which that desk sent, is
+    /// owed `closed` once it is closed here, so that desk's copy closes too
+    /// instead of waiting for ever on what will not come. A question back
+    /// answers nothing.
     fn answer_refused(&self, refused: &InboxItem) {
         if refused.wants != InboxWants::Nothing {
             return;
@@ -492,7 +493,8 @@ impl Room {
     /// its `expired` receipt; this desk closes it only at
     /// [`super::held_there_backstop`] after that desk said it holds it, with
     /// a notice that says no word came. So a desk that never comes back
-    /// holds nothing waiting or held here for ever.
+    /// holds nothing waiting or held here for ever. An answer or result
+    /// closed so leaves the item it answered owing that desk `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
@@ -528,9 +530,13 @@ impl Room {
                     );
                     true
                 });
-                if let Some(expired) = expired
-                    && let Err(error) = self.notify_unsent(&expired, &desk, held)
-                {
+                let Some(expired) = expired else {
+                    continue;
+                };
+                // An answer or result that never got there leaves the item
+                // it answered owing `closed`, as one refused there does.
+                self.answer_refused(&expired);
+                if let Err(error) = self.notify_unsent(&expired, &desk, held) {
                     eprintln!("an unsent item's sender could not be told: {error}");
                 }
             }

@@ -174,6 +174,10 @@ fn sources_off(log: &Log) -> HashSet<String> {
 /// The room's gate from its record, and the watch over its shares.
 pub(super) fn start(room: &Arc<Room>) {
     room.cookie_lending.gate.replace(sources_off(&room.log));
+    // Copies of the person's cookies a desk left on disk when it stopped
+    // mid-read (quit, restarted or killed) go when the next one starts.
+    #[cfg(all(unix, not(test)))]
+    tokio::task::spawn_blocking(crate::computer::cookies::sweep_staging);
     let room = Arc::downgrade(room);
     tokio::spawn(async move {
         loop {
@@ -428,7 +432,7 @@ impl Room {
             })?;
         let cookies = source.read(&site).await?;
         if cookies.is_empty() {
-            return Err("This browser no longer has live cookies for the site.".into());
+            return Err(lending::no_current_sign_in(source.browser_name(), &site));
         }
         let id = new_id();
         let mut lend = Lend {
@@ -744,7 +748,10 @@ impl Room {
             .ok_or("This share's browser is gone or switched off.")?;
         let cookies = source.read(&lend.site).await?;
         if cookies.is_empty() {
-            return Err("This browser no longer has live cookies for the site.".into());
+            return Err(lending::no_current_sign_in(
+                source.browser_name(),
+                &lend.site,
+            ));
         }
         Ok(cookies)
     }

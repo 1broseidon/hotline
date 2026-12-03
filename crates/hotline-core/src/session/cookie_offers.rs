@@ -123,7 +123,7 @@ impl Room {
         let cookies = source.read(site).await?;
         capability.check()?;
         if cookies.is_empty() {
-            return Err("This browser no longer has live cookies for the site.".into());
+            return Err(lending::no_current_sign_in(source.browser_name(), site));
         }
         let id = new_id();
         let mut card = CookieOffer {

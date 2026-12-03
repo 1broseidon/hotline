@@ -1181,10 +1181,19 @@ impl Room {
         write_checkpoints(Arc::downgrade(&room), checkpoint_writes);
         // A desk from before footings has its Always records settled before
         // anything reads them. Nothing else runs yet, so the lock is free.
-        if let Ok(_held) = room.policy_updates.try_lock()
-            && let Err(error) = consent::upgrade(&room.log)
-        {
-            eprintln!("The Always records were not settled: {error}");
+        match room.policy_updates.try_lock() {
+            Ok(_held) => {
+                if let Err(error) = consent::upgrade(&room.log) {
+                    eprintln!("The Always records were not settled: {error}");
+                }
+            }
+            // Cannot happen while nothing else runs; if it ever does, the
+            // old lists stay in the raw records and the next start settles
+            // them, and meanwhile a record without footings is in force
+            // nowhere, so each sender asks once.
+            Err(_) => eprintln!(
+                "The Always records were not settled at this start: the policy lock was held. The next start settles them."
+            ),
         }
         room.settle_secret_grants();
         room.settle();

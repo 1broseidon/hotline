@@ -701,8 +701,14 @@ impl Room {
             sent.push(json!({ "id": new.id, "to": target.name }));
         }
         // What it answers is answered, as `update_inbox`'s `answer` closes it:
-        // done, for the result of work.
-        if let Some(asked) = replied.as_ref().filter(|_| answering) {
+        // done, for the result of work, which only a linked desk sends as an
+        // item. Work closes only on what rode its grant as the result: one
+        // that asks something back is a question about the work, which stays
+        // open. A note that wants nothing reads as the result, as the item
+        // cannot say which.
+        let closes =
+            |asked: &&InboxItem| answering && (asked.wants != InboxWants::Work || answer.is_some());
+        if let Some(asked) = replied.as_ref().filter(closes) {
             let outcome = if asked.wants == InboxWants::Work {
                 InboxOutcome::Done
             } else {

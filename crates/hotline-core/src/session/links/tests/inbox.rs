@@ -1183,3 +1183,69 @@ async fn an_item_held_on_a_desk_that_never_returns_expires_here_at_three_days() 
         .count();
     assert_eq!(notices, 1);
 }
+
+/// A question the worker asks about work a linked desk sent it, naming the
+/// work item, stays a question: the work stays open on both desks, and the
+/// work's real result, later, is what closes it as done.
+#[tokio::test]
+async fn a_question_about_linked_work_leaves_it_open_and_only_its_result_closes_it() {
+    let (laptop, grizzly) = pair("work-question");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    tool(
+        &laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(&grizzly).len() == 1).await;
+    let asked = lous(&grizzly).remove(0);
+    tool(
+        &grizzly,
+        "lou",
+        "send",
+        json!({"to": ["Clementine on laptop"], "message": "Which branch?", "reply_to": asked.id}),
+    )
+    .await
+    .unwrap();
+    until("the question is on the laptop", || {
+        kept::of(&laptop.log, "clementine")
+            .iter()
+            .any(|item| item.from == LOU_THERE)
+    })
+    .await;
+    let work = sent_there(&laptop).remove(0);
+    assert_ne!(
+        work.state,
+        InboxState::Closed,
+        "a question is no result: {:?}",
+        work.outcome
+    );
+    assert_ne!(lous(&grizzly)[0].state, InboxState::Closed);
+
+    // Lou takes the work; its result closes the item on both desks.
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": asked.id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+    until("grizzly's item is done", || {
+        lous(&grizzly)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    until("the laptop's item is done", || {
+        sent_there(&laptop)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    let result = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .find(|item| item.from == LOU_THERE && item.wants == crate::contract::InboxWants::Nothing)
+        .expect("the result");
+    assert!(!result.held, "the result rides on the work's grant");
+    assert!(result.body.contains("is green"), "{}", result.body);
+}

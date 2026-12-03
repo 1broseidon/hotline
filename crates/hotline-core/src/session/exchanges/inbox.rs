@@ -13,7 +13,7 @@
 //! request needs none of its own.
 
 use super::*;
-use crate::contract::{InboxItem, InboxOutcome, Persona};
+use crate::contract::{InboxItem, InboxOutcome, InboxWants, Persona};
 
 impl Room {
     /// Takes `items` into a work thread of `receiver`'s, as the request `id`
@@ -138,10 +138,14 @@ impl Room {
                 continue;
             }
             told.push(&item.from);
+            // A reply that asks something back was a question about the
+            // work, not its result.
             let answered = crate::store::inbox::of(&self.log, &item.from)
                 .iter()
                 .any(|reply| {
-                    reply.reply_to.as_deref() == Some(item.id.as_str()) && reply.from == worker.id
+                    reply.reply_to.as_deref() == Some(item.id.as_str())
+                        && reply.from == worker.id
+                        && reply.wants == InboxWants::Nothing
                 });
             if !answered {
                 self.reply_to_item(&worker, &thread, item, text.clone(), false)?;

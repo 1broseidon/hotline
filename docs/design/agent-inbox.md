@@ -742,7 +742,10 @@ in a stage after text).
   to an open question this desk sent that teammate, crosses without a card,
   as at home, and closes the question; so does the result of work this desk
   asked of it, which comes back as an item. A second answer, or one that
-  asks something back, meets the card.
+  asks something back, meets the card. One that asks something back about
+  open work is a question about it: the work stays open on both desks, and
+  its result, later, still closes it. An item from the worker that wants
+  nothing reads as the result, as the item cannot say which it is (stage 1).
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start

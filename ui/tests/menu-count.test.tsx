@@ -373,13 +373,13 @@ describe("task-437 in the conversation", () => {
 		expect(localStorage.getItem("hotline.menu.open")).toBe("0");
 	});
 
-	test("says the same number as All threads' Live group", async () => {
+	test("says the same number as All threads' Live chip (the list says its counts once, on the chips)", async () => {
 		await openNell();
 		await press(key());
 		await press([...container.querySelectorAll<HTMLButtonElement>("#conversation-menu button.menu-row")].find((row) => row.textContent?.startsWith("All threads")));
 		await until(() => container.querySelector("#conversation-menu .list-group") !== null, "the Threads list");
-		const live = [...container.querySelectorAll("#conversation-menu .list-group")].find((group) => group.textContent?.startsWith("Live"));
-		expect(live?.textContent).toBe("Live3");
+		const live = [...container.querySelectorAll("#conversation-menu .list-chips button")].find((chip) => chip.textContent?.startsWith("Live"));
+		expect(live?.querySelector(".list-count")?.textContent).toBe("3");
 		expect(key()?.querySelector(".menu-key-count")?.textContent).toBe("3");
 	});
 

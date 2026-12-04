@@ -190,10 +190,14 @@ export function senderWords(item: InboxItem, nameOf: (personaId: string) => stri
  * person reads it; the stored state and the teammates' own word stay taken.
  */
 export function stateWord(item: InboxItem): string {
-	if (item.held) return "Awaiting approval";
-	// On its way to a teammate on a linked desk: kept here while that desk is away, or held for the card there.
+	// From a linked desk, let in: unseen by its receiver until its files have come.
+	if (item.held && item.fetching === true && item.state !== "closed") return "Fetching files";
+	// Closed, a held item says how it ended: declined, expired, or its files never came.
+	if (item.held && item.state !== "closed") return "Awaiting approval";
+	// On its way to a teammate on a linked desk: kept here while that desk is away, held for the card there, or let in there while its files go.
 	if (item.state !== "closed" && item.crossing === "waiting") return "Not delivered yet";
 	if (item.state !== "closed" && item.crossing === "held") return "Awaiting approval";
+	if (item.state !== "closed" && item.crossing === "fetching") return "Sending files";
 	switch (item.state) {
 		case "new":
 		case "noticed":
@@ -367,7 +371,8 @@ export function receiptRows(item: InboxItem, titleOf: (id: string) => string | u
 		const detail = receipt.reason ?? into;
 		rows.push({ at: receipt.at, word: receiptWord(receipt), ...(detail !== undefined && detail !== "" ? { detail } : {}) });
 	}
-	if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: "needs your OK", warn: true });
+	if (item.held === true && item.fetching === true && item.state !== "closed") rows.push({ at: item.ts, word: "Fetching files" });
+	else if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: "needs your OK", warn: true });
 	return rows;
 }
 
@@ -467,7 +472,7 @@ export function topic(owner: string, key: string, items: readonly InboxItem[], w
 		moved: Math.max(...sorted.map(movedAt)),
 		sends: sends.length > 1 ? sends : [],
 		waiting: toMe.find((item) => isOpen(item) && item.waiting === true),
-		held: sorted.some((item) => item.held === true && isOpen(item)),
+		held: sorted.some((item) => item.held === true && item.fetching !== true && isOpen(item)),
 		live: sorted.some((item) => item.work !== undefined && working.has(item.work.key)),
 	};
 }

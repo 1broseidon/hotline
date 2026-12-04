@@ -106,6 +106,20 @@ function rowOf(rows: AccountRow[], modelId: string): AccountRow | undefined {
 	return rows.find((row) => row.choices.some((choice) => choice.id === modelId)) ?? rows.find((row) => row.choices.some((choice) => plainModel(choice.id) === modelId));
 }
 
+/** A model's mark on an account's page: its maker's, or the harness's for a harness's own names ("Opus 5.5", "Default"). */
+function markOfChoice(row: AccountRow, choice: ConfigChoice): string | null {
+	return modelMark(choice.id, choice.name) ?? (row.agent === undefined ? null : harnessMark(row.agent === MORE_AGENTS ? choice.id : row.agent));
+}
+
+/**
+ * Whether an account's models carry marks that tell them apart. One mark on
+ * every row (Claude Code's sixteen models) says what the page's head says
+ * and pushes the names off the text edge, so it is left out.
+ */
+function marksDiffer(row: AccountRow): boolean {
+	return new Set(row.choices.map((choice) => markOfChoice(row, choice))).size > 1;
+}
+
 /**
  * What Change agent shows of where it leads: the marks of up to three other
  * agents that are ready here, each maker once (owner, 2026-12-01: icons, not
@@ -558,8 +572,7 @@ export function ModelPage({
 								// biome-ignore lint/a11y/useSemanticElements: one row of a list of choices, its check drawn as the menus draw it; a native radio cannot hold the row.
 								<button key={choice.id} type="button" role="radio" aria-checked={choice.id === modelId} className="model-page-row" onClick={() => pick(openRow, choice.id)}>
 									<span className="model-page-check">{choice.id === modelId && <CheckIcon />}</span>
-									{/* A harness's own names ("Opus 5.5", "Default") carry the harness's mark. */}
-									<Mark id={modelMark(choice.id, choice.name) ?? (openRow.agent === undefined ? null : harnessMark(openRow.agent === MORE_AGENTS ? choice.id : openRow.agent))} />
+									{marksDiffer(openRow) && <Mark id={markOfChoice(openRow, choice)} />}
 									<span className="model-page-name">{choice.name}</span>
 								</button>
 							))}

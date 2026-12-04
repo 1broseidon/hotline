@@ -6,7 +6,7 @@ import { WarningIcon } from "../icons";
 import { type Call as CallSession, useCall, useCallSnapshot } from "../voice/call";
 import { carry } from "../serverFiles";
 import { sends, unlanded, useReturned, useSends } from "../sends";
-import { dmOf, useThread } from "../tape";
+import { dmOf, notUpdating, useThread } from "../tape";
 import { useAsides, withAsides } from "../asides";
 import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { usePeople } from "../avatars";
@@ -116,7 +116,7 @@ export function Conversation({
 	const state = shownState(session);
 	const people = usePeople(roster);
 	const personaId = persona.id;
-	const { events, streaming, loaded, pulling, more: olderOnDesk, earlier } = useThread(dmOf(personaId));
+	const { events, streaming, loaded, pulling, more: olderOnDesk, refused: unwatched, earlier } = useThread(dmOf(personaId));
 	const [replying, setReplyingTo] = useState<ReplyTarget | null>(null);
 	/* The inbox topic the next line follows up on, quoted over the message box; one quote at a time. */
 	const [following, setFollowing] = useState<{ aboutItem: string; quote: string } | null>(null);
@@ -279,7 +279,8 @@ export function Conversation({
 	 * reopened is a standing fact rather than an event, so it stays on the
 	 * greyed menu item, read at the moment somebody goes looking for it. */
 
-	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice);
+	/* A conversation the desk would not open is not live, whatever it shows. */
+	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice ?? notUpdating(unwatched));
 	return (
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
 			{/* The band floats over the conversation, which scrolls under its keys, and a refusal hangs under it. */}

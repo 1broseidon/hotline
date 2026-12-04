@@ -389,6 +389,8 @@ export type Handlers<Item, Ephemeral = never> = {
 	event(item: Item): void;
 	ephemeral?(frame: Ephemeral): void;
 	removed?(id: string): void;
+	/** The desk would not open it, and why; it is asked for again when the connection next opens. */
+	refused?(reason: string): void;
 };
 
 // ---------------------------------------------------------------------------
@@ -505,11 +507,15 @@ export class Wire {
 			const ready = () => {
 				if (this.socket !== socket) return;
 				this.outdated = false;
-				this.setState("open");
 				// A subscription belongs to the window, not to the socket that
 				// happened to carry it: everything still on screen is asked for
-				// again, and each one answers with a fresh snapshot.
+				// again, and each one answers with a fresh snapshot. Asked for
+				// before the state says open, so a watcher that subscribes on
+				// hearing "open" is sent once, by subscribe, and not again here:
+				// the desk refuses a second ask under an id it has open
+				// (task-581).
 				for (const [id, sub] of this.live) this.send({ id, sub: sub.target });
+				this.setState("open");
 			};
 			// A core that rejects the hello, or does not list `threads2` in its
 			// answer, cannot send what the window reads: the connection is not
@@ -578,6 +584,11 @@ export class Wire {
 	 * must wait for `open` — see watchWhenOpen in tape.ts — because a
 	 * subscribe that lands in `live` and is then cleaned up before onopen
 	 * is never asked for again.
+	 *
+	 * It is sent only once the connection is open, that is once the core has
+	 * taken the window's hello; before then it waits in `live` for the
+	 * connection's opening to ask for it, so no socket is asked for one id
+	 * twice.
 	 */
 	subscribe<Item, Ephemeral = never>(
 		target: Target,
@@ -588,7 +599,7 @@ export class Wire {
 			target, handlers: handlers as Handlers<unknown, unknown>,
 			rosterCatalogs: typeof target === "object" && "view" in target && target.view === "roster" ? new Map() : undefined,
 		});
-		this.send({ id, sub: target });
+		if (this.state === "open") this.send({ id, sub: target });
 		return () => {
 			if (!this.live.delete(id)) return;
 			this.send({ id: this.nextId++, unsub: id });
@@ -654,9 +665,13 @@ export class Wire {
 			// A subscription's ack shares the command reply's shape and its id.
 			// Nothing awaits the yes; the no would otherwise leave an empty
 			// screen with no account of why.
+			// The refused one stays in `live`, so the connection's next opening
+			// asks for it again; until then its reader is told it is not live.
 			const sub = this.live.get(frame["id"]);
 			if (sub && frame["ok"] === false) {
-				console.error(`Hotline refused to watch ${JSON.stringify(sub.target)}: ${String(frame["error"])}`);
+				const reason = String(frame["error"] ?? "The desk refused it.");
+				console.error(`Hotline refused to watch ${JSON.stringify(sub.target)}: ${reason}`);
+				sub.handlers.refused?.(reason);
 			}
 			return;
 		}

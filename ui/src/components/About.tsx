@@ -1,6 +1,8 @@
 import { RevealIcon } from "../icons";
 import { appVersion, dataDirectory, openLink, revealPath } from "../native";
 import { HotlineMark } from "../ui/HotlineMark";
+import { FlatGroup } from "./settings/Group";
+import { RowKey, RowText } from "./settings/Rows";
 
 /** README.md's first sentence. The section is not a reader of that file. */
 const WHAT = "A local-first room for your team of coding agents.";
@@ -47,20 +49,12 @@ export function AboutSection() {
 					<p className="mt-1 text-ink-2">{WHAT}</p>
 				</div>
 			</section>
-			<section>
-				<h3 className="group-title">Links</h3>
-				<div className="grouped">
-					<button type="button" className="group-row group-row-choice w-full text-left" onClick={() => void openLink("https://github.com/1broseidon/hotline")}>
-						<span className="group-row-text">
-							<span className="group-row-title">Hotline on GitHub</span>
-							<span className="group-row-detail">Source, releases and issues</span>
-						</span>
-					</button>
-				</div>
-			</section>
-			<section>
-				<h3 className="group-title">Credits</h3>
-				<div className="grouped">
+			<FlatGroup title="Links">
+				<button type="button" className="group-row flat-open" onClick={() => void openLink("https://github.com/1broseidon/hotline")}>
+					<RowText title="Hotline on GitHub" detail="Source, releases and issues" />
+				</button>
+			</FlatGroup>
+			<FlatGroup title="Credits">
 					{CREDITS.map((credit) => (
 						<div key={credit.who} className="group-row">
 							<span className="group-row-text min-w-0">
@@ -69,17 +63,14 @@ export function AboutSection() {
 									{credit.who}
 								</span>
 							</span>
-							<button type="button" className="control btn-quiet btn-sm" onClick={() => void openLink(credit.licence)}>
-								{credit.name}
-							</button>
+							<span className="flat-keys">
+								<RowKey onClick={() => void openLink(credit.licence)}>{credit.name}</RowKey>
+							</span>
 						</div>
 					))}
-				</div>
-			</section>
+			</FlatGroup>
 			{(version !== "" || dir !== "") && (
-				<section>
-					<h3 className="group-title">This desk</h3>
-					<div className="grouped">
+				<FlatGroup title="This desk">
 						{version !== "" && (
 							<div className="group-row">
 								<span className="group-row-text">
@@ -98,7 +89,7 @@ export function AboutSection() {
 								</span>
 								<button
 									type="button"
-									className="control btn-quiet btn-sm gap-1"
+									className="flat-key gap-1"
 									title="Reveal in the file manager"
 									onClick={() => void revealPath(dir)}
 								>
@@ -107,8 +98,7 @@ export function AboutSection() {
 								</button>
 							</div>
 						)}
-					</div>
-				</section>
+				</FlatGroup>
 			)}
 		</>
 	);

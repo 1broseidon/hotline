@@ -1,13 +1,15 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { GrantPlace, Persona, SecretGrant, SecretService, SecretUse, SharedSecret, SharedSecretKind, UsedWith, VariableUse } from "../generated/contract";
-import { CloseIcon, PlusIcon } from "../icons";
-import { BackKey, Band } from "../ui/Band";
+import { CloseIcon } from "../icons";
 import { Chips } from "../ui/Chips";
 import { Fold } from "../ui/Fold";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import { Scroll } from "../ui/Scroll";
+import { Segmented } from "../ui/Segmented";
 import { wire } from "../wire";
 import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
+import { FlatGroup, type Scope } from "./settings/Group";
+import { FlatPage } from "./settings/Page";
+import { AddRow, Confirm, EmptyRow, FieldRow, FormFoot, ListRow, RowKey } from "./settings/Rows";
 
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
@@ -155,9 +157,7 @@ function UsedWithRow({
 }) {
 	return (
 		<>
-			<div className="group-row items-start">
-				<span className="w-24 shrink-0 pt-1.5 text-sm text-ink-2">Used with</span>
-				<div className="min-w-0 flex-1">
+			<FieldRow label="Used with" top>
 					<Chips
 						label="Used with"
 						value={choice}
@@ -166,8 +166,7 @@ function UsedWithRow({
 						onChange={onChoice}
 					/>
 					{suggested && choice !== "none" && <p className="hint">Picked from how the key starts.</p>}
-				</div>
-			</div>
+			</FieldRow>
 			{choice === "other" && (
 				<FieldRow label="Host" htmlFor="secret-host">
 					<input
@@ -209,10 +208,12 @@ export function SecretsSection({
 	onBack,
 	team = [],
 	onOpenTeammate,
+	scope,
 }: {
 	onBack?: (() => void) | undefined;
 	team?: readonly { id: string; avatar?: Persona["avatar"] }[];
 	onOpenTeammate?: ((personaId: string) => void) | undefined;
+	scope?: Scope;
 }) {
 	const [stored, setStored] = useState<SharedSecret[] | null>(null);
 	const [refusal, setRefusal] = useState<Refused | null>(null);
@@ -314,182 +315,153 @@ export function SecretsSection({
 	};
 
 
+	// The keychain and the cookies are the desk's (`secrets.*`, `computer.cookies.*` on the active desk).
+	const where = scope?.desk;
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Secrets</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					{adding !== null && (
-						<section>
-							<h3 className="group-title">Add a secret</h3>
-							<div className="grouped">
-								<div className="group-row">
-									<span className="w-24 shrink-0 text-sm text-ink-2">Kind</span>
-									<Chips
-										value={adding === "login" ? "login" : "variable"}
-										choices={[
-											{ id: "variable", name: "Variable", title: "A key or token a teammate's computer finds as an environment variable" },
-											{ id: "login", name: "Login", title: "A username and password its computer types on the sites you name" },
-										]}
-										label="Kind of secret"
+		<FlatPage title="Secrets" onBack={onBack}>
+			<FlatGroup title="Stored" where={where}>
+				{stored === null ? (
+					<EmptyRow>Reading the keychain…</EmptyRow>
+				) : stored.length === 0 ? (
+					<EmptyRow>Nothing stored yet.</EmptyRow>
+				) : (
+					stored.map((secret) => (
+						<Fragment key={secret.name}>
+							<ListRow
+								mono
+								title={secret.name}
+								detail={
+									<>
+										{describe(secret, services)} · stored {new Date(secret.updatedAt).toLocaleDateString()}
+										{readableWherever(secret) && <span className="block">{READABLE}</span>}
+									</>
+								}
+							>
+								{secret.kind !== "variable" && (
+									<Segmented
+										label={`Use ${secret.name}`}
+										value={secret.use ?? "auto"}
 										disabled={busy}
-										onChange={(kind) => setAdding(kind as SharedSecretKind)}
+										choices={[
+											{ id: "auto", name: "Automatic" },
+											{ id: "ask", name: "Ask me" },
+										]}
+										onChange={(use) => void changeUse(secret.name, use as SecretUse)}
 									/>
-								</div>
-								{adding === "login" ? (
-									<LoginForm key="login" busy={busy} onStore={storeLogin} onCancel={close} />
-								) : (
-									<VariableForm key="variable" services={services} busy={busy} onStore={storeVariable} onCancel={close} />
 								)}
-							</div>
-						</section>
-					)}
-					<section>
-						<h3 className="group-title">Stored</h3>
-						<div className="grouped">
-							{adding === null && (
+								{secret.kind === "variable" && (
+									<RowKey
+										disabled={busy}
+										onClick={() => {
+											close();
+											setUsing(secret.name);
+										}}
+									>
+										Used with
+									</RowKey>
+								)}
+								{secret.kind !== "passkey" && (
+									<RowKey
+										disabled={busy}
+										onClick={() => {
+											close();
+											setEditing(secret.name);
+										}}
+									>
+										Replace
+									</RowKey>
+								)}
 								<button
 									type="button"
-									className="group-row group-row-add"
+									className="control btn-icon flat-icon-key"
+									aria-label={`Remove ${secret.name}`}
+									title="Remove"
 									disabled={busy}
 									onClick={() => {
 										close();
-										setAdding("variable");
+										setRemoving(secret.name);
 									}}
 								>
-									<PlusIcon />
-									Add a secret
+									<CloseIcon />
 								</button>
+							</ListRow>
+							{editing === secret.name && secret.kind === "variable" && (
+								<div className="flat-subform">
+									<VariableForm name={secret.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
+								</div>
 							)}
-							{stored === null ? (
-								<p className="group-row text-sm text-ink-3">Reading the keychain…</p>
-							) : stored.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">Nothing stored yet.</p>
-							) : (
-								stored.map((secret) => (
-									<Fragment key={secret.name}>
-										<div className="group-row">
-											<span className="group-row-text">
-												<span className="group-row-title font-mono text-sm">{secret.name}</span>
-												<span className="group-row-detail">
-													{describe(secret, services)} · stored {new Date(secret.updatedAt).toLocaleDateString()}
-												</span>
-												{readableWherever(secret) && <span className="group-row-detail block">{READABLE}</span>}
-											</span>
-											{secret.kind !== "variable" && <Chips
-												label={`Use ${secret.name}`} value={secret.use ?? "auto"} disabled={busy}
-												choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]}
-												onChange={(use) => void changeUse(secret.name, use as SecretUse)}
-											/>}
-											{secret.kind === "variable" && (
-												<button
-													type="button"
-													className="control btn-quiet btn-sm"
-													disabled={busy}
-													onClick={() => {
-														close();
-														setUsing(secret.name);
-													}}
-												>
-													Used with
-												</button>
-											)}
-											{secret.kind !== "passkey" && (
-												<button
-													type="button"
-													className="control btn-quiet btn-sm"
-													disabled={busy}
-													onClick={() => {
-														close();
-														setEditing(secret.name);
-													}}
-												>
-													Replace
-												</button>
-											)}
-											<button
-												type="button"
-												className="control btn-icon -mr-1.5"
-												aria-label={`Remove ${secret.name}`}
-												title="Remove"
-												disabled={busy}
-												onClick={() => {
-													close();
-													setRemoving(secret.name);
-												}}
-											>
-												<CloseIcon />
-											</button>
-										</div>
-										{editing === secret.name && secret.kind === "variable" && (
-											<VariableForm name={secret.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
-										)}
-										{using === secret.name && (
-											<UsedWithForm secret={secret} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(secret.name, usedWith)} onCancel={close} />
-										)}
-										{editing === secret.name && secret.kind === "login" && (
-											<LoginForm name={secret.name} usage={secret.use} sites={secret.sites ?? []} username={secret.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
-										)}
-										{removing === secret.name && (
-											<div className="group-row">
-												<span className="group-row-text">
-													<span className="group-row-title">Remove {secret.name}?</span>
-													<span className="group-row-detail">
-														{secret.kind === "passkey" ? "Its sign-in stops at once. Delete it on the site too." : "It is gone for good, from every teammate."}
-													</span>
-												</span>
-												<button type="button" className="control btn-quiet" disabled={busy} onClick={close}>
-													Cancel
-												</button>
-												<button type="button" className="control btn text-danger" disabled={busy} onClick={() => void remove(secret.name)}>
-													Remove
-												</button>
-											</div>
-										)}
-									</Fragment>
-								))
+							{using === secret.name && (
+								<div className="flat-subform">
+									<UsedWithForm secret={secret} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(secret.name, usedWith)} onCancel={close} />
+								</div>
 							)}
-						</div>
-						<p className="group-hint">
-							Kept in your keychain. Allow one for a teammate's computer in that teammate's settings.
-						</p>
-					</section>
-					<CookieSourcesGroup />
-					<CookiesInUse team={team} onOpenTeammate={onOpenTeammate} />
-					{refusal !== null && <Refusal {...refusal} />}
-				</div>
-			</Scroll>
-		</div>
+							{editing === secret.name && secret.kind === "login" && (
+								<div className="flat-subform">
+									<LoginForm name={secret.name} usage={secret.use} sites={secret.sites ?? []} username={secret.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
+								</div>
+							)}
+							{removing === secret.name && (
+								<ListRow
+									title={`Remove ${secret.name}?`}
+									detail={secret.kind === "passkey" ? "Its sign-in stops at once. Delete it on the site too." : "It is gone for good, from every teammate."}
+								>
+									<Confirm keep="Cancel" act="Remove" busy={busy} holdKeep onKeep={close} onAct={() => void remove(secret.name)} />
+								</ListRow>
+							)}
+						</Fragment>
+					))
+				)}
+				{adding === null && (
+					<AddRow
+						label="Add a secret"
+						disabled={busy}
+						onAdd={() => {
+							close();
+							setAdding("variable");
+						}}
+					/>
+				)}
+				<p className="group-hint">Kept in your keychain. Allow one for a teammate's computer in that teammate's settings.</p>
+			</FlatGroup>
+			{adding !== null && (
+				<FlatGroup title="Add a secret" where={where}>
+					<FieldRow label="Kind">
+						<Segmented
+							value={adding === "login" ? "login" : "variable"}
+							choices={[
+								{ id: "variable", name: "Variable", title: "A key or token a teammate's computer finds as an environment variable" },
+								{ id: "login", name: "Login", title: "A username and password its computer types on the sites you name" },
+							]}
+							label="Kind of secret"
+							disabled={busy}
+							onChange={(kind) => setAdding(kind as SharedSecretKind)}
+						/>
+					</FieldRow>
+					{adding === "login" ? (
+						<LoginForm key="login" busy={busy} onStore={storeLogin} onCancel={close} />
+					) : (
+						<VariableForm key="variable" services={services} busy={busy} onStore={storeVariable} onCancel={close} />
+					)}
+				</FlatGroup>
+			)}
+			<CookieSourcesGroup where={where} />
+			<CookiesInUse team={team} onOpenTeammate={onOpenTeammate} where={where} />
+			{refusal !== null && <Refusal {...refusal} />}
+		</FlatPage>
 	);
 }
 
-/** A label and its field, as one row of a form card. */
-function FieldRow({ label, htmlFor, top = false, children }: { label: string; htmlFor: string; top?: boolean; children: React.ReactNode }) {
+/** The form's foot: a few words about where the value goes, then its keys. */
+function SecretFoot({ note, busy, ready, label, onCancel, onSubmit }: { note: string; busy: boolean; ready: boolean; label: string; onCancel(): void; onSubmit(): void }) {
 	return (
-		<div className={top ? "group-row items-start" : "group-row"}>
-			<label className={`w-24 shrink-0 text-sm text-ink-2${top ? " pt-1.5" : ""}`} htmlFor={htmlFor}>
-				{label}
-			</label>
-			<div className="min-w-0 flex-1">{children}</div>
-		</div>
-	);
-}
-
-/** The form's foot: a few words about where the value goes, then its buttons. */
-function FormFoot({ note, busy, ready, label, onCancel, onSubmit }: { note: string; busy: boolean; ready: boolean; label: string; onCancel(): void; onSubmit(): void }) {
-	return (
-		<div className="group-row">
-			<span className="min-w-0 flex-1 text-sm text-ink-3">{note}</span>
-			<button type="button" className="control btn-quiet" disabled={busy} onClick={onCancel}>
+		<FormFoot note={note}>
+			<RowKey disabled={busy} onClick={onCancel}>
 				Cancel
-			</button>
+			</RowKey>
 			<button type="button" className="control btn-primary" disabled={busy || !ready} onClick={onSubmit}>
 				{busy ? "Storing…" : label}
 			</button>
-		</div>
+		</FormFoot>
 	);
 }
 
@@ -574,7 +546,7 @@ function VariableForm({
 					onHost={setHost}
 				/>
 			)}
-			<FormFoot note="Not shown again." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
+			<SecretFoot note="Not shown again." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);
 }
@@ -601,7 +573,7 @@ function UsedWithForm({
 	return (
 		<>
 			<UsedWithRow services={services} choice={choice} host={host} suggested={false} busy={busy} onChoice={setChoice} onHost={setHost} />
-			<FormFoot
+			<SecretFoot
 				note={choice === "none" || choice === "other" ? READABLE : `Programs get a stand-in; the key is added on the way to ${services.find((service) => service.id === choice)?.name ?? "the service"}.`}
 				busy={busy}
 				ready={ready}
@@ -701,7 +673,7 @@ function LoginForm({
 					onChange={(event) => setPassword(event.target.value)}
 				/>
 			</FieldRow>
-			<Fold label title="2-step code" value={totp.trim() === "" ? "None" : "Set"} action="Add" open={codes} onToggle={() => setCodes((was) => !was)}>
+			<Fold label title="2-step code" value={totp.trim() === "" ? "None" : "Set"} chevron open={codes} onToggle={() => setCodes((was) => !was)}>
 				<input
 					id="login-totp"
 					type="password"
@@ -720,11 +692,10 @@ function LoginForm({
 				/>
 				<p className="hint">Only if the site asks for six-digit codes.</p>
 			</Fold>
-			<div className="group-row">
-				<span className="w-24 shrink-0 text-sm text-ink-2">Use</span>
-				<Chips label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />
-			</div>
-			<FormFoot note="Typed only on these sites." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
+			<FieldRow label="Use">
+				<Segmented label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />
+			</FieldRow>
+			<SecretFoot note="Typed only on these sites." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);
 }

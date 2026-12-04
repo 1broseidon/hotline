@@ -12,6 +12,7 @@ import { wire } from "../../wire";
 import { BackendPicker } from "../BackendPicker";
 import { HotkeysSection } from "../HotkeysSection";
 import { FlatGroup, type Scope } from "./Group";
+import { RowText } from "./Rows";
 
 const MIN_IDLE_HOURS = 1;
 const MAX_IDLE_HOURS = 336;
@@ -61,19 +62,6 @@ function NumberWords({
 			/>
 			{words}
 		</span>
-	);
-}
-
-/** A row's title over its quiet second line. */
-function RowText({ title, htmlFor }: { title: string; htmlFor?: string }) {
-	return htmlFor === undefined ? (
-		<span className="group-row-text">
-			<span className="group-row-title">{title}</span>
-		</span>
-	) : (
-		<label className="group-row-text" htmlFor={htmlFor}>
-			<span className="group-row-title">{title}</span>
-		</label>
 	);
 }
 

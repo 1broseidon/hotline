@@ -18,7 +18,8 @@ import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
 import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
 import { deskTagName, useLinkNames } from "../deskLinks";
-import type { Scope } from "./settings/Group";
+import { FlatGroup, type Scope } from "./settings/Group";
+import { FlatPage } from "./settings/Page";
 import { ComputerSection } from "./settings/Computer";
 import { GeneralSection } from "./settings/General";
 import { ImportSection } from "./settings/Import";
@@ -296,61 +297,68 @@ export function Settings({
 
 	// Providers, Voice, Tools and Skills have a page under them, so their bands
 	// are their own; Secrets keeps its own list, so it draws itself the same way.
-	if (section === "providers") return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} />;
-	if (section === "voice") return <VoiceSection onBack={onBack} />;
-	if (section === "tools") return <ToolsSection servers={settings.mcpServers} team={team} onBack={onBack} />;
-	if (section === "skills") return <SkillsSection onBack={onBack} />;
-	if (section === "secrets") return <SecretsSection onBack={onBack} team={team} onOpenTeammate={onOpenTeammate} />;
+	if (section === "providers") return <ProvidersSection enabledModels={settings.enabledModels} onBack={onBack} scope={scope} />;
+	if (section === "voice") return <VoiceSection onBack={onBack} scope={scope} />;
+	if (section === "tools") return <ToolsSection servers={settings.mcpServers} team={team} onBack={onBack} scope={scope} />;
+	if (section === "skills") return <SkillsSection onBack={onBack} scope={scope} />;
+	if (section === "secrets") return <SecretsSection onBack={onBack} team={team} onOpenTeammate={onOpenTeammate} scope={scope} />;
 
+	const title = SECTIONS.find((one) => one.id === section)?.title ?? "";
+	const body = (
+		<>
+			{section === "general" && (
+				<GeneralSection
+					personName={settings.personName}
+					onPersonName={(name) => patch({ personName: name })}
+					accent={settings.accent}
+					onAccent={(accent) => patch({ accent: accent === "mint" ? null : accent })}
+					idleHours={settings.chapterIdleHours}
+					defaultBackendId={settings.defaultBackendId}
+					defaultModelId={settings.defaultModelId}
+					onIdleHours={(hours) => patch({ chapterIdleHours: hours })}
+					keepDays={settings.inboxKeepDays}
+					onKeepDays={(days) => patch({ inboxKeepDays: days })}
+					quietTurns={settings.quietTurnsPerHour}
+					onQuietTurns={(turns) => patch({ quietTurnsPerHour: turns })}
+					linkPreviews={settings.linkPreviews}
+					onLinkPreviews={(on) => patch({ linkPreviews: on ? null : false })}
+					onBackend={(id) => patch({ defaultBackendId: id })}
+					onDefaultModel={(id) => patch({ defaultModelId: id })}
+					onProviders={onSection === undefined ? undefined : () => onSection("providers")}
+					scope={scope}
+				/>
+			)}
+			{section === "computer" && (
+				<ComputerSection
+					runtime={settings.computerRuntime}
+					image={settings.computerImage}
+					onRuntime={(id) => patch({ computerRuntime: id })}
+					onImage={(image) => patch({ computerImage: image })}
+					scope={scope}
+				/>
+			)}
+			{section === "updates" && <UpdatesSection scope={scope} />}
+			{section === "remote" && (onServer() ? <ServerRemoteNote scope={scope} /> : <RemoteSection scope={scope} />)}
+			{section === "desks" && <DesksSection onAddDesk={onAddDesk ?? (() => {})} scope={scope} />}
+			{section === "inbound" && <InboundSection team={team} scope={scope} />}
+			{section === "import" && <ImportSection onRefuse={setRefusal} />}
+			{section === "shortcuts" && <ShortcutsSection />}
+			{section === "about" && <AboutSection />}
+			{refusal !== null && <Refusal message={refusal} />}
+		</>
+	);
+
+	// Every page is flat (owner 2026-12-04, "Now do the rest"), but Import,
+	// which another change replaces, keeps the page it had.
+	if (section !== "import") return <FlatPage title={title} onBack={onBack}>{body}</FlatPage>;
 	return (
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className={`pane-title min-w-0 flex-1 truncate pl-1 font-semibold ${section === "general" ? "settings-flat-title" : "text-lg"}`}>
-					{SECTIONS.find((one) => one.id === section)?.title}
-				</h2>
+				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{title}</h2>
 			</Band>
 			<Scroll>
-				<div className={`pane-column flex flex-col ${section === "general" ? "settings-flat" : "gap-6"}`}>
-					{section === "general" && (
-						<GeneralSection
-							personName={settings.personName}
-							onPersonName={(name) => patch({ personName: name })}
-							accent={settings.accent}
-							onAccent={(accent) => patch({ accent: accent === "mint" ? null : accent })}
-							idleHours={settings.chapterIdleHours}
-							defaultBackendId={settings.defaultBackendId}
-							defaultModelId={settings.defaultModelId}
-							onIdleHours={(hours) => patch({ chapterIdleHours: hours })}
-							keepDays={settings.inboxKeepDays}
-							onKeepDays={(days) => patch({ inboxKeepDays: days })}
-							quietTurns={settings.quietTurnsPerHour}
-							onQuietTurns={(turns) => patch({ quietTurnsPerHour: turns })}
-							linkPreviews={settings.linkPreviews}
-							onLinkPreviews={(on) => patch({ linkPreviews: on ? null : false })}
-							onBackend={(id) => patch({ defaultBackendId: id })}
-							onDefaultModel={(id) => patch({ defaultModelId: id })}
-							onProviders={onSection === undefined ? undefined : () => onSection("providers")}
-							scope={scope}
-						/>
-					)}
-					{section === "computer" && (
-						<ComputerSection
-							runtime={settings.computerRuntime}
-							image={settings.computerImage}
-							onRuntime={(id) => patch({ computerRuntime: id })}
-							onImage={(image) => patch({ computerImage: image })}
-						/>
-					)}
-					{section === "updates" && <UpdatesSection />}
-					{section === "remote" && (onServer() ? <ServerRemoteNote /> : <RemoteSection />)}
-					{section === "desks" && <DesksSection onAddDesk={onAddDesk ?? (() => {})} />}
-					{section === "inbound" && <InboundSection team={team} />}
-					{section === "import" && <ImportSection onRefuse={setRefusal} />}
-					{section === "shortcuts" && <ShortcutsSection />}
-					{section === "about" && <AboutSection />}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
+				<div className="pane-column flex flex-col gap-6">{body}</div>
 			</Scroll>
 		</div>
 	);
@@ -377,14 +385,13 @@ function useScope(): Scope {
  * owner cannot pair more devices or revoke them, so the section says where
  * that is done instead.
  */
-function ServerRemoteNote() {
+function ServerRemoteNote({ scope }: { scope: Scope }) {
 	return (
-		<section>
-			<h3 className="group-title">Phones and other computers</h3>
+		<FlatGroup title="Phones and other computers" where={scope?.desk}>
 			<p className="group-hint">
 				This desk runs on a server, and it pairs devices there. On the server, <code>hotline pair</code> shows a QR code for
 				the phone, <code>hotline devices</code> lists what is paired, and <code>hotline revoke</code> removes one.
 			</p>
-		</section>
+		</FlatGroup>
 	);
 }

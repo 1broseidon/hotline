@@ -5,6 +5,8 @@ import { Refusal } from "../ui/Refusal";
 import { noteDeskModels } from "../voice/desk";
 import { busy, installedChanged, languageHint, megabytes, modelKind, modelLine, progress, usedBytes, usedForCalls } from "../voice/deskModels";
 import { wire } from "../wire";
+import { FlatGroup } from "./settings/Group";
+import { EmptyRow, RowKey } from "./settings/Rows";
 
 /** How often a download under way is asked after. */
 const POLL_MS = 500;
@@ -80,8 +82,11 @@ export function DeskModels({
 	desk,
 	options,
 	voice,
+	where,
 }: {
 	desk: DeskModelsState;
+	/** Where the models are kept, at the end of each group's rule. */
+	where?: string | undefined;
 	/** What the jobs run on now, for each model's tag and whether calls use it; null from a desk too old to say. */
 	options: CapabilityOptions | null;
 	/** `settings.voice` as written, for whether calls run Turn by turn. */
@@ -109,32 +114,27 @@ export function DeskModels({
 
 	return (
 		<>
-			<p className="group-hint">{megabytes(usedBytes(models))} used</p>
-			<section>
-				<h3 className="group-title">Installed</h3>
-				<div className="grouped">
+			<FlatGroup title="Installed" where={where}>
 					{installed.length === 0 ? (
-						<p className="group-row text-sm text-ink-3">Nothing installed yet.</p>
+						<EmptyRow>Nothing installed yet.</EmptyRow>
 					) : (
 						installed.map((model) => (
 							<Fragment key={model.id}>
 								<div className="group-row">
 									<ModelText model={model} kind={modelKind(model, options)} line={installedLine(model)} />
-									<span className="flex shrink-0 items-center gap-1">
+									<span className="flat-keys">
 										{model.credit !== "" && (
-											<button
-												type="button"
-												className="control btn-quiet btn-sm"
-												aria-expanded={credits === model.id}
-												aria-label={`Credits for ${model.name}`}
+											<RowKey
+												expanded={credits === model.id}
+												label={`Credits for ${model.name}`}
 												onClick={() => setCredits((was) => (was === model.id ? null : model.id))}
 											>
 												Credits
-											</button>
+											</RowKey>
 										)}
-										<button type="button" className="control btn-quiet btn-sm" aria-label={`Remove ${model.name}`} onClick={() => act("voice.model_remove", model.id)}>
+										<RowKey label={`Remove ${model.name}`} onClick={() => act("voice.model_remove", model.id)}>
 											Remove
-										</button>
+										</RowKey>
 									</span>
 								</div>
 								{credits === model.id && (
@@ -157,14 +157,12 @@ export function DeskModels({
 							</Fragment>
 						))
 					)}
-				</div>
-			</section>
+					<p className="group-hint">{megabytes(usedBytes(models))} used</p>
+			</FlatGroup>
 			{offered.length > 0 && (
-				<section>
-					<h3 className="group-title">Recommended</h3>
-					<div className="grouped">
+				<FlatGroup title="Recommended" where={where}>
 						{offered.map((model) => (
-							<div key={model.id} className="group-row">
+							<div key={model.id} className="group-row flat-list-row">
 								<ModelText model={model} kind={modelKind(model, options)} line={offeredLine(model)}>
 									{model.state === "downloading" && (
 										<span
@@ -179,22 +177,19 @@ export function DeskModels({
 										</span>
 									)}
 								</ModelText>
-								<span className="flex shrink-0 items-center gap-1">
+								<span className="flat-keys">
 									{model.state === "available" && (
-										<button type="button" className="control btn btn-sm" onClick={() => act("voice.model_install", model.id)}>
-											Download {megabytes(model.downloadBytes)}
-										</button>
+										<RowKey onClick={() => act("voice.model_install", model.id)}>Download {megabytes(model.downloadBytes)}</RowKey>
 									)}
 									{(model.state === "downloading" || model.state === "unpacking") && (
-										<button type="button" className="control btn-quiet btn-sm" aria-label={`Stop downloading ${model.name}`} onClick={() => act("voice.model_cancel", model.id)}>
+										<RowKey label={`Stop downloading ${model.name}`} onClick={() => act("voice.model_cancel", model.id)}>
 											Cancel
-										</button>
+										</RowKey>
 									)}
 								</span>
 							</div>
 						))}
-					</div>
-				</section>
+				</FlatGroup>
 			)}
 			{refusal !== null && <Refusal message={refusal} />}
 		</>

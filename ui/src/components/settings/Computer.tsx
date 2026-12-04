@@ -6,6 +6,8 @@ import { InfoIcon } from "../../icons";
 import { Fold, toggled } from "../../ui/Fold";
 import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
+import { FlatGroup, type Scope } from "./Group";
+import { EmptyRow, ListRow, RowKey } from "./Rows";
 
 const RUNTIME_NAMES: Record<ComputerRuntime, string> = {
 	docker: "Docker",
@@ -67,11 +69,13 @@ export function ComputerSection({
 	image,
 	onRuntime,
 	onImage,
+	scope,
 }: {
 	runtime: string | null;
 	image: string | null;
 	onRuntime(id: string | null): void;
 	onImage(image: string | null): void;
+	scope?: Scope;
 }) {
 	const [reports, setReports] = useState<RuntimeReport[] | undefined>(undefined);
 	const [releases, setReleases] = useState<ComputerReleases | null>(null);
@@ -194,17 +198,15 @@ export function ComputerSection({
 				? draft.trim() || "Custom image"
 				: `${pickedRelease} · pinned`;
 
+	// The runtime and the image are the room's (`settings.update` on the
+	// active desk), and the runtimes and releases are the desk's to read.
 	return (
-		<section>
-			<h3 className="group-title">Teammate computers</h3>
-			<div className="grouped">
-				<Fold title="Runs on" value={runsOn} open={open === "runs"} onToggle={() => setOpen((was) => toggled(was, "runs"))}>
+		<FlatGroup title="Teammate computers" where={scope?.desk}>
+				<Fold title="Runs on" value={runsOn} chevron open={open === "runs"} onToggle={() => setOpen((was) => toggled(was, "runs"))}>
 					{reports === undefined ? (
-						<div className="grouped">
-							<p className="group-row text-sm text-ink-3">Looking for a container runtime…</p>
-						</div>
+						<EmptyRow>Looking for a container runtime…</EmptyRow>
 					) : (
-						<div role="radiogroup" aria-labelledby="setting-computer-runtime" className="grouped">
+						<div role="radiogroup" aria-labelledby="setting-computer-runtime">
 							{rows.map((row) => {
 								const advice = row.report === undefined ? null : runtimeAdvice(row.report);
 								const more = row.report !== undefined && (row.report.detail !== undefined || advice !== null);
@@ -264,7 +266,7 @@ export function ComputerSection({
 						</div>
 					)}
 				</Fold>
-				<Fold title="Image" value={imageWords} open={open === "image"} onToggle={() => setOpen((was) => toggled(was, "image"))}>
+				<Fold title="Image" value={imageWords} chevron open={open === "image"} onToggle={() => setOpen((was) => toggled(was, "image"))}>
 					<Picker field value={pickedRelease} choices={releaseChoices} placeholder="Release" label="Release" onChange={pickRelease} />
 					{pickedRelease === CUSTOM_IMAGE && (
 						<input
@@ -288,20 +290,17 @@ export function ComputerSection({
 					)}
 					<p className="hint">Newest follows each release. Pick one to pin it.</p>
 				</Fold>
-				<div className="nt-fold-row">
-					<span className="nt-fold-title">Updates</span>
-					<span className="nt-fold-value selectable">{checkedWords}</span>
-					<button type="button" className="nt-fold-action" disabled={checking} onClick={() => void checkReleases()}>
+				<ListRow title="Updates" detail={<span className="selectable">{checkedWords}</span>}>
+					<RowKey disabled={checking} onClick={() => void checkReleases()}>
 						{checking ? "Checking…" : "Check now"}
-					</button>
-				</div>
-			</div>
+					</RowKey>
+				</ListRow>
 			<p className="group-hint">
 				A teammate&rsquo;s computer is a Linux desktop in a container.{" "}
 				<button type="button" className="link-quiet" onClick={() => void openLink(COMPUTER_REPO)}>
 					Read more →
 				</button>
 			</p>
-		</section>
+		</FlatGroup>
 	);
 }

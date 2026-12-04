@@ -6,6 +6,8 @@ import { Fold } from "../ui/Fold";
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
+import { FlatGroup, type Scope } from "./settings/Group";
+import { ListRow, RowKey, RowText } from "./settings/Rows";
 
 /** A relay device may only stand in on this desk's relay (ADR 0006). */
 const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
@@ -29,7 +31,7 @@ function PublicAddress({ status, busy, onSave }: { status: RemoteStatus; busy: b
 	const target = status.endpoint && (status.host === "all" ? `https://localhost:${new URL(status.endpoint).port}` : status.endpoint);
 	const changed = text.trim() !== saved;
 	return (
-		<Fold title="Public address" value={saved || "None"} action={saved ? "Change" : "Add"} open={open} onToggle={() => setOpen((was) => !was)}>
+		<Fold title="Public address" value={saved || "None"} chevron open={open} onToggle={() => setOpen((was) => !was)}>
 			<form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void onSave(text.trim() || null).then(() => setOpen(false)); }}>
 				<input className="field min-w-0 flex-1" type="url" inputMode="url" spellCheck={false} placeholder="https://desk.example.com" aria-label="Public address" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
 				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !changed}>Save</button>
@@ -96,10 +98,10 @@ function RelayServers({ relays, busy, onAdd, onForget }: { relays: PairedRelay[]
 	const [link, setLink] = useState("");
 	const ready = link.trim().startsWith("hotline://pair");
 	return (
-		<Fold title="Relay servers" value={relays.length > 0 ? `${relays.length} paired` : "None"} action="Add a relay" open={open} onToggle={() => setOpen((was) => !was)}>
+		<Fold title="Relay servers" value={relays.length > 0 ? `${relays.length} paired` : "None"} chevron open={open} onToggle={() => setOpen((was) => !was)}>
 			{relays.length > 0 && <ul className="space-y-1">{relays.map((relay) => <li key={relay.deskId} className="flex items-center gap-2">
 				<span className="min-w-0 flex-1 truncate text-sm">{relay.name}</span>
-				<button type="button" className="control btn-quiet btn-sm text-danger" disabled={busy} onClick={() => onForget(relay.deskId)}>Forget</button>
+				<RowKey danger disabled={busy} onClick={() => onForget(relay.deskId)}>Forget</RowKey>
 			</li>)}</ul>}
 			<p className="hint">On the server, run <code>hotline pair --relay --link</code> and paste the link here. It works once, for two minutes.</p>
 			<form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void onAdd(link.trim()).then((added) => { if (added) setLink(""); }); }}>
@@ -110,7 +112,7 @@ function RelayServers({ relays, busy, onAdd, onForget }: { relays: PairedRelay[]
 	);
 }
 
-export function RemoteSection() {
+export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 	const [status, setStatus] = useState<RemoteStatus | null>(null);
 	const [pairing, setPairing] = useState<SealedPairing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -241,10 +243,12 @@ export function RemoteSection() {
 	});
 	// The address it was told to listen on is no longer one of this computer's.
 	const hostGone = status?.enabled === true && host !== "all" && !status.addresses.includes(host);
+	// Remote is drawn only for this computer's own desk (a server's says where
+	// it pairs instead), so everything here is kept on this computer.
+	const where = scope?.computer;
 	return <>
 		<section aria-label="Remote access">
-			<h3 className="group-title">Connection</h3>
-			<div className="grouped">
+			<FlatGroup title="Connection" where={where}>
 				<label className="group-row group-row-choice">
 					<span className="group-row-text">
 						<span className="group-row-title">Remote access</span>
@@ -256,10 +260,7 @@ export function RemoteSection() {
 					<input type="checkbox" role="switch" className="switch" aria-label="Remote access" checked={status?.enabled ?? false} disabled={busy || !status} onChange={(e) => void configure(e.target.checked)} />
 				</label>
 				<div className="group-row">
-					<span className="group-row-text">
-						<span className="group-row-title">Listen on</span>
-						<span className="group-row-detail">Which network phones use.</span>
-					</span>
+					<RowText title="Listen on" detail="Which network phones use." />
 					<Picker
 						value={host}
 						choices={[
@@ -274,10 +275,7 @@ export function RemoteSection() {
 					/>
 				</div>
 				{(desks.length > 0 || relayOnly.length > 0 || relay) && <div className="group-row">
-					<span className="group-row-text">
-						<span className="group-row-title">Relay</span>
-						<span className="group-row-detail">{relay?.url ? `Phones also reach this desk through ${relay.name}.` : "Through a server it is paired with, no VPN needed."}</span>
-					</span>
+					<RowText title="Relay" detail={relay?.url ? `Phones also reach this desk through ${relay.name}.` : "Through a server it is paired with, no VPN needed."} />
 					<Picker
 						value={relay?.deskId ?? ""}
 						choices={[
@@ -298,42 +296,45 @@ export function RemoteSection() {
 				{status && <PublicAddress key={status.publicUrl ?? ""} status={status} busy={busy} onSave={(url) => run(async () => {
 					setStatus(await wire.command("remote.public_url", url ? { url } : {}));
 				})} />}
-				{status?.enabled && <Fold title="Addresses" value={`${status.endpoints.length} this desk answers on`} action="Show" open={showAddresses} onToggle={() => setShowAddresses((was) => !was)}>
+				{status?.enabled && <Fold title="Addresses" value={`${status.endpoints.length} this desk answers on`} chevron open={showAddresses} onToggle={() => setShowAddresses((was) => !was)}>
 					<ul className="space-y-1 font-mono text-sm text-ink-2">{status.endpoints.map((endpoint) => <li key={endpoint} className="selectable break-all">{endpoint}</li>)}</ul>
 				</Fold>}
-			</div>
-			{relay?.error && status?.enabled && <p className="group-hint">{relay.name}: {relay.error}</p>}
-			{offered && relayDesk && <fieldset className="nt-card mt-3 min-w-0" aria-label="Relay only">
-				<p className="text-sm text-ink-2">Use {relayDesk.name} only as your relay? Your desktop will no longer be able to run or read anything on it.</p>
-				<div className="flex flex-wrap gap-2">
-					<button type="button" className="control btn-primary" disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>Use only as relay</button>
-					<button type="button" className="control btn" disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>Keep as desk</button>
-				</div>
-			</fieldset>}
-			<p className="group-hint">Turning Remote off disconnects every phone.</p>
+				{relay?.error && status?.enabled && <p className="group-hint">{relay.name}: {relay.error}</p>}
+				{offered && relayDesk && <fieldset className="group-row flat-list-row m-0 min-w-0 border-0" aria-label="Relay only">
+					<span className="group-row-text text-sm text-ink-2">Use {relayDesk.name} only as your relay? Your desktop will no longer be able to run or read anything on it.</span>
+					<span className="flat-keys">
+						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>Use only as relay</button>
+						<button type="button" className="control btn" disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>Keep as desk</button>
+					</span>
+				</fieldset>}
+				<p className="group-hint">Turning Remote off disconnects every phone.</p>
+			</FlatGroup>
 		</section>
 		{status?.enabled && <section aria-label="Mobile pairing">
-			<h3 className="group-title">Link a phone</h3>
-			<div className="nt-card">
-				<p className="text-sm text-ink-2">Scan the QR in Hotline on your phone, or open the pairing link there.</p>
-				{pairing && !expired && !linked && <div className="flex flex-col items-center gap-3">
+			<FlatGroup title="Link a phone" where={where}>
+				<div className="group-row flat-list-row">
+					<span className="group-row-text text-sm text-ink-2">Scan the QR in Hotline on your phone, or open the pairing link there.</span>
+					<span className="flat-keys">
+						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void beginPairing()}>Link a phone</button>
+						{pairing && !expired && !linked && <button type="button" className="control btn" disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>{copied ? "Copied" : "Copy link"}</button>}
+					</span>
+				</div>
+				{pairing && !expired && !linked && <div className="flex flex-col items-center gap-3 py-3">
 					<img className="h-72 w-72 max-w-full rounded-lg bg-white" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Scan with Hotline to pair this desktop" />
 					<p className="text-sm text-ink-3">Expires in {Math.max(0, Math.ceil((expiresAt - clock) / 1000))} seconds.</p>
 				</div>}
-				{linked && <p role="status" className="text-sm text-accent-ink">Phone linked.</p>}
-				{expired && !linked && <p role="status" className="text-sm text-ink-2">This QR expired. Link your phone again.</p>}
-				<div className="flex flex-wrap gap-2">
-					<button type="button" className="control btn-primary" disabled={busy} onClick={() => void beginPairing()}>Link a phone</button>
-					{pairing && !expired && !linked && <button type="button" className="control btn" disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>{copied ? "Copied" : "Copy link"}</button>}
-				</div>
-			</div>
+				{linked && <p role="status" className="group-hint text-accent-ink">Phone linked.</p>}
+				{expired && !linked && <p role="status" className="group-hint">This QR expired. Link your phone again.</p>}
+			</FlatGroup>
 		</section>}
 		{status && status.devices.length > 0 && <section aria-label="Paired phones">
-			<h3 className="group-title">Paired phones</h3>
-			<div className="grouped">{status.devices.map((device) => <div key={device.id} className="group-row">
-				<div className="group-row-text"><span className="group-row-title">{device.name}</span><span className="group-row-detail">{ROLE_LABELS[device.role]} · {device.publicKey ? `Paired ${new Date(Number(device.pairedAt)).toLocaleDateString()}` : "Needs re-pair · Scan a new QR"}</span></div>
-				<button type="button" className="control btn-quiet text-danger" disabled={busy} onClick={() => void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); })}>Revoke</button>
-			</div>)}</div>
+			<FlatGroup title="Paired phones" where={where}>
+				{status.devices.map((device) => (
+					<ListRow key={device.id} title={device.name} detail={`${ROLE_LABELS[device.role]} · ${device.publicKey ? `Paired ${new Date(Number(device.pairedAt)).toLocaleDateString()}` : "Needs re-pair · Scan a new QR"}`}>
+						<RowKey danger disabled={busy} onClick={() => void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); })}>Revoke</RowKey>
+					</ListRow>
+				))}
+			</FlatGroup>
 		</section>}
 		{(error || status?.error) && <Refusal message={error || status?.error || ""} />}
 	</>;

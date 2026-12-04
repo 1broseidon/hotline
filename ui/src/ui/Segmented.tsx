@@ -8,17 +8,19 @@ export function Segmented<T extends string>({
 	value,
 	choices,
 	label,
+	disabled = false,
 	onChange,
 }: {
 	value: T;
 	choices: readonly { id: T; name: string; title?: string }[];
 	label: string;
+	disabled?: boolean;
 	onChange(id: T): void;
 }) {
 	return (
 		<fieldset className="segmented shrink-0" aria-label={label}>
 			{choices.map((one) => (
-				<button key={one.id} type="button" className="segment" aria-pressed={value === one.id} title={one.title} onClick={() => onChange(one.id)}>
+				<button key={one.id} type="button" className="segment" aria-pressed={value === one.id} title={one.title} disabled={disabled} onClick={() => onChange(one.id)}>
 					{one.name}
 				</button>
 			))}

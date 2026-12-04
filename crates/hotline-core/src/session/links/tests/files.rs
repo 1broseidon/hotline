@@ -1394,3 +1394,235 @@ async fn a_declined_answer_with_files_closes_the_question_then_and_tells_the_ask
     );
     assert_eq!(received(&laptop, "clementine"), []);
 }
+
+// ---------------------------------------------------------------------------
+// With the leftovers merged (Shield's M1 to M4)
+// ---------------------------------------------------------------------------
+
+/// Whether `condition` holds within `patience`.
+async fn within(patience: std::time::Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let until = tokio::time::Instant::now() + patience;
+    while tokio::time::Instant::now() < until {
+        if condition() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    condition()
+}
+
+const PROMPTLY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// M1. The switch and the unlink wait on the door, and nothing of a fetch
+/// holds it: with a piece stuck in flight, a new item is answered, messages
+/// go off and on, and the link ends, each at once.
+#[tokio::test]
+async fn the_door_the_switch_and_the_unlink_never_wait_on_a_fetch_in_flight() {
+    let (laptop, grizzly) = pair("files-m1");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("m1", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+
+    let answered =
+        tokio::time::timeout(PROMPTLY, deliver(&grizzly, wire_with("m1-door", json!([]))))
+            .await
+            .expect("the door is free while a piece is in flight")
+            .unwrap();
+    assert_eq!(answered["delivery"], "in");
+    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, false))
+        .await
+        .expect("off waits on no fetch")
+        .unwrap();
+    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, true))
+        .await
+        .expect("on waits on no fetch")
+        .unwrap();
+    tokio::time::timeout(PROMPTLY, grizzly.unlinked(LAPTOP))
+        .await
+        .expect("the unlink waits on no fetch")
+        .unwrap();
+    gate.add_permits(10);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(received(&grizzly, "lou"), []);
+}
+
+/// M2. A fetch in flight at an unlink lands nothing, even once the desks
+/// are linked again in the same run and the piece it waited for comes
+/// back: the item was closed by the unlink, and what decides is the item
+/// and the link record, never a lease captured afresh.
+#[tokio::test]
+async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
+    let (laptop, grizzly) = pair("files-m2");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("m2", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+
+    grizzly.unlinked(LAPTOP).await.unwrap();
+    linked::save(
+        &grizzly.log,
+        &Record {
+            desk_id: LAPTOP.into(),
+            name: "laptop".into(),
+            dials: false,
+            key: Some("a-key".to_string()),
+            teammates: Vec::new(),
+            paused: false,
+        },
+    )
+    .unwrap();
+    let again = Arc::new(Fetches::default());
+    let _relinked = open_watching(&laptop, &grizzly, &again);
+    gate.add_permits(10);
+    grizzly.forward_to(LAPTOP);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let item = only_item(&grizzly);
+    assert_eq!(item.state, InboxState::Closed);
+    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert_eq!(
+        held_under(&grizzly, &id),
+        None,
+        "the piece in flight is not written"
+    );
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_eq!(again.asked(), [], "nothing is fetched on the new link");
+}
+
+/// M3. An answer with files naming a question still waiting on the laptop
+/// (never delivered, so never asked there) meets the card, as one without
+/// files does, and answers nothing: the person's no leaves the question as
+/// it was, with no notice.
+#[tokio::test]
+async fn an_answer_with_files_naming_an_item_still_waiting_here_meets_the_card_and_settles_nothing()
+{
+    let (laptop, grizzly) = pair("files-m3");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    TeammateTools::new(&laptop, "clementine")
+        .call(
+            "send",
+            &json!({"to": ["Lou on grizzly"], "title": "Which runner?", "message": "Which?"}),
+        )
+        .await
+        .unwrap();
+    let question = sent_there(&laptop).remove(0);
+    assert_eq!(
+        question.crossing,
+        Some(crate::contract::InboxCrossing::Waiting)
+    );
+    // Grizzly's roster, as a channel would publish it, without the channel
+    // that would carry the question.
+    laptop
+        .federation_roster(
+            GRIZZLY,
+            grizzly.federation_roster_entries(),
+            linked::FEATURES.iter().map(ToString::to_string).collect(),
+        )
+        .unwrap();
+    let frame = json!({"kind": "item", "id": "m3-answer", "fromPersonaId": "lou",
+        "to": "clementine", "title": "Re: Which runner?", "body": "Runner 3.",
+        "wants": "nothing", "replyTo": question.id,
+        "files": [{"name": "report.txt", "size": 3, "sha256": sha(b"abc")}]});
+    let delivery: LinkedDelivery = serde_json::from_value(frame).unwrap();
+    let answer = laptop.federation_deliver(GRIZZLY, delivery).await.unwrap();
+    assert_eq!(answer["delivery"], "held", "{answer}");
+    let held = kept::of(&laptop.log, "clementine").remove(0);
+    assert!(held.held, "it does not ride the question's grant");
+    assert_eq!(
+        sent_there(&laptop)[0].state,
+        question.state,
+        "and answers nothing while it waits"
+    );
+    answer_card(&laptop, "clementine", "deny").await;
+    until("the answer is dropped", || {
+        kept::of(&laptop.log, "clementine")[0].state == InboxState::Closed
+    })
+    .await;
+    let question_now = sent_there(&laptop).remove(0);
+    assert_eq!(
+        question_now.state, question.state,
+        "the question is as it was"
+    );
+    assert!(
+        kept::of(&laptop.log, "clementine")
+            .iter()
+            .all(|item| item.notice.is_none()),
+        "and nobody is told it was answered"
+    );
+}
+
+fn enrol_on(room: &Room, id: &str, name: &str) {
+    let mut one = persona(id);
+    one.name = name.into();
+    enrol(&room.log, &one);
+}
+
+/// An item from `from` on the laptop to `to` on grizzly, naming a file.
+fn wire_from(id: &str, from: &str, to: &str) -> Value {
+    json!({"kind": "item", "id": id, "fromPersonaId": from, "to": to,
+           "title": "Figures", "body": "the figures", "wants": "answer",
+           "files": [{"name": "figures.csv", "size": 3, "sha256": sha(b"abc")}]})
+}
+
+/// M4. Three cards from the laptop are up; a fourth held item waits for one
+/// to come down. Each new way stage 2 ends a held item's wait still wakes
+/// it: the person's yes on an item with files (which goes on to fetch, not
+/// in), and the receiver of another card deleted. The fourth card is up at
+/// once, not at the end of its wait.
+#[tokio::test]
+async fn a_card_freed_by_a_yes_to_files_or_a_deleted_receiver_raises_the_next_at_once() {
+    for ending in ["yes", "deleted"] {
+        let (laptop, grizzly) = pair(&format!("files-m4-{ending}"));
+        for sender in ["c0", "c1", "c2", "c3"] {
+            enrol_on(&laptop, sender, &format!("Sender {sender}"));
+        }
+        enrol_on(&grizzly, "mo", "Mo");
+        let _channel = Channel::open(&laptop, &grizzly);
+        for (id, from, to) in [
+            ("m4-0", "c0", "lou"),
+            ("m4-1", "c1", "lou"),
+            ("m4-2", "c2", "mo"),
+        ] {
+            let answer = deliver(&grizzly, wire_from(id, from, to)).await.unwrap();
+            assert_eq!(answer["delivery"], "held", "{ending}: {answer}");
+        }
+        until("three cards", || {
+            cards(&grizzly, "lou").len() + cards(&grizzly, "mo").len() == 3
+        })
+        .await;
+        let answer = deliver(&grizzly, wire_from("m4-3", "c3", "lou"))
+            .await
+            .unwrap();
+        assert_eq!(answer["delivery"], "held");
+        // Long enough for the fourth to be told to wait, well inside its wait.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            cards(&grizzly, "lou").len(),
+            2,
+            "{ending}: the fourth waits"
+        );
+
+        if ending == "yes" {
+            answer_card(&grizzly, "mo", "allow").await;
+        } else {
+            grizzly.invalidate("mo").unwrap();
+            grizzly
+                .log
+                .append(
+                    &StreamId::Room,
+                    &json!({"kind": "persona", "id": "mo", "deleted": true}),
+                )
+                .unwrap();
+            grizzly.forget("mo");
+        }
+        assert!(
+            within(PROMPTLY, || cards(&grizzly, "lou").len() == 3).await,
+            "{ending}: the fourth card is raised at once"
+        );
+    }
+}

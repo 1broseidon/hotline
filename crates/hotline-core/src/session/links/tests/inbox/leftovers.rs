@@ -643,3 +643,94 @@ async fn an_unsent_or_unheard_item_sent_for_the_person_tells_its_sender_to_tell_
         "{body}"
     );
 }
+
+/// L1. A note sent for the person (it wants nothing) never finishes an ask,
+/// so it is never promised the turn the person reads: never delivered, held
+/// there with no word, or expired there, its notice says to tell the person
+/// only if it is theirs to know. At home the same.
+#[tokio::test]
+async fn a_note_sent_for_the_person_is_never_promised_a_turn_it_does_not_get() {
+    let promise = "Hotline gives you a turn they read";
+    let note_for_person = |laptop: &Room, id: &str| {
+        laptop.change_item(LOU_THERE, id, |kept| {
+            kept.for_person = true;
+            kept.wants = crate::contract::InboxWants::Nothing;
+            true
+        });
+    };
+    // Never delivered.
+    let (laptop, grizzly) = pair("note-unsent-for-person");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "FYI")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    note_for_person(&laptop, &item.id);
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    laptop.inbox_due(later).await;
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(!notices[0].body.contains(promise), "{}", notices[0].body);
+    assert!(
+        notices[0]
+            .body
+            .ends_with("Tell the person only if it is theirs to know.")
+    );
+
+    // Held there, no word by the backstop.
+    let (laptop, grizzly) = pair("note-unheard-for-person");
+    let channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "FYI")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    note_for_person(&laptop, &item.id);
+    channel.close(&laptop, &grizzly);
+    let later = crate::session::now_ms() + crate::session::inbox::held_there_backstop() + 1_000;
+    listen_from(&laptop, later).await;
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(!notices[0].body.contains(promise), "{}", notices[0].body);
+
+    // Expired there, told by its receipt.
+    let (laptop, grizzly) = pair("note-expired-there-for-person");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "FYI")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    note_for_person(&laptop, &item.id);
+    laptop
+        .linked_receipt(
+            GRIZZLY,
+            &LinkedReceipt {
+                id: item.id.clone(),
+                fate: LinkedFate::Expired,
+            },
+        )
+        .unwrap();
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(!notices[0].body.contains(promise), "{}", notices[0].body);
+
+    // At home: a note for the person that expires unread.
+    let home = grizzly.clone();
+    enrol_on(&home, "mo", "Mo");
+    send_to(&home, "lou", "mo", "FYI here").await.unwrap();
+    let note = kept::of(&home.log, "mo")
+        .into_iter()
+        .find(|item| item.title == "FYI here")
+        .unwrap();
+    home.change_item("mo", &note.id, |kept| {
+        kept.for_person = true;
+        kept.wants = crate::contract::InboxWants::Nothing;
+        true
+    });
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 60_000;
+    home.inbox_due(later).await;
+    let notice = kept::of(&home.log, "lou")
+        .into_iter()
+        .find(|item| item.notice.is_some() && item.reply_to.as_deref() == Some(note.id.as_str()))
+        .expect("the home notice");
+    assert!(!notice.body.contains(promise), "{}", notice.body);
+}

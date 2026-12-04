@@ -639,7 +639,9 @@ impl Room {
                 "Not delivered",
             )
         };
-        let tell = if expired.for_person {
+        // Only an item that wanted something finishes an ask, and so only
+        // it gets the turn the person reads (`inbox/asked.rs`).
+        let tell = if super::asked::may_finish_ask(expired) {
             let what = if held {
                 format!("that there was no word from {desk} about it")
             } else {
@@ -700,7 +702,7 @@ impl Room {
                 "No answer",
             )
         };
-        let tell = if closed.for_person {
+        let tell = if super::asked::may_finish_ask(closed) {
             " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that no answer to it reached this desk.".to_string()
         } else {
             " Tell the person only if it is theirs to know.".to_string()

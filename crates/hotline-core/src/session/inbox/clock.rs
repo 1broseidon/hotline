@@ -295,7 +295,9 @@ impl Room {
                 crate::fence::quoted(&reason)
             )
         });
-        let tell = if expired.for_person {
+        // Only an item that wanted something finishes an ask, and so only
+        // it gets the turn the person reads (`inbox/asked.rs`).
+        let tell = if super::asked::may_finish_ask(expired) {
             format!(
                 " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that {name} never picked it up."
             )

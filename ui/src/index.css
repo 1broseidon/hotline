@@ -65,7 +65,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .flat-open, .flat-add, .flat-key):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -811,7 +811,8 @@
 		margin: 28px 0 4px;
 		padding-left: 0;
 	}
-	.settings-flat > .flat-group:first-child .flat-rule {
+	.settings-flat > .flat-group:first-child .flat-rule,
+	.settings-flat > section:first-child > .flat-group:first-child .flat-rule {
 		margin-top: 8px;
 	}
 	.flat-where {
@@ -954,6 +955,267 @@
 	}
 	.settings-flat .hotkey-row:is(:hover, :focus-within) .hotkey-clear {
 		opacity: 1;
+	}
+
+	/* The flat idioms every settings page draws with (settings/Rows.tsx),
+	 * owner 2026-12-04 "Now do the rest". A row that opens or adds is a key
+	 * the width of the column: a wash under the pointer, set 8px past the
+	 * words on either side, inside the column's own 24px. */
+	.settings-flat .flat-open,
+	.settings-flat .flat-add {
+		width: calc(100% + 16px);
+		margin-inline: -8px;
+		padding-inline: 8px;
+		border-radius: var(--radius-control);
+		text-align: left;
+	}
+	.settings-flat :is(.flat-open, .flat-add):hover:not(:disabled) {
+		background: var(--fill-hover);
+	}
+	.settings-flat :is(.flat-open, .flat-add):disabled {
+		cursor: default;
+	}
+	/* What it opens to, said quietly before the chevron, as General's folds say theirs. */
+	.flat-value {
+		min-width: 0;
+		flex: 0 1 auto;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: right;
+		font-size: var(--text-md);
+		color: var(--ink-2);
+	}
+	.flat-chevron {
+		flex-shrink: 0;
+		margin: 0 -4px 0 -8px;
+		color: var(--ink-3);
+	}
+	.flat-open:hover:not(:disabled) :is(.flat-value, .flat-chevron) {
+		color: var(--ink);
+	}
+	/* Adding is quiet: a plus and the words, at the end of the list it adds to. */
+	.settings-flat .flat-add {
+		gap: 8px;
+		font-size: var(--text-md);
+		color: var(--ink-2);
+	}
+	.settings-flat .flat-add > svg {
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
+	.settings-flat .flat-add:hover:not(:disabled),
+	.settings-flat .flat-add:hover:not(:disabled) > svg {
+		color: var(--ink);
+	}
+	.settings-flat .flat-empty {
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* One thing in a list: its words, then its keys on the right edge. At
+	 * the narrowest the keys go under the words rather than crush them. */
+	.settings-flat .flat-list-row {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+	.settings-flat .flat-list-row > .group-row-text {
+		flex: 1 1 12rem;
+	}
+	.flat-keys {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 4px;
+		margin-left: auto;
+	}
+	/* A quiet word for a key: the words land on the edge, the wash past them. */
+	.flat-keys:has(> .flat-key:last-child) {
+		margin-right: -6px;
+	}
+	.flat-key {
+		display: inline-flex;
+		height: 26px;
+		flex-shrink: 0;
+		align-items: center;
+		padding: 0 6px;
+		border-radius: var(--radius-control);
+		font-size: var(--text-sm);
+		white-space: nowrap;
+		color: var(--ink-2);
+	}
+	.flat-key:hover:not(:disabled) {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.flat-key:disabled {
+		opacity: 0.5;
+	}
+	.flat-key-danger,
+	.flat-key-danger:hover:not(:disabled) {
+		color: var(--danger);
+	}
+	/* A form on the page: its labels in a left column, its fields quiet
+	 * wells that only darken under the pointer or the caret. */
+	.flat-field-label {
+		width: 6rem;
+		flex-shrink: 0;
+		font-size: var(--text-md);
+		color: var(--ink-2);
+	}
+	.flat-field-row.items-start > .flat-field-label {
+		padding-top: 5px;
+	}
+	.flat-field-control {
+		min-width: 0;
+		flex: 1;
+	}
+	.settings-flat .field:not(.flat-field) {
+		background: transparent;
+	}
+	.settings-flat .field:not(.flat-field):hover:not(:disabled) {
+		background: var(--well);
+	}
+	.settings-flat .field:not(.flat-field):focus {
+		background: var(--well);
+	}
+	.settings-flat .flat-form-foot {
+		justify-content: flex-end;
+		gap: 8px;
+		padding-top: 8px;
+	}
+	.flat-form-note {
+		min-width: 0;
+		flex: 1;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	.segment:disabled {
+		opacity: 0.5;
+	}
+	/* A key, an icon key or a choice that ends a row ends on the column's edge. */
+	.settings-flat .group-row > .flat-key:last-child,
+	.flat-keys:has(> .flat-icon-key:last-child) {
+		margin-right: -6px;
+	}
+	.settings-flat .flat-list-row > :is(.segmented, .picker):last-child {
+		margin-left: auto;
+	}
+	/* A group's own key on a row of its own (Make all available) starts on the words' edge. */
+	.settings-flat .group-row > .flat-key:first-child {
+		margin-left: -6px;
+	}
+	/* A row with no heading of its own under a group (Voice models under the calls) stands apart from it. */
+	.settings-flat > .flat-rows {
+		margin-top: 20px;
+	}
+	.settings-flat .flat-icon-key {
+		color: var(--ink-3);
+	}
+	.settings-flat .group-row > .btn-icon:last-child {
+		margin-right: -6px;
+	}
+	/* A group's closing words stand a little off its last row. */
+	.settings-flat .flat-rows > .group-hint:not(:first-child) {
+		margin-top: 8px;
+	}
+	.settings-flat .flat-rows > .group-hint + .group-row {
+		margin-top: 8px;
+	}
+	.settings-flat .flat-icon-key:hover:not(:disabled) {
+		color: var(--ink);
+	}
+	/* A pull-down's words and chevron land on the edge too; its wash is past them. */
+	.settings-flat .group-row :is(.picker:not(.picker-field)):last-child {
+		margin-right: -8px;
+	}
+	/* What belongs to the row above it (a linked desk's messages) is set in to that row's words. */
+	.settings-flat .group-row.flat-kid {
+		padding-left: 19px;
+	}
+	/* A form opened under a row of its list (a key's new value, a search
+	 * provider's address) is set in from it, so it reads as that row's. */
+	.settings-flat .flat-subform {
+		margin: 0 0 8px;
+		padding-left: 16px;
+		box-shadow: inset var(--hairline) 0 0 var(--line-strong);
+	}
+	.settings-flat .group-row.flat-subform {
+		gap: 8px;
+		margin-bottom: 4px;
+	}
+	/* A skill's own words, read whole. */
+	.flat-prose {
+		margin: 4px 0 6px;
+		font-size: var(--text-md);
+		line-height: 1.55;
+		color: var(--ink-2);
+	}
+	/* A row whose words open it and whose switch is its own: the wash is
+	 * under the row while its words are pointed at. */
+	.settings-flat .flat-split {
+		margin-inline: -8px;
+		padding-inline: 8px;
+		border-radius: var(--radius-control);
+	}
+	.settings-flat .flat-split:has(> button:hover),
+	:root:not([data-input="pointer"]) .settings-flat .flat-split:has(> button:focus-visible) {
+		background: var(--fill-hover);
+	}
+	/* A desk's state before its name, as the rail's desk menu shows it. */
+	.settings-flat .group-row > .desk-dot {
+		margin-right: -4px;
+	}
+	/* A small mark before a row's words (a face, a provider's letter). */
+	.settings-flat .flat-mark {
+		display: grid;
+		width: 28px;
+		height: 28px;
+		flex-shrink: 0;
+		place-items: center;
+		border-radius: 999px;
+		background: var(--well);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--ink-2);
+	}
+	/* What a page draws from elsewhere (connecting a provider, the desk's
+	 * voice models, the agent picker) keeps its own markup and stands flat
+	 * here as well: its label on a hairline, its rows on the page. */
+	.settings-flat .grouped {
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		overflow: visible;
+	}
+	.settings-flat .nt-card {
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.settings-flat h3.group-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 28px 0 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		letter-spacing: 0.04em;
+		text-transform: none;
+		color: var(--ink-3);
+	}
+	.settings-flat h3.group-title::after {
+		content: "";
+		height: var(--hairline);
+		min-width: 12px;
+		flex: 1;
+		background: var(--line-strong);
+	}
+	.settings-flat > :first-child h3.group-title:first-child {
+		margin-top: 8px;
 	}
 
 	/* ------------------------------------------------------- toggles

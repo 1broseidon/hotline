@@ -55,7 +55,7 @@ test("a connected provider can be added again, each account is its own row, and 
 		await act(async () => add.click());
 		expect(container.textContent).toContain("Anthropic");
 		expect(container.textContent).not.toContain("Every provider Hotline knows is already here.");
-		const row = [...container.querySelectorAll<HTMLButtonElement>(".group-row-choice")].find((button) => button.textContent?.includes("Anthropic · Work"))!;
+		const row = [...container.querySelectorAll<HTMLButtonElement>(".flat-open")].find((button) => button.textContent?.includes("Anthropic · Work"))!;
 		await act(async () => row.click());
 		const name = container.querySelector<HTMLInputElement>('input[aria-label="Account name"]')!;
 		expect(name.value).toBe("Work");

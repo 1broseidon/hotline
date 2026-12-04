@@ -6,6 +6,7 @@ import { Fold, toggled } from "../ui/Fold";
 import { Refusal } from "../ui/Refusal";
 import { parseCap, usd } from "../useFor";
 import { wire } from "../wire";
+import { FlatGroup } from "./settings/Group";
 
 type Spending = CapabilityOptions["spending"];
 
@@ -29,7 +30,7 @@ const LINES: Record<SpendingKind, string> = {
  * spend and limit, opened to see what it went on and to set its limits.
  * A budget has no limit until one is set, and 0 turns its paid use off.
  */
-export function Budgets({ spending, onChanged }: { spending: Spending; onChanged(): void }) {
+export function Budgets({ spending, onChanged, where }: { spending: Spending; onChanged(): void; where?: string | undefined }) {
 	const [open, setOpen] = useState<BudgetKind | null>(null);
 	const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -42,9 +43,7 @@ export function Budgets({ spending, onChanged }: { spending: Spending; onChanged
 	};
 
 	return (
-		<section>
-			<h3 className="group-title">Budgets</h3>
-			<div className="grouped">
+		<FlatGroup title="Budgets" where={where}>
 				{spending.budgets.map((budget) => (
 					<Fold
 						key={budget.kind}
@@ -55,6 +54,7 @@ export function Budgets({ spending, onChanged }: { spending: Spending; onChanged
 								<span className="text-ink-3"> · {limitText(budget)}</span>
 							</span>
 						}
+						chevron
 						open={open === budget.kind}
 						onToggle={() => setOpen((was) => toggled(was, budget.kind))}
 					>
@@ -79,14 +79,13 @@ export function Budgets({ spending, onChanged }: { spending: Spending; onChanged
 						</div>
 					</Fold>
 				))}
-			</div>
 			<p className="group-hint">
 				{spending.unavailable === undefined
 					? "Only keys billed per use count. Subscriptions and models on this computer are free."
 					: "Some spending could not be read, so these totals are short."}
 			</p>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
@@ -114,12 +113,13 @@ function Cap({ label, value, unit, onCommit }: { label: string; value: number | 
 	useCommitOnLeave(commit);
 
 	return (
-		<label className="flex items-center gap-1 text-sm text-ink-3">
+		<label className="flat-sentence">
 			<span>$</span>
 			<input
 				type="text"
 				inputMode="decimal"
-				className="field w-20 text-right"
+				className="flat-number"
+				style={{ width: `${Math.max(text.length, 8) + 1}ch` }}
 				aria-label={label}
 				placeholder="No limit"
 				value={text}

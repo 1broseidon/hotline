@@ -3,6 +3,7 @@ import type { CapabilityJob, CapabilityOptions } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import { Picker } from "../ui/Menu";
 import { wire } from "../wire";
+import { FlatGroup } from "./settings/Group";
 import { deviceTranscription } from "../voice/transcription";
 import { setHearOnThisMac, setInterruptBySpeaking, useHearOnThisMac, useInterruptBySpeaking } from "../voice/hearing";
 import { Fold } from "../ui/Fold";
@@ -60,16 +61,18 @@ const ON_THE_DESK = "local";
 export function UseFor({
 	options,
 	onChanged,
+	where,
 }: {
 	options: CapabilityOptions;
+	/** Where the choice is kept (the desk's settings), at the end of the group's rule. */
+	where?: string | undefined;
 	/** The options are stale: ask for them again. */
 	onChanged(): void;
 }) {
 	const { write, refusal } = useWrite(onChanged);
 	return (
-		<section>
-			<h3 className="group-title">Use for</h3>
-			<div className="grouped use-for">
+		<FlatGroup title="Use for" where={where}>
+			<div className="use-for">
 				<JobRow title="Images" detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)} job={options.images}>
 					<Picker
 						value={currentId(options.images)}
@@ -84,7 +87,7 @@ export function UseFor({
 				</JobRow>
 			</div>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
@@ -145,9 +148,10 @@ export function CallSettings({
 	const detail = kind === "live" && chosen === undefined ? "Not connected. Connect its provider above, or choose another." : words.detail;
 	const onDesk = options.stt.options.some((one) => one.providerId === ON_THE_DESK);
 	return (
-		<section>
-			<h3 className="group-title">Calls</h3>
-			<div className="grouped use-for">
+		// No place at the rule's end: the desk keeps how calls run, but
+		// Transcription on this Mac and Interrupt by speaking are this window's.
+		<FlatGroup title="Calls">
+			<div className="use-for">
 				<div className="group-row">
 					<span className="group-row-text">
 						<span className="group-row-title">Model</span>
@@ -241,7 +245,7 @@ export function CallSettings({
 			</div>
 			{words.hint !== undefined && <p className="group-hint">{words.hint}</p>}
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
@@ -364,7 +368,7 @@ function ListenFor({ saved, onSave }: { saved: string[]; onSave(words: string[])
 		<Fold
 			title="Words to listen for"
 			value={saved.length === 0 ? "None" : saved.join(", ")}
-			action={saved.length === 0 ? "Add" : "Change"}
+			chevron
 			open={open}
 			onToggle={() => {
 				setText(saved.join(", "));

@@ -2,19 +2,19 @@ import { useEffect, useState } from "react";
 import { useCommitOnLeave } from "../../commitOnLeave";
 import { openLink } from "../../native";
 import type { CapabilityOptions, CatalogModel, Credential, Provider } from "../../generated/contract";
-import { ChevronRightIcon, PlusIcon } from "../../icons";
 import { useModelsRevision, useRawSetting } from "../../room";
-import { BackKey, Band } from "../../ui/Band";
-import { Chips } from "../../ui/Chips";
 import { Fold } from "../../ui/Fold";
 import { Refusal } from "../../ui/Refusal";
-import { Scroll } from "../../ui/Scroll";
+import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
 import { accountName, nextAccountLabel } from "../../accounts";
-import { ConnectProvider, ProviderRow } from "../ConnectProvider";
+import { ConnectProvider, connectionMethod, jobsOf } from "../ConnectProvider";
 import { UseFor } from "../UseFor";
 import { Budgets } from "../Budgets";
 import { tagsFor } from "../../useFor";
+import { FlatGroup, type Scope } from "./Group";
+import { FlatPage } from "./Page";
+import { AddRow, EmptyRow, FormFoot, ListRow, OpenRow, RowKey, RowText } from "./Rows";
 
 function byName(a: { name: string }, b: { name: string }) {
 	return a.name.localeCompare(b.name);
@@ -40,9 +40,11 @@ function byName(a: { name: string }, b: { name: string }) {
 export function ProvidersSection({
 	enabledModels,
 	onBack,
+	scope,
 }: {
 	enabledModels: Record<string, string[]>;
 	onBack?: (() => void) | undefined;
+	scope?: Scope;
 }) {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [held, setHeld] = useState<Credential[] | null>(null);
@@ -131,6 +133,7 @@ export function ProvidersSection({
 			<ProviderPage
 				credential={opened.credential}
 				name={titleOf(opened)}
+				where={scope?.desk}
 				onRenamed={(renamed) => setHeld((known) => (known ?? []).map((one) => (one.id === renamed.id ? renamed : one)))}
 				discover={opened.provider?.modelDiscovery ?? false}
 				enabledModels={enabledModels}
@@ -148,88 +151,67 @@ export function ProvidersSection({
 		);
 	}
 
+	// Every connection, its models and its budgets are the desk's
+	// (`credential.*`, `capabilities.options`, `settings.update` on the active desk).
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Providers</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					{choosing && (
-						<section>
-							<div className="flex items-center">
-								<h3 className="group-title flex-1">Add provider</h3>
-								<button type="button" className="control btn-quiet mb-2" onClick={() => setChoosing(false)}>
-									Cancel
-								</button>
-							</div>
-							{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
-							<div className="grouped">
-								{addable.map((provider) => (
-									<ProviderRow key={provider.id} provider={provider} onPick={() => begin(provider)} />
-								))}
-							</div>
-						</section>
-					)}
-					{adding !== null && (
-						<ConnectProvider
-							key={adding.provider.id}
-							provider={adding.provider}
-							replacing={adding.replacing}
-							label={adding.replacing === undefined ? nextAccountLabel(adding.provider.name, accounts.get(adding.provider.id) ?? 0) : undefined}
-							onConnected={(made) => void accept(made)}
-							onCancel={() => {
-								setAdding(null);
-								// A sign-in cancelled late may still have landed.
-								void reload();
-							}}
+		<FlatPage title="Providers" onBack={onBack}>
+			<FlatGroup title="Accounts" where={scope?.desk}>
+				{held === null ? (
+					<EmptyRow>Reading…</EmptyRow>
+				) : connected.length === 0 ? (
+					<EmptyRow>No providers yet. Hotline Agent needs one to run a model.</EmptyRow>
+				) : (
+					connected.map((one) => (
+						<OpenRow
+							key={one.credential.id}
+							title={titleOf(one)}
+							detail={
+								one.credential.revoked
+									? "Disconnected"
+									: `${one.credential.custom ? (one.credential.custom.api === "responses" ? "Responses" : "Chat Completions") : one.credential.credentialKind === "oauth" ? "Signed in" : one.credential.credentialKind === "local" ? one.credential.baseUrl : "API key"} · ${modelsShownText(enabledModels[one.credential.providerId])}`
+							}
+							value={capabilities !== null && !one.credential.revoked ? tagsFor(capabilities, one.credential.providerId).join(" · ") : undefined}
+							onOpen={() => setOpen(one.credential.id)}
 						/>
-					)}
-					<section>
-						<div className="grouped">
-							{adding === null && !choosing && (
-								<button type="button" className="group-row group-row-add" onClick={() => setChoosing(true)}>
-									<PlusIcon />
-									Add provider
-								</button>
-							)}
-							{held === null ? (
-								<p className="group-row text-sm text-ink-3">Reading…</p>
-							) : connected.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">No providers yet. Hotline Agent needs one to run a model.</p>
-							) : (
-								connected.map((one) => (
-									<button
-										key={one.credential.id}
-										type="button"
-										className="group-row group-row-choice group-row-page w-full text-left"
-										onClick={() => setOpen(one.credential.id)}
-									>
-										<span className="group-row-text">
-											<span className="group-row-title">{titleOf(one)}</span>
-											<span className="group-row-detail">
-												{one.credential.revoked
-													? "Disconnected"
-												: `${one.credential.custom ? (one.credential.custom.api === "responses" ? "Responses" : "Chat Completions") : one.credential.credentialKind === "oauth" ? "Signed in" : one.credential.credentialKind === "local" ? one.credential.baseUrl : "API key"} · ${modelsShownText(enabledModels[one.credential.providerId])}`}
-											</span>
-										</span>
-										{capabilities !== null && !one.credential.revoked && (
-											<span className="shrink-0 text-sm text-ink-3">{tagsFor(capabilities, one.credential.providerId).join(" · ")}</span>
-										)}
-										<ChevronRightIcon className="shrink-0 text-ink-3" />
-									</button>
-								))
-							)}
-						</div>
-						<p className="group-hint">Keys and sign-ins stay on this computer.</p>
-					</section>
-					{capabilities !== null && <UseFor options={capabilities} onChanged={() => void reloadCapabilities()} />}
-					{capabilities !== null && <Budgets spending={capabilities.spending} onChanged={() => void reloadCapabilities()} />}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+					))
+				)}
+				{adding === null && !choosing && <AddRow label="Add provider" onAdd={() => setChoosing(true)} />}
+				<p className="group-hint">Keys and sign-ins stay on this computer.</p>
+			</FlatGroup>
+			{choosing && (
+				<FlatGroup title="Add provider" where={scope?.desk}>
+					{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
+					{addable.map((provider) => (
+						<OpenRow
+							key={provider.id}
+							title={provider.name}
+							value={jobsOf(provider) ?? provider.credentialKinds.map(connectionMethod).join(" or ")}
+							onOpen={() => begin(provider)}
+						/>
+					))}
+					<FormFoot>
+						<RowKey onClick={() => setChoosing(false)}>Cancel</RowKey>
+					</FormFoot>
+				</FlatGroup>
+			)}
+			{adding !== null && (
+				<ConnectProvider
+					key={adding.provider.id}
+					provider={adding.provider}
+					replacing={adding.replacing}
+					label={adding.replacing === undefined ? nextAccountLabel(adding.provider.name, accounts.get(adding.provider.id) ?? 0) : undefined}
+					onConnected={(made) => void accept(made)}
+					onCancel={() => {
+						setAdding(null);
+						// A sign-in cancelled late may still have landed.
+						void reload();
+					}}
+				/>
+			)}
+			{capabilities !== null && <UseFor options={capabilities} onChanged={() => void reloadCapabilities()} where={scope?.desk} />}
+			{capabilities !== null && <Budgets spending={capabilities.spending} onChanged={() => void reloadCapabilities()} where={scope?.desk} />}
+			{refusal !== null && <Refusal message={refusal} />}
+		</FlatPage>
 	);
 }
 
@@ -263,10 +245,11 @@ function AccountName({
 	};
 	useCommitOnLeave(save);
 	return (
-		<label className="flex items-center gap-3 text-sm">
-			<span className="w-24 shrink-0 text-ink-2">Name</span>
+		<div className="group-row">
+			<RowText title="Name" htmlFor={`account-name-${credential.id}`} />
 			<input
-				className="field min-w-0 flex-1"
+				id={`account-name-${credential.id}`}
+				className="field flat-field"
 				value={draft}
 				maxLength={80}
 				aria-label="Account name"
@@ -277,7 +260,7 @@ function AccountName({
 					if (event.key === "Escape") setDraft(credential.label);
 				}}
 			/>
-		</label>
+		</div>
 	);
 }
 
@@ -305,9 +288,11 @@ function ProviderPage({
 	onSignIn,
 	onRemoved,
 	onRenamed,
+	where,
 }: {
 	credential: Credential;
 	name: string;
+	where: string | undefined;
 	onRenamed(credential: Credential): void;
 	discover: boolean;
 	enabledModels: Record<string, string[]>;
@@ -455,192 +440,178 @@ function ProviderPage({
 	const manual = catalog?.filter((model) => model.manual) ?? [];
 
 	return (
-		<div className="pane">
-			<Band>
-				<BackKey onBack={onBack} />
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{name}</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					<section className="nt-card">
-						<div className="flex items-center gap-3">
-							<span className="nt-avatar" aria-hidden="true">
-								{name.charAt(0).toUpperCase()}
-							</span>
-							<span className="flex min-w-0 flex-1 flex-col">
-								<span className="welcome-card-title">{name}</span>
-								<span className="truncate text-sm text-ink-2">
-									{credential.revoked ? (oauth ? "Signed out of Hotline." : local ? "Disconnected." : "The key no longer works.") : how}
-								</span>
-							</span>
-						</div>
-						<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
-						{oauth && providerId === "github-copilot" && (
-							<p className="text-sm text-ink-2">
-								Sign out removes this login from Hotline. To revoke GitHub access too, use{" "}
-								<button type="button" className="control btn-quiet" onClick={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}>Revoke at GitHub</button>.
-							</p>
-						)}
-						<div className="flex flex-wrap items-center justify-end gap-2">
-							{credential.revoked && (oauth || custom) ? (
-								<button type="button" className="control btn btn-primary" disabled={busy} onClick={onSignIn}>
-									{custom ? "Add connection again" : "Sign in again"}
-								</button>
-							) : (
-								<button type="button" className="control btn" disabled={busy} onClick={onSignIn}>
-									{custom ? "Edit connection" : "Change connection"}
-								</button>
+		<FlatPage title={name} onBack={onBack}>
+			<FlatGroup title="Connection" where={where}>
+				<ListRow
+					icon={
+						<span className="flat-mark" aria-hidden="true">
+							{name.charAt(0).toUpperCase()}
+						</span>
+					}
+					title={name}
+					detail={credential.revoked ? (oauth ? "Signed out of Hotline." : local ? "Disconnected." : "The key no longer works.") : how}
+				>
+					{credential.revoked && (oauth || custom) ? (
+						<button type="button" className="control btn btn-primary" disabled={busy} onClick={onSignIn}>
+							{custom ? "Add connection again" : "Sign in again"}
+						</button>
+					) : (
+						<RowKey disabled={busy} onClick={onSignIn}>
+							{custom ? "Edit connection" : "Change connection"}
+						</RowKey>
+					)}
+					<RowKey danger disabled={busy} onClick={() => void remove()}>
+						{oauth ? "Sign out" : custom ? "Remove connection" : local ? "Disconnect" : "Remove key"}
+					</RowKey>
+				</ListRow>
+				<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
+				{oauth && providerId === "github-copilot" && (
+					<p className="group-hint">
+						Sign out removes this login from Hotline. To revoke GitHub access too, use{" "}
+						<button type="button" className="link-quiet" onClick={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}>Revoke at GitHub</button>.
+					</p>
+				)}
+			</FlatGroup>
+			{!credential.revoked && (
+				<FlatGroup title="Models in the picker" where={where}>
+					<div className="group-row flat-list-row">
+						<RowText
+							title={
+								catalog === null
+									? refusal
+										? "Model list unavailable"
+										: "Reading…"
+									: catalog.length === 0 && providerId === "ollama"
+										? "No models yet. Pull one with Ollama, then refresh."
+										: some
+											? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length}`
+											: `All ${catalog.length}`
+							}
+						/>
+						<span className="flat-keys">
+							{discover && (
+								<RowKey disabled={busy} label="Refresh provider models" onClick={() => void refresh()}>
+									Refresh
+								</RowKey>
 							)}
-							<button type="button" className="control btn-quiet text-danger" disabled={busy} onClick={() => void remove()}>
-								{oauth ? "Sign out" : custom ? "Remove connection" : local ? "Disconnect" : "Remove key"}
-							</button>
+							<Segmented
+								value={some ? "some" : "all"}
+								choices={[
+									{ id: "all", name: "All" },
+									{ id: "some", name: "Chosen" },
+								]}
+								label="Which models are in the picker"
+								disabled={busy || catalog === null}
+								onChange={(id) => choose(id === "some")}
+							/>
+						</span>
+					</div>
+					{some && catalog !== null && catalog.length > 0 && (
+						<div className="group-row">
+							{catalog.length > 6 ? (
+								<input
+									type="search"
+									className="field min-w-0 flex-1"
+									placeholder="Search models"
+									value={query}
+									onChange={(event) => setQuery(event.target.value)}
+									aria-label="Search models"
+								/>
+							) : (
+								<span className="flex-1" />
+							)}
+							{/* On a search these act on the models it shows. */}
+							<span className="flat-keys">
+								<RowKey disabled={busy || visible.every((model) => on.has(model.id))} onClick={() => flipAll(visible.map((model) => model.id), true)}>
+									All on
+								</RowKey>
+								<RowKey disabled={busy || visible.every((model) => !on.has(model.id))} onClick={() => flipAll(visible.map((model) => model.id), false)}>
+									All off
+								</RowKey>
+							</span>
 						</div>
-					</section>
-					{!credential.revoked && (
-						<section>
-							<h3 className="group-title">Models in the picker</h3>
-							<div className="grouped">
-								<div className="group-row">
-									<span className="group-row-text">
-										<span className="group-row-title">
-											{catalog === null
-												? refusal
-													? "Model list unavailable"
-													: "Reading…"
-												: catalog.length === 0 && providerId === "ollama"
-													? "No models yet. Pull one with Ollama, then refresh."
-													: some
-														? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length}`
-														: `All ${catalog.length}`}
-										</span>
-									</span>
-									{discover && (
-										<button type="button" className="control btn-quiet btn-sm" disabled={busy} aria-label="Refresh provider models" onClick={() => void refresh()}>
-											Refresh
-										</button>
-									)}
-									<Chips
-										value={some ? "some" : "all"}
-										choices={[
-											{ id: "all", name: "All" },
-											{ id: "some", name: "Chosen" },
-										]}
-										label="Which models are in the picker"
-										disabled={busy || catalog === null}
-										onChange={(id) => choose(id === "some")}
-									/>
-								</div>
-								{some && catalog !== null && catalog.length > 0 && (
-									<div className="group-row">
-										{catalog.length > 6 ? (
-											<input
-												type="search"
-												className="field min-w-0 flex-1"
-												placeholder="Search models"
-												value={query}
-												onChange={(event) => setQuery(event.target.value)}
-												aria-label="Search models"
-											/>
-										) : (
-											<span className="flex-1" />
-										)}
-										{/* On a search these act on the models it shows. */}
-										<button
-											type="button"
-											className="control btn-quiet btn-sm"
-											disabled={busy || visible.every((model) => on.has(model.id))}
-											onClick={() => flipAll(visible.map((model) => model.id), true)}
-										>
-											All on
-										</button>
-										<button
-											type="button"
-											className="control btn-quiet btn-sm"
-											disabled={busy || visible.every((model) => !on.has(model.id))}
-											onClick={() => flipAll(visible.map((model) => model.id), false)}
-										>
-											All off
-										</button>
-									</div>
-								)}
-								{some &&
-									visible.map((model) => (
-										<label key={model.id} className="group-row group-row-choice">
-											<span className="group-row-text">
-												<span className="group-row-title">{model.name}</span>
-												<span className="group-row-detail">
-													<span className="font-mono">{model.id}</span>
-													{tokensText(model) !== "" && ` · ${tokensText(model)}`}
-													{model.manual && " · added by you"}
-												</span>
-											</span>
-											<input
-												type="checkbox"
-												role="switch"
-												className="switch"
-												aria-label={model.name}
-												checked={on.has(model.id)}
-												disabled={busy}
-												onChange={(event) => flip(model.id, event.target.checked)}
-											/>
-										</label>
-									))}
-								{!custom && (
-									<Fold
-										title="A model by ID"
-										value={manual.length === 0 ? "For one this list is missing" : manual.map((model) => model.id).join(", ")}
-										action="Add"
-										open={adding}
-										onToggle={() => setAdding((was) => !was)}
-									>
-										<form
-											className="flex gap-2"
-											onSubmit={(event) => {
-												event.preventDefault();
-												void addManualModel();
-											}}
-										>
-											<input
-												className="field min-w-0 flex-1 font-mono text-sm"
-												aria-label="Model ID to add"
-												placeholder="Exact model ID"
-												value={manualId}
-												onChange={(event) => setManualId(event.target.value)}
-												spellCheck={false}
-												autoComplete="off"
-												disabled={busy || catalog === null}
-											/>
-											<button type="submit" className="control btn" disabled={busy || catalog === null || !manualId.trim()}>
-												Add
-											</button>
-										</form>
-										{manual.map((model) => (
-											<div className="flex items-center gap-2" key={model.id}>
-												<span className="min-w-0 flex-1 truncate font-mono text-sm">{model.id}</span>
-												<button type="button" className="control btn-quiet btn-sm" disabled={busy} aria-label={`Remove manual model ${model.id}`} onClick={() => void removeManualModel(model.id)}>
-													Remove
-												</button>
-											</div>
-										))}
-										<p className="hint">
-											{providerId === "github-copilot"
-												? "It must also be in your Copilot account's model list."
-												: "Use one that supports chat and tools."}
-										</p>
-									</Fold>
-								)}
-							</div>
-						</section>
+					)}
+					{some &&
+						visible.map((model) => (
+							<label key={model.id} className="group-row group-row-choice">
+								<RowText
+									title={model.name}
+									detail={
+										<>
+											<span className="font-mono">{model.id}</span>
+											{tokensText(model) !== "" && ` · ${tokensText(model)}`}
+											{model.manual && " · added by you"}
+										</>
+									}
+								/>
+								<input
+									type="checkbox"
+									role="switch"
+									className="switch"
+									aria-label={model.name}
+									checked={on.has(model.id)}
+									disabled={busy}
+									onChange={(event) => flip(model.id, event.target.checked)}
+								/>
+							</label>
+						))}
+					{!custom && (
+						<Fold
+							title="A model by ID"
+							value={manual.length === 0 ? "For one this list is missing" : manual.map((model) => model.id).join(", ")}
+							chevron
+							open={adding}
+							onToggle={() => setAdding((was) => !was)}
+						>
+							<form
+								className="flex gap-2"
+								onSubmit={(event) => {
+									event.preventDefault();
+									void addManualModel();
+								}}
+							>
+								<input
+									className="field min-w-0 flex-1 font-mono text-sm"
+									aria-label="Model ID to add"
+									placeholder="Exact model ID"
+									value={manualId}
+									onChange={(event) => setManualId(event.target.value)}
+									spellCheck={false}
+									autoComplete="off"
+									disabled={busy || catalog === null}
+								/>
+								<button type="submit" className="control btn" disabled={busy || catalog === null || !manualId.trim()}>
+									Add
+								</button>
+							</form>
+							{manual.map((model) => (
+								<ListRow key={model.id} title={<span className="font-mono text-sm">{model.id}</span>}>
+									<RowKey disabled={busy} label={`Remove manual model ${model.id}`} onClick={() => void removeManualModel(model.id)}>
+										Remove
+									</RowKey>
+								</ListRow>
+							))}
+							<p className="hint">
+								{providerId === "github-copilot"
+									? "It must also be in your Copilot account's model list."
+									: "Use one that supports chat and tools."}
+							</p>
+						</Fold>
 					)}
 					{notice !== null && (
 						<p className="group-hint" role="status">
 							{notice}
 						</p>
 					)}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+				</FlatGroup>
+			)}
+			{credential.revoked && notice !== null && (
+				<p className="group-hint" role="status">
+					{notice}
+				</p>
+			)}
+			{refusal !== null && <Refusal message={refusal} />}
+		</FlatPage>
 	);
 }
 

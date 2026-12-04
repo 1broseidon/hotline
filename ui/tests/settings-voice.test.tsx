@@ -93,7 +93,7 @@ async function draw(node: React.ReactNode) {
 }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const heading = () => container.querySelector("h2")?.textContent;
-const groupTitles = () => [...container.querySelectorAll(".group-title")].map((node) => node.textContent);
+const groupTitles = () => [...container.querySelectorAll(".flat-group > h3 .spine-rule-title")].map((node) => node.textContent);
 /** Each row's title without the tag beside it, and each fold's title. */
 const rows = () => [...container.querySelectorAll(".group-row-title, .nt-fold-title")].map((node) => node.firstChild?.textContent);
 const button = (name: string) =>
@@ -111,10 +111,11 @@ test("Voice holds every call setting in today's order as one group, then one Voi
 	expect(heading()).toBe("Voice");
 	expect(groupTitles()).toEqual(["Calls"]);
 	expect(rows()).toEqual(["Model", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks", "Words to listen for", "Voice models"]);
-	// The calls are one card; the models row is a card of its own that keeps its frame alone.
-	expect(container.querySelectorAll(".grouped").length).toBe(2);
+	// No cards: the calls are one ruled group, and the models row opens its page with a chevron.
+	expect(container.querySelectorAll(".grouped").length).toBe(0);
 	const row = button("Voice models")!;
-	expect(row.classList.contains("group-row-page")).toBe(true);
+	expect(row.classList.contains("flat-open")).toBe(true);
+	expect(row.querySelector(".flat-chevron")).not.toBeNull();
 	expect(row.textContent).toBe("Voice models2 installed · 736 MB");
 	expect(container.textContent).not.toContain("Models on the desk");
 });
@@ -158,7 +159,7 @@ test("download, cancel and remove work from the models page, and the row follows
 	expect(asked.filter((one) => one.cmd.startsWith("voice.model_")).at(-1)).toEqual({ cmd: "voice.model_remove", params: { modelId: "phonon-31m-en" } });
 	// What is installed changed, so what can speak is asked again; the removed voice is offered again, still as Speech.
 	expect(asked.filter((one) => one.cmd === "capabilities.options").length).toBe(before + 1);
-	const recommended = [...container.querySelectorAll("section")].find((node) => node.querySelector(".group-title")?.textContent === "Recommended")!;
+	const recommended = [...container.querySelectorAll("section.flat-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Recommended")!;
 	expect(recommended.textContent).toContain("PhononSpeech");
 	await act(async () => button("Back to the team")!.click());
 	expect(button("Voice models")!.textContent).toBe("Voice models1 installed · 670 MB");
@@ -180,7 +181,7 @@ test("what pointed at the call settings under Providers points at Voice", () => 
 	expect(DICTATION_UNAVAILABLE).toBe("Dictation isn't available yet. Download a speech model for the desk in Settings › Voice.");
 });
 
-test("a lone row keeps its card only when it opens a page", () => {
+test("a lone row keeps its card only when it opens a page, outside the flat settings", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	expect(css).toContain(".pane-column .grouped:has(> .group-row:only-child:not(.group-row-page))");
 });

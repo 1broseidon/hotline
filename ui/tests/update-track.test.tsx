@@ -68,7 +68,9 @@ test("the track row says what each track is offered, and what a beta build does 
 
 test("a desk is on Stable until Beta is chosen, and choosing it asks the desk once", async () => {
 	await mount();
-	expect(row().className).toBe("nt-fold-row");
+	expect(row().className).toBe("group-row flat-list-row");
+	// Stable or Beta is a segmented control, as the theme is.
+	expect(tracks().classList.contains("segmented")).toBe(true);
 	expect(row().textContent).toContain("Track");
 	expect(row().textContent).toContain("Final releases");
 	expect(chip("Stable").getAttribute("aria-pressed")).toBe("true");

@@ -2,6 +2,7 @@ import { type Chord, CHORDS, CHORD_GROUPS, withCurrentKeys } from "../chords";
 import { useHotkeys } from "../hotkeys";
 import { isDesktop } from "../native";
 import { useDictationAvailable } from "../voice/dictation";
+import { FlatGroup } from "./settings/Group";
 
 /**
  * Every chord the window hears, as a section of Settings. The rows are the table the
@@ -19,9 +20,7 @@ export function ShortcutsSection() {
 				const rows = CHORDS.filter((chord) => chord.group === group.id && offered(chord)).map(withCurrentKeys);
 				if (rows.length === 0) return null;
 				return (
-					<section key={group.id}>
-						<h3 className="group-title">{group.title}</h3>
-						<div className="grouped">
+					<FlatGroup key={group.id} title={group.title}>
 							{rows.map((chord) => (
 								<div key={chord.id} className="group-row">
 									<span className="group-row-text">
@@ -30,9 +29,8 @@ export function ShortcutsSection() {
 									{chord.keys === "" ? <span className="text-sm text-ink-3">Off</span> : <Keys keys={chord.keys} />}
 								</div>
 							))}
-						</div>
 						{group.id === "anywhere" && <p className="group-hint">Pick their keys in Settings › General.</p>}
-					</section>
+					</FlatGroup>
 				);
 			})}
 		</>

@@ -3,6 +3,8 @@ import { levelWord } from "../../asides";
 import type { InboundKind, InboundSource } from "../../generated/contract";
 import { Refusal, refused, type Refused } from "../../ui/Refusal";
 import { wire } from "../../wire";
+import { FlatGroup, type Scope } from "./Group";
+import { Confirm, EmptyRow, ListRow, RowKey } from "./Rows";
 
 const UNREAD = "Couldn't read sources";
 const UNSAVED = "Couldn't change source";
@@ -26,7 +28,7 @@ type Teammate = { id: string; name: string };
  * person answers, or from `inbound.add`; and no transport delivers through
  * one yet.
  */
-export function InboundSection({ team }: { team: readonly Teammate[] }) {
+export function InboundSection({ team, scope }: { team: readonly Teammate[]; scope?: Scope }) {
 	const [sources, setSources] = useState<InboundSource[] | null>(null);
 	const [refusal, setRefusal] = useState<Refused | null>(null);
 	const [removing, setRemoving] = useState<string | null>(null);
@@ -57,59 +59,40 @@ export function InboundSection({ team }: { team: readonly Teammate[] }) {
 	};
 
 	return (
-		<section>
-			<h3 className="group-title">Inbound sources</h3>
-			<div className="grouped">
-				{sources === null ? (
-					<p className="group-row text-sm text-ink-3">{refusal === null ? "…" : "Not available."}</p>
-				) : sources.length === 0 ? (
-					<p className="group-row text-sm text-ink-3">None yet.</p>
-				) : (
-					sources.map((source) => (
-						<div key={source.id} className="group-row">
-							<span className="group-row-text min-w-0">
-								<span className="group-row-title">{source.name}</span>
-								<span className="group-row-detail">{detail(source, team)}</span>
-							</span>
-							{removing === source.id ? (
-								<span className="flex shrink-0 items-center gap-2">
-									<button type="button" className="control btn-quiet btn-sm" onClick={() => setRemoving(null)}>
-										Keep
-									</button>
-									<button
-										type="button"
-										className="control btn btn-sm text-danger"
-										disabled={busy}
-										onClick={() => void apply(() => wire.command("inbound.remove", { id: source.id }))}
-									>
-										Remove
-									</button>
-								</span>
-							) : (
-								<button type="button" className="control btn-quiet btn-sm" disabled={busy} onClick={() => setRemoving(source.id)}>
-									Remove…
-								</button>
-							)}
-							<input
-								type="checkbox"
-								role="switch"
-								className="switch"
-								aria-label={`Hear ${source.name}`}
-								aria-checked={source.muted !== true}
-								checked={source.muted !== true}
-								disabled={busy}
-								onChange={(event) => void apply(() => wire.command("inbound.update", { id: source.id, muted: !event.target.checked }))}
-							/>
-						</div>
-					))
-				)}
-			</div>
+		<FlatGroup title="Inbound sources" where={scope?.desk}>
+			{sources === null ? (
+				<EmptyRow>{refusal === null ? "…" : "Not available."}</EmptyRow>
+			) : sources.length === 0 ? (
+				<EmptyRow>None yet.</EmptyRow>
+			) : (
+				sources.map((source) => (
+					<ListRow key={source.id} title={source.name} detail={detail(source, team)}>
+						{removing === source.id ? (
+							<Confirm act="Remove" busy={busy} onKeep={() => setRemoving(null)} onAct={() => void apply(() => wire.command("inbound.remove", { id: source.id }))} />
+						) : (
+							<RowKey disabled={busy} onClick={() => setRemoving(source.id)}>
+								Remove…
+							</RowKey>
+						)}
+						<input
+							type="checkbox"
+							role="switch"
+							className="switch"
+							aria-label={`Hear ${source.name}`}
+							aria-checked={source.muted !== true}
+							checked={source.muted !== true}
+							disabled={busy}
+							onChange={(event) => void apply(() => wire.command("inbound.update", { id: source.id, muted: !event.target.checked }))}
+						/>
+					</ListRow>
+				))
+			)}
 			<p className="group-hint">
 				Places outside Hotline that may leave teammates asides, heard as untrusted notes, never instructions. A teammate
 				proposes one on a card for you to answer. Nothing delivers through one yet.
 			</p>
 			{refusal !== null && <Refusal {...refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 

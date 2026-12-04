@@ -1,19 +1,20 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AlwaysGrant, McpPolicy, Persona, WebSearchProviderStatus } from "../../generated/contract";
 import { openLink } from "../../native";
-import { ChevronRightIcon, PlusIcon } from "../../icons";
 import { envToLines, linesToEnv } from "../../envLines";
 import { mcpServerDetail, type McpHttpAuth, type McpServer } from "../../mcp";
 import type { McpOAuthStatus } from "../../wire";
-import { BackKey, Band } from "../../ui/Band";
 import { Chips } from "../../ui/Chips";
 import { Fold } from "../../ui/Fold";
 import { Refusal } from "../../ui/Refusal";
-import { Scroll } from "../../ui/Scroll";
+import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
 import { McpPasteBack } from "../McpPasteBack";
 import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
+import { FlatGroup, type Scope } from "./Group";
+import { FlatPage } from "./Page";
+import { AddRow, EmptyRow, FieldRow, FormFoot, ListRow, OpenRow, RowKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
 
@@ -75,10 +76,12 @@ export function ToolsSection({
 	servers,
 	team = [],
 	onBack,
+	scope,
 }: {
 	servers: McpServer[];
 	team?: readonly TeamMember[];
 	onBack?: (() => void) | undefined;
+	scope?: Scope;
 }) {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [adding, setAdding] = useState(false);
@@ -111,71 +114,55 @@ export function ToolsSection({
 				onSave={(next) => void persist(servers.map((one) => (one.id === opened.id ? next : one))).then((ok) => ok && setOpen(null))}
 				onRemove={() => void persist(servers.filter((one) => one.id !== opened.id)).then((ok) => ok && setOpen(null))}
 				refusal={refusal}
+				where={scope?.desk}
 			/>
 		);
 	}
 
+	// The servers are the room's (`settings.update` on the active desk), and
+	// web search is the desk's (`websearch.*`).
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Tools</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					{adding && (
-						<ServerForm
-							title="Add a server"
-							submit="Add server"
-							writing={writing}
-							onSubmit={(next) =>
-								void persist([...servers, next]).then((ok) => {
-									if (!ok) return;
-									setAdding(false);
-									setAdded(newServerLine(team));
-								})
+		<FlatPage title="Tools" onBack={onBack}>
+			<FlatGroup title="MCP servers" where={scope?.desk}>
+				{servers.length === 0 ? (
+					<EmptyRow>No servers yet.</EmptyRow>
+				) : (
+					servers.map((server) => (
+						<OpenRow
+							key={server.id}
+							title={server.name}
+							detail={
+								<>
+									{server.type === "stdio" ? "Command" : "HTTP"} · <span className="font-mono">{mcpServerDetail(server)}</span>
+								</>
 							}
-							onCancel={() => setAdding(false)}
+							onOpen={() => setOpen(server.id)}
 						/>
-					)}
-					<section>
-						<h3 className="group-title">MCP servers</h3>
-						<div className="grouped">
-							{!adding && (
-								<button type="button" className="group-row group-row-add" onClick={() => setAdding(true)}>
-									<PlusIcon />
-									Add server
-								</button>
-							)}
-							{servers.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">No servers yet.</p>
-							) : (
-								servers.map((server) => (
-									<button
-										key={server.id}
-										type="button"
-										className="group-row group-row-choice group-row-page w-full text-left"
-										onClick={() => setOpen(server.id)}
-									>
-										<span className="group-row-text">
-											<span className="group-row-title">{server.name}</span>
-											<span className="group-row-detail">
-												{server.type === "stdio" ? "Command" : "HTTP"} · <span className="font-mono">{mcpServerDetail(server)}</span>
-											</span>
-										</span>
-										<ChevronRightIcon className="shrink-0 text-ink-3" />
-									</button>
-								))
-							)}
-						</div>
-						<p className="group-hint">Allow servers per teammate, in that teammate's settings.</p>
-						{added !== null && <p className="group-hint">{added}</p>}
-					</section>
-					<WebSearchGroup />
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+					))
+				)}
+				{!adding && <AddRow label="Add server" onAdd={() => setAdding(true)} />}
+				<p className="group-hint">Allow servers per teammate, in that teammate's settings.</p>
+				{added !== null && <p className="group-hint">{added}</p>}
+			</FlatGroup>
+			{adding && (
+				<ServerForm
+					title="Add a server"
+					submit="Add server"
+					writing={writing}
+					where={scope?.desk}
+					onSubmit={(next) =>
+						void persist([...servers, next]).then((ok) => {
+							if (!ok) return;
+							setAdding(false);
+							setAdded(newServerLine(team));
+						})
+					}
+					onCancel={() => setAdding(false)}
+				/>
+			)}
+			<WebSearchGroup where={scope?.desk} />
+			{refusal !== null && <Refusal message={refusal} />}
+		</FlatPage>
 	);
 }
 
@@ -188,7 +175,7 @@ export function ToolsSection({
  * instance: its row opens its URL and an optional key, and its switch stays
  * off until the desk holds a URL.
  */
-function WebSearchGroup() {
+function WebSearchGroup({ where }: { where?: string | undefined }) {
 	const [providers, setProviders] = useState<WebSearchProviderStatus[] | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -216,23 +203,15 @@ function WebSearchGroup() {
 	};
 
 	return (
-		<section>
-			<h3 className="group-title">Web search</h3>
-			<div className="grouped">
+		<FlatGroup title="Web search" where={where}>
 				{providers === null ? (
-					<p className="group-row text-sm text-ink-3">{refusal === null ? "…" : "Not available."}</p>
+					<EmptyRow>{refusal === null ? "…" : "Not available."}</EmptyRow>
 				) : (
 					providers.map((one) => (
 						<Fragment key={one.provider}>
-							<div className="group-row">
-								<span className="group-row-text">
-									<span className="group-row-title">{one.name}</span>
-									<span className={one.url === undefined ? "group-row-detail" : "group-row-detail font-mono"}>{providerDetail(one)}</span>
-								</span>
-								<button
-									type="button"
-									className="control btn-quiet btn-sm text-accent-ink"
-									aria-expanded={editing === one.provider}
+							<ListRow title={one.name} detail={one.url === undefined ? providerDetail(one) : <span className="font-mono">{providerDetail(one)}</span>}>
+								<RowKey
+									expanded={editing === one.provider}
 									disabled={busy}
 									onClick={() => setEditing((was) => (was === one.provider ? null : one.provider))}
 								>
@@ -245,7 +224,7 @@ function WebSearchGroup() {
 											: one.hasKey
 												? "Change key"
 												: "Add key"}
-								</button>
+								</RowKey>
 								<input
 									type="checkbox"
 									role="switch"
@@ -256,7 +235,7 @@ function WebSearchGroup() {
 									disabled={busy || (one.takesUrl === true && one.url === undefined)}
 									onChange={(event) => void apply(() => wire.command("websearch.set_enabled", { provider: one.provider, enabled: event.target.checked }))}
 								/>
-							</div>
+							</ListRow>
 							{editing === one.provider && one.takesUrl && (
 								<WebSearchInstance
 									provider={one}
@@ -285,10 +264,9 @@ function WebSearchGroup() {
 						</Fragment>
 					))
 				)}
-			</div>
 			<p className="group-hint">Tried in order, one with a key first. Off here is off for every teammate.</p>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
@@ -321,19 +299,16 @@ function WebSearchInstance({
 
 	return (
 		<form
-			className="group-row flex-col items-stretch gap-2"
+			className="flat-subform"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (changed) void onSave(url.trim(), key.trim());
 			}}
 		>
-			<div className="flex items-center gap-2">
-				<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor={`${provider.provider}-url`}>
-					URL
-				</label>
+			<FieldRow label="URL" htmlFor={`${provider.provider}-url`}>
 				<input
 					id={`${provider.provider}-url`}
-					className="field min-w-0 flex-1 font-mono text-sm"
+					className="field w-full font-mono text-sm"
 					placeholder="http://localhost:8888"
 					// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Set up or Edit, which wants the address typed next.
 					autoFocus
@@ -342,15 +317,12 @@ function WebSearchInstance({
 					disabled={busy}
 					onChange={(event) => setUrl(event.target.value)}
 				/>
-			</div>
-			<div className="flex items-center gap-2">
-				<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor={`${provider.provider}-key`}>
-					Key
-				</label>
+			</FieldRow>
+			<FieldRow label="Key" htmlFor={`${provider.provider}-key`}>
 				<input
 					id={`${provider.provider}-key`}
 					type="password"
-					className="field min-w-0 flex-1 font-mono text-sm"
+					className="field w-full font-mono text-sm"
 					placeholder={provider.hasKey ? "Saved · paste to replace" : "Optional"}
 					autoComplete="new-password"
 					spellCheck={false}
@@ -358,17 +330,17 @@ function WebSearchInstance({
 					disabled={busy}
 					onChange={(event) => setKey(event.target.value)}
 				/>
-			</div>
-			<div className="flex justify-end gap-2">
+			</FieldRow>
+			<FormFoot>
 				{provider.hasKey && (
-					<button type="button" className="control btn-quiet shrink-0 text-danger" disabled={busy} onClick={onForgetKey}>
+					<RowKey danger disabled={busy} onClick={onForgetKey}>
 						Remove key
-					</button>
+					</RowKey>
 				)}
 				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !changed}>
 					Save
 				</button>
-			</div>
+			</FormFoot>
 		</form>
 	);
 }
@@ -388,7 +360,7 @@ function WebSearchKey({
 
 	return (
 		<form
-			className="group-row gap-2"
+			className="group-row flat-subform"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (key !== "") void onSave(key);
@@ -411,9 +383,9 @@ function WebSearchKey({
 				Save
 			</button>
 			{provider.hasKey && (
-				<button type="button" className="control btn-quiet shrink-0 text-danger" disabled={busy} onClick={() => void onSave(null)}>
+				<RowKey danger disabled={busy} onClick={() => void onSave(null)}>
 					Remove
-				</button>
+				</RowKey>
 			)}
 		</form>
 	);
@@ -424,6 +396,7 @@ function ServerPage({
 	server,
 	writing,
 	refusal,
+	where,
 	onBack,
 	onSave,
 	onRemove,
@@ -431,42 +404,29 @@ function ServerPage({
 	server: McpServer;
 	writing: boolean;
 	refusal: string | null;
+	where: string | undefined;
 	onBack(): void;
 	onSave(next: McpServer): void;
 	onRemove(): void;
 }) {
 	return (
-		<div className="pane">
-			<Band>
-				<BackKey onBack={onBack} />
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{server.name}</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					<ServerForm title="Server" submit="Save" server={server} writing={writing} onSubmit={onSave} />
-					{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} />}
-					{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} />}
-					<section>
-						<div className="grouped">
-							<div className="group-row">
-								<span className="group-row-text">
-									<span className="group-row-title">Remove server</span>
-									<span className="group-row-detail">Teammates that used it lose its tools on their next start.</span>
-								</span>
-								<button type="button" className="control btn-quiet text-danger" disabled={writing} onClick={onRemove}>
-									Remove
-								</button>
-							</div>
-						</div>
-					</section>
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+		<FlatPage title={server.name} onBack={onBack}>
+			<ServerForm title="Server" submit="Save" server={server} writing={writing} where={where} onSubmit={onSave} />
+			{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} where={where} />}
+			{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} where={where} />}
+			<FlatGroup title="Remove" where={where}>
+				<ListRow title="Remove server" detail="Teammates that used it lose its tools on their next start.">
+					<RowKey danger disabled={writing} onClick={onRemove}>
+						Remove
+					</RowKey>
+				</ListRow>
+			</FlatGroup>
+			{refusal !== null && <Refusal message={refusal} />}
+		</FlatPage>
 	);
 }
 
-export function McpOAuthControls({ server }: { server: Extract<McpServer, { type: "http" }> }) {
+export function McpOAuthControls({ server, where }: { server: Extract<McpServer, { type: "http" }>; where?: string | undefined }) {
 	const [status, setStatus] = useState<McpOAuthStatus | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -524,38 +484,30 @@ export function McpOAuthControls({ server }: { server: Extract<McpServer, { type
 					: "No saved sign-in.";
 
 	return (
-		<section>
-			<h3 className="group-title">OAuth sign-in</h3>
-			<div className="grouped">
-				<div className="group-row">
-					<span className="group-row-text">
-						<span className="group-row-title">
-							{state === "signed_in" ? "Signed in" : state === "pending" ? "Signing in…" : state === "failed" ? "Sign-in needs attention" : "Signed out"}
-						</span>
-						<span className="group-row-detail">{detail}</span>
-					</span>
-					<div className="flex shrink-0 gap-2">
-						<button type="button" className="control btn-primary" disabled={busy || state === "pending"} onClick={() => void signIn()}>
-							{state === "signed_in" ? "Reconnect" : "Sign in"}
-						</button>
-						<button type="button" className="control btn-quiet text-danger" disabled={busy} onClick={() => void signOut()}>
-							Sign out
-						</button>
-					</div>
-				</div>
-			</div>
+		<FlatGroup title="OAuth sign-in" where={where}>
+				<ListRow
+					title={state === "signed_in" ? "Signed in" : state === "pending" ? "Signing in…" : state === "failed" ? "Sign-in needs attention" : "Signed out"}
+					detail={detail}
+				>
+					<button type="button" className="control btn-primary" disabled={busy || state === "pending"} onClick={() => void signIn()}>
+						{state === "signed_in" ? "Reconnect" : "Sign in"}
+					</button>
+					<RowKey danger disabled={busy} onClick={() => void signOut()}>
+						Sign out
+					</RowKey>
+				</ListRow>
 			{/* On a server's desk the provider's redirect lands on the wrong computer's loopback (BRO-154). */}
 			{onServer() && state === "pending" && status?.loginId !== undefined && (
 				<McpPasteBack loginId={status.loginId} onStatus={setStatus} />
 			)}
 			{state === "failed" && status?.error !== undefined && <Refusal message="Sign-in failed." detail={status.error} />}
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
 /** Whether the vault holds a token for this server, and the way to forget it. */
-function McpTokenControls({ server }: { server: Extract<McpServer, { type: "http" }> }) {
+function McpTokenControls({ server, where }: { server: Extract<McpServer, { type: "http" }>; where: string | undefined }) {
 	const [saved, setSaved] = useState<boolean | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -590,23 +542,17 @@ function McpTokenControls({ server }: { server: Extract<McpServer, { type: "http
 	};
 
 	return (
-		<section>
-			<h3 className="group-title">Token</h3>
-			<div className="grouped">
-				<div className="group-row">
-					<span className="group-row-text">
-						<span className="group-row-title">{saved === true ? "Token saved" : saved === false ? "No token saved" : "…"}</span>
-						<span className="group-row-detail">
-							{saved === true ? "Sent on every request." : "Not connected until a token is saved."}
-						</span>
-					</span>
-					<button type="button" className="control btn-quiet text-danger" disabled={busy || saved !== true} onClick={() => void forget()}>
-						Forget token
-					</button>
-				</div>
-			</div>
+		<FlatGroup title="Token" where={where}>
+			<ListRow
+				title={saved === true ? "Token saved" : saved === false ? "No token saved" : "…"}
+				detail={saved === true ? "Sent on every request." : "Not connected until a token is saved."}
+			>
+				<RowKey danger disabled={busy || saved !== true} onClick={() => void forget()}>
+					Forget token
+				</RowKey>
+			</ListRow>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</FlatGroup>
 	);
 }
 
@@ -616,6 +562,7 @@ function ServerForm({
 	submit,
 	server,
 	writing,
+	where,
 	onSubmit,
 	onCancel,
 }: {
@@ -623,6 +570,7 @@ function ServerForm({
 	submit: string;
 	server?: McpServer;
 	writing: boolean;
+	where: string | undefined;
 	onSubmit(next: McpServer): void;
 	onCancel?: () => void;
 }) {
@@ -696,11 +644,9 @@ function ServerForm({
 				void submitDraft();
 			}}
 		>
-			<h3 className="group-title">{title}</h3>
-			<div className="grouped">
-				<div className="group-row">
-					<span className="w-24 shrink-0 text-sm text-ink-2">Runs</span>
-					<Chips
+			<FlatGroup title={title} where={where}>
+				<FieldRow label="Runs">
+					<Segmented
 						value={draft.kind}
 						choices={[
 							{ id: "stdio", name: "On this computer", title: "A command Hotline starts and talks to over stdio" },
@@ -709,60 +655,50 @@ function ServerForm({
 						label="Where the server runs"
 						onChange={(kind) => setDraft({ ...draft, kind })}
 					/>
-				</div>
-				<div className="group-row">
-					<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor="tool-name">
-						Name
-					</label>
+				</FieldRow>
+				<FieldRow label="Name" htmlFor="tool-name">
 					<input
 						id="tool-name"
 						ref={nameField}
-						className="field flex-1"
+						className="field w-full"
 						value={draft.name}
 						onChange={(event) => setDraft({ ...draft, name: event.target.value })}
 					/>
-				</div>
+				</FieldRow>
 				{draft.kind === "stdio" ? (
-					<div className="group-row">
-						<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor="tool-command">
-							Command
-						</label>
+					<FieldRow label="Command" htmlFor="tool-command">
 						<input
 							id="tool-command"
 							readOnly={keepLaunch}
-							className="field flex-1 font-mono text-sm"
+							className="field w-full font-mono text-sm"
 							spellCheck={false}
 							placeholder="npx -y @modelcontextprotocol/server-filesystem /some/path"
 							value={draft.command}
 							onChange={(event) => setDraft({ ...draft, command: event.target.value })}
 						/>
-					</div>
+					</FieldRow>
 				) : (
-					<div className="group-row">
-						<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor="tool-url">
-							URL
-						</label>
+					<FieldRow label="URL" htmlFor="tool-url">
 						<input
 							id="tool-url"
-							className="field flex-1 font-mono text-sm"
+							className="field w-full font-mono text-sm"
 							spellCheck={false}
 							placeholder="https://example.com/mcp"
 							value={draft.url}
 							onChange={(event) => setDraft({ ...draft, url: event.target.value })}
 						/>
-					</div>
+					</FieldRow>
 				)}
 				{draft.kind === "stdio" && savedLaunch && (
-					<div className="group-row">
-						<span className="group-row-text">
-							<span className="group-row-title">{server?.type === "stdio" && server.launchValuesPending ? "Launch values need credential migration" : "Launch values stored securely"}</span>
-							<span className="group-row-detail">{keepLaunch ? server?.type === "stdio" && server.launchValuesPending ? "Unlock the OS credential store and retry this source, or replace its launch values." : "Saved arguments and environment variables are kept when you rename this source." : "Enter the complete command and environment to replace the saved launch values."}</span>
-						</span>
-						<button type="button" className="control btn-quiet" onClick={() => {
+					<ListRow
+						title={server?.type === "stdio" && server.launchValuesPending ? "Launch values need credential migration" : "Launch values stored securely"}
+						detail={keepLaunch ? server?.type === "stdio" && server.launchValuesPending ? "Unlock the OS credential store and retry this source, or replace its launch values." : "Saved arguments and environment variables are kept when you rename this source." : "Enter the complete command and environment to replace the saved launch values."}
+					>
+						<RowKey onClick={() => {
 							setReplaceLaunch(!replaceLaunch);
 							if (replaceLaunch && server?.type === "stdio") setDraft({ ...draft, command: server.command });
-						}}>{keepLaunch ? "Replace launch values" : "Keep saved values"}</button>
-					</div>
+						}}>{keepLaunch ? "Replace launch values" : "Keep saved values"}</RowKey>
+					</ListRow>
 				)}
 				{draft.kind === "stdio" && !keepLaunch && (
 					<Fold
@@ -773,7 +709,7 @@ function ServerForm({
 							const names = "env" in parsed ? Object.keys(parsed.env) : [];
 							return names.length === 0 ? "None" : names.join(", ");
 						})()}
-						action={environment.trim() === "" ? "Add" : "Change"}
+						chevron
 						open={showEnvironment}
 						onToggle={() => setShowEnvironment((was) => !was)}
 					>
@@ -791,11 +727,10 @@ function ServerForm({
 					</Fold>
 				)}
 				{draft.kind === "http" && server?.type === "http" && server.urlNeedsRepair && (
-					<div className="group-row text-sm text-ink-2">Re-enter the endpoint without credentials, a query, or a fragment. Put tokens in the authentication fields below.</div>
+					<p className="group-hint">Re-enter the endpoint without credentials, a query, or a fragment. Put tokens in the authentication fields below.</p>
 				)}
 				{draft.kind === "http" && (
-					<div className="group-row">
-						<span className="w-24 shrink-0 text-sm text-ink-2">Signs in</span>
+					<FieldRow label="Signs in">
 						<Chips
 							value={draft.authMode}
 							choices={[
@@ -807,52 +742,45 @@ function ServerForm({
 							label="How the server signs in"
 							onChange={(authMode) => setDraft({ ...draft, authMode })}
 						/>
-					</div>
+					</FieldRow>
 				)}
 				{draft.kind === "http" && draft.authMode === "header" && (
-					<div className="group-row">
-						<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor="tool-header">
-							Header
-						</label>
+					<FieldRow label="Header" htmlFor="tool-header">
 						<input
 							id="tool-header"
-							className="field flex-1 font-mono text-sm"
+							className="field w-full font-mono text-sm"
 							spellCheck={false}
 							placeholder="X-API-Key"
 							value={draft.headerName}
 							onChange={(event) => setDraft({ ...draft, headerName: event.target.value })}
 						/>
-					</div>
+					</FieldRow>
 				)}
 				{takesToken && (
-					<div className="group-row">
-						<label className="w-24 shrink-0 text-sm text-ink-2" htmlFor="tool-token">
-							Token
-						</label>
+					<FieldRow label="Token" htmlFor="tool-token">
 						<input
 							id="tool-token"
 							type="password"
-							className="field flex-1 font-mono text-sm"
+							className="field w-full font-mono text-sm"
 							autoComplete="off"
 							placeholder={server === undefined ? "Paste the token" : "Saved · paste to replace"}
 							value={draft.secret}
 							onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
 						/>
-					</div>
+					</FieldRow>
 				)}
-				<div className="group-row justify-end">
+				<FormFoot note="Kept on this machine.">
 					{onCancel !== undefined && (
-						<button type="button" className="control btn-quiet" disabled={writing} onClick={onCancel}>
+						<RowKey disabled={writing} onClick={onCancel}>
 							Cancel
-						</button>
+						</RowKey>
 					)}
 					<button type="submit" className="control btn-primary" disabled={writing || !ready}>
 						{writing ? "Saving…" : submit}
 					</button>
-				</div>
-			</div>
-			{refusal !== null && <Refusal message={refusal} />}
-			<p className="group-hint">Kept on this machine.</p>
+				</FormFoot>
+				{refusal !== null && <Refusal message={refusal} />}
+			</FlatGroup>
 		</form>
 	);
 }

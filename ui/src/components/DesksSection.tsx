@@ -3,8 +3,9 @@ import { forgetDesk } from "../native";
 import { useDesks, type Desk } from "../desks";
 import { linkDesk, linkWords, renameDesk, takeMessages, unlinkDesk, useDeskLinks } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
-import { PlusIcon } from "../icons";
 import { Refusal } from "../ui/Refusal";
+import { FlatGroup, type Scope } from "./settings/Group";
+import { AddRow, Confirm, ListRow, RowKey } from "./settings/Rows";
 
 /**
  * The desks this window reaches (BRO-145): this computer's, and the servers
@@ -20,7 +21,7 @@ import { Refusal } from "../ui/Refusal";
  * the first thing under it whenever it goes by another, so the real name is
  * always here to read; a name another desk goes by is refused by the desk.
  */
-export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
+export function DesksSection({ onAddDesk, scope }: { onAddDesk(): void; scope?: Scope }) {
 	const desks = useDesks();
 	const links = useDeskLinks();
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -48,109 +49,80 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 
 	return (
 		<>
-			<section>
-				<h3 className="group-title">Desks in this window</h3>
-				<div className="grouped">
-					<button type="button" className="group-row group-row-add" onClick={onAddDesk}>
-						<PlusIcon />
-						Add a server
-					</button>
-					{desks.map((desk) => {
-						const link = linkOf(desk);
-						const asking = confirming?.deskId === desk.id ? confirming.action : null;
-						if (link !== undefined && renaming === desk.id)
-							return (
-								<RenameRow
-									key={desk.id}
-									link={link}
-									busy={linking === desk.id}
-									onSave={(name) => void act(desk.id, () => renameDesk(desk.id, name))}
-									onCancel={() => setRenaming(null)}
-								/>
-							);
-						return [
-							<div key={desk.id} className="group-row">
-								<span className="group-row-text min-w-0">
-									<span className="group-row-title">{link?.name ?? desk.name}</span>
-									<span className="group-row-detail">
-										{[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-									</span>
-								</span>
-								{desk.kind === "remote" &&
-									(asking !== null ? (
-										<span className="flex shrink-0 items-center gap-2">
-											<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming(null)}>
-												Keep
-											</button>
-											<button
-												type="button"
-												className="control btn btn-sm text-danger"
-												disabled={linking === desk.id}
-												onClick={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
-											>
-												{asking === "forget" ? "Forget" : "Unlink"}
-											</button>
-										</span>
-									) : (
-										<span className="flex shrink-0 items-center gap-2">
-											{local && link === undefined && desk.state === "open" && (
-												<button
-													type="button"
-													className="control btn-quiet btn-sm"
-													disabled={linking === desk.id}
-													title="Link both desks' teams"
-													onClick={() => void act(desk.id, () => linkDesk(desk.id))}
-												>
-													{linking === desk.id ? "Linking…" : "Link teammates"}
-												</button>
-											)}
-											{link !== undefined && (
-												<button type="button" className="control btn-quiet btn-sm" onClick={() => setRenaming(desk.id)}>
-													Rename…
-												</button>
-											)}
-											{link !== undefined && (
-												<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming({ deskId: desk.id, action: "unlink" })}>
-													Unlink…
-												</button>
-											)}
-											<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming({ deskId: desk.id, action: "forget" })}>
-												Forget…
-											</button>
-										</span>
-									))}
-							</div>,
-							link !== undefined && <MessagesRow key={`${desk.id}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
-						];
-					})}
-					{elsewhere.map((link) => [
-						renaming === link.deskId ? (
+			{/* The desks this window keeps, and the links this computer's own desk keeps: both on this computer. */}
+			<FlatGroup title="Desks in this window" where={scope?.computer}>
+				{desks.map((desk) => {
+					const link = linkOf(desk);
+					const asking = confirming?.deskId === desk.id ? confirming.action : null;
+					if (link !== undefined && renaming === desk.id)
+						return (
 							<RenameRow
-								key={link.deskId}
+								key={desk.id}
 								link={link}
-								busy={linking === link.deskId}
-								onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
+								busy={linking === desk.id}
+								onSave={(name) => void act(desk.id, () => renameDesk(desk.id, name))}
 								onCancel={() => setRenaming(null)}
 							/>
-						) : (
-							<LinkRow
-								key={link.deskId}
-								link={link}
-								busy={linking === link.deskId}
-								onRename={() => setRenaming(link.deskId)}
-								onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))}
-							/>
-						),
-						<MessagesRow key={`${link.deskId}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
-					])}
-				</div>
+						);
+					return [
+						<ListRow
+							key={desk.id}
+							icon={<span className="desk-dot" data-state={desk.kind === "local" ? "open" : (desk.state ?? "open")} aria-hidden="true" />}
+							title={link?.name ?? desk.name}
+							detail={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+						>
+							{desk.kind === "remote" &&
+								(asking !== null ? (
+									<Confirm
+										act={asking === "forget" ? "Forget" : "Unlink"}
+										busy={linking === desk.id}
+										onKeep={() => setConfirming(null)}
+										onAct={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
+									/>
+								) : (
+									<>
+										{local && link === undefined && desk.state === "open" && (
+											<RowKey disabled={linking === desk.id} tip="Link both desks' teams" onClick={() => void act(desk.id, () => linkDesk(desk.id))}>
+												{linking === desk.id ? "Linking…" : "Link teammates"}
+											</RowKey>
+										)}
+										{link !== undefined && <RowKey onClick={() => setRenaming(desk.id)}>Rename…</RowKey>}
+										{link !== undefined && <RowKey onClick={() => setConfirming({ deskId: desk.id, action: "unlink" })}>Unlink…</RowKey>}
+										<RowKey onClick={() => setConfirming({ deskId: desk.id, action: "forget" })}>Forget…</RowKey>
+									</>
+								))}
+						</ListRow>,
+						link !== undefined && <MessagesRow key={`${desk.id}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
+					];
+				})}
+				{elsewhere.map((link) => [
+					renaming === link.deskId ? (
+						<RenameRow
+							key={link.deskId}
+							link={link}
+							busy={linking === link.deskId}
+							onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
+							onCancel={() => setRenaming(null)}
+						/>
+					) : (
+						<LinkRow
+							key={link.deskId}
+							link={link}
+							busy={linking === link.deskId}
+							onRename={() => setRenaming(link.deskId)}
+							onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))}
+						/>
+					),
+					<MessagesRow key={`${link.deskId}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
+				])}
+				<AddRow label="Add a server" onAdd={onAddDesk} />
 				<p className="group-hint">
 					Linked desks' teammates see each other and message each other the way teammates on one desk do, each
 					under its own grants: the first message to a teammate still asks the person on that teammate's desk.
 					Nothing else crosses a link. To also remove this computer from a server, run <code>hotline revoke</code>{" "}
 					there.
 				</p>
-			</section>
+			</FlatGroup>
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
 	);
@@ -163,7 +135,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
  */
 function MessagesRow({ link, onSet }: { link: DeskLink; onSet(on: boolean): void }) {
 	return (
-		<label className="group-row group-row-choice">
+		<label className="group-row group-row-choice flat-kid">
 			<span className="group-row-text min-w-0">
 				<span className="group-row-title">Take messages from {link.name}</span>
 				{!link.takesMessages && <span className="group-row-detail">Turned away for now; waiting ones stay</span>}
@@ -184,20 +156,12 @@ function MessagesRow({ link, onSet }: { link: DeskLink; onSet(on: boolean): void
 /** A desk this computer's desk is linked with that this window does not show. */
 function LinkRow({ link, busy, onRename, onUnlink }: { link: DeskLink; busy: boolean; onRename(): void; onUnlink(): void }) {
 	return (
-		<div className="group-row">
-			<span className="group-row-text min-w-0">
-				<span className="group-row-title">{link.name}</span>
-				<span className="group-row-detail">{[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}</span>
-			</span>
-			<span className="flex shrink-0 items-center gap-2">
-				<button type="button" className="control btn-quiet btn-sm" onClick={onRename}>
-					Rename…
-				</button>
-				<button type="button" className="control btn-quiet btn-sm" disabled={busy} onClick={onUnlink}>
-					Unlink
-				</button>
-			</span>
-		</div>
+		<ListRow title={link.name} detail={[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}>
+			<RowKey onClick={onRename}>Rename…</RowKey>
+			<RowKey disabled={busy} onClick={onUnlink}>
+				Unlink
+			</RowKey>
+		</ListRow>
 	);
 }
 
@@ -230,10 +194,8 @@ function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boo
 					if (event.key === "Escape") onCancel();
 				}}
 			/>
-			<span className="flex shrink-0 items-center gap-2">
-				<button type="button" className="control btn-quiet btn-sm" onClick={onCancel}>
-					Keep
-				</button>
+			<span className="flat-keys">
+				<RowKey onClick={onCancel}>Keep</RowKey>
 				<button type="submit" className="control btn btn-sm" disabled={busy}>
 					Save
 				</button>

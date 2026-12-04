@@ -519,8 +519,20 @@ export function topicLine(one: Topic, nameOf: (personaId: string) => string | un
 		const later = one.items.findLast((item) => item.to === one.owner && item.state === "later");
 		return { text: [senderWords(later ?? one.root, nameOf), later?.reason].filter(Boolean).join(" · "), warn: false };
 	}
-	if (one.place === "closed" && one.items.length === 1) return { text: [senderWords(one.root, nameOf), stateWord(one.root), one.root.reason].filter(Boolean).join(" · "), warn: false };
+	// One the owner sent names whom it went to, as an open one does; one sent to it, its sender.
+	if (one.place === "closed" && one.items.length === 1) {
+		const who = one.root.from === one.owner && one.root.notice === undefined ? name(one.root.to) : senderWords(one.root, nameOf);
+		return { text: [who, stateWord(one.root), one.root.reason].filter(Boolean).join(" · "), warn: false };
+	}
+	// Hotline's notice is written to the teammate ("This is Hotline's notice, not…"): the row says what it is, by its title's heading.
+	if (last.notice !== undefined) return { text: `Hotline · ${noticeHeading(last)}`, warn: false };
 	return { text: `${senderWords(last, nameOf)}: ${firstLine(bubbleText(last))}`, warn: false };
+}
+
+/** What a notice is, as its title begins: "Expired", "No answer", "Could not wake". */
+function noticeHeading(item: InboxItem): string {
+	const at = item.title.indexOf(": ");
+	return at > 0 ? item.title.slice(0, at) : "Notice";
 }
 
 const firstLine = (text: string) => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";

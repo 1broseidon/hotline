@@ -195,9 +195,11 @@ impl Room {
                 if !may_expire(&item) || arrived_at(&item) + after > now {
                     continue;
                 }
-                // One a linked desk sent, let in, whose files never all came.
+                // One a linked desk sent, let in, whose files never all came:
+                // its clock runs from when it arrived, which may be long
+                // before the person let it in.
                 let reason = if item.fetching {
-                    format!("Its files did not all arrive in {}.", span_words(after))
+                    "It expired before its files had all arrived.".to_string()
                 } else if item.held {
                     format!("Not allowed by the person in {}.", span_words(after))
                 } else {

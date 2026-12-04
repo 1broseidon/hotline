@@ -1149,6 +1149,54 @@ async fn off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item() 
     assert_eq!(held_under(&grizzly, &item.id), None);
 }
 
+/// C3. A fetching item's three days run from when it arrived, which may
+/// be long before the person let it in: when they run out, every word says
+/// it expired before its files had all arrived, never that its files had
+/// three days. What was fetched is let go of.
+#[tokio::test]
+async fn a_fetching_item_that_expires_says_it_expired_before_its_files_had_all_arrived() {
+    let (laptop, grizzly) = pair("files-expired-fetching");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("expired-fetching", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    grizzly.inbox_due(later).await;
+    let item = only_item(&grizzly);
+    assert_eq!(item.outcome, Some(InboxOutcome::Expired));
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("It expired before its files had all arrived.")
+    );
+    assert_eq!(held_under(&grizzly, &id), None);
+    // The piece in flight comes back, is not written, and the receipt goes.
+    gate.add_permits(10);
+    until("the laptop is told", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    assert_eq!(held_under(&grizzly, &id), None);
+    let sent = sent_there(&laptop).remove(0);
+    assert_eq!(
+        sent.reason.as_deref(),
+        Some("It was let in on grizzly, and expired there before its files had all arrived.")
+    );
+    let notice = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .find(|item| item.notice.is_some())
+        .unwrap();
+    assert!(
+        notice.body.contains(
+            "was let in on grizzly, but it expired there before its files had all arrived."
+        ),
+        "{}",
+        notice.body
+    );
+}
+
 /// S4. The builder's untested claim, checked: when a later file cannot be
 /// kept, the files already received for the item are removed and the item
 /// is dropped. The second file's name and its hundred "(n)" names are

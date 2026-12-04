@@ -656,7 +656,7 @@ impl Room {
         {
             (
                 format!(
-                    "Your item {title} to {name} was let in on {desk}, but its files did not all arrive there in three days, and it expired there. Hotline closed it here."
+                    "Your item {title} to {name} was let in on {desk}, but it expired there before its files had all arrived. Hotline closed it here."
                 ),
                 "Expired",
             )
@@ -922,7 +922,7 @@ impl Room {
             LinkedFate::Expired if item.crossing == Some(InboxCrossing::Fetching) => close(
                 InboxOutcome::Expired,
                 format!(
-                    "It was let in on {desk}, and its files did not all arrive there in three days."
+                    "It was let in on {desk}, and expired there before its files had all arrived."
                 ),
             ),
             LinkedFate::Expired => close(

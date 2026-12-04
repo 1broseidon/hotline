@@ -211,6 +211,7 @@ function JobRow({
 				role="switch"
 				className="switch"
 				aria-label={`Quiet: ${firstLine(job.prompt)}`}
+				aria-checked={job.quiet === true}
 				checked={job.quiet === true}
 				disabled={busy}
 				onChange={(event) => void setQuiet(event.target.checked)}

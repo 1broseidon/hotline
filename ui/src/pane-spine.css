@@ -668,6 +668,8 @@
 	 * label stands on the content edge and its count on the right one, as a
 	 * section's do on every page there. */
 	.menu-pane .inbox-topic .spine-rule {
+		/* 20 over it with the head's own 4 under its state line. */
+		margin-top: 16px;
 		margin-left: var(--px);
 		margin-right: var(--px);
 	}

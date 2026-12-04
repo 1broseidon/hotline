@@ -380,14 +380,22 @@ impl Room {
         }
         self.links.forget(desk_id);
         // Every lease a teammate of that desk was holding here — a
-        // collaboration card's, a session grant's — ends.
-        let theirs: Vec<String> = lock(&self.capabilities)
-            .keys()
-            .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
-            .cloned()
-            .collect();
-        for id in theirs {
-            self.capability_epoch(&id).invalidate();
+        // collaboration card's, a session grant's — ends, and its epoch goes
+        // with it: one ended stays shut, so a link made again in this run of
+        // the desk starts its teammates afresh, as a restart does.
+        let theirs: Vec<_> = {
+            let mut capabilities = lock(&self.capabilities);
+            let ids: Vec<String> = capabilities
+                .keys()
+                .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
+                .cloned()
+                .collect();
+            ids.iter()
+                .filter_map(|id| capabilities.remove(id))
+                .collect()
+        };
+        for epoch in theirs {
+            epoch.invalidate();
         }
         self.settle_invalid_collaboration();
         self.forget_linked_grants(desk_id).await

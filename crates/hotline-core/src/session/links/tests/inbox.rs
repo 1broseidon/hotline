@@ -12,6 +12,8 @@ use crate::store::inbox as kept;
 const LOU_THERE: &str = "grizzly-desk/lou";
 const CLEM_THERE: &str = "laptop-desk/clementine";
 
+mod leftovers;
+
 /// An item as the laptop's desk would deliver it to grizzly.
 fn wire(id: &str, from: &str, title: &str) -> Value {
     json!({"kind": "item", "id": id, "fromPersonaId": from, "to": "lou",

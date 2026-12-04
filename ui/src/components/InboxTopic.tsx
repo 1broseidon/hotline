@@ -265,7 +265,8 @@ function Message({
 	onGoToCard(to: string): void;
 }) {
 	const short = isShort(item);
-	const held = item.held === true && item.state !== "closed";
+	// Let in and fetching its files, an item from a linked desk needs nothing of the person: no amber, no card to go to.
+	const held = item.held === true && item.fetching !== true && item.state !== "closed";
 	const word = stateWord(item);
 	const rows = history ? receiptRows(item) : [];
 	return (

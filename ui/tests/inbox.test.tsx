@@ -788,6 +788,17 @@ describe("task-456 drawn", () => {
 		expect(container.textContent).not.toContain("first-contact");
 	});
 
+	test("a message from a linked desk let in and fetching its files says so, with no amber and no card to go to", async () => {
+		const { InboxTopicPane } = await import("../src/components/InboxTopic");
+		const fetching = item("f", { from: "grizzly-desk/lou", to: "juno", topic: "f", title: "The logs", body: "Two files.", held: true, fetching: true, files: ["logs.bin"], filesBytes: 1_200_000, receipts: [] });
+		await act(async () =>
+			root!.render(<InboxTopicPane itemId="f" view={view({ open: [fetching] })} people={people} working={new Set()} onBack={() => {}} onOpenThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} />),
+		);
+		expect(container.querySelector(".inbox-state")?.textContent).toBe("Fetching files");
+		expect(container.querySelector(".inbox-state")?.hasAttribute("data-warn")).toBe(false);
+		expect(container.querySelector(".inbox-go")).toBeNull();
+	});
+
 	test("a topic the view no longer holds is read by id, with its replies, and a time older than today has its date", async () => {
 		const { InboxTopicPane } = await import("../src/components/InboxTopic");
 		const midnight = new Date(NOW);

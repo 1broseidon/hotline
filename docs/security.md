@@ -2646,7 +2646,11 @@ it lets a colleague use another's tools.
   requests — and they leave `list_teammates`.
   The standing grants the person gave them here end too: every Always naming
   their qualified ids is taken away, so a link made again starts from
-  nothing. Every item in flight with that desk closes on this desk: kept
+  nothing. They are taken away after the ended epochs are invalidated (so
+  an Always answered on an old card, racing the unlink, is refused) and
+  before the link's record is removed, with the door still held, so a link
+  made again meanwhile can never meet an old grant
+  (`an_unlink_forgets_the_grants_before_the_record_goes_with_the_door_held`). Every item in flight with that desk closes on this desk: kept
   here waiting for it, held for its cards, unread, later or taken.
   `desks.take_messages` off is the brake short of unlinking: items from that
   desk are refused at the door, its cards come down and are not raised

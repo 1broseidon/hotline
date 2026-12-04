@@ -812,7 +812,12 @@ in a stage after text).
   desks need a build that has it.
 - **Unlinking** closes every item in flight on both desks with "grizzly isn't
   linked any more.", takes their cards down, stops their work and clears
-  every Always their teammates held.
+  every Always their teammates held, before the link's record goes and
+  while the door is held, so a link made again never meets an old Always.
+  A notice about an item sent for the person promises the sender a turn
+  the person reads only when the item wanted something: a note never
+  finishes an ask, so its notice says to tell the person only if it is
+  theirs to know.
 - **Files across a link** (`inbox/fetch.rs`, stage 2). No byte of a file
   crosses before the item is let in on the desk it was sent to.
   - *The sending desk keeps them.* `send` with `files` to a linked teammate

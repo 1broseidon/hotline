@@ -380,15 +380,15 @@ impl Room {
             .map_or("another desk", |record| record.name.as_str());
         self.stop_linked_exchanges(desk_id, name);
         self.close_linked_inbox(desk_id, name);
-        if record.is_some() {
-            linked::remove(&self.log, desk_id)?;
-        }
-        self.links.forget(desk_id);
-        drop(door);
         // Every lease a teammate of that desk was holding here — a
         // collaboration card's, a session grant's — ends, and its epoch goes
         // with it: one ended stays shut, so a link made again in this run of
-        // the desk starts its teammates afresh, as a restart does.
+        // the desk starts its teammates afresh, as a restart does. Each is
+        // invalidated, not only taken out of the map, and before the grants
+        // are forgotten: an Always answered on an old card, racing this
+        // unlink, is checked against its card's leases under the policy
+        // lock (`session/asking.rs`), so it is refused rather than written
+        // after the forget below. Do not tidy the invalidate away.
         let theirs: Vec<_> = {
             let mut capabilities = lock(&self.capabilities);
             let ids: Vec<String> = capabilities
@@ -404,7 +404,17 @@ impl Room {
             epoch.invalidate();
         }
         self.settle_invalid_collaboration();
-        self.forget_linked_grants(desk_id).await
+        // Its grants go while the record and the door are still held, so a
+        // link made again can never meet an old Always: one accepted while
+        // this waited for the policy lock would have found no record and
+        // been saved beside grants not yet forgotten.
+        let forgotten = self.forget_linked_grants(desk_id).await;
+        if record.is_some() {
+            linked::remove(&self.log, desk_id)?;
+        }
+        self.links.forget(desk_id);
+        drop(door);
+        forgotten
     }
 
     /// Takes away every Always a teammate of that desk held here, and any

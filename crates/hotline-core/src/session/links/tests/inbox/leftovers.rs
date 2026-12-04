@@ -734,3 +734,56 @@ async fn a_note_sent_for_the_person_is_never_promised_a_turn_it_does_not_get() {
         .expect("the home notice");
     assert!(!notice.body.contains(promise), "{}", notice.body);
 }
+
+/// L2. An unlink forgets the Always grants before the link's record goes,
+/// with the door held: while it waits for the policy lock the record is
+/// still there and an item at the door waits, so a link made again
+/// meanwhile can never be saved beside a grant not yet forgotten.
+#[tokio::test]
+async fn an_unlink_forgets_the_grants_before_the_record_goes_with_the_door_held() {
+    let (laptop, grizzly) = pair("unlink-grants-first");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    let lou = grizzly.persona("lou").unwrap();
+    let in_force = |grizzly: &Room| {
+        crate::session::consent::in_force(
+            &grizzly.log.load(&StreamId::Room),
+            CLEM_THERE,
+            "lou",
+            &crate::session::consent::footing(&lou),
+        )
+    };
+    assert!(in_force(&grizzly));
+    let policy = grizzly.policy_updates.lock().await;
+    let unlinking = {
+        let grizzly = grizzly.clone();
+        tokio::spawn(async move { grizzly.unlinked(LAPTOP).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!unlinking.is_finished(), "it waits for the policy lock");
+    assert!(
+        linked::record(&grizzly.log, LAPTOP).is_some(),
+        "the record stays until the grants are gone"
+    );
+    let door = {
+        let grizzly = grizzly.clone();
+        tokio::spawn(
+            async move { deliver(&grizzly, LAPTOP, wire("l2", "clementine", "Racing")).await },
+        )
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!door.is_finished(), "and the door is held");
+
+    drop(policy);
+    unlinking.await.unwrap().unwrap();
+    assert!(!in_force(&grizzly), "the Always is gone");
+    assert!(linked::record(&grizzly.log, LAPTOP).is_none());
+    let at_door = door.await.unwrap();
+    assert!(
+        at_door
+            .as_ref()
+            .map_or(true, |answer| landed(answer) == "refused"),
+        "the item at the door meets no link: {at_door:?}"
+    );
+    assert_eq!(lous(&grizzly), []);
+}

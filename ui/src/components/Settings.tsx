@@ -21,7 +21,7 @@ import { deskTagName, useLinkNames } from "../deskLinks";
 import type { Scope } from "./settings/Group";
 import { ComputerSection } from "./settings/Computer";
 import { GeneralSection } from "./settings/General";
-import { ImportSection } from "./settings/Import";
+import { BackupSection, backsUpHere } from "./settings/Backup";
 import { InboundSection } from "./settings/Inbound";
 import { ProvidersSection } from "./settings/Providers";
 import { type TeamMember, ToolsSection } from "./settings/Tools";
@@ -41,7 +41,7 @@ export type SettingsSection =
 	| "inbound"
 	| "remote"
 	| "updates"
-	| "import"
+	| "backup"
 	| "shortcuts"
 	| "about";
 
@@ -57,7 +57,7 @@ const SECTIONS: { id: SettingsSection; title: string }[] = [
 	{ id: "inbound", title: "Inbound" },
 	{ id: "remote", title: "Remote" },
 	{ id: "updates", title: "Updates" },
-	{ id: "import", title: "Import" },
+	{ id: "backup", title: "Backup" },
 	{ id: "shortcuts", title: "Keyboard shortcuts" },
 	{ id: "about", title: "About Hotline" },
 ];
@@ -288,6 +288,8 @@ export function Settings({
 	const settings = useRoomSettings();
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const scope = useScope();
+	const here = useActiveDesk();
+	const names = useLinkNames();
 
 	const patch = (patch: Record<string, unknown>) => {
 		setRefusal(null);
@@ -306,12 +308,12 @@ export function Settings({
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className={`pane-title min-w-0 flex-1 truncate pl-1 font-semibold ${section === "general" ? "settings-flat-title" : "text-lg"}`}>
+				<h2 className={`pane-title min-w-0 flex-1 truncate pl-1 font-semibold ${section === "general" || section === "backup" ? "settings-flat-title" : "text-lg"}`}>
 					{SECTIONS.find((one) => one.id === section)?.title}
 				</h2>
 			</Band>
 			<Scroll>
-				<div className={`pane-column flex flex-col ${section === "general" ? "settings-flat" : "gap-6"}`}>
+				<div className={`pane-column flex flex-col ${section === "general" || section === "backup" ? "settings-flat" : "gap-6"}`}>
 					{section === "general" && (
 						<GeneralSection
 							personName={settings.personName}
@@ -346,7 +348,7 @@ export function Settings({
 					{section === "remote" && (onServer() ? <ServerRemoteNote /> : <RemoteSection />)}
 					{section === "desks" && <DesksSection onAddDesk={onAddDesk ?? (() => {})} />}
 					{section === "inbound" && <InboundSection team={team} />}
-					{section === "import" && <ImportSection onRefuse={setRefusal} />}
+					{section === "backup" && <BackupSection remote={!backsUpHere(here?.kind)} deskName={deskTagName(here ?? undefined, names)} scope={scope} />}
 					{section === "shortcuts" && <ShortcutsSection />}
 					{section === "about" && <AboutSection />}
 					{refusal !== null && <Refusal message={refusal} />}

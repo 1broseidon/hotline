@@ -1,5 +1,8 @@
 import type {
 	Aside,
+	BackupMade,
+	BackupStatus,
+	BackupSummary,
 	BackendChoice,
 	BrowserSnapshot,
 	BrowserView,
@@ -39,7 +42,6 @@ import type {
 	Persona,
 	PersonaSaved,
 	Provider,
-	Report,
 	RemoteDevice,
 	RemoteStatus,
 	SealedPairing,
@@ -260,7 +262,9 @@ type Results = {
 	"chapter.list": ChapterSummary[];
 	"chapter.start_fresh": ChapterSummary;
 	"chapter.resume": ChapterSummary;
-	"room.import": Report;
+	"backup.create": BackupMade;
+	"backup.inspect": BackupSummary;
+	"backup.status": BackupStatus;
 	"teammate.tools": TeammateToolLedger | null;
 	"schedule.create": ScheduledJob;
 	"schedule.list": ScheduledJob[];

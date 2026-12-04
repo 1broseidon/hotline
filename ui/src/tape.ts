@@ -43,6 +43,12 @@ type ThreadState = {
 	pulling: Pulling | null;
 	/** Older lines are on the desk that this window has not loaded yet. */
 	more: boolean;
+	/**
+	 * Why the desk would not open this thread's subscription, while it stays
+	 * unopened: what is shown is not live. Asked for again when the connection
+	 * next opens, and cleared by the snapshot that answers it.
+	 */
+	refused: string | null;
 };
 
 /** A thread's words arriving: the one live delta every kind is sent. */
@@ -62,9 +68,10 @@ export type Fold =
 	| { type: "words"; deltas: ThreadDelta[] }
 	| { type: "page"; events: TranscriptEvent[]; more: boolean }
 	| { type: "pull"; pulling: Pulling | null }
+	| { type: "refused"; reason: string }
 	| { type: "left" };
 
-export const NOTHING_YET: Held = { events: [], streaming: [], loaded: false, pulling: null, more: false, older: [], olderMore: false };
+export const NOTHING_YET: Held = { events: [], streaming: [], loaded: false, pulling: null, more: false, refused: null, older: [], olderMore: false };
 
 /**
  * The one place a thread's state changes, whatever its kind: a snapshot (a
@@ -83,7 +90,7 @@ export function reduceThread(held: Held, fold: Fold): Held {
 			const inWindow = new Set(window.map((one) => one.id));
 			const older = held.older.filter((one) => !inWindow.has(one.id));
 			const more = older.length > 0 ? held.olderMore : window.length >= WINDOWED;
-			return { ...held, events: [...older, ...window], streaming: [], pulling: null, loaded: true, more, older };
+			return { ...held, events: [...older, ...window], streaming: [], pulling: null, loaded: true, more, older, refused: null };
 		}
 		case "event":
 			// The durable line has landed, so the bubble Hotline was drawing
@@ -112,6 +119,8 @@ export function reduceThread(held: Held, fold: Fold): Held {
 		}
 		case "pull":
 			return { ...held, pulling: fold.pulling };
+		case "refused":
+			return held.refused === fold.reason ? held : { ...held, refused: fold.reason };
 		case "left": {
 			// Kept for the next visit, but what was mid-stream is no longer
 			// known. And of its lines, only the window a visit opens on: the
@@ -120,10 +129,11 @@ export function reduceThread(held: Held, fold: Fold): Held {
 			// each thread left behind, and coming back opens on the last
 			// lines whatever was loaded. The way up asks the desk for them
 			// again, a page at a time.
+			// A refusal was the subscription's, and it is gone.
 			if (held.older.length > 0) {
-				return { ...held, events: held.events.slice(held.older.length), older: [], olderMore: false, more: true, streaming: [], pulling: null };
+				return { ...held, events: held.events.slice(held.older.length), older: [], olderMore: false, more: true, streaming: [], pulling: null, refused: null };
 			}
-			return held.streaming.length > 0 || held.pulling !== null ? { ...held, streaming: [], pulling: null } : held;
+			return held.streaming.length > 0 || held.pulling !== null || held.refused !== null ? { ...held, streaming: [], pulling: null, refused: null } : held;
 		}
 	}
 }
@@ -262,6 +272,10 @@ export class ThreadStore {
 				this.queued.push({ type: "words", deltas: [delta] });
 				this.frame ??= requestAnimationFrame(this.flush);
 			},
+			refused: (reason) => {
+				this.flush();
+				this.apply({ type: "refused", reason });
+			},
 		});
 	}
 
@@ -330,9 +344,9 @@ function visibleThread(previous: ThreadState, held: Held): ThreadState {
 	});
 	const streaming = projected.length === previous.streaming.length && projected.every((one, index) => one === previous.streaming[index])
 		? previous.streaming : projected;
-	const { events, loaded, pulling, more } = held;
-	if (events === previous.events && streaming === previous.streaming && loaded === previous.loaded && pulling === previous.pulling && more === previous.more) return previous;
-	return { events, streaming, loaded, pulling, more };
+	const { events, loaded, pulling, more, refused } = held;
+	if (events === previous.events && streaming === previous.streaming && loaded === previous.loaded && pulling === previous.pulling && more === previous.more && refused === previous.refused) return previous;
+	return { events, streaming, loaded, pulling, more, refused };
 }
 
 const stores = new Map<string, ThreadStore>();
@@ -460,6 +474,7 @@ function watchWhenOpen<Item, Ephemeral = never>(
 		snapshot(items: Item[]): void;
 		event(item: Item): void;
 		ephemeral?(frame: Ephemeral): void;
+		refused?(reason: string): void;
 	},
 ): () => void {
 	let unsub: (() => void) | undefined;
@@ -471,6 +486,11 @@ function watchWhenOpen<Item, Ephemeral = never>(
 		stop();
 		unsub?.();
 	};
+}
+
+/** What a conversation says while the desk will not open it: a few words, and the desk's reason. */
+export function notUpdating(reason: string | null): string | null {
+	return reason === null ? null : `This conversation isn't updating. ${reason}`;
 }
 
 function foldById(items: TranscriptEvent[]): TranscriptEvent[] {

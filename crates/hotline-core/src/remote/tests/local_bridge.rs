@@ -295,3 +295,226 @@ async fn bridge_viewer_preserves_binary_frames_and_takeover_without_exporting_th
     ));
     h.remote.configure(false, network::ALL).await.unwrap();
 }
+
+/// The window's side of a bridge: its socket, past the bridge's hello.
+async fn window_on(
+    bridge: &bridge::Bridge,
+) -> WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>> {
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!(
+        "{}/ws?token={}",
+        bridge.origin.replace("http:", "ws:"),
+        bridge.token
+    ))
+    .await
+    .unwrap();
+    let hello = tokio::time::timeout(ANSWER, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(hello.to_text().unwrap().contains("hello"));
+    socket
+}
+
+/// The window's frames, read until `done` says it has what it waited for or
+/// `within` runs out; every frame read is kept so a failure can say what came.
+async fn read_until(
+    socket: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+    within: Duration,
+    mut done: impl FnMut(&[Value]) -> bool,
+) -> (Vec<Value>, bool) {
+    let mut seen = Vec::new();
+    let reached = tokio::time::timeout(within, async {
+        loop {
+            if done(&seen) {
+                return;
+            }
+            let Some(Ok(frame)) = socket.next().await else {
+                return std::future::pending().await;
+            };
+            if let Ok(text) = frame.to_text()
+                && let Ok(value) = serde_json::from_str::<Value>(text)
+            {
+                seen.push(value);
+            }
+        }
+    })
+    .await
+    .is_ok();
+    (seen, reached)
+}
+
+/// The desk's room hears a settings change: a line on the room stream.
+fn change(id: i64, home: &str) -> Message {
+    Message::text(
+        json!({"id":id,"cmd":"settings.update","params":{"patch":{"skillsHome":home}}}).to_string(),
+    )
+}
+
+/// task-581: the window sent one subscription twice under one id, the desk
+/// refused the second as already open, and the bridge forgot the first, so a
+/// reconnect to the desk did not ask for it again and the window heard nothing.
+#[tokio::test]
+async fn a_subscription_whose_duplicate_was_refused_is_still_replayed_after_the_desk_reconnects() {
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let payload = h.remote.pairing_v2(DeviceRole::Owner).unwrap().payload;
+    let desk = client.pair(&payload, "Duplicate watch").await.unwrap();
+    let mut bridge = bridge::Bridge::with_client(&desk, client).await.unwrap();
+    let mut window = window_on(&bridge).await;
+
+    let watch = Message::text(json!({"id":5,"sub":"room"}).to_string());
+    window.send(watch.clone()).await.unwrap();
+    window.send(watch).await.unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter()
+            .any(|f| f["sub"] == 5 && f.get("snapshot").is_some())
+            && seen.iter().any(|f| f["id"] == 5 && f["ok"] == false)
+    })
+    .await;
+    assert!(
+        reached,
+        "the desk opened one and refused the other: {seen:?}"
+    );
+    let refusal = seen
+        .iter()
+        .find(|f| f["id"] == 5 && f["ok"] == false)
+        .unwrap();
+    assert!(
+        refusal["error"].as_str().unwrap().contains("already open"),
+        "{refusal}"
+    );
+
+    // The desk goes away and comes back under the still-open window socket.
+    h.remote.configure(false, network::ALL).await.unwrap();
+    tokio::time::timeout(
+        ANSWER,
+        bridge.state.wait_for(|s| *s == client::State::Unreachable),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    h.remote.configure(true, network::ALL).await.unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter()
+            .any(|f| f["sub"] == 5 && f.get("snapshot").is_some())
+    })
+    .await;
+    assert!(
+        reached,
+        "the reconnected desk was not asked for the open subscription again: {seen:?}"
+    );
+
+    // And what the desk writes after it still reaches the window.
+    window
+        .send(change(6, "/tmp/duplicate-watch-skills"))
+        .await
+        .unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter().any(|f| f["id"] == 6)
+            && seen.iter().any(|f| {
+                f["sub"] == 5
+                    && f.get("event").is_some()
+                    && f.to_string().contains("/tmp/duplicate-watch-skills")
+            })
+    })
+    .await;
+    assert!(
+        reached,
+        "the room's new line never reached the window: {seen:?}"
+    );
+    drop(window);
+    drop(bridge);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}
+
+/// task-581: a subscription asked for while the desk could not be reached was
+/// answered "unreachable" and never asked for when the desk came back.
+#[tokio::test]
+async fn a_subscription_asked_for_while_the_desk_is_unreachable_opens_when_it_returns() {
+    let h = Harness::new().await;
+    let client = client::Client::new(Arc::new(MemoryStore::default()));
+    let payload = h.remote.pairing_v2(DeviceRole::Owner).unwrap().payload;
+    let desk = client.pair(&payload, "Watch while away").await.unwrap();
+    let mut bridge = bridge::Bridge::with_client(&desk, client).await.unwrap();
+    let mut window = window_on(&bridge).await;
+
+    h.remote.configure(false, network::ALL).await.unwrap();
+    tokio::time::timeout(
+        ANSWER,
+        bridge.state.wait_for(|s| *s == client::State::Unreachable),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    window
+        .send(Message::text(json!({"id":7,"sub":"room"}).to_string()))
+        .await
+        .unwrap();
+    // A command behind it is answered as unreachable: the bridge read both
+    // while the desk was away, so the watch was not carried by a new socket.
+    window
+        .send(Message::text(json!({"id":8,"cmd":"ping"}).to_string()))
+        .await
+        .unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter().any(|f| f["id"] == 8)
+    })
+    .await;
+    assert!(reached, "{seen:?}");
+    let ping = seen.iter().find(|f| f["id"] == 8).unwrap();
+    assert!(
+        ping["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("unreachable")),
+        "the desk was away when the watch was asked for: {ping}"
+    );
+    assert!(
+        !seen.iter().any(|f| f["id"] == 7 && f["ok"] == false),
+        "a watch the bridge will ask for when the desk returns is not refused: {seen:?}"
+    );
+
+    h.remote.configure(true, network::ALL).await.unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter()
+            .any(|f| f["sub"] == 7 && f.get("snapshot").is_some())
+    })
+    .await;
+    assert!(
+        reached,
+        "the returned desk was never asked for the watch: {seen:?}"
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|f| f["id"] == 7 && f["ok"] == true)
+            .count(),
+        1,
+        "{seen:?}"
+    );
+    window
+        .send(change(9, "/tmp/watch-while-away"))
+        .await
+        .unwrap();
+    let (seen, reached) = read_until(&mut window, ANSWER, |seen| {
+        seen.iter().any(|f| f["id"] == 9)
+            && seen.iter().any(|f| {
+                f["sub"] == 7
+                    && f.get("event").is_some()
+                    && f.to_string().contains("/tmp/watch-while-away")
+            })
+    })
+    .await;
+    assert!(
+        reached,
+        "the room's new line never reached the window: {seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|f| f["sub"] == 7 && f.get("snapshot").is_some()),
+        "one snapshot, not two: {seen:?}"
+    );
+    drop(window);
+    drop(bridge);
+    h.remote.configure(false, network::ALL).await.unwrap();
+}

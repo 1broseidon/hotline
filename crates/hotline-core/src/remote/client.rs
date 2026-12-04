@@ -762,8 +762,9 @@ pub(super) struct Discovery {
     pub(super) relay: Option<String>,
 }
 
-/// Bounded queues apply backpressure. Only subscriptions survive a reconnect;
-/// commands interrupted by a disconnect get an uncertain-outcome error.
+/// Bounded queues apply backpressure. Only subscriptions survive a reconnect,
+/// and one asked for while the desk is away waits for it; commands interrupted
+/// by a disconnect get an uncertain-outcome error.
 pub struct Session {
     pub outgoing: tokio::sync::mpsc::Sender<String>,
     pub incoming: tokio::sync::mpsc::Receiver<String>,
@@ -904,6 +905,12 @@ impl Client {
                     let replayed =
                         replay(&mut socket, hello_frame.as_ref(), &subscriptions, &incoming).await;
                     let mut pending = std::collections::BTreeSet::new();
+                    // The subscriptions the desk has opened on this socket.
+                    // A refusal forgets a subscription only when its id is not
+                    // among them: a second ask under an id the desk has open
+                    // is refused as already open, and the first stays open
+                    // and is asked for again on the next socket (task-581).
+                    let mut opened = std::collections::BTreeSet::new();
                     loop {
                         if !replayed {
                             break;
@@ -917,7 +924,7 @@ impl Client {
                                         if value.get("sub").is_some() { subscriptions.insert(id, frame.clone()); }
                                         if value.get("sub").is_none() { pending.insert(id); }
                                     }
-                                    if let Some(id) = value["unsub"].as_i64() { subscriptions.remove(&id); }
+                                    if let Some(id) = value["unsub"].as_i64() { subscriptions.remove(&id); opened.remove(&id); }
                                 }
                                 if socket.send(Message::text(frame)).await.is_err() { break; }
                             }
@@ -926,7 +933,10 @@ impl Client {
                                 if let Ok(value) = serde_json::from_str::<Value>(&text)
                                     && let Some(id) = value["id"].as_i64() {
                                         pending.remove(&id);
-                                        if value["ok"] == false { subscriptions.remove(&id); }
+                                        if subscriptions.contains_key(&id) {
+                                            if value["ok"] == true { opened.insert(id); }
+                                            else if value["ok"] == false && !opened.contains(&id) { subscriptions.remove(&id); }
+                                        }
                                     }
                                 if incoming.send(text.to_string()).await.is_err() { return; }
                             }
@@ -947,8 +957,16 @@ impl Client {
                         let Some(frame) = frame else { return; };
                         if let Ok(value) = serde_json::from_str::<Value>(&frame) {
                             if let Some(id) = value["unsub"].as_i64() { subscriptions.remove(&id); }
-                            if let Some(id) = value["id"].as_i64()
-                                && incoming.send(json!({"id":id,"ok":false,"error":"The desk is unreachable. Try again when it reconnects."}).to_string()).await.is_err() { return; }
+                            // A subscription waits for the desk, like those it
+                            // already holds: it is asked for when the desk
+                            // returns, and answered with its snapshot then. Only
+                            // a command is told now that the desk is away.
+                            let watch = value.get("sub").is_some();
+                            if let Some(id) = value["id"].as_i64() {
+                                if watch {
+                                    subscriptions.insert(id, frame);
+                                } else if incoming.send(json!({"id":id,"ok":false,"error":"The desk is unreachable. Try again when it reconnects."}).to_string()).await.is_err() { return; }
+                            }
                         }
                     }
                 }

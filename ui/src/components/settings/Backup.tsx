@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { chooseBackupDestination, pickBackupFile, restoreBackup } from "../../backup";
 import type { BackupMade, BackupStatus, BackupSummary } from "../../generated/contract";
-import { isDesktop, revealPath } from "../../native";
+import { isDesktop, openLink, revealPath } from "../../native";
 import { Refusal } from "../../ui/Refusal";
 import { wire } from "../../wire";
 import { FlatGroup, type Scope } from "./Group";
@@ -22,17 +22,8 @@ const SHELL: BackupShell = {
 	reveal: revealPath,
 };
 
-/** What a backup is, as `hotline_core::backup::NOT_ENCRYPTED` says it. */
-const NOT_ENCRYPTED =
-	"A backup is not encrypted. Conversations and teammates' files are in it as they are, including any key written in one. Provider keys, sign-ins, secrets, cookies, paired devices and linked desks are not.";
-
-/** Before restoring a file this desk did not make, as `backup::NOT_MADE_HERE` says it. */
-const NOT_MADE_HERE =
-	"This file was not made on this desk, so Hotline cannot tell who made it or whether it was changed. Its teammates come back on Hotline Agent, confined to their own folders, with no secrets, granted folders, computer or background work, and new ids; its schedules come back ended, tool sources that start programs are left out, inbound sources come back muted, and search and spending settings reset. Nothing it brings starts by itself until you let its teammates work.";
-
-/** After restoring such a file, as `backup::TURN_BACK_ON` says it. */
-const TURN_BACK_ON =
-	"Once you have looked, let them work in Settings › Backup, then turn back on what you trust: each teammate's agent, reach, secrets, folders, computer and background work in its pane, schedules again, programs in Settings › Tools, inbound sources in Settings › Inbound, and search and spending settings.";
+/** The page says a few words; what a backup holds and how a restore behaves is in the docs. */
+const DOCS = "https://hotline.dev/docs/reference/backup/";
 
 type Restoring =
 	| { step: "reading"; path: string }
@@ -113,7 +104,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 		}
 	};
 
-	const letThemWork = async () => {
+	const release = async () => {
 		setProblem(null);
 		setBusy(true);
 		try {
@@ -144,7 +135,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 	return (
 		<>
 			<FlatGroup title="Back up" where={scope?.desk}>
-				<ListRow title="Back up this desk" detail="Teammates, conversations, settings, skills and files, in one file">
+				<ListRow title="Back up this desk" detail="Not encrypted · no secrets">
 					<RowKey disabled={busy || restoring !== null} tip="Choose a file" onClick={() => void backUp()}>
 						{busy ? "Backing up…" : "Back up…"}
 					</RowKey>
@@ -162,23 +153,24 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 					</section>
 				)}
 				{made !== null && made.leftOut.length > 0 && <ListRow title="Left out" detail={made.leftOut.join(", ")} />}
-				<p className="group-hint">{NOT_ENCRYPTED}</p>
+				<ListRow title="About backups">
+					<RowKey tip="Open the docs" onClick={() => void openLink(DOCS)}>
+						Docs
+					</RowKey>
+				</ListRow>
 			</FlatGroup>
 			<FlatGroup title="Restore" where={scope?.desk}>
 				{status.heldSince !== undefined && (
 					<section data-testid="held" className="flex flex-col">
-						<ListRow
-							title="Restored teammates are held"
-							detail="Nothing the restored file brings starts by itself until they may work. A message you send one runs as usual."
-						>
-							<RowKey disabled={busy} tip="Release the hold" onClick={() => void letThemWork()}>
-								Let them work
+						<ListRow title="Restored teammates held">
+							<RowKey disabled={busy} tip="Let them work" onClick={() => void release()}>
+								Release
 							</RowKey>
 						</ListRow>
 					</section>
 				)}
 				{restoring === null && (
-					<ListRow title="Restore from a backup" detail="Shows what the file holds before anything changes">
+					<ListRow title="Restore from a backup">
 						<RowKey disabled={busy} tip="Choose a backup" onClick={() => void choose()}>
 							Choose…
 						</RowKey>
@@ -201,7 +193,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 					<section data-testid="last-restore" className="flex flex-col">
 						<ListRow
 							title={`Restored ${lastRestore.file}`}
-							detail={`${when(lastRestore.at)}. Keys, sign-ins and secrets this desk did not already have are entered again in Providers and Secrets; phones pair again only on a new desk. A teammate whose provider is not connected waits until it is.${lastRestore.madeHere ? "" : ` ${TURN_BACK_ON}`}`}
+							detail={`${when(lastRestore.at)}${lastRestore.madeHere ? "" : " · as data only"}`}
 						>
 							<RowKey tip="Desk before restore" onClick={() => void shell.reveal(lastRestore.safetyBackup)}>
 								Show
@@ -214,7 +206,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 						<ListRow
 							danger
 							title="Restore not made"
-							detail={`${when(status.restoreProblem.at)}. ${status.restoreProblem.message} The desk opened as it was.`}
+							detail={`${when(status.restoreProblem.at)}. ${status.restoreProblem.message}`}
 						/>
 					</section>
 				)}
@@ -244,24 +236,16 @@ function RestoreConfirm({
 			<ListRow title="Holds" detail={counts(summary)} />
 			{!summary.madeHere && (
 				<section data-testid="not-made-here" className="flex flex-col">
-					<ListRow title="Not made on this desk" detail={NOT_MADE_HERE} />
+					<ListRow title="Not made on this desk" detail="Restores as data only" />
 				</section>
 			)}
 			{summary.madeHere && summary.programs.length > 0 && <ListRow title="Programs it starts" detail={summary.programs.join(", ")} />}
 			{summary.lostHere.length > 0 && (
 				<section data-testid="lost-here" className="flex flex-col">
-					<ListRow
-						title="Lost by restoring"
-						detail={`On this desk now, and not kept in the backup made before restoring: ${summary.lostHere.join(", ")}`}
-					/>
+					<ListRow title="Lost by restoring" detail={summary.lostHere.join(", ")} />
 				</section>
 			)}
-			<p className="group-hint">
-				Restoring replaces this desk's teammates, conversations, threads, inbox, settings, skills, schedules, tool and inbound sources, and files
-				with the backup's. Keys, sign-ins, secrets, paired devices and linked desks stay as they are. A backup of this desk as it is now is saved
-				first, and Hotline restarts to finish. A restore is refused while a teammate is working.
-			</p>
-			<ListRow title={working ? "Restoring…" : "Restore this backup?"}>
+			<ListRow title={working ? "Restoring…" : "Replace this desk's data?"}>
 				<Confirm keep="Cancel" act="Restore and restart" busy={working} holdKeep onKeep={onCancel} onAct={onRestore} />
 			</ListRow>
 		</section>
@@ -274,10 +258,13 @@ function ElsewhereNote({ deskName, scope }: { deskName: string; scope?: Scope })
 	return (
 		<FlatGroup title="Back up" where={scope?.desk}>
 			<p className="group-hint" data-testid="backup-elsewhere">
-				This desk runs on {where}, and its backups are made there. On that computer, <code>hotline backup</code> writes one file of its teammates,
-				conversations, settings and files, and <code>hotline restore &lt;file&gt;</code> puts one back once the desk is stopped. Run both as the
-				account the desk runs as. {NOT_ENCRYPTED}
+				On {where}: <code>hotline backup</code>, <code>hotline restore &lt;file&gt;</code>
 			</p>
+			<ListRow title="About backups">
+				<RowKey tip="Open the docs" onClick={() => void openLink(DOCS)}>
+					Docs
+				</RowKey>
+			</ListRow>
 		</FlatGroup>
 	);
 }

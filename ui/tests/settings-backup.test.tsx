@@ -175,8 +175,7 @@ describe("Settings › Backup", () => {
 		expect(confirm.textContent).toContain("Hotline 0.50.3");
 		expect(confirm.textContent).toContain("3 teammates · 3 conversations · 1 thread · 2 schedules");
 		expect(confirm.textContent).toContain("github-mcp");
-		expect(confirm.textContent).toContain("replaces this desk's teammates, conversations");
-		expect(confirm.textContent).toContain("Keys, sign-ins, secrets, paired devices and linked desks stay");
+		expect(confirm.textContent).toContain("Replace this desk's data?");
 		expect(calls).toEqual(["pick"]);
 
 		await act(async () => button("Cancel").click());
@@ -224,8 +223,6 @@ describe("Settings › Backup", () => {
 		await mount();
 		const row = container.querySelector('[data-testid="last-restore"]')!;
 		expect(row.textContent).toContain("Restored old.hotlinebackup");
-		expect(row.textContent).toContain("entered again");
-		expect(row.textContent).toContain("whose provider is not connected waits");
 		await act(async () => button("Show").click());
 		expect(calls).toContain("reveal /room/backups/Hotline-before-restore.hotlinebackup");
 	});
@@ -233,10 +230,10 @@ describe("Settings › Backup", () => {
 	test("a desk on another computer says to back up there, with no buttons", async () => {
 		await mount(true);
 		const note = container.querySelector('[data-testid="backup-elsewhere"]')!;
-		expect(note.textContent).toContain("runs on s223265");
+		expect(note.textContent).toContain("On s223265");
 		expect(note.textContent).toContain("hotline backup");
 		expect(note.textContent).toContain("hotline restore <file>");
-		expect(container.querySelectorAll("button").length).toBe(0);
+		expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Docs"]);
 		expect(sent).toEqual([]);
 	});
 
@@ -245,7 +242,7 @@ describe("Settings › Backup", () => {
 		setActiveDesk(SERVER.id);
 		await act(async () => root.render(<Settings section="backup" />));
 		await settle();
-		expect(container.querySelector('[data-testid="backup-elsewhere"]')?.textContent).toContain("runs on s223265");
+		expect(container.querySelector('[data-testid="backup-elsewhere"]')?.textContent).toContain("On s223265");
 		await act(async () => setActiveDesk(LOCAL.id));
 		await settle();
 		expect(container.querySelector('[data-testid="backup-elsewhere"]')).toBeNull();
@@ -254,8 +251,8 @@ describe("Settings › Backup", () => {
 
 	test("the page says a backup is not encrypted and that files go in as they are", async () => {
 		await mount();
-		expect(container.textContent).toContain("A backup is not encrypted.");
-		expect(container.textContent).toContain("teammates' files are in it as they are, including any key written in one");
+		expect(container.textContent).toContain("Not encrypted · no secrets");
+		expect(button("Docs")).toBeDefined();
 		expect(container.textContent).not.toMatch(/safe to keep|cloud folder/i);
 	});
 
@@ -267,9 +264,7 @@ describe("Settings › Backup", () => {
 		const confirm = container.querySelector('[data-testid="restore-confirm"]')!;
 		const warning = confirm.querySelector('[data-testid="not-made-here"]')!;
 		expect(warning.textContent).toContain("Not made on this desk");
-		expect(warning.textContent).toContain("cannot tell who made it or whether it was changed");
-		expect(warning.textContent).toContain("no secrets, granted folders, computer or background work");
-		expect(warning.textContent).toContain("schedules come back ended");
+		expect(warning.textContent).toContain("Restores as data only");
 		expect(confirm.textContent).not.toContain("Programs it starts");
 		// The yes is still the person's.
 		await act(async () => button("Restore and restart").click());
@@ -303,8 +298,7 @@ describe("Settings › Backup", () => {
 			}) satisfies BackupStatus;
 		await mount();
 		const row = container.querySelector('[data-testid="last-restore"]')!;
-		expect(row.textContent).toContain("turn back on what you trust");
-		expect(row.textContent).toContain("Settings › Tools");
+		expect(row.textContent).toContain("as data only");
 	});
 
 	test("a restore found waiting and not made is said, and the desk is as it was", async () => {
@@ -314,17 +308,15 @@ describe("Settings › Backup", () => {
 		const row = container.querySelector('[data-testid="restore-problem"]')!;
 		expect(row.textContent).toContain("Restore not made");
 		expect(row.textContent).toContain("no room stream");
-		expect(row.textContent).toContain("The desk opened as it was.");
 	});
 
-	test("a desk held after a restore says so, and Let them work releases it", async () => {
+	test("a desk held after a restore says so, and Release releases it", async () => {
 		answers["backup.status"] = () => ({ heldSince: Date.UTC(2026, 11, 4, 10, 0) }) satisfies BackupStatus;
 		answers["backup.release"] = () => ({}) satisfies BackupStatus;
 		await mount();
 		const held = container.querySelector('[data-testid="held"]')!;
-		expect(held.textContent).toContain("Restored teammates are held");
-		expect(held.textContent).toContain("A message you send one runs as usual");
-		await act(async () => button("Let them work").click());
+		expect(held.textContent).toContain("Restored teammates held");
+		await act(async () => button("Release").click());
 		await settle();
 		expect(sent.some((one) => one.cmd === "backup.release")).toBe(true);
 		expect(container.querySelector('[data-testid="held"]')).toBeNull();
@@ -336,10 +328,7 @@ describe("Settings › Backup", () => {
 		await act(async () => button("Choose…").click());
 		await settle();
 		const warning = container.querySelector('[data-testid="not-made-here"]')!.textContent ?? "";
-		expect(warning).toContain("on Hotline Agent");
-		expect(warning).toContain("new ids");
-		expect(warning).toContain("search and spending settings reset");
-		expect(warning).toContain("Nothing it brings starts by itself until you let its teammates work");
+		expect(warning).toContain("Restores as data only");
 		expect(warning).not.toContain("working in their own folders only");
 	});
 
@@ -349,6 +338,6 @@ describe("Settings › Backup", () => {
 		expect(container.querySelector(".grouped")).toBeNull();
 		expect(container.querySelectorAll(".flat-group").length).toBe(2);
 		expect(container.querySelectorAll(".flat-list-row").length).toBeGreaterThanOrEqual(3);
-		expect([...container.querySelectorAll(".flat-key")].map((key) => key.textContent)).toEqual(["Back up…", "Show", "Choose…"]);
+		expect([...container.querySelectorAll(".flat-key")].map((key) => key.textContent)).toEqual(["Back up…", "Show", "Docs", "Choose…"]);
 	});
 });

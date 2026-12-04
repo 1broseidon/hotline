@@ -1539,7 +1539,7 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
         work.reason
             .as_deref()
             .unwrap()
-            .contains("without an answer"),
+            .contains("no answer to it reached this desk"),
         "{:?}",
         work.reason
     );
@@ -1782,9 +1782,7 @@ async fn an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_no
     assert_eq!(folded.outcome, Some(InboxOutcome::Combined));
     assert_eq!(
         folded.reason.as_deref(),
-        Some(
-            "Lou on grizzly combined it with another item on grizzly: what comes of that one answers it."
-        )
+        Some("Lou combined it with another item on grizzly: what comes of that one answers it.")
     );
     assert!(notices_about(&laptop, &folded.id).is_empty(), "no notice");
     assert!(

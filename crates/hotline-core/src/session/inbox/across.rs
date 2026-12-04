@@ -824,7 +824,10 @@ impl Room {
             .ok_or("This desk sent no such item.")?;
         let desk =
             linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.name);
-        let to = self.name_of(&item.to);
+        // The teammate there by its own name: each sentence names the desk.
+        let to = self
+            .participant(&item.to)
+            .map_or_else(|_| self.name_of(&item.to), |there| there.name);
         // The item as this receipt closed it; none when it was closed before.
         let close = |outcome, why: String| {
             self.change_item(&item.to, &item.id, |kept| {
@@ -852,9 +855,15 @@ impl Room {
                 InboxOutcome::Dropped,
                 format!("It was dropped on {desk} before {to} saw it."),
             ),
+            // A note closed there once read: the end it wanted.
+            LinkedFate::Closed if item.wants == InboxWants::Nothing => {
+                close(InboxOutcome::Noted, format!("{to} closed it on {desk}."))
+            }
+            // Closed with what it wanted never come: this desk knows only
+            // that no answer reached it, which may be its own door's doing.
             LinkedFate::Closed => close(
                 InboxOutcome::Noted,
-                format!("{to} closed it on {desk} without an answer."),
+                format!("It was closed on {desk}, and no answer to it reached this desk."),
             ),
             LinkedFate::Expired => close(
                 InboxOutcome::Expired,

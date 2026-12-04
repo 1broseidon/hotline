@@ -776,9 +776,11 @@ in a stage after text).
 - **What comes back.** The answer to a delivery is `in`, `held` or `refused`
   with a code; later, a receipt (`in`, `declined`, `dropped`, `closed`,
   `expired`, `combined`, `stopped`), sent once each and moving the sender's copy forward
-  once. The sending desk words each in its own sentences; the other desk's
-  free text is never shown as Hotline's. `stopped` is that desk's report of
-  its own person's Stop: it closes the one item and touches no brake here.
+  once. The sending desk words each in its own sentences, naming the desk
+  once ("It was closed on grizzly, and no answer to it reached this
+  desk."); the other desk's free text is never shown as Hotline's.
+  `stopped` is that desk's report of its own person's Stop: it closes the
+  one item and touches no brake here.
   `expired`, and `closed` for an item that wanted something, also send its
   sender Hotline's notice (`notice: expired`, a reply to it that wants
   nothing), as an expiry at home does, so a work thread, job or quiet turn
@@ -789,8 +791,8 @@ in a stage after text).
   one, however often it comes. A note that wants nothing, closed there once
   read, sends none: that is the end it wanted. Nor does `combined`: the
   receiver folded the item there into another, the copy here closes as
-  combined ("Lou on grizzly combined it with another item on grizzly: what
-  comes of that one answers it."), and the result of that other item is
+  combined ("Lou combined it with another item on grizzly: what comes of
+  that one answers it."), and the result of that other item is
   what comes back, as a combine at home wakes nobody. A desk that does not
   know a code refuses the whole receipt, the desk that sent it counts it as
   told, and the copy there stays open; so a desk without `combined` (none

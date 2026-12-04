@@ -337,3 +337,63 @@ async fn the_persons_stop_there_is_told_as_their_stop_after_a_refused_note() {
         work.reason
     );
 }
+
+// ---------------------------------------------------------------------------
+// R5 and F8: what this desk says of the other desk's receipts
+// ---------------------------------------------------------------------------
+
+/// `closed`, `dropped` and `combined` name the desk once and the teammate by
+/// its name, and a `closed` for an item that wanted something blames nobody:
+/// all this desk knows is that no answer reached it.
+#[tokio::test]
+async fn a_closed_dropped_or_combined_receipt_names_the_desk_once_and_blames_nobody() {
+    let (laptop, grizzly) = pair("receipt-words");
+    let _channel = Channel::open(&laptop, &grizzly);
+    for (title, wants) in [
+        ("Which runner?", "answer"),
+        ("FYI", "nothing"),
+        ("Gone", "answer"),
+        ("Folded", "work"),
+    ] {
+        tool(
+            &laptop,
+            "clementine",
+            "send",
+            json!({"to": ["Lou on grizzly"], "title": title, "message": "Words.", "wants": wants}),
+        )
+        .await
+        .unwrap();
+    }
+    let here = |title: &str| {
+        sent_there(&laptop)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    for (title, fate) in [
+        ("Which runner?", LinkedFate::Closed),
+        ("FYI", LinkedFate::Closed),
+        ("Gone", LinkedFate::Dropped),
+        ("Folded", LinkedFate::Combined),
+    ] {
+        let receipt = LinkedReceipt {
+            id: here(title).id,
+            fate,
+        };
+        laptop.linked_receipt(GRIZZLY, &receipt).unwrap();
+    }
+    let reason = |title: &str| here(title).reason.unwrap_or_default();
+    assert_eq!(
+        reason("Which runner?"),
+        "It was closed on grizzly, and no answer to it reached this desk."
+    );
+    assert_eq!(reason("FYI"), "Lou closed it on grizzly.");
+    assert_eq!(
+        reason("Gone"),
+        "It was dropped on grizzly before Lou saw it."
+    );
+    assert_eq!(
+        reason("Folded"),
+        "Lou combined it with another item on grizzly: what comes of that one answers it."
+    );
+}

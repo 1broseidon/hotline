@@ -75,3 +75,42 @@ async fn a_link_made_again_raises_the_card_for_that_desks_senders_without_a_rest
         "the item is held on grizzly with no card"
     );
 }
+
+// ---------------------------------------------------------------------------
+// F6: the switch and unlink take the door's lock
+// ---------------------------------------------------------------------------
+
+/// An item at the door when the person turns messages off, or the link
+/// ends, is settled first: the switch and the unlink wait for the door, so
+/// nothing checked before them lands after them.
+#[tokio::test]
+async fn turning_messages_off_and_unlinking_wait_for_an_item_at_the_door() {
+    let (_laptop, grizzly) = pair("door-lock");
+    let door = grizzly.linked_door.lock().await;
+    let switching = {
+        let grizzly = grizzly.clone();
+        tokio::spawn(async move { grizzly.take_messages(LAPTOP, false).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !grizzly.paused_link(LAPTOP),
+        "the switch waits while an item is at the door"
+    );
+    drop(door);
+    switching.await.unwrap().unwrap();
+    assert!(grizzly.paused_link(LAPTOP));
+
+    let door = grizzly.linked_door.lock().await;
+    let ending = {
+        let grizzly = grizzly.clone();
+        tokio::spawn(async move { grizzly.unlinked(LAPTOP).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        linked::record(&grizzly.log, LAPTOP).is_some(),
+        "the unlink waits while an item is at the door"
+    );
+    drop(door);
+    ending.await.unwrap().unwrap();
+    assert!(linked::record(&grizzly.log, LAPTOP).is_none());
+}

@@ -500,8 +500,8 @@ impl RoomHandle for Desk {
         self.room.unlinked(desk_id).await
     }
 
-    fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
-        self.room.take_messages(desk_id, on)
+    async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+        self.room.take_messages(desk_id, on).await
     }
 
     async fn agent_auth_start(

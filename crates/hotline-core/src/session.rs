@@ -880,8 +880,10 @@ pub struct Room {
     held_awaited: Mutex<std::collections::HashSet<String>>,
     /// Held while a linked desk's item is checked at the door and kept, so
     /// the same item delivered twice at once is kept once and a desk's caps
-    /// are counted against what is kept (`inbox/across.rs`). Taken by
-    /// nothing else, and before every lock the `send` it runs takes:
+    /// are counted against what is kept (`inbox/across.rs`). Also taken by
+    /// the person's switch for a desk and by the link's end, so an item
+    /// checked at the door is settled before either; taken before every
+    /// lock the `send` it runs takes, and the end's own:
     /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`.
     linked_door: TokioMutex<()>,
     /// The linked desks whose waiting items and owed receipts a task is

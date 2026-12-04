@@ -367,6 +367,9 @@ impl Room {
     /// the person gave them here end too: a link made again later starts
     /// from nothing.
     pub(crate) async fn unlinked(self: &Arc<Self>, desk_id: &str) -> Result<(), String> {
+        // An item at the door is settled first, so none checked before the
+        // link ended is kept after it.
+        let door = self.linked_door.lock().await;
         let record = linked::record(&self.log, desk_id);
         // While the record is here the teammates of that desk still have
         // names, for the sentences their senders are told.
@@ -379,6 +382,7 @@ impl Room {
             linked::remove(&self.log, desk_id)?;
         }
         self.links.forget(desk_id);
+        drop(door);
         // Every lease a teammate of that desk was holding here — a
         // collaboration card's, a session grant's — ends, and its epoch goes
         // with it: one ended stays shut, so a link made again in this run of

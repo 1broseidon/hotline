@@ -890,12 +890,17 @@ impl Room {
 
     /// Turns taking items from `desk_id`'s teammates off or on. Off takes
     /// their cards down; what is held stays held, and every Always stays.
-    pub(crate) fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
-        linked::update(&self.log, desk_id, |record| {
-            let changed = record.paused == on;
-            record.paused = !on;
-            changed
-        })?;
+    /// An item at the door is settled before the switch moves, so none
+    /// checked before it lands after it.
+    pub(crate) async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+        {
+            let _door = self.linked_door.lock().await;
+            linked::update(&self.log, desk_id, |record| {
+                let changed = record.paused == on;
+                record.paused = !on;
+                changed
+            })?;
+        }
         if !on {
             self.settle_desk_collaboration(desk_id);
         }

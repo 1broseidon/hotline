@@ -33,6 +33,7 @@ mod lights;
 #[cfg(target_os = "macos")]
 mod notify;
 
+mod backup;
 mod browser;
 mod chat_window;
 mod desks;
@@ -505,6 +506,8 @@ fn start() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         notify::notify,
+        backup::backup_save_dialog,
+        backup::restore_backup,
         desks::desk_pair_link,
         desks::desk_pair_ssh,
         desks::desk_forget,
@@ -546,6 +549,8 @@ fn start() -> Result<(), String> {
     ]);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        backup::backup_save_dialog,
+        backup::restore_backup,
         desks::desk_pair_link,
         desks::desk_pair_ssh,
         desks::desk_forget,

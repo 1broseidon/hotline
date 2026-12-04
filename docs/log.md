@@ -97,10 +97,6 @@ said anything yet; listing threads reads the sidecars, not the streams.
 A pair is not offered to the search index yet: the index is over what
 teammates say to the user, and what is said in their own threads.
 
-Import copies a thread whose key names at least one teammate in this
-room — sidecar and stream, byte for byte. A thread that already exists
-here is left alone. A thread whose sides are both strangers is skipped.
-
 A label for a side the roster cannot resolve is written onto an existing
 sidecar. No sidecar, no invented one.
 
@@ -342,13 +338,6 @@ The clock that fires these is [sessions.md](sessions.md#the-scheduler);
 each job's firings are turns on its thread, `jobs/<id>.jsonl`, headed by the
 thread's link.
 
-Import reads the previous edition's `schedules.json` and appends each job
-for a teammate in this room as a `schedule` event, the same shape
-`schedule.create` writes. That file's `everyMs` is this event's `every`;
-a one-shot that never carried `when` uses `nextAt` for both. A job
-already present by id is left alone. A job whose teammate is not here
-is skipped.
-
 ## Open loops
 
 A teammate's open loops are `open_loop` lines on its own
@@ -377,8 +366,8 @@ with `status: "expired"`. A `subagent` line still `running` belongs to a
 run that died with that process, so it is superseded with `status:
 "cancelled"` on the tape and at the head of the run's own stream. Then the
 tape is compacted and the search index
-is synced, because the fold just rewrote files and a tape written by the
-importer or the previous edition has never been indexed here at all. The idle
+is synced, because the fold just rewrote files and a tape a restore put in
+place has never been indexed here at all. The idle
 chapter sweep and the scheduler's clock start on the same open; those are
 [sessions.md](sessions.md).
 

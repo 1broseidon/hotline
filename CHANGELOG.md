@@ -8,6 +8,20 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Backup, and `hotline backup` and `hotline restore` on a server:
+  one `.hotlinebackup` file of a desk's teammates, conversations, settings,
+  skills, schedules, tool and inbound sources and files, never its secrets,
+  pairings, links or identity; a restore that checks the whole file first,
+  saves the desk as it was, and keeps the desk's own secrets, devices and
+  links (`docs/backup.md`).
+
+### Removed
+
+- Settings › Import, its `room.import` wire command and the `hotline-import`
+  binary, which copied the previous edition's data directory.
+
 ## [0.50.3] - 2026-12-03
 
 The notes for the person using Hotline are in `docs/releases/0.50.3.md`,

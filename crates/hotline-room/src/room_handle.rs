@@ -567,10 +567,6 @@ pub trait RoomHandle: Send + Sync + 'static {
         provider_id: &str,
     ) -> Result<Vec<hotline_contract::CatalogModel>, String>;
 
-    /// Copies an existing Hotline data directory into this room. The source is
-    /// never written.
-    fn import(&self, from: &std::path::Path) -> Result<hotline_contract::Report, String>;
-
     /// What tools this teammate was given the last time it started.
     fn teammate_tools(&self, persona_id: &str) -> Option<hotline_contract::TeammateToolLedger>;
 

@@ -82,7 +82,7 @@ fn images_settings_and_status_have_additive_wire_shapes() {
 #[test]
 fn an_agent_event_is_stamped_with_where_it_came_from_additively() {
     // A tape written before posts were stamped reads, and writes back, as it
-    // was: the importer copies it unchanged and this is how it is read.
+    // was: a restore puts it back unchanged and this is how it is read.
     let old = json!({"kind":"agent","id":"a1","ts":1,"text":"hello"});
     let event: TranscriptEvent = serde_json::from_value(old.clone()).unwrap();
     assert!(matches!(

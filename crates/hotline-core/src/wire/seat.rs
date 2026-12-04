@@ -45,7 +45,11 @@ impl Seat {
         match self {
             // The federation commands speak for a linked desk, which only
             // the link's own authenticated channel can name.
-            Seat::Desk | Seat::Owner => !federation_command(command),
+            Seat::Desk => !federation_command(command),
+            // An owner has the desk's authority over its room, but a backup
+            // names a file on the desk's own disk and a restore restarts the
+            // desk: both are the desk's, or `hotline backup` on its computer.
+            Seat::Owner => !federation_command(command) && !backup_command(command),
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
             // human, credential or passkey card is a teammate waiting on
@@ -190,6 +194,9 @@ impl Seat {
     /// Why this seat may not run `command`, in words its person reads: for a
     /// card only the desk answers, where to answer it.
     pub(super) fn refusal(self, command: &Command) -> &'static str {
+        if backup_command(command) {
+            return BACKUP_AT_THE_DESK;
+        }
         if self != Seat::Phone {
             return "That seat may not run this command.";
         }
@@ -339,6 +346,17 @@ fn attaches_by_path(command: &Command) -> bool {
         }
         _ => false,
     }
+}
+
+/// What a seat away from the desk is told when it asks for a backup.
+pub(super) const BACKUP_AT_THE_DESK: &str = "Backups are made on the desk's own computer: in Hotline there, or with hotline backup and hotline restore.";
+
+/// A backup's commands, which name files on the desk's own disk.
+fn backup_command(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::BackupCreate { .. } | Command::BackupInspect { .. } | Command::BackupStatus {}
+    )
 }
 
 /// The commands only a linked desk sends.

@@ -692,14 +692,22 @@ pub(crate) async fn run(
             let log = log.clone();
             off_the_reactor(move || Ok(json!(chapters::list(&log, &persona_id)))).await
         }
-        Command::RoomImport { from } => {
-            let room = room.clone();
+        // The desk's own seat alone (`Seat::permits`): each names a path on
+        // the desk's disk.
+        Command::BackupCreate { path } => {
+            let log = log.clone();
             off_the_reactor(move || {
-                room.import(&home_expanded(&from))
-                    .map(|report| json!(report))
+                crate::backup::create(&log, std::path::Path::new(&path)).map(|made| json!(made))
             })
             .await
         }
+        Command::BackupInspect { path } => {
+            off_the_reactor(move || {
+                crate::backup::inspect(std::path::Path::new(&path)).map(|summary| json!(summary))
+            })
+            .await
+        }
+        Command::BackupStatus {} => Ok(json!(crate::backup::status(log.root()))),
         Command::ChapterStartFresh { persona_id } => room
             .start_fresh_chapter(&persona_id)
             .await
@@ -1143,39 +1151,4 @@ fn append(log: &Log, event: &Value) -> Result<(), String> {
     log.append(&StreamId::Room, event)
         .map(|_| ())
         .map_err(|error| format!("The room's stream could not be written: {error}."))
-}
-
-/// A path as a person types one: a leading `~/` is their home directory,
-/// because the window offers the previous edition's data directory spelled that
-/// way and does not know where home is.
-fn home_expanded(path: &str) -> std::path::PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => match std::env::var_os("HOME") {
-            Some(home) => std::path::PathBuf::from(home).join(rest),
-            None => std::path::PathBuf::from(path),
-        },
-        None => std::path::PathBuf::from(path),
-    }
-}
-
-#[cfg(test)]
-mod path_tests {
-    use super::home_expanded;
-
-    #[test]
-    fn a_tilde_is_the_home_directory_and_anything_else_is_itself() {
-        let home = std::env::var("HOME").unwrap();
-        assert_eq!(
-            home_expanded("~/.local/share/hotline"),
-            std::path::Path::new(&home).join(".local/share/hotline")
-        );
-        assert_eq!(
-            home_expanded("/var/hotline"),
-            std::path::PathBuf::from("/var/hotline")
-        );
-        assert_eq!(
-            home_expanded("~hotline"),
-            std::path::PathBuf::from("~hotline")
-        );
-    }
 }

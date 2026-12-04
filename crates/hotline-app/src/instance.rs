@@ -24,7 +24,7 @@
 //! (`HOTLINE_DATA_DIR`) is another room and runs beside this one. `make dev`
 //! points a checkout at its own `.hotline-dev`, so it runs next to the
 //! installed app without skipping the lock. The lock itself is core's
-//! `RoomLock`, the same one `hotline serve` and `hotline-import` take.
+//! `RoomLock`, the same one `hotline serve` and `hotline restore` take.
 
 use hotline_core::room_lock::RoomLock;
 use std::fs;

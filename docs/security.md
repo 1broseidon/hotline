@@ -2083,6 +2083,7 @@ extend; when a change adds a boundary, it adds a row.
 | ChatGPT and Copilot sign-ins migrate to the vault without signing out; failed writes preserve plaintext; deletion removes chunks; concurrent refresh spends a token once; missing sign-ins never start device flow | `providers/rig_login/tests.rs` `rig_login_a_0_42_copilot_dir_migrates_to_copilot_json_and_stays_signed_in`, `rig_login_a_failed_copilot_write_keeps_the_0_42_files`, `rig_login_a_0_42_chatgpt_auth_json_keeps_its_tokens`, `rig_login_two_clients_refreshing_at_once_spend_the_refresh_token_once`; `providers/rig_login/tests/vault.rs` `rig_vault_plaintext_auth_becomes_a_reference_on_first_read`, `rig_vault_keychain_failure_keeps_plaintext_and_asks_to_unlock`, `rig_vault_delete_removes_every_chunk`, `rig_vault_abandon_removes_copilot_chunks_and_reference`, `rig_vault_0_42_copilot_migrates_straight_into_the_keychain`, `rig_vault_s1_plaintext_copilot_migrates_into_the_keychain`, `rig_vault_failed_legacy_copilot_migration_keeps_both_files`; `tests/rig_upgrade.rs` `rig_upgrade_a_042_profile_keeps_both_signins_and_leaves_no_plaintext_tokens`; `tests/desk/logins.rs` `rig_vault_deleting_a_login_over_the_wire_removes_its_chunks`; `vault.rs` `a_copilot_login_begins_with_no_record`; `driver/rig/tests.rs` `a_chatgpt_turn_without_a_login_refuses_instead_of_starting_one`, `a_copilot_turn_without_a_login_refuses_instead_of_starting_one` | file-permission failure: Unix; native macOS keychain: manual before release |
 | Workspace reach keeps another project's `.env` out of the read tool and the shell, over the wire, and the ledger says what is offered | `tests/desk/workspace.rs` `workspace_reach_keeps_another_projects_env_out_of_the_tools` | Linux with bubblewrap |
 | Extra folders: granted and checked over the real wire, every refusal leaving the record as it was; in a real Hotline Agent turn a read-only folder is read and not changed, a writable one is changed, a path outside every grant and a link out of a folder are refused, and the confined shell is held the same way; narrowing or removing them over the wire is in force at the next tool call; a teammate without the field reaches none; a folder swapped for a link after it was granted opens nothing; a revoked handle refuses its folders; Seatbelt and bubblewrap grant each folder with its mode; Hotline's ACP callbacks honour the grants and a harness that takes `additionalDirectories` is handed them; a computer mounts them `:ro` unless writable, cannot have them covered by a declared mount, and is made again when the set changes; the preamble names them and who enforces them | `tests/folders.rs` `granted_folders_hold_the_real_tools_and_a_change_takes_them_back`, `a_folder_that_cannot_be_granted_is_refused_and_changes_nothing`; `hotline-tools/src/workspace/tests.rs` `a_granted_folder_is_read_by_absolute_path_and_changed_only_when_writable`, `a_path_outside_every_grant_or_out_through_a_link_is_refused`, `a_folder_swapped_for_a_link_or_never_granted_opens_nothing`, `a_revoked_handle_refuses_its_folders_too`, `whole_machine_reach_keeps_no_folder_wall`; `hotline-tools/src/shell/macos.rs` `granted_folders_are_in_the_profile_with_their_modes`, `granted_folders_are_open_to_the_shell_as_granted`; `hotline-tools/src/shell/linux.rs` `granted_folders_are_bound_with_their_modes_before_the_workspace`, `granted_folders_are_open_to_the_shell_as_granted`; `driver/acp/tests/session_new.rs` `acp_callbacks_honour_granted_folders`, `session_new_hands_the_granted_folders_to_a_harness_that_takes_them`; `computer/tests.rs` `granted_folders_are_mounted_read_only_unless_writable_and_cannot_be_covered`, `a_computer_made_with_other_folders_is_made_again`; `session/tests/preamble.rs` `the_preamble_names_the_granted_folders_and_who_enforces_them` | the shell rows: a Mac, or Linux with bubblewrap |
+| A backup carries no secret, pairing, link or identity, and a restore keeps this desk's; a hostile archive is refused before the room is touched; a backup made while turns write is one moment; a restore cut short finishes at the next start and is undone by its own safety backup; only the desk's own seat makes or reads a backup | `backup/tests.rs` `a_backup_carries_no_secret_pairing_or_identity`, `a_forged_archive_cannot_bring_links_or_credentials`, `a_hostile_archive_is_refused_and_changes_nothing`, `a_backup_made_while_turns_write_is_one_moment`, `a_restore_cut_short_finishes_at_the_next_start`, `a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it_up_first`; `wire/tests/backups.rs` `backups_are_the_desks_own_seat_alone`, `backups_through_the_real_handler_answer_the_desk_and_refuse_every_other_seat` | — |
 | Workspace tools refuse parent paths and a path outside the wall; machine reach resolves them; the overflow directory is the one read outside | `hotline-tools/src/workspace/tests.rs` `parent_paths_are_rejected`, `reaching_the_machine_resolves_absolute_paths_and_parents`, `workspace_reach_can_read_the_teammates_overflow_directory`, `machine_reach_ignores_the_overflow_root` | — |
 | A teammate draws only its own face: `make_face` writes its picture through the policy lock, refuses an unknown style, part, variant or slot and any colour but a `#rrggbb`, refuses over a picture the person chose, and is offered to neither a subagent run nor a voice front, on both drivers | `tests/mcp/faces.rs` `hotline_agent_makes_and_changes_its_own_face`, `an_acp_child_makes_and_changes_its_own_face`; `session/avatar/tests.rs` `only_the_teammates_own_threads_make_its_face`, `make_face_refuses_unknown_names_bad_colours_and_the_persons_choice` | — |
 | A revoked workspace handle refuses reads and writes | `hotline-tools/src/workspace/tests.rs` `a_revoked_workspace_handle_refuses_reads_and_writes` | — |
@@ -3427,6 +3428,32 @@ seat reaches it, only the main window's own commands.
   budget, so a public address needs edge rate rules. The address itself is in
   every paired phone and is not a secret.
 
+
+## Backups and restore
+
+- **Default and grant source:** no new teammate capability. A backup is made
+  and a restore started only by the person: Settings › Backup on this
+  computer's desk, or `hotline backup` and `hotline restore` as the account
+  the desk runs as.
+- **Enforcement:** `backup.create`, `backup.inspect` and `backup.status` are
+  refused for every seat but the desk's own (`Seat::permits`), owners'
+  devices included, because each names a file on the desk's disk; there is
+  no restore command on the wire, only the main window's shell command and
+  the CLI. A backup is an allowlist of the room's parts and leaves out the
+  vault, the file store, Remote's identities and devices, the desk browser's
+  storage, `credential`, `desk_link` and cookie records, and tool sources'
+  launch values; a restore drops those records from an archive again and
+  keeps this desk's. Every archive is checked whole before the room is
+  touched (format and version, plain files only, names, duplicates, size and
+  ratio limits, every size and SHA-256 against its manifest).
+- **Tests:** the regression-matrix row above.
+- **Residual risk:** the file is not encrypted: it holds conversations and
+  files, including anything secret a person pasted into one, and a workspace
+  file a teammate saved a key in. Its integrity is checked against its own
+  manifest, not its author, so a changed backup can bring teammates, skills
+  and tool sources that start programs; the restore names those programs
+  before the person says yes. [backup.md](backup.md) has the format, the
+  rules and the threats.
 
 ## Desktop clients and owner parity (BRO-145)
 

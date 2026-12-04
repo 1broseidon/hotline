@@ -478,10 +478,6 @@ impl RoomHandle for CoreHandle {
         Err("catalogues are unavailable in this wire test".to_string())
     }
 
-    fn import(&self, _from: &std::path::Path) -> Result<crate::contract::Report, String> {
-        Err("import is unavailable in this wire test".to_string())
-    }
-
     fn teammate_tools(&self, persona_id: &str) -> Option<crate::contract::TeammateToolLedger> {
         self.room.teammate_tools(persona_id)
     }
@@ -973,10 +969,6 @@ impl RoomHandle for Quiet {
         ))
     }
 
-    fn import(&self, _from: &std::path::Path) -> Result<crate::contract::Report, String> {
-        Ok(crate::contract::Report::default())
-    }
-
     fn teammate_tools(&self, _persona_id: &str) -> Option<crate::contract::TeammateToolLedger> {
         None
     }
@@ -1328,6 +1320,7 @@ async fn a_slow_read_answers_after_the_writes_behind_it_which_keep_their_order()
 
 mod asides;
 mod asks;
+mod backups;
 mod browser_drive;
 mod capabilities;
 mod capture;

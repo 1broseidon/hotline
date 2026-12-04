@@ -681,6 +681,15 @@ impl Log {
         Ok(())
     }
 
+    /// Runs `still` while no append and no compaction can land on any stream
+    /// of this log, so files it reads under the data directory are each as one
+    /// moment left them, and agree with each other. A backup copies the
+    /// streams in here; anything slower than a copy stalls every writer.
+    pub fn hold_still<T>(&self, still: impl FnOnce(&Path) -> T) -> T {
+        let _writer = self.lock_cache();
+        still(&self.root)
+    }
+
     /// The core alone migrates credential-bearing settings. Replace the room
     /// with its fold so superseded MCP arguments cannot remain in history.
     /// The callback must durably protect values before returning references.

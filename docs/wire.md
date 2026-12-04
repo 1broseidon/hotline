@@ -200,7 +200,9 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `search.thread` | `{personaId, query, limit?}` | `{hits, truncated}` |
 | `search.all` | `{query, limit?}` | `{hits, truncated}` |
 | `chapter.list` | `{personaId}` | chapter summaries, newest first |
-| `room.import` | `{from}` | an import `Report` |
+| `backup.create` | `{path}` | `BackupMade`; the desk seat only ([backup.md](backup.md)) |
+| `backup.inspect` | `{path}` | `BackupSummary`; the desk seat only |
+| `backup.status` | `{}` | `BackupStatus`; the desk seat only |
 | `chapter.start_fresh` | `{personaId}` | the chapter that closed, with its note |
 | `chapter.resume` | `{personaId}` | the chapter that reopened, with the earlier note |
 | `teammate.tools` | `{personaId}` | a `TeammateToolLedger`, or JSON `null` |
@@ -985,18 +987,14 @@ version's peer turn, is gone.) A message's `receipt` is `sent` when it enters th
 `read` once the recipient's session has proved a turn on it; nothing ever
 un-reads a message.
 
-`room.import`'s `from` is a path to an existing Hotline data directory. The
-source is never written. `Report` is `{teammates, tapes, threads,
-schedules, settings, keys, skipped: [{item, reason}], notes: [{item,
-reason}]}`. `skipped` is left behind (a setting this Hotline does not have, a
-teammate already in the roster, a thread whose sides are both strangers, a
-job whose teammate is not here, a teammate that lives on another desk);
-`notes` is imported with a caveat (a backend this registry has no
-counterpart for, an MCP server this tree cannot read, a workspace that
-still lives under the old data directory) or a rebuildable piece that
-failed (the search index will catch up on the next start). A
-`store.sqlite` that exists but cannot be read is an error, not a report
-of zeros.
+`backup.create`, `backup.inspect` and `backup.status` answer only the desk's
+own seat: an owner's device, a companion and a linked desk are refused,
+because each names a file on the desk's disk. `backup.create`'s `path`
+ends in `.hotlinebackup` and is replaced if it exists; `backup.inspect`
+reads the whole file and checks it before it answers, writing nothing.
+There is no restore command: the app's window restores through its shell,
+which restarts the desk, and a server restores with `hotline restore`
+while the desk is stopped ([backup.md](backup.md)).
 
 `teammate.tools` is what tools this teammate was given the last time it
 started, where they came from, and — for anything absent — why. JSON `null`

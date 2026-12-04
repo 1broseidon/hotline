@@ -18,6 +18,8 @@
 mod update;
 
 #[cfg(unix)]
+mod backup;
+#[cfg(unix)]
 mod door;
 #[cfg(unix)]
 mod remote;
@@ -45,6 +47,8 @@ usage:
   hotline links [--data <dir>]
   hotline unlink <desk-id> [--data <dir>]
   hotline wire <command> [--data <dir>] < params.json
+  hotline backup [<file>] [--data <dir>]
+  hotline restore <file> [--yes] [--data <dir>]
 
 `--data` defaults to HOTLINE_DATA_DIR, then the platform's data directory. With
 neither, and no desk running in that directory, status, pair, devices, revoke,
@@ -52,7 +56,12 @@ links, unlink and wire use the room of the hotline service on this machine.
 `wire` reads the command's params as JSON on stdin, never from arguments,
 so a secret in them does not reach shell history or the process list.
 `--capabilities` is remembered in serve.json in the data directory; without it,
-a server runs what it ran last, and agents,relay the first time.";
+a server runs what it ran last, and agents,relay the first time.
+`backup` writes one .hotlinebackup file of the desk's teammates, conversations
+and settings, never its secrets; a running desk writes it itself. `restore`
+needs the desk stopped, asks before replacing anything unless given --yes,
+and first saves the desk as it was under backups/ in its data directory.
+Run both as the account the desk runs as.";
 
 /// The desk with no window is a Unix service: it stops on SIGTERM and keeps
 /// its files owner-only. On Windows, the Hotline app is the desk.
@@ -204,6 +213,14 @@ fn main() -> ExitCode {
         "revoke" if args.len() == 1 => remote::revoke(&room(), &args[0]),
         "links" if args.is_empty() => remote::links(&room()),
         "unlink" if args.len() == 1 => remote::unlink(&room(), &args[0]),
+        "backup" if args.len() <= 1 => backup::backup(&room(), args.first().map(String::as_str)),
+        "restore" => {
+            let yes = take_flag(&mut args, "--yes");
+            match args.as_slice() {
+                [file] => backup::restore(&room(), file, yes),
+                _ => usage("restore takes one backup file"),
+            }
+        }
         "status" if args.is_empty() => door::status(&room()),
         "wire" if args.len() == 1 => door::wire(&room(), &args[0]),
         "help" | "--help" | "-h" => {

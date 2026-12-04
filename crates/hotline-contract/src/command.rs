@@ -822,10 +822,18 @@ pub enum Command {
     },
     #[serde(rename = "chapter.list")]
     ChapterList { persona_id: String },
-    /// Copies an existing Hotline data directory into this room. The source is
-    /// never written.
-    #[serde(rename = "room.import")]
-    RoomImport { from: String },
+    /// Writes a backup of this desk to `path`, a file on the desk's own disk
+    /// that must not exist yet. The desk's own seat alone: secrets, pairings,
+    /// links and the desk's identity are never in it (`docs/backup.md`).
+    #[serde(rename = "backup.create")]
+    BackupCreate { path: String },
+    /// Reads and checks the backup at `path` whole, and says what it holds.
+    /// Nothing is written.
+    #[serde(rename = "backup.inspect")]
+    BackupInspect { path: String },
+    /// When this desk last made a backup, and its last restore.
+    #[serde(rename = "backup.status")]
+    BackupStatus {},
     /// Closes the teammate's open chapter now, and answers with the chapter it
     /// closed — its title and its note, which the summariser has written by
     /// the time this returns.

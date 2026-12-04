@@ -159,10 +159,11 @@ there is one writer per stream, one fold, one subscription and one shipping
 mechanism.
 
 Tapes keep today's event shape and file layout (`transcripts/<id>/<epoch>.jsonl`),
-so importing an existing Hotline data directory copies them unchanged. The
-importer reads a data directory the shipping Hotline is still using and never
-writes into it: George runs the old app daily until Phase 1 replaces it, and
-this tree becomes the `hotline` repository when it does.
+so a tape the previous edition wrote reads here unchanged. Its importer, which
+read that edition's data directory, was removed in 0.51 with its Settings page;
+moving a desk is a backup and a restore ([backup.md](backup.md)), which copy
+tapes byte for byte and never carry a secret, a pairing, a link or the desk's
+identity.
 
 The log owns a shared in-memory fold under its writer lock. The room stays
 resident; other streams share a least-recently-read cache of at most 64 streams

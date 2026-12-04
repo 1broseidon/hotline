@@ -186,9 +186,8 @@ impl Room {
     /// A permission or human-action card left open by the last process is a
     /// button nobody is behind, so it is expired, a thread it left live is
     /// moved by its kind's restart policy, and the stream compacted; then the
-    /// index is synced, because the fold just rewrote files and a tape written
-    /// by the importer or the previous edition has never been indexed here at
-    /// all.
+    /// index is synced, because the fold just rewrote files and a tape a
+    /// restore put in place has never been indexed here at all.
     ///
     /// Threads are settled with the tapes. A card raised inside a peer turn is
     /// written to the thread and nowhere else, and the resolver behind it only

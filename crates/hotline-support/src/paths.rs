@@ -107,8 +107,7 @@ fn managed_path(directory: &Path, logical: &str, suffix: &str) -> PathBuf {
 /// The room's own stream: the roster, the settings, and everything else the
 /// room remembers. One file and no epochs — only a tape is shipped by segment,
 /// so only a tape needs them. It replaces the previous edition's `store.sqlite`
-/// and `settings.json`, which the importer will read from a directory it is
-/// given rather than from here.
+/// and `settings.json`.
 pub fn room_path(root: &Path) -> PathBuf {
     root.join("room.jsonl")
 }

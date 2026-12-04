@@ -1653,9 +1653,10 @@ impl Room {
             .filter(|item| {
                 item.state == InboxState::Closed || item.crossing == Some(InboxCrossing::In)
             });
-        crate::room::roster(&self.log)
-            .iter()
-            .flat_map(|persona| kept::of(&self.log, &persona.id))
+        // Deleted teammates' inboxes too: what closed there is spent.
+        crate::paths::local_inboxes(self.log.root())
+            .into_iter()
+            .flat_map(|persona| kept::of(&self.log, &persona))
             .filter(|item| !item.held || item.state == InboxState::Closed)
             .chain(kept_for_links)
             .map(|item| held_key(&item.id))

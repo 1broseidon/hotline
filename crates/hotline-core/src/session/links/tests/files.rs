@@ -1160,13 +1160,12 @@ async fn shield_s4_a_later_file_that_cannot_land_takes_the_earlier_ones_back() {
     assert_eq!(held_under(&grizzly, &item.id), None);
 }
 
-/// S5. The receiver is deleted while a fetch waits for its channel. Nothing
-/// closes the item (no card is up for it, and every pass reads the roster,
-/// which no longer names Lou): it stays open and `fetching` in a dead
-/// inbox, its pieces stay on disk, the start's sweep does not count them
-/// spent, and the sending desk is never told.
+/// S5 (Shield), B3. The receiver is deleted while a fetch waits for its
+/// channel: the item closes as dropped, its piece is let go of, the start's
+/// sweep counts it spent, nothing more is fetched, and the laptop is told
+/// once the channel is back, though Lou is no longer on the roster.
 #[tokio::test]
-async fn shield_s5_a_receiver_deleted_mid_fetch_leaves_its_pieces_and_tells_nobody() {
+async fn a_receiver_deleted_mid_fetch_drops_the_item_lets_its_pieces_go_and_tells_the_sender() {
     let (laptop, grizzly) = pair("shield-s5");
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let fetches = Arc::new(Fetches::default());
@@ -1190,29 +1189,54 @@ async fn shield_s5_a_receiver_deleted_mid_fetch_leaves_its_pieces_and_tells_nobo
         .unwrap();
     grizzly.forget("lou");
     assert!(grizzly.persona("lou").is_err());
+    let item = only_item(&grizzly);
+    assert_eq!(item.state, InboxState::Closed);
+    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert_eq!(held_under(&grizzly, &id), None, "its piece is let go of");
+    assert!(
+        grizzly.inbox_spent_keys().contains(&format!("inbox-{id}")),
+        "and the start's sweep counts it spent"
+    );
 
     let again = Arc::new(Fetches::default());
     let _channel = open_watching(&laptop, &grizzly, &again);
     grizzly.forward_to(LAPTOP);
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    until("the laptop is told", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    assert_eq!(sent_there(&laptop)[0].outcome, Some(InboxOutcome::Dropped));
     assert_eq!(again.asked().len(), 0, "nothing more is fetched");
-    let item = only_item(&grizzly);
-    assert!(
-        item.fetching && item.held && item.state != InboxState::Closed,
-        "still open and fetching: {item:?}"
-    );
-    assert_eq!(
-        held_under(&grizzly, &id),
-        Some(vec!["0".into()]),
-        "its piece is still on disk"
-    );
-    assert!(
-        !grizzly.inbox_spent_keys().contains(&format!("inbox-{id}")),
-        "and the start's sweep leaves it"
-    );
+}
+
+/// B3. A deleted teammate's held item from a linked desk, and one already
+/// in its inbox, close too, and each desk hears it.
+#[tokio::test]
+async fn deleting_a_teammate_closes_what_linked_desks_sent_it_and_tells_them() {
+    let (laptop, grizzly) = pair("files-deleted-held");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_files(&laptop, "Held", &[a_file("deleted-held", b"figures")]).await;
+    until("the card", || cards(&grizzly, "lou").len() == 1).await;
+    grizzly.invalidate("lou").unwrap();
+    grizzly
+        .log
+        .append(
+            &StreamId::Room,
+            &json!({"kind": "persona", "id": "lou", "deleted": true}),
+        )
+        .unwrap();
+    grizzly.forget("lou");
+    assert_eq!(only_item(&grizzly).state, InboxState::Closed);
+    until("the laptop is told", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
     let sent = sent_there(&laptop).remove(0);
-    println!("S5 the laptop's copy: {:?} {:?}", sent.state, sent.crossing);
-    assert_ne!(sent.state, InboxState::Closed, "the laptop is not told");
+    assert_eq!(sent.outcome, Some(InboxOutcome::Dropped));
+    until("the laptop lets its files go", || {
+        held_under(&laptop, &sent.id).is_none()
+    })
+    .await;
 }
 
 /// S6. Names. `landing_name` takes out control characters, separators and

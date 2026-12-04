@@ -303,9 +303,10 @@ impl Room {
 
     /// Sends `desk_id` each receipt it is owed for the items it sent here.
     /// False when the channel could not carry one.
+    /// Deleted teammates' inboxes too: an item closed by a deletion is owed.
     async fn send_receipts(&self, desk_id: &str) -> bool {
-        for persona in crate::room::roster(&self.log) {
-            for item in kept::of(&self.log, &persona.id) {
+        for persona in crate::paths::local_inboxes(self.log.root()) {
+            for item in kept::of(&self.log, &persona) {
                 if !from_desk(&item, desk_id) || !owed(fate_of(&item), item.far_told) {
                     continue;
                 }
@@ -324,7 +325,7 @@ impl Room {
                     .await
                 {
                     Ok(_) | Err(CallError::Refused(_)) => {
-                        self.change_item(&persona.id, &item.id, |kept| {
+                        self.change_item(&persona, &item.id, |kept| {
                             kept.far_told = Some(fate);
                             true
                         });
@@ -989,6 +990,39 @@ impl Room {
     /// Whether the person turned off taking items from `desk_id` here.
     pub(in crate::session) fn paused_link(&self, desk_id: &str) -> bool {
         linked::record(&self.log, desk_id).is_some_and(|record| record.paused)
+    }
+
+    /// A teammate here was deleted: every open item linked desks sent it,
+    /// held, fetching or in its inbox, closes as dropped, what was fetched
+    /// for it is let go of, and each desk is owed its receipt.
+    pub(in crate::session) fn close_linked_items_of(&self, persona_id: &str) {
+        let mut desks = Vec::new();
+        for item in kept::of(&self.log, persona_id) {
+            let Some((desk, _)) = linked::split(&item.from) else {
+                continue;
+            };
+            if item.far_id.is_none() || item.state == InboxState::Closed {
+                continue;
+            }
+            self.close_item(
+                persona_id,
+                &item.id,
+                InboxOutcome::Dropped,
+                Some("Its receiver was deleted from this desk.".into()),
+            );
+            self.let_go_of_files(&item.id);
+            if item.held {
+                self.held_expired(&item);
+            }
+            if !desks.iter().any(|known| known == desk) {
+                desks.push(desk.to_string());
+            }
+        }
+        if let Some(room) = self.this() {
+            for desk in desks {
+                room.forward_to(&desk);
+            }
+        }
     }
 
     /// The link with `desk_id` ended: every item this desk kept for its

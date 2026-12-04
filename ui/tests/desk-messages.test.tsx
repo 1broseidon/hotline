@@ -84,3 +84,11 @@ test("an Always held by a teammate on a linked desk names it by its desk, and sa
 	expect(linkedTeammateName("other-desk/lou", links)).toBeUndefined();
 	expect(linkedTeammateName("lou", links)).toBeUndefined();
 });
+
+test("a link this desk does not dial says the other desk is asleep, not that this one is reconnecting", async () => {
+	const { linkWords } = await import("../src/deskLinks");
+	const link = { deskId: "grizzly", name: "grizzly", dials: false, state: "offline", teammates: [], takesMessages: true } as unknown as Parameters<typeof linkWords>[0];
+	expect(linkWords(link)).toBe("Linked, asleep");
+	expect(linkWords({ ...link, dials: true })).toBe("Linked, reconnecting…");
+	expect(linkWords({ ...link, state: "connected" })).toBe("Teammates linked");
+});

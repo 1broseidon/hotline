@@ -116,5 +116,8 @@ export function linkedTeammateName(id: string, links: readonly DeskLink[]): stri
 /** How a link is doing, in a few words for a menu or a row. */
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";
-	return link.error ? `Linked, can't reach it: ${link.error}` : "Linked, reconnecting…";
+	if (link.error) return `Linked, can't reach it: ${link.error}`;
+	// The desk that made the link dials it again; the other only waits to be dialled, so "reconnecting"
+	// would say it was trying. Asleep is the word a sending teammate is told for the same state.
+	return link.dials ? "Linked, reconnecting…" : "Linked, asleep";
 }

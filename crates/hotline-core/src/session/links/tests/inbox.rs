@@ -1052,7 +1052,7 @@ async fn a_stop_by_the_person_there_closes_its_own_item_and_sets_no_brake_here()
             .reason
             .as_deref()
             .unwrap()
-            .contains("The person on grizzly stopped")
+            .contains("grizzly reports that the person there stopped")
     );
     assert_ne!(after[1].state, InboxState::Closed, "only its own item");
     assert_eq!(laptop.brake(&key), brake);

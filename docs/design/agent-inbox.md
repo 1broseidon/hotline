@@ -779,8 +779,9 @@ in a stage after text).
   once. The sending desk words each in its own sentences, naming the desk
   once ("It was closed on grizzly, and no answer to it reached this
   desk."); the other desk's free text is never shown as Hotline's.
-  `stopped` is that desk's report of its own person's Stop: it closes the
-  one item and touches no brake here.
+  `declined` and `stopped` are said as that desk's report of its own
+  person ("grizzly reports that the person there declined it: Lou never saw
+  it."); `stopped` closes the one item and touches no brake here.
   `expired`, and `closed` for an item that wanted something, also send its
   sender Hotline's notice (`notice: expired`, a reply to it that wants
   nothing), as an expiry at home does, so a work thread, job or quiet turn

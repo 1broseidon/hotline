@@ -849,7 +849,7 @@ impl Room {
             }
             LinkedFate::Declined => close(
                 InboxOutcome::Dropped,
-                format!("The person on {desk} declined it: {to} never saw it."),
+                format!("{desk} reports that the person there declined it: {to} never saw it."),
             ),
             LinkedFate::Dropped => close(
                 InboxOutcome::Dropped,
@@ -878,7 +878,7 @@ impl Room {
             LinkedFate::Stopped => close(
                 InboxOutcome::Dropped,
                 format!(
-                    "The person on {desk} stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
+                    "{desk} reports that the person there stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
                 ),
             ),
         };

@@ -397,3 +397,42 @@ async fn a_closed_dropped_or_combined_receipt_names_the_desk_once_and_blames_nob
         "Lou combined it with another item on grizzly: what comes of that one answers it."
     );
 }
+
+/// The person's no and the person's Stop on the other desk are that desk's
+/// report, and said as one.
+#[tokio::test]
+async fn a_decline_or_a_stop_there_is_told_as_that_desks_report() {
+    let (laptop, grizzly) = pair("report-words");
+    let _channel = Channel::open(&laptop, &grizzly);
+    for title in ["Asked", "Worked"] {
+        send_to(&laptop, "clementine", "Lou on grizzly", title)
+            .await
+            .unwrap();
+    }
+    let here = |title: &str| {
+        sent_there(&laptop)
+            .into_iter()
+            .find(|item| item.title == title)
+            .unwrap()
+    };
+    for (title, fate) in [
+        ("Asked", LinkedFate::Declined),
+        ("Worked", LinkedFate::Stopped),
+    ] {
+        let receipt = LinkedReceipt {
+            id: here(title).id,
+            fate,
+        };
+        laptop.linked_receipt(GRIZZLY, &receipt).unwrap();
+    }
+    assert_eq!(
+        here("Asked").reason.as_deref(),
+        Some("grizzly reports that the person there declined it: Lou never saw it.")
+    );
+    assert_eq!(
+        here("Worked").reason.as_deref(),
+        Some(
+            "grizzly reports that the person there stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
+        )
+    );
+}

@@ -3,6 +3,7 @@
 //! (`reviews/cross-desk-inbox-*-2026-12-03.md`), each pinned by a test.
 
 use super::*;
+use crate::contract::InboxWants;
 use std::time::Duration;
 
 /// Whether `condition` holds within `patience`, looking every 10 ms: for a
@@ -549,4 +550,42 @@ async fn an_answer_or_result_naming_an_item_still_waiting_here_meets_the_card() 
             .iter()
             .all(|item| item.state != InboxState::Closed)
     );
+}
+
+// ---------------------------------------------------------------------------
+// The notices' words for an item sent for the person
+// ---------------------------------------------------------------------------
+
+/// A `closed` receipt for an item sent for something the person asked tells
+/// its sender, in Hotline's notice, to tell the person that no answer
+/// reached this desk, never that the teammate there failed to answer.
+#[tokio::test]
+async fn a_closed_receipt_for_an_item_sent_for_the_person_tells_its_sender_to_tell_them() {
+    let (laptop, grizzly) = pair("closed-for-person");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Which runner?")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    laptop.change_item(LOU_THERE, &item.id, |kept| {
+        kept.for_person = true;
+        true
+    });
+    let receipt = LinkedReceipt {
+        id: item.id.clone(),
+        fate: LinkedFate::Closed,
+    };
+    laptop.linked_receipt(GRIZZLY, &receipt).unwrap();
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let body = &notices[0].body;
+    assert_eq!(notices[0].wants, InboxWants::Nothing);
+    assert!(
+        body.ends_with(
+            "You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that no answer to it reached this desk."
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("never answered"), "{body}");
+    assert!(!body.contains("only if it is theirs to know"), "{body}");
 }

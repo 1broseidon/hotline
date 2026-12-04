@@ -105,14 +105,40 @@ export function collaborationAsk(event: Extract<TranscriptEvent, { kind: "permis
 	return { heading, body: rest.join("\n\n"), ...(event.teammateAsk !== undefined ? { ask: event.teammateAsk } : {}) };
 }
 
-/** What a reader never sees though a model reads it, as the desk's `fence::unseen` lists it. */
-const UNSEEN =
-	/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFFA0\uFEFF\uFFF9-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E007F}]/gu;
+/** The code points a reader never sees though a model reads them, first and last of each run, as the desk's `fence::unseen` lists them. */
+const UNSEEN: readonly (readonly [number, number])[] = [
+	[0x00ad, 0x00ad],
+	[0x034f, 0x034f],
+	[0x061c, 0x061c],
+	[0x115f, 0x1160],
+	[0x17b4, 0x17b5],
+	[0x180e, 0x180e],
+	[0x200b, 0x200f],
+	[0x202a, 0x202e],
+	[0x2060, 0x206f],
+	[0x2800, 0x2800],
+	[0x3164, 0x3164],
+	[0xffa0, 0xffa0],
+	[0xfeff, 0xfeff],
+	[0xfff9, 0xfffb],
+	[0x1bca0, 0x1bca3],
+	[0x1d173, 0x1d17a],
+	[0xe0000, 0xe007f],
+];
 
-/** Whether a character is a variation selector, as the desk's `fence::variation_selector` lists them: a title drops them. */
-function variationSelector(character: string): boolean {
+/** The variation selectors, as the desk's `fence::variation_selector` lists them: a title drops them. */
+const VARIATION_SELECTORS: readonly (readonly [number, number])[] = [
+	[0x180b, 0x180d],
+	[0x180f, 0x180f],
+	[0xfe00, 0xfe0f],
+	[0xe0100, 0xe01ef],
+];
+
+/** Whether a title keeps this character: none a reader never sees, and no variation selector. */
+function kept(character: string): boolean {
 	const code = character.codePointAt(0) ?? 0;
-	return (code >= 0x180b && code <= 0x180d) || code === 0x180f || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef);
+	const within = ([first, last]: readonly [number, number]) => code >= first && code <= last;
+	return !UNSEEN.some(within) && !VARIATION_SELECTORS.some(within);
 }
 
 /** How much of an ask's title the person is shown. */
@@ -128,9 +154,8 @@ const TITLE_MOST = 120;
  */
 export function plainTitle(text: string, most: number = TITLE_MOST): string {
 	const line = [...text]
-		.filter((character) => !variationSelector(character))
+		.filter(kept)
 		.join("")
-		.replace(UNSEEN, "")
 		.replace(/\p{Cc}/gu, " ")
 		.split(/\s+/u)
 		.filter((word) => word !== "")

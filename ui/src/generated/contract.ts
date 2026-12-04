@@ -1322,10 +1322,11 @@ wakes?: number, createdAt: number, };
 /**
  * How far an item sent to a teammate on a linked desk has got: `waiting`
  * on this desk until that desk answers (it is away, or has not yet),
- * `held` there for the person's first-contact card, or `in` that
+ * `held` there for the person's first-contact card, `fetching` once let
+ * in there while that desk fetches its files from this one, or `in` that
  * teammate's inbox. What comes of it after is the item's own state here.
  */
-export type InboxCrossing = "waiting" | "held" | "in";
+export type InboxCrossing = "waiting" | "held" | "fetching" | "in";
 
 /**
  * One item, as it is kept on its receiver's own stream (`inbox/<id>`),
@@ -1414,15 +1415,24 @@ work?: ThreadId,
 request?: string, 
 /**
  * Kept, but not yet the receiver's: it waits for the person's
- * first-contact card between these two teammates.
+ * first-contact card between these two teammates, or, from a linked
+ * desk, it was let in and its files are being fetched (`fetching`).
  */
 held?: boolean, 
 /**
  * The files a held item carries, by name, kept on the desk until the
  * card lets it in; then they land in the receiver's working directory
- * and `body` says where.
+ * and `body` says where. On an item kept for a teammate on a linked
+ * desk, the files kept here for that desk to fetch; on one from a
+ * linked desk, the plain names this desk gave the files it named.
  */
 files?: Array<string>, 
+/**
+ * On an item from a linked desk: the person let it in, and its files
+ * are being fetched from that desk. It stays `held`, unseen by its
+ * receiver, until every one has arrived whole.
+ */
+fetching?: boolean, 
 /**
  * When a turn of the receiver's first opened with its title, at the
  * turn's start: it wakes an idle receiver at most once, and only until
@@ -1630,6 +1640,12 @@ export type LinkedAnswer = { delivery: LinkedLanded,
 why?: LinkedRefusal, };
 
 /**
+ * The answer to a [`LinkedFetch`]: the piece asked for, as standard base64,
+ * exactly as long as asked.
+ */
+export type LinkedChunk = { data: string, };
+
+/**
  * What crosses a link for the exchange queue: a teammate's message for one
  * of the other desk's, the answer to one, or an aside.
  */
@@ -1687,13 +1703,20 @@ about?: ThreadId,
  * whose handoff opened it: that handoff's request id, which the
  * receiving desk looks up in its own record, and which is its grant.
  */
-requestId?: string, files?: Array<LinkedFile>, } | { "kind": "item" } & LinkedItem | { "kind": "receipt" } & LinkedReceipt;
+requestId?: string, files?: Array<LinkedFile>, } | { "kind": "item" } & LinkedItem | { "kind": "receipt" } & LinkedReceipt | { "kind": "fetch" } & LinkedFetch;
 
 /**
  * What became of an item on the desk it was sent to, as a code the sending
  * desk words itself: never that desk's own sentence.
  */
-export type LinkedFate = "in" | "held" | "declined" | "dropped" | "closed" | "expired" | "combined" | "stopped";
+export type LinkedFate = "in" | "held" | "fetching" | "declined" | "dropped" | "closed" | "expired" | "combined" | "stopped";
+
+/**
+ * A piece of one file an item names, asked for by the desk the item was
+ * sent to: by the sending desk's own id for the item, the file's place in
+ * the item's `files`, where the piece starts, and how long it is.
+ */
+export type LinkedFetch = { id: string, file: number, at: number, len: number, };
 
 /**
  * A file one teammate sent another across a link: its name and its bytes
@@ -1706,8 +1729,9 @@ export type LinkedFile = { name: string, data: string, };
  * An inbox item as it crosses a link, and all of it: what this type names
  * is everything that travels. Every other field an item has (its state,
  * `held`, a notice, `about`, the thread it was sent from, its topic, its
- * receipts, files) is set by the receiving desk or not at all, and a field
- * this type does not name refuses the whole delivery.
+ * receipts) is set by the receiving desk or not at all, and a field this
+ * type does not name refuses the whole delivery. Its files are named, never
+ * carried: no byte of one crosses before the item is let in there.
  */
 export type LinkedItem = { 
 /**
@@ -1728,12 +1752,35 @@ to: string, title: string, body: string, wants: InboxWants, waiting?: boolean,
  * The receiving desk's own id for an item it sent this teammate, which
  * this one answers or follows up on. Any other id makes it a new item.
  */
-replyTo?: string, };
+replyTo?: string, 
+/**
+ * The files it carries, by name, size and hash: at most ten, coming to
+ * at most 25 MB, as on one desk. Their bytes wait on the sending desk
+ * until the receiving desk fetches them.
+ */
+files?: Array<LinkedItemFile>, };
+
+/**
+ * A file an inbox item names as it crosses a link: what the sending desk
+ * says of it, and nothing of its bytes. The bytes are fetched afterwards by
+ * the desk the item went to, once its person lets the item in
+ * ([`LinkedFetch`]), and checked there against this size and hash. The name
+ * is the sending desk's; the receiving desk makes its own plain one from it.
+ */
+export type LinkedItemFile = { name: string, 
+/**
+ * Its length in bytes.
+ */
+size: number, 
+/**
+ * The SHA-256 of its bytes, as 64 lowercase hexadecimal digits.
+ */
+sha256: string, };
 
 /**
  * Where a delivered item landed: in, held for the card, or refused.
  */
-export type LinkedLanded = "in" | "held" | "refused" | "later";
+export type LinkedLanded = "in" | "held" | "fetching" | "refused" | "later";
 
 /**
  * Where an item the receiving desk sent stands now, by that desk's id.

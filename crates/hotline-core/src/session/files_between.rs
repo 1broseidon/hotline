@@ -47,6 +47,14 @@ fn held_dir(root: &Path, id: &str) -> PathBuf {
     root.join(HELD).join(id)
 }
 
+/// One file held under `id`, by the name it is held under: a sender's own
+/// file kept for a linked desk to fetch, or a piece fetched from one, which
+/// is held under its place in the item (`0`, `1`, …), never a name another
+/// desk wrote (`inbox/fetch.rs`).
+pub(super) fn held_file(root: &Path, id: &str, name: &str) -> PathBuf {
+    held_dir(root, id).join(name)
+}
+
 /// Where a transport stages what an inbound source delivered, on the desk:
 /// the one place a source's files are taken from.
 pub(super) fn inbound_dir(root: &Path, source_id: &str) -> PathBuf {
@@ -302,6 +310,7 @@ impl Room {
     /// Copies files from `from` into `to`'s received folder, under its
     /// sender's own folder, under `to`'s own lease, and answers where each
     /// landed. A teammate of any reach gets them there, and nowhere else.
+    /// For a sender on a linked desk the folder is `personaId@deskId`.
     pub(super) fn deliver_files(
         &self,
         from: &str,

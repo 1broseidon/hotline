@@ -48,6 +48,7 @@ pub(super) fn delivery(landed: &Landed) -> String {
         Landed::In => "in inbox".into(),
         Landed::Held => "not sent yet, waiting on the person's card".into(),
         Landed::HeldThere(desk) => format!("held on {desk}, waiting on the person's card"),
+        Landed::Fetching(desk) => format!("let in on {desk}, its files on their way"),
         Landed::Declined => "not sent, the person declined".into(),
         Landed::Refused(_) => "not sent".into(),
         Landed::Away(_) => "not delivered yet, its desk is away".into(),

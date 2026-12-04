@@ -53,6 +53,9 @@ pub(in crate::session) enum Landed {
     /// For a teammate on the linked desk named: delivered there, and held
     /// for the card of the person at that desk, still unanswered.
     HeldThere(String),
+    /// For a teammate on the linked desk named: let in there, and that desk
+    /// is fetching its files from this one.
+    Fetching(String),
     /// The person answered the card no: closed as dropped, unseen.
     Declined,
     /// Closed as dropped, unseen, for this reason: the card was taken down
@@ -85,6 +88,14 @@ fn held_note(names: &str, on_call: bool) -> String {
 fn held_there_note(name: &str, desk: &str) -> String {
     format!(
         "{name} has not seen it yet: it is on {desk}, waiting for the person on {desk} to allow it on a card there. That card is not on this desk, so do not tell the person here that a card needs their answer. If you say anything of it, say in one line that it waits on the person on {desk}. It goes to {name} by itself once they allow it, and you are told at the start of a later turn; do not send it again."
+    )
+}
+
+/// What a send's result says of an item for `name` let in on the linked
+/// desk `desk`, which is fetching its files from this desk.
+fn fetching_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it was let in on {desk}, which is fetching its files from this desk, and it is in {name}'s inbox once they have all arrived. Do not send it again. You are told at the start of a later turn if they could not be fetched."
     )
 }
 
@@ -154,6 +165,7 @@ pub(super) fn result_words(
     for (target, landed) in targets.iter().zip(landed) {
         match landed {
             Landed::HeldThere(desk) => note.push(held_there_note(&target.name, desk)),
+            Landed::Fetching(desk) => note.push(fetching_note(&target.name, desk)),
             Landed::Away(desk) => note.push(away_note(&target.name, desk)),
             _ => {}
         }
@@ -292,6 +304,12 @@ impl Room {
         item: &InboxItem,
         decided: Result<(), crate::session::peers::delivery::Refused>,
     ) -> Landed {
+        // From a linked desk with files, the yes lets it in to fetch them:
+        // it stays unseen until they have all arrived (`inbox/fetch.rs`).
+        if decided.is_ok() && !item.far_files.is_empty() && item.far_id.is_some() {
+            self.let_in_to_fetch(item);
+            return Landed::Held;
+        }
         let key = held_key(&item.id);
         let declined = decided.as_ref().is_err_and(|refused| refused.declined);
         let files = match decided {

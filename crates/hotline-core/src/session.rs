@@ -888,6 +888,12 @@ pub struct Room {
     /// sending now, each with whether it is to look again when it is done
     /// (`inbox/across.rs`). Held only to read and change the map.
     forwarding: Mutex<HashMap<String, bool>>,
+    /// Held while a piece of a file fetched from a linked desk is checked
+    /// against its item and written, and while what was fetched for an item
+    /// is let go of, so a pause, an unlink or a close never leaves a piece
+    /// written after it (`inbox/fetch.rs`). Taken last: `inbox_lock ->
+    /// fetch_files`, and nothing is taken while it is held.
+    fetch_files: Mutex<()>,
     /// Serializes reads and appends to a teammate's open-loop stream (`session/loops.rs`).
     loops_lock: Mutex<()>,
     /// The threads waiting out the inbox's gather delay, by teammate and
@@ -1147,6 +1153,7 @@ impl Room {
             held_awaited: Mutex::default(),
             linked_door: TokioMutex::new(()),
             forwarding: Mutex::default(),
+            fetch_files: Mutex::new(()),
             loops_lock: Mutex::new(()),
             inbox_gathers: Mutex::default(),
             quiet_turns: Mutex::default(),

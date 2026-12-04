@@ -33,6 +33,9 @@
 //!   item this desk sent there forward once, and nothing else; the receipt
 //!   that closes one as `expired`, or as `closed` when it wanted something,
 //!   also gives its sender Hotline's notice, as an expiry at home does.
+//! - **Files** are named by the item and fetched by the receiving desk once
+//!   it is let in there (`inbox/fetch.rs`): `fetching` until they have all
+//!   arrived, then `in`.
 
 use super::{Origin, Room, Sending, kept, lock, moved, now_ms, title_of};
 use crate::contract::{
@@ -74,7 +77,8 @@ fn rank(crossing: InboxCrossing) -> u8 {
     match crossing {
         InboxCrossing::Waiting => 0,
         InboxCrossing::Held => 1,
-        InboxCrossing::In => 2,
+        InboxCrossing::Fetching => 2,
+        InboxCrossing::In => 3,
     }
 }
 
@@ -83,7 +87,9 @@ fn rank(crossing: InboxCrossing) -> u8 {
 /// item closed by one has nothing more to tell.
 pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
     if item.state != InboxState::Closed {
-        return if item.held {
+        return if item.fetching {
+            LinkedFate::Fetching
+        } else if item.held {
             LinkedFate::Held
         } else {
             LinkedFate::In
@@ -114,8 +120,9 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
 fn owed(fate: LinkedFate, told: Option<LinkedFate>) -> bool {
     let weight = |fate: LinkedFate| match fate {
         LinkedFate::Held => 0,
-        LinkedFate::In => 1,
-        _ => 2,
+        LinkedFate::Fetching => 1,
+        LinkedFate::In => 2,
+        _ => 3,
     };
     weight(fate) > told.map_or(0, weight)
 }
@@ -125,7 +132,7 @@ fn answer(delivery: LinkedLanded, why: Option<LinkedRefusal>) -> Value {
 }
 
 /// Whether an item came across a link from `desk_id`.
-fn from_desk(item: &InboxItem, desk_id: &str) -> bool {
+pub(super) fn from_desk(item: &InboxItem, desk_id: &str) -> bool {
     item.far_id.is_some() && linked::split(&item.from).is_some_and(|(desk, _)| desk == desk_id)
 }
 
@@ -162,9 +169,6 @@ impl Room {
                 "{}'s desk is not linked with this one any more. Nothing was sent.",
                 self.name_of(&item.to)
             ));
-        }
-        if !item.files.is_empty() {
-            return Err("Files do not cross a link yet. Nothing was sent.".into());
         }
         item.crossing = Some(InboxCrossing::Waiting);
         Ok(())
@@ -211,7 +215,7 @@ impl Room {
 
     /// Everything this desk keeps for teammates on `desk_id`: what its own
     /// teammates sent there, oldest first.
-    fn outbox(&self, desk_id: &str) -> Vec<InboxItem> {
+    pub(super) fn outbox(&self, desk_id: &str) -> Vec<InboxItem> {
         let mut items: Vec<InboxItem> = crate::paths::linked_inboxes(self.log.root())
             .into_iter()
             .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
@@ -222,8 +226,10 @@ impl Room {
     }
 
     /// One pass for `desk_id`: each waiting item sent in the order it was
-    /// sent, then each receipt owed. Stops at the first call the channel
-    /// cannot carry; the next channel starts it again.
+    /// sent, then each receipt owed, then the files of each item from it
+    /// that was let in fetched (`inbox/fetch.rs`), and what that changed
+    /// told. Stops at the first call the channel cannot carry; the next
+    /// channel starts it again.
     async fn forward_pass(self: &Arc<Self>, desk_id: &str) {
         if self.closing() {
             return;
@@ -289,6 +295,15 @@ impl Room {
                 }
             }
         }
+        if !self.send_receipts(desk_id).await || !self.fetch_pass(desk_id).await {
+            return;
+        }
+        self.send_receipts(desk_id).await;
+    }
+
+    /// Sends `desk_id` each receipt it is owed for the items it sent here.
+    /// False when the channel could not carry one.
+    async fn send_receipts(&self, desk_id: &str) -> bool {
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
                 if !from_desk(&item, desk_id) || !owed(fate_of(&item), item.far_told) {
@@ -314,10 +329,11 @@ impl Room {
                             true
                         });
                     }
-                    Err(CallError::Offline) => return,
+                    Err(CallError::Offline) => return false,
                 }
             }
         }
+        true
     }
 
     /// An item kept here as it crosses: its allow-list and nothing else.
@@ -341,6 +357,7 @@ impl Room {
             wants: item.wants,
             waiting: item.waiting,
             reply_to,
+            files: item.far_files.clone(),
         }
     }
 
@@ -356,6 +373,10 @@ impl Room {
             match to {
                 InboxCrossing::In => moved(kept, InboxState::New, None, None, None),
                 InboxCrossing::Held => kept.held_there_at = Some(now_ms()),
+                // Let in there at once: the backstop counts from now.
+                InboxCrossing::Fetching => {
+                    kept.held_there_at.get_or_insert_with(now_ms);
+                }
                 InboxCrossing::Waiting => {}
             }
             true
@@ -371,6 +392,9 @@ impl Room {
             }
             LinkedLanded::Held => {
                 self.advance(item, InboxCrossing::Held);
+            }
+            LinkedLanded::Fetching => {
+                self.advance(item, InboxCrossing::Fetching);
             }
             LinkedLanded::Refused => {
                 let why = self.refusal_words(item, said.why, desk);
@@ -467,6 +491,12 @@ impl Room {
                             .as_ref()
                             .map_or_else(String::new, |node| node.name.clone()),
                     )),
+                    (_, Some(InboxCrossing::Fetching)) => Some(Landed::Fetching(
+                        target
+                            .node
+                            .as_ref()
+                            .map_or_else(String::new, |node| node.name.clone()),
+                    )),
                     _ => None,
                 };
                 match told {
@@ -503,7 +533,7 @@ impl Room {
             for item in kept::of(&self.log, &id) {
                 let due = match item.crossing {
                     Some(InboxCrossing::Waiting) => item.ts + super::expire_after(),
-                    Some(InboxCrossing::Held) => {
+                    Some(InboxCrossing::Held | InboxCrossing::Fetching) => {
                         item.held_there_at.unwrap_or(item.ts) + super::held_there_backstop()
                     }
                     Some(InboxCrossing::In) | None => continue,
@@ -511,7 +541,10 @@ impl Room {
                 if item.state == InboxState::Closed || due > now {
                     continue;
                 }
-                let held = item.crossing == Some(InboxCrossing::Held);
+                let held = matches!(
+                    item.crossing,
+                    Some(InboxCrossing::Held | InboxCrossing::Fetching)
+                );
                 let desk = linked::split(&id)
                     .and_then(|(desk, _)| linked::record(&self.log, desk))
                     .map_or_else(|| "Its desk".to_string(), |record| record.name);
@@ -570,7 +603,14 @@ impl Room {
         };
         let name = crate::session::links::shown(&receiver);
         let title = crate::fence::quoted(&expired.title);
-        let (said, heading) = if held {
+        let (said, heading) = if expired.crossing == Some(InboxCrossing::Fetching) {
+            (
+                format!(
+                    "Your item {title} to {name} was let in on {desk}, which was fetching its files from this desk, and there has been no word from {desk} in five days. Hotline closed it here."
+                ),
+                "No word",
+            )
+        } else if held {
             (
                 format!(
                     "Your item {title} to {name} was held on {desk} for the person there to allow, and there has been no word from {desk} in five days. Hotline closed it here."
@@ -610,7 +650,16 @@ impl Room {
         };
         let name = crate::session::links::shown(&receiver);
         let title = crate::fence::quoted(&closed.title);
-        let (said, heading) = if fate == LinkedFate::Expired {
+        let (said, heading) = if fate == LinkedFate::Expired
+            && closed.crossing == Some(InboxCrossing::Fetching)
+        {
+            (
+                format!(
+                    "Your item {title} to {name} was let in on {desk}, but its files did not all arrive there in three days, and it expired there. Hotline closed it here."
+                ),
+                "Expired",
+            )
+        } else if fate == LinkedFate::Expired {
             (
                 format!(
                     "Your item {title} to {name} was not let in or picked up on {desk} in three days, and expired there. Hotline closed it here."
@@ -691,6 +740,11 @@ impl Room {
         {
             return refused(LinkedRefusal::Invalid);
         }
+        // Its files as this desk's caps allow, each name made plain here;
+        // more than that, and the item is refused whole.
+        let Some(files) = super::fetch::declared(&wire.files) else {
+            return refused(LinkedRefusal::Invalid);
+        };
         let from = linked::qualified(desk_id, &wire.from_persona_id);
         let Ok(receiver) = self.persona(&wire.to) else {
             return refused(LinkedRefusal::Receiver);
@@ -709,7 +763,9 @@ impl Room {
             .find(|kept| kept.from == from && kept.far_id.as_deref() == Some(wire.id.as_str()))
         {
             return Ok(answer(
-                if kept.held {
+                if kept.fetching && kept.state != InboxState::Closed {
+                    LinkedLanded::Fetching
+                } else if kept.held {
                     LinkedLanded::Held
                 } else {
                     LinkedLanded::In
@@ -771,6 +827,7 @@ impl Room {
         };
         let origin = Origin::Linked {
             far_id: wire.id.clone(),
+            files,
         };
         let made = match self
             .send_core(&from, &ThreadId::dm(&from), &sending, None, &origin)
@@ -783,15 +840,16 @@ impl Room {
             }
         };
         let id = made.sent[0]["id"].as_str().unwrap_or_default().to_string();
-        let landed = if made.landed[0] == super::held::Landed::Held {
-            LinkedLanded::Held
+        // Let in by an Always with files to fetch, it is not in yet.
+        let fetching = kept::of(&self.log, &receiver.id)
+            .iter()
+            .any(|kept| kept.id == id && kept.fetching);
+        let (landed, told) = if fetching {
+            (LinkedLanded::Fetching, LinkedFate::Fetching)
+        } else if made.landed[0] == super::held::Landed::Held {
+            (LinkedLanded::Held, LinkedFate::Held)
         } else {
-            LinkedLanded::In
-        };
-        let told = if landed == LinkedLanded::Held {
-            LinkedFate::Held
-        } else {
-            LinkedFate::In
+            (LinkedLanded::In, LinkedFate::In)
         };
         self.change_item(&receiver.id, &id, |kept| {
             kept.far_told = Some(told);
@@ -835,9 +893,22 @@ impl Room {
                 self.advance(&item, InboxCrossing::Held);
                 None
             }
+            LinkedFate::Fetching => {
+                self.advance(&item, InboxCrossing::Fetching);
+                None
+            }
             LinkedFate::Declined => close(
                 InboxOutcome::Dropped,
                 format!("The person on {desk} declined it: {to} never saw it."),
+            ),
+            // Let in there, and dropped before its files had all arrived.
+            LinkedFate::Dropped if item.crossing == Some(InboxCrossing::Fetching) => close(
+                InboxOutcome::Dropped,
+                format!(
+                    "It was dropped on {desk} while its files were being fetched from here, before {} saw it.",
+                    self.participant(&item.to)
+                        .map_or_else(|_| to.clone(), |persona| persona.name)
+                ),
             ),
             LinkedFate::Dropped => close(
                 InboxOutcome::Dropped,
@@ -846,6 +917,12 @@ impl Room {
             LinkedFate::Closed => close(
                 InboxOutcome::Noted,
                 format!("{to} closed it on {desk} without an answer."),
+            ),
+            LinkedFate::Expired if item.crossing == Some(InboxCrossing::Fetching) => close(
+                InboxOutcome::Expired,
+                format!(
+                    "It was let in on {desk}, and its files did not all arrive there in three days."
+                ),
             ),
             LinkedFate::Expired => close(
                 InboxOutcome::Expired,
@@ -890,14 +967,21 @@ impl Room {
 
     /// Turns taking items from `desk_id`'s teammates off or on. Off takes
     /// their cards down; what is held stays held, and every Always stays.
+    /// Off also stops fetching the files of its items let in here and lets
+    /// go of what was fetched; on again, each fetch starts over.
     pub(crate) fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
         linked::update(&self.log, desk_id, |record| {
             let changed = record.paused == on;
             record.paused = !on;
             changed
         })?;
-        if !on {
+        if on {
+            if let Some(room) = self.this() {
+                room.forward_to(desk_id);
+            }
+        } else {
             self.settle_desk_collaboration(desk_id);
+            self.stop_fetches(desk_id);
         }
         Ok(())
     }

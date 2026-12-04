@@ -195,7 +195,10 @@ impl Room {
                 if !may_expire(&item) || arrived_at(&item) + after > now {
                     continue;
                 }
-                let reason = if item.held {
+                // One a linked desk sent, let in, whose files never all came.
+                let reason = if item.fetching {
+                    format!("Its files did not all arrive in {}.", span_words(after))
+                } else if item.held {
                     format!("Not allowed by the person in {}.", span_words(after))
                 } else {
                     format!("Not picked up in {}.", span_words(after))

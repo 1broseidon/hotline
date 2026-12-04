@@ -4,7 +4,9 @@
 //! `send`, an answer, the result of work), is kept here as this desk's own
 //! sent item, waiting for that desk, and the link carries it from there
 //! (`inbox/across.rs`): it is never woken, counted as arrived or held for a
-//! card on this desk.
+//! card on this desk. Its files are kept here beside it for that desk to
+//! fetch once it is let in there (`inbox/fetch.rs`); one from a linked desk
+//! with files, let in, waits unseen while they are fetched.
 
 use super::held::{Landed, held_key};
 use super::{Room, moved};
@@ -26,10 +28,15 @@ pub(super) enum Delivery<'a> {
     /// The operator's Loop in has its own transcript line, not a sent row.
     LoopIn,
     /// For a teammate on a linked desk: kept here until that desk answers,
-    /// and counted on the pair's brake unless what it answers was.
+    /// and counted on the pair's brake unless what it answers was; its
+    /// files kept here for that desk to fetch.
     Out {
         count: bool,
+        files: &'a [(String, Vec<u8>)],
     },
+    /// From a linked desk, with files, let in at once by an Always: held,
+    /// unseen, while its files are fetched; counted and woken once they are.
+    Fetch,
 }
 
 impl Room {
@@ -43,8 +50,9 @@ impl Room {
         // Whatever made it, an item for a linked desk goes out by the link.
         let via = if crate::linked::is_linked(&item.to) {
             match via {
-                Delivery::Out { count } | Delivery::Reply { count } => Delivery::Out { count },
-                Delivery::Send(_) | Delivery::Hold { .. } | Delivery::LoopIn => {
+                Delivery::Out { count, files } => Delivery::Out { count, files },
+                Delivery::Reply { count } => Delivery::Out { count, files: &[] },
+                Delivery::Send(_) | Delivery::Hold { .. } | Delivery::LoopIn | Delivery::Fetch => {
                     return Err("An item for a linked desk goes out by the link.".into());
                 }
             }
@@ -58,7 +66,18 @@ impl Room {
             Delivery::Send(files) => self.with_files(item, files)?,
             Delivery::Hold { files, .. } => {
                 item.held = true;
+                // One from a linked desk names its files, and holds none here.
+                if !files.is_empty() {
+                    item.files = self.hold(&held_key(&item.id), files)?;
+                }
+            }
+            Delivery::Out { files, .. } if !files.is_empty() => {
                 item.files = self.hold(&held_key(&item.id), files)?;
+                item.far_files = super::fetch::sums(files);
+            }
+            Delivery::Fetch => {
+                item.held = true;
+                item.fetching = true;
             }
             Delivery::Reply { .. } | Delivery::LoopIn | Delivery::Out { .. } => {}
         }
@@ -81,11 +100,19 @@ impl Room {
             Delivery::LoopIn => (None, false, Some(true)),
             // Counted on the pair's brake as it is sent, as an item here is
             // as it lands; never woken here.
-            Delivery::Out { count } => {
+            Delivery::Out { count, .. } => {
                 if count && let Some(key) = thread_key(&item.from, &item.to) {
                     self.count_wake(&key, &item.from, &item.to);
                 }
                 self.forward_linked(item);
+                (None, true, None)
+            }
+            // Its desk is owed `fetching`, and the fetch runs on that desk's
+            // task, once this delivery has been answered.
+            Delivery::Fetch => {
+                if let Some((desk, _)) = crate::linked::split(&item.from) {
+                    self.forward_to(desk);
+                }
                 (None, true, None)
             }
         };

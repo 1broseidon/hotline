@@ -7,7 +7,8 @@
 //! no tools and no standing grant of its own here.
 //!
 //! Teammates reach each other through their inbox (`session/inbox.rs`),
-//! across a link too (`inbox/across.rs`): an item and a receipt cross as
+//! across a link too (`inbox/across.rs`): an item, a receipt and a fetch of
+//! a piece of an item's file (`inbox/fetch.rs`) cross as
 //! `federation.deliver` kinds. A request or an aside a linked desk sends
 //! here is refused at the door, so nothing from a linked desk waits on a
 //! card but an inbox item. What else crosses is the roster, and the answer
@@ -299,6 +300,7 @@ impl Room {
             }
             LinkedDelivery::Item(item) => self.receive_linked_item(desk_id, item).await,
             LinkedDelivery::Receipt(receipt) => self.linked_receipt(desk_id, &receipt),
+            LinkedDelivery::Fetch(fetch) => self.serve_chunk(desk_id, &fetch),
             LinkedDelivery::Result {
                 request_id,
                 reply,

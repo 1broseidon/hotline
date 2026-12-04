@@ -505,3 +505,48 @@ async fn a_held_item_from_a_paused_desk_waits_for_the_switch_not_a_clock() {
         "the card is back when messages are on"
     );
 }
+
+// ---------------------------------------------------------------------------
+// F9: the answer that rides answers a question that crossed
+// ---------------------------------------------------------------------------
+
+/// An answer or a result naming an item this desk has not delivered yet
+/// answers nothing that crossed, so it does not ride the grant: it is held
+/// for the card like any new item, and the item stays waiting.
+#[tokio::test]
+async fn an_answer_or_result_naming_an_item_still_waiting_here_meets_the_card() {
+    let (laptop, grizzly) = pair("never-crossed");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    for (title, wants) in [("Which runner?", "answer"), ("Fix it", "work")] {
+        tool(
+            &laptop,
+            "clementine",
+            "send",
+            json!({"to": ["Lou on grizzly"], "title": title, "message": "Words.", "wants": wants}),
+        )
+        .await
+        .unwrap();
+    }
+    // In their last minutes, so never sent while the channel is open.
+    let margin = crate::session::inbox::send_margin();
+    for item in sent_there(&laptop) {
+        laptop.change_item(LOU_THERE, &item.id, |kept| {
+            kept.ts -= crate::session::inbox::expire_after() - margin / 2;
+            true
+        });
+    }
+    let _channel = Channel::open(&laptop, &grizzly);
+    for (at, asked) in sent_there(&laptop).into_iter().enumerate() {
+        assert_eq!(asked.crossing, Some(InboxCrossing::Waiting));
+        let frame = json!({"kind": "item", "id": format!("reply-{at}"), "fromPersonaId": "lou",
+                           "to": "clementine", "title": "Done", "body": "It is done.",
+                           "wants": "nothing", "replyTo": asked.id});
+        let answer = deliver(&laptop, GRIZZLY, frame).await.unwrap();
+        assert_eq!(landed(&answer), "held", "{}: {answer}", asked.title);
+    }
+    assert!(
+        sent_there(&laptop)
+            .iter()
+            .all(|item| item.state != InboxState::Closed)
+    );
+}

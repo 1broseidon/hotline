@@ -17,7 +17,7 @@
 //!   message's first plain line.
 
 use super::{Landed, Room, TITLE_CHARS, kept, short, short_line};
-use crate::contract::{InboxItem, InboxState, InboxWants, Persona};
+use crate::contract::{InboxCrossing, InboxItem, InboxState, InboxWants, Persona};
 
 /// What a `send` without a title is kept as: the message's first plain line
 /// as its title, and the whole message as its words, unless that line is
@@ -56,13 +56,23 @@ pub(super) fn delivery(landed: &Landed) -> String {
 
 /// Whether a `send` from `caller` to `targets` that names `asked` in
 /// `reply_to` answers it: a question in the caller's own inbox, still open,
-/// sent back to whoever asked it.
+/// sent back to whoever asked it, and, from a linked desk, one that crossed.
 pub(super) fn answers(caller: &Persona, targets: &[Persona], asked: &InboxItem) -> bool {
     asked.to == caller.id
         && asked.notice.is_none()
         && asked.state != InboxState::Closed
         && asked.wants == InboxWants::Answer
+        && crossed(asked)
         && targets.iter().any(|target| target.id == asked.from)
+}
+
+/// Whether an item this desk sent a linked desk got there: held there or
+/// in, not still waiting here. Held counts, as an answer can come before
+/// the receipt that says it was let in: the other desk sends what waits
+/// before what it owes. Every item that stays on this desk crossed nothing
+/// and needs nothing.
+fn crossed(asked: &InboxItem) -> bool {
+    asked.crossing != Some(InboxCrossing::Waiting)
 }
 
 /// Whether an item from a linked desk's `caller` to `targets` that names
@@ -75,6 +85,7 @@ pub(super) fn results(caller: &Persona, targets: &[Persona], asked: &InboxItem) 
         && asked.notice.is_none()
         && asked.state != InboxState::Closed
         && asked.wants == InboxWants::Work
+        && crossed(asked)
         && targets.iter().any(|target| target.id == asked.from)
 }
 

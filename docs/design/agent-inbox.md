@@ -755,7 +755,9 @@ in a stage after text).
   to an open question this desk sent that teammate, crosses without a card,
   as at home, and closes the question; so does the result of work this desk
   asked of it, which comes back as an item. A second answer, or one that
-  asks something back, meets the card. One that asks something back about
+  asks something back, meets the card, as does one naming an item this desk
+  has not delivered yet (held there counts as delivered: the answer can come
+  before the receipt that says it was let in). One that asks something back about
   open work is a question about it: the work stays open on both desks, and
   its result, later, still closes it. An item from the worker that wants
   nothing reads as the result, as the item cannot say which it is (stage 1).

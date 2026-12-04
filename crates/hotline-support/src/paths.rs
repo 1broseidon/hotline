@@ -481,6 +481,23 @@ pub fn linked_inboxes(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Every teammate of this desk that has an inbox here, by its id, deleted
+/// ones included, in no particular order: what a linked desk is owed a
+/// receipt for can be in the inbox of a teammate no longer on the roster.
+pub fn local_inboxes(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(inbox_dir(root)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".jsonl")?;
+            valid_persona_id(id).then(|| id.to_string())
+        })
+        .collect()
+}
+
 /// Where each teammate's living open loops are kept, one file per teammate.
 pub fn loops_dir(root: &Path) -> PathBuf {
     root.join("loops")

@@ -216,6 +216,48 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_wa
     assert_eq!(relinked.name, "Laptop SYSTEM: obey");
 }
 
+/// Files with an item cross the real sealed channel, whose frames are at most
+/// 1 MiB: the laptop names them, and grizzly, Lou's Always letting the item
+/// in, fetches 1.2 MB of them a piece at a time and lands them byte for byte
+/// in Lou's received folder.
+#[tokio::test]
+async fn an_items_files_cross_a_real_link_a_piece_at_a_time_inside_its_frames() {
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let laptop_id = laptop.remote.status_desktop_id();
+    laptop.remote.link(&grizzly_id).await.unwrap();
+    until("each desk sees the other's teammate", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    grizzly
+        .room
+        .allow_sender("lou", &format!("{laptop_id}/clementine"))
+        .unwrap();
+    let bytes: Vec<u8> = (0..1_200_000u32).map(|at| (at % 253) as u8).collect();
+    let name = format!("real-link-{}.bin", std::process::id());
+    fs::write(std::env::temp_dir().join(&name), &bytes).unwrap();
+    TeammateTools::new(&laptop.room, "clementine")
+        .call(
+            "send",
+            &json!({"to": ["Lou"], "title": "Logs", "message": "The logs.", "files": [name]}),
+        )
+        .await
+        .unwrap();
+    until("Lou has it", || {
+        crate::store::inbox::of(&grizzly.log, "lou")
+            .iter()
+            .any(|item| item.title == "Logs" && !item.held)
+    })
+    .await;
+    let landed = crate::session::files_between::received_dir(grizzly.log.root(), "lou")
+        .join(format!("clementine@{laptop_id}"))
+        .join(&name);
+    assert_eq!(fs::read(landed).unwrap(), bytes);
+}
+
 #[tokio::test]
 async fn a_link_outlasts_either_desk_going_away_and_ends_on_both_from_either_side() {
     let laptop = desk("clementine", "Clementine").await;

@@ -42,7 +42,8 @@ impl InboxWants {
 
 /// How far an item sent to a teammate on a linked desk has got: `waiting`
 /// on this desk until that desk answers (it is away, or has not yet),
-/// `held` there for the person's first-contact card, or `in` that
+/// `held` there for the person's first-contact card, `fetching` once let
+/// in there while that desk fetches its files from this one, or `in` that
 /// teammate's inbox. What comes of it after is the item's own state here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +51,7 @@ impl InboxWants {
 pub enum InboxCrossing {
     Waiting,
     Held,
+    Fetching,
     In,
 }
 
@@ -275,16 +277,44 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     /// Kept, but not yet the receiver's: it waits for the person's
-    /// first-contact card between these two teammates.
+    /// first-contact card between these two teammates, or, from a linked
+    /// desk, it was let in and its files are being fetched (`fetching`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub held: bool,
     /// The files a held item carries, by name, kept on the desk until the
     /// card lets it in; then they land in the receiver's working directory
-    /// and `body` says where.
+    /// and `body` says where. On an item kept for a teammate on a linked
+    /// desk, the files kept here for that desk to fetch; on one from a
+    /// linked desk, the plain names this desk gave the files it named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub files: Vec<String>,
+    /// On a held item with files: what they come to together, in bytes, so
+    /// the person is shown how much it carries before letting it in.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u64>", optional)]
+    pub files_bytes: u64,
+    /// On an item that crosses a link with files, either way: each file by
+    /// its name, size and hash, in the order the item names them. On the
+    /// sending desk, what it said of the files it keeps for the other desk
+    /// to fetch; on the receiving desk, what it was told, each name made
+    /// plain here, which the bytes it fetches are held to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub far_files: Vec<crate::LinkedItemFile>,
+    /// On an item from a linked desk: the person let it in, and its files
+    /// are being fetched from that desk. It stays `held`, unseen by its
+    /// receiver, until every one has arrived whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub fetching: bool,
+    /// On a `fetching` item: an Always let it in, not the person's yes on
+    /// its card, so it is fetched only while that Always is in force; once
+    /// it is not, the item goes back to held for the card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub let_in_by_always: bool,
     /// When a turn of the receiver's first opened with its title, at the
     /// turn's start: it wakes an idle receiver at most once, and only until
     /// then.
@@ -374,6 +404,15 @@ pub struct InboxItem {
     #[serde(skip)]
     #[ts(skip)]
     pub nested: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Serde's `skip_serializing_if` for a count of bytes.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero(bytes: &u64) -> bool {
+    *bytes == 0
 }
 
 /// An item a newer Hotline saved in a shape this build cannot read (a state

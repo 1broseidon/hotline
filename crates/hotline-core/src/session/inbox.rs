@@ -42,6 +42,7 @@ mod across;
 mod asked;
 mod clock;
 mod delivery;
+pub(in crate::session) mod fetch;
 mod heard;
 mod held;
 mod limit;
@@ -289,8 +290,12 @@ pub(super) enum Origin {
     /// A teammate of this desk, by its own tool.
     Here,
     /// A teammate on a linked desk, whose desk delivered the item with its
-    /// own id for it.
-    Linked { far_id: String },
+    /// own id for it, and the files it names, each name made plain here:
+    /// fetched from that desk once the item is let in (`inbox/fetch.rs`).
+    Linked {
+        far_id: String,
+        files: Vec<crate::contract::LinkedItemFile>,
+    },
 }
 
 /// What [`Room::send_core`] made of one `send`.
@@ -364,6 +369,10 @@ fn item(
         request: None,
         held: false,
         files: Vec::new(),
+        files_bytes: 0,
+        far_files: Vec::new(),
+        fetching: false,
+        let_in_by_always: false,
         offered: None,
         sender_told: 0,
         looped_in: false,
@@ -476,17 +485,6 @@ impl Room {
         if linked_origin && targets.iter().any(|target| target.node.is_some()) {
             return Err("An item from a linked desk is for a teammate of this desk.".into());
         }
-        if !sending.files.is_empty() && targets.iter().any(|target| target.node.is_some()) {
-            return Err(format!(
-                "Files do not cross a link yet, so nothing was sent: send {} the words alone.",
-                targets
-                    .iter()
-                    .filter(|target| target.node.is_some())
-                    .map(super::links::shown)
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            ));
-        }
         if let Some(capability) = &capability {
             capability.check()?;
         }
@@ -513,12 +511,18 @@ impl Room {
             InboxWants::Answer
         });
         // Only the answer rides on the original grant, not extra recipients,
-        // a file transfer, or a request for something back.
+        // a file transfer, or a request for something back. Files a linked
+        // desk's item names are a file transfer too.
+        let far_files = match origin {
+            Origin::Linked { files, .. } => files.as_slice(),
+            Origin::Here => &[],
+        };
         let answer = replied.as_ref().filter(|_| {
             answering
                 && wants == InboxWants::Nothing
                 && targets.len() == 1
                 && sending.files.is_empty()
+                && far_files.is_empty()
         });
         // One send is one topic: the one it follows up on, else its own.
         let send_id = new_id();
@@ -652,9 +656,14 @@ impl Room {
             new.waiting = sending.waiting;
             new.for_person = for_person;
             new.work_owner.clone_from(&work_owner);
-            if let Origin::Linked { far_id } = origin {
+            if let Origin::Linked { far_id, .. } = origin {
                 new.far_id = Some(far_id.clone());
             }
+            // A linked desk's files are named here, each as this desk made it
+            // plain, and fetched once the item is let in.
+            new.far_files = far_files.to_vec();
+            new.files = far_files.iter().map(|file| file.name.clone()).collect();
+            new.files_bytes = far_files.iter().map(|file| file.size).sum();
             if wants != InboxWants::Nothing {
                 new.asked_on_call = call.as_ref().map(|origin| origin.call_id.clone());
             } else if let Some(asked) = replied
@@ -678,7 +687,12 @@ impl Room {
                 about.clone()
             };
             let delivery = if target.node.is_some() {
-                Delivery::Out { count: true }
+                Delivery::Out {
+                    count: true,
+                    files: &files,
+                }
+            } else if granted && !far_files.is_empty() {
+                Delivery::Fetch
             } else if granted {
                 Delivery::Send(&files)
             } else {
@@ -689,6 +703,9 @@ impl Room {
             };
             if let Some(wait) = self.deliver(&mut new, delivery)? {
                 waits.push((landed.len(), wait));
+                landed.push(Landed::Held);
+            } else if new.fetching {
+                // Let in, and not its receiver's until its files have come.
                 landed.push(Landed::Held);
             } else if new.crossing.is_some() {
                 landed.push(Landed::Away(
@@ -707,7 +724,18 @@ impl Room {
         // item. Work closes only on what rode its grant as the result: one
         // that asks something back is a question about the work, which stays
         // open. A note that wants nothing reads as the result, as the item
-        // cannot say which.
+        // cannot say which. An answer with files, held for the card or let
+        // in and waiting on its files, answers it only once it lands: until
+        // then it stays open, and if the answer never lands it closes then,
+        // with Hotline's notice to the asker (`held.rs`, `answer_settled`).
+        let with_files = !sending.files.is_empty() || !far_files.is_empty();
+        let answer_waits = |asked: &InboxItem| {
+            with_files
+                && targets
+                    .iter()
+                    .zip(&landed)
+                    .any(|(target, landed)| target.id == asked.from && *landed == Landed::Held)
+        };
         let closes =
             |asked: &&InboxItem| answering && (asked.wants != InboxWants::Work || answer.is_some());
         if let Some(asked) = replied.as_ref().filter(closes) {
@@ -716,7 +744,9 @@ impl Room {
             } else {
                 InboxOutcome::Answered
             };
-            self.close_item(&caller.id, &asked.id, outcome, None);
+            if !answer_waits(asked) {
+                self.close_item(&caller.id, &asked.id, outcome, None);
+            }
             self.finish_work_for(sent_from, &asked.id);
         }
         Ok(Made {
@@ -814,11 +844,13 @@ impl Room {
         id: &str,
         change: impl FnOnce(&mut InboxItem) -> bool,
     ) -> Option<InboxItem> {
-        let _changing = lock(&self.inbox_lock);
+        let changing = lock(&self.inbox_lock);
         let mut item = kept::of(&self.log, to)
             .into_iter()
             .find(|item| item.id == id)?;
         let was_open = item.state != InboxState::Closed;
+        let was_held = was_open && item.held;
+        let had_files = !item.files.is_empty() || !item.far_files.is_empty();
         if !change(&mut item) {
             return None;
         }
@@ -830,6 +862,20 @@ impl Room {
         // asked of its sender (`inbox/asked.rs`).
         if was_open && item.state == InboxState::Closed && asked::may_finish_ask(&item) {
             self.ask_closed(&item);
+        }
+        // Files across a link are let go of once nothing will fetch them:
+        // the item closed, or, kept for a linked desk, in there whole.
+        if was_open
+            && !item.far_files.is_empty()
+            && (item.state == InboxState::Closed || item.crossing == Some(InboxCrossing::In))
+        {
+            self.let_go_of_files(&item.id);
+        }
+        drop(changing);
+        // A held answer that lands answers its question now; one closed
+        // unlanded closes it, and its asker is told.
+        if was_held && (!item.held || item.state == InboxState::Closed) {
+            self.answer_settled(&item, had_files);
         }
         Some(item)
     }
@@ -1027,6 +1073,10 @@ impl Room {
                         Some(InboxCrossing::Held) => {
                             shown["state"] = json!("held");
                             shown["note"] = json!("waits for the person's first-contact card on its desk");
+                        }
+                        Some(InboxCrossing::Fetching) => {
+                            shown["state"] = json!("fetching");
+                            shown["note"] = json!("let in on its desk, which is fetching its files from this one; in their inbox once all have arrived");
                         }
                         _ => {}
                     }
@@ -1621,20 +1671,35 @@ impl Room {
     /// let in or closed. The start's sweep of held files lets go of these and
     /// no others, so an item this build cannot read keeps its files.
     pub(super) fn inbox_spent_keys(&self) -> Vec<String> {
-        crate::room::roster(&self.log)
-            .iter()
-            .flat_map(|persona| kept::of(&self.log, &persona.id))
+        // What this desk keeps for linked desks to fetch is spent once the
+        // item is in there, or closed here.
+        let kept_for_links = crate::paths::linked_inboxes(self.log.root())
+            .into_iter()
+            .flat_map(|id| kept::of(&self.log, &id))
+            .filter(|item| {
+                item.state == InboxState::Closed || item.crossing == Some(InboxCrossing::In)
+            });
+        // Deleted teammates' inboxes too: what closed there is spent.
+        crate::paths::local_inboxes(self.log.root())
+            .into_iter()
+            .flat_map(|persona| kept::of(&self.log, &persona))
             .filter(|item| !item.held || item.state == InboxState::Closed)
+            .chain(kept_for_links)
             .map(|item| held_key(&item.id))
             .collect()
     }
 
     /// What a restart left undone, put right as the room opens: a held item
     /// waits on its card again, and items no turn has been offered wake
-    /// their receivers.
+    /// their receivers. One from a linked desk that was let in and waits on
+    /// its files has no card: its fetch goes on once that desk's channel is
+    /// open (`inbox/fetch.rs`).
     pub(super) fn recover_inbox(self: &Arc<Self>) {
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
+                if item.held && item.fetching {
+                    continue;
+                }
                 if item.held && item.state != InboxState::Closed {
                     // What prompted it was the sending turn's, which is over.
                     self.await_consent(item, None);

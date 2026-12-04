@@ -483,7 +483,10 @@ keeps, and what goes:
   was taken into leaves the two teammates' record once it is over and its
   items are gone, and the leases this process held for finished work go
   (`Room::forget_finished_work`); held files of items let in or closed go,
-  as before, and so do the empty folders the inbox's files leave (the
+  as before, and so do the files kept for a linked desk to fetch once their
+  item is in there or closed here, and the pieces fetched for an item from
+  one once it is closed (one let in and still fetching keeps them, to go on
+  from where it was); and so do the empty folders the inbox's files leave (the
   held-files folder, and a received folder, a teammate's or a sender's in
   it, with nothing in it). A file in a received folder is the teammate's and
   stays.
@@ -620,7 +623,8 @@ the items, not a record of its own.
   that let it in stands for that work.
 - **Files.** A file an item carries lands outside the receiver's working
   directory, in a folder Hotline keeps for it on the desk,
-  `received/<receiver>/<sender>/`, which its own sessions are granted as
+  `received/<receiver>/<sender>/` (`<personaId>@<deskId>` for a teammate on
+  a linked desk, Across a link), which its own sessions are granted as
   one more read-only extra folder (task-467, decision-47). The receiver
   reads it there and copies it into its project itself, with its own reach,
   so no colleague puts a file a tool picks up by its name (a test runner's
@@ -698,7 +702,8 @@ before the inbox still continues its thread); the per-turn note and result nudge
 thread left its opener, and the note of the person's Stop or End thread (the
 item's receipts say it now); lines on the pair's thread; a colleague's aside
 and its crossing to a linked desk; the linked desk's requests, notes and asides
-arriving here, and files crossing a link.
+arriving here, and files crossing a link inside a request (they cross with an
+inbox item again from 0.51, fetched once it is let in: Across a link).
 
 ## Across a link (0.51)
 
@@ -708,9 +713,11 @@ in a stage after text).
 
 - **What crosses.** An item, as `federation.deliver`'s `item` kind, carrying
   exactly its allow-list (`LinkedItem`: the sending desk's id for it, the
-  sender's persona id, the receiver, title, body, wants, waiting, `replyTo`),
-  and a `receipt` of what later became of one. A field beyond the list
-  refuses the frame. Sent only to a desk whose roster names the `inbox`
+  sender's persona id, the receiver, title, body, wants, waiting, `replyTo`,
+  and its files by name, size and SHA-256, never their bytes), a `receipt`
+  of what later became of one, and a `fetch` of one piece of one of its
+  files (Files across a link, below). A field beyond the list refuses the
+  frame. Sent only to a desk whose roster names the `inbox`
   feature; `send` to one that does not is refused with a sentence saying its
   Hotline is older.
 - **The sending desk.** The item is kept on
@@ -732,8 +739,12 @@ in a stage after text).
   grizzly in five days."), never that the item was not seen. Five, not
   three, so a desk asleep or offline when its own three days ran out, or
   whose clock runs behind, has two days to wake and send its receipt first.
-  An item already `in` there waits on that desk's receipt. A desk that is
-  restarting answers `later`, keeps nothing, and the item waits to go again.
+  Nor before this desk has listened five minutes since it started or woke
+  (a gap of more than three looks of its clock is a wake): a desk back from
+  a long sleep hears what the other desk has to say first. An item already
+  `in` there waits on that desk's receipt, with no backstop: it may be taken
+  there, and a taken item never expires. A desk that is restarting answers
+  `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
   proved; refused while "Take messages" is off, for a sender not on the
   roster that desk last published, for a receiver not here, past 48 items
@@ -751,7 +762,9 @@ in a stage after text).
   to an open question this desk sent that teammate, crosses without a card,
   as at home, and closes the question; so does the result of work this desk
   asked of it, which comes back as an item. A second answer, or one that
-  asks something back, meets the card. One that asks something back about
+  asks something back, meets the card, as does one naming an item this desk
+  has not delivered yet (held there counts as delivered: the answer can come
+  before the receipt that says it was let in). One that asks something back about
   open work is a question about it: the work stays open on both desks, and
   its result, later, still closes it. An item from the worker that wants
   nothing reads as the result, as the item cannot say which it is (stage 1).
@@ -763,17 +776,23 @@ in a stage after text).
   answered `closed`, so the asking desk's copy closes instead of waiting for
   ever. So does one that waited three days unsent, the asking desk asleep,
   and closed as expired on the worker's desk: the receipt goes when that desk
-  is back.
+  is back. A note about the work that never got in so is no reply: the
+  work's result is still sent when it is done, and the person's Stop of the
+  work there is still told as `stopped`.
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start
   or in the quiet turn it wakes.
-- **What comes back.** The answer to a delivery is `in`, `held` or `refused`
-  with a code; later, a receipt (`in`, `declined`, `dropped`, `closed`,
-  `expired`, `combined`, `stopped`), sent once each and moving the sender's copy forward
-  once. The sending desk words each in its own sentences; the other desk's
-  free text is never shown as Hotline's. `stopped` is that desk's report of
-  its own person's Stop: it closes the one item and touches no brake here.
+- **What comes back.** The answer to a delivery is `in`, `held`, `fetching`
+  or `refused` with a code; later, a receipt (`in`, `held`, `fetching`,
+  `declined`, `dropped`, `closed`, `expired`, `combined`, `stopped`), sent
+  once each and moving the sender's copy forward once. The sending desk
+  words each in its own sentences, naming the desk once ("It was closed on
+  grizzly, and no answer to it reached this desk."); the other desk's free
+  text is never shown as Hotline's. `declined` and `stopped` are said as
+  that desk's report of its own person ("grizzly reports that the person
+  there declined it: Lou never saw it."); `stopped` closes the one item and
+  touches no brake here.
   `expired`, and `closed` for an item that wanted something, also send its
   sender Hotline's notice (`notice: expired`, a reply to it that wants
   nothing), as an expiry at home does, so a work thread, job or quiet turn
@@ -784,8 +803,8 @@ in a stage after text).
   one, however often it comes. A note that wants nothing, closed there once
   read, sends none: that is the end it wanted. Nor does `combined`: the
   receiver folded the item there into another, the copy here closes as
-  combined ("Lou on grizzly combined it with another item on grizzly: what
-  comes of that one answers it."), and the result of that other item is
+  combined ("Lou combined it with another item on grizzly: what comes of
+  that one answers it."), and the result of that other item is
   what comes back, as a combine at home wakes nobody. A desk that does not
   know a code refuses the whole receipt, the desk that sent it counts it as
   told, and the copy there stays open; so a desk without `combined` (none
@@ -793,10 +812,121 @@ in a stage after text).
   desks need a build that has it.
 - **Unlinking** closes every item in flight on both desks with "grizzly isn't
   linked any more.", takes their cards down, stops their work and clears
-  every Always their teammates held.
-- **Not yet.** Files (stage 2 of 0.51); "Always, for anyone on this desk";
-  seen and taken receipts; mid-turn notices for linked items; mail held by a
-  server desk for two laptops.
+  every Always their teammates held, before the link's record goes and
+  while the door is held, so a link made again never meets an old Always.
+  A notice about an item sent for the person promises the sender a turn
+  the person reads only when the item wanted something: a note never
+  finishes an ask, so its notice says to tell the person only if it is
+  theirs to know.
+- **Files across a link** (`inbox/fetch.rs`, stage 2). No byte of a file
+  crosses before the item is let in on the desk it was sent to.
+  - *The sending desk keeps them.* `send` with `files` to a linked teammate
+    reads them as one to a teammate here does (the sender's own reach, at
+    most ten coming to at most 25 MB) and keeps them beside its sent item,
+    in `files-between/inbox-<id>/`. The item names each by name, size and
+    SHA-256 (`farFiles` on the copy). They wait there while the item waits,
+    is held for the card on the other desk, or is being fetched, and go once
+    the other desk says `in`, or the copy closes here for any reason
+    (declined, dropped, expired, the five-day backstop, unlinked). A desk
+    asks for a piece (`fetch`: this desk's id for the item, the file's place
+    in it, where the piece starts and how long it is, at most 512 KiB) and
+    is answered with exactly that piece as base64 (`LinkedChunk`), well
+    inside the link's 1 MiB frame. Only the desk the item was sent to is
+    given one, only for an item open here and not yet `in`, only inside a
+    file the item named. Asking reads and changes nothing, so the same ask
+    again, on this channel or a later one, is answered the same. An item
+    still `waiting` here is served too: the answer to its delivery may not
+    have been read yet when that desk starts, and only that desk knows its
+    id.
+  - *The receiving desk fetches them, once let in.* At the door the files
+    the item names are held to this desk's caps (at most ten, at most 25 MB
+    together, each hash 64 lowercase hexadecimal digits); more than that
+    refuses the item whole as `invalid`. Each name is made plain here
+    (`landing_name`: one plain line, no separator, no `:` or other character
+    a filesystem reads as more than a name, no leading dot, a Windows device
+    name prefixed `_`, at most 200 bytes, `file-<n>` when nothing is left),
+    never a path. An item with files never rides a question's grant: it
+    meets the card unless an Always covers the pair, as at home. Held for
+    the card, nothing is fetched. Let in (the card's yes, or an Always at the
+    door), it is `fetching`: still held, unseen by its receiver, raising no
+    card, counted on no brake yet; the door answers `fetching`, or the
+    receipt says so. The desk's task for that link fetches each file a piece
+    at a time, from where it stands, after the receipts it owes, and only
+    while the item is still open and fetching, the link still there and its
+    messages on (checked again under a lock before each piece is written).
+    Each piece must be exactly as long as asked; this desk counts what it
+    wrote itself, and never lets one file pass its stated size or the files
+    pass 25 MB. Pieces are written under the item's own key and their place
+    in it (`files-between/inbox-<id>/0`, `1`, …), never a name the other
+    desk wrote. Whole, each file must have the size and hash the item named.
+    Then each is received through `Workspace::receive_file` into
+    `received/<receiver>/<personaId>@<deskId>/`, never over a file there
+    (`name (2).ext`), the item says where ("Files from Clementine on laptop,
+    kept outside your working directory…"), the pieces go, and only then is
+    the item in its receiver's inbox: counted on the pair's brake, woken,
+    and `in` owed to the sending desk.
+  - *What ends a fetch.* A piece of another length than asked, a piece that
+    cannot be read, a refusal from the sending desk, a file of another size
+    or hash, or a file this desk cannot keep closes the item as dropped,
+    "Its files could not be fetched from laptop: a file was not what the
+    item said it was.", removes every piece and every file already received
+    for it, and owes the sending desk `dropped`, which it words as "It was
+    dropped on grizzly while its files were being fetched from here, before
+    Lou saw it." The sending teammate is told that at the start of its next
+    turn, as for any item dropped there; it gets no notice, as a drop at home
+    gives none. A channel that closes, or a sending desk that does not answer
+    a piece within the link's 30 seconds, leaves what was fetched; the fetch
+    goes on from there when the channel is back, after a restart too (a
+    let-in item is not carded again). Turning "Take messages" off stops it
+    and lets go of what was fetched, the item staying let in; on again, the
+    fetch starts over (a piece is written only onto what its fetch counted,
+    so off and on inside one piece starts over too). The person's Stop of
+    the two teammates drops it in the person's words, as it drops one held
+    for the card, and at the pair's brake a fetch asks nothing more until
+    they say to keep going. An item an Always let in (not the card's yes)
+    is fetched only while that Always is in force: revoked, or suspended by
+    the receiver moving footing, the item goes back to held for the card,
+    what was fetched is let go of, and the card's yes fetches it again from
+    the start. Deleting the receiver closes it, and every other open item
+    linked desks sent that teammate, as dropped, and the desks are told
+    (receipts are sent from deleted teammates' inboxes too). Unlinking
+    closes the item and lets go of what was fetched. Its three days, counted
+    from when it arrived on this desk as for any held item, close it as
+    expired ("It expired before its files had all arrived."), and the
+    sending desk words that receipt as "It was let in on grizzly, and
+    expired there before its files had all arrived.", with Hotline's
+    notice.
+  - *What the person sees.* The card says what the item would bring ("The
+    item carries 2 files, 1.1 MB."), and so does its held row in the inbox
+    pane ("needs your OK · 2 files, 1.1 MB"; `filesBytes`). While let in and
+    fetching, the row says "Fetching files"; the sender's row says "Sending
+    files". Names from another desk keep no direction override or other
+    character a reader never sees, in a file's name and in a teammate's or
+    desk's (`fence::unseen`, through `linked::plain`).
+  - *Answers and results* carry files by the same rules: a reply with a file
+    meets the card on the asking desk, and is fetched from the answering
+    desk once let in there. An answer with files answers its question only
+    once it lands, here and at home: the question stays open while the
+    answer waits for the card or its files, and if the answer never lands
+    (declined, dropped, expired, its files not fetched) the question closes
+    as dropped ("Its answer never reached its asker.") and the asker gets
+    Hotline's notice that the answer never reached it, not to ask again
+    unless the person asks. (An answer without files that asks something
+    back still closes the question as it is sent, as before.)
+  - *Not done.* A crash between receiving the files and letting the item in
+    receives them again on restart, beside the first, as `name (2)`:
+    harmless duplicates, left (C6).
+  - *Codes.* `fetching` is new on the delivery's answer (`LinkedLanded`),
+    the receipt (`LinkedFate`) and the sender's copy (`crossing`). Without
+    it the door had no true answer for an item an Always lets in whose files
+    are still to come (it is neither `held` for a card nor `in` an inbox),
+    and the sending desk could not know when its files are spent. No feature
+    word: no released desk speaks `inbox` without files, and a stage 1
+    build refuses an item that names files whole (`files` is beyond its
+    allow-list), which the sender hears as that desk refusing it.
+- **Not yet.** "Always, for anyone on this desk"; seen and taken receipts;
+  mid-turn notices for linked items; mail held by a server desk for two
+  laptops.
 
 ## Not in 0.50
 - **Inbound sources** stay on their aside path (`inbound.rs`, `inbound_aside`),

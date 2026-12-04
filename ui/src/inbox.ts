@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { InboxItem, InboxItemDetail, InboxNewerItem, InboxOutcome, InboxReceipt, InboxSortedEntry, InboxView, TranscriptEvent } from "./generated/contract";
+import { sizeText } from "./sizes";
 import { wire } from "./wire";
 
 /*
@@ -190,11 +191,15 @@ export function senderWords(item: InboxItem, nameOf: (personaId: string) => stri
  * person reads it; the stored state and the teammates' own word stay taken.
  */
 export function stateWord(item: InboxItem): string {
-	if (item.held) return "Awaiting approval";
-	// On its way to a teammate on a linked desk: kept here while that desk is away, or held for the card there.
+	// From a linked desk, let in: unseen by its receiver until its files have come.
+	if (item.held && item.fetching === true && item.state !== "closed") return "Fetching files";
+	// Closed, a held item says how it ended: declined, expired, or its files never came.
+	if (item.held && item.state !== "closed") return "Awaiting approval";
+	// On its way to a teammate on a linked desk: kept here while that desk is away, held for the card there, or let in there while its files go.
 	// "Not delivered", not "…yet": the row's line names the teammate and its desk before it, and the pane at its narrowest cut the "yet" to an ellipsis.
 	if (item.state !== "closed" && item.crossing === "waiting") return "Not delivered";
 	if (item.state !== "closed" && item.crossing === "held") return "Awaiting approval";
+	if (item.state !== "closed" && item.crossing === "fetching") return "Sending files";
 	switch (item.state) {
 		case "new":
 		case "noticed":
@@ -368,8 +373,18 @@ export function receiptRows(item: InboxItem, titleOf: (id: string) => string | u
 		const detail = receipt.reason ?? into;
 		rows.push({ at: receipt.at, word: receiptWord(receipt), ...(detail !== undefined && detail !== "" ? { detail } : {}) });
 	}
-	if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: "needs your OK", warn: true });
+	const carried = filesWords(item);
+	if (item.held === true && item.fetching === true && item.state !== "closed") rows.push({ at: item.ts, word: "Fetching files", ...(carried === undefined ? {} : { detail: carried }) });
+	else if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: carried === undefined ? "needs your OK" : `needs your OK · ${carried}`, warn: true });
 	return rows;
+}
+
+/** What a held item brings with it, "2 files, 1.1 MB", so the person sees it before letting it in; none without files. */
+export function filesWords(item: Pick<InboxItem, "files" | "filesBytes">): string | undefined {
+	const count = (item.files ?? []).length;
+	if (count === 0) return undefined;
+	const files = `${count} file${count === 1 ? "" : "s"}`;
+	return item.filesBytes === undefined ? files : `${files}, ${sizeText(item.filesBytes)}`;
 }
 
 /** A first receipt this long after the send was the first-contact card's yes, not the send. */
@@ -468,7 +483,7 @@ export function topic(owner: string, key: string, items: readonly InboxItem[], w
 		moved: Math.max(...sorted.map(movedAt)),
 		sends: sends.length > 1 ? sends : [],
 		waiting: toMe.find((item) => isOpen(item) && item.waiting === true),
-		held: sorted.some((item) => item.held === true && isOpen(item)),
+		held: sorted.some((item) => item.held === true && item.fetching !== true && isOpen(item)),
 		live: sorted.some((item) => item.work !== undefined && working.has(item.work.key)),
 	};
 }

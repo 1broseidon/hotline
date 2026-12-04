@@ -430,6 +430,8 @@ impl Room {
     /// that names nobody any more.
     pub fn forget(&self, persona_id: &str) {
         let _ = self.stop(persona_id);
+        // What linked desks sent it ends here, and they are told.
+        self.close_linked_items_of(persona_id);
         self.browser_forget(persona_id);
         self.forget_desk_shell(persona_id);
         super::consent::forget(&self.log, persona_id);

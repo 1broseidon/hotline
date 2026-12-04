@@ -43,6 +43,16 @@ const RAISE_AGAIN_AFTER: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(1)
 };
 
+/// How long a held item from a linked desk waits without a card, messages
+/// from that desk being off or its cards all up, before it asks again by
+/// itself. The switch turned on, or one of that desk's items answered,
+/// wakes it sooner; this is only the floor for a wake it missed.
+const WAIT_ON_DESK: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
 /// Where one item a send made stands when its result is written.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::session) enum Landed {
@@ -53,6 +63,9 @@ pub(in crate::session) enum Landed {
     /// For a teammate on the linked desk named: delivered there, and held
     /// for the card of the person at that desk, still unanswered.
     HeldThere(String),
+    /// For a teammate on the linked desk named: let in there, and that desk
+    /// is fetching its files from this one.
+    Fetching(String),
     /// The person answered the card no: closed as dropped, unseen.
     Declined,
     /// Closed as dropped, unseen, for this reason: the card was taken down
@@ -85,6 +98,14 @@ fn held_note(names: &str, on_call: bool) -> String {
 fn held_there_note(name: &str, desk: &str) -> String {
     format!(
         "{name} has not seen it yet: it is on {desk}, waiting for the person on {desk} to allow it on a card there. That card is not on this desk, so do not tell the person here that a card needs their answer. If you say anything of it, say in one line that it waits on the person on {desk}. It goes to {name} by itself once they allow it, and you are told at the start of a later turn; do not send it again."
+    )
+}
+
+/// What a send's result says of an item for `name` let in on the linked
+/// desk `desk`, which is fetching its files from this desk.
+fn fetching_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it was let in on {desk}, which is fetching its files from this desk, and it is in {name}'s inbox once they have all arrived. Do not send it again. You are told at the start of a later turn if they could not be fetched."
     )
 }
 
@@ -154,6 +175,7 @@ pub(super) fn result_words(
     for (target, landed) in targets.iter().zip(landed) {
         match landed {
             Landed::HeldThere(desk) => note.push(held_there_note(&target.name, desk)),
+            Landed::Fetching(desk) => note.push(fetching_note(&target.name, desk)),
             Landed::Away(desk) => note.push(away_note(&target.name, desk)),
             _ => {}
         }
@@ -170,6 +192,80 @@ pub(super) fn result_words(
 }
 
 impl Room {
+    /// An answer that was held (for its card, or let in and waiting on its
+    /// files) has landed or closed: the question it answers, still open
+    /// because it waited, is answered now, or, the answer never having
+    /// reached its asker, closed as dropped with Hotline's notice to the
+    /// asker. The question is the one `answer` names, an open question its
+    /// sender was asked by its receiver: in the answerer's own inbox at
+    /// home, or this desk's copy of what it asked a linked teammate.
+    pub(super) fn answer_settled(&self, answer: &InboxItem, had_files: bool) {
+        let Some(asked_id) = answer.reply_to.as_deref() else {
+            return;
+        };
+        // Only an answer with files waited to answer its question; any
+        // other answered it, or not, as it was sent.
+        if answer.notice.is_some() || !had_files {
+            return;
+        }
+        let Some(asked) = crate::store::inbox::of(&self.log, &answer.from)
+            .into_iter()
+            .find(|asked| {
+                asked.id == asked_id
+                    && asked.to == answer.from
+                    && asked.from == answer.to
+                    && asked.wants == crate::contract::InboxWants::Answer
+                    && asked.notice.is_none()
+                    && asked.state != InboxState::Closed
+                    // As at the door: one still waiting here was never asked.
+                    && asked.crossing != Some(crate::contract::InboxCrossing::Waiting)
+            })
+        else {
+            return;
+        };
+        if answer.state != InboxState::Closed {
+            self.close_item(&answer.from, &asked.id, InboxOutcome::Answered, None);
+            return;
+        }
+        self.close_item(
+            &answer.from,
+            &asked.id,
+            InboxOutcome::Dropped,
+            Some("Its answer never reached its asker.".into()),
+        );
+        let Some(room) = self.this() else {
+            return;
+        };
+        if let Err(error) = room.notify_answer_lost(&asked, answer) {
+            eprintln!("an asker could not be told its answer was lost: {error}");
+        }
+    }
+
+    /// Hotline's notice to the asker of `asked` that `answer` to it never
+    /// reached it, in this desk's words alone.
+    fn notify_answer_lost(
+        self: &Arc<Self>,
+        asked: &InboxItem,
+        answer: &InboxItem,
+    ) -> Result<(), String> {
+        if self.persona(&asked.from).is_err() {
+            return Ok(());
+        }
+        let answerer = self.participant(&answer.from)?;
+        let name = crate::session::links::shown(&answerer);
+        let title = crate::fence::quoted(&asked.title);
+        let files = " with files";
+        let why = if answer.fetching {
+            "the person let it in, but its files could not all be fetched"
+        } else {
+            "it waited for the person's card here and was not let in"
+        };
+        let body = format!(
+            "This is Hotline's notice, not {name}'s words. {name} answered your item {title}{files}, but the answer never reached you: {why}. Hotline closed your item. Do not ask for it again unless the person asks."
+        );
+        self.keep_notice(asked, &answerer, "No answer", body)
+    }
+
     /// Waits, up to [`HELD_SEND_WAIT`] in all, for the card behind each
     /// held item of one send, `waits` naming each by where it is in
     /// `targets` and `sent`, and moves each answered one in `landed` to
@@ -232,6 +328,13 @@ impl Room {
                         .to_string()
                         .into());
                 }
+                #[cfg(test)]
+                room.held_tries
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Listening before asking, so a wake while it asks is heard.
+                let woken = room.linked_wake.notified();
+                tokio::pin!(woken);
+                woken.as_mut().enable();
                 let attempt = async {
                     let caller = room.participant(&item.from)?;
                     let target = room.persona(&item.to)?;
@@ -252,12 +355,22 @@ impl Room {
                 }
                 .await;
                 match attempt {
+                    Err(refused) if refused.until_woken => {
+                        tokio::select! {
+                            () = tokio::time::sleep(WAIT_ON_DESK) => {}
+                            () = &mut woken => {}
+                        }
+                    }
                     Err(refused) if refused.again => tokio::time::sleep(RAISE_AGAIN_AFTER).await,
                     decided => break decided,
                 }
             };
             let landed = room.consent_decided(&item, decided);
             lock(&room.held_awaited).remove(&item.id);
+            // One card fewer from that desk: what waits for one asks again.
+            if crate::linked::is_linked(&item.from) {
+                room.linked_wake.notify_waiters();
+            }
             let _ = tell.send(landed);
         });
         told
@@ -292,6 +405,12 @@ impl Room {
         item: &InboxItem,
         decided: Result<(), crate::session::peers::delivery::Refused>,
     ) -> Landed {
+        // From a linked desk with files, the yes lets it in to fetch them:
+        // it stays unseen until they have all arrived (`inbox/fetch.rs`).
+        if decided.is_ok() && !item.far_files.is_empty() && item.far_id.is_some() {
+            self.let_in_to_fetch(item);
+            return Landed::Held;
+        }
         let key = held_key(&item.id);
         let declined = decided.as_ref().is_err_and(|refused| refused.declined);
         let files = match decided {

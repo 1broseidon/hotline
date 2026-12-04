@@ -324,13 +324,59 @@ pub enum LinkedDelivery {
     /// answer to its delivery has been given: let in after the person's
     /// card, or closed here without an answer going back.
     Receipt(LinkedReceipt),
+    /// One piece of a file an item the receiving desk sent here named, asked
+    /// for by the desk that let the item in: the receiving desk answers with
+    /// a [`LinkedChunk`] of exactly that piece, read from what it kept, or
+    /// refuses. Only ever asked for an item its person let in.
+    Fetch(LinkedFetch),
+}
+
+/// A file an inbox item names as it crosses a link: what the sending desk
+/// says of it, and nothing of its bytes. The bytes are fetched afterwards by
+/// the desk the item went to, once its person lets the item in
+/// ([`LinkedFetch`]), and checked there against this size and hash. The name
+/// is the sending desk's; the receiving desk makes its own plain one from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedItemFile {
+    pub name: String,
+    /// Its length in bytes.
+    #[ts(type = "number")]
+    pub size: u64,
+    /// The SHA-256 of its bytes, as 64 lowercase hexadecimal digits.
+    pub sha256: String,
+}
+
+/// A piece of one file an item names, asked for by the desk the item was
+/// sent to: by the sending desk's own id for the item, the file's place in
+/// the item's `files`, where the piece starts, and how long it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedFetch {
+    pub id: String,
+    pub file: u32,
+    #[ts(type = "number")]
+    pub at: u64,
+    pub len: u32,
+}
+
+/// The answer to a [`LinkedFetch`]: the piece asked for, as standard base64,
+/// exactly as long as asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedChunk {
+    pub data: String,
 }
 
 /// An inbox item as it crosses a link, and all of it: what this type names
 /// is everything that travels. Every other field an item has (its state,
 /// `held`, a notice, `about`, the thread it was sent from, its topic, its
-/// receipts, files) is set by the receiving desk or not at all, and a field
-/// this type does not name refuses the whole delivery.
+/// receipts) is set by the receiving desk or not at all, and a field this
+/// type does not name refuses the whole delivery. Its files are named, never
+/// carried: no byte of one crosses before the item is let in there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "contract.ts")]
@@ -355,6 +401,12 @@ pub struct LinkedItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reply_to: Option<String>,
+    /// The files it carries, by name, size and hash: at most ten, coming to
+    /// at most 25 MB, as on one desk. Their bytes wait on the sending desk
+    /// until the receiving desk fetches them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LinkedItemFile>>", optional)]
+    pub files: Vec<LinkedItemFile>,
 }
 
 /// Where an item the receiving desk sent stands now, by that desk's id.
@@ -376,6 +428,11 @@ pub enum LinkedFate {
     In,
     /// Kept, waiting for the person's first-contact card on that desk.
     Held,
+    /// Let in there, by the person's card or an Always, and its files are
+    /// being fetched from the sending desk: not in the receiver's inbox
+    /// until every one has arrived whole. Then `in`; else `dropped`, or
+    /// `expired` by that desk's clock.
+    Fetching,
     /// The person there answered the card no.
     Declined,
     /// Closed unseen there without the person's no: the pair stopped, the
@@ -412,6 +469,9 @@ pub struct LinkedAnswer {
 pub enum LinkedLanded {
     In,
     Held,
+    /// Let in at once, by an Always, and its files are to be fetched before
+    /// it is in the receiver's inbox: as the `fetching` receipt.
+    Fetching,
     Refused,
     /// Not taken now, nothing kept: that desk is restarting. The sending
     /// desk keeps it waiting and sends it again.

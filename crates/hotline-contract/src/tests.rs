@@ -316,12 +316,19 @@ fn an_older_desk_refuses_an_item_or_a_receipt_and_this_build_reads_its_frames() 
         wants: InboxWants::Answer,
         waiting: false,
         reply_to: None,
+        files: Vec::new(),
     });
     let receipt = LinkedDelivery::Receipt(LinkedReceipt {
         id: "i1".into(),
         fate: LinkedFate::In,
     });
-    for new in [&item, &receipt] {
+    let fetch = LinkedDelivery::Fetch(LinkedFetch {
+        id: "i1".into(),
+        file: 0,
+        at: 0,
+        len: 10,
+    });
+    for new in [&item, &receipt, &fetch] {
         let frame = serde_json::to_value(new).unwrap();
         assert!(
             serde_json::from_value::<desk_0502::LinkedDelivery>(frame.clone()).is_err(),
@@ -398,9 +405,65 @@ fn an_item_crosses_as_its_allow_list_and_a_field_beyond_it_refuses_the_frame() {
         serde_json::from_value(json!({"delivery":"refused","why":"tomorrow"})).unwrap();
     assert_eq!(answer.why, Some(LinkedRefusal::Refused));
     let decl = LinkedItem::decl(&ts_rs::Config::default());
-    for optional in ["waiting?: boolean", "replyTo?: string"] {
+    for optional in [
+        "waiting?: boolean",
+        "replyTo?: string",
+        "files?: Array<LinkedItemFile>",
+    ] {
         assert!(decl.contains(optional), "{optional}: {decl}");
     }
+}
+
+/// An item names its files by name, size and hash and carries none of
+/// their bytes; a piece of one is asked for by the item's id, the file's
+/// place, where it starts and how long it is, and answered with that piece
+/// alone. A field beyond any of these refuses the frame, and `fetching` is
+/// a code an answer and a receipt both say.
+#[test]
+fn an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list() {
+    let sum = "a".repeat(64);
+    let named = json!({"kind":"item","id":"i1","fromPersonaId":"clementine","to":"lou",
+        "title":"Logs","wants":"nothing","body":"",
+        "files":[{"name":"logs.bin","size":1_200_000,"sha256":sum}]});
+    let read: LinkedDelivery = serde_json::from_value(named.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), named);
+    for (field, value) in [
+        ("data", json!("YSxi")),
+        ("path", json!("/etc/passwd")),
+        ("offset", json!(0)),
+    ] {
+        let mut beyond = named.clone();
+        beyond["files"][0][field] = value;
+        assert!(
+            serde_json::from_value::<LinkedDelivery>(beyond).is_err(),
+            "{field} was let through"
+        );
+    }
+    let mut bare = named;
+    bare["files"][0].as_object_mut().unwrap().remove("sha256");
+    assert!(serde_json::from_value::<LinkedDelivery>(bare).is_err());
+
+    let fetch = json!({"kind":"fetch","id":"i1","file":0,"at":524_288,"len":524_288});
+    let read: LinkedDelivery = serde_json::from_value(fetch.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), fetch);
+    let mut beyond = fetch;
+    beyond["path"] = json!("../../secret");
+    assert!(serde_json::from_value::<LinkedDelivery>(beyond).is_err());
+    let chunk: LinkedChunk = serde_json::from_value(json!({"data":"YSxi"})).unwrap();
+    assert_eq!(chunk.data, "YSxi");
+    assert!(serde_json::from_value::<LinkedChunk>(json!({"data":"YSxi","more":"x"})).is_err());
+
+    let answer: LinkedAnswer = serde_json::from_value(json!({"delivery":"fetching"})).unwrap();
+    assert_eq!(answer.delivery, LinkedLanded::Fetching);
+    let receipt: LinkedDelivery =
+        serde_json::from_value(json!({"kind":"receipt","id":"i1","fate":"fetching"})).unwrap();
+    assert_eq!(
+        receipt,
+        LinkedDelivery::Receipt(LinkedReceipt {
+            id: "i1".into(),
+            fate: LinkedFate::Fetching,
+        })
+    );
 }
 
 /// A model's speeds are an optional field beside `fast`: a choice kept or

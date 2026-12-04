@@ -165,6 +165,8 @@ the standing grants the person gave them, and takes their teammates out of
 ## Not decided here
 
 - Files in cross-desk threads: `send_file` and attachments do not cross.
+  (Amended in 0.51: an inbox item's files do, fetched by the receiving desk
+  once its person lets the item in; [agent-inbox.md](../design/agent-inbox.md#across-a-link-051).)
 - The voice dispatcher handing work to a linked desk.
 - The phone's view of links.
 - Linking two servers with no desktop in between: a server dials only a

@@ -718,3 +718,52 @@ async fn a_held_item_expires_at_three_days_with_exactly_one_notice() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(!still_up(&room, &request), "not raised again");
 }
+
+/// B5 (Shield's S7, at home). Bob asks Ada; Ada answers with a file, which
+/// does not ride the question's grant and waits on the person's card. Bob's
+/// question is not answered while it waits; the person's yes lands the
+/// answer and answers it; their no closes it as dropped, and Bob is told in
+/// Hotline's words that the answer never reached him.
+#[tokio::test]
+async fn a_held_answer_with_files_answers_the_question_only_once_it_lands() {
+    for (answer, lands) in [("allow", true), ("deny", false)] {
+        let room = up(&format!("held-answer-files-{answer}"));
+        let asked = send(&room, "bob", "ada", "Which runner?", json!({})).await;
+        let file = format!("held-answer-{answer}-{}.txt", std::process::id());
+        std::fs::write(std::env::temp_dir().join(&file), "runner 3").unwrap();
+        let replying = sending(
+            &room,
+            json!({"to": ["bob"], "message": "Runner 3, see the file.", "reply_to": asked, "files": [file]}),
+        );
+        let request = card(&room).await;
+        assert_ne!(
+            item(&room, "ada", &asked).state,
+            InboxState::Closed,
+            "{answer}: not answered while its answer waits"
+        );
+        room.answer_permission("ada", &request, answer)
+            .await
+            .unwrap();
+        replying.await.unwrap().unwrap();
+        let question = item(&room, "ada", &asked);
+        let notices: Vec<InboxItem> = crate::store::inbox::of(&room.log, "bob")
+            .into_iter()
+            .filter(|kept| {
+                kept.notice.is_some() && kept.reply_to.as_deref() == Some(asked.as_str())
+            })
+            .collect();
+        if lands {
+            assert_eq!(question.outcome, Some(InboxOutcome::Answered));
+            assert_eq!(notices, [] as [InboxItem; 0]);
+        } else {
+            assert_eq!(question.state, InboxState::Closed);
+            assert_eq!(question.outcome, Some(InboxOutcome::Dropped));
+            assert_eq!(notices.len(), 1, "{notices:?}");
+            assert!(
+                notices[0].body.contains("Ada answered your item \"Which runner?\" with files, but the answer never reached you: it waited for the person's card here and was not let in."),
+                "{}",
+                notices[0].body
+            );
+        }
+    }
+}

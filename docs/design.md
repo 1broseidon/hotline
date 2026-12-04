@@ -1559,9 +1559,13 @@ desk closes it only after five days with no word. The relay and any server
 hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
 later receipts), which this desk words itself. Each link has a switch on each
 desk, "Take messages": off refuses items from that desk at the door, takes
-its cards down and keeps what is held and every Always. Files do not cross
-yet; a linked desk's request or aside is refused at the door, so nothing from
-a linked desk waits on a card but an inbox item.
+its cards down and keeps what is held and every Always. An item's files are
+named, never carried: the desk it went to fetches them from the sending desk
+a piece at a time once its person lets the item in, holds them to its own
+caps and their hashes, and receives them under names it makes plain itself
+([agent-inbox.md](design/agent-inbox.md#across-a-link-051)). A linked desk's
+request or aside is refused at the door, so nothing from a linked desk waits
+on a card but an inbox item.
 Ending a link closes what is in flight on both sides, withdraws the cards
 its teammates were waiting on and ends the standing grants they held, so a
 link made again starts from nothing.

@@ -394,9 +394,14 @@ impl Room {
     /// A held item that expired leaves its card: the card is taken down
     /// when nothing else waits on it.
     pub(super) fn held_expired(&self, item: &InboxItem) {
-        if let Some(wait) = self.peers.leave_item(&item.id) {
-            self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-            wait.decide(crate::session::peers::CollaborationDecision::TakenDown);
+        match self.peers.leave_item(&item.id) {
+            Some((_, Some(wait))) => {
+                self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+                wait.decide(crate::session::peers::CollaborationDecision::TakenDown);
+            }
+            // Others still wait on its card: it says what it is for now.
+            Some((request, None)) => self.write_collaboration_card(&request),
+            None => {}
         }
     }
 

@@ -162,6 +162,7 @@ async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_
             teammates: Vec::new(),
             paused: false,
             called: None,
+            whole: false,
         },
     )
     .unwrap();
@@ -395,14 +396,14 @@ async fn a_linked_askers_card_says_its_desk_by_a_short_name_or_the_persons_name_
     assert_eq!(
         card["teammateAsk"],
         json!({"fromId": CLEM_THERE, "fromName": "Clementine", "toId": "lou", "toName": "Lou",
-               "desk": "s223265", "title": "Summarise the QA notes"})
+               "desk": "s223265", "titles": ["Summarise the QA notes"], "asks": 1})
     );
     grizzly
         .answer_permission("lou", card["requestId"].as_str().unwrap(), "deny")
         .await
         .unwrap();
 
-    linked::rename(&grizzly.log, LAPTOP, "powerhouse").unwrap();
+    linked::rename(&grizzly.log, LAPTOP, "powerhouse", "grizzly").unwrap();
     send_to(&laptop, "clementine", "Lou on grizzly", "Again")
         .await
         .unwrap();
@@ -416,7 +417,7 @@ async fn a_linked_askers_card_says_its_desk_by_a_short_name_or_the_persons_name_
         "{card}"
     );
     assert_eq!(card["teammateAsk"]["desk"], "powerhouse");
-    assert_eq!(card["teammateAsk"]["title"], "Again");
+    assert_eq!(card["teammateAsk"]["titles"], json!(["Again"]));
     // A teammate here still reaches one there by the desk's own name.
     assert_eq!(
         grizzly

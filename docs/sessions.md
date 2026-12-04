@@ -1677,19 +1677,27 @@ works with its own access: your whole Mac.` (on a desk that is not a Mac,
 agent, `<recipient> runs on <agent> and works with its own access.`, the
 agent by the name its settings show (`registry::name_of`); for a caller on a
 linked desk, `From <desk>.` first. Beside the words it carries
-`teammateAsk`, who asks whom by the desk's records and the item's title as
-one plain line (`peers::ask_title`). Its keys are `Allow`, `Always` and `Deny`. `Allow`
-lets this one request through and keeps nothing: the next request up in
+`teammateAsk`, who asks whom by the desk's records, how many requests wait
+on it and their items' titles, each one plain line (`peers::ask_title`).
+One card stands for a direction: a later request joins the card up, which
+is written again to say it (`Room::write_collaboration_card`, under
+`Peers::card_writes`, so a pending card is never written after its
+decision). Its keys are `Allow`, `Always` and `Deny`. `Allow` lets the
+requests waiting on it through and keeps nothing: the next request up in
 access asks again. `Always` adds the recipient's footing (its agent, and
 for Hotline Agent whether Whole machine is on) to the direction's
 `collaboration_informed` room record, keyed by the caller's stable id; that
 one record stands for a question and work alike. `Deny` drops the item
 unseen, closed as dropped with why, which its sender is told at its next
 turn. The window answers it from the Needs you line by the message box
-of every conversation, on every desk it shows, `<caller> is asking
-<recipient>: <title>`; the conversation the card is on keeps one quiet
-line, `<caller> on <desk> asked for work: <title> · waiting on you`, then
-how it ended. The recipient's roster row lists each
+of every conversation, on every desk it shows, `<caller> on <desk> is
+asking <recipient>: <title> and 2 more`; open, the card says "· 3 asks",
+whose words the titles are ("Fig wrote"), three of them and how many more,
+"Allow lets in all 3.", and, when the window shows more than one desk,
+which desk it is on. Its keys are held a moment whenever the card under
+them changes without the person moving to it. The conversation the card is
+on keeps one quiet line, `<caller> on <desk> asked for work: <title> ·
+waiting on you`, then how it ended. The recipient's roster row lists each
 sender's Always as `always`, with the footings it covers and whether it is
 in force where the recipient stands now; its settings show them under
 Permissions as Collaboration, and Revoke (`collaboration.revoke`, the

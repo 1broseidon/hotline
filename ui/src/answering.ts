@@ -90,6 +90,15 @@ export function askKey(event: { kind: string; id: string }): string {
 	return `${event.kind}:${event.id}`;
 }
 
+/**
+ * The key a teammate's ask is answered under: its desk's too, since two
+ * desks can each have a card of the same id, and a press on one must not
+ * still the other's keys.
+ */
+export function deskAskKey(deskId: string, event: { kind: string; id: string }): string {
+	return `${deskId}\u0000${askKey(event)}`;
+}
+
 /** The desk's answers: one store, so a card mounted twice is one card. */
 const answers = new Answers();
 

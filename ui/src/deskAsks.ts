@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { askKey, settleAnswer } from "./answering";
+import { deskAskKey, settleAnswer } from "./answering";
 import type { TranscriptEvent } from "./generated/contract";
 import { dmOf, watchThread } from "./tape";
 import type { RosterEntry } from "./wire";
@@ -75,8 +75,8 @@ export function useDeskAsks(sources: readonly AskSource[]): DeskAsk[] {
 		const watched: (AskSource & { events(): readonly TranscriptEvent[]; stop(): void })[] = [];
 		const read = () => {
 			const tapes = watched.map((one) => ({ deskId: one.deskId, personaId: one.personaId, events: one.events() }));
-			for (const { events } of tapes) {
-				for (const event of events) if (isTeammateAsk(event) && event.decision !== undefined) settleAnswer(askKey(event));
+			for (const { deskId, events } of tapes) {
+				for (const event of events) if (isTeammateAsk(event) && event.decision !== undefined) settleAnswer(deskAskKey(deskId, event));
 			}
 			const next = teammateAsks(tapes);
 			setAsks((known) => (same(known, next) ? known : next));

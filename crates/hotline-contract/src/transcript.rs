@@ -1240,10 +1240,29 @@ pub struct TeammateAsk {
     /// Absent for an ask between teammates of this desk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desk: Option<String>,
-    /// The inbox item's title, as its sender wrote it. Absent for a request
-    /// that is no inbox item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    /// The titles of the asks waiting on the card, oldest first, as their
+    /// senders wrote them, each one plain line cut to 120 characters: at
+    /// most [`TeammateAsk::TITLES_MOST`]. A request that is no inbox item has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub titles: Vec<String>,
+    /// How many asks the card's answer is for: every request from the asker
+    /// to the asked teammate waiting on it, titled or not. One card stands
+    /// for a direction, so a later ask joins the card up and its answer is
+    /// that ask's too; the card is written again each time, so it is never
+    /// narrower than its answer.
+    #[serde(default = "TeammateAsk::one")]
+    pub asks: u32,
+}
+
+impl TeammateAsk {
+    /// The most titles a card carries; `asks` counts the rest.
+    pub const TITLES_MOST: usize = 5;
+
+    fn one() -> u32 {
+        1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

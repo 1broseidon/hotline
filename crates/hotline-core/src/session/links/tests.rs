@@ -63,6 +63,7 @@ fn desk_with(
             teammates: Vec::new(),
             paused: false,
             called: None,
+            whole: false,
         },
     )
     .unwrap();

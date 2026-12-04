@@ -105,7 +105,7 @@ describe("Ask or hand off", () => {
 			{ optionId: "allow_always", name: "Always", kind: "allow_always" },
 			{ optionId: "deny", name: "Deny" },
 		],
-		teammateAsk: { fromId: "goldie", fromName: "Goldie", toId: "huck", toName: "Huck", title: "Check the harbour" },
+		teammateAsk: { fromId: "goldie", fromName: "Goldie", toId: "huck", toName: "Huck", titles: ["Check the harbour"], asks: 1 },
 	};
 	/** Fig on the linked desk powerhouse asks Goldie: the card is on Goldie's tape. */
 	const fromPowerhouse: Extract<TranscriptEvent, { kind: "permission" }> = {
@@ -113,7 +113,7 @@ describe("Ask or hand off", () => {
 		id: "perm:collab:2",
 		requestId: "collab:2",
 		title: "Fig is asking Goldie for work\n\nFrom powerhouse. Goldie runs on Claude Code and works with its own access.",
-		teammateAsk: { fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", title: "Summarise yesterday's QA notes" },
+		teammateAsk: { fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", titles: ["Summarise yesterday's QA notes"], asks: 1 },
 	};
 	const drawn = (personaId: string, events: TranscriptEvent[]) =>
 		renderToStaticMarkup(<Transcript personaId={personaId} name={personaId} events={events} streaming={[]} live={false} focus={null} />);
@@ -145,9 +145,9 @@ describe("Ask or hand off", () => {
 		expect(html).not.toContain("wants");
 	});
 
-	test("task-577 in Needs you a teammate's ask is who asks whom, asker first, and the ask's title", async () => {
+	test("task-577 in Needs you a teammate's ask is who asks whom, asker first with its desk, and the ask's title", async () => {
 		const { askLine, openAsks } = await import("../src/components/transcript/AskCard");
-		expect(askLine(openAsks([fromPowerhouse])[0]!, "Goldie")).toBe("Fig is asking Goldie: Summarise yesterday's QA notes");
+		expect(askLine(openAsks([fromPowerhouse])[0]!, "Goldie")).toBe("Fig on powerhouse is asking Goldie: Summarise yesterday's QA notes");
 		expect(askLine(openAsks([upInAccess])[0]!, "Goldie")).toBe("Goldie is asking Huck: Check the harbour");
 		expect(openAsks([{ ...upInAccess, decision: "deny", decidedOptionName: "Deny" }])).toEqual([]);
 	});

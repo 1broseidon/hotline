@@ -2803,14 +2803,28 @@ of 0.51.
   Hangul fillers, the blank braille cell: `fence::unseen` in
   `linked::plain`, `a_landing_name_keeps_no_character_that_draws_nothing`).
   A teammate's card names who asks whom from this desk's records
-  (`teammateAsk`), never from the item's words; the item's title rides
-  beside the card's words as one plain line cut to 120 characters
-  (`peers::ask_title`, `an_asks_title_on_its_card_is_one_plain_line_clipped`),
-  and the window draws it as text alone, apart from Hotline's words. The
-  window answers the card from the Needs you line of any conversation, on
-  the card's own desk and thread, through the same `thread.answer` and the
-  same checks, keyed by its request id (task-577). The person's name for a
-  linked desk (`desks.rename`) is plain text too (`linked::rename`).
+  (`teammateAsk`), never from the item's words. One card stands for a
+  direction and its answer is every request waiting on it, so the card is
+  written again whenever one joins or leaves, with how many and their
+  titles (`a_second_ask_joining_a_card_is_written_onto_it_so_allow_covers_no_ask_it_did_not_name`);
+  each title is one plain line cut to 120 characters, with no variation
+  selector (`peers::ask_title`,
+  `an_asks_title_keeps_no_variation_selector_or_format_control_and_reads_as_the_window_reads_it`),
+  and the window draws the titles as the asker's words ("Fig wrote"), as
+  text alone, no stronger than Hotline's own lines. The window answers the
+  card from the Needs you line of any conversation, on the card's own desk
+  and thread, through the same `thread.answer` and the same checks, keyed
+  by its desk and request id, and holds the keys a moment whenever the card
+  under them changes without the person moving to it (task-577). The
+  person's name for a linked desk (`desks.rename`, the desk and owner seats
+  only: `only_the_desk_and_an_owner_may_rename_a_linked_desk`) is plain
+  text, and is refused when another link or this desk goes by it
+  (`a_rename_another_desk_or_this_one_goes_by_or_with_on_in_it_is_refused`);
+  two links whose short names clash are both shown whole
+  (`two_links_whose_short_names_clash_are_both_shown_whole`). Residual: a
+  press already on its way when an ask joins is still taken for every
+  request waiting when it lands, the one that joined included; the window
+  holds its keys only once it has heard of the join.
 - **Tests:** `session/links/tests/files.rs`
   `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`,
   `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`,

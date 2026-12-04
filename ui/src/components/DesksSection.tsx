@@ -16,7 +16,9 @@ import { Refusal } from "../ui/Refusal";
  * under its own grants. Either side can end it, and ending it ends it on
  * both. A linked desk goes by a short form of its own name, or by the one
  * the person gives it here, which this computer's desk says everywhere it
- * names that desk: the rail, the cards, the lines.
+ * names that desk: the rail, the cards, the lines. Its own full name is
+ * the first thing under it whenever it goes by another, so the real name is
+ * always here to read; a name another desk goes by is refused by the desk.
  */
 export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 	const desks = useDesks();
@@ -71,7 +73,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 								<span className="group-row-text min-w-0">
 									<span className="group-row-title">{link?.name ?? desk.name}</span>
 									<span className="group-row-detail">
-										{[detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+										{[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
 									</span>
 								</span>
 								{desk.kind === "remote" &&
@@ -185,7 +187,7 @@ function LinkRow({ link, busy, onRename, onUnlink }: { link: DeskLink; busy: boo
 		<div className="group-row">
 			<span className="group-row-text min-w-0">
 				<span className="group-row-title">{link.name}</span>
-				<span className="group-row-detail">{linkWords(link)} · not in this window</span>
+				<span className="group-row-detail">{[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}</span>
 			</span>
 			<span className="flex shrink-0 items-center gap-2">
 				<button type="button" className="control btn-quiet btn-sm" onClick={onRename}>

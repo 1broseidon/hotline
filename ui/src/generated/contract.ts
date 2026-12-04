@@ -1087,7 +1087,17 @@ export type DeltaKind = "text" | "thought";
 /**
  * One linked desk, for `desks.links`.
  */
-export type DeskLink = { deskId: string, name: string, 
+export type DeskLink = { deskId: string, 
+/**
+ * What this desk calls it: the person's name for it, else its own name
+ * cut short.
+ */
+name: string, 
+/**
+ * Its own name, whole, when `name` is not it: so the real name is
+ * always somewhere to read.
+ */
+ownName?: string, 
 /**
  * Whether this desk made the link and dials the other.
  */
@@ -3457,10 +3467,20 @@ toId: string, toName: string,
  */
 desk?: string, 
 /**
- * The inbox item's title, as its sender wrote it. Absent for a request
- * that is no inbox item.
+ * The titles of the asks waiting on the card, oldest first, as their
+ * senders wrote them, each one plain line cut to 120 characters: at
+ * most [`TeammateAsk::TITLES_MOST`]. A request that is no inbox item has
+ * none.
  */
-title?: string, };
+titles?: Array<string>, 
+/**
+ * How many asks the card's answer is for: every request from the asker
+ * to the asked teammate waiting on it, titled or not. One card stands
+ * for a direction, so a later ask joins the card up and its answer is
+ * that ask's too; the card is written again each time, so it is never
+ * narrower than its answer.
+ */
+asks: number, };
 
 /**
  * Everything Hotline knows about one teammate's tools, and how it knows it.

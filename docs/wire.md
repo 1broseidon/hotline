@@ -409,11 +409,18 @@ equals or down, there is none. Its title is the heading, `<caller> is asking
 on another agent `<recipient> runs on <agent> and works with its own
 access.`; a caller on a linked desk has `From <desk>.` first, the desk by the
 name this desk shows it by. The card also carries `teammateAsk`: `fromId`,
-`fromName`, `toId`, `toName`, `desk` for a caller on a linked desk, and the
-inbox item's `title` as one plain line of at most 120 characters, so a
-client says who asks whom from the desk's records and draws the sender's
-title as text alone, never parsing the heading. Its options are `allow` ("Allow", this request
-only), `allow_always` ("Always") and `deny` ("Deny"). An always choice
+`fromName`, `toId`, `toName`, `desk` for a caller on a linked desk,
+`asks`, how many requests its answer is for, and `titles`, the inbox
+items' titles among them, oldest first, at most five, each one plain line
+of at most 120 characters with no variation selector (`peers::ask_title`),
+so a client says who asks whom from the desk's records and draws the
+senders' titles as text alone, never parsing the heading. There is one card
+per direction: a later request from the same caller to the same recipient
+joins the card up, and the card is written again under its id, its `ts`
+kept, each time one joins or leaves, so it never says less than its answer
+covers; the decision carries the same. Its options are `allow` ("Allow",
+every request waiting on the card), `allow_always` ("Always") and `deny`
+("Deny"). An always choice
 adds the recipient's footing (its agent, and for Hotline Agent whether
 Whole machine is on) to the direction's `collaboration_informed` room record,
 `{"kind": "collaboration_informed", "id": "collaboration:<from>:<to>",
@@ -1889,12 +1896,12 @@ Across a link). A linked desk's requests and asides are still refused at
 
 | cmd | params | result |
 | --- | --- | --- |
-| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name`, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not, and `takesMessages`, the person's switch for taking items from it here |
+| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name` (the person's name for it, else its own cut to a host name's first label, or whole when another link's would read the same), `ownName` when `name` is not its own, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not, and `takesMessages`, the person's switch for taking items from it here |
 | `desks.link` | `{deskId}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
 | `desks.link_accept` | `{deskId, name, key}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a desk this one already dials |
 | `desks.unlink` | `{deskId}` | none; tells the other desk if it can, then ends the link here whatever it says |
 | `desks.take_messages` | `{deskId, on}` | none; off refuses every item from that desk at the door with a code, takes its teammates' cards down here and keeps what is held and every Always; on again, they apply. Owner or local desk seat only, as the other `desks.*` commands; the phone seat is refused |
-| `desks.rename` | `{deskId, name}` | the `DeskLink`; the person's name for a linked desk here, plain and at most 40 characters, which the rail, the cards and every sentence on this desk say for it; an empty name gives it back its own, a host name cut to its first label. Owner or local desk seat only; the phone seat and a linked desk are refused |
+| `desks.rename` | `{deskId, name}` | the `DeskLink`; the person's name for a linked desk here, plain and at most 40 characters, which the rail, the cards and every sentence on this desk say for it; an empty name gives it back its own, a host name cut to its first label. Refused with a sentence when another link goes by or is called that name, when it is this computer's desk name (whatever the case), and when it has the word "on" in it, which "Name on Desk" splits at. Owner or local desk seat only; the phone seat and a linked desk are refused |
 
 `desks.link` and `desks.unlink` wait on the other desk, so they are answered
 when they finish and hold up none of the socket's other commands.

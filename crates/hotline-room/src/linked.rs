@@ -75,17 +75,29 @@ pub struct Record {
     /// [`Self::shown`]'s short form. Absent until they name it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub called: Option<String>,
+    /// Its own name is shown whole, not cut short: its short form is what
+    /// another link here goes by too ([`records`] works it out; never kept).
+    #[serde(skip)]
+    pub whole: bool,
 }
 
 impl Record {
     /// What this desk calls the other one wherever it names it: the
     /// person's name for it, else its own name, a host name cut to its
-    /// first label ("s223265" for "s223265.example.net").
+    /// first label ("s223265" for "s223265.example.net") unless another
+    /// link here goes by that too, when it is shown whole.
     pub fn shown(&self) -> String {
-        self.called
-            .clone()
-            .unwrap_or_else(|| short_desk_name(&self.name))
+        match &self.called {
+            Some(called) => called.clone(),
+            None if self.whole => self.name.clone(),
+            None => short_desk_name(&self.name),
+        }
     }
+}
+
+/// Whether two shown names are one to a reader.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// The most characters the person's name for a linked desk may have.
@@ -124,11 +136,33 @@ fn record_id(desk_id: &str) -> String {
 
 /// Every desk this one is linked with.
 pub fn records(log: &Log) -> Vec<Record> {
-    log.load(&StreamId::Room)
-        .into_iter()
+    read(&log.load(&StreamId::Room))
+}
+
+/// The links a room snapshot holds, each one whose short name another link
+/// goes by too shown by its whole own name, so no two read as one.
+fn read(events: &[Value]) -> Vec<Record> {
+    let mut records: Vec<Record> = events
+        .iter()
         .filter(|event| event["kind"] == KIND && event["deleted"] != true)
-        .filter_map(|event| serde_json::from_value(event).ok())
-        .collect()
+        .filter_map(|event| serde_json::from_value(event.clone()).ok())
+        .collect();
+    let shortened =
+        |record: &Record| record.called.is_none() && short_desk_name(&record.name) != record.name;
+    let clashing: Vec<bool> = records
+        .iter()
+        .map(|record| {
+            shortened(record)
+                && records.iter().any(|other| {
+                    other.desk_id != record.desk_id
+                        && same_name(&other.shown(), &short_desk_name(&record.name))
+                })
+        })
+        .collect();
+    for (record, whole) in records.iter_mut().zip(clashing) {
+        record.whole = whole;
+    }
+    records
 }
 
 pub fn record(log: &Log, desk_id: &str) -> Option<Record> {
@@ -179,12 +213,36 @@ fn append(log: &Log, record: &Record) -> Result<(), String> {
 /// The person's own name for a linked desk here, kept on its record as
 /// plain text ([`plain`]), so every place this desk names that desk says it;
 /// or, with an empty one, the desk's own name again ([`Record::shown`]).
-pub fn rename(log: &Log, desk_id: &str, name: &str) -> Result<(), String> {
+/// Refused when it is what another link here goes by or is called, or this
+/// desk's own name (`this_desk`), whatever its case, so no two desks read
+/// as one; and when it has " on " in it, which "Name on Desk" splits at.
+pub fn rename(log: &Log, desk_id: &str, name: &str, this_desk: &str) -> Result<(), String> {
     let called = plain(name, CALLED_MOST + 1);
     if called.chars().count() > CALLED_MOST {
         return Err(format!(
             "Name the desk in at most {CALLED_MOST} characters."
         ));
+    }
+    if format!(" {} ", called.to_lowercase()).contains(" on ") {
+        return Err(
+            "A desk's name cannot have the word \"on\" in it: teammates name one there as Name on Desk."
+                .into(),
+        );
+    }
+    if !called.is_empty() {
+        if same_name(&called, this_desk) {
+            return Err(format!(
+                "{called} is this computer's own desk name. Pick another name."
+            ));
+        }
+        if records(log).iter().any(|other| {
+            other.desk_id != desk_id
+                && (same_name(&other.shown(), &called) || same_name(&other.name, &called))
+        }) {
+            return Err(format!(
+                "Another linked desk goes by {called}. Pick another name."
+            ));
+        }
     }
     let called = (!called.is_empty()).then_some(called);
     update(log, desk_id, |record| {
@@ -217,14 +275,9 @@ pub fn remove(log: &Log, desk_id: &str) -> Result<(), String> {
 /// read by a list handler; none for an id that is not a linked one.
 pub fn shown_name(events: &[Value], id: &str) -> Option<String> {
     let (desk_id, persona_id) = split(id)?;
-    let record: Record = events
-        .iter()
-        .filter(|event| event["kind"] == KIND && event["deleted"] != true)
-        .find_map(|event| {
-            serde_json::from_value::<Record>(event.clone())
-                .ok()
-                .filter(|record| record.desk_id == desk_id)
-        })?;
+    let record = read(events)
+        .into_iter()
+        .find(|record| record.desk_id == desk_id)?;
     let known = record
         .teammates
         .iter()
@@ -682,24 +735,114 @@ mod tests {
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
+                whole: false,
             },
         )
         .unwrap();
         let shown = || record(&log, "server").unwrap().shown();
         assert_eq!(shown(), "s223265");
-        rename(&log, "server", "  power\u{202E}house\n ").unwrap();
+        rename(
+            &log,
+            "server",
+            "  power\u{202E}house\n ",
+            "Georges-Mac-Studio",
+        )
+        .unwrap();
         assert_eq!(shown(), "powerhouse");
         assert_eq!(
-            rename(&log, "server", &"x".repeat(CALLED_MOST + 1)).unwrap_err(),
+            rename(
+                &log,
+                "server",
+                &"x".repeat(CALLED_MOST + 1),
+                "Georges-Mac-Studio"
+            )
+            .unwrap_err(),
             "Name the desk in at most 40 characters."
         );
         assert_eq!(shown(), "powerhouse");
-        rename(&log, "server", " \u{3164} ").unwrap();
+        rename(&log, "server", " \u{3164} ", "Georges-Mac-Studio").unwrap();
         assert_eq!(shown(), "s223265");
         assert_eq!(
-            rename(&log, "nowhere", "x").unwrap_err(),
+            rename(&log, "nowhere", "x", "Georges-Mac-Studio").unwrap_err(),
             "This desk is not linked with that one."
         );
+    }
+
+    fn link(log: &Log, desk_id: &str, name: &str) {
+        save(
+            log,
+            &Record {
+                desk_id: desk_id.into(),
+                name: name.into(),
+                dials: true,
+                key: None,
+                teammates: Vec::new(),
+                paused: false,
+                called: None,
+                whole: false,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Shield's review of task-577, finding 3: two servers whose host
+    /// names share a first label are each shown by their whole name, so no
+    /// two links read as one; a link whose short name is its own keeps it.
+    #[test]
+    fn two_links_whose_short_names_clash_are_both_shown_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        link(&log, "a", "powerhouse.local");
+        link(&log, "b", "POWERHOUSE.example.net");
+        link(&log, "c", "grizzly.example.net");
+        let shown = |id: &str| record(&log, id).unwrap().shown();
+        assert_eq!(shown("a"), "powerhouse.local");
+        assert_eq!(shown("b"), "POWERHOUSE.example.net");
+        assert_eq!(shown("c"), "grizzly");
+        // A name the person gives one is what both go by: the other is shown whole.
+        link(&log, "d", "attic.example.net");
+        rename(&log, "d", "Grizzly", "Georges-Mac-Studio").unwrap_err();
+        remove(&log, "c").unwrap();
+        rename(&log, "d", "grizzly", "Georges-Mac-Studio").unwrap();
+        link(&log, "c", "grizzly.example.net");
+        assert_eq!(shown("c"), "grizzly.example.net");
+        assert_eq!(shown("d"), "grizzly");
+    }
+
+    /// Shield's review of task-577, finding 3: a rename to what another
+    /// link goes by or is called, or to this desk's own name, whatever its
+    /// case, is refused in a sentence; so is one with the word "on" in it,
+    /// which "Name on Desk" splits at.
+    #[test]
+    fn a_rename_another_desk_or_this_one_goes_by_or_with_on_in_it_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        link(&log, "a", "powerhouse.example.net");
+        link(&log, "b", "attic.example.net");
+        let refused = |name: &str| rename(&log, "b", name, "Georges-Mac-Studio").unwrap_err();
+        assert_eq!(
+            refused("Powerhouse"),
+            "Another linked desk goes by Powerhouse. Pick another name."
+        );
+        assert_eq!(
+            refused("powerhouse.example.net"),
+            "Another linked desk goes by powerhouse.example.net. Pick another name."
+        );
+        assert_eq!(
+            refused("georges-mac-studio"),
+            "georges-mac-studio is this computer's own desk name. Pick another name."
+        );
+        for name in ["box on the shelf", "On air", "shelf on", "on"] {
+            assert_eq!(
+                refused(name),
+                "A desk's name cannot have the word \"on\" in it: teammates name one there as Name on Desk.",
+                "{name}"
+            );
+        }
+        rename(&log, "b", "Onyx", "Georges-Mac-Studio").unwrap();
+        assert_eq!(record(&log, "b").unwrap().shown(), "Onyx");
+        // Its own name back is never a clash with itself.
+        rename(&log, "b", "attic", "Georges-Mac-Studio").unwrap();
     }
 
     /// A roster frame reads the record, then writes its names back. The
@@ -719,6 +862,7 @@ mod tests {
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
+                whole: false,
             },
         )
         .unwrap();

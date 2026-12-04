@@ -531,7 +531,14 @@ pub enum DeskLinkState {
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskLink {
     pub desk_id: String,
+    /// What this desk calls it: the person's name for it, else its own name
+    /// cut short.
     pub name: String,
+    /// Its own name, whole, when `name` is not it: so the real name is
+    /// always somewhere to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub own_name: Option<String>,
     /// Whether this desk made the link and dials the other.
     pub dials: bool,
     pub state: DeskLinkState,

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { askKey, useAnswer } from "../answering";
+import { askKey, deskAskKey, useAnswer } from "../answering";
+import { isTeammateAsk } from "../deskAsks";
+import { activeDeskId } from "../desks";
 import type { ThreadId } from "../generated/contract";
 import { answerCard, useThread } from "../tape";
 import type { ListItem } from "../threadList";
@@ -85,7 +87,8 @@ export function NeedsYouRow({ item, ownerName, row, onOpen }: { item: ListItem; 
 }
 
 function CardKeys({ ask, item, thread, onOpen }: { ask: Ask; item: ListItem; thread: ThreadId; onOpen(open: ThreadRef): void }) {
-	const { answering, failure, answer } = useAnswer(askKey(ask), false);
+	// A teammate's ask is one desk's: its answering state is kept under its desk too, as the Needs you line keeps it.
+	const { answering, failure, answer } = useAnswer(isTeammateAsk(ask) ? deskAskKey(activeDeskId() ?? "", ask) : askKey(ask), false);
 	const keys = keysOf(ask, thread, item.owner ?? "", item.kind === "handoff");
 	if (keys.length === 0) return <OpenKey item={item} onOpen={onOpen} />;
 	return (

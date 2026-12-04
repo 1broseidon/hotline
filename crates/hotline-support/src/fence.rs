@@ -22,18 +22,23 @@ pub fn fenced(tag: &str, body: &str) -> String {
 
 /// Whether a person reading the text never sees `c` though a model reads
 /// it: a direction override or isolate, a zero-width character, a soft
-/// hyphen, a byte-order mark or a tag character; or a letter or symbol
-/// that draws nothing (the Hangul fillers, the blank braille cell). Such a
-/// character lets one line read one way on the desk and another way to a
-/// model, a name be blank to the eye, or a file's name read as another
-/// kind of file.
+/// hyphen, a byte-order mark, a tag character, the combining grapheme
+/// joiner, or a format control of its own script (the Khmer inherent
+/// vowels, the shorthand and musical format controls); or a letter or
+/// symbol that draws nothing (the Hangul fillers, the blank braille cell).
+/// Such a character lets one line read one way on the desk and another way
+/// to a model, a name be blank to the eye, or a file's name read as another
+/// kind of file. Variation selectors are not here: one after an emoji is
+/// how a name draws it as one ([`variation_selector`]).
 pub fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
             | '\u{115F}'
             | '\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
@@ -43,7 +48,21 @@ pub fn unseen(c: char) -> bool {
             | '\u{FFA0}'
             | '\u{FEFF}'
             | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// Whether `c` is a variation selector: it draws nothing itself, and picks
+/// how the character before it is drawn. A run of them can carry bytes a
+/// reader never sees, so a line that only says what something is (an
+/// ask's title on the person's card) drops them; a name keeps them, since
+/// U+FE0F after an emoji is what draws it as one.
+pub fn variation_selector(c: char) -> bool {
+    matches!(
+        c,
+        '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
     )
 }
 

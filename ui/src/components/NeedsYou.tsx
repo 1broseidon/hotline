@@ -1,11 +1,13 @@
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Person } from "../avatars";
+import { avatarReadOn, type Person } from "../avatars";
 import { type DeskAsk, isTeammateAsk, useDeskAsks, waitingSources } from "../deskAsks";
+import { deskTagName, useLinkNames } from "../deskLinks";
+import { activeDeskId, useDesks } from "../desks";
 import type { TranscriptEvent } from "../generated/contract";
 import { dmOf } from "../tape";
 import type { RosterEntry } from "../wire";
 import { type Ask, AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
-import { TeammateAskCard } from "./transcript/Asks";
+import { type AskFace, TeammateAskCard } from "./transcript/Asks";
 import { InboxRows, type InboxRowsContext } from "./transcript/InboxLines";
 
 /**
@@ -15,8 +17,15 @@ import { InboxRows, type InboxRowsContext } from "./transcript/InboxLines";
  */
 type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk });
 
-/** How long the keys stay dead under a card that slid into an answered one's place. */
+/** How long the keys stay dead under a card that slid into an answered one's place, or that changed under them. */
 export const SLIDE_MS = 600;
+
+/** What a card under the keys says, so a change to it is seen: a teammate's ask gains an ask, or loses one. */
+function contentOf(waiting: Waiting): string {
+	if (waiting.kind === "card") return waiting.key;
+	const ask = waiting.ask.event.teammateAsk;
+	return `${waiting.ask.event.title}\u0000${ask?.asks ?? 1}\u0000${(ask?.titles ?? []).join("\u0000")}`;
+}
 
 /** A press that lands while the keys are held: it reaches no key. */
 function swallow(event: MouseEvent) {
@@ -91,27 +100,46 @@ export function useNeedsYou({
 	const index = Math.max(found, 0);
 	const shown = openKey !== null && any ? waiting[index]! : null;
 
-	/* The card under the keys changed without the person moving it: the one they answered left.
-	 * Held before the screen is drawn, so no press lands on the new card's keys first. */
+	/* The keys are held a moment whenever what is under them is not what the person last
+	 * asked for: another card slid into an answered one's place, or the card itself changed
+	 * (an ask joined it). Which card the person asked for is kept by its key, never a flag,
+	 * so a Next onto a card that had just left cannot leave the next slide unheld. Held
+	 * before the screen is drawn, so no press lands on the new keys first. */
 	const [held, setHeld] = useState(false);
-	const last = useRef<{ key: string | null; moved: boolean }>({ key: null, moved: false });
+	const asked = useRef<string | null>(null);
+	const last = useRef<{ key: string | null; content: string }>({ key: null, content: "" });
 	const shownKey = shown?.key ?? null;
+	const shownContent = shown === null ? "" : contentOf(shown);
 	useLayoutEffect(() => {
 		const before = last.current;
-		last.current = { key: shownKey, moved: false };
-		const slid = before.key !== null && shownKey !== null && before.key !== shownKey && !before.moved;
-		if (!slid) {
+		last.current = { key: shownKey, content: shownContent };
+		const slid = shownKey !== null && before.key !== null && before.key !== shownKey && shownKey !== asked.current;
+		const changed = shownKey !== null && before.key === shownKey && before.content !== shownContent;
+		if (!slid && !changed) {
 			setHeld(false);
 			return;
 		}
 		setHeld(true);
 		const timer = setTimeout(() => setHeld(false), SLIDE_MS);
 		return () => clearTimeout(timer);
-	}, [shownKey]);
+	}, [shownKey, shownContent]);
 	const show = useCallback((key: string | null) => {
-		if (key !== last.current.key) last.current.moved = true;
+		asked.current = key;
 		setOpenKey(key);
 	}, []);
+
+	/* Where each ask is, when the window shows more than one desk, and the two faces' pictures. */
+	const desks = useDesks();
+	const linkNames = useLinkNames();
+	const deskTag = (deskId: string) => (desks.length > 1 ? deskTagName(desks.find((one) => one.id === deskId), linkNames) : undefined);
+	const faceOf = (deskId: string, personaId: string): AskFace | undefined => {
+		// A teammate of a linked desk is `deskId/personaId`: its picture is that desk's, when the window shows it.
+		const at = personaId.indexOf("/");
+		const [desk, id] = at > 0 ? [personaId.slice(0, at), personaId.slice(at + 1)] : [deskId, personaId];
+		const hash = rosters[desk]?.find((entry) => entry.persona.id === id)?.persona.avatar?.hash;
+		if (hash === undefined) return undefined;
+		return { hash, ...(desk !== activeDeskId() ? { read: avatarReadOn(desk) } : {}) };
+	};
 
 	const openAskTo = useCallback(
 		(to: { id: string; name: string }) => {
@@ -139,7 +167,17 @@ export function useNeedsYou({
 				    is: disabled as the fieldset makes them, and a press caught before it reaches one. */}
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
 					{shown.kind === "teammate" ? (
-						<TeammateAskCard key={shown.key} deskId={shown.ask.deskId} personaId={shown.ask.personaId} event={shown.ask.event} />
+						<TeammateAskCard
+							key={shown.key}
+							deskId={shown.ask.deskId}
+							personaId={shown.ask.personaId}
+							event={shown.ask.event}
+							desk={deskTag(shown.ask.deskId)}
+							faces={{
+								from: faceOf(shown.ask.deskId, shown.ask.event.teammateAsk?.fromId ?? ""),
+								to: faceOf(shown.ask.deskId, shown.ask.event.teammateAsk?.toId ?? ""),
+							}}
+						/>
 					) : (
 						<InboxRows.Provider value={askRows}>
 							<AskCard key={shown.key} ask={shown.ask} personaId={personaId} thread={dmOf(personaId)} ownerName={ownerName} ownerHash={ownerHash} onOpenScreen={onOpenScreen} people={people} />

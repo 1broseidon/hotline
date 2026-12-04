@@ -117,7 +117,7 @@ test("a held send's ask is one quiet line in the sender's conversation, with the
 				{ optionId: "deny", name: "Deny" },
 			],
 			fromItem: "w",
-			teammateAsk: { fromId: "juno", fromName: "Juno", toId: "ivy", toName: "Ivy", title: "Rotate the staging keys" },
+			teammateAsk: { fromId: "juno", fromName: "Juno", toId: "ivy", toName: "Ivy", titles: ["Rotate the staging keys"], asks: 1 },
 		},
 	]);
 	expect(container.querySelector(".ask-card")).toBeNull();

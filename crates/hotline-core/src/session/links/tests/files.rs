@@ -1475,6 +1475,7 @@ async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
             teammates: Vec::new(),
             paused: false,
             called: None,
+            whole: false,
         },
     )
     .unwrap();

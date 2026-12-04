@@ -120,13 +120,18 @@ fn collaboration_title(
 const ASK_TITLE_MAX: usize = 120;
 
 /// An ask's title as its card carries it: one plain line, with nothing a
-/// reader never sees (`fence::one_line`), clipped to [`ASK_TITLE_MAX`]
+/// reader never sees (`fence::one_line`) and no variation selector
+/// (`fence::variation_selector`), clipped to [`ASK_TITLE_MAX`]
 /// characters with an ellipsis; none when nothing is left of it. The
 /// sending teammate wrote it, on another desk perhaps, so it must not be
 /// able to start a line of its own, or read one way to the person and
 /// another way to the desk.
 pub(super) fn ask_title(title: &str) -> Option<String> {
-    let line = crate::fence::one_line(title);
+    let selected: String = title
+        .chars()
+        .filter(|c| !crate::fence::variation_selector(*c))
+        .collect();
+    let line = crate::fence::one_line(&selected);
     if line.is_empty() {
         return None;
     }
@@ -156,11 +161,13 @@ pub(super) struct CollaborationScope {
     target_generation: u64,
 }
 
-/// One request waiting on a card: its own place in the card's queue, and
-/// the held item it is, when it is one.
+/// One request waiting on a card: its own place in the card's queue, the
+/// held item it is, when it is one, and that item's title ([`ask_title`]),
+/// which the card says while it waits.
 pub(crate) struct Joined {
     ticket: u64,
     item: Option<String>,
+    title: Option<String>,
     sender: oneshot::Sender<CollaborationDecision>,
 }
 
@@ -175,9 +182,13 @@ pub(crate) struct CollaborationWait {
     pub(crate) target_id: String,
     /// The card's words as it was raised, which its decision repeats.
     pub(crate) title: String,
-    /// Who asks whom and what for, as the card was raised, which its
-    /// decision repeats.
+    /// Who asks whom, as the card was raised; what for is the requests
+    /// waiting on it now ([`Self::teammate_ask`]).
     pub(crate) ask: TeammateAsk,
+    /// Where the card is drawn, and when it was raised, which it keeps each
+    /// time it is written again.
+    home: ThreadId,
+    raised_at: i64,
     /// Where the receiver stood when the card was raised, which an Always
     /// on it is given for ([`crate::session::consent::footing`]).
     pub(crate) footing: String,
@@ -191,6 +202,39 @@ pub(crate) struct CollaborationWait {
 }
 
 impl CollaborationWait {
+    /// Who asks whom, and the asks the card's answer is for: every request
+    /// waiting on it, and the titles of the first
+    /// [`TeammateAsk::TITLES_MOST`], oldest first.
+    pub(crate) fn teammate_ask(&self) -> TeammateAsk {
+        TeammateAsk {
+            titles: self
+                .joined
+                .iter()
+                .filter_map(|joined| joined.title.clone())
+                .take(TeammateAsk::TITLES_MOST)
+                .collect(),
+            asks: u32::try_from(self.joined.len()).unwrap_or(u32::MAX),
+            ..self.ask.clone()
+        }
+    }
+
+    /// The card as it stands while it waits: its words, and what it is
+    /// for now.
+    fn pending_card(&self) -> TranscriptEvent {
+        TranscriptEvent::Permission {
+            from: None,
+            id: format!("perm:{}", self.request_id),
+            ts: self.raised_at,
+            request_id: self.request_id.clone(),
+            title: self.title.clone(),
+            options: collaboration_options(),
+            decision: None,
+            decided_option_name: None,
+            from_item: self.from_item.clone(),
+            teammate_ask: Some(self.teammate_ask()),
+        }
+    }
+
     /// Nobody waits on the card any more.
     pub(crate) fn abandoned(&self) -> bool {
         self.joined.iter().all(|joined| joined.sender.is_closed())
@@ -211,22 +255,24 @@ struct CollaborationRequest {
     target_id: String,
     title: String,
     ask: TeammateAsk,
+    home: ThreadId,
     footing: String,
     caller_capability: CapabilityLease,
     target_capability: CapabilityLease,
     scope: CollaborationScope,
     from_item: Option<String>,
     item: Option<String>,
+    item_title: Option<String>,
 }
 
 /// A request's place behind a card: the card's id, its ticket in the
-/// card's queue, the answer when it comes, and whether this request raised
-/// the card (and writes it) or joined one already up.
+/// card's queue, and the answer when it comes. Whether it raised the card
+/// or joined one up, the card is written again to say it
+/// ([`Room::write_collaboration_card`]).
 struct Waiting {
     request_id: String,
     ticket: u64,
     answer: oneshot::Receiver<CollaborationDecision>,
-    raised: bool,
 }
 
 /// Leaves a card's queue if the delivery future is cancelled while it is
@@ -245,12 +291,16 @@ impl Drop for CollaborationWaitGuard {
         let Some(room) = self.room.upgrade() else {
             return;
         };
-        if let Some(wait) = room
+        match room
             .peers
             .leave(&self.request_id, |joined| joined.ticket == self.ticket)
         {
-            room.write_collaboration_decision(&wait, "expired", "Expired unanswered");
-            wait.decide(CollaborationDecision::TakenDown);
+            Some(wait) => {
+                room.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+                wait.decide(CollaborationDecision::TakenDown);
+            }
+            // Others still wait on it: it says what it is for now.
+            None => room.write_collaboration_card(&self.request_id),
         }
     }
 }
@@ -261,6 +311,12 @@ pub(super) struct Peers {
     /// First-contact approvals waiting for the operator, at most one per
     /// direction ([`Self::wait`]).
     waiting: Mutex<HashMap<String, CollaborationWait>>,
+    /// Held while a card is written, pending or decided, so the last card
+    /// written is always the one that says what its answer is for now: a
+    /// pending card read under it and written after its decision would
+    /// stand again with nobody behind it. Never held with [`Self::waiting`]
+    /// while writing, since a write tells a call, which may read a wait.
+    pub(super) card_writes: Mutex<()>,
     /// The last ticket handed to a request joining a card.
     tickets: std::sync::atomic::AtomicU64,
     /// Per-persona collaboration generations. A chapter close advances one
@@ -330,6 +386,7 @@ impl Peers {
         let joined = Joined {
             ticket,
             item: request.item,
+            title: request.item_title,
             sender,
         };
         let mut waiting = lock(&self.waiting);
@@ -342,7 +399,6 @@ impl Peers {
                 request_id: up.request_id.clone(),
                 ticket,
                 answer,
-                raised: false,
             });
         }
         if let Some((desk, _)) = linked::split(&request.caller_id) {
@@ -363,6 +419,8 @@ impl Peers {
                 target_id: request.target_id,
                 title: request.title,
                 ask: request.ask,
+                home: request.home,
+                raised_at: crate::session::now_ms(),
                 footing: request.footing,
                 caller_capability: request.caller_capability,
                 target_capability: request.target_capability,
@@ -375,7 +433,6 @@ impl Peers {
             request_id: request.request_id,
             ticket,
             answer,
-            raised: true,
         })
     }
 
@@ -397,9 +454,9 @@ impl Peers {
         }
     }
 
-    /// A held item that no longer waits on its card: its place behind it,
-    /// and the card when it was the last.
-    pub(super) fn leave_item(&self, item: &str) -> Option<CollaborationWait> {
+    /// A held item that no longer waits on its card: the card it left,
+    /// and that card's wait when it was the last behind it.
+    pub(super) fn leave_item(&self, item: &str) -> Option<(String, Option<CollaborationWait>)> {
         let request = lock(&self.waiting)
             .values()
             .find(|wait| {
@@ -408,7 +465,19 @@ impl Peers {
                     .any(|joined| joined.item.as_deref() == Some(item))
             })
             .map(|wait| wait.request_id.clone())?;
-        self.leave(&request, |joined| joined.item.as_deref() == Some(item))
+        let last = self.leave(&request, |joined| joined.item.as_deref() == Some(item));
+        Some((request, last))
+    }
+
+    /// The card waiting as `request_id`, as it should be drawn now: whose
+    /// tape and which thread it is on, and the card.
+    pub(super) fn pending_card(
+        &self,
+        request_id: &str,
+    ) -> Option<(String, ThreadId, TranscriptEvent)> {
+        lock(&self.waiting)
+            .get(request_id)
+            .map(|wait| (wait.card_on.clone(), wait.home.clone(), wait.pending_card()))
     }
 
     fn take_wait(&self, request_id: &str, card_on: &str) -> Option<CollaborationWait> {

@@ -37,6 +37,7 @@ fn relink(laptop: &Room, grizzly: &Room) {
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
+                whole: false,
             },
         )
         .unwrap();

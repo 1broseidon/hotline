@@ -64,6 +64,7 @@ impl Remote {
                         .collect()
                 });
                 DeskLink {
+                    own_name: (record.shown() != record.name).then(|| record.name.clone()),
                     name: record.shown(),
                     desk_id: record.desk_id,
                     dials: record.dials,
@@ -155,6 +156,7 @@ impl Remote {
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
+                whole: false,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -204,6 +206,7 @@ impl Remote {
                 teammates: Vec::new(),
                 paused: false,
                 called: None,
+                whole: false,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))
@@ -242,7 +245,7 @@ impl Remote {
 
     /// The person's own name for a linked desk here (`linked::rename`).
     pub fn rename_link(&self, desk_id: &str, name: &str) -> Result<DeskLink, String> {
-        linked::rename(&self.agents()?.log, desk_id, name)?;
+        linked::rename(&self.agents()?.log, desk_id, name, &desktop_name())?;
         self.desk_link(desk_id)
     }
 

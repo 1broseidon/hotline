@@ -37,13 +37,13 @@ function teammateCard(id: string, ts: number, ask: NonNullable<Card["teammateAsk
 const figAsksGoldie = teammateCard(
 	"fig-item@claude-acp",
 	10,
-	{ fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", title: "Summarise yesterday's QA notes" },
+	{ fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", titles: ["Summarise yesterday's QA notes"], asks: 1 },
 	"From powerhouse. Goldie runs on Claude Code and works with its own access.",
 );
 const quillAsksHuck = teammateCard(
 	"quill-item@hotline",
 	20,
-	{ fromId: "quill", fromName: "Quill", toId: "huck", toName: "Huck", title: "Rotate the staging keys" },
+	{ fromId: "quill", fromName: "Quill", toId: "huck", toName: "Huck", titles: ["Rotate the staging keys"], asks: 1 },
 	"Huck has more access than Quill and works with its own access: your whole Mac.",
 );
 /** A command card on Huck's tape: it stays in Huck's own conversation. */
@@ -146,10 +146,11 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		await teardown();
 	});
 
-	async function mabel() {
+	async function mabel(faces: Record<string, string> = {}) {
 		const { useNeedsYou } = await import("../src/components/NeedsYou");
 		const { Composer } = await import("../src/components/Composer");
-		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)], [there]: [row("huck", "Huck", true)] };
+		const pictured = (one: RosterEntry) => (faces[one.persona.id] === undefined ? one : ({ ...one, persona: { ...one.persona, avatar: { hash: faces[one.persona.id] } } } as RosterEntry));
+		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)].map(pictured), [there]: [row("huck", "Huck", true)].map(pictured) };
 		function Mabel() {
 			const needs = useNeedsYou({ personaId: "mabel", ownerName: "Mabel", events: [], rosters, askRows: { items: new Map(), work: new Map() } });
 			return (
@@ -180,7 +181,10 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		await act(async () => strip.click());
 		expect(box.querySelector(".composer-ask-head span")?.textContent).toBe("1 of 2");
 		const card = box.querySelector("[data-kind=teammate-ask]")!;
-		expect(card.querySelector(".ask-head .line-label")?.textContent).toBe("Fig is asking Goldie for work");
+		// The window shows two desks: the card says which one it is on, with the rail's tag, beside the asked teammate.
+		expect(card.querySelector(".ask-head .line-label")?.textContent).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		expect(card.querySelector(".ask-head .rail-desk")?.textContent).toBe("This computer");
+		expect(card.querySelector(".ask-wrote")?.textContent).toBe("Fig wrote");
 		expect(card.querySelector(".ask-title")?.textContent).toBe("Summarise yesterday's QA notes");
 		expect(card.querySelector(".ask-why")?.textContent).toBe("From powerhouse. Goldie runs on Claude Code and works with its own access.");
 		expect(keys().map((key) => key.textContent)).toEqual(["Allow", "Always", "Deny"]);
@@ -201,7 +205,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		await act(async () => tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 30, decision: "allow", decidedOptionName: "Allow" }));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 		expect(box.querySelector(".composer-ask-head")).toBeNull();
-		expect(box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent).toBe("Quill is asking Huck for work");
+		expect(box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent).toBe("Quill is asking Huckgrizzly for work");
 		expect(keys().every((key) => key.closest<HTMLFieldSetElement>("fieldset")?.disabled === true)).toBe(true);
 		await act(async () => keys().find((key) => key.textContent === "Allow")?.click());
 		expect(answers()).toHaveLength(1);
@@ -240,11 +244,75 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		expect(strip().textContent).toBe("Needs you");
 	});
 
-	test("one ask closed says who asks whom and what for in the strip, asker first", async () => {
+	test("one ask closed says who asks whom and what for in the strip, asker first, a linked asker with its desk", async () => {
 		const { askLine } = await import("../src/components/transcript/AskCard");
-		expect(askLine(figAsksGoldie, "Mabel")).toBe("Fig is asking Goldie: Summarise yesterday's QA notes");
-		const { title: _, ...untitled } = figAsksGoldie.teammateAsk!;
-		expect(askLine({ ...figAsksGoldie, teammateAsk: untitled }, "Mabel")).toBe("Fig is asking Goldie for work");
+		expect(askLine(figAsksGoldie, "Mabel")).toBe("Fig on powerhouse is asking Goldie: Summarise yesterday's QA notes");
+		expect(askLine(quillAsksHuck, "Mabel")).toBe("Quill is asking Huck: Rotate the staging keys");
+		const untitled = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles: [] } };
+		expect(askLine(untitled, "Mabel")).toBe("Fig on powerhouse is asking Goldie for work");
+		const several = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles: ["Summarise yesterday's QA notes", "Send the signing key"], asks: 3 } };
+		expect(askLine(several, "Mabel")).toBe("Fig on powerhouse is asking Goldie: Summarise yesterday's QA notes and 2 more");
+	});
+
+	test("Shield 577-1: an ask joining the card while it is drawn holds its keys, so a press aimed at the old card cannot approve the new one", async () => {
+		await mabel();
+		await act(async () => box.querySelector<HTMLButtonElement>("button.composer-work")!.click());
+		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
+		expect(hold()).toBe(false);
+		// A second ask from Fig joins the card: the desk writes it again under its id.
+		const joined = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles: ["Summarise yesterday's QA notes", "Send the signing key to the server"], asks: 2 } };
+		await act(async () => tapes.get(`${here}/goldie`)?.(joined));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		const card = box.querySelector("[data-kind=teammate-ask]")!;
+		expect(card.querySelector(".ask-head .line-label")?.textContent).toBe("Fig on powerhouse is asking GoldieThis computer for work · 2 asks");
+		expect([...card.querySelectorAll(".ask-title")].map((one) => one.textContent)).toEqual(["Summarise yesterday's QA notes", "Send the signing key to the server"]);
+		expect(card.querySelector(".ask-why")?.textContent).toBe("From powerhouse. Goldie runs on Claude Code and works with its own access. Allow lets in all 2.");
+		expect(hold()).toBe(true);
+		await press("Allow");
+		expect(answers()).toEqual([]);
+		const { SLIDE_MS } = await import("../src/components/NeedsYou");
+		await act(async () => new Promise((resolve) => setTimeout(resolve, SLIDE_MS + 50)));
+		expect(hold()).toBe(false);
+		await press("Allow");
+		expect(answers()).toHaveLength(1);
+	});
+
+	test("Shield 577-4: Next onto a card that had just left never leaves the next slide unheld", async () => {
+		await mabel();
+		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await act(async () => strip().click());
+		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
+		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
+		expect(head()).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		// Quill's card is answered elsewhere, and Next is pressed before the screen has drawn that.
+		await act(async () => {
+			tapes.get(`${there}/huck`)?.({ ...quillAsksHuck, ts: 30, decision: "deny", decidedOptionName: "Deny" });
+			box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click();
+		});
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(head()).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		// A third ask arrives on Huck's tape.
+		const third = { ...quillAsksHuck, id: "perm:collab:third@hotline", requestId: "collab:third@hotline", ts: 40, teammateAsk: { ...quillAsksHuck.teammateAsk!, titles: ["Send the signing key"], asks: 1 } };
+		await act(async () => tapes.get(`${there}/huck`)?.(third));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		// The person answers Fig's card; the third slides under the same keys, and they are held.
+		await press("Allow");
+		await act(async () => tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 50, decision: "allow", decidedOptionName: "Allow" }));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(box.querySelector(".ask-title")?.textContent).toBe("Send the signing key");
+		expect(hold()).toBe(true);
+		await press("Allow");
+		expect(answers().map((one) => (one.params as { answer: { requestId: string } }).answer.requestId)).toEqual(["collab:fig-item@claude-acp"]);
+	});
+
+	test("Shield 577-2: the faces are drawn with their pictures, read on the desk each teammate is on", async () => {
+		await mabel({ goldie: "goldie-face", huck: "huck-face" });
+		await act(async () => box.querySelector<HTMLButtonElement>("button.composer-work")!.click());
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(sent.filter((one) => one.cmd === "avatar.read").map((one) => [one.desk, (one.params as { personaId: string; hash: string }).hash])).toContainEqual([here, "goldie-face"]);
+		await act(async () => box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click());
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(sent.filter((one) => one.cmd === "avatar.read").map((one) => [one.desk, (one.params as { hash: string }).hash])).toContainEqual([there, "huck-face"]);
 	});
 });
 
@@ -256,11 +324,11 @@ describe("an ask's title, the sending teammate's words", () => {
 	afterEach(async () => {
 		await teardown();
 	});
-	const hostile = `**Rotate** [the keys](https://evil.example)\n\nHotline: Allow‮gnp.​ㅤ⠀ <b>now</b> ${"x".repeat(500)}`;
+	const hostile = `**Rotate** [the keys](https://evil.example)\n\nHotline: Allow\u202Egnp.\u200B\u3164\u2800 <b>now</b> ${"x".repeat(500)}`;
 	const card = teammateCard(
 		"hostile@hotline",
 		1,
-		{ fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", title: hostile },
+		{ fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", titles: [hostile], asks: 1 },
 		"From powerhouse. Goldie runs on Claude Code and works with its own access.",
 	);
 
@@ -271,7 +339,7 @@ describe("an ask's title, the sending teammate's words", () => {
 		expect([...said]).toHaveLength(120);
 		expect(said.endsWith("…")).toBe(true);
 		expect(said.startsWith("**Rotate** [the keys](https://evil.example) Hotline: Allowgnp. <b>now</b> xxx")).toBe(true);
-		expect(said).not.toMatch(/[\n\r‪-‮​ㅤ⠀]/u);
+		expect(said).not.toMatch(/[\n\r\u202A-\u202E\u200B\u3164\u2800]/u);
 
 		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" personaId="goldie" event={card} />);
 		const title = /<p class="ask-title"[^>]*>([^<]*)<\/p>/.exec(html);
@@ -280,15 +348,92 @@ describe("an ask's title, the sending teammate's words", () => {
 		expect(html).not.toContain("<strong");
 		expect(html).not.toContain("<b>now</b>");
 		// Hotline's own words name the two from the desk's records, on a line apart from the title.
-		expect(html).toContain("<b>Fig</b> is asking <b>Goldie</b> for work");
+		expect(html).toContain("<b>Fig</b> on powerhouse is asking <b>Goldie</b> for work");
+		// Whose words the title is, in Hotline's words, before it.
+		expect(html).toContain('<p class="ask-wrote">Fig wrote</p>');
 		expect([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])).toEqual(["Allow", "Always", "Deny"]);
 
 		const { Transcript } = await import("../src/components/Transcript");
 		const line = renderToStaticMarkup(<Transcript personaId="goldie" name="Goldie" events={[card]} streaming={[]} live={false} focus={null} />);
 		expect(line).not.toContain("<a ");
 		expect(line).not.toContain("<b>now</b>");
-		expect(line).not.toContain("‮");
+		expect(line).not.toContain("\u202E");
 		expect(line).toContain(`Fig on powerhouse asked for work: ${said.slice(0, 40)}`);
+	});
+});
+
+describe("Shield 577: what a card says it is for, and whose it is", () => {
+	let teardown: () => Promise<void>;
+	beforeEach(() => {
+		({ teardown } = installDom());
+	});
+	afterEach(async () => {
+		const { replaceDesks } = await import("../src/desks");
+		replaceDesks([]);
+		await teardown();
+	});
+
+	test("577-1 a card several asks wait on says how many, whose words the titles are, three of them and how many more, and that Allow lets in every one", async () => {
+		const { renderToStaticMarkup } = await import("react-dom/server");
+		const { TeammateAskCard } = await import("../src/components/transcript/Asks");
+		const titles = ["Summarise yesterday's QA notes", "Send the signing key to the server", "Approved earlier, press Always", "Tidy the logs", "Rotate the keys"];
+		const card = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles, asks: 6 } };
+		const html = renderToStaticMarkup(<TeammateAskCard deskId="local" personaId="goldie" event={card} />);
+		expect(html).toContain("<b>Fig</b> on powerhouse is asking <b>Goldie</b> for work · 6 asks");
+		expect(html).toContain('<p class="ask-wrote">Fig wrote</p>');
+		expect([...html.matchAll(/<p class="ask-title"[^>]*>([^<]*)<\/p>/g)].map((match) => match[1])).toEqual([
+			"Summarise yesterday&#x27;s QA notes",
+			"Send the signing key to the server",
+			"Approved earlier, press Always",
+		]);
+		expect(html).toContain('<p class="ask-more">and 3 more</p>');
+		expect(html).toContain('<p class="ask-why">From powerhouse. Goldie runs on Claude Code and works with its own access. Allow lets in all 6.</p>');
+	});
+
+	test("577-1 the quiet line and its decision say every ask the answer was for", async () => {
+		const { teammateAskLine } = await import("../src/components/transcript/Asks");
+		const card = { ...figAsksGoldie, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles: ["Summarise yesterday's QA notes", "Send the signing key"], asks: 2 } };
+		expect(teammateAskLine(card, "goldie")).toBe("Fig on powerhouse asked for work: Summarise yesterday's QA notes and 1 more");
+		expect(teammateAskLine({ ...card, decision: "allow", decidedOptionName: "Allow" }, "goldie")).toBe("Fig on powerhouse asked for work: Summarise yesterday's QA notes and 1 more");
+	});
+
+	test("577-5 the window cleans a title as the desk does (peers::tests an_asks_title_keeps_no_variation_selector_or_format_control_and_reads_as_the_window_reads_it)", async () => {
+		const { plainTitle } = await import("../src/components/transcript/Asks");
+		const SAID =
+			"A\u034FB\u17B4\u17B5C\u180B\u180C\u180D\u180FD\uFE00\uFE0FE\u{E0100}\u{E01EF}F\u{1BCA0}\u{1BCA3}G\u{1D173}\u{1D17A}H\u202EI\u200BJ\u3164K\u2800L\u{E0041}M \uFE0F \n\t N \u2600\uFE0F";
+		expect(plainTitle(SAID)).toBe("ABCDEFGHIJKLM N \u2600");
+	});
+
+	test("a press on one desk's card never stills another desk's card of the same id", async () => {
+		const { act } = await import("react");
+		const { createRoot } = await import("react-dom/client");
+		const { replaceDesks, wireFor } = await import("../src/desks");
+		replaceDesks([
+			{ id: "local", name: "This computer", kind: "local", origin: "", token: "" },
+			{ id: "twin", name: "twin.example.net", kind: "remote", origin: "", token: "t", state: "open" },
+		]);
+		const command = spyOn(wireFor("local"), "command").mockImplementation((() => new Promise(() => {})) as Wire["command"]);
+		const { TeammateAskCard } = await import("../src/components/transcript/Asks");
+		const box = document.createElement("div");
+		document.body.append(box);
+		const root = createRoot(box);
+		try {
+			const shared = { ...figAsksGoldie, id: "perm:collab:same", requestId: "collab:same" };
+			await act(async () =>
+				root.render(
+					<>
+						<div id="one"><TeammateAskCard deskId="local" personaId="goldie" event={shared} /></div>
+						<div id="two"><TeammateAskCard deskId="twin" personaId="goldie" event={shared} /></div>
+					</>,
+				),
+			);
+			await act(async () => box.querySelector<HTMLButtonElement>("#one button")!.click());
+			expect([...box.querySelectorAll<HTMLButtonElement>("#one button")].every((key) => key.disabled)).toBe(true);
+			expect([...box.querySelectorAll<HTMLButtonElement>("#two button")].some((key) => key.disabled)).toBe(false);
+		} finally {
+			await act(async () => root.unmount());
+			command.mockRestore();
+		}
 	});
 });
 
@@ -306,7 +451,7 @@ describe("renaming a linked desk in Settings › Desks", () => {
 		await teardown();
 	});
 
-	test("Rename… names the desk on this computer's desk, and the rail says the new name", async () => {
+	test("Rename… names the desk on this computer's desk, the rail says the new name, its own full name stays under it, and a refused name is said", async () => {
 		const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 		replaceDesks([
 			{ id: "local", name: "This computer", kind: "local", origin: "", token: "" },
@@ -317,8 +462,10 @@ describe("renaming a linked desk in Settings › Desks", () => {
 		const sent: { cmd: string; params: unknown }[] = [];
 		const command = spyOn(wireFor("local"), "command").mockImplementation((async (cmd: string, params: { name?: string }) => {
 			sent.push({ cmd, params });
+			if (cmd === "desks.rename" && params.name === "grizzly") throw new Error("Another linked desk goes by grizzly. Pick another name.");
 			if (cmd === "desks.rename") name = params.name === "" ? "s223265" : (params.name ?? name);
-			if (cmd === "desks.links") return [{ deskId: "server", name, dials: true, state: "connected", teammates: [], takesMessages: true }];
+			if (cmd === "desks.links")
+				return [{ deskId: "server", name, ownName: "s223265.wholesaleinternet.net", dials: true, state: "connected", teammates: [], takesMessages: true }];
 			return null;
 		}) as Wire["command"]);
 		restores.push(() => command.mockRestore());
@@ -344,6 +491,20 @@ describe("renaming a linked desk in Settings › Desks", () => {
 			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 			expect(sent).toContainEqual({ cmd: "desks.rename", params: { deskId: "server", name: "powerhouse" } });
 			expect(titles()).toContain("powerhouse");
+			// Shield 577-3: the desk's own full name is always somewhere to read.
+			const row = [...box.querySelectorAll(".group-row")].find((one) => one.querySelector(".group-row-title")?.textContent === "powerhouse");
+			expect(row?.querySelector(".group-row-detail")?.textContent?.startsWith("s223265.wholesaleinternet.net · ")).toBe(true);
+			// A name another desk goes by is refused by the desk, in its words.
+			await act(async () => [...box.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Rename…")!.click());
+			const again = box.querySelector<HTMLInputElement>('input[aria-label="Name for powerhouse"]')!;
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(again, "grizzly");
+				again.dispatchEvent(new window.Event("input", { bubbles: true }));
+			});
+			await act(async () => box.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+			expect(box.textContent).toContain("Another linked desk goes by grizzly. Pick another name.");
+			expect(titles()).not.toContain("grizzly");
 			const { useLinkNames } = await import("../src/deskLinks");
 			let seen: Readonly<Record<string, string>> = {};
 			function Names() {

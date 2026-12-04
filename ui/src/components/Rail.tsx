@@ -15,7 +15,7 @@ import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
 import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
-import { useLinkNames } from "../deskLinks";
+import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 
 /**
@@ -109,7 +109,7 @@ export function Rail({
 	 * computer only when it is not the one on screen: "This computer" on every row said nothing. */
 	const deskOf = (row: TeamRow) => desks.find((desk) => desk.id === row.deskId);
 	// A linked desk goes by the name this desk shows it by, the person's if they gave one.
-	const shownDesk = (row: TeamRow) => (desks.length > 1 && row.deskId !== here ? (linkNames[row.deskId] ?? shortName(deskOf(row)?.name ?? "")) : undefined);
+	const shownDesk = (row: TeamRow) => (desks.length > 1 && row.deskId !== here ? deskTagName(deskOf(row), linkNames) : undefined);
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
 		return desk?.kind === "remote" && desk.state !== undefined && desk.state !== "open";
@@ -765,8 +765,4 @@ export function RailEdge({ size, onSize }: { size: RailSize; onSize(next: RailSi
 	);
 }
 
-/** A host name reads by its first label: s223265.example.net is s223265. */
-function shortName(name: string): string {
-	return /^[\w-]+(\.[\w-]+)+$/.test(name) ? (name.split(".")[0] ?? name) : name;
-}
 

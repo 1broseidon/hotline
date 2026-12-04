@@ -24,6 +24,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
             teammates: Vec::new(),
             paused: false,
             called: None,
+            whole: false,
         },
     )
     .unwrap();
@@ -139,4 +140,18 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
         }
     }
     assert!(crate::linked::record(&desk.log, "laptop").is_some());
+}
+
+/// Shield's review of task-577: what the person calls a linked desk is set
+/// from this desk or by an owner, never from a phone or by a linked desk.
+#[test]
+fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
+    let rename = Command::DesksRename {
+        desk_id: "laptop".into(),
+        name: "powerhouse".into(),
+    };
+    assert!(Seat::Desk.permits(&rename));
+    assert!(Seat::Owner.permits(&rename));
+    assert!(!Seat::Phone.permits(&rename));
+    assert!(!Seat::Link.permits(&rename));
 }

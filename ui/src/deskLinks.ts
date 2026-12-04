@@ -155,6 +155,21 @@ export function useLinkNames(): Readonly<Record<string, string>> {
 	);
 }
 
+/** A desk's own name as a tag: a host name reads by its first label (s223265.example.net is s223265), any other name as it is. */
+function shortDeskName(name: string): string {
+	return /^[\w-]+(\.[\w-]+)+$/.test(name) ? (name.split(".")[0] ?? name) : name;
+}
+
+/**
+ * The small tag a desk goes by in the rail and on a teammate's card: what
+ * this computer's desk calls a linked one (`names`, from `useLinkNames`),
+ * else its own name cut short.
+ */
+export function deskTagName(desk: { id: string; name: string } | undefined, names: Readonly<Record<string, string>>): string {
+	if (desk === undefined) return "";
+	return names[desk.id] ?? shortDeskName(desk.name);
+}
+
 /**
  * A teammate on a linked desk, by its `deskId/personaId`, as "Lou on
  * grizzly", or as no longer on that desk once its desk stops publishing it;

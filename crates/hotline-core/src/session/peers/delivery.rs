@@ -173,30 +173,38 @@ impl Room {
             to_id: target.id.clone(),
             to_name: target.name.clone(),
             desk,
-            title: carried.and_then(|carried| super::ask_title(&carried.title)),
+            titles: Vec::new(),
+            asks: 0,
         };
-        let options = collaboration_options();
         // The card is the person's, on the desk whose teammate would do the
         // work: the caller's tape, or the recipient's when the caller lives
-        // on a linked desk and has no tape here.
+        // on a linked desk and has no tape here. A call's card is the call's.
         let card_on = if caller.node.is_some() {
             target.id.clone()
         } else {
             caller.id.clone()
         };
+        let home = origin
+            .filter(|thread| {
+                caller.node.is_none() && thread.kind == crate::contract::ThreadKind::Call
+            })
+            .cloned()
+            .unwrap_or_else(|| crate::contract::ThreadId::dm(&card_on));
         let Some(waiting) = self.peers.wait(CollaborationRequest {
             request_id,
-            card_on: card_on.clone(),
+            card_on,
             caller_id: caller.id.clone(),
             target_id: target.id.clone(),
-            title: title.clone(),
-            ask: ask.clone(),
+            title,
+            ask,
+            home,
             footing,
             caller_capability: caller_capability.clone(),
             target_capability: target_capability.clone(),
             scope,
-            from_item: prompted.clone(),
+            from_item: prompted,
             item: item.map(str::to_string),
+            item_title: carried.and_then(|carried| super::ask_title(&carried.title)),
         }) else {
             return Err(Refused::until_woken(
                 "As many cards from that desk as it may have up at once are up already.",
@@ -207,30 +215,10 @@ impl Room {
             request_id: waiting.request_id.clone(),
             ticket: waiting.ticket,
         };
-        if waiting.raised {
-            let home = origin
-                .filter(|thread| {
-                    caller.node.is_none() && thread.kind == crate::contract::ThreadKind::Call
-                })
-                .cloned()
-                .unwrap_or_else(|| crate::contract::ThreadId::dm(&card_on));
-            self.write_home(
-                &card_on,
-                &home,
-                &TranscriptEvent::Permission {
-                    from: None,
-                    id: format!("perm:{}", waiting.request_id),
-                    ts: now_ms(),
-                    request_id: waiting.request_id.clone(),
-                    title,
-                    options,
-                    decision: None,
-                    decided_option_name: None,
-                    from_item: prompted,
-                    teammate_ask: Some(ask),
-                },
-            );
-        }
+        // Raised or joined, the card is written as it stands now, every
+        // request behind it counted, so its answer never covers an ask it
+        // does not say.
+        self.write_collaboration_card(&waiting.request_id);
         // A held item waits on its card for as long as it is held, three
         // days at most (`inbox/clock.rs`), and at most five wait between
         // two teammates. A request that is no inbox item has neither bound,
@@ -300,6 +288,16 @@ impl Room {
         )
     }
 
+    /// The card waiting as `request_id`, written again as it stands: who
+    /// asks whom, and every ask its answer is for. Nothing when it is no
+    /// longer waiting: its decision is what was written last.
+    pub(in crate::session) fn write_collaboration_card(&self, request_id: &str) {
+        let _writing = lock(&self.peers.card_writes);
+        if let Some((card_on, home, card)) = self.peers.pending_card(request_id) {
+            self.write_home(&card_on, &home, &card);
+        }
+    }
+
     /// A card written by this room, superseding the pending card with one
     /// operator decision. The event stays on the caller's tape so the owner
     /// of the request can see what authority was delegated.
@@ -309,6 +307,7 @@ impl Room {
         decision: &str,
         option_name: &str,
     ) {
+        let _writing = lock(&self.peers.card_writes);
         self.write(
             &wait.card_on,
             &TranscriptEvent::Permission {
@@ -321,7 +320,7 @@ impl Room {
                 decision: Some(decision.to_string()),
                 decided_option_name: Some(option_name.to_string()),
                 from_item: wait.from_item.clone(),
-                teammate_ask: Some(wait.ask.clone()),
+                teammate_ask: Some(wait.teammate_ask()),
             },
         );
     }

@@ -1181,8 +1181,10 @@ async fn an_item_held_on_a_desk_that_never_returns_closes_here_at_the_backstop_w
     let item = sent_there(&laptop).remove(0);
     assert_ne!(item.state, InboxState::Closed, "{:?}", item.reason);
     let later = now + crate::session::inbox::held_there_backstop() + 1_000;
-    laptop.inbox_due(later).await;
-    laptop.inbox_due(later + 1_000).await;
+    // The desk listens, a look a second, through the margin after a wake.
+    for look in 0..=crate::session::inbox::send_margin() / 1_000 + 2 {
+        laptop.inbox_due(later + look * 1_000).await;
+    }
     let item = sent_there(&laptop).remove(0);
     assert_eq!(item.state, InboxState::Closed);
     assert_eq!(item.outcome, Some(InboxOutcome::Expired));

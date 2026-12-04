@@ -912,6 +912,10 @@ pub struct Room {
     /// expired while the desk was closed, what was set aside offered once,
     /// and the clock started. Once per room.
     inbox_started: std::sync::atomic::AtomicBool,
+    /// When the inbox's clock last looked, and since when it has looked
+    /// without a gap: the desk started or woke then (`inbox/clock.rs`).
+    inbox_looked: std::sync::atomic::AtomicI64,
+    inbox_listening: std::sync::atomic::AtomicI64,
     exchange_workers: Mutex<std::collections::HashSet<String>>,
     exchange_leases: Mutex<HashMap<String, (CapabilityLease, CapabilityLease)>>,
     /// Requests being taken up on a task of their own, by id: each may wait
@@ -1156,6 +1160,8 @@ impl Room {
             #[cfg(test)]
             pick_up_delay: Mutex::new(None),
             inbox_started: std::sync::atomic::AtomicBool::new(false),
+            inbox_looked: std::sync::atomic::AtomicI64::new(0),
+            inbox_listening: std::sync::atomic::AtomicI64::new(0),
             exchange_workers: Mutex::new(HashSet::default()),
             exchange_leases: Mutex::new(HashMap::default()),
             exchange_admitting: Mutex::new(HashSet::default()),

@@ -114,3 +114,74 @@ async fn turning_messages_off_and_unlinking_wait_for_an_item_at_the_door() {
     ending.await.unwrap().unwrap();
     assert!(linked::record(&grizzly.log, LAPTOP).is_none());
 }
+
+// ---------------------------------------------------------------------------
+// R3: the backstop waits until the desk has listened
+// ---------------------------------------------------------------------------
+
+/// A sending desk that was itself away past the backstop does not close an
+/// item held on the other desk at its first look: it listens first, so the
+/// person's yes there and the answer, waiting for it, land, and the answer
+/// closes it with no card and no notice.
+#[tokio::test]
+async fn a_desk_back_after_the_backstop_listens_before_it_closes_an_item_held_there() {
+    let (laptop, grizzly) = pair("backstop-wake");
+    let channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
+        .await
+        .unwrap();
+    let sent = sent_there(&laptop).remove(0);
+    assert_eq!(sent.crossing, Some(InboxCrossing::Held));
+    // The laptop goes away. On grizzly the person allows it, and Lou answers.
+    channel.close(&laptop, &grizzly);
+    let request = cards(&grizzly, "lou")[0]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    grizzly
+        .answer_permission("lou", &request, "allow")
+        .await
+        .unwrap();
+    until("in Lou's inbox", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| !item.held && item.state != InboxState::Closed)
+    })
+    .await;
+    let asked = lous(&grizzly).remove(0);
+    tool(
+        &grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": asked.id, "answer": "Yes, runner 3."}]}),
+    )
+    .await
+    .unwrap();
+
+    // The laptop wakes past the backstop: its clock looks before the channel
+    // is up, and again a second later.
+    let woke = crate::session::now_ms() + crate::session::inbox::held_there_backstop() + 1_000;
+    laptop.inbox_due(woke).await;
+    laptop.inbox_due(woke + 1_000).await;
+    let here = sent_there(&laptop).remove(0);
+    assert_ne!(here.state, InboxState::Closed, "{:?}", here.reason);
+
+    let _channel = Channel::open(&laptop, &grizzly);
+    grizzly.forward_to(LAPTOP);
+    until("the answer is on the laptop", || {
+        kept::of(&laptop.log, "clementine")
+            .iter()
+            .any(|item| item.from == LOU_THERE && item.notice.is_none())
+    })
+    .await;
+    let answer = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .find(|item| item.from == LOU_THERE && item.notice.is_none())
+        .unwrap();
+    assert!(!answer.held, "the answer rides, as to any open question");
+    assert_eq!(sent_there(&laptop)[0].outcome, Some(InboxOutcome::Answered));
+    assert!(
+        notices_about(&laptop, &sent.id).is_empty(),
+        "no word notice"
+    );
+}

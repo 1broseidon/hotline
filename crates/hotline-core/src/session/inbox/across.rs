@@ -495,14 +495,20 @@ impl Room {
     /// card is that desk's to close, three days after it arrived there, by
     /// its `expired` receipt; this desk closes it only at
     /// [`super::held_there_backstop`] after that desk said it holds it, with
-    /// a notice that says no word came. So a desk that never comes back
-    /// holds nothing waiting or held here for ever. An answer or result
-    /// closed so leaves the item it answered owing that desk `closed`.
+    /// a notice that says no word came, and never before this desk has
+    /// listened a while since it started or woke ([`Room::listened`]): a
+    /// desk back from a long sleep hears first what that desk has to say.
+    /// So a desk that never comes back holds nothing waiting or held here
+    /// for ever. An answer or result closed so leaves the item it answered
+    /// owing that desk `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
                 let due = match item.crossing {
                     Some(InboxCrossing::Waiting) => item.ts + super::expire_after(),
+                    // Not before this desk has listened a while since it
+                    // started or woke: that desk's word may be on its way.
+                    Some(InboxCrossing::Held) if !self.listened(now) => continue,
                     Some(InboxCrossing::Held) => {
                         item.held_there_at.unwrap_or(item.ts) + super::held_there_backstop()
                     }

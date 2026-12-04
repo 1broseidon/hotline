@@ -671,6 +671,17 @@
 		margin-left: var(--px);
 		margin-right: var(--px);
 	}
+	/* And its rhythm: the title 8 under the head, as every page's first
+	 * thing is, and the first message's name 6 under the label. */
+	.menu-pane .inbox-topic .spine-head {
+		padding-top: 8px;
+	}
+	.menu-pane .inbox-topic .inbox-stream > :first-child .inbox-who {
+		margin-top: 0;
+	}
+	.menu-pane .inbox-topic .inbox-who {
+		margin-right: 0;
+	}
 	.inbox-stream {
 		padding-bottom: 8px;
 	}

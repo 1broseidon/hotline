@@ -1626,3 +1626,118 @@ async fn a_card_freed_by_a_yes_to_files_or_a_deleted_receiver_raises_the_next_at
         );
     }
 }
+
+/// F1 (Shield's P3, final pass). The unlink waits for the policy lock with
+/// the record still here, and a teammate's send to that desk made in that
+/// wait is kept waiting. Once the record is gone the unlink closes it too,
+/// as dropped with why, so nothing is left open for a desk no longer
+/// linked, and its sender is told at its next turn.
+#[tokio::test]
+async fn a_send_made_while_an_unlink_waits_for_the_policy_lock_is_closed_by_the_unlink() {
+    let (laptop, grizzly) = pair("files-f1");
+    // Grizzly knows the laptop's teammates, as after any channel.
+    grizzly
+        .federation_roster(
+            LAPTOP,
+            laptop.federation_roster_entries(),
+            linked::FEATURES.iter().map(ToString::to_string).collect(),
+        )
+        .unwrap();
+    let policy = grizzly.policy_update_lock();
+    let held = policy.lock().await;
+    let ending = tokio::spawn({
+        let grizzly = grizzly.clone();
+        async move { grizzly.unlinked(LAPTOP).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        linked::record(&grizzly.log, LAPTOP).is_some(),
+        "the record is still here while the unlink waits"
+    );
+    let said = TeammateTools::new(&grizzly, "lou")
+        .call(
+            "send",
+            &json!({"to": [CLEM_THERE], "title": "Late", "message": "sent during the unlink"}),
+        )
+        .await
+        .unwrap();
+    assert!(said.contains("not delivered yet"), "{said}");
+    drop(held);
+    ending.await.unwrap().unwrap();
+    assert!(linked::record(&grizzly.log, LAPTOP).is_none());
+    let left = kept::of(&grizzly.log, CLEM_THERE);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].state, InboxState::Closed, "closed by the unlink");
+    assert_eq!(left[0].outcome, Some(InboxOutcome::Dropped));
+    assert_eq!(
+        left[0].reason.as_deref(),
+        Some("laptop isn't linked any more.")
+    );
+    assert!(
+        left[0].receipts.len() > usize::try_from(left[0].sender_told).unwrap(),
+        "its sender has news to be told at its next turn"
+    );
+}
+
+/// B2's other half (Shield's P2, final pass): the receiver moves to another
+/// footing mid-fetch. The Always no longer covers it, so the item goes back
+/// to the card, what was fetched is let go of, and nothing lands.
+#[tokio::test]
+async fn a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card() {
+    let (laptop, grizzly) = pair("files-footing");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("footing", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+
+    let mut moved = grizzly.persona("lou").unwrap();
+    let before = crate::session::consent::footing(&moved);
+    moved.backend_id = if before == "codex" { "claude" } else { "codex" }.into();
+    crate::room::append_persona(&grizzly.log, &moved).unwrap();
+    assert_ne!(
+        crate::session::consent::footing(&grizzly.persona("lou").unwrap()),
+        before
+    );
+
+    gate.add_permits(10);
+    until("the item is back on its card", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| item.id == id && item.held && !item.fetching)
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(held_under(&grizzly, &id), None);
+    assert_eq!(fetches.asked().len(), 2, "nothing more is asked");
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_ne!(only_item(&grizzly).state, InboxState::Closed);
+}
+
+/// B4, completed (Shield's P4, final pass). A landing name keeps no
+/// direction control, zero-width character or tag, and no character that
+/// draws nothing: the Hangul fillers and the blank braille cell go too, so
+/// a name is never blank to the eye and `invoice.pdf` padded with blanks
+/// before `.exe` reads as the `.exe` it is.
+#[test]
+fn a_landing_name_keeps_no_character_that_draws_nothing() {
+    assert_eq!(
+        landing_name("a\u{061C}b\u{200E}c\u{200F}d.txt", 0),
+        "abcd.txt"
+    );
+    assert_eq!(
+        landing_name("a\u{2067}b\u{2068}c\u{202B}d.txt", 0),
+        "abcd.txt"
+    );
+    assert_eq!(landing_name("a\u{E0041}\u{E007F}b.txt", 0), "ab.txt");
+    assert_eq!(landing_name("a\u{2028}b\u{2029}c.txt", 0), "a b c.txt");
+    assert_eq!(landing_name("\u{3164}", 0), "file-1");
+    assert_eq!(landing_name("\u{115F}\u{1160}\u{FFA0}", 2), "file-3");
+    assert_eq!(
+        landing_name("invoice.pdf\u{2800}\u{2800}\u{2800}.exe", 0),
+        "invoice.pdf.exe"
+    );
+    assert_eq!(linked::plain("Lou\u{3164}\u{2800}", 100), "Lou");
+}

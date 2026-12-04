@@ -586,10 +586,13 @@ impl Room {
                 // An answer or result that never got there leaves the item
                 // it answered owing `closed`, as one refused there does. One
                 // held there, at the backstop, is a reply that did not ride
-                // the grant: the item it names was already closed there, or
-                // wanted nothing (`send_core`'s `answer`). So the `closed`
-                // that follows meets a closed item there, or closes a note
-                // as noted, and tells nobody.
+                // the grant. Most often the item it names was already closed
+                // there, or wanted nothing (`send_core`'s `answer`), and the
+                // `closed` that follows meets a closed item, or closes a note
+                // as noted, and tells nobody. But an answer with files is
+                // held there while the question it answers stays open there
+                // (`held.rs`, `answer_settled`): then the `closed` closes that
+                // question and tells its asker, once.
                 self.answer_refused(&expired);
                 if let Err(error) = self.notify_unsent(&expired, &desk, held) {
                     eprintln!("an unsent item's sender could not be told: {error}");
@@ -1070,15 +1073,23 @@ impl Room {
     }
 
     /// The link with `desk_id` ended: every item this desk kept for its
-    /// teammates closes, and every open item from them here closes, held
-    /// ones included, unseen.
-    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) {
+    /// teammates, still open, closes as dropped, its sender told why at its
+    /// next turn.
+    pub(in crate::session) fn close_linked_outbox(&self, desk_id: &str, desk_name: &str) {
         let why = format!("{desk_name} isn't linked any more.");
         for item in self.outbox(desk_id) {
             if item.state != InboxState::Closed {
                 self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why.clone()));
             }
         }
+    }
+
+    /// The link with `desk_id` ended: every item this desk kept for its
+    /// teammates closes, and every open item from them here closes, held
+    /// ones included, unseen.
+    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) {
+        self.close_linked_outbox(desk_id, desk_name);
+        let why = format!("{desk_name} isn't linked any more.");
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
                 if from_desk(&item, desk_id) && item.state != InboxState::Closed {

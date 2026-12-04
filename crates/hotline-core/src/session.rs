@@ -884,7 +884,9 @@ pub struct Room {
     /// the person's switch for a desk and by the link's end, so an item
     /// checked at the door is settled before either; taken before every
     /// lock the `send` it runs takes, and the end's own:
-    /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`.
+    /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`, and
+    /// `linked_door -> policy_updates` (the end forgets that desk's grants
+    /// with the door held). Nothing takes the door under the policy lock.
     linked_door: TokioMutex<()>,
     /// Wakes the held items from linked desks that wait without a card,
     /// messages from their desk being off or its three cards up: the switch

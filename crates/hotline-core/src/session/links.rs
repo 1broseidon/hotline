@@ -412,6 +412,12 @@ impl Room {
         if record.is_some() {
             linked::remove(&self.log, desk_id)?;
         }
+        // A teammate's `send` to that desk while this waited for the policy
+        // lock still found the record and was kept waiting: with the record
+        // gone none can be, so what was kept closes now, as the rest did.
+        // The first close stays before the wait: a held item's task must
+        // find its item closed before the old Always is forgotten.
+        self.close_linked_outbox(desk_id, name);
         self.links.forget(desk_id);
         drop(door);
         forgotten

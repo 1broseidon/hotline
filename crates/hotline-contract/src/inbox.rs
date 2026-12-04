@@ -406,7 +406,11 @@ pub struct InboxItem {
     pub nested: serde_json::Map<String, serde_json::Value>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+/// Serde's `skip_serializing_if` for a count of bytes.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
 fn is_zero(bytes: &u64) -> bool {
     *bytes == 0
 }

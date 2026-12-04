@@ -1428,6 +1428,11 @@ held?: boolean,
  */
 files?: Array<string>, 
 /**
+ * On a held item with files: what they come to together, in bytes, so
+ * the person is shown how much it carries before letting it in.
+ */
+filesBytes?: number, 
+/**
  * On an item from a linked desk: the person let it in, and its files
  * are being fetched from that desk. It stays `held`, unseen by its
  * receiver, until every one has arrived whole.

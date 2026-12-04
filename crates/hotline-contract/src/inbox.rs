@@ -290,6 +290,11 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub files: Vec<String>,
+    /// On a held item with files: what they come to together, in bytes, so
+    /// the person is shown how much it carries before letting it in.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u64>", optional)]
+    pub files_bytes: u64,
     /// On an item that crosses a link with files, either way: each file by
     /// its name, size and hash, in the order the item names them. On the
     /// sending desk, what it said of the files it keeps for the other desk
@@ -399,6 +404,11 @@ pub struct InboxItem {
     #[serde(skip)]
     #[ts(skip)]
     pub nested: serde_json::Map<String, serde_json::Value>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(bytes: &u64) -> bool {
+    *bytes == 0
 }
 
 /// An item a newer Hotline saved in a shape this build cannot read (a state

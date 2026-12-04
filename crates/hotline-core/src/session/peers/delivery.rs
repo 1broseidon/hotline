@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::session::{new_id, now_ms};
+use std::fmt::Write as _;
 
 /// Where a request up in access was made: the thread it was said in (a
 /// call's card is the call's), the inbox item whose quiet turn said it,
@@ -128,7 +129,23 @@ impl Room {
         let again = (!elsewhere.is_empty()).then(|| {
             crate::session::consent::asked_again_words(self.log.root(), &target, &elsewhere)
         });
-        let title = collaboration_title(&caller_name, &target, agent.as_deref(), again.as_deref());
+        let mut title =
+            collaboration_title(&caller_name, &target, agent.as_deref(), again.as_deref());
+        // The person is told what the item would bring with it.
+        if let Some(carried) = item.and_then(|item| {
+            crate::store::inbox::of(&self.log, &target.id)
+                .into_iter()
+                .find(|kept| kept.id == item)
+        }) && !carried.files.is_empty()
+        {
+            let count = carried.files.len();
+            let _ = write!(
+                title,
+                " The item carries {count} file{}, {}.",
+                if count == 1 { "" } else { "s" },
+                crate::sent::size_text(carried.files_bytes)
+            );
+        }
         let options = collaboration_options();
         // The card is the person's, on the desk whose teammate would do the
         // work: the caller's tape, or the recipient's when the caller lives

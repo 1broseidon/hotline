@@ -320,6 +320,27 @@ async fn files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in
 // No byte before the item is let in
 // ---------------------------------------------------------------------------
 
+/// C2. The person is shown what an item would bring before letting it in:
+/// the card says how many files it carries and what they come to, and the
+/// held item keeps the total for its row.
+#[tokio::test]
+async fn the_card_says_how_many_files_an_item_carries_and_what_they_come_to() {
+    let (laptop, grizzly) = pair("files-card-words");
+    let _channel = Channel::open(&laptop, &grizzly);
+    let files = [a_file("card-notes", b"abc"), a_file("card-logs", &big())];
+    send_files(&laptop, "Logs", &files).await;
+    until("the card", || cards(&grizzly, "lou").len() == 1).await;
+    let card = cards(&grizzly, "lou").remove(0);
+    let title = card["title"].as_str().unwrap();
+    assert!(
+        title.ends_with(" The item carries 2 files, 1.1 MB."),
+        "{title}"
+    );
+    let held = only_item(&grizzly);
+    assert_eq!(held.files_bytes, 1_200_003);
+    assert_eq!(held.files.len(), 2);
+}
+
 /// An item with files held for the card on grizzly asks nothing of the
 /// laptop, which keeps the files; the person's yes starts the fetch, and
 /// the item is unseen by Lou until its files have come.

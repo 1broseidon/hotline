@@ -369,6 +369,7 @@ fn item(
         request: None,
         held: false,
         files: Vec::new(),
+        files_bytes: 0,
         far_files: Vec::new(),
         fetching: false,
         let_in_by_always: false,
@@ -662,6 +663,7 @@ impl Room {
             // plain, and fetched once the item is let in.
             new.far_files = far_files.to_vec();
             new.files = far_files.iter().map(|file| file.name.clone()).collect();
+            new.files_bytes = far_files.iter().map(|file| file.size).sum();
             if wants != InboxWants::Nothing {
                 new.asked_on_call = call.as_ref().map(|origin| origin.call_id.clone());
             } else if let Some(asked) = replied

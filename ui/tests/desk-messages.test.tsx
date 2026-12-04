@@ -83,8 +83,12 @@ test("an item on its way to a linked desk reads as not delivered yet, and held t
 test("an item from a linked desk whose files are being fetched says so, needs nothing of the person, and one whose fetch failed says why", async () => {
 	const { receiptRows, topic, stateWord, topicLine } = await import("../src/inbox");
 	const item = (fields: Partial<InboxItem>) => ({ id: "i", ts: 1, from: "grizzly-desk/lou", fromThread: { kind: "dm", key: "lou" }, to: "clementine", title: "Logs", body: "", wants: "answer", state: "new", receipts: [], senderTold: 0, ...fields }) as InboxItem;
-	const fetching = item({ held: true, fetching: true, files: ["logs.bin"] });
-	expect(receiptRows(fetching).at(-1)).toEqual({ at: 1, word: "Fetching files" });
+	const fetching = item({ held: true, fetching: true, files: ["logs.bin"], filesBytes: 1_200_000 });
+	expect(receiptRows(fetching).at(-1)).toEqual({ at: 1, word: "Fetching files", detail: "1 file, 1.1 MB" });
+	// Held for the card, the person sees what it carries before letting it in.
+	const held = item({ held: true, files: ["logs.bin", "notes.txt"], filesBytes: 1_200_003 });
+	expect(receiptRows(held).at(-1)).toEqual({ at: 1, word: "Awaiting approval", detail: "needs your OK · 2 files, 1.1 MB", warn: true });
+	expect(receiptRows(item({ held: true })).at(-1)?.detail).toBe("needs your OK");
 	expect(topic("clementine", "i", [fetching]).held).toBe(false);
 	const why = "Its files could not be fetched from grizzly: a file was not what the item said it was.";
 	const failed = item({ held: true, fetching: true, state: "closed", outcome: "dropped", reason: why, receipts: [{ state: "closed", at: 2, outcome: "dropped", reason: why }] });

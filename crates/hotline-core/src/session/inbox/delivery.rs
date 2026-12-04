@@ -69,6 +69,7 @@ impl Room {
                 // One from a linked desk names its files, and holds none here.
                 if !files.is_empty() {
                     item.files = self.hold(&held_key(&item.id), files)?;
+                    item.files_bytes = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
                 }
             }
             Delivery::Out { files, .. } if !files.is_empty() => {

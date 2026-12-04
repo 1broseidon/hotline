@@ -206,10 +206,10 @@ function PickedUpWords({ picked, first }: PickedUp) {
 }
 
 /**
- * The start of the line under a turn the inbox woke (Steps): what it picked
- * up, whose and its title, as a chapter's origin says it, with the turn's
- * time and the way into its path after it on the same line. A press here
- * opens the (first) item; the rest of the line opens the path.
+ * The row over the line under a turn the inbox woke (Steps): what it picked
+ * up, whose and its title, as a chapter's origin says it, with what the turn
+ * left behind, its time and the way into its path on the line under it. A
+ * press here opens the (first) item; the line under it opens the path.
  */
 export function TurnOrigin({ origin }: { origin: PickedUp }) {
 	const { onOpen } = useContext(InboxRows);

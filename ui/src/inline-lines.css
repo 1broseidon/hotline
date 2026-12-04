@@ -911,27 +911,21 @@
 	.link-row:is([data-kind="chapter-origin"], [data-kind="turn-origin"]) .link-row-outcome {
 		flex-shrink: 0;
 	}
-	/* The line under a turn the inbox woke: what it picked up, then the
-	 * turn's line on the same row, a dot between, each its own press. The
-	 * title gives way first; the time and the chevron are never cut. */
+	/* Under a turn the inbox woke: what it picked up on a row of its own,
+	 * then the turn's line under it, each its own press. Side by side the
+	 * title was cut to a few letters and what the turn left behind wrapped
+	 * in a narrow column beside it. The title is cut only at the column's
+	 * width. */
 	.steps-line {
 		display: flex;
+		flex-direction: column;
 		max-width: 100%;
 		align-items: flex-start;
 	}
 	.steps-line > .link-row {
 		min-width: 0;
-		max-width: none;
+		max-width: calc(100% + 6px);
 		margin: 0 0 0 -6px;
-		padding-inline-end: 2px;
-	}
-	.steps-line > .steps-caption {
-		margin-inline-start: 0;
-		padding-inline-start: 2px;
-	}
-	.steps-line > .steps-caption::before {
-		content: "·\00a0";
-		color: var(--ink-4);
 	}
 	/* What a turn sent, as a row of its path: quiet, the title in plain
 	 * weight and the tray in grey. */

@@ -233,9 +233,9 @@ impl Remote {
 
     /// The person's switch for taking items from a linked desk's teammates
     /// here (`inbox/across.rs`).
-    pub fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+    pub async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
         let Agents { room, .. } = self.agents()?;
-        room.take_messages(desk_id, on)
+        room.take_messages(desk_id, on).await
     }
 
     async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {

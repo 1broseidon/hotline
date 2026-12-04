@@ -24,7 +24,10 @@
 //!   after the room has handed on what it resumes): what expired while the
 //!   desk was closed closes first, then each teammate is offered what it set
 //!   aside once (the pick-up at start, which also counts as the offer due),
-//!   and from then on every [`LOOK_EVERY_MS`].
+//!   and from then on every [`LOOK_EVERY_MS`]. A look after a gap of more
+//!   than three, or the first, is the desk starting or waking, and it has
+//!   listened ([`Room::listened`]) once it has looked on for
+//!   [`send_margin`] after that.
 //!
 //! A unit test's room uses shorter times, and a test reads the clock at a
 //! time it chooses ([`Room::inbox_due`]).
@@ -62,6 +65,10 @@ const SEND_MARGIN_MS: i64 = if cfg!(test) { 10_000 } else { 5 * 60_000 };
 /// How often the clock looks: fine enough for an hour, cheap enough to
 /// read every inbox each time.
 const LOOK_EVERY_MS: u64 = if cfg!(test) { 1_000 } else { 30_000 };
+
+/// A look longer than this after the last one, or the first, is the desk
+/// starting or waking from a sleep: three looks' worth.
+const WOKE_AFTER_MS: i64 = 3 * LOOK_EVERY_MS as i64;
 
 /// After an item's first pick-up, how long until it is offered again: an
 /// hour.
@@ -144,6 +151,7 @@ impl Room {
         {
             return;
         }
+        self.looked(now_ms());
         self.expire_overdue(now_ms());
         self.expire_unsent(now_ms());
         self.look_at_waiting_jobs(now_ms());
@@ -167,6 +175,7 @@ impl Room {
     /// (`job_thread/waiting.rs`), and each teammate is offered, in one quiet
     /// turn, what of its set aside has come due.
     pub(in crate::session) async fn inbox_due(self: &Arc<Self>, now: i64) {
+        self.looked(now);
         self.inbox_tidy(now, false);
         self.expire_overdue(now);
         self.expire_unsent(now);
@@ -183,6 +192,29 @@ impl Room {
             self.retry_due_inbox_wakes(&persona.id, now);
             self.offer_again(&persona.id, now).await;
         }
+    }
+
+    /// Notes a look at `now`. The first, or one after a gap of more than a
+    /// few looks, is the desk starting or waking, and its listening starts
+    /// again then. A look at an earlier time than one already made, as a
+    /// test's clock and the real one can interleave, notes nothing.
+    fn looked(&self, now: i64) {
+        use std::sync::atomic::Ordering;
+        let last = self.inbox_looked.fetch_max(now, Ordering::SeqCst);
+        if now - last > WOKE_AFTER_MS {
+            self.inbox_listening.store(now, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether the desk has been listening at `now` for [`send_margin`]
+    /// since it last started or woke: long enough for a linked desk that is
+    /// up to have said what became of an item it holds, so this desk's
+    /// silence about it means no word came.
+    pub(in crate::session) fn listened(&self, now: i64) -> bool {
+        now - self
+            .inbox_listening
+            .load(std::sync::atomic::Ordering::SeqCst)
+            >= send_margin()
     }
 
     /// Closes as `expired` every item open longer than [`expire_after`]

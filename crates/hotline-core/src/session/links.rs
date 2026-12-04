@@ -369,6 +369,9 @@ impl Room {
     /// the person gave them here end too: a link made again later starts
     /// from nothing.
     pub(crate) async fn unlinked(self: &Arc<Self>, desk_id: &str) -> Result<(), String> {
+        // An item at the door is settled first, so none checked before the
+        // link ended is kept after it.
+        let door = self.linked_door.lock().await;
         let record = linked::record(&self.log, desk_id);
         // While the record is here the teammates of that desk still have
         // names, for the sentences their senders are told.
@@ -381,15 +384,24 @@ impl Room {
             linked::remove(&self.log, desk_id)?;
         }
         self.links.forget(desk_id);
+        drop(door);
         // Every lease a teammate of that desk was holding here — a
-        // collaboration card's, a session grant's — ends.
-        let theirs: Vec<String> = lock(&self.capabilities)
-            .keys()
-            .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
-            .cloned()
-            .collect();
-        for id in theirs {
-            self.capability_epoch(&id).invalidate();
+        // collaboration card's, a session grant's — ends, and its epoch goes
+        // with it: one ended stays shut, so a link made again in this run of
+        // the desk starts its teammates afresh, as a restart does.
+        let theirs: Vec<_> = {
+            let mut capabilities = lock(&self.capabilities);
+            let ids: Vec<String> = capabilities
+                .keys()
+                .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
+                .cloned()
+                .collect();
+            ids.iter()
+                .filter_map(|id| capabilities.remove(id))
+                .collect()
+        };
+        for epoch in theirs {
+            epoch.invalidate();
         }
         self.settle_invalid_collaboration();
         self.forget_linked_grants(desk_id).await

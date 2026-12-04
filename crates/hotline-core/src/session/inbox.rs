@@ -850,6 +850,7 @@ impl Room {
             .find(|item| item.id == id)?;
         let was_open = item.state != InboxState::Closed;
         let was_held = was_open && item.held;
+        let had_files = !item.files.is_empty() || !item.far_files.is_empty();
         if !change(&mut item) {
             return None;
         }
@@ -874,7 +875,7 @@ impl Room {
         // A held answer that lands answers its question now; one closed
         // unlanded closes it, and its asker is told.
         if was_held && (!item.held || item.state == InboxState::Closed) {
-            self.answer_settled(&item);
+            self.answer_settled(&item, had_files);
         }
         Some(item)
     }

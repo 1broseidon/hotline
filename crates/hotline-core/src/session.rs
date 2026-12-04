@@ -880,10 +880,16 @@ pub struct Room {
     held_awaited: Mutex<std::collections::HashSet<String>>,
     /// Held while a linked desk's item is checked at the door and kept, so
     /// the same item delivered twice at once is kept once and a desk's caps
-    /// are counted against what is kept (`inbox/across.rs`). Taken by
-    /// nothing else, and before every lock the `send` it runs takes:
+    /// are counted against what is kept (`inbox/across.rs`). Also taken by
+    /// the person's switch for a desk and by the link's end, so an item
+    /// checked at the door is settled before either; taken before every
+    /// lock the `send` it runs takes, and the end's own:
     /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`.
     linked_door: TokioMutex<()>,
+    /// Wakes the held items from linked desks that wait without a card,
+    /// messages from their desk being off or its three cards up: the switch
+    /// turned on, or one of them answered (`inbox/held.rs`).
+    linked_wake: tokio::sync::Notify,
     /// The linked desks whose waiting items and owed receipts a task is
     /// sending now, each with whether it is to look again when it is done
     /// (`inbox/across.rs`). Held only to read and change the map.
@@ -912,10 +918,18 @@ pub struct Room {
     /// test can act inside the wait (`session/inbox/pick_up.rs`).
     #[cfg(test)]
     pick_up_delay: Mutex<Option<std::time::Duration>>,
+    /// How many times a held item's task has asked for its card, so a test
+    /// can tell waiting from polling (`session/inbox/held.rs`).
+    #[cfg(test)]
+    held_tries: std::sync::atomic::AtomicUsize,
     /// Whether the inbox's start has run (`session/inbox/clock.rs`): what
     /// expired while the desk was closed, what was set aside offered once,
     /// and the clock started. Once per room.
     inbox_started: std::sync::atomic::AtomicBool,
+    /// When the inbox's clock last looked, and since when it has looked
+    /// without a gap: the desk started or woke then (`inbox/clock.rs`).
+    inbox_looked: std::sync::atomic::AtomicI64,
+    inbox_listening: std::sync::atomic::AtomicI64,
     exchange_workers: Mutex<std::collections::HashSet<String>>,
     exchange_leases: Mutex<HashMap<String, (CapabilityLease, CapabilityLease)>>,
     /// Requests being taken up on a task of their own, by id: each may wait
@@ -1152,6 +1166,7 @@ impl Room {
             inbox_lock: Mutex::new(()),
             held_awaited: Mutex::default(),
             linked_door: TokioMutex::new(()),
+            linked_wake: tokio::sync::Notify::new(),
             forwarding: Mutex::default(),
             fetch_files: Mutex::new(()),
             loops_lock: Mutex::new(()),
@@ -1160,7 +1175,11 @@ impl Room {
             person_lines: Mutex::default(),
             #[cfg(test)]
             pick_up_delay: Mutex::new(None),
+            #[cfg(test)]
+            held_tries: std::sync::atomic::AtomicUsize::new(0),
             inbox_started: std::sync::atomic::AtomicBool::new(false),
+            inbox_looked: std::sync::atomic::AtomicI64::new(0),
+            inbox_listening: std::sync::atomic::AtomicI64::new(0),
             exchange_workers: Mutex::new(HashSet::default()),
             exchange_leases: Mutex::new(HashMap::default()),
             exchange_admitting: Mutex::new(HashSet::default()),

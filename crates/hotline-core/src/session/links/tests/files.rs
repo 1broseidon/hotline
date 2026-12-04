@@ -679,7 +679,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     let id = only_item(&grizzly).id;
     assert_eq!(held_under(&grizzly, &id), Some(vec!["0".into()]));
 
-    grizzly.take_messages(LAPTOP, false).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
     assert_eq!(
         held_under(&grizzly, &id),
         None,
@@ -698,7 +698,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     assert_eq!(received(&grizzly, "lou"), []);
 
     gate.add_permits(10);
-    grizzly.take_messages(LAPTOP, true).unwrap();
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
     until("Lou has it", || !only_item(&grizzly).held).await;
     assert_eq!(fetches.asked()[2].at, 0, "on again, it starts over");
     assert_eq!(
@@ -1127,8 +1127,8 @@ async fn off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item() 
     send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
 
-    grizzly.take_messages(LAPTOP, false).unwrap();
-    grizzly.take_messages(LAPTOP, true).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
     gate.add_permits(10);
     until("it ends one way or the other", || {
         let item = only_item(&grizzly);

@@ -95,12 +95,8 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
             LinkedFate::In
         };
     }
-    // Its answer or result never got through that desk's door.
-    if item.far_closed {
-        return LinkedFate::Closed;
-    }
     let reason = item.reason.as_deref().unwrap_or_default();
-    match item.outcome {
+    let fate = match item.outcome {
         Some(InboxOutcome::Expired) => LinkedFate::Expired,
         Some(InboxOutcome::Answered) => LinkedFate::In,
         Some(InboxOutcome::Done) if item.request.is_some() => LinkedFate::In,
@@ -113,7 +109,14 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
         }
         Some(InboxOutcome::Combined) => LinkedFate::Combined,
         _ => LinkedFate::Closed,
+    };
+    // Its answer or result never got through that desk's door: what reads
+    // as in, answered or done, is `closed` there. The person's own word
+    // here, a no or a Stop, is still told as theirs.
+    if item.far_closed && fate == LinkedFate::In {
+        return LinkedFate::Closed;
     }
+    fate
 }
 
 /// Whether a fate is news to a desk last told `told`.
@@ -526,14 +529,24 @@ impl Room {
     /// card is that desk's to close, three days after it arrived there, by
     /// its `expired` receipt; this desk closes it only at
     /// [`super::held_there_backstop`] after that desk said it holds it, with
-    /// a notice that says no word came. So a desk that never comes back
-    /// holds nothing waiting or held here for ever. An answer or result
-    /// closed so leaves the item it answered owing that desk `closed`.
+    /// a notice that says no word came, and never before this desk has
+    /// listened a while since it started or woke ([`Room::listened`]): a
+    /// desk back from a long sleep hears first what that desk has to say.
+    /// So a desk that never comes back holds nothing waiting or held here
+    /// for ever. One already in there waits on that desk, with no backstop:
+    /// it may be taken there, and a taken item never expires. An answer or
+    /// result closed so leaves the item it answered owing that desk
+    /// `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {
                 let due = match item.crossing {
                     Some(InboxCrossing::Waiting) => item.ts + super::expire_after(),
+                    // Not before this desk has listened a while since it
+                    // started or woke: that desk's word may be on its way.
+                    Some(InboxCrossing::Held | InboxCrossing::Fetching) if !self.listened(now) => {
+                        continue;
+                    }
                     Some(InboxCrossing::Held | InboxCrossing::Fetching) => {
                         item.held_there_at.unwrap_or(item.ts) + super::held_there_backstop()
                     }
@@ -626,8 +639,20 @@ impl Room {
                 "Not delivered",
             )
         };
+        let tell = if expired.for_person {
+            let what = if held {
+                format!("that there was no word from {desk} about it")
+            } else {
+                format!("that it was never delivered to {name}")
+            };
+            format!(
+                " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, {what}."
+            )
+        } else {
+            " Tell the person only if it is theirs to know.".to_string()
+        };
         let body = format!(
-            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know."
+            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again.{tell}"
         );
         self.keep_notice(expired, &receiver, heading, body)
     }
@@ -874,7 +899,10 @@ impl Room {
             .ok_or("This desk sent no such item.")?;
         let desk =
             linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.name);
-        let to = self.name_of(&item.to);
+        // The teammate there by its own name: each sentence names the desk.
+        let to = self
+            .participant(&item.to)
+            .map_or_else(|_| self.name_of(&item.to), |there| there.name);
         // The item as this receipt closed it; none when it was closed before.
         let close = |outcome, why: String| {
             self.change_item(&item.to, &item.id, |kept| {
@@ -900,7 +928,7 @@ impl Room {
             }
             LinkedFate::Declined => close(
                 InboxOutcome::Dropped,
-                format!("The person on {desk} declined it: {to} never saw it."),
+                format!("{desk} reports that the person there declined it: {to} never saw it."),
             ),
             // Let in there, and dropped before its files had all arrived.
             LinkedFate::Dropped if item.crossing == Some(InboxCrossing::Fetching) => close(
@@ -915,9 +943,15 @@ impl Room {
                 InboxOutcome::Dropped,
                 format!("It was dropped on {desk} before {to} saw it."),
             ),
+            // A note closed there once read: the end it wanted.
+            LinkedFate::Closed if item.wants == InboxWants::Nothing => {
+                close(InboxOutcome::Noted, format!("{to} closed it on {desk}."))
+            }
+            // Closed with what it wanted never come: this desk knows only
+            // that no answer reached it, which may be its own door's doing.
             LinkedFate::Closed => close(
                 InboxOutcome::Noted,
-                format!("{to} closed it on {desk} without an answer."),
+                format!("It was closed on {desk}, and no answer to it reached this desk."),
             ),
             LinkedFate::Expired if item.crossing == Some(InboxCrossing::Fetching) => close(
                 InboxOutcome::Expired,
@@ -938,7 +972,7 @@ impl Room {
             LinkedFate::Stopped => close(
                 InboxOutcome::Dropped,
                 format!(
-                    "The person on {desk} stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
+                    "{desk} reports that the person there stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
                 ),
             ),
         };
@@ -967,16 +1001,24 @@ impl Room {
     // -----------------------------------------------------------------
 
     /// Turns taking items from `desk_id`'s teammates off or on. Off takes
-    /// their cards down; what is held stays held, and every Always stays.
-    /// Off also stops fetching the files of its items let in here and lets
-    /// go of what was fetched; on again, each fetch starts over.
-    pub(crate) fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
-        linked::update(&self.log, desk_id, |record| {
-            let changed = record.paused == on;
-            record.paused = !on;
-            changed
-        })?;
+    /// their cards down; what is held stays held, and every Always stays. On
+    /// wakes what is held, so its cards are back at once, and starts again
+    /// each fetch of an item let in here. Off also stops those fetches and
+    /// lets go of what was fetched. An item at the door is settled before
+    /// the switch moves, so none checked before it lands after it; the door
+    /// is held only while the record is written, never while anything is
+    /// fetched or let go of.
+    pub(crate) async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+        {
+            let _door = self.linked_door.lock().await;
+            linked::update(&self.log, desk_id, |record| {
+                let changed = record.paused == on;
+                record.paused = !on;
+                changed
+            })?;
+        }
         if on {
+            self.linked_wake.notify_waiters();
             if let Some(room) = self.this() {
                 room.forward_to(desk_id);
             }

@@ -226,7 +226,7 @@ pub(crate) async fn run(
             Ok(Value::Null)
         }
         Command::DesksTakeMessages { desk_id, on } => {
-            remote(parts)?.take_messages(&desk_id, on)?;
+            remote(parts)?.take_messages(&desk_id, on).await?;
             Ok(Value::Null)
         }
         Command::FederationRoster { .. }

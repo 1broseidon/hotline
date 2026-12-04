@@ -739,8 +739,12 @@ in a stage after text).
   grizzly in five days."), never that the item was not seen. Five, not
   three, so a desk asleep or offline when its own three days ran out, or
   whose clock runs behind, has two days to wake and send its receipt first.
-  An item already `in` there waits on that desk's receipt. A desk that is
-  restarting answers `later`, keeps nothing, and the item waits to go again.
+  Nor before this desk has listened five minutes since it started or woke
+  (a gap of more than three looks of its clock is a wake): a desk back from
+  a long sleep hears what the other desk has to say first. An item already
+  `in` there waits on that desk's receipt, with no backstop: it may be taken
+  there, and a taken item never expires. A desk that is restarting answers
+  `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
   proved; refused while "Take messages" is off, for a sender not on the
   roster that desk last published, for a receiver not here, past 48 items
@@ -758,7 +762,9 @@ in a stage after text).
   to an open question this desk sent that teammate, crosses without a card,
   as at home, and closes the question; so does the result of work this desk
   asked of it, which comes back as an item. A second answer, or one that
-  asks something back, meets the card. One that asks something back about
+  asks something back, meets the card, as does one naming an item this desk
+  has not delivered yet (held there counts as delivered: the answer can come
+  before the receipt that says it was let in). One that asks something back about
   open work is a question about it: the work stays open on both desks, and
   its result, later, still closes it. An item from the worker that wants
   nothing reads as the result, as the item cannot say which it is (stage 1).
@@ -770,7 +776,9 @@ in a stage after text).
   answered `closed`, so the asking desk's copy closes instead of waiting for
   ever. So does one that waited three days unsent, the asking desk asleep,
   and closed as expired on the worker's desk: the receipt goes when that desk
-  is back.
+  is back. A note about the work that never got in so is no reply: the
+  work's result is still sent when it is done, and the person's Stop of the
+  work there is still told as `stopped`.
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start
@@ -778,9 +786,13 @@ in a stage after text).
 - **What comes back.** The answer to a delivery is `in`, `held`, `fetching`
   or `refused` with a code; later, a receipt (`in`, `held`, `fetching`,
   `declined`, `dropped`, `closed`, `expired`, `combined`, `stopped`), sent
-  once each and moving the sender's copy forward once. The sending desk words each in its own sentences; the other desk's
-  free text is never shown as Hotline's. `stopped` is that desk's report of
-  its own person's Stop: it closes the one item and touches no brake here.
+  once each and moving the sender's copy forward once. The sending desk
+  words each in its own sentences, naming the desk once ("It was closed on
+  grizzly, and no answer to it reached this desk."); the other desk's free
+  text is never shown as Hotline's. `declined` and `stopped` are said as
+  that desk's report of its own person ("grizzly reports that the person
+  there declined it: Lou never saw it."); `stopped` closes the one item and
+  touches no brake here.
   `expired`, and `closed` for an item that wanted something, also send its
   sender Hotline's notice (`notice: expired`, a reply to it that wants
   nothing), as an expiry at home does, so a work thread, job or quiet turn
@@ -791,8 +803,8 @@ in a stage after text).
   one, however often it comes. A note that wants nothing, closed there once
   read, sends none: that is the end it wanted. Nor does `combined`: the
   receiver folded the item there into another, the copy here closes as
-  combined ("Lou on grizzly combined it with another item on grizzly: what
-  comes of that one answers it."), and the result of that other item is
+  combined ("Lou combined it with another item on grizzly: what comes of
+  that one answers it."), and the result of that other item is
   what comes back, as a combine at home wakes nobody. A desk that does not
   know a code refuses the whole receipt, the desk that sent it counts it as
   told, and the copy there stays open; so a desk without `combined` (none

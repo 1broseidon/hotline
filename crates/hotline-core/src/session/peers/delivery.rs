@@ -25,14 +25,17 @@ pub(in crate::session) struct Asked<'a> {
 
 /// Why a request up in access did not go through, in words; whether that
 /// was the person's own no on its card, the one refusal a sender is told
-/// not to route around; and whether the card was only taken down, by a
-/// lease that ended, a restart or the receiver moving, which raises it
-/// again while a held item still waits on it.
+/// not to route around; whether the card was only taken down, by a lease
+/// that ended, a restart or the receiver moving, which raises it again
+/// while a held item still waits on it; and whether it waits on the person
+/// or its desk rather than a moment: messages from that desk off, or its
+/// cards all up.
 #[derive(Debug)]
 pub(in crate::session) struct Refused {
     pub(in crate::session) why: String,
     pub(in crate::session) declined: bool,
     pub(in crate::session) again: bool,
+    pub(in crate::session) until_woken: bool,
 }
 
 impl Refused {
@@ -42,6 +45,16 @@ impl Refused {
             why: why.into(),
             declined: false,
             again: true,
+            until_woken: false,
+        }
+    }
+
+    /// No card for now from a linked desk, until the person turns its
+    /// messages on or one of its cards is answered.
+    fn until_woken(why: impl Into<String>) -> Self {
+        Self {
+            until_woken: true,
+            ..Self::again(why)
         }
     }
 }
@@ -52,6 +65,7 @@ impl From<String> for Refused {
             why,
             declined: false,
             again: false,
+            until_woken: false,
         }
     }
 }
@@ -98,7 +112,7 @@ impl Room {
         if let Some((desk, _)) = linked::split(&caller.id)
             && self.paused_link(desk)
         {
-            return Err(Refused::again(
+            return Err(Refused::until_woken(
                 "The person is not taking items from that desk right now.",
             ));
         }
@@ -168,7 +182,7 @@ impl Room {
             from_item: prompted.clone(),
             item: item.map(str::to_string),
         }) else {
-            return Err(Refused::again(
+            return Err(Refused::until_woken(
                 "As many cards from that desk as it may have up at once are up already.",
             ));
         };
@@ -246,6 +260,7 @@ impl Room {
                 ),
                 declined: true,
                 again: false,
+                until_woken: false,
             }),
             CollaborationDecision::TakenDown => Err(Refused::again(
                 "The card was taken down before the person answered it.",

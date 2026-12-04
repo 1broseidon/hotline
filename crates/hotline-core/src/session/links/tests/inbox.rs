@@ -12,6 +12,8 @@ use crate::store::inbox as kept;
 const LOU_THERE: &str = "grizzly-desk/lou";
 const CLEM_THERE: &str = "laptop-desk/clementine";
 
+mod leftovers;
+
 /// An item as the laptop's desk would deliver it to grizzly.
 fn wire(id: &str, from: &str, title: &str) -> Value {
     json!({"kind": "item", "id": id, "fromPersonaId": from, "to": "lou",
@@ -106,7 +108,7 @@ async fn an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_a
     let (laptop, grizzly) = pair("door");
     let channel = Channel::open(&laptop, &grizzly);
 
-    grizzly.take_messages(LAPTOP, false).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
     let answer = deliver(&grizzly, LAPTOP, wire("p1", "clementine", "Paused"))
         .await
         .unwrap();
@@ -114,7 +116,7 @@ async fn an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_a
         (landed(&answer), answer["why"].as_str()),
         ("refused", Some("paused"))
     );
-    grizzly.take_messages(LAPTOP, true).unwrap();
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
 
     let answer = deliver(&grizzly, LAPTOP, wire("u1", "mallory", "Who"))
         .await
@@ -398,8 +400,8 @@ async fn always_holds_through_an_agent_switch_and_a_pause_and_unlink_leaves_none
     assert_eq!(cards(&grizzly, "lou").len(), 0);
 
     let granted = footing(&grizzly);
-    grizzly.take_messages(LAPTOP, false).unwrap();
-    grizzly.take_messages(LAPTOP, true).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
     assert_eq!(
         footing(&grizzly),
         granted,
@@ -581,7 +583,7 @@ async fn an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_des
     assert_eq!(lous(&grizzly).len(), 1);
     // Sent again once the person has turned messages off: still the item
     // that is here, never a refusal the sending desk would close it on.
-    grizzly.take_messages(LAPTOP, false).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
     let paused = deliver(&grizzly, LAPTOP, frame).await.unwrap();
     assert_eq!(paused, first);
     assert_eq!(lous(&grizzly).len(), 1);
@@ -634,7 +636,7 @@ async fn turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raise
         .await
         .unwrap();
     until("the card", || cards(&grizzly, "lou").len() == 1).await;
-    grizzly.take_messages(LAPTOP, false).unwrap();
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
     assert_eq!(cards(&grizzly, "lou").len(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(
@@ -645,7 +647,7 @@ async fn turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raise
     let held = lous(&grizzly).remove(0);
     assert!(held.held && held.state != InboxState::Closed);
     assert!(grizzly.paused_link(LAPTOP));
-    grizzly.take_messages(LAPTOP, true).unwrap();
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
     until("the card again", || cards(&grizzly, "lou").len() == 1).await;
 }
 
@@ -1050,7 +1052,7 @@ async fn a_stop_by_the_person_there_closes_its_own_item_and_sets_no_brake_here()
             .reason
             .as_deref()
             .unwrap()
-            .contains("The person on grizzly stopped")
+            .contains("grizzly reports that the person there stopped")
     );
     assert_ne!(after[1].state, InboxState::Closed, "only its own item");
     assert_eq!(laptop.brake(&key), brake);
@@ -1179,8 +1181,10 @@ async fn an_item_held_on_a_desk_that_never_returns_closes_here_at_the_backstop_w
     let item = sent_there(&laptop).remove(0);
     assert_ne!(item.state, InboxState::Closed, "{:?}", item.reason);
     let later = now + crate::session::inbox::held_there_backstop() + 1_000;
-    laptop.inbox_due(later).await;
-    laptop.inbox_due(later + 1_000).await;
+    // The desk listens, a look a second, through the margin after a wake.
+    for look in 0..=crate::session::inbox::send_margin() / 1_000 + 2 {
+        laptop.inbox_due(later + look * 1_000).await;
+    }
     let item = sent_there(&laptop).remove(0);
     assert_eq!(item.state, InboxState::Closed);
     assert_eq!(item.outcome, Some(InboxOutcome::Expired));
@@ -1508,7 +1512,7 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
     .await
     .unwrap();
     until("in", || lous(&grizzly).len() == 1).await;
-    laptop.take_messages(GRIZZLY, false).unwrap();
+    laptop.take_messages(GRIZZLY, false).await.unwrap();
     let taken = lous(&grizzly).remove(0);
     tool(
         &grizzly,
@@ -1535,7 +1539,7 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
         work.reason
             .as_deref()
             .unwrap()
-            .contains("without an answer"),
+            .contains("no answer to it reached this desk"),
         "{:?}",
         work.reason
     );
@@ -1778,9 +1782,7 @@ async fn an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_no
     assert_eq!(folded.outcome, Some(InboxOutcome::Combined));
     assert_eq!(
         folded.reason.as_deref(),
-        Some(
-            "Lou on grizzly combined it with another item on grizzly: what comes of that one answers it."
-        )
+        Some("Lou combined it with another item on grizzly: what comes of that one answers it.")
     );
     assert!(notices_about(&laptop, &folded.id).is_empty(), "no notice");
     assert!(

@@ -3456,7 +3456,7 @@ seat reaches it, only the main window's own commands.
   cookie cards expired. The desk then opens held (`backups/held.json`):
   nothing restored starts a turn by itself (start-up recovery, job
   deliveries, schedules, expired asks, the idle sweep) until the person
-  presses Let them work (`backup.release`, desk seat only) or runs
+  presses Release (`backup.release`, desk seat only) or runs
   `hotline restore --release`; a message the person sends runs as ever.
   The swap at start re-checks what it finds, never trusts `.restore/`, and
   puts back what it moved before throwing a plan away.

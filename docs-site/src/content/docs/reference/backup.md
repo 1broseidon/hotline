@@ -39,7 +39,7 @@ Hotline Agent, confined to their own folders, with no secrets, granted
 folders, computer or background work, and new ids; schedules come back
 ended, tool sources that start programs are left out, inbound sources come
 back muted, and search and spending settings reset. Nothing it brings starts
-by itself until you press **Let them work** in Settings → Backup (on a
+by itself until you press **Release** in Settings → Backup (on a
 server, `hotline restore --release`); a message you send a teammate runs as
 usual. Then pick each teammate's agent again and turn back on what you trust.
 A file Hotline cannot read whole, one made by a newer Hotline, or one the

@@ -163,7 +163,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 				{status.heldSince !== undefined && (
 					<section data-testid="held" className="flex flex-col">
 						<ListRow title="Restored teammates held">
-							<RowKey disabled={busy} tip="Let them work" onClick={() => void release()}>
+							<RowKey disabled={busy} tip="Release the hold" onClick={() => void release()}>
 								Release
 							</RowKey>
 						</ListRow>

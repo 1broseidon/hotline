@@ -137,7 +137,7 @@ fn put_back(room: &Room, file: &Path, yes: bool) -> Result<(), String> {
     );
     if !done.made_here {
         println!(
-            "Its teammates are held: nothing the file brings starts by itself until you run `hotline restore --release` (or Let them work in Settings › Backup). A message you send one of them runs as usual."
+            "Its teammates are held: nothing the file brings starts by itself until you run `hotline restore --release` (or Release in Settings › Backup). A message you send one of them runs as usual."
         );
         println!("{}", backup::TURN_BACK_ON);
     }

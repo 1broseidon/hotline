@@ -161,7 +161,7 @@ queued exchanges, what came back to jobs, the schedule clock, an expired
 card's answer, and the idle sweep's model call for a stale chapter's note
 all wait (`session/restored.rs`). A message the person sends a teammate runs
 that turn as ever. Settings › Backup shows "Restored teammates are held"
-with **Let them work** (`backup.release`), and a server takes
+with **Release** (`backup.release`), and a server takes
 `hotline restore --release`; letting go runs at once what was held, once.
 
 The restore screen and `hotline restore` say all this before the yes, in

@@ -257,7 +257,10 @@ function SharedRow({
 	return (
 		<>
 			<button type="button" className="group-row group-row-choice w-full text-left" aria-expanded={open} onClick={onToggle}>
-				<Favicon site={lend.site} size={16} />
+				{/* The icon column is kept for a site with no icon, so every site's name stands on the text edge. */}
+				<span className="cookie-site-mark" aria-hidden="true">
+					<Favicon site={lend.site} size={16} />
+				</span>
 				<span className="group-row-text">
 					<span className="group-row-title">
 						{lend.site}

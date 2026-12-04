@@ -64,8 +64,8 @@ impl Remote {
                         .collect()
                 });
                 DeskLink {
+                    name: record.shown(),
                     desk_id: record.desk_id,
-                    name: record.name,
                     dials: record.dials,
                     state,
                     error,
@@ -154,6 +154,7 @@ impl Remote {
                 key: None,
                 teammates: Vec::new(),
                 paused: false,
+                called: None,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -202,6 +203,7 @@ impl Remote {
                 key: Some(key.to_string()),
                 teammates: Vec::new(),
                 paused: false,
+                called: None,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))
@@ -236,6 +238,12 @@ impl Remote {
     pub async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
         let Agents { room, .. } = self.agents()?;
         room.take_messages(desk_id, on).await
+    }
+
+    /// The person's own name for a linked desk here (`linked::rename`).
+    pub fn rename_link(&self, desk_id: &str, name: &str) -> Result<DeskLink, String> {
+        linked::rename(&self.agents()?.log, desk_id, name)?;
+        self.desk_link(desk_id)
     }
 
     async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {

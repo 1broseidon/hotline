@@ -22,7 +22,7 @@ use super::{Room, lock};
 use crate::contract::ThreadId;
 use crate::contract::{
     DeliveryCause, DeliveryFrom, HumanActionStatus, PeerPreview, PeerStatus, PeerThreadSummary,
-    PermissionOption, Persona, Receipt, TranscriptEvent,
+    PermissionOption, Persona, Receipt, TeammateAsk, TranscriptEvent,
 };
 use crate::driver::CapabilityLease;
 use crate::linked;
@@ -78,32 +78,63 @@ fn collaboration_options() -> Vec<PermissionOption> {
     ]
 }
 
-/// The card's words: its heading, then why it asks, naming the receiver's
-/// access as its settings do ([`crate::session::consent::access_words`]),
-/// or, for a receiver on another agent, that agent by the name its settings
-/// show (`agent`), which sets its own access. When the person said Always
-/// for this direction where the receiver stood before, `again` says so
-/// first. The heading is the card's first paragraph.
+/// The card's words: its heading, "Fig is asking Goldie for work", asker
+/// first, then why it asks: where the asker is when it is on a linked desk
+/// (`desk`), and the receiver's access as its settings name it
+/// ([`crate::session::consent::access_words`]), or, for a receiver on
+/// another agent, that agent by the name its settings show (`agent`),
+/// which sets its own access. When the person said Always for this
+/// direction where the receiver stood before, `again` says so before the
+/// access. The heading is the card's first paragraph. The ask's own title
+/// is never in these words: it rides beside them ([`TeammateAsk::title`]).
 fn collaboration_title(
     caller_name: &str,
+    desk: Option<&str>,
     target: &Persona,
     agent: Option<&str>,
     again: Option<&str>,
 ) -> String {
     let target_name = &target.name;
-    let why = match agent {
-        Some(agent) => format!(
-            "{target_name} runs on {agent}, which sets its own access. If you allow this, {target_name} does the work with that access."
-        ),
+    let access = match agent {
+        Some(agent) => format!("{target_name} runs on {agent} and works with its own access."),
         None => format!(
-            "{target_name} has more access than {caller_name}. If you allow this, {target_name} does the work with its own access: {}.",
+            "{target_name} has more access than {caller_name} and works with its own access: {}.",
             crate::session::consent::access_words(target)
         ),
     };
-    match again {
-        Some(again) => format!("{caller_name} wants {target_name} to do work\n\n{again} {why}"),
-        None => format!("{caller_name} wants {target_name} to do work\n\n{why}"),
+    let why: Vec<String> = [
+        desk.map(|desk| format!("From {desk}.")),
+        again.map(str::to_string),
+        Some(access),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!(
+        "{caller_name} is asking {target_name} for work\n\n{}",
+        why.join(" ")
+    )
+}
+
+/// How much of an ask's title its card shows.
+const ASK_TITLE_MAX: usize = 120;
+
+/// An ask's title as its card carries it: one plain line, with nothing a
+/// reader never sees (`fence::one_line`), clipped to [`ASK_TITLE_MAX`]
+/// characters with an ellipsis; none when nothing is left of it. The
+/// sending teammate wrote it, on another desk perhaps, so it must not be
+/// able to start a line of its own, or read one way to the person and
+/// another way to the desk.
+pub(super) fn ask_title(title: &str) -> Option<String> {
+    let line = crate::fence::one_line(title);
+    if line.is_empty() {
+        return None;
     }
+    if line.chars().count() <= ASK_TITLE_MAX {
+        return Some(line);
+    }
+    let clipped: String = line.chars().take(ASK_TITLE_MAX - 1).collect();
+    Some(format!("{}…", clipped.trim_end()))
 }
 
 pub(super) fn collaboration_decision(option_id: &str) -> Option<(CollaborationDecision, String)> {
@@ -144,6 +175,9 @@ pub(crate) struct CollaborationWait {
     pub(crate) target_id: String,
     /// The card's words as it was raised, which its decision repeats.
     pub(crate) title: String,
+    /// Who asks whom and what for, as the card was raised, which its
+    /// decision repeats.
+    pub(crate) ask: TeammateAsk,
     /// Where the receiver stood when the card was raised, which an Always
     /// on it is given for ([`crate::session::consent::footing`]).
     pub(crate) footing: String,
@@ -176,6 +210,7 @@ struct CollaborationRequest {
     caller_id: String,
     target_id: String,
     title: String,
+    ask: TeammateAsk,
     footing: String,
     caller_capability: CapabilityLease,
     target_capability: CapabilityLease,
@@ -327,6 +362,7 @@ impl Peers {
                 caller_id: request.caller_id,
                 target_id: request.target_id,
                 title: request.title,
+                ask: request.ask,
                 footing: request.footing,
                 caller_capability: request.caller_capability,
                 target_capability: request.target_capability,

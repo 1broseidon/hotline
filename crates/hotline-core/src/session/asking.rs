@@ -138,6 +138,7 @@ impl Room {
         self.write(
             persona_id,
             &TranscriptEvent::Permission {
+                teammate_ask: None,
                 from: None,
                 id,
                 ts: now_ms(),

@@ -148,6 +148,8 @@ type Results = {
 	"desks.link_accept": { deskId: string; name: string };
 	"desks.unlink": null;
 	"desks.take_messages": null;
+	/** The link renamed here, as `desks.links` lists it. */
+	"desks.rename": DeskLink;
 	/** Only a linked desk's channel sends these; the window never does. */
 	"federation.roster": null;
 	"federation.deliver": null;

@@ -649,7 +649,7 @@ silenceMs?: number, } } | { "cmd": "voice.listen", "params": { callId: string, i
  * before it ended the turn, in milliseconds: diagnostics for the
  * desk's turn timing line. Older clients omit it.
  */
-silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
+silenceMs?: number, } } | { "cmd": "voice.input_state", "params": { callId: string, speaking: boolean, } } | { "cmd": "voice.interrupt", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.hold", "params": { callId: string, hold: boolean, played?: VoicePlayed, } } | { "cmd": "voice.call_end", "params": { callId: string, played?: VoicePlayed, } } | { "cmd": "voice.models", "params": Record<symbol, never> } | { "cmd": "voice.model_install", "params": { modelId: string, } } | { "cmd": "voice.model_cancel", "params": { modelId: string, } } | { "cmd": "voice.model_remove", "params": { modelId: string, } } | { "cmd": "voice.transcribe", "params": { mimeType: string, data: string, } } | { "cmd": "remote.status", "params": Record<symbol, never> } | { "cmd": "remote.configure", "params": { enabled: boolean, host: string, } } | { "cmd": "remote.devices", "params": Record<symbol, never> } | { "cmd": "remote.revoke", "params": { deviceId: string, } } | { "cmd": "remote.relay", "params": { deskId?: string, } } | { "cmd": "remote.relays", "params": Record<symbol, never> } | { "cmd": "remote.become_relay", "params": Record<symbol, never> } | { "cmd": "remote.public_url", "params": { url?: string, } } | { "cmd": "remote.pairing", "params": { role?: DeviceRole, id?: string, cancel: boolean, } } | { "cmd": "desks.links", "params": Record<symbol, never> } | { "cmd": "desks.link", "params": { deskId: string, } } | { "cmd": "desks.link_accept", "params": { deskId: string, name: string, key: string, } } | { "cmd": "desks.unlink", "params": { deskId: string, } } | { "cmd": "desks.take_messages", "params": { deskId: string, on: boolean, } } | { "cmd": "desks.rename", "params": { deskId: string, name: string, } } | { "cmd": "federation.roster", "params": { teammates: Array<LinkedTeammate>, features?: Array<string>, } } | { "cmd": "federation.deliver", "params": { delivery: LinkedDelivery, } } | { "cmd": "federation.unlink", "params": Record<symbol, never> } | { "cmd": "mobile.prompt", "params": { operationId: string, personaId: string, text: string, attachmentIds: Array<string>, replyTo?: string, thread?: ThreadId, aboutItem?: string, } } | { "cmd": "mobile.attachment", "params": { upload: MobileAttachmentChunk, } } | { "cmd": "files.browse", "params": { path: string, } } | { "cmd": "files.mkdir", "params": { path: string, } } | { "cmd": "files.download", "params": { path: string, offset: number, } } | { "cmd": "files.upload_start", "params": UploadDestination } | { "cmd": "files.upload_chunk", "params": { uploadId: string, offset: number, data: string, } } | { "cmd": "files.upload_finish", "params": { uploadId: string, } } | { "cmd": "files.upload_cancel", "params": { uploadId: string, } } | { "cmd": "file.read", "params": { personaId: string, eventId: string, index?: number, offset: number, 
 /**
  * A picture at most this many px on its longer side, as a JPEG the
  * desk keeps, rather than the file itself: what a phone draws in
@@ -3436,6 +3436,33 @@ export type SubagentStatus = "running" | "done" | "failed" | "cancelled";
 export type Target = { "call": string } | "room" | { "tape": string } | { "thread": string } | { "threadId": ThreadId } | { "run": string } | { "side": string } | { "view": ViewName } | { "schedules": string } | { "inbox": string } | { "loops": string };
 
 /**
+ * Who asks whom on a teammate's card, and what for. The names are the
+ * desk's own records of the two teammates, never words of the ask; the
+ * title is the sending teammate's, possibly on another desk, so it is kept
+ * as one plain line, clipped, and a client draws it as text alone.
+ */
+export type TeammateAsk = { 
+/**
+ * The teammate asking: its id here (`deskId/personaId` for one on a
+ * linked desk) and its name.
+ */
+fromId: string, fromName: string, 
+/**
+ * The teammate asked to do the work, on this desk.
+ */
+toId: string, toName: string, 
+/**
+ * The linked desk the asker is on, by the name this desk shows it by.
+ * Absent for an ask between teammates of this desk.
+ */
+desk?: string, 
+/**
+ * The inbox item's title, as its sender wrote it. Absent for a request
+ * that is no inbox item.
+ */
+title?: string, };
+
+/**
  * Everything Hotline knows about one teammate's tools, and how it knows it.
  */
 export type TeammateToolLedger = { personaId: string, agentKind: AgentKind, backendId: string, 
@@ -3738,7 +3765,15 @@ from?: DeliveryFrom, id: string, ts: number, requestId: string, title: string, o
  * behind it, and a client says so in one line over the card ("From
  * Goldie's message · title"). Absent on any other card.
  */
-fromItem?: string, } | { "kind": "plan", id: string, ts: number, entries: Array<PlanEntry>, } | { "kind": "notice", id: string, ts: number, level: NoticeLevel, text: string, } | { "kind": "computer_pull", id: string, ts: number, image: string, layersDone: number, layersTotal: number, status: PullStatus, 
+fromItem?: string, 
+/**
+ * On a card one teammate's ask of another raised (a `collab:`
+ * request): who asks whom, as this desk's records name them, and
+ * what the ask is called, so a client can say it and answer it
+ * from any conversation without reading the card's words. Absent
+ * on every other card, and on one raised before 0.51.
+ */
+teammateAsk?: TeammateAsk, } | { "kind": "plan", id: string, ts: number, entries: Array<PlanEntry>, } | { "kind": "notice", id: string, ts: number, level: NoticeLevel, text: string, } | { "kind": "computer_pull", id: string, ts: number, image: string, layersDone: number, layersTotal: number, status: PullStatus, 
 /**
  * How long the pull took, once it is done.
  */

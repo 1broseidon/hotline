@@ -429,7 +429,7 @@ impl Room {
     /// Its desk is owed `dropped`.
     fn fetch_failed(self: &Arc<Self>, item: &InboxItem, desk_id: &str, why: &str) {
         let desk = linked::record(&self.log, desk_id)
-            .map_or_else(|| desk_id.to_string(), |record| record.name);
+            .map_or_else(|| desk_id.to_string(), |record| record.shown());
         self.close_item(
             &item.to,
             &item.id,

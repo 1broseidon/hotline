@@ -61,7 +61,7 @@ pub(super) fn shown(persona: &Persona) -> String {
 /// A teammate on a linked desk, as a persona with nothing granted.
 fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
     serde_json::from_value(json!({
-        "node": {"id": record.desk_id, "name": record.name},
+        "node": {"id": record.desk_id, "name": record.shown()},
         "id": linked::qualified(&record.desk_id, persona_id),
         "name": name,
         "goal": "",
@@ -110,7 +110,7 @@ impl Room {
             .map(|(record, mut row)| {
                 row.persona_id = linked::qualified(&record.desk_id, &row.persona_id);
                 let mut row = json!(row);
-                row["desk"] = json!(record.name);
+                row["desk"] = json!(record.shown());
                 row
             })
             .collect()
@@ -221,7 +221,7 @@ impl Room {
                     .find(|known| known.persona_id == persona_id)
                     .map(|known| known.name.clone())
             })
-            .ok_or_else(|| format!("There is no such teammate on {}.", record.name))?;
+            .ok_or_else(|| format!("There is no such teammate on {}.", record.shown()))?;
         Ok(linked_persona(&record, persona_id, &name))
     }
 
@@ -238,10 +238,18 @@ impl Room {
         if linked::is_linked(wanted) {
             return self.participant(wanted);
         }
-        let elsewhere: Vec<Persona> = self
-            .linked_teammates()
-            .into_iter()
-            .map(|(record, row)| linked_persona(&record, &row.persona_id, &row.name))
+        let linked = self.linked_teammates();
+        // A desk is named as this desk shows it, or by its own name, which
+        // is what it was shown by before it had a short one.
+        let desk_named = |node: &crate::contract::PersonaNode, desk: &str| {
+            node.name.eq_ignore_ascii_case(desk)
+                || linked.iter().any(|(record, _)| {
+                    record.desk_id == node.id && record.name.eq_ignore_ascii_case(desk)
+                })
+        };
+        let elsewhere: Vec<Persona> = linked
+            .iter()
+            .map(|(record, row)| linked_persona(record, &row.persona_id, &row.name))
             .collect();
         let on_desk = wanted.rsplit_once(" on ");
         let mut named: Vec<Persona> = local
@@ -254,7 +262,7 @@ impl Room {
                             && persona
                                 .node
                                 .as_ref()
-                                .is_some_and(|node| node.name.eq_ignore_ascii_case(desk.trim()))
+                                .is_some_and(|node| desk_named(node, desk.trim()))
                     })
             })
             .collect();
@@ -377,9 +385,9 @@ impl Room {
         // names, for the sentences their senders are told.
         let name = record
             .as_ref()
-            .map_or("another desk", |record| record.name.as_str());
-        self.stop_linked_exchanges(desk_id, name);
-        self.close_linked_inbox(desk_id, name);
+            .map_or_else(|| "another desk".to_string(), Record::shown);
+        self.stop_linked_exchanges(desk_id, &name);
+        self.close_linked_inbox(desk_id, &name);
         // Every lease a teammate of that desk was holding here — a
         // collaboration card's, a session grant's — ends, and its epoch goes
         // with it: one ended stays shut, so a link made again in this run of
@@ -417,7 +425,7 @@ impl Room {
         // gone none can be, so what was kept closes now, as the rest did.
         // The first close stays before the wait: a held item's task must
         // find its item closed before the old Always is forgotten.
-        self.close_linked_outbox(desk_id, name);
+        self.close_linked_outbox(desk_id, &name);
         self.links.forget(desk_id);
         drop(door);
         forgotten

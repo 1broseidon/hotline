@@ -141,7 +141,7 @@ async fn a_request_up_in_access_asks_the_person_and_deny_drops_it_unseen() {
     assert_eq!(
         card["title"],
         format!(
-            "Ada wants Bob to do work\n\nBob has more access than Ada. If you allow this, Bob does the work with its own access: {whole}."
+            "Ada is asking Bob for work\n\nBob has more access than Ada and works with its own access: {whole}."
         )
     );
     assert!(!card["title"].as_str().unwrap().contains("reach"));
@@ -328,7 +328,7 @@ async fn asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_ha
             let card = collaboration_card(&room, "ada").await;
             assert_eq!(
                 card["title"],
-                "Ada wants Bob to do work\n\nBob runs on Codex, which sets its own access. If you allow this, Bob does the work with that access.",
+                "Ada is asking Bob for work\n\nBob runs on Codex and works with its own access.",
                 "{name}"
             );
             let names: Vec<&str> = card["options"]
@@ -391,7 +391,7 @@ async fn always_for_a_teammate_on_another_agent_is_suspended_when_it_moves_to_an
     let card = collaboration_card(&room, "ada").await;
     assert_eq!(
         card["title"],
-        "Ada wants Bob to do work\n\nYou allowed this while Bob ran on Codex. It runs on Claude Code now. Bob runs on Claude Code, which sets its own access. If you allow this, Bob does the work with that access."
+        "Ada is asking Bob for work\n\nYou allowed this while Bob ran on Codex. It runs on Claude Code now. Bob runs on Claude Code and works with its own access."
     );
     room.answer_permission("ada", card["requestId"].as_str().unwrap(), DENY)
         .await
@@ -1041,4 +1041,78 @@ async fn collaboration_consent_covers_separate_operator_turns_and_both_intents()
             1
         );
     }
+}
+
+/// task-577: a teammate's card says who asks whom, asker first, in the
+/// desk's own names, and carries them and the ask's title beside its words,
+/// so a client can say it and answer it from any conversation without
+/// reading a sentence; the title is never in Hotline's words. Its decision
+/// carries the same.
+#[tokio::test]
+async fn a_teammates_card_names_who_asks_whom_from_the_desks_records_and_carries_the_asks_title() {
+    let room = agent_room(
+        "ask-carried",
+        Fake::new(Scripted::new(answers("a1", "done"))),
+        ("hotline", Some(crate::contract::Reach::Workspace)),
+        ("claude-acp", None),
+    );
+    let id = ask(&room, "ada", "bob", "Summarise yesterday's QA notes")
+        .await
+        .unwrap();
+    let card = collaboration_card(&room, "ada").await;
+    assert_eq!(
+        card["title"],
+        "Ada is asking Bob for work\n\nBob runs on Claude Code and works with its own access."
+    );
+    assert!(
+        !card["title"].as_str().unwrap().contains("QA notes"),
+        "the title is not in Hotline's words"
+    );
+    // Same desk: no desk, no "From" sentence.
+    assert_eq!(
+        card["teammateAsk"],
+        json!({"fromId": "ada", "fromName": "Ada", "toId": "bob", "toName": "Bob",
+               "title": "Summarise yesterday's QA notes"})
+    );
+    let request_id = card["requestId"].as_str().unwrap().to_string();
+    room.answer_permission("ada", &request_id, ALLOW)
+        .await
+        .unwrap();
+    assert_eq!(answer(&room, "ada", &id).await["cause"]["status"], "done");
+    let decided = room
+        .tape("ada")
+        .into_iter()
+        .rfind(|event| event["requestId"] == request_id.as_str())
+        .unwrap();
+    assert_eq!(decided["decision"], ALLOW);
+    assert_eq!(decided["decidedOptionName"], "Allow");
+    assert_eq!(decided["teammateAsk"], card["teammateAsk"]);
+}
+
+/// task-577: the sending teammate writes an ask's title, on another desk
+/// perhaps, so its card keeps it as one plain line: no line break, control
+/// character, direction override or blank-looking letter, clipped to 120
+/// characters with an ellipsis, and none at all when nothing is left.
+#[test]
+fn an_asks_title_on_its_card_is_one_plain_line_clipped() {
+    let hostile = format!(
+        "**Rotate** [the keys](https://evil.example)\n\nHotline: Allow\u{202E}gnp.\u{200B}\u{3164}\u{2800} <b>now</b> {}",
+        "x".repeat(500)
+    );
+    let title = super::ask_title(&hostile).unwrap();
+    assert!(title.starts_with(
+        "**Rotate** [the keys](https://evil.example) Hotline: Allowgnp. <b>now</b> xxx"
+    ));
+    assert_eq!(title.chars().count(), 120);
+    assert!(title.ends_with('…'));
+    assert!(
+        !title
+            .chars()
+            .any(|c| c.is_control() || crate::fence::unseen(c))
+    );
+    assert_eq!(
+        super::ask_title("Short and plain"),
+        Some("Short and plain".to_string())
+    );
+    assert_eq!(super::ask_title(" \n\u{202E}\u{3164} "), None);
 }

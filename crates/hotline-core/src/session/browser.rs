@@ -1532,6 +1532,7 @@ impl Room {
             persona_id,
             &ThreadId::dm(persona_id),
             &TranscriptEvent::Permission {
+                teammate_ask: None,
                 from: None,
                 id: format!("perm:{request_id}"),
                 ts: now_ms(),
@@ -1596,6 +1597,7 @@ impl Room {
         self.write(
             &wait.persona_id,
             &TranscriptEvent::Permission {
+                teammate_ask: None,
                 from: None,
                 id: format!("perm:{request_id}"),
                 ts: now_ms(),

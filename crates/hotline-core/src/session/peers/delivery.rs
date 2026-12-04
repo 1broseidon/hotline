@@ -1,6 +1,6 @@
 //! What one teammate needs to ask another to work: nothing when the other
 //! has no more access than it, else the person's Always in force for the
-//! direction, or the person's card, "Goldie wants Huck to do work",
+//! direction, or the person's card, "Goldie is asking Huck for work",
 //! answered Allow (this request), Always (this direction, where the
 //! receiver stands: `session/consent.rs`) or Deny. A receiver on another
 //! agent sets its own access, which Hotline cannot see, so asking one
@@ -130,7 +130,6 @@ impl Room {
             "{COLLAB_REQUEST_PREFIX}{}",
             item.map_or_else(new_id, |item| format!("{item}@{footing}"))
         );
-        let caller_name = crate::session::links::shown(&caller);
         let agent = crate::session::consent::another_agent(&target).then(|| {
             crate::driver::acp::registry::name_of(self.log.root(), &target.backend_id)
                 .unwrap_or_else(|| target.backend_id.clone())
@@ -143,15 +142,23 @@ impl Room {
         let again = (!elsewhere.is_empty()).then(|| {
             crate::session::consent::asked_again_words(self.log.root(), &target, &elsewhere)
         });
-        let mut title =
-            collaboration_title(&caller_name, &target, agent.as_deref(), again.as_deref());
-        // The person is told what the item would bring with it.
-        if let Some(carried) = item.and_then(|item| {
+        // The names are the desk's own records of the two teammates; only
+        // the title is the sender's.
+        let desk = caller.node.as_ref().map(|node| node.name.clone());
+        let carried = item.and_then(|item| {
             crate::store::inbox::of(&self.log, &target.id)
                 .into_iter()
                 .find(|kept| kept.id == item)
-        }) && !carried.files.is_empty()
-        {
+        });
+        let mut title = collaboration_title(
+            &caller.name,
+            desk.as_deref(),
+            &target,
+            agent.as_deref(),
+            again.as_deref(),
+        );
+        // The person is told what the item would bring with it.
+        if let Some(carried) = carried.as_ref().filter(|carried| !carried.files.is_empty()) {
             let count = carried.files.len();
             let _ = write!(
                 title,
@@ -160,6 +167,14 @@ impl Room {
                 crate::sent::size_text(carried.files_bytes)
             );
         }
+        let ask = TeammateAsk {
+            from_id: caller.id.clone(),
+            from_name: caller.name.clone(),
+            to_id: target.id.clone(),
+            to_name: target.name.clone(),
+            desk,
+            title: carried.and_then(|carried| super::ask_title(&carried.title)),
+        };
         let options = collaboration_options();
         // The card is the person's, on the desk whose teammate would do the
         // work: the caller's tape, or the recipient's when the caller lives
@@ -175,6 +190,7 @@ impl Room {
             caller_id: caller.id.clone(),
             target_id: target.id.clone(),
             title: title.clone(),
+            ask: ask.clone(),
             footing,
             caller_capability: caller_capability.clone(),
             target_capability: target_capability.clone(),
@@ -211,6 +227,7 @@ impl Room {
                     decision: None,
                     decided_option_name: None,
                     from_item: prompted,
+                    teammate_ask: Some(ask),
                 },
             );
         }
@@ -304,6 +321,7 @@ impl Room {
                 decision: Some(decision.to_string()),
                 decided_option_name: Some(option_name.to_string()),
                 from_item: wait.from_item.clone(),
+                teammate_ask: Some(wait.ask.clone()),
             },
         );
     }

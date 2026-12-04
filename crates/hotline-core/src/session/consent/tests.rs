@@ -462,7 +462,7 @@ async fn an_always_is_suspended_on_another_agent_and_back_in_force_on_return() {
     let asked = card(&room).await;
     assert_eq!(
         asked["title"],
-        "Ada wants Bob to do work\n\nYou allowed this while Bob ran on Claude Code. It runs on Codex now. Bob runs on Codex, which sets its own access. If you allow this, Bob does the work with that access."
+        "Ada is asking Bob for work\n\nYou allowed this while Bob ran on Claude Code. It runs on Codex now. Bob runs on Codex and works with its own access."
     );
     answer(&room, "deny").await;
 

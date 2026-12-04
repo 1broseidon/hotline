@@ -23,6 +23,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
             key: Some("a-key".into()),
             teammates: Vec::new(),
             paused: false,
+            called: None,
         },
     )
     .unwrap();
@@ -55,6 +56,10 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
         ("desks.links", json!({})),
         ("desks.link", json!({"deskId": "grizzly"})),
         ("desks.unlink", json!({"deskId": "laptop"})),
+        (
+            "desks.rename",
+            json!({"deskId": "laptop", "name": "Mallory"}),
+        ),
         (
             "desks.link_accept",
             json!({"deskId": "mallory", "name": "Mallory", "key": "a-key"}),

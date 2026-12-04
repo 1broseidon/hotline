@@ -62,6 +62,7 @@ fn desk_with(
             key: (!dials).then(|| "a-key".to_string()),
             teammates: Vec::new(),
             paused: false,
+            called: None,
         },
     )
     .unwrap();

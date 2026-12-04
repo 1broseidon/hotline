@@ -646,6 +646,7 @@ impl Witness for Heard<'_> {
                 decision: None,
                 decided_option_name,
                 from_item: None,
+                teammate_ask,
             } if self.quiet() => TranscriptEvent::Permission {
                 from,
                 id,
@@ -658,6 +659,7 @@ impl Witness for Heard<'_> {
                 from_item: self
                     .room
                     .prompted_by(&ThreadId::dm(&self.session.persona_id)),
+                teammate_ask,
             },
             // A turn quiet to its end is one the person was not part of.
             TranscriptEvent::Turn {

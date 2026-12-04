@@ -36,6 +36,7 @@ fn relink(laptop: &Room, grizzly: &Room) {
                 key: (!dials).then(|| "a-key".to_string()),
                 teammates: Vec::new(),
                 paused: false,
+                called: None,
             },
         )
         .unwrap();

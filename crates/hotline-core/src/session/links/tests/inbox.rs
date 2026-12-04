@@ -161,6 +161,7 @@ async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_
             key: Some("m-key".into()),
             teammates: Vec::new(),
             paused: false,
+            called: None,
         },
     )
     .unwrap();
@@ -349,7 +350,7 @@ async fn the_first_item_from_a_linked_sender_is_held_and_carded_on_the_receivers
             card[0]["title"]
                 .as_str()
                 .unwrap()
-                .starts_with("Clementine on laptop wants Lou to do work"),
+                .starts_with("Clementine is asking Lou for work\n\nFrom laptop. "),
             "{kind}: {}",
             card[0]["title"]
         );
@@ -360,6 +361,75 @@ async fn the_first_item_from_a_linked_sender_is_held_and_carded_on_the_receivers
         );
         assert_eq!(sent_there(&laptop)[0].crossing, Some(InboxCrossing::Held));
     }
+}
+
+/// task-577: a linked asker's card names where it is from by the desk's
+/// short name, or the name the person gave that desk here, in its words
+/// and beside them; who asks whom is this desk's record of the two, and the
+/// title the sender's own.
+#[tokio::test]
+async fn a_linked_askers_card_says_its_desk_by_a_short_name_or_the_persons_name_for_it() {
+    let (laptop, grizzly) = pair_with("desk-name", |lou| {
+        lou.backend_id = "claude-acp".into();
+    });
+    linked::update(&grizzly.log, LAPTOP, |record| {
+        record.name = "s223265.wholesaleinternet.net".into();
+        true
+    })
+    .unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(
+        &laptop,
+        "clementine",
+        "Lou on grizzly",
+        "Summarise the QA notes",
+    )
+    .await
+    .unwrap();
+    until("the card", || cards(&grizzly, "lou").len() == 1).await;
+    let card = cards(&grizzly, "lou").remove(0);
+    assert_eq!(
+        card["title"],
+        "Clementine is asking Lou for work\n\nFrom s223265. Lou runs on Claude Code and works with its own access."
+    );
+    assert_eq!(
+        card["teammateAsk"],
+        json!({"fromId": CLEM_THERE, "fromName": "Clementine", "toId": "lou", "toName": "Lou",
+               "desk": "s223265", "title": "Summarise the QA notes"})
+    );
+    grizzly
+        .answer_permission("lou", card["requestId"].as_str().unwrap(), "deny")
+        .await
+        .unwrap();
+
+    linked::rename(&grizzly.log, LAPTOP, "powerhouse").unwrap();
+    send_to(&laptop, "clementine", "Lou on grizzly", "Again")
+        .await
+        .unwrap();
+    until("the second card", || cards(&grizzly, "lou").len() == 1).await;
+    let card = cards(&grizzly, "lou").remove(0);
+    assert!(
+        card["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("Clementine is asking Lou for work\n\nFrom powerhouse. "),
+        "{card}"
+    );
+    assert_eq!(card["teammateAsk"]["desk"], "powerhouse");
+    assert_eq!(card["teammateAsk"]["title"], "Again");
+    // A teammate here still reaches one there by the desk's own name.
+    assert_eq!(
+        grizzly
+            .teammate_named("Clementine on s223265.wholesaleinternet.net")
+            .map(|found| found.id),
+        Ok(CLEM_THERE.to_string())
+    );
+    assert_eq!(
+        grizzly
+            .teammate_named("Clementine on powerhouse")
+            .map(|found| found.id),
+        Ok(CLEM_THERE.to_string())
+    );
 }
 
 /// 8. Always holds across the receiver moving agent and back, and across

@@ -1074,6 +1074,7 @@ pub(super) fn event_of(
             title,
             options,
         } => vec![TranscriptEvent::Permission {
+            teammate_ask: None,
             from: None,
             // The card is superseded by this id when it is answered, so the
             // decision lands on the line already drawn rather than adding a
@@ -1097,6 +1098,7 @@ pub(super) fn event_of(
             title,
             options,
         } => vec![TranscriptEvent::Permission {
+            teammate_ask: None,
             from: None,
             id: format!("perm:{request_id}"),
             ts: now_ms(),

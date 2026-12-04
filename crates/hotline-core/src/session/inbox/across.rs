@@ -157,7 +157,8 @@ impl Room {
         if self.links.takes(desk_id, linked::INBOX) == Some(false) {
             return Err(format!(
                 "{} is on {}, whose Hotline is older and takes no items from teammates on other desks. Nothing was sent.",
-                target.name, record.name
+                target.name,
+                record.shown()
             ));
         }
         Ok(())
@@ -255,7 +256,7 @@ impl Room {
                     InboxOutcome::Dropped,
                     Some(format!(
                         "{to} is on {}, whose Hotline is older and takes no items from teammates on other desks.",
-                        record.name
+                        record.shown()
                     )),
                 );
                 continue;
@@ -285,7 +286,7 @@ impl Room {
                     if said.delivery == LinkedLanded::Later {
                         return;
                     }
-                    self.crossed(&item, &said, &record.name);
+                    self.crossed(&item, &said, &record.shown());
                 }
                 Err(CallError::Offline) => return,
                 Err(CallError::Refused(why)) => {
@@ -294,7 +295,7 @@ impl Room {
                         delivery: LinkedLanded::Refused,
                         why: None,
                     };
-                    self.crossed(&item, &refused, &record.name);
+                    self.crossed(&item, &refused, &record.shown());
                 }
             }
         }
@@ -561,7 +562,7 @@ impl Room {
                 );
                 let desk = linked::split(&id)
                     .and_then(|(desk, _)| linked::record(&self.log, desk))
-                    .map_or_else(|| "Its desk".to_string(), |record| record.name);
+                    .map_or_else(|| "Its desk".to_string(), |record| record.shown());
                 let expired = self.change_item(&id, &item.id, |kept| {
                     if kept.state == InboxState::Closed || kept.crossing != item.crossing {
                         return false;
@@ -903,7 +904,7 @@ impl Room {
             .find(|item| item.id == receipt.id && item.crossing.is_some())
             .ok_or("This desk sent no such item.")?;
         let desk =
-            linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.name);
+            linked::record(&self.log, desk_id).map_or_else(String::new, |record| record.shown());
         // The teammate there by its own name: each sentence names the desk.
         let to = self
             .participant(&item.to)

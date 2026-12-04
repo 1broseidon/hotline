@@ -1547,6 +1547,7 @@ impl Room {
             live.say(
                 self,
                 &TranscriptEvent::Permission {
+                    teammate_ask: None,
                     from: None,
                     id,
                     ts: now_ms(),

@@ -255,6 +255,12 @@ pub enum Command {
     /// what is held for them, and every Always; on again, they apply.
     #[serde(rename = "desks.take_messages")]
     DesksTakeMessages { desk_id: String, on: bool },
+    /// Names a linked desk here: the rail, the cards and every sentence on
+    /// this desk say `name` for it from then on. An empty name gives it back
+    /// its own, cut to a short form. Answers the link as `desks.links`
+    /// lists it.
+    #[serde(rename = "desks.rename")]
+    DesksRename { desk_id: String, name: String },
     /// Federation: a linked desk's teammates, as it publishes them. Only a
     /// linked desk's seat sends the `federation.*` commands, and they are
     /// all it may send. The first one on a channel is its hello: `features`

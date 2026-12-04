@@ -70,6 +70,44 @@ pub struct Record {
     /// takes them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// What the person named the other desk here (Settings › Desks), as
+    /// plain text: every place this desk names it says this instead of
+    /// [`Self::shown`]'s short form. Absent until they name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called: Option<String>,
+}
+
+impl Record {
+    /// What this desk calls the other one wherever it names it: the
+    /// person's name for it, else its own name, a host name cut to its
+    /// first label ("s223265" for "s223265.example.net").
+    pub fn shown(&self) -> String {
+        self.called
+            .clone()
+            .unwrap_or_else(|| short_desk_name(&self.name))
+    }
+}
+
+/// The most characters the person's name for a linked desk may have.
+pub const CALLED_MOST: usize = 40;
+
+/// A desk's own name as this desk shows it by default: a host name's first
+/// label, which is what tells one server from another; any other name,
+/// and an address of numbers, as it is.
+pub fn short_desk_name(name: &str) -> String {
+    let labels: Vec<&str> = name.split('.').collect();
+    let host = labels.len() > 1
+        && labels.iter().all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    let numbers = labels
+        .iter()
+        .all(|label| label.chars().all(|c| c.is_ascii_digit()));
+    if host && !numbers {
+        labels[0].to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// A linked teammate's id and name, and nothing else.
@@ -138,6 +176,26 @@ fn append(log: &Log, record: &Record) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The person's own name for a linked desk here, kept on its record as
+/// plain text ([`plain`]), so every place this desk names that desk says it;
+/// or, with an empty one, the desk's own name again ([`Record::shown`]).
+pub fn rename(log: &Log, desk_id: &str, name: &str) -> Result<(), String> {
+    let called = plain(name, CALLED_MOST + 1);
+    if called.chars().count() > CALLED_MOST {
+        return Err(format!(
+            "Name the desk in at most {CALLED_MOST} characters."
+        ));
+    }
+    let called = (!called.is_empty()).then_some(called);
+    update(log, desk_id, |record| {
+        if record.called == called {
+            return false;
+        }
+        record.called = called;
+        true
+    })
+}
+
 /// The link's end on this desk, as a room event: the record is gone.
 pub fn remove(log: &Log, desk_id: &str) -> Result<(), String> {
     let _held = records_held();
@@ -171,7 +229,7 @@ pub fn shown_name(events: &[Value], id: &str) -> Option<String> {
         .teammates
         .iter()
         .find(|known| known.persona_id == persona_id)?;
-    Some(format!("{} on {}", known.name, record.name))
+    Some(format!("{} on {}", known.name, record.shown()))
 }
 
 /// The most MCP server names one linked teammate may carry.
@@ -589,6 +647,61 @@ mod tests {
         assert!(budget.spend(quiet).is_some());
     }
 
+    /// task-577: a served desk goes by its host name's first label, which
+    /// tells one server from another; an address of numbers, and a name
+    /// that is no host name, stay as they are.
+    #[test]
+    fn a_linked_desk_is_shown_by_a_short_name() {
+        for (own, shown) in [
+            ("s223265.wholesaleinternet.net", "s223265"),
+            ("powerhouse.local", "powerhouse"),
+            ("Georges-Mac-Studio", "Georges-Mac-Studio"),
+            ("George's Mac Studio", "George's Mac Studio"),
+            ("10.0.0.12", "10.0.0.12"),
+            ("laptop", "laptop"),
+            ("odd..name", "odd..name"),
+        ] {
+            assert_eq!(short_desk_name(own), shown, "{own}");
+        }
+    }
+
+    /// task-577: the person's name for a linked desk is kept on its record
+    /// as plain text and shown from then on; too long is refused, and an
+    /// empty one gives the desk its own short name back.
+    #[test]
+    fn the_person_names_a_linked_desk_and_an_empty_name_gives_its_own_back() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Log::open(root.path());
+        save(
+            &log,
+            &Record {
+                desk_id: "server".into(),
+                name: "s223265.wholesaleinternet.net".into(),
+                dials: true,
+                key: None,
+                teammates: Vec::new(),
+                paused: false,
+                called: None,
+            },
+        )
+        .unwrap();
+        let shown = || record(&log, "server").unwrap().shown();
+        assert_eq!(shown(), "s223265");
+        rename(&log, "server", "  power\u{202E}house\n ").unwrap();
+        assert_eq!(shown(), "powerhouse");
+        assert_eq!(
+            rename(&log, "server", &"x".repeat(CALLED_MOST + 1)).unwrap_err(),
+            "Name the desk in at most 40 characters."
+        );
+        assert_eq!(shown(), "powerhouse");
+        rename(&log, "server", " \u{3164} ").unwrap();
+        assert_eq!(shown(), "s223265");
+        assert_eq!(
+            rename(&log, "nowhere", "x").unwrap_err(),
+            "This desk is not linked with that one."
+        );
+    }
+
     /// A roster frame reads the record, then writes its names back. The
     /// link ending between the two must not be undone by the write: on the
     /// dialled desk the record is what trusts the other desk's key.
@@ -605,6 +718,7 @@ mod tests {
                 key: Some("laptops-key".into()),
                 teammates: Vec::new(),
                 paused: false,
+                called: None,
             },
         )
         .unwrap();

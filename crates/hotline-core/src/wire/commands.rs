@@ -263,6 +263,9 @@ pub(crate) async fn run(
             remote(parts)?.take_messages(&desk_id, on).await?;
             Ok(Value::Null)
         }
+        Command::DesksRename { desk_id, name } => {
+            Ok(json!(remote(parts)?.rename_link(&desk_id, &name)?))
+        }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
         | Command::FederationUnlink {} => Err("Only a linked desk sends that.".into()),

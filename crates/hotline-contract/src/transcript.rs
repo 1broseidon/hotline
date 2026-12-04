@@ -173,6 +173,13 @@ pub enum TranscriptEvent {
         /// Goldie's message · title"). Absent on any other card.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_item: Option<String>,
+        /// On a card one teammate's ask of another raised (a `collab:`
+        /// request): who asks whom, as this desk's records name them, and
+        /// what the ask is called, so a client can say it and answer it
+        /// from any conversation without reading the card's words. Absent
+        /// on every other card, and on one raised before 0.51.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        teammate_ask: Option<TeammateAsk>,
     },
     Plan {
         id: String,
@@ -1212,6 +1219,31 @@ pub struct PermissionOption {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+}
+
+/// Who asks whom on a teammate's card, and what for. The names are the
+/// desk's own records of the two teammates, never words of the ask; the
+/// title is the sending teammate's, possibly on another desk, so it is kept
+/// as one plain line, clipped, and a client draws it as text alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct TeammateAsk {
+    /// The teammate asking: its id here (`deskId/personaId` for one on a
+    /// linked desk) and its name.
+    pub from_id: String,
+    pub from_name: String,
+    /// The teammate asked to do the work, on this desk.
+    pub to_id: String,
+    pub to_name: String,
+    /// The linked desk the asker is on, by the name this desk shows it by.
+    /// Absent for an ask between teammates of this desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desk: Option<String>,
+    /// The inbox item's title, as its sender wrote it. Absent for a request
+    /// that is no inbox item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

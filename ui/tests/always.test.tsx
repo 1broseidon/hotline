@@ -11,7 +11,7 @@ Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } }
 const { Teammate } = await import("../src/components/Teammate");
 const { MenuPageView } = await import("../src/components/MenuPages");
 const { pageBack } = await import("../src/menu");
-const { asksOnceLine, footingName, toldLine } = await import("../src/components/teammate/Always");
+const { asksOnceLine, footingName, namesSaid, sendersListed, toldLine } = await import("../src/components/teammate/Always");
 const { newServerLine } = await import("../src/components/settings/Tools");
 const { wire } = await import("../src/wire");
 const { replaceDesks } = await import("../src/desks");
@@ -28,6 +28,13 @@ describe("the words an Always is said in", () => {
 		expect(footingName("hotline", backends)).toBe("Hotline Agent");
 		expect(footingName("hotline+machine", backends)).toBe("Whole machine");
 		expect(footingName("gone-acp", backends)).toBe("gone-acp");
+	});
+
+	test("the fold counts past two senders, and one no longer on its desk reads in lower case inside a sentence", () => {
+		expect(sendersListed(["Goldie", "Huck"])).toBe("Goldie, Huck");
+		expect(sendersListed(["Goldie", "Huck", "Lou on grizzly", "A teammate no longer on grizzly"])).toBe("Goldie, Huck +2");
+		expect(namesSaid(["Goldie", "A teammate no longer on grizzly"])).toBe("Goldie and a teammate no longer on grizzly");
+		expect(namesSaid(["A teammate no longer on grizzly"])).toBe("A teammate no longer on grizzly");
 	});
 
 	test("a move where some senders are not allowed names who will ask once, and says nothing otherwise", () => {
@@ -93,6 +100,8 @@ class NoResize {
 type Call = { cmd: string; params: Record<string, unknown> };
 let calls: Call[];
 let saved: PersonaSaved;
+/** What the desk says of its links: none, unless a test links grizzly. */
+let linksAnswer: unknown[];
 let act: typeof import("react").act;
 let root: Root;
 let container: HTMLDivElement;
@@ -104,11 +113,13 @@ beforeEach(async () => {
 	({ teardown } = installDom({ ResizeObserver: NoResize }));
 	replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "", token: "" }]);
 	calls = [];
+	linksAnswer = [];
 	saved = { ...persona, allowedSenders: [] };
 	const command = spyOn(wire, "command").mockImplementation((async (cmd: string, params: Record<string, unknown>) => {
 		calls.push({ cmd, params });
 		if (cmd === "persona.update") return saved;
 		if (cmd === "collaboration.revoke") return null;
+		if (cmd === "desks.links") return linksAnswer;
 		if (cmd === "backends.list") return backends;
 		if (cmd === "secrets.list") return [];
 		if (cmd === "secrets.services") return [];
@@ -194,6 +205,25 @@ test("a change that grows access while an Always is in force says so under the c
 	await act(async () => canEdit().click());
 	expect(calls.at(-1)?.cmd).toBe("persona.update");
 	expect(page().textContent).not.toContain("without asking");
+});
+
+test("a sender on a linked desk is named by its desk in the line under a change, never by its id", async () => {
+	linksAnswer = [{ deskId: "grizzly-desk", name: "grizzly", dials: false, state: "connecting", teammates: [{ personaId: "lou", name: "Lou", state: "idle", workingOn: { title: "" } }], takesMessages: true }];
+	const { wireFor, LOCAL_DESK } = await import("../src/desks");
+	const own = wireFor(LOCAL_DESK);
+	if (own !== wire) {
+		const links = spyOn(own, "command").mockImplementation((async (cmd: string) => (cmd === "desks.links" ? linksAnswer : [])) as typeof own.command);
+		restores.push(() => links.mockRestore());
+	}
+	saved = { ...persona, allowedSenders: [], folders: [{ path: "/srv/notes", writable: true }], told: { senders: ["bob", "grizzly-desk/lou"], grew: "folder" } };
+	await mountPage(persona, [{ from: "bob", footings: ["hotline"], inForce: true }, { from: "grizzly-desk/lou", footings: ["hotline"], inForce: true }], { kind: "settings", section: "folders" });
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+	const canEdit = [...page().querySelectorAll("label")].find((node) => node.textContent?.includes("Can edit"))!.querySelector("input")!;
+	await act(async () => canEdit.click());
+	expect(page().textContent).toContain("Bob and Lou on grizzly hand Ada work without asking. That now includes this folder.");
+	expect(page().textContent).not.toContain("grizzly-desk/");
 });
 
 test("each page under Settings says the line under its own change: a computer turned on says so on the Computer page", async () => {

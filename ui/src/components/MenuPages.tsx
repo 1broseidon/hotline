@@ -23,7 +23,7 @@ import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
 import { ModelPage } from "./ModelPicker";
-import { asksOnceLine, footingOf, pausedSenders } from "./teammate/Always";
+import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
 import { openWayOf, SentOpened } from "./SentFile";
@@ -223,12 +223,13 @@ function ModelPageFor({
 	const [openedOn] = useState(() => footingOf(entry.persona));
 	const backends = useRoomRead("backends.list");
 	const footing = footingOf(entry.persona);
+	const nameOf = useSenderName(roster);
 	const agent = entry.persona.backendId === "hotline" ? "Hotline Agent" : (backends?.find((one) => one.id === footing)?.name ?? footing);
 	const asks =
 		footing === openedOn
 			? null
 			: asksOnceLine(
-					pausedSenders(entry.always).map((id) => roster.find((one) => one.persona.id === id)?.persona.name ?? id),
+					pausedSenders(entry.always).map(nameOf),
 					`On ${agent}`,
 					entry.persona.name,
 				);

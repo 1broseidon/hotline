@@ -1,6 +1,7 @@
 import { type Ref, useState } from "react";
+import { linkedTeammateName, useDeskLinks } from "../../deskLinks";
 import type { AccessGrowth, AlwaysGrant, AlwaysTold, BackendChoice } from "../../generated/contract";
-import { wire } from "../../wire";
+import { type RosterEntry, wire } from "../../wire";
 import { FoldRow, NESTED, RowText } from "./rows";
 
 /**
@@ -18,10 +19,32 @@ export function footingName(footing: string, backends: readonly BackendChoice[] 
 	return backends?.find((backend) => backend.id === footing)?.name ?? footing;
 }
 
-/** Names in a sentence: "A", "A and B", "A, B and C". */
+/**
+ * A sender of an Always by name: a teammate here by its own, one on a
+ * linked desk by its desk ("Lou on grizzly", or "A teammate no longer on
+ * grizzly"), the id only when neither knows it. Every line about an Always
+ * names its senders this way: the list, the line under a change, and the
+ * line where the teammate is moved.
+ */
+export function useSenderName(roster: readonly RosterEntry[]): (id: string) => string {
+	const links = useDeskLinks();
+	return (id) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? linkedTeammateName(id, links) ?? id;
+}
+
+/**
+ * Names in a sentence: "A", "A and B", "A, B and C". A sender that is no
+ * longer on its desk ("A teammate no longer on grizzly") reads in lower
+ * case after the first.
+ */
 export function namesSaid(names: readonly string[]): string {
-	if (names.length < 2) return names[0] ?? "";
-	return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+	const said = names.map((name, at) => (at > 0 && name.startsWith("A teammate ") ? `a${name.slice(1)}` : name));
+	if (said.length < 2) return said[0] ?? "";
+	return `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
+}
+
+/** The fold's value: two senders by name and the rest counted ("Goldie, Huck +2"), so it is never cut inside a name. */
+export function sendersListed(names: readonly string[]): string {
+	return names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
 }
 
 /** The sender ids whose Always is paused where the receiver stands now. */
@@ -102,34 +125,43 @@ export function CollaborationRows({
 	onRefusal(text: string | null): void;
 }) {
 	const [revoking, setRevoking] = useState<string | null>(null);
+	// The one quiet line after a Revoke: who now asks again. Gone with the next change.
+	const [revoked, setRevoked] = useState<string | null>(null);
 
+	const revokedLine = revoked !== null && <p className="group-hint">{revoked}</p>;
 	if (always.length === 0) {
 		return (
-			<div className="group-row">
-				<RowText title="Collaboration" value="None" />
-			</div>
+			<>
+				<div className="group-row">
+					<RowText title="Collaboration" value="None" />
+				</div>
+				{revokedLine}
+			</>
 		);
 	}
 
 	const revoke = (from: string) => {
 		onRefusal(null);
+		setRevoked(null);
 		setRevoking(from);
 		void wire
 			.command("collaboration.revoke", { from, to: personaId })
+			.then(() => setRevoked(`${namesSaid([nameOf(from)])} will ask before handing ${receiver} work.`))
 			.catch((error: Error) => onRefusal(error.message))
 			.finally(() => setRevoking(null));
 	};
 
 	return (
 		<>
-			<FoldRow ref={foldRef} title="Collaboration" value={always.map((grant) => nameOf(grant.from)).join(", ")} open={open} onToggle={onToggle} />
+			<FoldRow ref={foldRef} title="Collaboration" value={sendersListed(always.map((grant) => nameOf(grant.from)))} open={open} onToggle={onToggle} />
 			{open &&
 				always.map((grant) => {
 					const covered = grant.footings.map((footing) => footingName(footing, backends)).join(", ");
-					const value = grant.inForce ? `On ${covered}` : `On ${covered} · paused on ${footingName(currentFooting, backends)}`;
-					// Two lines, the sender and what its Always covers, so a long list of agents is not cut to a fact's half row.
+					// Whether it holds where the teammate stands now comes first, so a narrow pane never cuts it.
+					const value = grant.inForce ? `On ${covered}` : `Paused · given on ${covered}`;
+					// Two lines, the sender and what its Always covers; at the narrowest either wraps rather than lose its end.
 					return (
-						<div className={NESTED} key={grant.from}>
+						<div className={`${NESTED} always-row`} key={grant.from}>
 							<span className="group-row-text">
 								<span className="group-row-title">
 									{nameOf(grant.from)}

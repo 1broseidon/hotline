@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useCommitOnLeave } from "../commitOnLeave";
-import { linkedTeammateName, useDeskLinks } from "../deskLinks";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
 import { ClockIcon, CloseIcon, ComputerIcon, FolderIcon, InboxIcon, LockIcon, PlugIcon, PlusIcon, TrashIcon } from "../icons";
 import type { SettingsSection } from "../menu";
@@ -19,7 +18,7 @@ import { wire } from "../wire";
 import type { RosterEntry } from "../wire";
 import { MenuRow } from "./MenuPane";
 import { LocalAddresses } from "./teammate/LocalAddresses";
-import { asksOnceLine, CollaborationRows, footingOf, pausedSenders } from "./teammate/Always";
+import { asksOnceLine, CollaborationRows, pausedSenders, useSenderName } from "./teammate/Always";
 import { BACKGROUND_ABOUT, MACHINE_ABOUT, RowText, SwitchRow } from "./teammate/rows";
 import { useTeammateSave } from "./teammate/save";
 import { computerSummary, foldersSummary, schedulesSummary, secretsSummary, toolsSummary } from "./teammate/summaries";
@@ -80,8 +79,7 @@ export function Teammate({
 	const sections = useRef<HTMLUListElement>(null);
 	const always = roster.find((entry) => entry.persona.id === persona.id)?.always ?? [];
 	// A sender on a linked desk is named by its desk, as its card named it.
-	const links = useDeskLinks();
-	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? linkedTeammateName(id, links) ?? id;
+	const nameOf = useSenderName(roster);
 	// Permissions › Collaboration, which the line under a change on one of its pages points to.
 	const [collaborationOpen, setCollaborationOpen] = useState(showCollaboration);
 	const collaboration = useRef<HTMLButtonElement>(null);
@@ -323,7 +321,7 @@ export function Teammate({
 						<CollaborationRows
 							personaId={persona.id}
 							always={always}
-							currentFooting={footingOf(persona)}
+							receiver={persona.name}
 							nameOf={nameOf}
 							backends={backends}
 							open={collaborationOpen}

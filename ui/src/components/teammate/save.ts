@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Persona } from "../../generated/contract";
 import { type RosterEntry, wire } from "../../wire";
-import { toldLine } from "./Always";
+import { toldLine, useSenderName } from "./Always";
 
 /** The part of a Settings page a change was made in, where the line about it is said. */
 export type ToldUnder = "workspace" | "folders" | "computer" | "secrets" | "tools";
@@ -28,7 +28,7 @@ export function useTeammateSave(persona: Persona, roster: readonly RosterEntry[]
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [told, setTold] = useState<{ personaId: string; under: ToldUnder; line: string } | null>(null);
-	const nameOf = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
+	const nameOf = useSenderName(roster);
 	const save = (patch: Partial<Persona>) => {
 		if (busy) return;
 		setBusy(true);

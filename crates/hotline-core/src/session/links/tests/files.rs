@@ -1678,3 +1678,40 @@ async fn a_send_made_while_an_unlink_waits_for_the_policy_lock_is_closed_by_the_
         "its sender has news to be told at its next turn"
     );
 }
+
+/// B2's other half (Shield's P2, final pass): the receiver moves to another
+/// footing mid-fetch. The Always no longer covers it, so the item goes back
+/// to the card, what was fetched is let go of, and nothing lands.
+#[tokio::test]
+async fn a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card() {
+    let (laptop, grizzly) = pair("files-footing");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("footing", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+
+    let mut moved = grizzly.persona("lou").unwrap();
+    let before = crate::session::consent::footing(&moved);
+    moved.backend_id = if before == "codex" { "claude" } else { "codex" }.into();
+    crate::room::append_persona(&grizzly.log, &moved).unwrap();
+    assert_ne!(
+        crate::session::consent::footing(&grizzly.persona("lou").unwrap()),
+        before
+    );
+
+    gate.add_permits(10);
+    until("the item is back on its card", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| item.id == id && item.held && !item.fetching)
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(held_under(&grizzly, &id), None);
+    assert_eq!(fetches.asked().len(), 2, "nothing more is asked");
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_ne!(only_item(&grizzly).state, InboxState::Closed);
+}

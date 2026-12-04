@@ -235,7 +235,8 @@ export function WorkPage({
 		<section className="work-page" aria-label={`${name}'s work`}>
 			<WorkBand heading={state} actions={actions} onBack={onBack} />
 			{/* The turn's head: what was asked, how it stands, its shape and its sources stay put; the steps, which run long, scroll. */}
-			<SpineHead className="work-spine-head" title={ask} state={counts !== undefined && <StateLine word={counts.steps} detail={counts.failed > 0 ? `${counts.failed} failed` : undefined} time={counts.took} />}>
+			{/* A run still going has no time of its own yet: the span of what has landed read "1ms" over a step four seconds in. */}
+			<SpineHead className="work-spine-head" title={ask} state={counts !== undefined && <StateLine word={counts.steps} detail={counts.failed > 0 ? `${counts.failed} failed` : undefined} time={running ? undefined : counts.took} />}>
 				{run !== undefined && <TrailHead key={run.id} items={run.items} settled={!running} hot={hot} />}
 			</SpineHead>
 			<FollowWindow following={run?.id} count={run?.items.length ?? 0} content={content} follow={openId === undefined}>

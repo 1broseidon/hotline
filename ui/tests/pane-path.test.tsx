@@ -101,6 +101,13 @@ describe("a path's head", () => {
 		expect(container.querySelector(".work-spine-head .spine-time")?.textContent).toMatch(/s$/);
 	});
 
+	test("a run still going says its steps and no time of its own: the span of what has landed is not how long it has run", async () => {
+		await show([asked, ...steps(3)], true);
+		expect(container.querySelector(".band h2")?.textContent).toBe("Working");
+		expect(container.querySelector(".work-spine-head .spine-state-word")?.textContent).toBe("3 steps");
+		expect(container.querySelector(".work-spine-head .spine-time")).toBeNull();
+	});
+
 	test("a quiet turn nobody asked for has no title", async () => {
 		await show([...steps(2), { ...ended, quiet: true }]);
 		expect(container.querySelector(".work-spine-head")).not.toBeNull();

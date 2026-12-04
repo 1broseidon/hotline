@@ -89,7 +89,7 @@ export function OpenLoops({
 					))}
 				</div>
 			) : (
-				<p className="group-hint">No open loops.</p>
+				<p className="group-hint">No open loops</p>
 			)}
 			{settled.length > 0 && (
 				<div className="mt-2">
@@ -150,7 +150,7 @@ function LoopRow({
 	};
 
 	return (
-		<div className="group-row items-start gap-2 py-2">
+		<div className="group-row">
 			<span className="group-row-text">
 				<span className="group-row-title" title={loop.summary}>
 					{loop.summary}
@@ -176,7 +176,7 @@ function LoopRow({
 				{onAskLoop !== undefined && (
 					<button
 						type="button"
-						className="control btn-quiet btn-sm -mt-0.5"
+						className="control btn-quiet btn-sm"
 						aria-label={`Ask about ${loop.summary}`}
 						disabled={busy}
 						onClick={() => onAskLoop(`About "${loop.summary}": `)}
@@ -186,7 +186,7 @@ function LoopRow({
 				)}
 				<button
 					type="button"
-					className="control btn-icon -mr-1.5 -mt-1"
+					className="control btn-icon -mr-1.5"
 					aria-label={`Dismiss ${loop.summary}`}
 					title="Dismiss"
 					disabled={busy}

@@ -65,7 +65,9 @@ test("a loop whose last run was skipped says when it was due and why, and no lin
 	const skipped = job("prs", { every: 86_400_000, calendar, skipped: { slot, at: slot + 3 * 3_600_000 } });
 	await act(async () => root.render(<Schedules personaId="ada" jobs={[skipped, job("issues", { every: 7_200_000 })]} backgroundWork people={people} />));
 	const lines = (row: Element) => [...row.querySelectorAll(".group-row-detail")].map((line) => line.textContent);
-	const [first, second] = [...container.querySelectorAll(".group-row:not(.group-row-add)")];
+	// A job's row; its Quiet hangs under it as a child row of its own.
+	const [first, second] = [...container.querySelectorAll(".group-row:not(.group-row-add):not(.group-row-kid)")];
+	expect(container.querySelectorAll(".group-row-kid input[role=switch]")).toHaveLength(2);
 	expect(lines(first!)).toHaveLength(2);
 	expect(lines(first!)[1]).toBe(`Skipped ${due}, over 2 hours late`);
 	expect(lines(second!)).toHaveLength(1);

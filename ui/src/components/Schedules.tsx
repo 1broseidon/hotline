@@ -7,6 +7,7 @@ import { inboxWork, itemsOf, senderWords, useInbox } from "../inbox";
 import { durationText, firstLine, nextText } from "../room";
 import { onTablistKey, Picker } from "../ui/Menu";
 import { type Commands, wire } from "../wire";
+import { RowText } from "./teammate/rows";
 import { InboxRows } from "./transcript/InboxLines";
 
 const MINUTE = 60_000;
@@ -160,8 +161,11 @@ function JobRow({
 				? "Paused"
 				: nextText(job.nextAt, now);
 
+	// The job is a row of the page's grid, its title over when it runs, its Cancel at the right; Quiet is
+	// a setting of it, so it hangs under it as a child row with its switch on the right edge.
 	return (
-		<div className="group-row items-start gap-2 py-2">
+		<>
+		<div className="group-row">
 			<span className="group-row-text">
 				<span className="group-row-title" title={job.prompt}>
 					{firstLine(job.prompt)}
@@ -187,21 +191,11 @@ function JobRow({
 				</span>
 				{job.kind === "loop" && job.skipped !== undefined && <span className="group-row-detail">{skippedText(job.skipped)}</span>}
 				{job.fromItem !== undefined && <JobSource itemId={job.fromItem} people={people} />}
-				<label className="mt-1.5 flex items-center gap-2 text-sm text-ink-2">
-					<input
-						type="checkbox"
-						className="check"
-						checked={job.quiet === true}
-						disabled={busy}
-						onChange={(event) => void setQuiet(event.target.checked)}
-					/>
-					Quiet
-				</label>
 				{said !== null && <span className="mt-1 block text-sm text-danger">{said}</span>}
 			</span>
 			<button
 				type="button"
-				className="control btn-icon -mr-1.5 -mt-1"
+				className="control btn-icon -mr-1.5"
 				aria-label="Cancel this schedule"
 				title="Cancel"
 				disabled={busy}
@@ -210,6 +204,19 @@ function JobRow({
 				<CloseIcon />
 			</button>
 		</div>
+		<label className="group-row group-row-kid group-row-choice">
+			<RowText title="Quiet" />
+			<input
+				type="checkbox"
+				role="switch"
+				className="switch"
+				aria-label={`Quiet: ${firstLine(job.prompt)}`}
+				checked={job.quiet === true}
+				disabled={busy}
+				onChange={(event) => void setQuiet(event.target.checked)}
+			/>
+		</label>
+		</>
 	);
 }
 

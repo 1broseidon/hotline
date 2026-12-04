@@ -1239,21 +1239,17 @@ async fn deleting_a_teammate_closes_what_linked_desks_sent_it_and_tells_them() {
     .await;
 }
 
-/// S6. Names. `landing_name` takes out control characters, separators and
-/// a leading dot. It leaves format characters: a right-to-left override
-/// that makes `...exe` read as `...pdf` where the name is shown, and a
-/// name that is nothing but a zero-width space. It does not know the
-/// console devices `CONIN$` and `CONOUT$`, or `COM¹`.
+/// S6 (Shield), B4. Names. `landing_name` takes out the characters a reader
+/// never sees: a right-to-left override that would make `...exe` read as
+/// `...pdf` where the name is shown, a zero-width space, a byte-order mark.
+/// (Windows' console devices are C5, left for later.)
 #[test]
-fn shield_s6_a_landing_name_keeps_bidi_and_invisible_characters() {
-    let spoofed = landing_name("invoice\u{202E}fdp.exe", 0);
-    assert!(spoofed.contains('\u{202E}'), "{spoofed:?}");
-    assert!(spoofed.ends_with(".exe"));
-    assert_eq!(landing_name("\u{200B}", 0), "\u{200B}");
-    assert_eq!(landing_name("\u{FEFF}notes.txt", 0), "\u{FEFF}notes.txt");
-    assert_eq!(landing_name("CONIN$", 0), "CONIN$");
-    assert_eq!(landing_name("CONOUT$.txt", 0), "CONOUT$.txt");
-    assert_eq!(landing_name("COM\u{b9}", 0), "COM\u{b9}");
+fn a_landing_name_keeps_no_bidi_or_invisible_character() {
+    assert_eq!(landing_name("invoice\u{202E}fdp.exe", 0), "invoicefdp.exe");
+    assert_eq!(landing_name("\u{200B}", 0), "file-1");
+    assert_eq!(landing_name("\u{FEFF}notes.txt", 0), "notes.txt");
+    assert_eq!(landing_name("a\u{2066}b\u{2069}.txt", 0), "ab.txt");
+    assert_eq!(landing_name(".\u{200D}bashrc", 0), "bashrc");
 }
 
 /// S7 (the builder's point 6). Lou answers Clementine's question with a

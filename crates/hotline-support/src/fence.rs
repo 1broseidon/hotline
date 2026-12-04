@@ -23,8 +23,9 @@ pub fn fenced(tag: &str, body: &str) -> String {
 /// Whether a person reading the text never sees `c` though a model reads
 /// it: a direction override or isolate, a zero-width character, a soft
 /// hyphen, a byte-order mark or a tag character. Such a character lets one
-/// line read one way on the desk and another way to a model.
-fn unseen(c: char) -> bool {
+/// line read one way on the desk and another way to a model, or a file's
+/// name read as another kind of file.
+pub fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

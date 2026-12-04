@@ -862,15 +862,43 @@ in a stage after text).
     goes on from there when the channel is back, after a restart too (a
     let-in item is not carded again). Turning "Take messages" off stops it
     and lets go of what was fetched, the item staying let in; on again, the
-    fetch starts over. Unlinking closes the item and lets go of what was
-    fetched. Its three days, counted from when it arrived on this desk as for
-    any held item, close it as expired ("Its files did not all arrive in 3
-    days."), and the sending desk words that receipt as "It was let in on
-    grizzly, and its files did not all arrive there in three days.", with
-    Hotline's notice.
+    fetch starts over (a piece is written only onto what its fetch counted,
+    so off and on inside one piece starts over too). The person's Stop of
+    the two teammates drops it in the person's words, as it drops one held
+    for the card, and at the pair's brake a fetch asks nothing more until
+    they say to keep going. An item an Always let in (not the card's yes)
+    is fetched only while that Always is in force: revoked, or suspended by
+    the receiver moving footing, the item goes back to held for the card,
+    what was fetched is let go of, and the card's yes fetches it again from
+    the start. Deleting the receiver closes it, and every other open item
+    linked desks sent that teammate, as dropped, and the desks are told
+    (receipts are sent from deleted teammates' inboxes too). Unlinking
+    closes the item and lets go of what was fetched. Its three days, counted
+    from when it arrived on this desk as for any held item, close it as
+    expired ("It expired before its files had all arrived."), and the
+    sending desk words that receipt as "It was let in on grizzly, and
+    expired there before its files had all arrived.", with Hotline's
+    notice.
+  - *What the person sees.* The card says what the item would bring ("The
+    item carries 2 files, 1.1 MB."), and so does its held row in the inbox
+    pane ("needs your OK · 2 files, 1.1 MB"; `filesBytes`). While let in and
+    fetching, the row says "Fetching files"; the sender's row says "Sending
+    files". Names from another desk keep no direction override or other
+    character a reader never sees, in a file's name and in a teammate's or
+    desk's (`fence::unseen`, through `linked::plain`).
   - *Answers and results* carry files by the same rules: a reply with a file
     meets the card on the asking desk, and is fetched from the answering
-    desk once let in there.
+    desk once let in there. An answer with files answers its question only
+    once it lands, here and at home: the question stays open while the
+    answer waits for the card or its files, and if the answer never lands
+    (declined, dropped, expired, its files not fetched) the question closes
+    as dropped ("Its answer never reached its asker.") and the asker gets
+    Hotline's notice that the answer never reached it, not to ask again
+    unless the person asks. (An answer without files that asks something
+    back still closes the question as it is sent, as before.)
+  - *Not done.* A crash between receiving the files and letting the item in
+    receives them again on restart, beside the first, as `name (2)`:
+    harmless duplicates, left (C6).
   - *Codes.* `fetching` is new on the delivery's answer (`LinkedLanded`),
     the receipt (`LinkedFate`) and the sender's copy (`crossing`). Without
     it the door had no true answer for an item an Always lets in whose files

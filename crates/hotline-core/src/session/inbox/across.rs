@@ -586,10 +586,13 @@ impl Room {
                 // An answer or result that never got there leaves the item
                 // it answered owing `closed`, as one refused there does. One
                 // held there, at the backstop, is a reply that did not ride
-                // the grant: the item it names was already closed there, or
-                // wanted nothing (`send_core`'s `answer`). So the `closed`
-                // that follows meets a closed item there, or closes a note
-                // as noted, and tells nobody.
+                // the grant. Most often the item it names was already closed
+                // there, or wanted nothing (`send_core`'s `answer`), and the
+                // `closed` that follows meets a closed item, or closes a note
+                // as noted, and tells nobody. But an answer with files is
+                // held there while the question it answers stays open there
+                // (`held.rs`, `answer_settled`): then the `closed` closes that
+                // question and tells its asker, once.
                 self.answer_refused(&expired);
                 if let Err(error) = self.notify_unsent(&expired, &desk, held) {
                     eprintln!("an unsent item's sender could not be told: {error}");

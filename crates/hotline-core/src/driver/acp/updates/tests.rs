@@ -770,6 +770,215 @@ async fn a_check_is_due_every_six_hours_and_not_while_one_runs() {
     assert!(updates.due(1_000 + CHECK_EVERY_MS));
 }
 
+// -- Codex: its own installer, and the package managers that win over it -------
+
+/// Codex as its own installer lays it out (powerhouse, 2026-12-04): a link
+/// in `~/.local/bin` to the release it selected under `~/.codex`.
+const CODEX_LINK: &str = "/home/me/.local/bin/codex";
+const CODEX_RELEASE: &str =
+    "/home/me/.codex/packages/standalone/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex";
+
+fn standalone_codex_world() -> Scripted {
+    Scripted::new()
+        .found("codex", CODEX_LINK)
+        .found("npm", "/usr/bin/npm")
+        .link(CODEX_LINK, CODEX_RELEASE)
+        .says(
+            &format!("{CODEX_LINK} --version"),
+            Ok("codex-cli 0.172.0\n"),
+        )
+        .says("/usr/bin/npm view @openai/codex version", Ok("0.174.0\n"))
+        .says(
+            &format!("{CODEX_LINK} update"),
+            Ok("Updating Codex via `sh -c ...`...\nCodex CLI 0.174.0 installed successfully.\n"),
+        )
+        .then_says(&format!("{CODEX_LINK} --version"), "codex-cli 0.174.0\n")
+}
+
+fn codex_harness() -> Harness {
+    Harness {
+        name: "Codex".into(),
+        ..harness_for_tests("codex-acp", Some("codex"), None)
+    }
+}
+
+#[tokio::test]
+async fn a_codex_from_its_own_installer_is_updated_by_codex_update() {
+    let world = standalone_codex_world();
+    let part = cli_part(&world, "codex").await;
+    assert_eq!(part.installed.as_deref(), Some("0.172.0"));
+    assert_eq!(part.latest.as_deref(), Some("0.174.0"));
+    assert!(part.behind);
+    assert_eq!(
+        part.step,
+        Some(Step::Run {
+            program: CODEX_LINK.into(),
+            args: vec!["update".into()],
+        })
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(standalone_codex_world());
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![codex_harness()]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    assert!(checked.harnesses[0].can_update);
+    let done = updates.update(root.path(), "codex-acp").await.unwrap();
+    assert!(
+        world.ran().contains(&format!("{CODEX_LINK} update")),
+        "{:?}",
+        world.ran()
+    );
+    assert_eq!(done.state, HarnessUpdateState::Updated, "{:?}", done.detail);
+    assert_eq!(done.version.as_deref(), Some("0.174.0"));
+}
+
+/// npm, Homebrew and winget are read first: a Codex one of them installed is
+/// theirs to update, never `codex update`.
+#[tokio::test]
+async fn codex_under_npm_homebrew_or_winget_is_still_theirs_to_update() {
+    let npm = Scripted::new()
+        .found("codex", "/opt/node/bin/codex")
+        .link(
+            "/opt/node/bin/codex",
+            "/opt/node/lib/node_modules/@openai/codex/bin/codex.js",
+        )
+        .file("/opt/node/bin/npm")
+        .says("/opt/node/bin/codex --version", Ok("codex-cli 0.172.0"))
+        .says(
+            "/opt/node/bin/npm view @openai/codex version",
+            Ok("0.174.0"),
+        );
+    assert_eq!(
+        cli_part(&npm, "codex").await.step,
+        Some(Step::Run {
+            program: "/opt/node/bin/npm".into(),
+            args: vec!["install".into(), "-g".into(), "@openai/codex@latest".into()],
+        })
+    );
+
+    let brew = Scripted::new()
+        .found("codex", "/home/linuxbrew/.linuxbrew/bin/codex")
+        .link(
+            "/home/linuxbrew/.linuxbrew/bin/codex",
+            "/home/linuxbrew/.linuxbrew/Cellar/codex/0.172.0/bin/codex",
+        )
+        .file("/home/linuxbrew/.linuxbrew/bin/brew");
+    assert_eq!(
+        cli_part(&brew, "codex").await.step,
+        Some(Step::Run {
+            program: "/home/linuxbrew/.linuxbrew/bin/brew".into(),
+            args: vec!["upgrade".into(), "codex".into()],
+        })
+    );
+
+    let cask = Scripted::new()
+        .found("codex", "/opt/homebrew/bin/codex")
+        .link(
+            "/opt/homebrew/bin/codex",
+            "/opt/homebrew/Caskroom/codex/0.172.0/codex-aarch64-apple-darwin",
+        )
+        .file("/opt/homebrew/bin/brew");
+    assert_eq!(
+        cli_part(&cask, "codex").await.step,
+        Some(Step::Run {
+            program: "/opt/homebrew/bin/brew".into(),
+            args: vec!["upgrade".into(), "--cask".into(), "codex".into()],
+        })
+    );
+
+    let winget = Scripted::new().found("winget", "/Windows/winget.exe");
+    assert_eq!(
+        method_for(
+            &winget,
+            "codex",
+            Path::new("/Users/me/AppData/Local/Microsoft/WinGet/Links/codex.exe"),
+            Path::new(
+                "/Users/me/AppData/Local/Microsoft/WinGet/Packages/OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe/codex.exe"
+            ),
+        ),
+        Method::Winget {
+            winget: "/Windows/winget.exe".into(),
+            id: "OpenAI.Codex".into(),
+        }
+    );
+}
+
+/// `codex update` that exits 0 and leaves Codex where it was (its installer
+/// skips an update it cannot verify, and exits 0) is said to have changed
+/// nothing, not to have updated.
+#[tokio::test]
+async fn a_codex_update_that_exits_cleanly_and_changes_nothing_is_not_called_updated() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(standalone_codex_world());
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![codex_harness()]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "codex-acp").await.unwrap();
+    assert!(world.ran().contains(&format!("{CODEX_LINK} update")));
+    assert_eq!(failed.state, HarnessUpdateState::Failed);
+    assert_eq!(
+        failed.detail.as_deref(),
+        Some("Updating Codex changed nothing: it is still 0.172.0.")
+    );
+}
+
+/// A Codex older than its `update` (before 0.126) reads the word as a
+/// prompt, finds no terminal and exits 1: a failure, said as one.
+#[tokio::test]
+async fn a_codex_too_old_to_update_itself_fails_and_says_why() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(standalone_codex_world().says(
+        &format!("{CODEX_LINK} update"),
+        Err("Error: stdin is not a terminal"),
+    ));
+    lock(&world.after_update).clear();
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![codex_harness()]);
+    updates.check_seeded(root.path(), 1).await;
+    let failed = updates.update(root.path(), "codex-acp").await.unwrap();
+    assert_eq!(failed.state, HarnessUpdateState::Failed);
+    assert_eq!(
+        failed.detail.as_deref(),
+        Some("Updating Codex failed: Error: stdin is not a terminal.")
+    );
+}
+
+/// A CLI that is behind with no way to update it here is updated outside
+/// Hotline: no Update, even beside an adapter Update could fetch, and an
+/// update asked for anyway is refused rather than run to "changed nothing".
+#[tokio::test]
+async fn a_cli_behind_with_no_way_to_update_it_here_offers_no_update() {
+    let folded = fold(&[
+        part(Kind::Cli, Some("0.9.0"), Some("0.10.0"), false),
+        part(Kind::Adapter, Some("1.11.0"), Some("1.12.0"), true),
+    ]);
+    assert_eq!(folded.state, HarnessUpdateState::Available);
+    assert_eq!(folded.latest.as_deref(), Some("0.10.0"));
+    assert!(!folded.can_update);
+
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(
+        Scripted::new()
+            .found("gemini", "/usr/local/bin/gemini")
+            .found("npm", "/usr/bin/npm")
+            .says("/usr/local/bin/gemini --version", Ok("0.9.0"))
+            .says("/usr/bin/npm view @google/gemini-cli version", Ok("0.10.0")),
+    );
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("gemini", Some("gemini"), None)]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    assert_eq!(checked.harnesses[0].latest.as_deref(), Some("0.10.0"));
+    assert!(!checked.harnesses[0].can_update);
+    assert_eq!(
+        updates.update(root.path(), "gemini").await.unwrap_err(),
+        "gemini has nothing to update."
+    );
+}
+
 // -- Windows: a file in use, and winget without its link ------------------------
 
 const IN_USE_REASON: &str = "claude-acp is in use and could not be replaced. Stop the teammates on it and close anything else running it, then update again.";

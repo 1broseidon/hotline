@@ -16,8 +16,13 @@
 //!   CLI told to update itself there refuses and still exits 0. A mise shim
 //!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
-//!   has one (`claude update`, `cursor-agent update`, `opencode upgrade`),
-//!   and compared with the npm package it is published as when there is one.
+//!   has one (`claude update`, `codex update`, `cursor-agent update`,
+//!   `opencode upgrade`), and compared with the npm package it is published
+//!   as when there is one. Codex's own updater is not run for a package
+//!   under `node_modules` whose npm was not found beside it: it would run
+//!   whichever npm, bun or pnpm is first on PATH.
+//! - A CLI with no way to update it here (none of these) is still checked,
+//!   but offers no Update: it is updated outside Hotline.
 //! - An adapter is started by `npx` at the version the registry pins, so it
 //!   is behind when today's catalogue pins a newer one than the last start
 //!   ran. The next start fetches it whatever happens; an update fetches it
@@ -88,12 +93,22 @@ fn in_use(said: &str) -> bool {
     IN_USE.iter().any(|words| said.contains(words))
 }
 
-/// CLIs that update themselves, and the words that do it.
+/// CLIs that update themselves, and the words that do it. `codex update`
+/// (Codex 0.126 and later) reruns Codex's own installer for its standalone
+/// install, with no prompt from 0.135; an older Codex reads `update` as a
+/// prompt, finds no terminal and exits 1.
 const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
+    ("codex", &["update"]),
     ("cursor-agent", &["update"]),
     ("opencode", &["upgrade"]),
 ];
+
+/// CLIs whose own updater, in a package under `node_modules`, runs the
+/// package manager by name off PATH (`codex update` runs `npm install -g`,
+/// `bun install -g` or `pnpm add -g`): not the npm that installed it, which
+/// was not found beside it.
+const NOT_FROM_NODE_MODULES: &[&str] = &["codex"];
 
 /// The winget id a CLI is published under, for an install whose link into
 /// winget's packages could not be followed to the folder that names it.
@@ -168,6 +183,10 @@ impl World for System {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
+            // `codex update` before 0.135 pipes Codex's installer into `sh`
+            // without this, and the installer then asks on `/dev/tty` when
+            // the desk has one (a `serve` started from a shell).
+            .env("CODEX_NON_INTERACTIVE", "1")
             // A run that times out is dropped, and dropping it ends the one
             // process it started, by that process's handle.
             .kill_on_drop(true);
@@ -494,6 +513,9 @@ pub(crate) fn method_for(world: &dyn World, command: &str, found: &Path, real: &
     {
         return Method::Winget { winget, id };
     }
+    if NOT_FROM_NODE_MODULES.contains(&command) && parts.iter().any(|part| part == "node_modules") {
+        return Method::Unknown;
+    }
     OWN_UPDATERS
         .iter()
         .find(|(name, _)| *name == command)
@@ -776,10 +798,14 @@ pub(crate) fn fold(parts: &[Part]) -> Folded {
         HarnessUpdateState::Unknown
     };
     // A part that is behind is updated by its step, or by the next start
-    // when it is an adapter `uvx` fetches. A part whose standing is unknown
-    // can still run a CLI's own updater, which knows.
+    // when it is an adapter `uvx` fetches. A CLI that is behind with no step
+    // is updated outside Hotline: Update could only end in "changed
+    // nothing", so there is none. A part whose standing is unknown can still
+    // run a CLI's own updater, which knows.
     let can_update = match state {
-        HarnessUpdateState::Available => true,
+        HarnessUpdateState::Available => !parts
+            .iter()
+            .any(|part| part.kind == Kind::Cli && part.behind && part.step.is_none()),
         HarnessUpdateState::Unknown => parts
             .iter()
             .any(|part| !part.known() && part.step.is_some()),

@@ -99,6 +99,15 @@ test("a refused update says why and keeps the row", async () => {
 	expect(buttonIn(row("Claude Code"), "Update")).toBeDefined();
 });
 
+test("a harness behind with no way to update it here says it is updated outside Hotline, with no Update", async () => {
+	listed = { harnesses: [claude, { ...codex, state: "available", version: "0.172.0", latest: "0.174.0", canUpdate: false }], checkedAt: 1 };
+	await mount();
+	expect(row("Codex").textContent).toContain("Codex 0.172.0");
+	expect(row("Codex").textContent).toContain("Update to 0.174.0 outside Hotline");
+	expect(row("Codex").querySelector("button")).toBeNull();
+	expect(buttonIn(row("Claude Code"), "Update")).toBeDefined();
+});
+
 test("a desk never checked looks at once rather than show nothing", async () => {
 	listed = { harnesses: [] };
 	await mount();
@@ -107,8 +116,10 @@ test("a desk never checked looks at once rather than show nothing", async () => 
 
 test("every state reads as a few words", () => {
 	const words = (state: HarnessUpdate["state"], extra: Partial<HarnessUpdate> = {}) => harnessValue({ ...codex, ...extra, state });
-	expect(words("available")).toBe("Update available");
-	expect(words("available", { latest: "0.6.0" })).toBe("0.6.0 is available");
+	expect(words("available", { canUpdate: true })).toBe("Update available");
+	expect(words("available", { latest: "0.6.0", canUpdate: true })).toBe("0.6.0 is available");
+	expect(words("available", { latest: "0.6.0" })).toBe("Update to 0.6.0 outside Hotline");
+	expect(words("available")).toBe("Update outside Hotline");
 	expect(words("unknown")).toBe("Can't tell if it's current");
 	expect(words("checking")).toBe("Checking…");
 	expect(words("failed")).toBe("Update failed");

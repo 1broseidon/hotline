@@ -156,6 +156,8 @@ export function harnessValue(harness: HarnessUpdate): string {
 		case "upToDate":
 			return "Up to date";
 		case "available":
+			// Behind, with no way to update it here: it is updated outside Hotline.
+			if (!harness.canUpdate) return harness.latest ? `Update to ${harness.latest} outside Hotline` : "Update outside Hotline";
 			return harness.latest ? `${harness.latest} is available` : "Update available";
 		case "unknown":
 			return "Can't tell if it's current";

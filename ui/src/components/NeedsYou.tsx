@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Person } from "../avatars";
 import { type DeskAsk, isTeammateAsk, useDeskAsks, waitingSources } from "../deskAsks";
 import type { TranscriptEvent } from "../generated/contract";
@@ -91,14 +91,19 @@ export function useNeedsYou({
 	const index = Math.max(found, 0);
 	const shown = openKey !== null && any ? waiting[index]! : null;
 
-	/* The card under the keys changed without the person moving it: the one they answered left. */
+	/* The card under the keys changed without the person moving it: the one they answered left.
+	 * Held before the screen is drawn, so no press lands on the new card's keys first. */
 	const [held, setHeld] = useState(false);
 	const last = useRef<{ key: string | null; moved: boolean }>({ key: null, moved: false });
 	const shownKey = shown?.key ?? null;
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const before = last.current;
 		last.current = { key: shownKey, moved: false };
-		if (before.key === null || shownKey === null || before.key === shownKey || before.moved) return;
+		const slid = before.key !== null && shownKey !== null && before.key !== shownKey && !before.moved;
+		if (!slid) {
+			setHeld(false);
+			return;
+		}
 		setHeld(true);
 		const timer = setTimeout(() => setHeld(false), SLIDE_MS);
 		return () => clearTimeout(timer);

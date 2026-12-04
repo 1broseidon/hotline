@@ -87,6 +87,10 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	let sent: { desk: string; cmd: string; params: unknown }[];
 	/** Each tape's subscriber, to write to it as the desk would. */
 	let tapes: Map<string, (event: TranscriptEvent) => void>;
+	/* A thread's store outlives a test (tape.ts keeps it a minute), so each test has desks of its own. */
+	let run = 0;
+	let here = "";
+	let there = "";
 
 	const row = (id: string, name: string, waiting: boolean) =>
 		({ persona: { id, name, goal: "" }, session: { personaId: id, state: "idle" }, waiting, drawing: false }) as unknown as RosterEntry;
@@ -96,14 +100,17 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		restores = [];
 		sent = [];
 		tapes = new Map();
+		run += 1;
+		here = `local-${run}`;
+		there = `grizzly-${run}`;
 		const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
 		replaceDesks([
-			{ id: "local", name: "This computer", kind: "local", origin: "", token: "" },
-			{ id: "grizzly", name: "grizzly.example.net", kind: "remote", origin: "", token: "g", state: "open" },
+			{ id: here, name: "This computer", kind: "local", origin: "", token: "" },
+			{ id: there, name: "grizzly.example.net", kind: "remote", origin: "", token: "g", state: "open" },
 		]);
-		setActiveDesk("local");
-		const held: Record<string, Record<string, TranscriptEvent[]>> = { local: { goldie: [figAsksGoldie] }, grizzly: { huck: [huckRuns, cookieAsk, quillAsksHuck] } };
-		for (const desk of ["local", "grizzly"]) {
+		setActiveDesk(here);
+		const held: Record<string, Record<string, TranscriptEvent[]>> = { [here]: { goldie: [figAsksGoldie] }, [there]: { huck: [huckRuns, cookieAsk, quillAsksHuck] } };
+		for (const desk of [here, there]) {
 			const connection = wireFor(desk);
 			const open = spyOn(connection, "onConnection").mockImplementation((watcher) => {
 				watcher("open");
@@ -142,7 +149,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	async function mabel() {
 		const { useNeedsYou } = await import("../src/components/NeedsYou");
 		const { Composer } = await import("../src/components/Composer");
-		const rosters = { local: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)], grizzly: [row("huck", "Huck", true)] };
+		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)], [there]: [row("huck", "Huck", true)] };
 		function Mabel() {
 			const needs = useNeedsYou({ personaId: "mabel", ownerName: "Mabel", events: [], rosters, askRows: { items: new Map(), work: new Map() } });
 			return (
@@ -183,7 +190,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 		await press("Allow");
 		expect(answers()).toEqual([
-			{ desk: "local", cmd: "thread.answer", params: { thread: { kind: "dm", key: "goldie" }, answer: { kind: "permission", requestId: "collab:fig-item@claude-acp", optionId: "allow" } } },
+			{ desk: here, cmd: "thread.answer", params: { thread: { kind: "dm", key: "goldie" }, answer: { kind: "permission", requestId: "collab:fig-item@claude-acp", optionId: "allow" } } },
 		]);
 		// While the answer is out, a second press sends nothing.
 		expect(keys().every((key) => key.disabled)).toBe(true);
@@ -191,7 +198,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		expect(answers()).toHaveLength(1);
 
 		// The desk decides the card: it leaves the line at once, and the next slides in with its keys dead a moment.
-		await act(async () => tapes.get("local/goldie")?.({ ...figAsksGoldie, ts: 30, decision: "allow", decidedOptionName: "Allow" }));
+		await act(async () => tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 30, decision: "allow", decidedOptionName: "Allow" }));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 		expect(box.querySelector(".composer-ask-head")).toBeNull();
 		expect(box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent).toBe("Quill is asking Huck for work");
@@ -204,10 +211,33 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		await press("Deny");
 		expect(answers()).toHaveLength(2);
 		expect(answers().at(-1)).toEqual({
-			desk: "grizzly",
+			desk: there,
 			cmd: "thread.answer",
 			params: { thread: { kind: "dm", key: "huck" }, answer: { kind: "permission", requestId: "collab:quill-item@hotline", optionId: "deny" } },
 		});
+	});
+
+	test("a card that slid in is held only until its moment passes, and never stays held after Next or closing", async () => {
+		await mabel();
+		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await act(async () => strip().click());
+		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
+		expect(hold()).toBe(false);
+		// Next is the person's move: nothing slid, nothing is held.
+		await act(async () => box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click());
+		expect(box.querySelector(".composer-ask-head span")?.textContent).toBe("2 of 2");
+		expect(hold()).toBe(false);
+		await act(async () => box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click());
+		await press("Allow");
+		await act(async () => tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 30, decision: "allow", decidedOptionName: "Allow" }));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(hold()).toBe(true);
+		// Closed and opened again at once, the card is not held.
+		await act(async () => strip().click());
+		expect(box.querySelector(".composer-ask")).toBeNull();
+		await act(async () => strip().click());
+		expect(hold()).toBe(false);
+		expect(strip().textContent).toBe("Needs you");
 	});
 
 	test("one ask closed says who asks whom and what for in the strip, asker first", async () => {

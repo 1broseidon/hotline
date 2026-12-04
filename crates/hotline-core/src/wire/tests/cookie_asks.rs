@@ -119,6 +119,32 @@ async fn an_ask_is_one_card_on_desk_and_phone_and_a_second_for_its_site_is_refus
     assert!(fixture.taken.uploads.lock().unwrap().is_empty());
 }
 
+/// The person was signed out of the site between the card and the answer:
+/// Use Cookies says so plainly, naming the browser and the site, and copies
+/// nothing.
+#[tokio::test]
+async fn use_cookies_from_a_browser_signed_out_since_says_it_has_no_current_sign_in() {
+    let (fixture, profiles) = cookie_offer_room("ask-signed-out", true).await;
+    let room = &fixture.room;
+    ask(room, "porkbun.com").await.unwrap();
+    let id = asks(room).remove(0)["id"].as_str().unwrap().to_string();
+    rusqlite::Connection::open(profiles.path().join("firefox/Default/cookies.sqlite"))
+        .unwrap()
+        .execute("DELETE FROM moz_cookies WHERE host LIKE '%porkbun.com'", [])
+        .unwrap();
+
+    let answered = answer(room, &id, "use").await;
+
+    assert_eq!(answered["ok"], false, "{answered}");
+    assert!(
+        answered
+            .to_string()
+            .contains("Firefox has no current sign-in for porkbun.com."),
+        "{answered}"
+    );
+    assert!(fixture.taken.uploads.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn use_cookies_shares_only_the_site_from_the_chosen_browser_and_says_so_without_values() {
     let profiles = tempfile::tempdir().unwrap();

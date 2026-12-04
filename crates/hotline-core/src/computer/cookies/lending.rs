@@ -38,6 +38,13 @@ pub(crate) fn source_key(browser_id: &str, profile_id: &str) -> String {
 pub(crate) const SWITCHED_OFF: &str =
     "This browser is switched off as a cookie source in Settings › Secrets.";
 
+/// Where a copy of a cookie store is read from: a staged, locked copy on
+/// Unix, a plain temporary directory elsewhere.
+#[cfg(unix)]
+type StoreCopy = super::Staging;
+#[cfg(not(unix))]
+type StoreCopy = tempfile::TempDir;
+
 #[derive(Clone)]
 pub(crate) struct Source {
     candidate: Candidate,
@@ -77,15 +84,24 @@ impl Source {
     pub(crate) fn sites(&self) -> Result<HashSet<String>, String> {
         self.open()?;
         let (_copy, connection) = self.store_copy()?;
-        let query = match self.candidate.family {
-            Family::Chromium => "SELECT DISTINCT host_key FROM cookies",
-            Family::Firefox => "SELECT DISTINCT host FROM moz_cookies",
+        // Only sites a read would give something for: a session cookie, or
+        // one not yet expired. A site whose cookies have all expired is not
+        // offered, since the read would leave every one of them behind.
+        let (query, now) = match self.candidate.family {
+            Family::Chromium => (
+                "SELECT DISTINCT host_key FROM cookies WHERE is_persistent = 0 OR expires_utc > ?1",
+                chromium_now(),
+            ),
+            Family::Firefox => (
+                "SELECT DISTINCT host FROM moz_cookies WHERE expiry <= 0 OR expiry > ?1",
+                unix_now(),
+            ),
         };
         let mut query = connection
             .prepare(query)
             .map_err(|_| "Could not read cookie sites.")?;
         let rows = query
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([now], |row| row.get::<_, String>(0))
             .map_err(|_| "Could not read cookie sites.")?;
         let mut sites = HashSet::new();
         for host in rows {
@@ -142,7 +158,9 @@ impl Source {
 
     /// The profile's cookie store copied aside, with its write-ahead log,
     /// and opened read-only: SQLite never takes a lock on the live profile.
-    fn store_copy(&self) -> Result<(tempfile::TempDir, rusqlite::Connection), String> {
+    /// On Unix the copy is staged like a read's, so one left by a desk that
+    /// stopped part way is swept too (Firefox's is plaintext).
+    fn store_copy(&self) -> Result<(StoreCopy, rusqlite::Connection), String> {
         let store = match self.candidate.family {
             Family::Chromium => chromium_cookie_store(&self.candidate.root, &self.profile.id),
             Family::Firefox => Some(
@@ -153,6 +171,10 @@ impl Source {
             ),
         }
         .ok_or("No cookie store.")?;
+        #[cfg(unix)]
+        let copy = super::Staging::new(&super::Confinement::Native)
+            .map_err(|_| "Could not stage cookie sites.")?;
+        #[cfg(not(unix))]
         let copy = tempfile::tempdir().map_err(|_| "Could not stage cookie sites.")?;
         let dest = copy.path().join("Cookies");
         std::fs::copy(&store, &dest).map_err(|_| "Could not copy cookie sites.")?;
@@ -178,7 +200,17 @@ impl Source {
         let all = match self.candidate.family {
             Family::Chromium => read_chromium(&self.candidate, &self.profile.id).await,
             Family::Firefox => read_firefox(&self.candidate, &self.profile.id),
-        }.map_err(|_| "Could not read this browser's cookies. Check its access on the desk, then try again.")?;
+        }
+        .map_err(|error| match error {
+            // Worded for the person already: the browser can't be read.
+            ReadError::Unreadable(said) => said,
+            ReadError::Access(_) => {
+                "Could not read this browser's cookies. Check its access on the desk, then try again."
+                    .to_owned()
+            }
+            // The detail may hold paths of the machine: not passed on.
+            ReadError::Failed(_) => "Could not read this browser's cookies. Try again.".to_owned(),
+        })?;
         Ok(for_site(unexpired(all, unix_now()), site))
     }
 }
@@ -244,6 +276,12 @@ pub(crate) fn discover(mut candidates: Vec<Candidate>, gate: &Gate) -> Discovery
         }
     }
     discovery
+}
+
+/// What a share or a card says when the browser has nothing live for the
+/// site: the person is not signed in there in that browser now.
+pub(crate) fn no_current_sign_in(browser: &str, site: &str) -> String {
+    format!("{browser} has no current sign-in for {site}.")
 }
 
 pub(crate) fn registrable(host: &str) -> Option<String> {

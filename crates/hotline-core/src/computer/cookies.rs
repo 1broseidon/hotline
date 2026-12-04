@@ -19,6 +19,21 @@
 //! opened on a port. Firefox keeps its cookies in a plaintext SQLite file, so
 //! it is read directly, no launch.
 //!
+//! Reading a copy means one guard of Chromium's own is switched off for it.
+//! Since Chromium 158, on macOS, a browser opened on any user-data directory
+//! but its default gives that directory a cookie key of its own and deletes
+//! every cookie it cannot decrypt, which is every cookie of a copy
+//! (`KeychainKeyProviderUserDataDirProtection`, kept off in
+//! `DISABLED_FEATURES`). It guards against a program that opens a copied
+//! profile on a debugging port to lift the cookies; any program can pass the
+//! same switch, so keeping it off for our copy adds no exposure: the copy is
+//! the person's user's alone, the instance has no port, and it is asked
+//! only over a pipe only the desk holds. Chromium calls the feature a kill
+//! switch, so it may go; the ignored `reads_a_real_browser` must be run
+//! on each new Chromium major, and if the guard can no longer be switched
+//! off, a read that comes back empty over live cookies says the browser
+//! can't be read rather than that the person has none.
+//!
 //! A profile *copy* is used for two reasons: a second instance cannot open a
 //! profile another process holds the lock on, and the operator's live browser
 //! must not be disturbed. The copy is in a directory only the person's user
@@ -448,6 +463,54 @@ fn unreadable_here(browser: &str) -> String {
     )
 }
 
+/// What the desk says when a browser it can launch gives back none of the
+/// cookies its store holds: the browser would not read the copy, so no site
+/// from it can be offered right now. It does not blame the person's cookies.
+#[cfg(unix)]
+fn unreadable_now(browser: &str) -> String {
+    format!(
+        "Hotline couldn't read {browser}'s cookies, so it can't offer your sessions from it. Sign in on the teammate's browser instead."
+    )
+}
+
+/// Seconds between 1601-01-01 (Chromium's cookie epoch) and 1970-01-01.
+const CHROMIUM_EPOCH_OFFSET: i64 = 11_644_473_600;
+
+/// Now as a Chromium cookie store writes times: microseconds since 1601.
+fn chromium_now() -> i64 {
+    (unix_now() + CHROMIUM_EPOCH_OFFSET).saturating_mul(1_000_000)
+}
+
+/// How many persistent cookies in the staged store have not expired: rows
+/// any working browser would hand back. Counted from the copy, read-only;
+/// no value is read. Zero when the store can't be opened, so an unreadable
+/// file never turns into a refusal of its own.
+#[cfg(unix)]
+fn live_chromium_rows(staging: &Path, profile_id: &str) -> u64 {
+    use rusqlite::OpenFlags;
+    let Some(store) = chromium_cookie_store(staging, profile_id) else {
+        return 0;
+    };
+    let uri = format!(
+        "file:{}?immutable=1",
+        store.to_string_lossy().replace('?', "%3f")
+    );
+    let Ok(connection) = rusqlite::Connection::open_with_flags(
+        &uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    ) else {
+        return 0;
+    };
+    let now = chromium_now();
+    connection
+        .query_row(
+            "SELECT count(*) FROM cookies WHERE is_persistent = 1 AND expires_utc > ?1",
+            [now],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_or(0, |count| u64::try_from(count).unwrap_or(0))
+}
+
 fn access_app_name(executable: &Path) -> String {
     executable
         .ancestors()
@@ -584,8 +647,30 @@ async fn read_all(browser_id: &str, profile_id: &str) -> Result<Vec<Value>, Stri
     let cookies = match candidate.family {
         Family::Chromium => read_chromium(&candidate, profile_id).await,
         Family::Firefox => read_firefox(&candidate, profile_id),
-    }?;
+    }
+    .map_err(String::from)?;
     Ok(unexpired(cookies, unix_now()))
+}
+
+/// Why a browser's cookies could not be read, so each caller can say the
+/// right thing to the person.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReadError {
+    /// The browser could not be read at all: it threw its copy away, or this
+    /// desk cannot read it. Worded for the person, and said as it is.
+    Unreadable(String),
+    /// The host refused the desk the browser's files.
+    Access(String),
+    /// Anything else, with detail for the operator who asked (paths too).
+    Failed(String),
+}
+
+impl From<ReadError> for String {
+    fn from(error: ReadError) -> String {
+        match error {
+            ReadError::Unreadable(said) | ReadError::Access(said) | ReadError::Failed(said) => said,
+        }
+    }
 }
 
 /// Only what the browser would still send. A cookie past its expiry is one
@@ -728,8 +813,8 @@ fn sites(cookies: &[Value]) -> Vec<CookieSite> {
 // ---- Chromium: ask the browser for its own cookies over CDP ---------------
 
 #[cfg(not(unix))]
-async fn read_chromium(candidate: &Candidate, _profile_id: &str) -> Result<Vec<Value>, String> {
-    Err(unreadable_here(candidate.name))
+async fn read_chromium(candidate: &Candidate, _profile_id: &str) -> Result<Vec<Value>, ReadError> {
+    Err(ReadError::Unreadable(unreadable_here(candidate.name)))
 }
 
 /// What one launch of the throwaway instance adds to the shipped one. Only
@@ -748,7 +833,7 @@ const SHIPPED: Launch<'static> = Launch {
 };
 
 #[cfg(unix)]
-async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, String> {
+async fn read_chromium(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, ReadError> {
     read_chromium_with(candidate, profile_id, &SHIPPED).await
 }
 
@@ -761,16 +846,34 @@ async fn read_chromium_with(
     candidate: &Candidate,
     profile_id: &str,
     launch: &Launch<'_>,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<Value>, ReadError> {
     let binary = candidate
         .first_binary()
-        .ok_or_else(|| format!("{} is not installed on this machine.", candidate.name))?
+        .ok_or_else(|| {
+            ReadError::Failed(format!(
+                "{} is not installed on this machine.",
+                candidate.name
+            ))
+        })?
         .to_path_buf();
-    if chromium_cookie_store(&candidate.root, profile_id).is_none() {
-        return Err(format!("{} has no profile {profile_id:?}.", candidate.name));
+    if candidate.refused() {
+        return Err(ReadError::Access(access_notice(candidate.name, None)));
     }
-    let staging = Staging::new(&candidate.confinement)?;
+    if chromium_cookie_store(&candidate.root, profile_id).is_none() {
+        return Err(ReadError::Failed(format!(
+            "{} has no profile {profile_id:?}.",
+            candidate.name
+        )));
+    }
+    // A copy a desk left when it stopped mid-read goes before another is made.
+    let base = staging_base(&candidate.confinement);
+    sweep_within(SWEEP_DEADLINE, move || {
+        sweep_in(&base, std::time::SystemTime::now());
+    })
+    .await;
+    let staging = Staging::new(&candidate.confinement).map_err(ReadError::Failed)?;
     copy_chromium_profile(&candidate.root, profile_id, staging.path())?;
+    let live_rows = live_chromium_rows(staging.path(), profile_id);
 
     let mut command = Command::new(&binary);
     command
@@ -781,8 +884,9 @@ async fn read_chromium_with(
         // Its own process group, so its helpers can be stopped with it.
         .process_group(0)
         .kill_on_drop(true);
-    let (mut child, mut pipe) = devtools::spawn(&mut command)
-        .map_err(|error| format!("Could not launch {}: {error}", candidate.name))?;
+    let (mut child, mut pipe) = devtools::spawn(&mut command).map_err(|error| {
+        ReadError::Failed(format!("Could not launch {}: {error}", candidate.name))
+    })?;
     // Declared after `child`, so that if this read is dropped part way the
     // group is killed while the browser is still unreaped.
     let mut launched = Launched {
@@ -797,11 +901,18 @@ async fn read_chromium_with(
     // The staging copy goes here regardless of the outcome.
     drop(launched);
     match result {
-        Ok(cookies) => cookies,
-        Err(_) => Err(format!(
+        // The store held cookies that had not expired, yet the browser gave
+        // none back: it threw them away rather than read them, as Chromium
+        // does with cookies it cannot decrypt. That is this browser refusing
+        // the copy, not the person being signed out, and it is said so.
+        Ok(Ok(cookies)) if cookies.is_empty() && live_rows > 0 => {
+            Err(ReadError::Unreadable(unreadable_now(candidate.name)))
+        }
+        Ok(cookies) => cookies.map_err(ReadError::Failed),
+        Err(_) => Err(ReadError::Failed(format!(
             "{} did not answer for its cookies in time.",
             candidate.name
-        )),
+        ))),
     }
 }
 
@@ -853,6 +964,28 @@ impl Drop for Launched {
     }
 }
 
+/// Features switched off in the throwaway instance, as ONE switch: Chromium
+/// honours only the last `--disable-features` it is given.
+///
+/// `KeychainKeyProviderUserDataDirProtection` (Chromium 158+, macOS only,
+/// on by default) gives any user-data directory other than the browser's
+/// default its own cookie key: the Keychain password salted `pepper`, tag
+/// `v11`, with the usual `v10` key registered as unavailable. Our staged copy
+/// is such a directory, so every `v10` cookie in it fails to decrypt and the
+/// cookie store deletes it on load (`LoadCookiesForDomains` drops the whole
+/// eTLD+1 group on a decrypt failure), and the read comes back empty for every
+/// site. Off, the copy decrypts with the same key the person's own browser
+/// uses. Unknown feature names are ignored, so it is harmless on Linux and on
+/// a Chromium older than 158.
+#[cfg(unix)]
+const DISABLED_FEATURES: &str =
+    "--disable-features=Translate,KeychainKeyProviderUserDataDirProtection";
+
+/// Every host name fails to resolve in the throwaway instance, so it opens no
+/// connection while it holds the person's decrypted jar.
+#[cfg(unix)]
+const NO_NETWORK: &str = "--host-resolver-rules=MAP * ~NOTFOUND";
+
 /// How the throwaway instance is launched: headless on the staged copy, with
 /// DevTools on the pipe only. No `--remote-debugging-port`, so nothing on the
 /// machine can connect to it, and so no `--remote-allow-origins` either.
@@ -873,7 +1006,12 @@ fn chromium_args(staging: &Path, profile_id: &str) -> Vec<std::ffi::OsString> {
             "--disable-gpu",
             "--disable-sync",
             "--disable-background-networking",
-            "--disable-features=Translate",
+            // No name resolves, so the instance holding the decrypted jar
+            // reaches no network at all: Brave's updater, component and
+            // usage-ping requests went out despite the switch above. The jar
+            // is read from the store and needs none.
+            NO_NETWORK,
+            DISABLED_FEATURES,
             "--no-sandbox",
             "about:blank",
         ]
@@ -887,17 +1025,23 @@ fn chromium_args(staging: &Path, profile_id: &str) -> Vec<std::ffi::OsString> {
 /// store and preferences. Caches and history are left behind, so the copy is
 /// small and quick.
 #[cfg(unix)]
-fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Result<(), String> {
-    let map = |from: PathBuf, to: PathBuf| -> Result<(), String> {
+fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Result<(), ReadError> {
+    let map = |from: PathBuf, to: PathBuf| -> Result<(), ReadError> {
         if !from.exists() {
             return Ok(());
         }
         if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| ReadError::Failed(error.to_string()))?;
         }
-        std::fs::copy(&from, &to)
-            .map(|_| ())
-            .map_err(|error| format!("Could not stage {}: {error}", from.display()))
+        std::fs::copy(&from, &to).map(|_| ()).map_err(|error| {
+            let said = format!("Could not stage {}: {error}", from.display());
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                ReadError::Access(said)
+            } else {
+                ReadError::Failed(said)
+            }
+        })
     };
     map(root.join("Local State"), staging.join("Local State"))?;
     let dir = root.join(profile_id);
@@ -908,7 +1052,42 @@ fn copy_chromium_profile(root: &Path, profile_id: &str, staging: &Path) -> Resul
         dest.join("Network").join("Cookies"),
     )?;
     map(dir.join("Preferences"), dest.join("Preferences"))?;
+    keep_last_sessions_cookies(&dest.join("Preferences"));
     Ok(())
+}
+
+/// Marks the STAGED copy's preferences as from a session that did not end,
+/// so the browser keeps last session's session cookies, as it does after a
+/// crash, instead of dropping them on start: a site signed in with session
+/// cookies only (Apple's are) reads empty from a browser that was quit.
+/// Chromium keeps them when `profile.exit_type` is "Crashed" or the person's
+/// startup setting restores the last session
+/// (`ProfileImpl::ShouldRestoreOldSessionCookies`). The startup setting is a
+/// tracked preference, reset on load when edited, so it is not touched;
+/// `exit_type` is not tracked. A copy taken while the browser runs already
+/// says "Crashed". The person's own file is never written; a copy that is not
+/// a JSON object is left as it is.
+///
+/// Done every time, not only for a browser that was quit: "Crashed" also puts
+/// the launch on Chromium's after-a-crash path, which opens the command
+/// line's tabs only (`about:blank`), so the person's pinned tabs, which a
+/// normal start appends, are not opened in the copy either.
+#[cfg(unix)]
+fn keep_last_sessions_cookies(staged: &Path) {
+    let Ok(text) = std::fs::read(staged) else {
+        return;
+    };
+    let Ok(Value::Object(mut preferences)) = serde_json::from_slice::<Value>(&text) else {
+        return;
+    };
+    let profile = preferences.entry("profile").or_insert_with(|| json!({}));
+    let Some(profile) = profile.as_object_mut() else {
+        return;
+    };
+    profile.insert("exit_type".into(), json!("Crashed"));
+    if let Ok(text) = serde_json::to_vec(&Value::Object(preferences)) {
+        std::fs::write(staged, text).ok();
+    }
 }
 
 /// Ask the browser for its whole cookie jar over the pipe. The browser has
@@ -928,33 +1107,67 @@ async fn all_cookies(pipe: &mut devtools::Pipe) -> Result<Vec<Value>, String> {
         .unwrap_or_default())
 }
 
-/// A temporary user-data directory for the throwaway instance, placed where
-/// the browser's confinement allows it to be opened, and removed on drop. It
-/// is made 0700 in the one call that creates it, under a name no one can
-/// guess, so no other user ever sees into it, not even for a moment.
+/// What every staged copy's directory is named from, wherever it is made.
+#[cfg(unix)]
+const STAGING_PREFIX: &str = "hotline-cookie-";
+
+/// The file in a staged copy that the desk making it holds an exclusive lock
+/// on for as long as the copy is in use. The kernel lets go of the lock when
+/// that desk's process ends, however it ends, so a copy whose lock can be
+/// taken is one no running desk is using.
+#[cfg(unix)]
+const STAGING_LOCK: &str = "hotline-staging.lock";
+
+/// A lock file younger than this may belong to a desk that has made it and
+/// not yet taken the lock, so the sweep leaves it alone.
+#[cfg(unix)]
+const LOCK_GRACE: Duration = Duration::from_secs(30);
+
+/// A copy with no lock file was made by a desk from before the lock (an
+/// older Hotline running beside this one). Such a desk uses a copy for one
+/// read at most, its deadline and the removal after it, so one untouched for
+/// this long is left over.
+#[cfg(unix)]
+const UNLOCKED_STALE: Duration = Duration::from_mins(10);
+
+/// A temporary directory for a copy of a browser's cookie store: the
+/// throwaway instance's user-data directory, or the copy the site list is
+/// read from. It is placed where the browser's confinement allows it to be
+/// opened, and removed on drop. It is made 0700 in the one call that creates
+/// it, under a name no one can guess, so no other user ever sees into it, not
+/// even for a moment. The desk holds [`STAGING_LOCK`] in it while it lives,
+/// so [`sweep_staging`] can tell a copy in use from one left by a desk that
+/// died part way.
 #[cfg(unix)]
 struct Staging {
+    // Declared first, so the copy is removed before the lock is let go.
     dir: tempfile::TempDir,
+    _lock: std::fs::File,
 }
 
 #[cfg(unix)]
 impl Staging {
     fn new(confinement: &Confinement) -> Result<Staging, String> {
+        Staging::new_in(&staging_base(confinement))
+    }
+
+    fn new_in(base: &Path) -> Result<Staging, String> {
         use std::os::unix::fs::PermissionsExt;
-        let base = match confinement {
-            Confinement::Native => std::env::temp_dir(),
-            // A snap can only open a profile under its own writable home.
-            #[cfg(target_os = "linux")]
-            Confinement::Snap(name) => home().join("snap").join(name).join("common"),
-        };
-        std::fs::create_dir_all(&base)
-            .map_err(|error| format!("Could not make a staging directory: {error}"))?;
+        let failed = |error: std::io::Error| format!("Could not make a staging directory: {error}");
+        std::fs::create_dir_all(base).map_err(failed)?;
         let dir = tempfile::Builder::new()
-            .prefix("hotline-cookie-")
+            .prefix(STAGING_PREFIX)
             .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir_in(&base)
-            .map_err(|error| format!("Could not make a staging directory: {error}"))?;
-        Ok(Staging { dir })
+            .tempdir_in(base)
+            .map_err(failed)?;
+        let lock = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join(STAGING_LOCK))
+            .map_err(failed)?;
+        lock.try_lock()
+            .map_err(|error| failed(std::io::Error::other(error.to_string())))?;
+        Ok(Staging { dir, _lock: lock })
     }
 
     fn path(&self) -> &Path {
@@ -962,14 +1175,153 @@ impl Staging {
     }
 }
 
+/// Where a browser's staged copies are made.
+#[cfg(unix)]
+fn staging_base(confinement: &Confinement) -> PathBuf {
+    match confinement {
+        Confinement::Native => std::env::temp_dir(),
+        // A snap can only open a profile under its own writable home.
+        #[cfg(target_os = "linux")]
+        Confinement::Snap(name) => home().join("snap").join(name).join("common"),
+    }
+}
+
+/// Removes the staged copies of the person's cookies that no running desk is
+/// using: those left behind when a desk was quit, restarted or killed while
+/// it read a browser. The read cleans up after itself however it ends, but a
+/// process that exits mid-read runs none of that, and its copy would stay on
+/// disk for good. Run when the desk starts and before each read.
+///
+/// Another desk running beside this one (the dev window and the installed
+/// app) is told apart by the lock, not by name or process id: each copy's
+/// lock is held by the desk using it until it is done or dead, so a copy in
+/// another desk's read is never taken. Only this user's directories with the
+/// staging prefix are looked at, and nothing is followed through a link.
+#[cfg(unix)]
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "a room under test sweeps no folder of the host")
+)]
+pub(crate) fn sweep_staging() {
+    let mut bases = vec![staging_base(&Confinement::Native)];
+    for candidate in candidates() {
+        let base = staging_base(&candidate.confinement);
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    let now = std::time::SystemTime::now();
+    for base in bases {
+        sweep_in(&base, now);
+    }
+}
+
+/// How long a read waits for the sweep before it: one that takes longer is
+/// skipped, and the read goes on.
+#[cfg(unix)]
+const SWEEP_DEADLINE: Duration = Duration::from_secs(2);
+
+/// Runs `sweep` on a thread of its own and waits at most `deadline` for it.
+/// A sweep that is stuck (a folder that will not answer) is left to finish
+/// on its own; it holds neither the read nor a thread of the runtime's.
+#[cfg(unix)]
+async fn sweep_within(deadline: Duration, sweep: impl FnOnce() + Send + 'static) {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        sweep();
+        done.send(()).ok();
+    });
+    tokio::time::timeout(deadline, finished).await.ok();
+}
+
+/// [`sweep_staging`] over one folder, as at `now`. Returns how many copies
+/// it removed.
+#[cfg(unix)]
+fn sweep_in(base: &Path, now: std::time::SystemTime) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return 0;
+    };
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.uid() != me {
+            continue;
+        }
+        // The lock, when there is one, is held until the copy is gone.
+        if let Some(_held) = abandoned(&path, &meta, now)
+            && std::fs::remove_dir_all(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Whether a staged copy is left over, and if so its lock, held until it is
+/// removed. Nothing is claimed that a running desk might still use.
+#[cfg(unix)]
+fn abandoned(
+    dir: &Path,
+    meta: &std::fs::Metadata,
+    now: std::time::SystemTime,
+) -> Option<Option<std::fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let older_than = |modified: std::io::Result<std::time::SystemTime>, age: Duration| {
+        modified
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|since| since > age)
+    };
+    // Not followed through a link, and not waited on: a FIFO planted under
+    // the lock's name would hold the open until something wrote to it.
+    match std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(STAGING_LOCK))
+    {
+        Ok(lock) => {
+            // A desk's lock is a plain file; anything else is not judged.
+            let Ok(lock_meta) = lock.metadata() else {
+                return None;
+            };
+            let made = lock_meta.modified();
+            (lock_meta.is_file() && older_than(made, LOCK_GRACE) && lock.try_lock().is_ok())
+                .then_some(Some(lock))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            older_than(meta.modified(), UNLOCKED_STALE).then_some(None)
+        }
+        Err(_) => None,
+    }
+}
+
 // ---- Firefox: read the plaintext cookie store -----------------------------
 
-fn read_firefox(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, String> {
+fn read_firefox(candidate: &Candidate, profile_id: &str) -> Result<Vec<Value>, ReadError> {
+    if candidate.refused() {
+        return Err(ReadError::Access(access_notice(candidate.name, None)));
+    }
     let store = candidate.root.join(profile_id).join("cookies.sqlite");
     if !store.exists() {
-        return Err(format!("{} has no profile {profile_id:?}.", candidate.name));
+        return Err(ReadError::Failed(format!(
+            "{} has no profile {profile_id:?}.",
+            candidate.name
+        )));
     }
-    firefox_cookies(&store)
+    firefox_cookies(&store).map_err(ReadError::Failed)
 }
 
 /// Read `moz_cookies` and map each row to the same CDP cookie shape the
@@ -1247,7 +1599,12 @@ mod tests {
     /// Proves the shipped path against a real browser on the host: launch it
     /// headless on a copy of its profile and read its own cookies over CDP.
     /// Ignored by default because it needs a browser installed and signed in;
-    /// run with `HOTLINE_COOKIE_TEST_BROWSER=chrome … -- --ignored --nocapture`.
+    /// run with `HOTLINE_COOKIE_TEST_BROWSER=chrome … -- --ignored --nocapture`,
+    /// and `HOTLINE_COOKIE_TEST_SITES=apple.com,github.com` for those sites'
+    /// counts. It prints counts and site names only, never a value. Run it on
+    /// each new Chromium major (Chrome, Brave, Edge): a guard of Chromium's
+    /// own turned off for the copy (see [`DISABLED_FEATURES`]) can be renamed
+    /// or removed, and then this reads 0 cookies or fails as unreadable.
     #[tokio::test]
     #[ignore = "needs a real browser on the host"]
     async fn reads_a_real_browser() {
@@ -1274,6 +1631,35 @@ mod tests {
             !sites.is_empty(),
             "no cookies read from {browser}/{profile}"
         );
+        let wanted = std::env::var("HOTLINE_COOKIE_TEST_SITES").unwrap_or_default();
+        if wanted.is_empty() {
+            return;
+        }
+        let cookies = read_all(&browser, &profile).await.expect("read");
+        for site in wanted
+            .split(',')
+            .map(str::trim)
+            .filter(|site| !site.is_empty())
+        {
+            let of_site: Vec<&Value> = cookies
+                .iter()
+                .filter(|cookie| {
+                    cookie["domain"]
+                        .as_str()
+                        .and_then(lending::registrable)
+                        .as_deref()
+                        == Some(site)
+                })
+                .collect();
+            let session = of_site
+                .iter()
+                .filter(|cookie| cookie["session"] == true)
+                .count();
+            eprintln!(
+                "{browser}/{profile} {site}: {} cookies, {session} of them session",
+                of_site.len()
+            );
+        }
     }
 
     /// A stand-in Chromium for the launch: a script that writes its
@@ -1364,6 +1750,345 @@ mod tests {
         assert_eq!(request["method"], "Storage.getCookies");
     }
 
+    /// Chromium 158+ on macOS gives a non-default user-data directory its own
+    /// cookie key unless `KeychainKeyProviderUserDataDirProtection` is off,
+    /// and deletes every cookie of the staged copy on load. It is switched off
+    /// in the one `--disable-features` the browser honours (the last one).
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_keeps_the_browsers_own_cookie_key() {
+        let arguments: Vec<String> = chromium_args(Path::new("/staging"), "Default")
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        let disabled: Vec<&String> = arguments
+            .iter()
+            .filter(|arg| arg.starts_with("--disable-features="))
+            .collect();
+        assert_eq!(disabled.len(), 1, "{arguments:?}");
+        let features: Vec<&str> = disabled[0]["--disable-features=".len()..]
+            .split(',')
+            .collect();
+        assert!(
+            features.contains(&"KeychainKeyProviderUserDataDirProtection"),
+            "{features:?}"
+        );
+        assert!(features.contains(&"Translate"), "{features:?}");
+    }
+
+    /// A Chromium cookie store holding one cookie for `example.com` that
+    /// expires at `expires` (seconds since 1970), as SQLite.
+    #[cfg(unix)]
+    fn chromium_store(path: &Path, expires: i64) {
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE cookies (host_key TEXT, name TEXT, is_persistent INTEGER, expires_utc INTEGER);",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO cookies VALUES ('.example.com', 'sid', 1, ?1)",
+                [(expires + CHROMIUM_EPOCH_OFFSET) * 1_000_000],
+            )
+            .unwrap();
+    }
+
+    /// When the store holds unexpired cookies and the browser gives none
+    /// back, the browser threw them away: the read says the browser couldn't
+    /// be read, not that the person has no cookies. A store whose cookies
+    /// have all expired still reads as empty.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_empty_answer_over_live_cookies_says_the_browser_could_not_be_read() {
+        for (expires, refused) in [(unix_now() + 3600, true), (unix_now() - 3600, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("profile");
+            std::fs::create_dir_all(root.join("Default")).unwrap();
+            chromium_store(&root.join("Default").join("Cookies"), expires);
+            let fake = FakeChromium::new(dir.path(), &json!({"id": 1, "result": {"cookies": []}}));
+            let candidate = Candidate {
+                binaries: vec![fake.binary.clone()],
+                ..installed(Family::Chromium, &root)
+            };
+
+            let read = read_chromium(&candidate, "Default").await;
+
+            if refused {
+                assert_eq!(
+                    read,
+                    Err(ReadError::Unreadable(unreadable_now("Test Browser")))
+                );
+            } else {
+                assert_eq!(read, Ok(Vec::new()));
+            }
+        }
+    }
+
+    /// The instance holding the decrypted jar reaches no network: every
+    /// name fails to resolve. `--disable-background-networking` alone did not
+    /// stop Brave's updater, component and usage-ping requests.
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_is_read_with_no_name_resolving() {
+        let arguments: Vec<String> = chromium_args(Path::new("/staging"), "Default")
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        let rules: Vec<&String> = arguments
+            .iter()
+            .filter(|arg| arg.starts_with("--host-resolver-rules="))
+            .collect();
+        assert_eq!(rules, ["--host-resolver-rules=MAP * ~NOTFOUND"]);
+        assert!(!arguments.iter().any(|arg| arg.starts_with("--proxy")));
+    }
+
+    /// A browser that was quit wrote `exit_type: Normal`, and would drop
+    /// last session's session cookies on start. The staged copy says
+    /// "Crashed" so they are kept; every other preference stays as it was,
+    /// and the person's own file is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn the_staged_copy_keeps_last_sessions_session_cookies() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("Default");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("Cookies"), b"x").unwrap();
+        let theirs = json!({
+            "profile": {"exit_type": "Normal", "name": "Person 1"},
+            "session": {"restore_on_startup": 5},
+        })
+        .to_string();
+        std::fs::write(live.join("Preferences"), &theirs).unwrap();
+        let staging = tempfile::tempdir().unwrap();
+
+        copy_chromium_profile(root.path(), "Default", staging.path()).unwrap();
+
+        let staged: Value = serde_json::from_slice(
+            &std::fs::read(staging.path().join("Default").join("Preferences")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(staged["profile"]["exit_type"], "Crashed");
+        assert_eq!(staged["profile"]["name"], "Person 1");
+        assert_eq!(staged["session"]["restore_on_startup"], 5);
+        assert_eq!(
+            std::fs::read_to_string(live.join("Preferences")).unwrap(),
+            theirs
+        );
+
+        // No profile section yet: one is made. Not an object: left alone.
+        for (written, expected) in [
+            ("{}", Some(json!({"profile": {"exit_type": "Crashed"}}))),
+            ("[1]", None),
+            ("not json", None),
+        ] {
+            std::fs::write(live.join("Preferences"), written).unwrap();
+            let staging = tempfile::tempdir().unwrap();
+            copy_chromium_profile(root.path(), "Default", staging.path()).unwrap();
+            let staged = std::fs::read(staging.path().join("Default").join("Preferences")).unwrap();
+            match expected {
+                Some(expected) => {
+                    assert_eq!(serde_json::from_slice::<Value>(&staged).unwrap(), expected);
+                }
+                None => assert_eq!(staged, written.as_bytes()),
+            }
+        }
+    }
+
+    /// The sweep takes a staged copy only once no running desk can be using
+    /// it: never one whose lock is held, never a lock file made a moment ago
+    /// whose desk has yet to take it, never a copy from a desk without the
+    /// lock while it could still be mid-read, never anything but this
+    /// prefix, and never through a link.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_takes_only_copies_no_running_desk_holds() {
+        let base = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        let mine = Staging::new_in(base.path()).unwrap();
+        let fresh = base.path().join("hotline-cookie-fresh");
+        std::fs::create_dir(&fresh).unwrap();
+        std::fs::write(fresh.join(STAGING_LOCK), b"").unwrap();
+        let unlocked = base.path().join("hotline-cookie-older-desk");
+        std::fs::create_dir(&unlocked).unwrap();
+        std::fs::write(unlocked.join("Cookies"), b"x").unwrap();
+        let unrelated = base.path().join("unrelated");
+        std::fs::create_dir(&unrelated).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(STAGING_LOCK), b"").unwrap();
+        let link = base.path().join("hotline-cookie-link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+
+        assert_eq!(sweep_in(base.path(), now), 0);
+
+        // An hour on, the fresh lock is free and the copy without one has sat
+        // untouched past any read: both go. This desk's copy, the unrelated
+        // folder and the link's target stay.
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(sweep_in(base.path(), later), 2);
+        assert!(!fresh.exists() && !unlocked.exists());
+        assert!(mine.path().join(STAGING_LOCK).exists());
+        assert!(unrelated.exists());
+        assert!(outside.path().join(STAGING_LOCK).exists());
+
+        let gone = mine.path().to_path_buf();
+        drop(mine);
+        assert!(!gone.exists(), "a read's copy goes with it");
+    }
+
+    /// Something planted under the lock's name that is not a plain file (a
+    /// FIFO, whose open would wait for a writer) neither holds the sweep up
+    /// nor is taken for a desk's lock: the sweep goes on at once and leaves
+    /// it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_under_the_locks_name_holds_up_no_sweep() {
+        let base = tempfile::tempdir().unwrap();
+        let planted = base.path().join("hotline-cookie-planted");
+        std::fs::create_dir(&planted).unwrap();
+        let fifo = std::ffi::CString::new(
+            planted
+                .join(STAGING_LOCK)
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        // SAFETY: `fifo` is a NUL-ended path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        let (told, heard) = std::sync::mpsc::channel();
+        let swept = base.path().to_path_buf();
+        std::thread::spawn(move || {
+            told.send(sweep_in(&swept, later)).ok();
+        });
+
+        let removed = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the sweep waited on the FIFO");
+
+        assert_eq!(removed, 0);
+        assert!(planted.exists());
+    }
+
+    /// A sweep before a read that does not finish in its time is left to
+    /// finish on its own, and the read goes on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stuck_sweep_holds_a_read_up_only_for_its_deadline() {
+        let started = std::time::Instant::now();
+
+        sweep_within(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(5));
+        })
+        .await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Why copies were left: a desk that stops mid-read (quit, restarted,
+    /// killed) runs none of the read's own cleanup, so its copy of the
+    /// person's cookie store stays on disk. Its browser is not what holds it:
+    /// the lock is not inherited. While the desk runs, its copy is kept by a
+    /// sweep from any desk, however old; once it is gone, the next sweep takes
+    /// it. The desk here is this test binary, re-run as a child that reads a
+    /// browser which never answers, and killed.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_left_by_a_desk_that_died_mid_read_goes_at_the_next_sweep() {
+        use std::os::unix::process::CommandExt;
+        let base = tempfile::tempdir().unwrap();
+        let pidfile = base.path().join("browser.pid");
+        let mut desk = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "computer::cookies::tests::desk_reading_until_killed",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("TMPDIR", base.path())
+            .env("HOTLINE_TEST_DESK_PIDFILE", &pidfile)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let staged = || -> Vec<PathBuf> {
+            std::fs::read_dir(base.path())
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(STAGING_PREFIX))
+                })
+                .collect()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !(pidfile.exists() && staged().len() == 1) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the desk never launched"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let browser: libc::pid_t = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let copy = staged().remove(0);
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+
+        assert_eq!(sweep_in(base.path(), later), 0, "a running desk's copy");
+
+        desk.kill().unwrap();
+        desk.wait().unwrap();
+        assert!(
+            copy.join("Default").join("Cookies").exists(),
+            "the dead desk's copy is still on disk"
+        );
+        assert_eq!(sweep_in(base.path(), later), 1);
+        assert!(!copy.exists());
+        // SAFETY: `kill` on the stand-in browser this test's desk started.
+        unsafe {
+            libc::kill(browser, libc::SIGKILL);
+        }
+    }
+
+    /// The desk for the test above: only when it is run as that child does
+    /// it read, from a stand-in browser that writes its process id and never
+    /// answers.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "run only as the child of the test above"]
+    async fn desk_reading_until_killed() {
+        let Some(pidfile) = std::env::var_os("HOTLINE_TEST_DESK_PIDFILE") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profile");
+        std::fs::create_dir_all(root.join("Default")).unwrap();
+        std::fs::write(root.join("Default").join("Cookies"), b"x").unwrap();
+        crate::computer::fixtures::write_script(
+            dir.path(),
+            "browser",
+            &format!(
+                "#!/bin/sh\necho $$ > '{}.partial'\nmv '{0}.partial' '{0}'\nexec sleep 30\n",
+                Path::new(&pidfile).display()
+            ),
+        );
+        let candidate = Candidate {
+            binaries: vec![dir.path().join("browser")],
+            ..installed(Family::Chromium, &root)
+        };
+        read_chromium(&candidate, "Default").await.ok();
+    }
+
     /// H-04: the profile copy is private to the person's user from the call
     /// that makes it, and gone once the read is over.
     #[cfg(unix)]
@@ -1401,6 +2126,75 @@ mod tests {
         assert_eq!(candidate.listed().unwrap().blocked, !CHROMIUM_READABLE);
         let discovery = lending::discover(vec![candidate], &lending::Gate::default());
         assert_eq!(discovery.sources.is_empty(), !CHROMIUM_READABLE);
+    }
+
+    /// The shipped read against a real Chromium, on a profile of its own (a
+    /// mock keychain, never the person's): the browser sets a session and a
+    /// persistent cookie and is QUIT cleanly, so its preferences say the
+    /// session ended; the read still gives both back. Run with
+    /// `HOTLINE_COOKIE_PIPE_BROWSER=/path/to/chromium … -- --ignored`.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "needs a Chromium binary on the host"]
+    async fn a_quit_browsers_session_cookies_are_read() {
+        let binary = std::env::var("HOTLINE_COOKIE_PIPE_BROWSER")
+            .expect("HOTLINE_COOKIE_PIPE_BROWSER names a Chromium binary");
+        let profile = tempfile::tempdir().unwrap();
+        let mut command = Command::new(&binary);
+        command
+            .args(chromium_args(profile.path(), "Default"))
+            .arg("--use-mock-keychain")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let (mut child, mut pipe) = devtools::spawn(&mut command).unwrap();
+        let set = pipe
+            .call(
+                "Storage.setCookies",
+                json!({"cookies": [
+                    {"name": "session-probe", "value": "s", "domain": "example.test", "path": "/"},
+                    {"name": "kept-probe", "value": "k", "domain": "example.test", "path": "/",
+                     "expires": unix_now() + 3600},
+                ]}),
+            )
+            .await
+            .unwrap();
+        assert!(set.is_ok(), "{set:?}");
+        pipe.call("Browser.close", json!({})).await.ok();
+        tokio::time::timeout(LAUNCH_DEADLINE, child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        let preferences: Value = serde_json::from_slice(
+            &std::fs::read(profile.path().join("Default").join("Preferences")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            preferences["profile"]["exit_type"], "Normal",
+            "quit cleanly"
+        );
+
+        let candidate = Candidate {
+            binaries: vec![PathBuf::from(&binary)],
+            ..installed(Family::Chromium, profile.path())
+        };
+        let cookies = read_chromium_with(
+            &candidate,
+            "Default",
+            &Launch {
+                extra: &["--use-mock-keychain"],
+                deadline: LAUNCH_DEADLINE,
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut names: Vec<&str> = cookies
+            .iter()
+            .filter_map(|cookie| cookie["name"].as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["kept-probe", "session-probe"]);
     }
 
     /// The pipe against a real Chromium, on an EMPTY profile of its own (a

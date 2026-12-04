@@ -77,6 +77,9 @@ pub(super) struct Pipe {
     frames: Frames,
     ready: VecDeque<Vec<u8>>,
     last_id: u64,
+    /// The last bytes came from reading the descriptor directly, so the next
+    /// read starts there too (see [`Pipe::next_read`]).
+    direct: bool,
 }
 
 /// Spawns `command` with descriptor 3 reading what the desk writes and
@@ -106,6 +109,7 @@ pub(super) fn spawn(command: &mut Command) -> io::Result<(Child, Pipe)> {
         frames: Frames::default(),
         ready: VecDeque::new(),
         last_id: 0,
+        direct: false,
     };
     let child = command.spawn()?;
     // The browser holds its own ends now. Closing ours here means its exit
@@ -253,14 +257,60 @@ impl Pipe {
                 return Ok(Ok(reply.get("result").cloned().unwrap_or(Value::Null)));
             }
             let read = self
-                .answers
-                .read(&mut chunk)
+                .next_read(&mut chunk)
                 .await
                 .map_err(|error| format!("The browser's debugging pipe failed: {error}"))?;
             if read == 0 {
                 return Err("The browser closed its debugging pipe before answering.".into());
             }
             self.ready.extend(self.frames.push(&chunk[..read])?);
+        }
+    }
+
+    /// The next bytes from the browser, 0 at its end. On macOS a FIFO is not
+    /// always woken again while one large blocking write refills it (a
+    /// browser writes a whole jar of a few hundred kilobytes in one call), so
+    /// tokio's edge-triggered wait can sleep on bytes already there. If the
+    /// wait goes quiet, the descriptor is read directly, which sees them,
+    /// and is read directly again until it is empty, so the rest of a large
+    /// answer does not wait out one quiet spell per refill.
+    async fn next_read(&mut self, chunk: &mut [u8]) -> io::Result<usize> {
+        /// How long a quiet wait lasts before the pipe is looked at directly.
+        const NUDGE: std::time::Duration = std::time::Duration::from_millis(50);
+        loop {
+            if !std::mem::take(&mut self.direct) {
+                // `read` is cancel-safe: a timed-out wait has taken nothing.
+                if let Ok(read) = tokio::time::timeout(NUDGE, self.answers.read(chunk)).await {
+                    return read;
+                }
+            }
+            // A read straight from the descriptor never waits, so without
+            // this a browser that keeps writing would keep the read from ever
+            // handing the runtime back, and the deadline around it would not
+            // be looked at until the pipe happened to be empty.
+            tokio::task::yield_now().await;
+            // SAFETY: `read` on the desk's own end of the answers pipe, into
+            // a buffer of `chunk.len()` bytes this function holds mutably.
+            // The end is non-blocking, so this never waits.
+            let read = unsafe {
+                libc::read(
+                    self.answers.as_raw_fd(),
+                    chunk.as_mut_ptr().cast(),
+                    chunk.len(),
+                )
+            };
+            if let Ok(read) = usize::try_from(read) {
+                self.direct = read > 0;
+                return Ok(read);
+            }
+            let error = io::Error::last_os_error();
+            // Nothing there yet, or a signal came first: look again.
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) {
+                return Err(error);
+            }
         }
     }
 }
@@ -364,6 +414,89 @@ mod tests {
         assert_eq!(
             refused.as_deref(),
             Some("The browser's answer was too large.")
+        );
+    }
+
+    /// A real child answering far more than one pipe buffer holds in ONE
+    /// blocking write, after a pause, as a browser answers with a signed-in
+    /// jar (a few hundred kilobytes), is read whole and in time. On macOS the
+    /// FIFO raised no new wake-up as that write refilled it, and the read
+    /// slept until the deadline.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Unix only: no console window to keep off"
+    )]
+    #[tokio::test]
+    async fn an_answer_larger_than_a_pipe_buffer_arrives_whole() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(
+                "sleep 1; /usr/bin/perl -e 'open(my $w, \">&=\", 4) or die; \
+                 my $m = q({\"id\":1,\"result\":{\"s\":\") . (q(x) x 1000000) . q(\"}}) . chr(0); \
+                 my $n = syswrite($w, $m); die \"short\" unless $n == length $m'; exec sleep 30",
+            )
+            .kill_on_drop(true);
+        let (_child, mut pipe) = spawn(&mut command).unwrap();
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            pipe.call("Storage.getCookies", json!({})),
+        )
+        .await
+        .expect("the answer arrived in time")
+        .unwrap()
+        .unwrap();
+        assert_eq!(answer["s"].as_str().map(str::len), Some(1_000_000));
+    }
+
+    /// A browser that never stops writing (small frames, none the answer)
+    /// still meets the read's deadline: reading straight from the pipe while
+    /// bytes keep coming must hand the runtime back each time, or the
+    /// deadline around the read is never looked at. The deadline is 2 s; it
+    /// must fire within 3. The runtime is on a thread of its own, watched
+    /// from this one, so a read that pins it fails the test rather than
+    /// hanging it.
+    #[test]
+    fn a_browser_that_never_stops_writing_still_meets_the_deadline() {
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Unix only: no console window to keep off"
+                )]
+                let mut command = Command::new("/usr/bin/perl");
+                command
+                    .arg("-e")
+                    .arg(
+                        r#"open(my $w, ">&=", 4) or die; my $m = (qq({"method":"x"}\0) x 400000); while (1) { syswrite($w, $m) or exit }"#,
+                    )
+                    .kill_on_drop(true);
+                let (_child, mut pipe) = spawn(&mut command).unwrap();
+                let started = std::time::Instant::now();
+                let read = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    pipe.call("Storage.getCookies", json!({})),
+                )
+                .await;
+                told.send((read.is_err(), started.elapsed())).ok();
+            });
+        });
+
+        let (timed_out, after) = heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the read pinned the runtime past its deadline");
+
+        assert!(timed_out, "the flood never answers, so the deadline fires");
+        eprintln!("the 2 s deadline fired after {after:?}");
+        assert!(
+            after < std::time::Duration::from_secs(3),
+            "the 2 s deadline fired after {after:?}"
         );
     }
 }

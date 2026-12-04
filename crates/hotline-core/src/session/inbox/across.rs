@@ -909,9 +909,10 @@ impl Room {
     // -----------------------------------------------------------------
 
     /// Turns taking items from `desk_id`'s teammates off or on. Off takes
-    /// their cards down; what is held stays held, and every Always stays.
-    /// An item at the door is settled before the switch moves, so none
-    /// checked before it lands after it.
+    /// their cards down; what is held stays held, and every Always stays. On
+    /// wakes what is held, so its cards are back at once. An item at the
+    /// door is settled before the switch moves, so none checked before it
+    /// lands after it.
     pub(crate) async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
         {
             let _door = self.linked_door.lock().await;
@@ -921,7 +922,9 @@ impl Room {
                 changed
             })?;
         }
-        if !on {
+        if on {
+            self.linked_wake.notify_waiters();
+        } else {
             self.settle_desk_collaboration(desk_id);
         }
         Ok(())

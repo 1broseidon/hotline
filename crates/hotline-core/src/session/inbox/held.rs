@@ -43,6 +43,16 @@ const RAISE_AGAIN_AFTER: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(1)
 };
 
+/// How long a held item from a linked desk waits without a card, messages
+/// from that desk being off or its cards all up, before it asks again by
+/// itself. The switch turned on, or one of that desk's items answered,
+/// wakes it sooner; this is only the floor for a wake it missed.
+const WAIT_ON_DESK: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
 /// Where one item a send made stands when its result is written.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::session) enum Landed {
@@ -232,6 +242,13 @@ impl Room {
                         .to_string()
                         .into());
                 }
+                #[cfg(test)]
+                room.held_tries
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Listening before asking, so a wake while it asks is heard.
+                let woken = room.linked_wake.notified();
+                tokio::pin!(woken);
+                woken.as_mut().enable();
                 let attempt = async {
                     let caller = room.participant(&item.from)?;
                     let target = room.persona(&item.to)?;
@@ -252,12 +269,22 @@ impl Room {
                 }
                 .await;
                 match attempt {
+                    Err(refused) if refused.until_woken => {
+                        tokio::select! {
+                            () = tokio::time::sleep(WAIT_ON_DESK) => {}
+                            () = &mut woken => {}
+                        }
+                    }
                     Err(refused) if refused.again => tokio::time::sleep(RAISE_AGAIN_AFTER).await,
                     decided => break decided,
                 }
             };
             let landed = room.consent_decided(&item, decided);
             lock(&room.held_awaited).remove(&item.id);
+            // One card fewer from that desk: what waits for one asks again.
+            if crate::linked::is_linked(&item.from) {
+                room.linked_wake.notify_waiters();
+            }
             let _ = tell.send(landed);
         });
         told

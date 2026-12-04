@@ -474,3 +474,34 @@ async fn an_item_let_in_on_a_desk_that_never_returns_stays_open_here() {
         "no word notice"
     );
 }
+
+// ---------------------------------------------------------------------------
+// F7: a held item from a paused desk waits for the switch
+// ---------------------------------------------------------------------------
+
+/// While the person takes nothing from a desk, an item held from it waits
+/// for their switch rather than trying again every second, and its card is
+/// back at once when they turn messages on.
+#[tokio::test]
+async fn a_held_item_from_a_paused_desk_waits_for_the_switch_not_a_clock() {
+    let (laptop, grizzly) = pair("paused-wait");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held")
+        .await
+        .unwrap();
+    until("its card", || cards(&grizzly, "lou").len() == 1).await;
+    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    until("its card is down", || cards(&grizzly, "lou").is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let before = grizzly.held_tries.load(std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let tries = grizzly.held_tries.load(std::sync::atomic::Ordering::SeqCst) - before;
+    assert!(tries <= 2, "{tries} tries in 600 ms while messages are off");
+    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    assert!(
+        within(Duration::from_millis(500), || cards(&grizzly, "lou").len()
+            == 1)
+        .await,
+        "the card is back when messages are on"
+    );
+}

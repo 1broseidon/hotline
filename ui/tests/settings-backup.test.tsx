@@ -251,7 +251,7 @@ describe("Settings › Backup", () => {
 
 	test("the page says a backup is not encrypted and that files go in as they are", async () => {
 		await mount();
-		expect(container.textContent).toContain("Not encrypted · no secrets");
+		expect(container.textContent).toContain("Not encrypted · no saved keys");
 		expect(button("Docs")).toBeDefined();
 		expect(container.textContent).not.toMatch(/safe to keep|cloud folder/i);
 	});

@@ -135,7 +135,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 	return (
 		<>
 			<FlatGroup title="Back up" where={scope?.desk}>
-				<ListRow title="Back up this desk" detail="Not encrypted · no secrets">
+				<ListRow title="Back up this desk" detail="Not encrypted · no saved keys">
 					<RowKey disabled={busy || restoring !== null} tip="Choose a file" onClick={() => void backUp()}>
 						{busy ? "Backing up…" : "Back up…"}
 					</RowKey>

@@ -328,6 +328,12 @@ impl Room {
                 if !self.still_fetching(item, desk_id) {
                     return Err(Stopped::NotNow);
                 }
+                // What is on disk is not what this fetch counted (let go of
+                // meanwhile, by messages turned off and on again): the next
+                // pass starts from what is there.
+                if std::fs::metadata(&path).map_or(0, |kept| kept.len()) != have {
+                    return Err(Stopped::NotNow);
+                }
                 let wrote =
                     std::fs::create_dir_all(path.parent().unwrap_or(&root)).and_then(|()| {
                         let mut staged = std::fs::OpenOptions::new()

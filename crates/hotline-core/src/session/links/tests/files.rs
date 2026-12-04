@@ -1090,19 +1090,20 @@ async fn a_revoked_always_mid_fetch_sends_the_item_it_let_in_back_to_the_card() 
     );
 }
 
-/// S3. "Take messages" off and on again inside one piece's round trip. Off
-/// lets go of what was fetched; on again, the fetch that was waiting for
-/// its piece carries on from its own count over an emptied file, so the
-/// file comes out short and the item is dropped, not started over. The
-/// size and hash checks hold (nothing wrong lands); the item is lost.
+/// S3 (Shield), C1. "Take messages" off and on again inside one piece's
+/// round trip: off lets go of what was fetched, and the piece that comes
+/// after is not appended to the emptied file; the fetch starts over from
+/// what is on disk and the item lands whole, not dropped.
 #[tokio::test]
-async fn shield_s3_off_and_on_inside_one_piece_drops_the_item_instead_of_starting_over() {
+async fn off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item() {
     let (laptop, grizzly) = pair("shield-s3");
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let fetches = Arc::new(Fetches::default());
     let _channel = open_watching(&laptop, &grizzly, &fetches);
     let gate = fetches.gate(1);
-    send_files(&laptop, "Logs", &[a_file("shield-s3", &big())]).await;
+    let logs = big();
+    let files = [a_file("shield-s3", &logs)];
+    send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
 
     grizzly.take_messages(LAPTOP, false).unwrap();
@@ -1114,21 +1115,16 @@ async fn shield_s3_off_and_on_inside_one_piece_drops_the_item_instead_of_startin
     })
     .await;
     let item = only_item(&grizzly);
-    println!(
-        "S3 ended: {:?} {:?} {:?}",
-        item.state, item.outcome, item.reason
-    );
-    assert_eq!(item.state, InboxState::Closed);
-    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert_ne!(item.state, InboxState::Closed, "{:?}", item.reason);
+    assert!(!item.held);
     assert!(
-        item.reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("another size"),
-        "{:?}",
-        item.reason
+        fetches.asked().iter().skip(2).any(|fetch| fetch.at == 0),
+        "it started over"
     );
-    assert_eq!(received(&grizzly, "lou"), []);
+    assert_eq!(
+        received(&grizzly, "lou"),
+        [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]
+    );
     assert_eq!(held_under(&grizzly, &item.id), None);
 }
 

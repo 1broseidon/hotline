@@ -735,7 +735,8 @@ in a stage after text).
   Nor before this desk has listened five minutes since it started or woke
   (a gap of more than three looks of its clock is a wake): a desk back from
   a long sleep hears what the other desk has to say first. An item already
-  `in` there waits on that desk's receipt. A desk that is restarting answers
+  `in` there waits on that desk's receipt, with no backstop: it may be taken
+  there, and a taken item never expires. A desk that is restarting answers
   `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
   proved; refused while "Take messages" is off, for a sender not on the

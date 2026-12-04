@@ -78,6 +78,15 @@ async fn lou_notes(grizzly: &Arc<Room>, work: &str) {
     .unwrap();
 }
 
+/// The clock looks at `from` and then once a second for longer than the
+/// margin a desk listens for after it wakes.
+async fn listen_from(room: &Arc<Room>, from: i64) {
+    let looks = crate::session::inbox::send_margin() / 1_000 + 2;
+    for look in 0..=looks {
+        room.inbox_due(from + look * 1_000).await;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Real run: a link made again
 // ---------------------------------------------------------------------------
@@ -434,5 +443,34 @@ async fn a_decline_or_a_stop_there_is_told_as_that_desks_report() {
         Some(
             "grizzly reports that the person there stopped the work it was taken into: their decision on their desk. Do not send it again unless the person asks."
         )
+    );
+}
+
+// ---------------------------------------------------------------------------
+// F4: an item let in waits on that desk
+// ---------------------------------------------------------------------------
+
+/// An item the other desk let in waits there as a taken item at home does,
+/// which never expires: this desk keeps no backstop for it, so a desk that
+/// never comes back leaves it open here, past the five days a held item
+/// gets (`docs/design/agent-inbox.md`, Across a link).
+#[tokio::test]
+async fn an_item_let_in_on_a_desk_that_never_returns_stays_open_here() {
+    let (laptop, grizzly) = pair("in-gone");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    let said = send_to(&laptop, "clementine", "Lou on grizzly", "In there")
+        .await
+        .unwrap();
+    assert_eq!(said["delivery"], "Lou: in inbox", "{said}");
+    channel.close(&laptop, &grizzly);
+    let later = crate::session::now_ms() + crate::session::inbox::held_there_backstop() + 1_000;
+    listen_from(&laptop, later).await;
+    let item = sent_there(&laptop).remove(0);
+    assert_eq!(item.crossing, Some(InboxCrossing::In));
+    assert_ne!(item.state, InboxState::Closed, "{:?}", item.reason);
+    assert!(
+        notices_about(&laptop, &item.id).is_empty(),
+        "no word notice"
     );
 }

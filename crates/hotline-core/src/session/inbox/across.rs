@@ -502,8 +502,10 @@ impl Room {
     /// listened a while since it started or woke ([`Room::listened`]): a
     /// desk back from a long sleep hears first what that desk has to say.
     /// So a desk that never comes back holds nothing waiting or held here
-    /// for ever. An answer or result closed so leaves the item it answered
-    /// owing that desk `closed`.
+    /// for ever. One already in there waits on that desk, with no backstop:
+    /// it may be taken there, and a taken item never expires. An answer or
+    /// result closed so leaves the item it answered owing that desk
+    /// `closed`.
     pub(super) fn expire_unsent(self: &Arc<Self>, now: i64) {
         for id in crate::paths::linked_inboxes(self.log.root()) {
             for item in kept::of(&self.log, &id) {

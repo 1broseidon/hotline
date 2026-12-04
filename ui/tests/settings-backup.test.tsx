@@ -268,7 +268,7 @@ describe("Settings › Backup", () => {
 		const warning = confirm.querySelector('[data-testid="not-made-here"]')!;
 		expect(warning.textContent).toContain("Not made on this desk");
 		expect(warning.textContent).toContain("cannot tell who made it or whether it was changed");
-		expect(warning.textContent).toContain("no secrets, granted folders, container folders or background work");
+		expect(warning.textContent).toContain("no secrets, granted folders, computer or background work");
 		expect(warning.textContent).toContain("schedules come back ended");
 		expect(confirm.textContent).not.toContain("Programs it starts");
 		// The yes is still the person's.
@@ -315,5 +315,40 @@ describe("Settings › Backup", () => {
 		expect(row.textContent).toContain("Restore not made");
 		expect(row.textContent).toContain("no room stream");
 		expect(row.textContent).toContain("The desk opened as it was.");
+	});
+
+	test("a desk held after a restore says so, and Let them work releases it", async () => {
+		answers["backup.status"] = () => ({ heldSince: Date.UTC(2026, 11, 4, 10, 0) }) satisfies BackupStatus;
+		answers["backup.release"] = () => ({}) satisfies BackupStatus;
+		await mount();
+		const held = container.querySelector('[data-testid="held"]')!;
+		expect(held.textContent).toContain("Restored teammates are held");
+		expect(held.textContent).toContain("A message you send one runs as usual");
+		await act(async () => button("Let them work").click());
+		await settle();
+		expect(sent.some((one) => one.cmd === "backup.release")).toBe(true);
+		expect(container.querySelector('[data-testid="held"]')).toBeNull();
+	});
+
+	test("the not-made-here warning says teammates come back on Hotline Agent, and claims nothing it cannot hold", async () => {
+		answers["backup.inspect"] = () => ({ ...SUMMARY, madeHere: false });
+		await mount();
+		await act(async () => button("Choose…").click());
+		await settle();
+		const warning = container.querySelector('[data-testid="not-made-here"]')!.textContent ?? "";
+		expect(warning).toContain("on Hotline Agent");
+		expect(warning).toContain("new ids");
+		expect(warning).toContain("search and spending settings reset");
+		expect(warning).toContain("Nothing it brings starts by itself until you let its teammates work");
+		expect(warning).not.toContain("working in their own folders only");
+	});
+
+	test("the page is drawn with the shared flat rows, no cards", async () => {
+		answers["backup.status"] = () => ({ lastBackup: MADE }) satisfies BackupStatus;
+		await mount();
+		expect(container.querySelector(".grouped")).toBeNull();
+		expect(container.querySelectorAll(".flat-group").length).toBe(2);
+		expect(container.querySelectorAll(".flat-list-row").length).toBeGreaterThanOrEqual(3);
+		expect([...container.querySelectorAll(".flat-key")].map((key) => key.textContent)).toEqual(["Back up…", "Show", "Choose…"]);
 	});
 });

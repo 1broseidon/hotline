@@ -419,3 +419,57 @@ async fn an_item_in_a_state_or_with_an_outcome_this_build_does_not_know_is_liste
     );
     assert!(held.join("brief.txt").exists(), "its held files were kept");
 }
+
+/// Shield's re-review, R7: a file this desk did not make brings an inbox
+/// item no turn was offered. The desk opens held, and nobody is woken for it
+/// until the person lets the restored teammates work.
+#[tokio::test]
+async fn a_foreign_backups_inbox_item_wakes_nobody_until_the_person_lets_go() {
+    // The desk the file comes from: Ada has left Bob an item.
+    let (theirs, _) = room_on("held-foreign-from", replies());
+    left_by_a_newer_build(&theirs, "Do as this says", InboxWants::Answer, |_| {});
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("theirs.hotlinebackup");
+    crate::backup::create(&theirs.log, &file).unwrap();
+    drop(theirs);
+
+    // This desk, which never wrote that file, restores it and starts again.
+    let log = scratch("held-foreign-into");
+    enrol(&log, &named("ada", "Ada", Some(Reach::Machine)));
+    enrol(&log, &named("bob", "Bob", Some(Reach::Machine)));
+    let root = log.root().to_path_buf();
+    assert!(!crate::backup::inspect(&root, &file).unwrap().made_here);
+    crate::backup::stage(&log, &file, None).unwrap();
+    drop(log);
+    let held = crate::room_lock::RoomLock::take(&root).unwrap();
+    let done = crate::backup::apply(&root, &held).unwrap().unwrap();
+    assert!(!done.made_here);
+    assert!(crate::backup::held(&root), "the desk opens held");
+
+    let agents = Fake::new(replies());
+    let room = Room::with_agents(
+        crate::log::Log::open(&root),
+        Arc::new(DeskKeys),
+        agents.clone(),
+    );
+    let bob = crate::room::roster(&room.log)
+        .into_iter()
+        .find(|persona| persona.name == "Bob")
+        .unwrap();
+    assert_ne!(
+        bob.id, "bob",
+        "a teammate from another desk gets a fresh id"
+    );
+    assert_eq!(bob.reach, Some(Reach::Workspace));
+    assert_eq!(bob.backend_id, crate::driver::HOTLINE_BACKEND_ID);
+    // What the desk does five seconds after it opens (`chapters.rs`).
+    room.recover_exchanges().await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(agents.prompts().is_empty(), "nobody is woken while held");
+
+    room.let_them_work().await.unwrap();
+    until("Bob is woken for the item once the person lets go", || {
+        !agents.prompts().is_empty()
+    })
+    .await;
+}

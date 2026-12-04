@@ -447,7 +447,12 @@ impl Room {
     /// answer: expired, and the teammate told, so neither the card nor the
     /// teammate's "waiting on you" stays up forever. A card from before
     /// cards carried `expiresAt` lives [`ASK_HOURS`] from when it was asked.
+    /// Held after a restore of a file this desk did not make: an expired
+    /// card's answer is a turn (`session/restored.rs`).
     pub(crate) fn expire_stale_asks(self: &Arc<Self>, now: i64) {
+        if self.held_after_restore() {
+            return;
+        }
         self.expire_orphaned_credentials();
         for persona in crate::room::roster(&self.log) {
             for (event, home) in self.cards_of(&persona.id) {

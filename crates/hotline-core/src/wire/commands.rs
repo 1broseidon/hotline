@@ -710,6 +710,10 @@ pub(crate) async fn run(
             .await
         }
         Command::BackupStatus {} => Ok(json!(crate::backup::status(log.root()))),
+        Command::BackupRelease {} => room
+            .let_them_work()
+            .await
+            .map(|()| json!(crate::backup::status(log.root()))),
         Command::ChapterStartFresh { persona_id } => room
             .start_fresh_chapter(&persona_id)
             .await

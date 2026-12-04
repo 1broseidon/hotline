@@ -27,13 +27,15 @@ const DATA: &str = "data/";
 
 /// The header is a handful of fields.
 const HEADER_MAX: u64 = 64 * 1024;
-/// The manifest names every file with its hash, a couple of hundred bytes
-/// each: some three hundred thousand files. It is parsed in memory, in the
-/// desk's own process.
-const MANIFEST_MAX: u64 = 64 << 20;
+/// The manifest names every file with its size and hash, about 180 bytes for
+/// a file deep in a workspace's `node_modules`: so a million files, past
+/// what [`ENTRIES_MAX`] lets in. A desk with 139,000 workspace files writes
+/// about 25 MiB. It is parsed straight from the archive, never held as bytes,
+/// and checked off against what was read as it goes.
+pub(super) const MANIFEST_MAX: u64 = 256 << 20;
 /// The room stream is read whole, in memory, to count what the backup holds.
 const ROOM_MAX: u64 = 64 << 20;
-const ENTRIES_MAX: usize = 2_000_000;
+const ENTRIES_MAX: usize = 1_000_000;
 /// Room on the disk beyond twice what an archive unpacks to: the unpacked
 /// files and the backup made before restoring each take up to that much.
 const SPARE: u64 = 64 << 20;
@@ -83,12 +85,13 @@ pub(super) struct ManifestEntry {
     pub exec: bool,
 }
 
-/// One file to put in an archive: where its bytes are now, the path it has
-/// in the data directory, and its size when it was listed, which is the most
-/// of it that is carried.
+/// One file to put in an archive: the path it has in the data directory,
+/// the folder that path is read beneath now (the data directory, or the
+/// private copy of the streams), and its size when it was listed, which is
+/// the most of it that is carried.
 pub(super) struct Source {
     pub path: String,
-    pub from: PathBuf,
+    pub base: PathBuf,
     pub exec: bool,
     pub size: u64,
 }
@@ -185,7 +188,7 @@ fn append_file<W: Write>(
     at: u64,
 ) -> Result<Option<ManifestEntry>, String> {
     let failed = |error: io::Error| format!("{} could not be read: {error}", source.path);
-    let Some(file) = open_plain(&source.from).map_err(failed)? else {
+    let Some(file) = open_plain(&source.base, &source.path).map_err(failed)? else {
         return Ok(None);
     };
     let size = file.metadata().map_err(failed)?.len().min(source.size);
@@ -211,26 +214,77 @@ fn append_file<W: Write>(
     }))
 }
 
-/// The file at `path` when it is a plain file now, opened without following
-/// a link; nothing when it is a link, a folder or a device.
-fn open_plain(path: &Path) -> io::Result<Option<File>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(
-        &mut options,
-        libc::O_NOFOLLOW | libc::O_NONBLOCK,
-    );
-    // A link is opened as itself, and then is not a file.
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
-    let file = match options.open(path) {
+/// The file at `rel` beneath `base` when it is a plain file now, opened one
+/// name at a time without following a link at any of them: a teammate that
+/// swaps its file, or a folder above it, for a link while a backup runs gets
+/// nothing through it. Nothing when any step is a link, or the last is a
+/// folder or a device.
+#[cfg(unix)]
+fn open_plain(base: &Path, rel: &str) -> io::Result<Option<File>> {
+    let mut dir = File::open(base)?;
+    let parts: Vec<&str> = rel.split('/').collect();
+    let Some((last, folders)) = parts.split_last() else {
+        return Ok(None);
+    };
+    for folder in folders {
+        match open_at(&dir, folder, libc::O_DIRECTORY) {
+            Ok(next) => dir = next,
+            Err(error) if refused_link(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    let file = match open_at(&dir, last, libc::O_NONBLOCK) {
         Ok(file) => file,
-        #[cfg(unix)]
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+        Err(error) if refused_link(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
     Ok(file.metadata()?.is_file().then_some(file))
+}
+
+/// `name` in the folder `dir` is open, read only, never through a link.
+#[cfg(unix)]
+fn open_at(dir: &File, name: &str, flags: libc::c_int) -> io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let name = std::ffi::CString::new(name).map_err(io::Error::other)?;
+    // SAFETY: `dir` is an open folder and `name` a NUL-terminated string,
+    // both alive for the call; the call reads them and returns a new
+    // descriptor or -1.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | flags,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just returned by openat and nothing else owns it.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// A link where a folder or a file was: `O_NOFOLLOW` refuses one as the last
+/// name (`ELOOP`) and as a folder on the way (`ENOTDIR`).
+#[cfg(unix)]
+fn refused_link(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR))
+}
+
+/// On Windows the file is opened as itself if it is a link, and is carried
+/// only when the folder it resolves to is still beneath `base`.
+#[cfg(not(unix))]
+fn open_plain(base: &Path, rel: &str) -> io::Result<Option<File>> {
+    let path = base.join(rel);
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let file = options.open(&path)?;
+    let inside = match (dunce::canonicalize(&path), dunce::canonicalize(base)) {
+        (Ok(path), Ok(base)) => path.starts_with(base),
+        _ => false,
+    };
+    Ok((inside && file.metadata()?.is_file()).then_some(file))
 }
 
 struct Hashing<R> {
@@ -370,7 +424,7 @@ struct Reading {
     manifest: Option<Manifest>,
     seen: usize,
     /// Each file's path, size and hash, as read.
-    found: BTreeMap<String, (u64, String)>,
+    found: BTreeMap<String, (u64, [u8; 32])>,
     /// Each path folded to lower case, because a Mac's and a Windows disk
     /// hold `A` and `a` as one file.
     folded: HashSet<String>,
@@ -421,9 +475,7 @@ impl Reading {
             if size > MANIFEST_MAX {
                 return Err(not_a_backup("its list of files is too long"));
             }
-            let manifest: Manifest = serde_json::from_slice(&read_all(&mut entry, size)?)
-                .map_err(|_| not_a_backup("its list of files cannot be read"))?;
-            self.manifest = Some(manifest);
+            self.manifest = Some(parse_manifest(&mut entry)?);
             return Ok(());
         }
         let path = name
@@ -481,39 +533,51 @@ impl Reading {
             self.room = Some(room);
         }
         self.found
-            .insert(path.to_string(), (size, hex::encode(hash.finalize())));
+            .insert(path.to_string(), (size, hash.finalize().into()));
         Ok(())
     }
 
-    /// Every file the manifest names is the one read, and nothing else was.
-    fn check(&self, manifest: &Manifest) -> Result<(), String> {
-        let mut listed = BTreeMap::new();
+    /// Every file the manifest names is the one read, and nothing else was:
+    /// each entry is checked off against what was read, so nothing is held
+    /// twice.
+    fn check(&mut self, manifest: &Manifest) -> Result<(), String> {
+        let mut checked: HashSet<&str> = HashSet::with_capacity(manifest.entries.len());
         for entry in &manifest.entries {
-            if listed
-                .insert(entry.path.clone(), (entry.size, entry.sha256.clone()))
-                .is_some()
-            {
-                return Err(not_a_backup(&format!(
-                    "{} is listed twice",
-                    shown(&entry.path)
-                )));
+            let mut listed = [0u8; 32];
+            let readable = hex::decode_to_slice(&entry.sha256, &mut listed).is_ok();
+            match self.found.remove(&entry.path) {
+                Some((size, hash)) if readable && size == entry.size && hash == listed => {
+                    checked.insert(&entry.path);
+                }
+                Some(_) => return Err(not_a_backup("a file in it is not the file it lists")),
+                None if checked.contains(entry.path.as_str()) => {
+                    return Err(not_a_backup(&format!(
+                        "{} is listed twice",
+                        shown(&entry.path)
+                    )));
+                }
+                None => {
+                    return Err(not_a_backup(&format!(
+                        "{} is listed but missing",
+                        shown(&entry.path)
+                    )));
+                }
             }
         }
-        if listed != self.found {
-            let named: BTreeSet<&String> = listed.keys().collect();
-            let read: BTreeSet<&String> = self.found.keys().collect();
-            let why = match (
-                named.difference(&read).next(),
-                read.difference(&named).next(),
-            ) {
-                (Some(path), _) => format!("{} is listed but missing", shown(path)),
-                (None, Some(path)) => format!("{} is in it but not listed", shown(path)),
-                (None, None) => "a file in it is not the file it lists".to_string(),
-            };
-            return Err(not_a_backup(&why));
+        if let Some(path) = self.found.keys().next() {
+            return Err(not_a_backup(&format!(
+                "{} is in it but not listed",
+                shown(path)
+            )));
         }
         Ok(())
     }
+}
+
+/// The list of files, parsed as it is read.
+pub(super) fn parse_manifest(reader: impl Read) -> Result<Manifest, String> {
+    serde_json::from_reader(io::BufReader::new(reader.take(MANIFEST_MAX)))
+        .map_err(|_| not_a_backup("its list of files cannot be read"))
 }
 
 fn shown(name: &str) -> String {

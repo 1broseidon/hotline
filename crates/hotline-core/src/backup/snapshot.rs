@@ -59,9 +59,11 @@ pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
     for name in ROOT_FILES {
         walk.file(&copy.join(name), (*name).to_string());
     }
+    walk.base.clone_from(&copy);
     for dir in STREAM_DIRS {
         walk.dir(&copy.join(dir), dir);
     }
+    walk.base.clone_from(&root);
     for dir in FILE_DIRS {
         walk.dir(&root.join(dir), dir);
     }
@@ -143,7 +145,10 @@ fn without_key(raw: &str) -> String {
 /// names it: a restore over this room loses these, since the backup made
 /// before it cannot hold them.
 pub(super) fn lost_here(root: &Path) -> Vec<String> {
-    let mut walk = Walk::default();
+    let mut walk = Walk {
+        base: root.to_path_buf(),
+        ..Walk::default()
+    };
     for dir in FILE_DIRS {
         walk.dir(&root.join(dir), dir);
     }
@@ -184,6 +189,8 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 
 #[derive(Default)]
 struct Walk {
+    /// The folder the paths being walked are read beneath.
+    base: PathBuf,
     sources: Vec<Source>,
     named: Vec<String>,
     left_out: usize,
@@ -209,8 +216,8 @@ impl Walk {
     fn file(&mut self, from: &Path, path: String) {
         match fs::symlink_metadata(from) {
             Ok(meta) if meta.is_file() => self.sources.push(Source {
+                base: from.parent().map_or_else(PathBuf::new, Path::to_path_buf),
                 path,
-                from: from.to_path_buf(),
                 exec: executable(&meta),
                 size: meta.len(),
             }),
@@ -249,7 +256,7 @@ impl Walk {
             } else {
                 self.sources.push(Source {
                     path: inner,
-                    from,
+                    base: self.base.clone(),
                     exec: executable(&meta),
                     size: meta.len(),
                 });

@@ -34,10 +34,14 @@ wait for you to connect their provider under **Settings → Providers**.
 Enter shared secrets and tool sign-ins again there, and pair phones again.
 
 A desk knows the backups it made. A file it did not make, from another
-computer or changed since, comes back as data only: teammates work in their
-own folders with no secrets, granted folders or background work, schedules
-come back ended, tool sources that start programs are left out and inbound
-sources come back muted. Turn back on what you trust once you have looked.
+computer or changed since, comes back as data only: teammates come back on
+Hotline Agent, confined to their own folders, with no secrets, granted
+folders, computer or background work, and new ids; schedules come back
+ended, tool sources that start programs are left out, inbound sources come
+back muted, and search and spending settings reset. Nothing it brings starts
+by itself until you press **Let them work** in Settings → Backup (on a
+server, `hotline restore --release`); a message you send a teammate runs as
+usual. Then pick each teammate's agent again and turn back on what you trust.
 A file Hotline cannot read whole, one made by a newer Hotline, or one the
 disk cannot hold, is refused before anything changes.
 

@@ -49,6 +49,7 @@ usage:
   hotline wire <command> [--data <dir>] < params.json
   hotline backup [<file>] [--data <dir>]
   hotline restore <file> [--yes] [--data <dir>]
+  hotline restore --release [--data <dir>]
 
 `--data` defaults to HOTLINE_DATA_DIR, then the platform's data directory. With
 neither, and no desk running in that directory, status, pair, devices, revoke,
@@ -60,8 +61,9 @@ a server runs what it ran last, and agents,relay the first time.
 `backup` writes one .hotlinebackup file of the desk's teammates, conversations
 and settings, never its secrets; a running desk writes it itself. `restore`
 needs the desk stopped, asks before replacing anything unless given --yes,
-and first saves the desk as it was under backups/ in its data directory.
-Run both as the account the desk runs as.";
+and first saves the desk as it was under backups/ in its data directory. A file
+this desk did not make comes back with no grants, and its teammates held until
+`restore --release`. Run both as the account the desk runs as.";
 
 /// The desk with no window is a Unix service: it stops on SIGTERM and keeps
 /// its files owner-only. On Windows, the Hotline app is the desk.
@@ -216,9 +218,11 @@ fn main() -> ExitCode {
         "backup" if args.len() <= 1 => backup::backup(&room(), args.first().map(String::as_str)),
         "restore" => {
             let yes = take_flag(&mut args, "--yes");
-            match args.as_slice() {
-                [file] => backup::restore(&room(), file, yes),
-                _ => usage("restore takes one backup file"),
+            let release = take_flag(&mut args, "--release");
+            match (args.as_slice(), release) {
+                ([], true) if !yes => backup::release(&room()),
+                ([file], false) => backup::restore(&room(), file, yes),
+                _ => usage("restore takes one backup file, or --release alone"),
             }
         }
         "status" if args.is_empty() => door::status(&room()),

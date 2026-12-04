@@ -53,10 +53,12 @@ writer lock, into a private folder beside them (`.backup-*`, cleared at the
 next start if a backup is killed), and packed from there: a turn running
 meanwhile lands wholly before the copy or wholly after it, so no stream is
 torn and none is ahead of another. Every other file is listed with its size
-and read once, opened without following a link (`O_NOFOLLOW` on Unix, as a
-reparse point on Windows) and carried only if it is still a plain file, so
-a file a teammate swaps for a link while the backup runs is left out, not
-followed. At most its listed size is carried; one that shrinks while it is
+and read once, opened one name at a time from the folder it is read
+beneath (`openat` with `O_NOFOLLOW` at every step on Unix), and carried only
+if it is still a plain file, so a file or any folder above it that a
+teammate swaps for a link while the backup runs is left out, not followed.
+On Windows the file is opened as itself if it is a link and carried only
+when it still resolves beneath that folder. At most its listed size is carried; one that shrinks while it is
 read fails the backup ("changed while it was being backed up").
 
 ## What is never in it
@@ -98,33 +100,75 @@ wrote, its own and the ones a restore made before replacing it. `backups/`
 is in no backup and no restore replaces it, so restoring this desk's own
 data never changes which files it knows it made. `backup.inspect` answers
 `madeHere` from it, and `stage` decides again from it, whatever the caller
-says.
+says. It is only as strong as the data folder: anything that can write
+there can add a digest, and a teammate with whole-machine reach, or any
+teammate on an ACP harness (which runs outside Hotline's wall), can already
+rewrite `room.jsonl` and grant itself anything. What must hold is that no
+file and no confined teammate can write it, and neither can.
 
-A file this desk did not make may have been made or changed by anyone with
-the file: its integrity is checked against its own manifest, which proves
-it whole and not who made it. And the teammate records in it are what say
-who may use this desk's vault, folders and programs. So it is restored as
-data, not authority (`restore::withheld`):
+## A file this desk did not make
 
-- each teammate comes back with `reach` workspace, no `secrets` or
-  `secretGrants`, no `folders`, no `skillPolicy`, no `modeId`,
-  `backgroundWork` off, `mcpPolicy` none, no `cwdIdentity`, no container
-  `mounts`, `secrets` or `image`, and its own default workspace as its
-  folder when the file named one outside the data directory;
-- each schedule comes back ended (`endedAt`), with `operatorCreated` false,
-  so none is due when the desk starts;
-- stdio tool sources (the programs) are left out; http ones come back,
-  granted to no teammate;
-- inbound sources come back muted, with no secret named;
-- `collaboration_informed` (standing Always) and the `computerImage` and
-  `skillsHome` settings are dropped.
+Its integrity is checked against its own manifest, which proves it whole
+and not who made it, and the teammate records in it are what say who may
+use this desk's vault, folders, programs and browsers. So it is restored as
+data, not authority (`backup/foreign.rs`), and each record is rebuilt from
+the fields its kind keeps, so a field or a kind a later build adds stays
+out until someone decides:
 
-The restore screen and `hotline restore` say so before the yes, in place of
-the programs a file made here would start, and after it Settings › Backup
-says what to turn back on. On a new computer this costs little: secrets are
-entered again and folder identities fail there regardless. A desk's own
-older backup is restored whole, by design: it gives a teammate back a secret
-or a folder taken away since.
+- a teammate keeps its `id`, `name`, `goal`, `avatar`, `team`, `bubble`,
+  `voice` and times, and comes back on Hotline Agent (`backendId`
+  `hotline`, the one agent whose wall Hotline holds: an ACP harness runs as
+  a plain process with its own permission rules, and would read the
+  configuration the file wrote into its folder), with `reach` workspace,
+  its own default workspace as its folder whatever the file said, `mcpPolicy`
+  none, background work off and no saved sessions; no secret, secret grant,
+  granted folder, skill grant, mode, model, harness choice, computer or
+  `cwdIdentity`;
+- a schedule keeps its words and times and comes back ended (`endedAt` set
+  whatever the file says), never the person's own (`operatorCreated` false);
+- an inbound source comes back muted, with no secret named and no files;
+- a quiet-turn pause is kept (it holds, it never starts);
+- of settings, only how the desk looks and what it defaults to:
+  `personName`, `accent`, `theme`, `teamOrder`, `teamLead`,
+  `pinnedTeammates`, `chapterIdleHours`, `inboxKeepDays`, `voice`, `images`,
+  `enabledModels`, `defaultModelId`, `lastModelId`, `defaultBackendId`, and
+  `mcpServers` with only its http sources (id, name, URL, how they sign in);
+  where web searches go, spending limits, how often teammates work unasked
+  and what the desk fetches by itself fall to their defaults;
+- every other kind (standing Always, queued exchanges, anything unknown) is
+  left out.
+
+Then **every teammate gets a fresh id**: its old one with a random tail,
+which keeps every id in the same order against any other, so a thread's
+key (its two ids sorted, which also says which side is which) reads the
+same way. The new ids are written through the incoming streams and the
+folders named by an id; what someone wrote (a name, a message) is left as
+it was written. So nothing this desk keeps by a teammate's id is found by a
+teammate the file brings: not its computer's container or home volume, not
+its desk browser's storage and sign-ins (keyed by id outside the data
+folder, where a restore cannot reach), not this desk's cookie shares or
+imports (which a restore of a file not made here also leaves out). A cookie
+card the file says was answered Use reads as expired, so it counts as no
+share of the person's browser. A desk's own older backup keeps its ids, and
+with them what this desk keeps for them, by design.
+
+**The desk opens held.** `backups/held.json` (beside `made-here.json`, so no
+file can write or replace it, and it outlives restarts) is written before
+anything of the file is moved in. While it is there nothing the file brought
+starts a turn by itself: the start-up recovery that wakes a teammate for an
+inbox item no turn was offered, hands on deliveries nobody read and drives
+queued exchanges, what came back to jobs, the schedule clock, an expired
+card's answer, and the idle sweep's model call for a stale chapter's note
+all wait (`session/restored.rs`). A message the person sends a teammate runs
+that turn as ever. Settings › Backup shows "Restored teammates are held"
+with **Let them work** (`backup.release`), and a server takes
+`hotline restore --release`; letting go runs at once what was held, once.
+
+The restore screen and `hotline restore` say all this before the yes, in
+place of the programs a file made here would start, and after it Settings ›
+Backup says what to turn back on. On a new computer this costs a few
+minutes: secrets are entered again and folder identities fail there
+regardless; the agent of each teammate is picked again in its pane.
 
 ## Restore
 
@@ -150,9 +194,10 @@ secrets, pairings, links and identity as they are. In order:
    - a name outside the carried parts of a room (`data/vault/…` is refused,
      not skipped);
    - the same name twice, compared without case;
-   - more than two million entries, a header over 64 KiB, a manifest over
-     64 MiB or a room stream over 64 MiB (both are read in memory, in the
-     desk's own process);
+   - more than a million entries, a header over 64 KiB, a manifest over
+     256 MiB (parsed as it is read and checked off against the files as it
+     goes; 300,000 deep `node_modules` entries come to about 30 MiB) or a
+     room stream over 64 MiB (read in memory to count what the file holds);
    - files that come to more than the header's `size`, or an archive that
      unpacks to more than 200 times the bytes read of it, past its first
      64 MiB;
@@ -174,7 +219,7 @@ secrets, pairings, links and identity as they are. In order:
    backup was made from is moved to the same place in this one, and loses
    its `cwdIdentity`: the folder is made anew, and its first start binds it
    again, which the rule for folders in the data directory allows. A file
-   not made here is withheld as above.
+   not made here is rebuilt and given fresh ids as above.
 3. **Back this desk up.** A backup of the desk as it is now is written to
    `backups/Hotline-before-restore-<date>-<time>.hotlinebackup` and read
    back whole; if that fails, nothing is restored. Only the newest three are
@@ -201,21 +246,26 @@ secrets, pairings, links and identity as they are. In order:
    killed halfway finishes at its next start without taking a restored part
    for an old one. A rename that fails moves what came in back to
    `incoming/` and what went out back into the room, and the restore is
-   thrown away. Neither a plan thrown away nor a swap put back stops the
+   thrown away; a plan thrown away before the swap puts back whatever a run
+   cut short had already moved out, and when it cannot, removes nothing and
+   says where it is. Neither a plan thrown away nor a swap put back stops the
    desk from starting: it opens as it was, and Settings › Backup says what
    happened (`restoreProblem`). Only a swap that fails and cannot be put back
    stops the start, with where its parts are. The search index is rebuilt
    from the restored conversations as the room opens.
 
-After a restore onto the same desk, teammates work as before: their keys,
-sign-ins and secrets are still in its vault. Onto another desk, a teammate
-keeps its agent and model, and one whose provider that desk has not
-connected waits, as a teammate on an unconnected provider always does,
-until the provider is connected in Settings › Providers. Shared secrets,
+After a restore of this desk's own file, teammates work as before: their
+keys, sign-ins and secrets are still in its vault. From a file made
+elsewhere, they come back as above, on Hotline Agent; a teammate whose
+provider this desk has not connected waits, as a teammate on an
+unconnected provider always does, until it is connected in Settings ›
+Providers. Shared secrets,
 tool-source tokens and launch values are entered again; phones are paired
 again and desks linked again only on a desk that had none. A teammate
-whose folder was outside the data directory keeps its path from a file made
-here, which is the project's and is not in the backup.
+whose folder was outside the data directory keeps its path only from a file
+made here; that folder is the project's and is not in the backup. A record
+whose id could not name a folder of its own (empty, `.`, `..`, or with a
+character other than letters, digits, `-` and `_`) is left out of any file.
 
 ## Who may
 
@@ -237,15 +287,31 @@ shows the two commands to run there instead of buttons.
   secret-bearing place a desk keeps one, an http tool source's URL
   included, and searches the archive's bytes for it.
 - **A backup in a cloud folder is changed by someone else.** It is not this
-  desk's, so it comes back without any grant
-  (`a_file_not_made_here_comes_back_as_data_not_authority`), while the
-  desk's own file keeps its grants and the record of it survives a restore
-  (`a_file_made_here_keeps_its_grants_and_the_record_survives_a_restore`).
-  Links and credentials are refused either way
-  (`a_forged_archive_cannot_bring_links_or_credentials`). What it can still
-  bring is data: conversations, skills, and workspace files, which a
-  teammate opened later reads, and a harness that runs a workspace's own
-  hooks (`.claude/settings.json`) would run.
+  desk's, so it comes back as data
+  (`a_file_not_made_here_comes_back_as_data_not_authority`,
+  `a_foreign_teammate_keeps_only_what_its_kind_keeps`,
+  `a_foreign_file_sets_no_search_server_or_limits`,
+  `a_foreign_schedule_with_a_null_end_comes_back_ended`), in its own
+  folders whatever it spells (`a_foreign_teammates_folder_cannot_climb_out_with_dot_dot`,
+  `a_foreign_record_gets_no_folder_but_its_own`), under fresh ids
+  (`a_foreign_teammate_inherits_nothing_kept_by_its_id`), and nothing of it
+  starts until the person lets it
+  (`a_foreign_backups_inbox_item_wakes_nobody_until_the_person_lets_go`,
+  `a_held_desk_hands_on_no_restored_delivery_until_the_person_lets_go`,
+  `a_held_desk_drives_no_restored_exchange_until_let_go`,
+  `a_held_desk_fires_no_schedule_until_let_go`,
+  `a_held_desk_hands_no_expired_card_to_its_teammate_until_let_go`,
+  `a_held_desk_sends_no_restored_chapter_for_its_note_until_let_go`).
+  The desk's own file keeps its grants and the record of it survives a
+  restore (`a_file_made_here_keeps_its_grants_and_the_record_survives_a_restore`,
+  `a_backup_restores_onto_its_own_desk_as_it_was`). Links and credentials
+  are refused either way (`a_forged_archive_cannot_bring_links_or_credentials`).
+  What it can still bring is data: conversations, skills, and workspace
+  files, which a teammate reads once the person messages it; on Hotline
+  Agent a workspace's hook and MCP files are text. Once the person picks a
+  harness for that teammate again, the harness reads them, and a restored
+  executable under `.hotline-home/.local/bin` in a workspace comes first on
+  the confined shell's `PATH` inside the wall.
 - **A hostile file writes outside the room or over it.** Every case in the
   list above is refused before the room is touched, and the room is
   compared byte for byte before and after
@@ -256,17 +322,21 @@ shows the two commands to run there instead of buttons.
   `a_planted_plan_without_its_backup_of_the_desk_is_thrown_away`,
   `a_planted_incoming_room_brings_no_link_or_credential`.
 - **A torn or inconsistent backup.** `a_backup_made_while_turns_write_is_one_moment`;
-  a file swapped for a link meanwhile:
-  `a_file_swapped_for_a_link_after_the_walk_is_not_followed`.
+  a file, or a folder above it, swapped for a link meanwhile:
+  `a_file_swapped_for_a_link_after_the_walk_is_not_followed`,
+  `a_folder_swapped_for_a_link_after_the_walk_is_not_followed`.
 - **A restore that dies halfway, or fails.** `a_restore_cut_short_finishes_at_the_next_start`,
   `a_resumed_restore_keeps_a_part_the_room_did_not_have`,
-  `a_swap_that_fails_puts_the_room_back_and_opens_it`.
+  `a_swap_that_fails_puts_the_room_back_and_opens_it`,
+  `a_restore_thrown_away_midway_puts_back_what_it_moved_out`.
 - **A restore that cannot be undone.** The safety backup is written and read
   back before anything is replaced, and what it cannot hold is named first;
   `a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it_up_first`
   restores it again and gets the room back; `what_a_restore_would_lose_is_named_before_it`.
 - **A restore that fills the disk.** Refused up front when the disk cannot
-  hold it twice, and never unpacked past the header's size.
+  hold it twice, and never unpacked past the header's size. A desk with
+  hundreds of thousands of files still fits one list
+  (`a_manifest_of_three_hundred_thousand_files_is_read`).
 - **Another seat triggers either.** `wire/tests/backups.rs`.
 
 ## Not built

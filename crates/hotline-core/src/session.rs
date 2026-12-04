@@ -93,6 +93,7 @@ mod cookie_asks;
 mod cookie_lends;
 mod cookie_offers;
 mod prompt;
+mod restored;
 pub(crate) mod runner;
 pub(crate) mod schedule;
 mod secret_uses;

@@ -570,6 +570,13 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// What tools this teammate was given the last time it started.
     fn teammate_tools(&self, persona_id: &str) -> Option<hotline_contract::TeammateToolLedger>;
 
+    /// Lets the teammates a restored file brought work: the hold on what
+    /// starts by itself is let go, and what the desk does unasked at its
+    /// start runs now. A room with no such hold has nothing to do.
+    async fn let_them_work(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Writes a job onto the room stream and wakes the clock. Times are
     /// milliseconds; `when` is a one-shot's fire, `every` a loop's interval,
     /// and `at` with `days` a loop's time of day and the days it runs. A

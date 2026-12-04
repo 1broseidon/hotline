@@ -30,13 +30,14 @@
 //! Backup says what happened.
 
 use super::archive::{self, Header};
+use super::foreign;
 use super::snapshot::{carried_room, desk_record};
 use super::{BACKUPS_DIR, CLEARED, FILE_DIRS, ROOT_FILES, STREAM_DIRS};
 use crate::contract::{BackupSummary, RestoreDone};
 use crate::log::Log;
 use crate::room_lock::RoomLock;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,19 @@ const INCOMING: &str = "incoming";
 const OUTGOING: &str = "outgoing";
 /// Written once this desk's own records are in the incoming room stream.
 const MERGED: &str = "merged";
+/// The folders whose entries are named by a teammate's id.
+const NAMED_DIRS: &[&str] = &[
+    "transcripts",
+    "threads",
+    "inbox",
+    "loops",
+    "asides",
+    "avatars",
+    "workspaces",
+    "received",
+    "files",
+    "files-between",
+];
 /// Written once every part of the room a backup replaces is out of the way:
 /// from then on a part in the room is one that came in.
 const MOVED_OUT: &str = "moved-out";
@@ -121,6 +135,21 @@ fn stage_into(
         ),
     )
     .map_err(|error| unwritable(root, &error))?;
+    if !opened.summary.made_here {
+        let room = fs::read_to_string(incoming.join("room.jsonl"))
+            .map_err(|error| unwritable(root, &error))?;
+        let teammates: Vec<String> = crate::log::parse_lines(&room)
+            .filter(|event| event["kind"] == "persona")
+            .filter_map(|event| event["id"].as_str().map(str::to_string))
+            .collect();
+        foreign::rename_teammates(
+            &incoming,
+            &foreign::fresh_ids(&teammates),
+            STREAM_DIRS,
+            NAMED_DIRS,
+        )
+        .map_err(|error| unwritable(root, &error))?;
+    }
 
     // The way back: this desk as it is now, written and read back whole
     // before anything is replaced.
@@ -156,112 +185,47 @@ fn stage_into(
 }
 
 /// The archive's room stream as this desk will open it: what a backup
-/// carries of it, read again here because an archive is anybody's file; each
-/// teammate whose folder was in the data directory it was made from moved to
-/// the same place in this one, and no longer bound to the directory that was
-/// there (the folder is made anew, and is bound again at its first start);
-/// and, from a file this desk did not make, nothing that grants.
+/// carries of it, read again here because an archive is anybody's file; no
+/// teammate whose id could not name a folder of its own; each teammate whose
+/// folder was in the data directory it was made from moved to the same place
+/// in this one, and no longer bound to the directory that was there (the
+/// folder is made anew, and is bound again at its first start); and, from a
+/// file this desk did not make, each record only as `foreign::kept` keeps it.
 fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool, now: i64) -> String {
-    let from = Path::new(&header.data_dir);
+    let from = super::absolute(Path::new(&header.data_dir));
     let mut out = String::new();
     for line in carried_room(text).lines() {
         let Ok(mut event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        // A teammate's id names its folders: `..`, `/` or nothing in one
+        // would name another's, or one above them.
         if event["kind"] == "persona"
+            && !event["id"]
+                .as_str()
+                .is_some_and(crate::paths::valid_persona_id)
+        {
+            continue;
+        }
+        if !made_here {
+            match foreign::kept(&event, root, now) {
+                Some(kept) => event = kept,
+                None => continue,
+            }
+        } else if event["kind"] == "persona"
             && !header.data_dir.is_empty()
             && let Some(cwd) = event["cwd"].as_str()
-            && let Ok(inside) = Path::new(cwd).strip_prefix(from)
+            && let Ok(inside) = super::absolute(Path::new(cwd)).strip_prefix(&from)
         {
             event["cwd"] = Value::from(root.join(inside).display().to_string());
             if let Some(object) = event.as_object_mut() {
                 object.remove("cwdIdentity");
             }
         }
-        if !made_here && !withheld(&mut event, root, now) {
-            continue;
-        }
         out.push_str(&event.to_string());
         out.push('\n');
     }
     out
-}
-
-/// One record of a file this desk did not make, as data and not authority.
-/// False when the record is dropped whole.
-fn withheld(event: &mut Value, root: &Path, now: i64) -> bool {
-    let kind = event["kind"].as_str().unwrap_or_default().to_string();
-    let id = event["id"].as_str().unwrap_or_default().to_string();
-    let Some(object) = event.as_object_mut() else {
-        return false;
-    };
-    match kind.as_str() {
-        "persona" => {
-            object.insert("reach".into(), json!("workspace"));
-            object.insert(
-                "mcpPolicy".into(),
-                json!({ "mode": "none", "serverIds": [] }),
-            );
-            object.insert("backgroundWork".into(), json!(false));
-            for grant in [
-                "secrets",
-                "secretGrants",
-                "folders",
-                "skillPolicy",
-                "modeId",
-                "hopNotice",
-            ] {
-                object.remove(grant);
-            }
-            if let Some(computer) = object.get_mut("computer").and_then(Value::as_object_mut) {
-                for grant in ["mounts", "secrets", "image"] {
-                    computer.remove(grant);
-                }
-            }
-            // A folder outside the data directory is anywhere on this
-            // computer: the teammate works in its own workspace instead.
-            let workspaces = root.join("workspaces");
-            let inside = object
-                .get("cwd")
-                .and_then(Value::as_str)
-                .is_some_and(|cwd| Path::new(cwd).starts_with(&workspaces));
-            if !inside {
-                let own = crate::paths::default_workspace(root, &id);
-                object.insert("cwd".into(), json!(own.display().to_string()));
-            }
-            object.remove("cwdIdentity");
-            true
-        }
-        // Ended, as a job that has fired its last is: never due at the start.
-        "schedule" => {
-            object.insert("operatorCreated".into(), json!(false));
-            object.entry("endedAt").or_insert(json!(now));
-            true
-        }
-        "inbound" => {
-            object.insert("muted".into(), json!(true));
-            object.remove("secret");
-            true
-        }
-        "collaboration_informed" => false,
-        "setting" => match id.as_str() {
-            "computerImage" | "skillsHome" => false,
-            "mcpServers" => {
-                let servers: Vec<Value> = object
-                    .get("value")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|server| server["type"] != "stdio")
-                    .cloned()
-                    .collect();
-                object.insert("value".into(), Value::Array(servers));
-                true
-            }
-            _ => true,
-        },
-        _ => true,
-    }
 }
 
 /// Finishes a restore `stage` left, with nothing open on the room. Answers
@@ -298,7 +262,18 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
     if !moved_out && let Err(why) = check_plan(root, &work, &plan) {
         return discard(root, &work, &why);
     }
-    match swap(root, &work, moved_out) {
+    // Held before anything of the file is in place, and never after: a
+    // desk that dies in between opens held, which is the safe side.
+    if !plan.summary.made_here
+        && let Err(error) = super::hold(root, &plan.file)
+    {
+        return discard(
+            root,
+            &work,
+            &format!("the desk could not be held ({error})"),
+        );
+    }
+    match swap(root, &work, moved_out, !plan.summary.made_here) {
         Ok(()) => {}
         Err(error) => {
             return match put_back(root, &work) {
@@ -347,12 +322,12 @@ fn check_plan(root: &Path, work: &Path, plan: &Plan) -> Result<(), String> {
 }
 
 /// The restore's renames, from wherever a run cut short left them.
-fn swap(root: &Path, work: &Path, moved_out: bool) -> io::Result<()> {
+fn swap(root: &Path, work: &Path, moved_out: bool, foreign: bool) -> io::Result<()> {
     let incoming = work.join(INCOMING);
     let outgoing = work.join(OUTGOING);
     fs::create_dir_all(&outgoing)?;
     if !work.join(MERGED).exists() {
-        merge_desk_records(root, &incoming, &outgoing)?;
+        merge_desk_records(root, &incoming, &outgoing, foreign)?;
         fs::write(work.join(MERGED), b"")?;
     }
     if !moved_out {
@@ -406,7 +381,15 @@ fn parts() -> impl Iterator<Item = &'static &'static str> {
 
 /// A restore found waiting that will not be made: thrown away, said, and the
 /// desk opens as it is.
+/// What the restore already moved out is put back first; when that fails,
+/// nothing is removed and the start says where it is.
 fn discard(root: &Path, work: &Path, why: &str) -> Result<Option<RestoreDone>, String> {
+    if let Err(error) = put_back(root, work) {
+        return Err(format!(
+            "A restore found waiting was not made ({why}), and what it had moved could not be put back ({error}). It is under {}.",
+            work.display()
+        ));
+    }
     let _ = remove(work);
     super::note_problem(
         root,
@@ -437,7 +420,16 @@ fn clear_stale_copies(root: &Path) {
 /// they stand — added after the archive's, so on any id they share this
 /// desk's wins. Read from the room stream wherever it is now: still in
 /// place, or already moved out by an apply that stopped short.
-fn merge_desk_records(root: &Path, incoming: &Path, outgoing: &Path) -> io::Result<()> {
+///
+/// For a file this desk did not make, this desk's cookie shares and imports
+/// stay out too: they were the person's word for teammates the restore
+/// replaces, and the person shares again with the ones it brings.
+fn merge_desk_records(
+    root: &Path,
+    incoming: &Path,
+    outgoing: &Path,
+    foreign: bool,
+) -> io::Result<()> {
     let current = [root.join("room.jsonl"), outgoing.join("room.jsonl")]
         .into_iter()
         .find(|path| path.exists());
@@ -457,7 +449,11 @@ fn merge_desk_records(root: &Path, incoming: &Path, outgoing: &Path) -> io::Resu
         }
     }
     for event in crate::log::fold(crate::log::parse_lines(&text)) {
-        if desk_record(&event) && event["deleted"] != true {
+        let shared = matches!(
+            event["kind"].as_str(),
+            Some("cookie_lend" | "cookie-imports")
+        );
+        if desk_record(&event) && event["deleted"] != true && !(foreign && shared) {
             merged.push_str(&event.to_string());
             merged.push('\n');
         }

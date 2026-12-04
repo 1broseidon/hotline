@@ -57,7 +57,7 @@ describe("settings rail", () => {
 		expect(container.querySelectorAll('button[aria-label="Back to the team"]').length).toBe(1);
 		// Tab order: the list, then the dock.
 		const order = buttons();
-		expect(order.indexOf(back!)).toBeGreaterThan(order.findIndex((node) => node.textContent === "Import"));
+		expect(order.indexOf(back!)).toBeGreaterThan(order.findIndex((node) => node.textContent === "Backup"));
 		await act(async () => { back!.click(); });
 		await act(async () => { about!.click(); });
 		await act(async () => { shortcuts!.click(); });

@@ -136,11 +136,39 @@ fn put_back(room: &Room, file: &Path, yes: bool) -> Result<(), String> {
         staged.safety_backup.display()
     );
     if !done.made_here {
+        println!(
+            "Its teammates are held: nothing the file brings starts by itself until you run `hotline restore --release` (or Let them work in Settings › Backup). A message you send one of them runs as usual."
+        );
         println!("{}", backup::TURN_BACK_ON);
     }
     println!(
         "Provider keys, secrets and sign-ins this desk did not already have are entered again in Settings, and phones pair again only if this is a new desk. Start Hotline to open it."
     );
+    Ok(())
+}
+
+/// `hotline restore --release`: lets the teammates a restored file brought
+/// work. A running desk lets go itself, and runs at once what it held; a
+/// stopped one runs it at its next start.
+pub fn release(room: &Room) -> ExitCode {
+    outcome(let_go(room))
+}
+
+fn let_go(room: &Room) -> Result<(), String> {
+    let was_held = if door::presence(&room.root) == Presence::Live {
+        let desk = door::running(room)?;
+        let before = backup::held(&room.root);
+        door::runtime()?.block_on(door::ask(&desk, "backup.release", json!({})))?;
+        before
+    } else {
+        let _held = own_room(room)?;
+        backup::release(&room.root)?
+    };
+    if was_held {
+        println!("Restored teammates may work: what they bring starts by itself again.");
+    } else {
+        println!("Nothing was held.");
+    }
     Ok(())
 }
 

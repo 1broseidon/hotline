@@ -466,6 +466,21 @@ fn should_consider(log: &Log, job: &ScheduledJob) -> bool {
         || !persona_exists(log, &job.persona_id)
 }
 
+/// The jobs to fire at `now`: none while the desk is held after a restore of
+/// a file it did not make (`session/restored.rs`); the person's letting go
+/// wakes the clock.
+pub(super) fn due(room: &Room, jobs: &[ScheduledJob], now: i64) -> Vec<ScheduledJob> {
+    if room.held_after_restore() {
+        return Vec::new();
+    }
+    jobs.iter()
+        .filter(|job| {
+            job.final_firing.is_none() && job.next_at <= now && should_consider(&room.log, job)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Starts the clock. One task for the whole room, holding it weakly so the
 /// room's own end is what stops it.
 pub(super) fn start(room: Weak<Room>, changed: Arc<Notify>) {
@@ -478,15 +493,7 @@ pub(super) fn start(room: Weak<Room>, changed: Arc<Notify>) {
             };
             let jobs = room::schedules(&room.log);
             let now = now_ms();
-            let due: Vec<ScheduledJob> = jobs
-                .iter()
-                .filter(|job| {
-                    job.final_firing.is_none()
-                        && job.next_at <= now
-                        && should_consider(&room.log, job)
-                })
-                .cloned()
-                .collect();
+            let due = due(&room, &jobs, now);
             if !due.is_empty() {
                 for job in due {
                     fire(&room, job);

@@ -1212,3 +1212,71 @@ fn an_asks_title_keeps_no_variation_selector_or_format_control_and_reads_as_the_
         "Sunny \u{2600}\u{FE0F}"
     );
 }
+
+/// A desk held after restoring a file it did not make (`session/restored.rs`)
+/// hands on nothing a restored tape or job holds, at its start or after,
+/// until the person lets its teammates work; then each is handed on once.
+#[tokio::test]
+async fn a_held_desk_hands_on_no_restored_delivery_until_the_person_lets_go() {
+    let agents = Fake::new(Scripted::new(answers("a1", "ok")));
+    let room = room("held-recover", agents.clone());
+    room.start("ada").await.unwrap();
+    let now = now_ms();
+    let cause = DeliveryCause::Peer {
+        request_id: None,
+        persona_id: "bob".to_string(),
+        name: "Bob".to_string(),
+        thread_key: "ada~bob".to_string(),
+        status: PeerStatus::Done,
+        about: "what broke?".to_string(),
+        answer: None,
+    };
+    room.write(
+        "ada",
+        &TranscriptEvent::Delivery {
+            id: "d-tape".to_string(),
+            ts: now,
+            cause: cause.clone(),
+            text: "the winch".to_string(),
+            receipt: Some(Receipt::Sent),
+            from: None,
+        },
+    );
+    // An ended job with what came back to it unread: owed to Ada's chat.
+    room.log
+        .append(
+            &StreamId::Room,
+            &json!({"kind": "schedule", "id": "job-1", "personaId": "ada", "when": 1,
+                    "prompt": "check", "nextAt": 1, "createdAt": 1, "endedAt": 2}),
+        )
+        .unwrap();
+    room.log
+        .append(
+            &StreamId::Job("job-1".to_string()),
+            &serde_json::to_value(TranscriptEvent::Delivery {
+                id: "d-job".to_string(),
+                ts: now,
+                cause,
+                text: "the crane".to_string(),
+                receipt: Some(Receipt::Sent),
+                from: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    crate::backup::hold(room.log.root(), "theirs.hotlinebackup").unwrap();
+
+    room.recover_exchanges().await;
+    room.resume_job_deliveries().await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let handed = |words: &str| agents.prompts().iter().any(|line| line.contains(words));
+    assert!(!handed("the winch"), "a restored tape's delivery waits");
+    assert!(!handed("the crane"), "a restored job's delivery waits");
+
+    room.let_them_work().await.unwrap();
+    until("both are handed on once the person lets go", || {
+        handed("the winch") && handed("the crane")
+    })
+    .await;
+    assert!(!crate::backup::held(room.log.root()));
+}

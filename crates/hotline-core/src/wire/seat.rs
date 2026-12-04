@@ -355,7 +355,10 @@ pub(super) const BACKUP_AT_THE_DESK: &str = "Backups are made on the desk's own 
 fn backup_command(command: &Command) -> bool {
     matches!(
         command,
-        Command::BackupCreate { .. } | Command::BackupInspect { .. } | Command::BackupStatus {}
+        Command::BackupCreate { .. }
+            | Command::BackupInspect { .. }
+            | Command::BackupStatus {}
+            | Command::BackupRelease {}
     )
 }
 

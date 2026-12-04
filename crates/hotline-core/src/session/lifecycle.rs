@@ -59,8 +59,9 @@ impl Room {
     pub(crate) async fn sweep(self: &Arc<Self>, now: i64, looked_again: &mut HashMap<String, i64>) {
         // The DM's row is its chapters, which close when the room's idle
         // setting says so. Closing one waits on its note, so this is the one
-        // row that is awaited.
-        if Policy::of(ThreadKind::Dm).idle == Idle::Chapters {
+        // row that is awaited. The note is a model's reading of the chapter,
+        // so a held desk leaves it (`session/restored.rs`).
+        if Policy::of(ThreadKind::Dm).idle == Idle::Chapters && !self.held_after_restore() {
             self.sweep_chapters(looked_again).await;
         }
         self.sweep_threads(now);

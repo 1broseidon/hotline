@@ -1234,3 +1234,31 @@ async fn a_handoff_at_work_holds_up_nothing_else_between_the_two() {
     agents.drivers["ada"].updates.add_permits(10);
     done(&room, &handoff).await;
 }
+
+/// A queued exchange a restored file brought is not driven at the start of a
+/// desk held after restoring it (`session/restored.rs`); it is once the person
+/// lets the teammates work.
+#[tokio::test]
+async fn a_held_desk_drives_no_restored_exchange_until_let_go() {
+    let (room, _) = setup("held-exchange");
+    room.allow_sender("bob", "ada").unwrap();
+    seed(
+        &room,
+        saved_request("restored", Intent::Handoff, Phase::Queued),
+        0,
+        false,
+    );
+    crate::backup::hold(room.log.root(), "theirs.hotlinebackup").unwrap();
+    room.recover_exchanges().await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        room.exchange_pair("ada~bob").unwrap().requests[0].phase(),
+        Phase::Queued,
+        "held"
+    );
+    room.let_them_work().await.unwrap();
+    until("the restored request moves once let go", || {
+        room.exchange_pair("ada~bob").unwrap().requests[0].phase() != Phase::Queued
+    })
+    .await;
+}

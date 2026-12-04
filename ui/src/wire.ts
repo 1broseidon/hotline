@@ -265,6 +265,7 @@ type Results = {
 	"backup.create": BackupMade;
 	"backup.inspect": BackupSummary;
 	"backup.status": BackupStatus;
+	"backup.release": BackupStatus;
 	"teammate.tools": TeammateToolLedger | null;
 	"schedule.create": ScheduledJob;
 	"schedule.list": ScheduledJob[];

@@ -836,6 +836,10 @@ pub enum Command {
     /// When this desk last made a backup, and its last restore.
     #[serde(rename = "backup.status")]
     BackupStatus {},
+    /// Lets the teammates a restored file brought work: what they bring may
+    /// start turns by itself again. The desk's own seat alone.
+    #[serde(rename = "backup.release")]
+    BackupRelease {},
     /// Closes the teammate's open chapter now, and answers with the chapter it
     /// closed — its title and its note, which the summariser has written by
     /// the time this returns.

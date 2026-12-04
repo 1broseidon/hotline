@@ -38,6 +38,7 @@ mod reactions;
 mod reading;
 #[cfg(target_os = "macos")]
 mod real_computer;
+mod restored;
 mod run_state;
 mod runs;
 mod scheduled;

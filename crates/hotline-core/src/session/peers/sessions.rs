@@ -94,7 +94,12 @@ impl Room {
     /// so an answer that landed as the desk went down is still heard, once.
     /// Inbox items no turn was offered wake their receivers, and what each
     /// teammate set aside is offered to it once (`inbox/pick_up.rs`).
+    /// Held after a restore of a file this desk did not make, it waits for
+    /// the person (`session/restored.rs`).
     pub(in crate::session) async fn recover_exchanges(self: &Arc<Self>) {
+        if self.held_after_restore() {
+            return;
+        }
         self.recover_queued_exchanges();
         self.recover_inbox();
         for persona in room::roster(&self.log) {

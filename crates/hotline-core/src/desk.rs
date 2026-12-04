@@ -1218,6 +1218,10 @@ impl RoomHandle for Desk {
         self.models_catalog(provider_id)
     }
 
+    async fn let_them_work(&self) -> Result<(), String> {
+        self.room.let_them_work().await
+    }
+
     fn teammate_tools(&self, persona_id: &str) -> Option<crate::contract::TeammateToolLedger> {
         self.room.teammate_tools(persona_id)
     }

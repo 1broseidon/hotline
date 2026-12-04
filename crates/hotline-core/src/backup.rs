@@ -13,6 +13,7 @@
 //! `hotline restore` on a server all make and read the same file.
 
 mod archive;
+mod foreign;
 mod restore;
 mod snapshot;
 #[cfg(test)]
@@ -30,10 +31,10 @@ pub const EXTENSION: &str = "hotlinebackup";
 
 /// What the person is told before restoring a file this desk did not make
 /// (`restore::withheld`). The window says the same.
-pub const NOT_MADE_HERE: &str = "This file was not made on this desk, so Hotline cannot tell who made it or whether it was changed. Its teammates come back working in their own folders only, with no secrets, granted folders, container folders or background work; its schedules come back ended, its tool sources that start programs are left out, and its inbound sources come back muted.";
+pub const NOT_MADE_HERE: &str = "This file was not made on this desk, so Hotline cannot tell who made it or whether it was changed. Its teammates come back on Hotline Agent, confined to their own folders, with no secrets, granted folders, computer or background work, and new ids; its schedules come back ended, tool sources that start programs are left out, inbound sources come back muted, and search and spending settings reset. Nothing it brings starts by itself until you let its teammates work.";
 
 /// What the person is told after restoring a file this desk did not make.
-pub const TURN_BACK_ON: &str = "Once you have looked, turn back on what you trust: each teammate's reach, secrets, folders and background work in its pane, schedules again, programs in Settings › Tools, and inbound sources in Settings › Inbound.";
+pub const TURN_BACK_ON: &str = "Once you have looked, let them work in Settings › Backup, then turn back on what you trust: each teammate's agent, reach, secrets, folders, computer and background work in its pane, schedules again, programs in Settings › Tools, inbound sources in Settings › Inbound, and search and spending settings.";
 
 /// What a backup is, said wherever one is made.
 pub const NOT_ENCRYPTED: &str = "A backup is not encrypted. Conversations and teammates' files are in it as they are, including any key written in one. Provider keys, sign-ins, secrets, cookies, paired devices and linked desks are not.";
@@ -95,6 +96,11 @@ const STATE: &str = "state.json";
 /// restore replaces, so restoring this desk's own data never changes which
 /// files it knows it made.
 const MADE: &str = "made-here.json";
+/// Present while the teammates a file not made here brought are held:
+/// nothing they bring starts a turn by itself until the person lets them
+/// work. In `backups/`, which no file can write and no restore replaces, so
+/// it outlives restarts and is only ever removed by the person.
+const HOLD: &str = "held.json";
 /// How many of its own backups a desk remembers.
 const MADE_KEPT: usize = 50;
 /// How many backups made before a restore are kept: each is the whole desk.
@@ -127,9 +133,12 @@ pub fn inspect(root: &Path, path: &Path) -> Result<BackupSummary, String> {
     Ok(summary)
 }
 
-/// When this desk last made a backup, and its last restore.
+/// When this desk last made a backup, its last restore, and since when it
+/// has been held.
 pub fn status(root: &Path) -> BackupStatus {
-    read_state(root)
+    let mut status = read_state(root);
+    status.held_since = held_since(root);
+    status
 }
 
 /// The name a backup made now of this desk is offered under:
@@ -203,6 +212,46 @@ fn prune_safety(root: &Path) {
     let extra = safety.len().saturating_sub(SAFETY_KEPT);
     for path in safety.into_iter().take(extra) {
         let _ = fs::remove_file(path);
+    }
+}
+
+/// Whether the desk at `root` is held after restoring a file it did not
+/// make: then nothing restored starts a turn by itself (the room's start-up
+/// recovery, job deliveries, schedules, expired asks' hand-overs, the idle
+/// chapter sweep). A message the person sends a teammate runs as ever.
+pub fn held(root: &Path) -> bool {
+    root.join(BACKUPS_DIR).join(HOLD).exists()
+}
+
+/// Since when the desk at `root` has been held.
+fn held_since(root: &Path) -> Option<i64> {
+    let bytes = fs::read(root.join(BACKUPS_DIR).join(HOLD)).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    value["since"].as_i64().or(Some(0))
+}
+
+/// Holds the desk at `root` for the restore of `file`. Unlike the notes, a
+/// hold that cannot be written is an error: the restore is not made.
+pub(crate) fn hold(root: &Path, file: &str) -> std::io::Result<()> {
+    let dir = root.join(BACKUPS_DIR);
+    fs::create_dir_all(&dir)?;
+    let staged = dir.join(format!("{HOLD}.partial"));
+    let since = chrono::Utc::now().timestamp_millis();
+    fs::write(
+        &staged,
+        serde_json::json!({ "since": since, "file": file }).to_string(),
+    )?;
+    let file = fs::File::open(&staged)?;
+    file.sync_all()?;
+    fs::rename(&staged, dir.join(HOLD))
+}
+
+/// The person lets the held teammates work. Answers whether they were held.
+pub fn release(root: &Path) -> Result<bool, String> {
+    match fs::remove_file(root.join(BACKUPS_DIR).join(HOLD)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("The desk could not be let go: {error}")),
     }
 }
 

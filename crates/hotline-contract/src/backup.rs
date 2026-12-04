@@ -109,4 +109,9 @@ pub struct BackupStatus {
     /// The last restore that was not made, until a restore is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_problem: Option<RestoreProblem>,
+    /// Since when the teammates a file not made here brought have been held:
+    /// nothing they bring starts a turn by itself until the person lets them
+    /// work (`backup.release`). Kept by the desk, never in the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_since: Option<i64>,
 }

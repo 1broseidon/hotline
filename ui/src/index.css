@@ -792,6 +792,11 @@
 	 * the window holds more than one desk. Its rows stand on the page, title
 	 * on the left over its quiet line, the control on the right edge, no rule
 	 * between them. */
+	/* Air over the page's title: it opens a page, it is not a bar's label. */
+	.band:has(.settings-flat-title) {
+		padding-top: 36px;
+		height: auto;
+	}
 	.settings-flat-title {
 		font-size: 22px;
 		line-height: 28px;

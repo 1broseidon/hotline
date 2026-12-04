@@ -908,11 +908,21 @@ async fn an_answer_with_files_meets_the_card_and_is_fetched_once_let_in() {
     assert!(!theirs(&laptop).unwrap().fetching);
     assert_eq!(received(&laptop, "clementine"), []);
 
+    assert_ne!(
+        sent_there(&laptop)[0].state,
+        InboxState::Closed,
+        "the question waits with its answer"
+    );
     answer_card(&laptop, "clementine", "allow").await;
     until("Clementine has it", || {
         theirs(&laptop).is_some_and(|item| !item.held)
     })
     .await;
+    assert_eq!(
+        sent_there(&laptop)[0].outcome,
+        Some(InboxOutcome::Answered),
+        "answered once its answer landed"
+    );
     assert_eq!(
         received(&laptop, "clementine"),
         [(
@@ -1252,14 +1262,13 @@ fn a_landing_name_keeps_no_bidi_or_invisible_character() {
     assert_eq!(landing_name(".\u{200D}bashrc", 0), "bashrc");
 }
 
-/// S7 (the builder's point 6). Lou answers Clementine's question with a
-/// file. The laptop closes Clementine's question as answered the moment
-/// the answer reaches its door, while the answer waits for the card; the
-/// person's no drops the answer unseen, and the question stays answered
-/// with no answer anywhere and no notice to Clementine.
+/// S7 (Shield), B5. Lou answers Clementine's question with a file. The
+/// answer waits on the laptop for the person's card, and the question is
+/// not answered while it waits. The person's no drops the answer unseen and
+/// closes the question as dropped, and Clementine is told once, in
+/// Hotline's words, that the answer never reached her.
 #[tokio::test]
-async fn shield_s7_a_declined_answer_with_files_leaves_the_question_answered_and_the_asker_untold()
-{
+async fn a_declined_answer_with_files_closes_the_question_then_and_tells_the_asker() {
     let (laptop, grizzly) = pair("shield-s7");
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let _channel = Channel::open(&laptop, &grizzly);
@@ -1284,18 +1293,17 @@ async fn shield_s7_a_declined_answer_with_files_leaves_the_question_answered_and
     let theirs = |laptop: &Room| {
         kept::of(&laptop.log, "clementine")
             .into_iter()
-            .find(|item| item.from == LOU_THERE)
+            .find(|item| item.from == LOU_THERE && item.notice.is_none())
     };
     until("held on the laptop", || {
         theirs(&laptop).is_some_and(|item| item.held)
     })
     .await;
     let question = sent_there(&laptop).remove(0);
-    assert_eq!(question.state, InboxState::Closed);
-    assert_eq!(
-        question.outcome,
-        Some(InboxOutcome::Answered),
-        "answered, while its answer waits for the card"
+    assert_ne!(
+        question.state,
+        InboxState::Closed,
+        "not answered while its answer waits for the card"
     );
 
     answer_card(&laptop, "clementine", "deny").await;
@@ -1303,24 +1311,21 @@ async fn shield_s7_a_declined_answer_with_files_leaves_the_question_answered_and
         theirs(&laptop).is_some_and(|item| item.state == InboxState::Closed)
     })
     .await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let clems = kept::of(&laptop.log, "clementine");
-    println!(
-        "S7 Clementine's inbox: {:?}",
-        clems
-            .iter()
-            .map(|item| (
-                &item.title,
-                item.held,
-                item.state,
-                item.outcome,
-                &item.notice
-            ))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(clems.len(), 1, "the dropped answer and no notice");
-    assert!(clems[0].held && clems[0].outcome == Some(InboxOutcome::Dropped));
     let question = sent_there(&laptop).remove(0);
-    assert_eq!(question.outcome, Some(InboxOutcome::Answered));
+    assert_eq!(question.state, InboxState::Closed);
+    assert_eq!(question.outcome, Some(InboxOutcome::Dropped));
+    let notices: Vec<InboxItem> = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .filter(|item| item.notice.is_some())
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].reply_to.as_deref(), Some(question.id.as_str()));
+    assert!(
+        notices[0].body.contains(
+            "Lou on grizzly answered your item \"Which runner?\" with files, but the answer never reached you: it waited for the person's card here and was not let in."
+        ),
+        "{}",
+        notices[0].body
+    );
     assert_eq!(received(&laptop, "clementine"), []);
 }

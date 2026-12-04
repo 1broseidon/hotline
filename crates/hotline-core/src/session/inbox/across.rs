@@ -691,7 +691,7 @@ impl Room {
     /// as the desk's, from the teammate it was for, heard where an answer to
     /// it would have been. It is no teammate's message, so it counts on no
     /// brake.
-    fn keep_notice(
+    pub(super) fn keep_notice(
         self: &Arc<Self>,
         closed: &InboxItem,
         receiver: &Persona,

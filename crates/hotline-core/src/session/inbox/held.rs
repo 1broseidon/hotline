@@ -182,6 +182,80 @@ pub(super) fn result_words(
 }
 
 impl Room {
+    /// An answer that was held (for its card, or let in and waiting on its
+    /// files) has landed or closed: the question it answers, still open
+    /// because it waited, is answered now, or, the answer never having
+    /// reached its asker, closed as dropped with Hotline's notice to the
+    /// asker. The question is the one `answer` names, an open question its
+    /// sender was asked by its receiver: in the answerer's own inbox at
+    /// home, or this desk's copy of what it asked a linked teammate.
+    pub(super) fn answer_settled(&self, answer: &InboxItem) {
+        let Some(asked_id) = answer.reply_to.as_deref() else {
+            return;
+        };
+        if answer.notice.is_some() {
+            return;
+        }
+        let Some(asked) = crate::store::inbox::of(&self.log, &answer.from)
+            .into_iter()
+            .find(|asked| {
+                asked.id == asked_id
+                    && asked.to == answer.from
+                    && asked.from == answer.to
+                    && asked.wants == crate::contract::InboxWants::Answer
+                    && asked.notice.is_none()
+                    && asked.state != InboxState::Closed
+            })
+        else {
+            return;
+        };
+        if answer.state != InboxState::Closed {
+            self.close_item(&answer.from, &asked.id, InboxOutcome::Answered, None);
+            return;
+        }
+        self.close_item(
+            &answer.from,
+            &asked.id,
+            InboxOutcome::Dropped,
+            Some("Its answer never reached its asker.".into()),
+        );
+        let Some(room) = self.this() else {
+            return;
+        };
+        if let Err(error) = room.notify_answer_lost(&asked, answer) {
+            eprintln!("an asker could not be told its answer was lost: {error}");
+        }
+    }
+
+    /// Hotline's notice to the asker of `asked` that `answer` to it never
+    /// reached it, in this desk's words alone.
+    fn notify_answer_lost(
+        self: &Arc<Self>,
+        asked: &InboxItem,
+        answer: &InboxItem,
+    ) -> Result<(), String> {
+        if self.persona(&asked.from).is_err() {
+            return Ok(());
+        }
+        let answerer = self.participant(&answer.from)?;
+        let name = crate::session::links::shown(&answerer);
+        let title = crate::fence::quoted(&asked.title);
+        let files = if answer.files.is_empty() && answer.far_files.is_empty() {
+            ""
+        } else {
+            " with files"
+        };
+        let why = if answer.fetching {
+            "the person let it in, but its files could not all be fetched"
+        } else {
+            "it waited for the person's card here and was not let in"
+        };
+        let body = format!(
+            "This is Hotline's notice, not {name}'s words. {name} answered your item {title}{files}, but the answer never reached you: {why}. Hotline closed your item. Do not ask for it again unless the person asks."
+        );
+        self.keep_notice(asked, &answerer, "No answer", body)
+    }
+
     /// Waits, up to [`HELD_SEND_WAIT`] in all, for the card behind each
     /// held item of one send, `waits` naming each by where it is in
     /// `targets` and `sent`, and moves each answered one in `landed` to

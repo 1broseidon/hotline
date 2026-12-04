@@ -702,6 +702,9 @@ impl Room {
             if let Some(wait) = self.deliver(&mut new, delivery)? {
                 waits.push((landed.len(), wait));
                 landed.push(Landed::Held);
+            } else if new.fetching {
+                // Let in, and not its receiver's until its files have come.
+                landed.push(Landed::Held);
             } else if new.crossing.is_some() {
                 landed.push(Landed::Away(
                     target
@@ -719,7 +722,18 @@ impl Room {
         // item. Work closes only on what rode its grant as the result: one
         // that asks something back is a question about the work, which stays
         // open. A note that wants nothing reads as the result, as the item
-        // cannot say which.
+        // cannot say which. An answer with files, held for the card or let
+        // in and waiting on its files, answers it only once it lands: until
+        // then it stays open, and if the answer never lands it closes then,
+        // with Hotline's notice to the asker (`held.rs`, `answer_settled`).
+        let with_files = !sending.files.is_empty() || !far_files.is_empty();
+        let answer_waits = |asked: &InboxItem| {
+            with_files
+                && targets
+                    .iter()
+                    .zip(&landed)
+                    .any(|(target, landed)| target.id == asked.from && *landed == Landed::Held)
+        };
         let closes =
             |asked: &&InboxItem| answering && (asked.wants != InboxWants::Work || answer.is_some());
         if let Some(asked) = replied.as_ref().filter(closes) {
@@ -728,7 +742,9 @@ impl Room {
             } else {
                 InboxOutcome::Answered
             };
-            self.close_item(&caller.id, &asked.id, outcome, None);
+            if !answer_waits(asked) {
+                self.close_item(&caller.id, &asked.id, outcome, None);
+            }
             self.finish_work_for(sent_from, &asked.id);
         }
         Ok(Made {
@@ -826,11 +842,12 @@ impl Room {
         id: &str,
         change: impl FnOnce(&mut InboxItem) -> bool,
     ) -> Option<InboxItem> {
-        let _changing = lock(&self.inbox_lock);
+        let changing = lock(&self.inbox_lock);
         let mut item = kept::of(&self.log, to)
             .into_iter()
             .find(|item| item.id == id)?;
         let was_open = item.state != InboxState::Closed;
+        let was_held = was_open && item.held;
         if !change(&mut item) {
             return None;
         }
@@ -850,6 +867,12 @@ impl Room {
             && (item.state == InboxState::Closed || item.crossing == Some(InboxCrossing::In))
         {
             self.let_go_of_files(&item.id);
+        }
+        drop(changing);
+        // A held answer that lands answers its question now; one closed
+        // unlanded closes it, and its asker is told.
+        if was_held && (!item.held || item.state == InboxState::Closed) {
+            self.answer_settled(&item);
         }
         Some(item)
     }

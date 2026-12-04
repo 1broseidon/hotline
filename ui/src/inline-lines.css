@@ -911,6 +911,12 @@
 	.link-row:is([data-kind="chapter-origin"], [data-kind="turn-origin"]) .link-row-outcome {
 		flex-shrink: 0;
 	}
+	/* The same line, said under the chapter while its first turn runs, is
+	 * cut where the turn's own will be once it ends: at the column's width,
+	 * not at a bubble's 86%. */
+	.link-row[data-kind="chapter-origin"] {
+		max-width: calc(100% + 6px);
+	}
 	/* Under a turn the inbox woke: what it picked up on a row of its own,
 	 * then the turn's line under it, each its own press. Side by side the
 	 * title was cut to a few letters and what the turn left behind wrapped

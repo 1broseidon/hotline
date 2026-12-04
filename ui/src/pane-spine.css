@@ -649,9 +649,27 @@
 	.dock .spine-rule-aside[data-warn] {
 		color: var(--warn-ink);
 	}
-	/* A send's words are never cut: the time goes under them when they fill the line. */
+	/* A send's words are never cut. Its word and time share the first line,
+	 * and whom it is with stands under them, whole, with no dot to open a
+	 * line: wrapped beside the word it read "· with Lou on grizzly" under
+	 * "Not delivered", the time stranded at its end. */
 	.inbox-topic .spine-state {
 		flex-wrap: wrap;
+	}
+	.inbox-topic .spine-state-detail {
+		order: 3;
+		flex-basis: 100%;
+		white-space: normal;
+	}
+	.inbox-topic .spine-state-dot {
+		display: none;
+	}
+	/* In the menu the topic's page has no column of its own: its section's
+	 * label stands on the content edge and its count on the right one, as a
+	 * section's do on every page there. */
+	.menu-pane .inbox-topic .spine-rule {
+		margin-left: var(--px);
+		margin-right: var(--px);
 	}
 	.inbox-stream {
 		padding-bottom: 8px;

@@ -95,7 +95,7 @@ export function StateLine({ word, detail, time, you = false }: { word: string; d
 			{word !== "" && <span className="spine-state-word">{word}</span>}
 			{detail !== undefined && detail !== "" && (
 				<span className="spine-state-detail">
-					{word !== "" ? "· " : ""}
+					{word !== "" && <span className="spine-state-dot">· </span>}
 					{detail}
 				</span>
 			)}

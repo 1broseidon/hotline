@@ -2546,10 +2546,18 @@
 		padding: 6px 4px 8px;
 		border-bottom: var(--hairline) solid var(--line);
 	}
-	.composer-ask > :not(.composer-ask-head) {
+	.composer-ask > :not(.composer-ask-head, .ask-hold),
+	.composer-ask > .ask-hold > * {
 		max-width: none;
 		width: 100%;
 		margin-top: 0;
+	}
+	/* What holds the keys of a card that just slid in: no box of its own. */
+	.ask-hold {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
 	.composer-ask-head {
 		display: flex;

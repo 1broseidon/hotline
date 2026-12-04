@@ -103,25 +103,28 @@ test("a reply and a file a colleague's message woke have no From line; the permi
 	expect(container.querySelector(".link-row[data-kind=inbox-from]")?.closest("[data-kind=prompted]")?.textContent).toContain("git push origin main");
 });
 
-test("a held send's approval card stays, with the From line of the message that woke it", async () => {
+test("a held send's ask is one quiet line in the sender's conversation, with the From line of the message that woke it", async () => {
 	await drawTranscript([
 		{
 			kind: "permission",
 			id: "perm:collab:held",
 			ts: THEN,
 			requestId: "collab:held",
-			title: "Juno wants Ivy to do work\n\nIvy has more access than Juno. If you allow this, Ivy does the work with its own access.",
+			title: "Juno is asking Ivy for work\n\nIvy has more access than Juno and works with its own access: its own folders.",
 			options: [
 				{ optionId: "allow", name: "Allow" },
 				{ optionId: "always", name: "Always" },
 				{ optionId: "deny", name: "Deny" },
 			],
 			fromItem: "w",
+			teammateAsk: { fromId: "juno", fromName: "Juno", toId: "ivy", toName: "Ivy", title: "Rotate the staging keys" },
 		},
 	]);
-	const card = container.querySelector(".ask-card[data-kind=collaboration]");
-	expect(card?.textContent).toContain("Juno wants Ivy to do work");
-	expect([...(card?.querySelectorAll("button") ?? [])].map((button) => button.textContent)).toEqual(["Allow", "Always", "Deny"]);
+	expect(container.querySelector(".ask-card")).toBeNull();
+	const line = container.querySelector(".ask-settled");
+	expect(line?.querySelector(".ask-settled-what")?.textContent).toBe("Asked Ivy for work: Rotate the staging keys");
+	expect(line?.querySelector(".ask-chip")?.textContent).toBe("waiting on you");
+	expect(line?.querySelectorAll("button")).toHaveLength(0);
 	expect(fromLines()).toEqual(["From Huck's message ·Rerun the Linux build"]);
 });
 

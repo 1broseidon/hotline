@@ -416,9 +416,30 @@ export function useThread(id: ThreadId | null): ThreadHandle {
 	);
 }
 
-/** A card in any thread is answered the same way: by naming the thread and the card. */
-export function answerCard(thread: ThreadId, answer: ThreadAnswer): Promise<null> {
-	return wireFor(activeDeskId() ?? "").command("thread.answer", { thread, answer });
+/**
+ * A card in any thread is answered the same way: by naming the thread and
+ * the card, on the desk whose thread it is, the one on screen unless said.
+ */
+export function answerCard(thread: ThreadId, answer: ThreadAnswer, deskId: string = activeDeskId() ?? ""): Promise<null> {
+	return wireFor(deskId).command("thread.answer", { thread, answer });
+}
+
+/**
+ * Reads one desk's thread from outside a component, sharing the store its
+ * panes read (`storeFor`): `onChange` hears each move, `events` says what
+ * it holds now, and `stop` lets it go as a pane unmounting does.
+ */
+export function watchThread(deskId: string, id: ThreadId, onChange: () => void): { events(): readonly TranscriptEvent[]; stop(): void } {
+	const store = storeFor(deskId, id);
+	const unsubscribe = store.subscribe(onChange);
+	store.acquire();
+	return {
+		events: () => store.state.events,
+		stop: () => {
+			unsubscribe();
+			store.release();
+		},
+	};
 }
 
 /**

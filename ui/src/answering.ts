@@ -93,6 +93,11 @@ export function askKey(event: { kind: string; id: string }): string {
 /** The desk's answers: one store, so a card mounted twice is one card. */
 const answers = new Answers();
 
+/** A card the tape shows decided, wherever it is drawn or not: whatever answer was out for it has landed. */
+export function settleAnswer(key: string): void {
+	answers.settle(key);
+}
+
 /**
  * A card's answering state, shared by every mount of it. `settled` is true
  * once the tape shows the card decided; that forgets the answer that was out.

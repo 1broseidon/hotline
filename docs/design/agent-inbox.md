@@ -599,9 +599,8 @@ the items, not a record of its own.
 - **Up in access.** `send` checks `authorize_collaboration`: a receiver
   with no more access than the sender (the whole machine is more than its
   own folders) is reached with no card at all. One with more raises a card
-  in the sender's chat, "Goldie wants Huck to do work", "Huck has more
-  access than Goldie. If you allow this, Huck does the work with its own
-  access: your whole Mac.", with Allow (this item only: the next asks
+  in the sender's chat, "Goldie is asking Huck for work", "Huck has more
+  access than Goldie and works with its own access: your whole Mac.", with Allow (this item only: the next asks
   again), Always (this direction, where the receiver stands, for questions
   and work alike: `session/consent.rs`) and Deny (the item is
   dropped unseen, and its sender told). A receiver on another agent (an
@@ -609,11 +608,11 @@ the items, not a record of its own.
   raises the same card unless the sender has the whole machine, which
   nothing is above; a sender on another agent is not known to have it and
   is asked about too (`consent::asks_the_person`). Its words name the
-  agent as its settings do: "Huck runs on Codex, which sets its own access.
-  If you allow this, Huck does the work with that access." Always for it is
+  agent as its settings do: "Huck runs on Codex and works with its own
+  access." Always for it is
   suspended while the receiver runs on an agent it was not given on, and a
-  card there says first where it was allowed. In Needs you it is one question,
-  "Allow Huck to do work for Goldie?". On a call that can answer it, the
+  card there says first where it was allowed. In the Needs you line, which
+  every conversation shows, it is "Goldie is asking Huck: <title>". On a call that can answer it, the
   call says it from the wait behind it, never its title: "Goldie wants to
   reach Huck. Say yes to allow it this once, or no to decline." ("I want to
   reach Huck" on a call to Goldie); one only the desk can answer is "Goldie
@@ -1008,7 +1007,7 @@ stored state and the teammates' tools keep `taken`.
   it raises, a `request_human` or `ask_question` card (a source proposal, a
   new teammate or the person's name included), a credential request, a
   sign-in card (`ask_cookies`), a permission its harness asks, and the card
-  up in access its `send` raises ("Goldie wants Huck to do work"), each
+  up in access its `send` raises ("Goldie is asking Huck for work"), each
   drawn under the line in the conversation and in the composer's Needs you,
   and kept on the card once it is answered; and a job it makes with
   `schedule` or `loop`, which records the item (`fromItem`) and whose row in

@@ -535,14 +535,15 @@ Teammate collaboration uses the same capability boundary. A teammate asks
 another to work without a card when the other has no more access than it
 (the whole machine is more than its own folders): the receiver can do
 nothing the sender could not. Up in access, the person is asked each time,
-by a card in the sender's chat: "Goldie wants Huck to do work", "Huck has
-more access than Goldie. If you allow this, Huck does the work with its own
-access: your whole Mac.", with Allow (this request only), Always (this
-direction, where the recipient stands) and Deny. A recipient on
-another agent sets its own access, which Hotline cannot see, so asking one
-raises the card too, unless the sender has the whole machine: "Huck runs on
-Codex, which sets its own access. If you allow this, Huck does the work with
-that access." Always is one `collaboration_informed` record for the
+by a card in the sender's chat: "Goldie is asking Huck for work", "Huck has
+more access than Goldie and works with its own access: your whole Mac.",
+with Allow (this request only), Always (this direction, where the recipient
+stands) and Deny. A recipient on another agent sets its own access, which
+Hotline cannot see, so asking one raises the card too, unless the sender
+has the whole machine: "Huck runs on Codex and works with its own access."
+The card is answered from the Needs you line by the message box, in any
+conversation on any desk the window shows, and its own conversation keeps
+one quiet line (task-577). Always is one `collaboration_informed` record for the
 direction, with the recipient's footings it covers; it survives rename and
 restart, and only the person takes it away (below).
 Revocation clears waits and queued work. An authorized reply does not grant

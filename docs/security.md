@@ -2802,6 +2802,15 @@ of 0.51.
   override, zero-width character or character that draws nothing (the
   Hangul fillers, the blank braille cell: `fence::unseen` in
   `linked::plain`, `a_landing_name_keeps_no_character_that_draws_nothing`).
+  A teammate's card names who asks whom from this desk's records
+  (`teammateAsk`), never from the item's words; the item's title rides
+  beside the card's words as one plain line cut to 120 characters
+  (`peers::ask_title`, `an_asks_title_on_its_card_is_one_plain_line_clipped`),
+  and the window draws it as text alone, apart from Hotline's words. The
+  window answers the card from the Needs you line of any conversation, on
+  the card's own desk and thread, through the same `thread.answer` and the
+  same checks, keyed by its request id (task-577). The person's name for a
+  linked desk (`desks.rename`) is plain text too (`linked::rename`).
 - **Tests:** `session/links/tests/files.rs`
   `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`,
   `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`,

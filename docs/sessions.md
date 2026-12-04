@@ -1669,22 +1669,27 @@ not. As a caller, a teammate on another agent counts at its own folders: ACP
 trust or mode labels and the separate Computer capability do not count as
 Whole machine reach. A caller on a linked desk is always asked about.
 
-The card, on the caller's chat (a `collab:<id>` permission), says `<caller>
-wants <recipient> to do work`, then `<recipient> has more access than
-<caller>. If you allow this, <recipient> does the work with its own access:
-your whole Mac.` (on a desk that is not a Mac, `the whole machine`;
-`consent::access_words`); for a recipient on another agent, `<recipient>
-runs on <agent>, which sets its own access. If you allow this, <recipient>
-does the work with that access.`, the agent by the name its settings show
-(`registry::name_of`). Its keys are `Allow`, `Always` and `Deny`. `Allow`
+The card, on the caller's chat (a `collab:<id>` permission; on the
+recipient's for a caller on a linked desk), says `<caller> is asking
+<recipient> for work`, then `<recipient> has more access than <caller> and
+works with its own access: your whole Mac.` (on a desk that is not a Mac,
+`the whole machine`; `consent::access_words`); for a recipient on another
+agent, `<recipient> runs on <agent> and works with its own access.`, the
+agent by the name its settings show (`registry::name_of`); for a caller on a
+linked desk, `From <desk>.` first. Beside the words it carries
+`teammateAsk`, who asks whom by the desk's records and the item's title as
+one plain line (`peers::ask_title`). Its keys are `Allow`, `Always` and `Deny`. `Allow`
 lets this one request through and keeps nothing: the next request up in
 access asks again. `Always` adds the recipient's footing (its agent, and
 for Hotline Agent whether Whole machine is on) to the direction's
 `collaboration_informed` room record, keyed by the caller's stable id; that
 one record stands for a question and work alike. `Deny` drops the item
 unseen, closed as dropped with why, which its sender is told at its next
-turn. In Needs you the waiting card is one short question, `Allow
-<recipient> to do work for <caller>?`. The recipient's roster row lists each
+turn. The window answers it from the Needs you line by the message box
+of every conversation, on every desk it shows, `<caller> is asking
+<recipient>: <title>`; the conversation the card is on keeps one quiet
+line, `<caller> on <desk> asked for work: <title> · waiting on you`, then
+how it ended. The recipient's roster row lists each
 sender's Always as `always`, with the footings it covers and whether it is
 in force where the recipient stands now; its settings show them under
 Permissions as Collaboration, and Revoke (`collaboration.revoke`, the

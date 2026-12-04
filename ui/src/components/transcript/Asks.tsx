@@ -5,11 +5,12 @@ import type {
 	HumanActionStatus,
 	HumanAnswer,
 	PasskeyAskStatus,
+	TeammateAsk,
 	ThreadId,
 	TranscriptEvent,
 } from "../../generated/contract";
 import { Avatar } from "../../ui/Avatar";
-import { answerCard } from "../../tape";
+import { answerCard, dmOf } from "../../tape";
 import { wire } from "../../wire";
 import { askedFor } from "../PasskeyArm";
 
@@ -59,36 +60,9 @@ export function Permission({
 		send(() => answerCard(thread, { kind: "permission", requestId: event.requestId, optionId }));
 	};
 
-	const asking = collaborationAsk(event);
-	if (asking !== undefined) {
-		// Its heading already names both teammates ("Ada on grizzly wants Mabel to do work"): no third name after it.
-		if (chosen !== undefined) return <SettledAsk state={chosen} what={asking.heading} {...(asking.to === undefined ? { who: who.name } : {})} />;
-		return (
-			<div className="ask-card" data-kind="collaboration">
-				<p className="ask-head">
-					<Avatar id={who.id} name={who.name} size={18} hash={who.hash} />
-					<span className="line-label">
-						{asking.from !== undefined && asking.to !== undefined ? (
-							<>
-								<b>{asking.from}</b> wants <b>{asking.to}</b> to do work
-							</>
-						) : (
-							asking.heading
-						)}
-					</span>
-				</p>
-				<p className="selectable">{asking.body}</p>
-				<div className="card-actions">
-					{event.options.map((option) => (
-						<button key={option.optionId} type="button" disabled={answering} className="control btn" onClick={() => answer(option.optionId)}>
-							{option.name}
-						</button>
-					))}
-				</div>
-				{failure !== null && <p role="alert" className="mt-2 text-sm text-danger">{failure}</p>}
-			</div>
-		);
-	}
+	// One teammate's ask of another is answered from the Needs you line by
+	// the message box, from any conversation; here it is one quiet line.
+	if (collaborationAsk(event) !== undefined) return <SettledAsk state={teammateAskState(event)} what={teammateAskLine(event, who.id)} />;
 	if (chosen !== undefined) return <SettledAsk state={chosen} what={commandOf(event.title)} command who={who.name} />;
 	return (
 		<div className="ask-card">
@@ -117,16 +91,117 @@ export function Permission({
 }
 
 /**
- * A card a teammate's request to one with more access raised (the desk's
- * `collab:` cards): its heading, "Goldie wants Huck to do work", the reason
- * under it, and, when the heading names them, the two teammates. Undefined
- * for any other permission.
+ * A card a teammate's ask of another raised (the desk's `collab:` cards):
+ * its heading, "Fig is asking Goldie for work", the reason under it, "From
+ * powerhouse. Goldie runs on Claude Code and works with its own access.",
+ * and who asks whom for what, as the desk's records name them (`ask`),
+ * absent on a card raised before the desk said so. Undefined for any other
+ * permission.
  */
-export function collaborationAsk(event: Extract<TranscriptEvent, { kind: "permission" }>): { heading: string; body: string; from?: string; to?: string } | undefined {
+export function collaborationAsk(event: Extract<TranscriptEvent, { kind: "permission" }>): { heading: string; body: string; ask?: TeammateAsk } | undefined {
 	if (!event.requestId.startsWith("collab:")) return undefined;
 	const [heading = "", ...rest] = event.title.split("\n\n");
-	const names = /^(.+?) wants (.+) to do work$/.exec(heading);
-	return { heading, body: rest.join("\n\n"), ...(names !== null ? { from: names[1]!, to: names[2]! } : {}) };
+	return { heading, body: rest.join("\n\n"), ...(event.teammateAsk !== undefined ? { ask: event.teammateAsk } : {}) };
+}
+
+/** What a reader never sees though a model reads it, as the desk's `fence::unseen` lists it. */
+const UNSEEN = /[\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFFA0\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/gu;
+
+/** How much of an ask's title the person is shown. */
+const TITLE_MOST = 120;
+
+/**
+ * A teammate's own short line (an ask's title) as plain words: nothing a
+ * reader never sees, no control character or line break, each run of space
+ * one, at most `most` characters with an ellipsis. The desk keeps it so
+ * already; a window says it so whatever desk it came from.
+ */
+export function plainTitle(text: string, most: number = TITLE_MOST): string {
+	const line = text
+		.replace(UNSEEN, "")
+		.replace(/\p{Cc}/gu, " ")
+		.split(/\s+/u)
+		.filter((word) => word !== "")
+		.join(" ");
+	const characters = [...line];
+	if (characters.length <= most) return line;
+	return `${characters.slice(0, most - 1).join("").trimEnd()}…`;
+}
+
+/**
+ * A teammate's ask as one line of the conversation whose card it is: the
+ * asked teammate's reads "Fig on powerhouse asked for work: Summarise the
+ * notes", the asker's "Asked Goldie for work: Summarise the notes".
+ */
+export function teammateAskLine(event: Extract<TranscriptEvent, { kind: "permission" }>, ownerId: string): string {
+	const asking = collaborationAsk(event);
+	const ask = asking?.ask;
+	if (ask === undefined) return asking?.heading ?? event.title;
+	const title = ask.title !== undefined && plainTitle(ask.title) !== "" ? `: ${plainTitle(ask.title)}` : "";
+	if (ownerId === ask.fromId) return `Asked ${ask.toName} for work${title}`;
+	return `${ask.desk !== undefined ? `${ask.fromName} on ${ask.desk}` : ask.fromName} asked for work${title}`;
+}
+
+const TEAMMATE_ASK_OUTCOME: Record<string, string> = { allow: "Allowed", allow_always: "Always allowed", deny: "Denied", expired: "Expired" };
+
+/** Where a teammate's ask stands, for its line: waiting on the person, or how it ended. */
+function teammateAskState(event: Extract<TranscriptEvent, { kind: "permission" }>): string {
+	if (event.decision === undefined) return "waiting on you";
+	return TEAMMATE_ASK_OUTCOME[event.decision] ?? chosenOption(event) ?? event.decision;
+}
+
+/**
+ * A teammate's ask, opened in the Needs you line by the message box to be
+ * answered there, from any conversation: who asks whom, Hotline's words;
+ * then the ask's own title, the sending teammate's words, as plain text on
+ * a line of its own, set apart and cut to two lines; then where it is from
+ * and what a yes grants; then the card's own answers. An answer goes to the
+ * card's desk and conversation by its request id, through the command the
+ * card in its conversation would send, and the keys stay dead while one is
+ * out, so a second press cannot race the first.
+ */
+export function TeammateAskCard({ deskId, personaId, event }: { deskId: string; personaId: string; event: Extract<TranscriptEvent, { kind: "permission" }> }) {
+	const { answering, failure, answer: send } = useAnswer(askKey(event), event.decision !== undefined);
+	const asking = collaborationAsk(event);
+	const ask = asking?.ask;
+	const title = ask?.title === undefined ? "" : plainTitle(ask.title);
+	const answer = (optionId: string) => {
+		send(() => answerCard(dmOf(personaId), { kind: "permission", requestId: event.requestId, optionId }, deskId));
+	};
+	return (
+		<div className="ask-card" data-kind="teammate-ask">
+			<p className="ask-head">
+				{ask !== undefined ? (
+					<>
+						<span className="ask-faces" aria-hidden="true">
+							<Avatar id={ask.fromId} name={ask.fromName} size={18} />
+							<span className="ask-faces-to">→</span>
+							<Avatar id={ask.toId} name={ask.toName} size={18} />
+						</span>
+						<span className="line-label">
+							<b>{ask.fromName}</b> is asking <b>{ask.toName}</b> for work
+						</span>
+					</>
+				) : (
+					<span className="line-label">{asking?.heading ?? event.title}</span>
+				)}
+			</p>
+			{title !== "" && (
+				<p className="ask-title" dir="auto" title={title}>
+					{title}
+				</p>
+			)}
+			{asking !== undefined && asking.body !== "" && <p className="ask-why">{asking.body}</p>}
+			<div className="card-actions">
+				{event.options.map((option) => (
+					<button key={option.optionId} type="button" disabled={answering} className="control btn" onClick={() => answer(option.optionId)}>
+						{option.name}
+					</button>
+				))}
+			</div>
+			{failure !== null && <p role="alert" className="mt-2 text-sm text-danger">{failure}</p>}
+		</div>
+	);
 }
 
 function chosenOption(event: Extract<TranscriptEvent, { kind: "permission" }>): string | undefined {

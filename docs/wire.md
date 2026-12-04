@@ -403,12 +403,16 @@ The same command answers a room-owned `collab:<id>` card before any driver is
 asked. It is raised only for a request up in access, a caller with its own
 folders asking a recipient with the whole machine, or for a request to a
 recipient on another agent from a caller without the whole machine; between
-equals or down, there is none. Its title is the heading, `<caller> wants
-<recipient> to do work`, a blank line, and `<recipient> has more access than
-<caller>. If you allow this, <recipient> does the work with its own access:
-your whole Mac.`, or for a recipient on another agent `<recipient> runs on
-<agent>, which sets its own access. If you allow this, <recipient> does the
-work with that access.` Its options are `allow` ("Allow", this request
+equals or down, there is none. Its title is the heading, `<caller> is asking
+<recipient> for work`, a blank line, and `<recipient> has more access than
+<caller> and works with its own access: your whole Mac.`, or for a recipient
+on another agent `<recipient> runs on <agent> and works with its own
+access.`; a caller on a linked desk has `From <desk>.` first, the desk by the
+name this desk shows it by. The card also carries `teammateAsk`: `fromId`,
+`fromName`, `toId`, `toName`, `desk` for a caller on a linked desk, and the
+inbox item's `title` as one plain line of at most 120 characters, so a
+client says who asks whom from the desk's records and draws the sender's
+title as text alone, never parsing the heading. Its options are `allow` ("Allow", this request
 only), `allow_always` ("Always") and `deny` ("Deny"). An always choice
 adds the recipient's footing (its agent, and for Hotline Agent whether
 Whole machine is on) to the direction's `collaboration_informed` room record,
@@ -1890,6 +1894,7 @@ Across a link). A linked desk's requests and asides are still refused at
 | `desks.link_accept` | `{deskId, name, key}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a desk this one already dials |
 | `desks.unlink` | `{deskId}` | none; tells the other desk if it can, then ends the link here whatever it says |
 | `desks.take_messages` | `{deskId, on}` | none; off refuses every item from that desk at the door with a code, takes its teammates' cards down here and keeps what is held and every Always; on again, they apply. Owner or local desk seat only, as the other `desks.*` commands; the phone seat is refused |
+| `desks.rename` | `{deskId, name}` | the `DeskLink`; the person's name for a linked desk here, plain and at most 40 characters, which the rail, the cards and every sentence on this desk say for it; an empty name gives it back its own, a host name cut to its first label. Owner or local desk seat only; the phone seat and a linked desk are refused |
 
 `desks.link` and `desks.unlink` wait on the other desk, so they are answered
 when they finish and hold up none of the socket's other commands.

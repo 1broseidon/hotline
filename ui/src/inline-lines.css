@@ -741,6 +741,40 @@
 		color: var(--ink-4);
 		user-select: none;
 	}
+	/* A teammate's ask: the two faces and Hotline's line naming them, then
+	 * the ask's own title, the sending teammate's words: plain text set off
+	 * by a rule, at most two lines, so it never reads as Hotline's sentence
+	 * or as a key; then where it is from and what a yes grants. */
+	.ask-faces {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 3px;
+	}
+	.ask-faces-to {
+		font-size: var(--text-xs);
+		color: var(--ink-4);
+	}
+	.ask-title {
+		display: -webkit-box;
+		margin: 0 0 6px;
+		padding-left: 10px;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		box-shadow: inset 2px 0 0 var(--line-strong);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink);
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.ask-why {
+		margin: 0 0 10px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
 	/* Needs you keeps its amber and its label, with the face of who asks. */
 	.eyebrow.needs-you-head {
 		display: flex;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { forgetDesk } from "../native";
 import { useDesks, type Desk } from "../desks";
-import { linkDesk, linkWords, takeMessages, unlinkDesk, useDeskLinks } from "../deskLinks";
+import { linkDesk, linkWords, renameDesk, takeMessages, unlinkDesk, useDeskLinks } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { PlusIcon } from "../icons";
 import { Refusal } from "../ui/Refusal";
@@ -14,7 +14,9 @@ import { Refusal } from "../ui/Refusal";
  * Linking a server (ADR 0003) is a separate, deliberate step: it lets this
  * computer's teammates and the server's see and message each other, each
  * under its own grants. Either side can end it, and ending it ends it on
- * both.
+ * both. A linked desk goes by a short form of its own name, or by the one
+ * the person gives it here, which this computer's desk says everywhere it
+ * names that desk: the rail, the cards, the lines.
  */
 export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 	const desks = useDesks();
@@ -22,6 +24,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<{ deskId: string; action: "forget" | "unlink" } | null>(null);
 	const [linking, setLinking] = useState<string | null>(null);
+	const [renaming, setRenaming] = useState<string | null>(null);
 	const local = desks.some((desk) => desk.kind === "local");
 
 	const act = async (deskId: string, action: () => Promise<void>) => {
@@ -30,6 +33,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 		try {
 			await action();
 			setConfirming(null);
+			setRenaming(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -52,10 +56,20 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 					{desks.map((desk) => {
 						const link = linkOf(desk);
 						const asking = confirming?.deskId === desk.id ? confirming.action : null;
+						if (link !== undefined && renaming === desk.id)
+							return (
+								<RenameRow
+									key={desk.id}
+									link={link}
+									busy={linking === desk.id}
+									onSave={(name) => void act(desk.id, () => renameDesk(desk.id, name))}
+									onCancel={() => setRenaming(null)}
+								/>
+							);
 						return [
 							<div key={desk.id} className="group-row">
 								<span className="group-row-text min-w-0">
-									<span className="group-row-title">{desk.name}</span>
+									<span className="group-row-title">{link?.name ?? desk.name}</span>
 									<span className="group-row-detail">
 										{[detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
 									</span>
@@ -89,6 +103,11 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 												</button>
 											)}
 											{link !== undefined && (
+												<button type="button" className="control btn-quiet btn-sm" onClick={() => setRenaming(desk.id)}>
+													Rename…
+												</button>
+											)}
+											{link !== undefined && (
 												<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming({ deskId: desk.id, action: "unlink" })}>
 													Unlink…
 												</button>
@@ -103,7 +122,23 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 						];
 					})}
 					{elsewhere.map((link) => [
-						<LinkRow key={link.deskId} link={link} busy={linking === link.deskId} onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))} />,
+						renaming === link.deskId ? (
+							<RenameRow
+								key={link.deskId}
+								link={link}
+								busy={linking === link.deskId}
+								onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
+								onCancel={() => setRenaming(null)}
+							/>
+						) : (
+							<LinkRow
+								key={link.deskId}
+								link={link}
+								busy={linking === link.deskId}
+								onRename={() => setRenaming(link.deskId)}
+								onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))}
+							/>
+						),
 						<MessagesRow key={`${link.deskId}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
 					])}
 				</div>
@@ -145,17 +180,63 @@ function MessagesRow({ link, onSet }: { link: DeskLink; onSet(on: boolean): void
 }
 
 /** A desk this computer's desk is linked with that this window does not show. */
-function LinkRow({ link, busy, onUnlink }: { link: DeskLink; busy: boolean; onUnlink(): void }) {
+function LinkRow({ link, busy, onRename, onUnlink }: { link: DeskLink; busy: boolean; onRename(): void; onUnlink(): void }) {
 	return (
 		<div className="group-row">
 			<span className="group-row-text min-w-0">
 				<span className="group-row-title">{link.name}</span>
 				<span className="group-row-detail">{linkWords(link)} · not in this window</span>
 			</span>
-			<button type="button" className="control btn-quiet btn-sm shrink-0" disabled={busy} onClick={onUnlink}>
-				Unlink
-			</button>
+			<span className="flex shrink-0 items-center gap-2">
+				<button type="button" className="control btn-quiet btn-sm" onClick={onRename}>
+					Rename…
+				</button>
+				<button type="button" className="control btn-quiet btn-sm" disabled={busy} onClick={onUnlink}>
+					Unlink
+				</button>
+			</span>
 		</div>
+	);
+}
+
+/**
+ * A linked desk's name, being changed: what this computer's desk calls it
+ * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
+ * keeps the name it had.
+ */
+function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boolean; onSave(name: string): void; onCancel(): void }) {
+	const [name, setName] = useState(link.name);
+	return (
+		<form
+			className="group-row"
+			onSubmit={(event) => {
+				event.preventDefault();
+				onSave(name);
+			}}
+		>
+			<input
+				className="field min-w-0 flex-1"
+				aria-label={`Name for ${link.name}`}
+				maxLength={40}
+				autoComplete="off"
+				spellCheck={false}
+				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Rename, which wants a name typed next.
+				autoFocus
+				value={name}
+				onChange={(event) => setName(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Escape") onCancel();
+				}}
+			/>
+			<span className="flex shrink-0 items-center gap-2">
+				<button type="button" className="control btn-quiet btn-sm" onClick={onCancel}>
+					Keep
+				</button>
+				<button type="submit" className="control btn btn-sm" disabled={busy}>
+					Save
+				</button>
+			</span>
+		</form>
 	);
 }
 

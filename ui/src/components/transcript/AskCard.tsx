@@ -1,6 +1,6 @@
 import type { Person } from "../../avatars";
 import type { ThreadId, TranscriptEvent } from "../../generated/contract";
-import { collaborationAsk, ExchangePaused, HumanAction, PasskeyAskCard, Permission, QuietPaused, quietPausedLine } from "./Asks";
+import { collaborationAsk, ExchangePaused, HumanAction, PasskeyAskCard, Permission, plainTitle, QuietPaused, quietPausedLine } from "./Asks";
 import { CookieAskCard } from "./CookieAskCard";
 import { CredentialAsk } from "./CredentialAsk";
 import { Prompted } from "./InboxLines";
@@ -60,10 +60,12 @@ export function nextLapse(events: readonly TranscriptEvent[], now: number): numb
 export function askLine(ask: Ask, ownerName: string): string {
 	switch (ask.kind) {
 		case "permission": {
-			// A request up in access is one short question.
+			// A teammate's ask is who asks whom, asker first, and what for.
 			const asking = collaborationAsk(ask);
 			if (asking === undefined) return ask.title;
-			return asking.from !== undefined && asking.to !== undefined ? `Allow ${asking.to} to do work for ${asking.from}?` : asking.heading;
+			if (asking.ask === undefined) return asking.heading;
+			const title = asking.ask.title === undefined ? "" : plainTitle(asking.ask.title);
+			return title !== "" ? `${asking.ask.fromName} is asking ${asking.ask.toName}: ${title}` : `${asking.ask.fromName} is asking ${asking.ask.toName} for work`;
 		}
 		case "human_action":
 			return ask.reason;

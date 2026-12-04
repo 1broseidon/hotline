@@ -1,7 +1,6 @@
 import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Persona, TranscriptEvent } from "../generated/contract";
 import { type Activity, awaitingSubagents, isWorking, shownState } from "../activity";
-import { nameIn } from "../threadRows";
 import { openComputer, useComputerViewer } from "../computer";
 import { WarningIcon } from "../icons";
 import { type Call as CallSession, useCall, useCallSnapshot } from "../voice/call";
@@ -15,14 +14,14 @@ import { glowOf } from "../bubbles";
 import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
 import { wire, type RosterEntry } from "../wire";
+import { useBackgroundRosters } from "../deskWatch";
+import { useActiveDesk } from "../desks";
 import { BrowserPip } from "./BrowserPip";
 import { CallStatus } from "./Call";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
-import { AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
-import { collaborationAsk } from "./transcript/Asks";
-import { InboxRows } from "./transcript/InboxLines";
+import { useNeedsYou } from "./NeedsYou";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
 /**
@@ -137,29 +136,6 @@ export function Conversation({
 	const [refused, setRefused] = useState<string | null>(null);
 	/* The mark at work, carried in the composer's bottom row rather than on a card of its own. */
 	const [mark, setMark] = useState<{ activity: Activity; sleeping: boolean } | null>(null);
-	/* The cards waiting on the person, answered from the composer: which is open there, or none.
-	 * With nothing left waiting it closes, and does not open by itself for the next one. */
-	const [clock, setClock] = useState(() => Date.now());
-	const lapseAt = nextLapse(events, clock);
-	useEffect(() => {
-		// A card with a time limit stops waiting when it runs out, tape or no tape.
-		if (lapseAt === undefined) return;
-		const timer = setTimeout(() => setClock(Date.now()), Math.min(Math.max(lapseAt - Date.now(), 0) + 5, 2 ** 31 - 1));
-		return () => clearTimeout(timer);
-	}, [lapseAt]);
-	const asks = useMemo(() => openAsks(events, clock), [events, clock]);
-	/* Which card is open is the card, not its place in the list: the list
-	 * shrinks from the front as cards settle, and the panel stays on the one
-	 * being read. When that one settles it falls to the first still waiting. */
-	const [askId, setAskId] = useState<string | null>(null);
-	const anyAsk = asks.length > 0;
-	useEffect(() => {
-		if (!anyAsk) setAskId(null);
-	}, [anyAsk]);
-	const found = askId === null ? -1 : asks.findIndex((one) => one.id === askId);
-	const askIndex = Math.max(found, 0);
-	const asking = askId !== null && asks.length > 0 ? asks[askIndex]! : null;
-
 	/* A teammate that is not running is started on the way, and the words
 	 * wait for it: a start that is refused is the reason shown, where a send
 	 * racing it could only say the teammate is not running. Sends that ask
@@ -258,6 +234,19 @@ export function Conversation({
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, [replying, following, setReplying]);
+	// A computer the teammate starts in a turn is looked for again when the
+	// turn moves or its setup ends, not only at the key's slow tick.
+	const screen = useComputerViewer(personaId, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
+	const openScreen = useMemo(
+		() => (screen === undefined ? undefined : () => void openComputer(personaId, persona.name, screen)),
+		[screen, personaId, persona.name],
+	);
+	/* What waits on the person, answered from the composer: this conversation's cards, and every
+	 * ask between teammates on any desk the window shows, whichever conversation is open. */
+	const desk = useActiveDesk();
+	const elsewhere = useBackgroundRosters();
+	const rosters = useMemo(() => (desk === null ? elsewhere : { ...elsewhere, [desk.id]: roster }), [desk, elsewhere, roster]);
+	const needs = useNeedsYou({ personaId, ownerName: persona.name, ownerHash: persona.avatar?.hash, events, rosters, people, askRows, onOpenScreen: openScreen });
 	/* The inbox pane's Ask a follow-up quotes its topic here; its Go to the card opens that card above the message box. */
 	const paneAt = fromPane?.at;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each ask from the pane is acted on once, when it is made.
@@ -274,37 +263,8 @@ export function Conversation({
 			setRefill({ text: fromPane.text, attachments: [], nonce: fromPane.at, merge: true });
 			return;
 		}
-		const to = nameIn(roster, [], fromPane.to);
-		const collab = asks.filter((ask) => ask.kind === "permission" && collaborationAsk(ask) !== undefined);
-		const card = collab.find((ask) => ask.kind === "permission" && collaborationAsk(ask)?.to === to) ?? collab[0];
-		if (card !== undefined) setAskId(card.id);
+		needs.openAskTo({ id: fromPane.to, name: roster.find((one) => one.persona.id === fromPane.to)?.persona.name ?? fromPane.to });
 	}, [paneAt]);
-
-	// A computer the teammate starts in a turn is looked for again when the
-	// turn moves or its setup ends, not only at the key's slow tick.
-	const screen = useComputerViewer(personaId, persona.computer?.enabled ?? false, `${session.state}|${pulling === null}`);
-	const openScreen = useMemo(
-		() => (screen === undefined ? undefined : () => void openComputer(personaId, persona.name, screen)),
-		[screen, personaId, persona.name],
-	);
-	const askPanel =
-		asking === null ? null : (
-			<div className="composer-ask">
-				{asks.length > 1 && (
-					<div className="composer-ask-head">
-						<span>
-							{askIndex + 1} of {asks.length}
-						</span>
-						<button type="button" className="composer-ask-next" onClick={() => setAskId(asks[(askIndex + 1) % asks.length]?.id ?? null)}>
-							Next
-						</button>
-					</div>
-				)}
-				<InboxRows.Provider value={askRows}>
-					<AskCard key={asking.id} ask={asking} personaId={personaId} thread={dmOf(personaId)} ownerName={persona.name} ownerHash={persona.avatar?.hash} onOpenScreen={openScreen} people={people} />
-				</InboxRows.Provider>
-			</div>
-		);
 	// Stable across renders, so the transcript's rows can skip a render while a reply streams.
 	const retryMessage = useCallback(
 		(message: Extract<TranscriptEvent, { kind: "user" }>) => {
@@ -368,24 +328,13 @@ export function Conversation({
 					</div>
 				)}
 				<Composer
-					{...(asking !== null
-						? { above: askPanel }
+					{...(needs.above !== null
+						? { above: needs.above }
 						: dock !== undefined
 							? { above: <div className="work-dock">{dock}</div> }
 							: {})}
-					{...(asks.length > 0
-						? {
-								work: {
-									// Open, the card above says the question; the strip only says what state it is.
-									activity: {
-										phase: "blocked" as const,
-										word: asks.length === 1 ? (asking !== null ? "Needs you" : `Needs you · ${askLine(asks[0]!, persona.name)}`) : `${asks.length} things need you`,
-									},
-									sleeping: false,
-									open: asking !== null,
-									onToggle: () => setAskId((open) => (open === null ? (asks[0]?.id ?? null) : null)),
-								},
-							}
+					{...(needs.work !== undefined
+						? { work: needs.work }
 						: mark !== null
 							? {
 									work: {

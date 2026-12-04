@@ -13,6 +13,35 @@ import { allDesks, LOCAL_DESK, wireFor } from "./desks";
 
 let links: DeskLink[] = [];
 const listeners = new Set<() => void>();
+/** Who hears only the links' names, and never makes anything ask (`useLinkNames`). */
+const nameListeners = new Set<() => void>();
+/** Where the window keeps each linked desk's name, so the rail says it from the start without asking. */
+const NAMES_KEY = "hotline.desk.linkNames";
+let names: Readonly<Record<string, string>> | null = null;
+
+function keptNames(): Readonly<Record<string, string>> {
+	if (names !== null) return names;
+	try {
+		const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(NAMES_KEY) ?? "{}");
+		names = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+	} catch {
+		names = {};
+	}
+	return names;
+}
+
+/** The names the links just said, kept, and told to whoever shows them. */
+function keepNames(next: DeskLink[]) {
+	const said = Object.fromEntries(next.map((link) => [link.deskId, link.name]));
+	if (JSON.stringify(said) === JSON.stringify(keptNames())) return;
+	names = said;
+	try {
+		globalThis.localStorage?.setItem(NAMES_KEY, JSON.stringify(said));
+	} catch {
+		// Quota, private mode: this session still has them.
+	}
+	for (const listener of nameListeners) listener();
+}
 let timer: ReturnType<typeof setInterval> | null = null;
 const EVERY_MS = 4000;
 
@@ -22,6 +51,7 @@ const EVERY_MS = 4000;
  * render for each would wake the page for nothing.
  */
 function publish(next: DeskLink[]) {
+	keepNames(next);
 	if (JSON.stringify(next) === JSON.stringify(links)) return;
 	links = next;
 	for (const listener of listeners) listener();
@@ -97,6 +127,32 @@ export async function takeMessages(deskId: string, on: boolean): Promise<void> {
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
 	await wire.command("desks.take_messages", { deskId, on });
 	await readDeskLinks();
+}
+
+/**
+ * Names a linked desk here, as the rail, the cards and every sentence on
+ * this desk say it; an empty name gives it back its own.
+ */
+export async function renameDesk(deskId: string, name: string): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	await wire.command("desks.rename", { deskId, name });
+	await readDeskLinks();
+}
+
+/**
+ * Each linked desk's name as this computer's desk shows it, by desk id, as
+ * last said: the person's name for it, else its own cut short. Reading
+ * these asks the desk nothing; whoever shows the links refreshes them.
+ */
+export function useLinkNames(): Readonly<Record<string, string>> {
+	return useSyncExternalStore(
+		(listener) => {
+			nameListeners.add(listener);
+			return () => nameListeners.delete(listener);
+		},
+		keptNames,
+	);
 }
 
 /**

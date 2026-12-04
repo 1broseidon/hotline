@@ -121,6 +121,8 @@ describe("Ask or hand off", () => {
 		expect(settled).toContain("Goldie wants Huck to do work");
 		expect(settled).toContain(">Always<");
 		expect(settled).not.toContain("<button");
+		// The heading names both teammates: no third name is said after it.
+		expect(settled).not.toContain("ask-settled-who");
 	});
 
 	test("a request to a teammate on another agent says which agent sets its access, with Allow, Always and Deny", async () => {

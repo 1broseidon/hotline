@@ -61,7 +61,8 @@ export function Permission({
 
 	const asking = collaborationAsk(event);
 	if (asking !== undefined) {
-		if (chosen !== undefined) return <SettledAsk state={chosen} what={asking.heading} who={who.name} />;
+		// Its heading already names both teammates ("Ada on grizzly wants Mabel to do work"): no third name after it.
+		if (chosen !== undefined) return <SettledAsk state={chosen} what={asking.heading} {...(asking.to === undefined ? { who: who.name } : {})} />;
 		return (
 			<div className="ask-card" data-kind="collaboration">
 				<p className="ask-head">

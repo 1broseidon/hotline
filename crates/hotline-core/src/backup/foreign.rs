@@ -287,8 +287,8 @@ fn rename_children(dir: &Path, ids: &HashMap<String, String>) -> io::Result<()> 
 /// Fields that hold someone's own words, never an id: a name or a message
 /// that happens to spell one stays as it was written.
 const WORDS: &[&str] = &[
-    "name", "goal", "text", "prompt", "title", "about", "reason", "summary", "note", "excerpt",
-    "reply", "answer",
+    "name", "goal", "text", "body", "prompt", "title", "about", "reason", "summary", "note",
+    "excerpt", "reply", "answer",
 ];
 
 /// Every string in `value`, and every key, with each id in it renamed; what

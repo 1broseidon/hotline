@@ -241,12 +241,10 @@ function ModelPageFor({
 	return (
 		<ModelPage
 			{...choices}
-			extra={
-				<>
-					{extra}
-					{asks !== null && <p className="group-hint">{asks}</p>}
-				</>
-			}
+			extra={extra}
+			// Under the agent's head, where the page lands after Change agent: at the list's foot it was
+			// sixteen models below the fold.
+			notice={asks !== null && <p className="group-hint">{asks}</p>}
 			onBack={onBack}
 		/>
 	);

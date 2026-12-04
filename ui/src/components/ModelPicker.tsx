@@ -261,10 +261,13 @@ export function ModelPage({
 	knownName,
 	plan,
 	extra,
+	notice,
 	onBack,
 }: ModelChoices & {
 	/** The agent's other choices, each a picker of its own, at the page's foot. */
 	extra?: ReactNode;
+	/** One quiet line about the agent just chosen, under its head, where the switch lands. */
+	notice?: ReactNode;
 	/** Back to the menu. */
 	onBack(): void;
 }) {
@@ -492,6 +495,7 @@ export function ModelPage({
 						<span className="model-head-name">{head.name}</span>
 						{head.kind !== "" && <span className="model-head-kind">{head.kind}</span>}
 					</div>
+					{notice}
 					{levels.length > 1 && <EffortSlider levels={levels} value={levelValue} busy={levelsBusy} backendId={backendId} onChoose={chooseLevel} />}
 					{fastShown !== null && (
 						<button type="button" role="switch" aria-checked={fastShown.on} className="model-page-row model-fast" title={fastShown.note} onClick={flip}>

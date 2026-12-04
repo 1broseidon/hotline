@@ -267,5 +267,6 @@ test("moved to another agent on the Model page, it names who will ask once there
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	});
-	expect(container.querySelector(".model-page-body .group-hint")?.textContent).toBe("On Hotline Agent, Bob and Cy will ask once before handing Ada work.");
+	// Under the agent's head, in sight where the switch lands, not under the models.
+	expect(container.querySelector(".model-page-fixed .group-hint")?.textContent).toBe("On Hotline Agent, Bob and Cy will ask once before handing Ada work.");
 });

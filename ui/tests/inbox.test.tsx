@@ -311,6 +311,15 @@ describe("topics", () => {
 		expect(inbox.TOPIC_GROUPS.map((group) => group.title)).toEqual(["To sort", "Picked up", "Waiting on others", "For later"]);
 	});
 
+	test("a closed one Goldie sent names whom it went to, and Hotline's notice says what it is, not its words to her", () => {
+		const cabin = item("c1", { from: "chop", to: "ivy", topic: "c", sendId: "c", title: "Book the cabin", state: "closed", outcome: "expired", reason: "Nobody let it in in three days." });
+		const parcel = item("p1", { from: "chop", to: "ivy", topic: "p", sendId: "p", title: "Did the parcel come?", state: "closed", outcome: "noted" });
+		const notice = item("p2", { from: "ivy", to: "chop", topic: "p", title: "No answer: Did the parcel come?", body: "This is Hotline's notice, not Ivy's words.", replyTo: "p1", wants: "nothing", notice: "expired", state: "closed", outcome: "noted" });
+		const topics = inbox.topicsOf(goldie({ closed: [cabin, parcel, notice], sent: [cabin, parcel] }), new Set());
+		expect(inbox.topicLine(topics.find((one) => one.key === "c")!, nameOf).text).toBe("Ivy · Expired · Nobody let it in in three days.");
+		expect(inbox.topicLine(topics.find((one) => one.key === "p")!, nameOf).text).toBe("Hotline · No answer");
+	});
+
 	test("an item kept before topics is its own topic, and one send to several is one topic for its sender, its lanes answers first", () => {
 		const to = (id: string, who: string, more: Partial<InboxItem> = {}) => item(id, { from: "chop", to: who, topic: "s", sendId: "s", title: "Storage numbers", ...more });
 		const view = goldie({

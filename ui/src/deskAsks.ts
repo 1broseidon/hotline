@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { deskAskKey, settleAnswer } from "./answering";
 import type { TranscriptEvent } from "./generated/contract";
+import { allDesks, wireFor } from "./desks";
 import { dmOf, watchThread } from "./tape";
 import type { RosterEntry } from "./wire";
 
@@ -28,6 +29,41 @@ export type AskSource = { deskId: string; personaId: string };
 export function isTeammateAsk(event: TranscriptEvent): event is PermissionCard {
 	return event.kind === "permission" && event.requestId.startsWith("collab:");
 }
+
+/**
+ * What only a desk or owner seat is granted in its hello (`wire/seat.rs`,
+ * `Seat::capabilities`): a companion's seat lacks it.
+ */
+const FULL_SEAT = "agentSwitch";
+
+/**
+ * The desks in `deskIds` this window holds a desk or owner seat on, kept as
+ * each connection opens. A companion's seat is held to eight subscriptions
+ * (`wire/subscribe.rs`) and a ninth is refused, maybe the open
+ * conversation's own tape, so the line reads no other conversation there:
+ * on such a desk it offers only the asks in conversations the window has
+ * open anyway, and the rail's amber still says who else waits. A desk that
+ * has not answered the hello yet counts as a companion's until it does.
+ */
+export function useFullSeats(deskIds: readonly string[]): ReadonlySet<string> {
+	const wanted = [...new Set(deskIds)].sort().join("\n");
+	const [full, setFull] = useState<ReadonlySet<string>>(NO_DESKS);
+	useEffect(() => {
+		const ids = wanted === "" ? [] : wanted.split("\n").filter((id) => allDesks().some((desk) => desk.id === id));
+		const read = () => {
+			const next = ids.filter((id) => wireFor(id).can(FULL_SEAT));
+			setFull((known) => (known.size === next.length && next.every((id) => known.has(id)) ? known : new Set(next)));
+		};
+		const stops = ids.map((id) => wireFor(id).onConnection(read));
+		read();
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [wanted]);
+	return full;
+}
+
+const NO_DESKS: ReadonlySet<string> = new Set();
 
 /** The teammates whose conversation has a card waiting, on each desk. */
 export function waitingSources(rosters: Readonly<Record<string, readonly RosterEntry[]>>): AskSource[] {

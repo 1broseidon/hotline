@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { avatarReadOn, type Person } from "../avatars";
-import { type DeskAsk, isTeammateAsk, useDeskAsks, waitingSources } from "../deskAsks";
+import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources } from "../deskAsks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { activeDeskId, useDesks } from "../desks";
 import type { TranscriptEvent } from "../generated/contract";
@@ -79,7 +79,18 @@ export function useNeedsYou({
 		return () => clearTimeout(timer);
 	}, [lapseAt]);
 	const own = useMemo(() => openAsks(events, clock).filter((ask) => !isTeammateAsk(ask)), [events, clock]);
-	const sources = useMemo(() => waitingSources(rosters), [rosters]);
+	/* The conversations to read: those with a card waiting, on desks this window has a
+	 * desk or owner seat on (`useFullSeats` says why not a companion's), and always the
+	 * open one, whose tape the conversation already reads. */
+	const fullSeats = useFullSeats(Object.keys(rosters));
+	const openDesk = activeDeskId();
+	const sources = useMemo(
+		() => [
+			...waitingSources(rosters).filter((source) => fullSeats.has(source.deskId)),
+			...(openDesk === null ? [] : [{ deskId: openDesk, personaId }]),
+		],
+		[rosters, fullSeats, openDesk, personaId],
+	);
 	const teammates = useDeskAsks(sources);
 	const waiting = useMemo<Waiting[]>(
 		() =>
@@ -115,6 +126,10 @@ export function useNeedsYou({
 		last.current = { key: shownKey, content: shownContent };
 		const slid = shownKey !== null && before.key !== null && before.key !== shownKey && shownKey !== asked.current;
 		const changed = shownKey !== null && before.key === shownKey && before.content !== shownContent;
+		// Whatever is under the keys now is what the person is on: a card they
+		// opened earlier that left and comes back under its id is then a slide
+		// like any other, and held (Shield's second look, N1).
+		if (before.key !== shownKey) asked.current = shownKey;
 		if (!slid && !changed) {
 			setHeld(false);
 			return;

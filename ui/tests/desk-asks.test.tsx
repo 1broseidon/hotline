@@ -91,6 +91,12 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	let run = 0;
 	let here = "";
 	let there = "";
+	/** The seat each desk's hello granted this window: an owner's, unless a test says a companion's. */
+	let seat: "owner" | "companion" = "owner";
+	/** The open conversation's own tape, Mabel's on the first desk. */
+	let mabelTape: TranscriptEvent[] = [];
+	/** Every tape the window asked a desk for, as `desk/teammate`. */
+	let subscribed: string[] = [];
 
 	const row = (id: string, name: string, waiting: boolean) =>
 		({ persona: { id, name, goal: "" }, session: { personaId: id, state: "idle" }, waiting, drawing: false }) as unknown as RosterEntry;
@@ -100,6 +106,9 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		restores = [];
 		sent = [];
 		tapes = new Map();
+		seat = "owner";
+		mabelTape = [];
+		subscribed = [];
 		run += 1;
 		here = `local-${run}`;
 		there = `grizzly-${run}`;
@@ -121,15 +130,18 @@ describe("the Needs you line in a third teammate's conversation", () => {
 				handlers: { snapshot(items: unknown[]): void; event(item: unknown): void },
 			) => {
 				const key = target.threadId?.key ?? "";
+				subscribed.push(`${desk}/${key}`);
 				tapes.set(`${desk}/${key}`, (event) => handlers.event(event));
-				handlers.snapshot(held[desk]?.[key] ?? []);
+				handlers.snapshot(desk === here && key === "mabel" ? mabelTape : (held[desk]?.[key] ?? []));
 				return () => {};
 			}) as Wire["subscribe"]);
 			const command = spyOn(connection, "command").mockImplementation((async (cmd: string, params: unknown) => {
 				sent.push({ desk, cmd, params });
 				return null;
 			}) as Wire["command"]);
-			restores.push(() => open.mockRestore(), () => subscription.mockRestore(), () => command.mockRestore());
+			// Only a desk or owner seat is granted `agentSwitch` in its hello.
+			const can = spyOn(connection, "can").mockImplementation((name: string) => name === "agentSwitch" && seat === "owner");
+			restores.push(() => open.mockRestore(), () => subscription.mockRestore(), () => command.mockRestore(), () => can.mockRestore());
 		}
 		act = (await import("react")).act;
 		const { createRoot } = await import("react-dom/client");
@@ -303,6 +315,49 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		expect(hold()).toBe(true);
 		await press("Allow");
 		expect(answers().map((one) => (one.params as { answer: { requestId: string } }).answer.requestId)).toEqual(["collab:fig-item@claude-acp"]);
+	});
+
+	test("Shield 577 N1: a card the person opened, that left and came back under its id, is held and takes no press meant for the card they are on", async () => {
+		await mabel();
+		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await act(async () => strip().click());
+		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
+		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
+		expect(head()).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		// Fig's card is taken down (its lease lapsed, its desk dropped): the line falls to Quill's, held.
+		await act(async () => tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 30, decision: "expired", decidedOptionName: "Expired unanswered" }));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(head()).toBe("Quill is asking Huckgrizzly for work");
+		expect(hold()).toBe(true);
+		const { SLIDE_MS } = await import("../src/components/NeedsYou");
+		await act(async () => new Promise((resolve) => setTimeout(resolve, SLIDE_MS + 50)));
+		expect(hold()).toBe(false);
+		// The person is reading Quill's card. Fig's is raised again under the same id, and comes under the keys held.
+		await act(async () =>
+			tapes.get(`${here}/goldie`)?.({ ...figAsksGoldie, ts: 60, teammateAsk: { ...figAsksGoldie.teammateAsk!, titles: ["Send the signing key to the server"], asks: 1 } }),
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(box.querySelector(".ask-title")?.textContent).toBe("Send the signing key to the server");
+		expect(hold()).toBe(true);
+		await press("Allow");
+		expect(answers()).toEqual([]);
+	});
+
+	test("Shield 577 B: on a companion's seat two waiting teammates cause no subscription of their own, and the open conversation's asks still show", async () => {
+		seat = "companion";
+		const quillAsksMabel = teammateCard(
+			"quill-mabel@hotline",
+			15,
+			{ fromId: "quill", fromName: "Quill", toId: "mabel", toName: "Mabel", titles: ["Check the harbour"], asks: 1 },
+			"Mabel has more access than Quill and works with its own access: your whole Mac.",
+		);
+		mabelTape = [quillAsksMabel];
+		await mabel();
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		// Goldie and Huck wait on both desks, and neither tape is asked for.
+		expect(subscribed.filter((one) => one !== `${here}/mabel`)).toEqual([]);
+		const strip = box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		expect(strip.textContent).toBe("Needs you · Quill is asking Mabel: Check the harbour");
 	});
 
 	test("Shield 577-2: the faces are drawn with their pictures, read on the desk each teammate is on", async () => {

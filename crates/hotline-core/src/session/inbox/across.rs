@@ -596,8 +596,20 @@ impl Room {
                 "Not delivered",
             )
         };
+        let tell = if expired.for_person {
+            let what = if held {
+                format!("that there was no word from {desk} about it")
+            } else {
+                format!("that it was never delivered to {name}")
+            };
+            format!(
+                " You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, {what}."
+            )
+        } else {
+            " Tell the person only if it is theirs to know.".to_string()
+        };
         let body = format!(
-            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again. Tell the person only if it is theirs to know."
+            "This is Hotline's notice, not {name}'s words. {said} Nothing more comes of it unless you send it again.{tell}"
         );
         self.keep_notice(expired, &receiver, heading, body)
     }

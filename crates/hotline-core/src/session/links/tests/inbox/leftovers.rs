@@ -589,3 +589,57 @@ async fn a_closed_receipt_for_an_item_sent_for_the_person_tells_its_sender_to_te
     assert!(!body.contains("never answered"), "{body}");
     assert!(!body.contains("only if it is theirs to know"), "{body}");
 }
+
+/// An item sent for the person that is never delivered, or held there with
+/// no word, gives a notice that tells its sender to tell the person, as
+/// every other notice about an item sent for them does.
+#[tokio::test]
+async fn an_unsent_or_unheard_item_sent_for_the_person_tells_its_sender_to_tell_them() {
+    let (laptop, grizzly) = pair("unsent-for-person");
+    Channel::open(&laptop, &grizzly).close(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Never there")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    laptop.change_item(LOU_THERE, &item.id, |kept| {
+        kept.for_person = true;
+        true
+    });
+    let later = crate::session::now_ms() + crate::session::inbox::expire_after() + 1_000;
+    laptop.inbox_due(later).await;
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let body = &notices[0].body;
+    assert!(
+        body.ends_with(
+            "You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that it was never delivered to Lou on grizzly."
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("only if it is theirs to know"), "{body}");
+
+    // Held there, and no word from that desk by the backstop.
+    let (laptop, grizzly) = pair("unheard-for-person");
+    let channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Held there")
+        .await
+        .unwrap();
+    let item = sent_there(&laptop).remove(0);
+    assert_eq!(item.crossing, Some(InboxCrossing::Held));
+    laptop.change_item(LOU_THERE, &item.id, |kept| {
+        kept.for_person = true;
+        true
+    });
+    channel.close(&laptop, &grizzly);
+    let later = crate::session::now_ms() + crate::session::inbox::held_there_backstop() + 1_000;
+    listen_from(&laptop, later).await;
+    let notices = notices_about(&laptop, &item.id);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let body = &notices[0].body;
+    assert!(
+        body.ends_with(
+            "You sent it for something the person asked of you: once everything you sent for it is finished, Hotline gives you a turn they read, and you tell them then, in one line, that there was no word from grizzly about it."
+        ),
+        "{body}"
+    );
+}

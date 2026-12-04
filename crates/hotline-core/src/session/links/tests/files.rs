@@ -927,3 +927,315 @@ async fn an_answer_with_files_meets_the_card_and_is_fetched_once_let_in() {
             .contains("Files from Lou on grizzly"),
     );
 }
+// ---------------------------------------------------------------------------
+// Shield's probes, stage 2 (files across a link), head b2854799. Appended to
+// crates/hotline-core/src/session/links/tests/files.rs. Each asserts the
+// behaviour found, so a pass is the finding standing.
+// ---------------------------------------------------------------------------
+
+/// S1. The person's Stop of the pair, mid-fetch. A held item goes with a
+/// Stop (its card is settled); a fetching one has no card, and nothing in
+/// the fetch reads the brake: the item still lands in Lou's inbox while the
+/// door refuses a new one from the same sender at that same brake.
+#[tokio::test]
+async fn shield_s1_the_persons_stop_of_the_pair_mid_fetch_does_not_stop_the_item_landing() {
+    let (laptop, grizzly) = pair("shield-s1");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    let logs = big();
+    let files = [a_file("shield-s1", &logs)];
+    send_files(&laptop, "Logs", &files).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+
+    grizzly.stop_exchange(CLEM_THERE, "lou").unwrap();
+    let key = crate::paths::thread_key(CLEM_THERE, "lou").unwrap();
+    assert!(grizzly.brake(&key).is_some(), "the pair is stopped");
+    let refused = deliver(&grizzly, wire_with("far-after-stop", json!([])))
+        .await
+        .unwrap();
+    println!("S1 a new item at the brake: {refused}");
+    assert_eq!(refused["delivery"], "refused");
+
+    gate.add_permits(10);
+    until("Lou has it all the same", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| item.title == "Logs" && !item.held)
+    })
+    .await;
+    let item = lous(&grizzly)
+        .into_iter()
+        .find(|item| item.title == "Logs")
+        .unwrap();
+    assert_eq!(item.state, InboxState::New);
+    assert_eq!(
+        received(&grizzly, "lou"),
+        [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]
+    );
+    assert!(
+        grizzly.brake(&key).is_some(),
+        "and the pair is still stopped"
+    );
+}
+
+/// S2. The person's Revoke of the Always that let the item in, mid-fetch.
+/// The next item from that sender meets the card again; the one already
+/// fetching lands with no card.
+#[tokio::test]
+async fn shield_s2_a_revoked_always_mid_fetch_still_lands_the_item_it_let_in() {
+    let (laptop, grizzly) = pair("shield-s2");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    let logs = big();
+    let files = [a_file("shield-s2", &logs)];
+    send_files(&laptop, "Logs", &files).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+
+    assert!(crate::session::consent::revoke(&grizzly.log, CLEM_THERE, "lou").unwrap());
+    let next = deliver(&grizzly, wire_with("far-after-revoke", json!([])))
+        .await
+        .unwrap();
+    println!("S2 a new item after the Revoke: {next}");
+    assert_eq!(next["delivery"], "held", "the Always is gone");
+
+    gate.add_permits(10);
+    until("Lou has it all the same", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| item.title == "Logs" && !item.held)
+    })
+    .await;
+    assert_eq!(
+        received(&grizzly, "lou"),
+        [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]
+    );
+}
+
+/// S3. "Take messages" off and on again inside one piece's round trip. Off
+/// lets go of what was fetched; on again, the fetch that was waiting for
+/// its piece carries on from its own count over an emptied file, so the
+/// file comes out short and the item is dropped, not started over. The
+/// size and hash checks hold (nothing wrong lands); the item is lost.
+#[tokio::test]
+async fn shield_s3_off_and_on_inside_one_piece_drops_the_item_instead_of_starting_over() {
+    let (laptop, grizzly) = pair("shield-s3");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("shield-s3", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+
+    grizzly.take_messages(LAPTOP, false).unwrap();
+    grizzly.take_messages(LAPTOP, true).unwrap();
+    gate.add_permits(10);
+    until("it ends one way or the other", || {
+        let item = only_item(&grizzly);
+        !item.held || item.state == InboxState::Closed
+    })
+    .await;
+    let item = only_item(&grizzly);
+    println!(
+        "S3 ended: {:?} {:?} {:?}",
+        item.state, item.outcome, item.reason
+    );
+    assert_eq!(item.state, InboxState::Closed);
+    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert!(
+        item.reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("another size"),
+        "{:?}",
+        item.reason
+    );
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_eq!(held_under(&grizzly, &item.id), None);
+}
+
+/// S4. The builder's untested claim, checked: when a later file cannot be
+/// kept, the files already received for the item are removed and the item
+/// is dropped. The second file's name and its hundred "(n)" names are
+/// taken, so `receive_file` refuses it after the first has landed.
+#[tokio::test]
+async fn shield_s4_a_later_file_that_cannot_land_takes_the_earlier_ones_back() {
+    let (laptop, grizzly) = pair("shield-s4");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let files = [
+        a_file("shield-s4-first", b"first"),
+        a_file("shield-s4-second", b"second"),
+    ];
+    let folder = crate::session::files_between::received_dir(grizzly.log.root(), "lou")
+        .join("clementine@laptop-desk");
+    std::fs::create_dir_all(&folder).unwrap();
+    let stem = files[1].strip_suffix(".bin").unwrap();
+    std::fs::write(folder.join(&files[1]), b"taken").unwrap();
+    for n in 2..=100 {
+        std::fs::write(folder.join(format!("{stem} ({n}).bin")), b"taken").unwrap();
+    }
+
+    send_files(&laptop, "Two files", &files).await;
+    until("the fetch ends", || {
+        only_item(&grizzly).state == InboxState::Closed
+    })
+    .await;
+    let item = only_item(&grizzly);
+    println!("S4 ended: {:?} {:?}", item.outcome, item.reason);
+    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert!(item.held, "Lou never saw it");
+    let there = received(&grizzly, "lou");
+    assert_eq!(there.len(), 100, "only what was there before");
+    assert!(there.iter().all(|(_, bytes)| bytes == b"taken"));
+    assert_eq!(held_under(&grizzly, &item.id), None);
+}
+
+/// S5. The receiver is deleted while a fetch waits for its channel. Nothing
+/// closes the item (no card is up for it, and every pass reads the roster,
+/// which no longer names Lou): it stays open and `fetching` in a dead
+/// inbox, its pieces stay on disk, the start's sweep does not count them
+/// spent, and the sending desk is never told.
+#[tokio::test]
+async fn shield_s5_a_receiver_deleted_mid_fetch_leaves_its_pieces_and_tells_nobody() {
+    let (laptop, grizzly) = pair("shield-s5");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let channel = open_watching(&laptop, &grizzly, &fetches);
+    fetches.gate(1);
+    send_files(&laptop, "Logs", &[a_file("shield-s5", &big())]).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+    assert_eq!(held_under(&grizzly, &id), Some(vec!["0".into()]));
+    channel.close(&laptop, &grizzly);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    // As `PersonaDelete` does (`wire/commands/persona.rs` `delete_persona`).
+    grizzly.invalidate("lou").unwrap();
+    grizzly
+        .log
+        .append(
+            &StreamId::Room,
+            &json!({"kind": "persona", "id": "lou", "deleted": true}),
+        )
+        .unwrap();
+    grizzly.forget("lou");
+    assert!(grizzly.persona("lou").is_err());
+
+    let again = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &again);
+    grizzly.forward_to(LAPTOP);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(again.asked().len(), 0, "nothing more is fetched");
+    let item = only_item(&grizzly);
+    assert!(
+        item.fetching && item.held && item.state != InboxState::Closed,
+        "still open and fetching: {item:?}"
+    );
+    assert_eq!(
+        held_under(&grizzly, &id),
+        Some(vec!["0".into()]),
+        "its piece is still on disk"
+    );
+    assert!(
+        !grizzly.inbox_spent_keys().contains(&format!("inbox-{id}")),
+        "and the start's sweep leaves it"
+    );
+    let sent = sent_there(&laptop).remove(0);
+    println!("S5 the laptop's copy: {:?} {:?}", sent.state, sent.crossing);
+    assert_ne!(sent.state, InboxState::Closed, "the laptop is not told");
+}
+
+/// S6. Names. `landing_name` takes out control characters, separators and
+/// a leading dot. It leaves format characters: a right-to-left override
+/// that makes `...exe` read as `...pdf` where the name is shown, and a
+/// name that is nothing but a zero-width space. It does not know the
+/// console devices `CONIN$` and `CONOUT$`, or `COM¹`.
+#[test]
+fn shield_s6_a_landing_name_keeps_bidi_and_invisible_characters() {
+    let spoofed = landing_name("invoice\u{202E}fdp.exe", 0);
+    assert!(spoofed.contains('\u{202E}'), "{spoofed:?}");
+    assert!(spoofed.ends_with(".exe"));
+    assert_eq!(landing_name("\u{200B}", 0), "\u{200B}");
+    assert_eq!(landing_name("\u{FEFF}notes.txt", 0), "\u{FEFF}notes.txt");
+    assert_eq!(landing_name("CONIN$", 0), "CONIN$");
+    assert_eq!(landing_name("CONOUT$.txt", 0), "CONOUT$.txt");
+    assert_eq!(landing_name("COM\u{b9}", 0), "COM\u{b9}");
+}
+
+/// S7 (the builder's point 6). Lou answers Clementine's question with a
+/// file. The laptop closes Clementine's question as answered the moment
+/// the answer reaches its door, while the answer waits for the card; the
+/// person's no drops the answer unseen, and the question stays answered
+/// with no answer anywhere and no notice to Clementine.
+#[tokio::test]
+async fn shield_s7_a_declined_answer_with_files_leaves_the_question_answered_and_the_asker_untold()
+{
+    let (laptop, grizzly) = pair("shield-s7");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    TeammateTools::new(&laptop, "clementine")
+        .call(
+            "send",
+            &json!({"to": ["Lou on grizzly"], "title": "Which runner?", "message": "Which runner flakes?"}),
+        )
+        .await
+        .unwrap();
+    until("Lou has the question", || lous(&grizzly).len() == 1).await;
+    let asked = only_item(&grizzly);
+    let report = a_file("shield-s7", b"runner 3, on Tuesdays");
+    TeammateTools::new(&grizzly, "lou")
+        .call(
+            "send",
+            &json!({"to": [CLEM_THERE], "message": "Runner 3: the report says why.",
+                    "reply_to": asked.id, "files": [report]}),
+        )
+        .await
+        .unwrap();
+    let theirs = |laptop: &Room| {
+        kept::of(&laptop.log, "clementine")
+            .into_iter()
+            .find(|item| item.from == LOU_THERE)
+    };
+    until("held on the laptop", || {
+        theirs(&laptop).is_some_and(|item| item.held)
+    })
+    .await;
+    let question = sent_there(&laptop).remove(0);
+    assert_eq!(question.state, InboxState::Closed);
+    assert_eq!(
+        question.outcome,
+        Some(InboxOutcome::Answered),
+        "answered, while its answer waits for the card"
+    );
+
+    answer_card(&laptop, "clementine", "deny").await;
+    until("the answer is dropped", || {
+        theirs(&laptop).is_some_and(|item| item.state == InboxState::Closed)
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let clems = kept::of(&laptop.log, "clementine");
+    println!(
+        "S7 Clementine's inbox: {:?}",
+        clems
+            .iter()
+            .map(|item| (
+                &item.title,
+                item.held,
+                item.state,
+                item.outcome,
+                &item.notice
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(clems.len(), 1, "the dropped answer and no notice");
+    assert!(clems[0].held && clems[0].outcome == Some(InboxOutcome::Dropped));
+    let question = sent_there(&laptop).remove(0);
+    assert_eq!(question.outcome, Some(InboxOutcome::Answered));
+    assert_eq!(received(&laptop, "clementine"), []);
+}

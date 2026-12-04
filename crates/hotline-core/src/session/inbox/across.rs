@@ -1070,15 +1070,23 @@ impl Room {
     }
 
     /// The link with `desk_id` ended: every item this desk kept for its
-    /// teammates closes, and every open item from them here closes, held
-    /// ones included, unseen.
-    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) {
+    /// teammates, still open, closes as dropped, its sender told why at its
+    /// next turn.
+    pub(in crate::session) fn close_linked_outbox(&self, desk_id: &str, desk_name: &str) {
         let why = format!("{desk_name} isn't linked any more.");
         for item in self.outbox(desk_id) {
             if item.state != InboxState::Closed {
                 self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why.clone()));
             }
         }
+    }
+
+    /// The link with `desk_id` ended: every item this desk kept for its
+    /// teammates closes, and every open item from them here closes, held
+    /// ones included, unseen.
+    pub(in crate::session) fn close_linked_inbox(&self, desk_id: &str, desk_name: &str) {
+        self.close_linked_outbox(desk_id, desk_name);
+        let why = format!("{desk_name} isn't linked any more.");
         for persona in crate::room::roster(&self.log) {
             for item in kept::of(&self.log, &persona.id) {
                 if from_desk(&item, desk_id) && item.state != InboxState::Closed {

@@ -1626,3 +1626,55 @@ async fn a_card_freed_by_a_yes_to_files_or_a_deleted_receiver_raises_the_next_at
         );
     }
 }
+
+/// F1 (Shield's P3, final pass). The unlink waits for the policy lock with
+/// the record still here, and a teammate's send to that desk made in that
+/// wait is kept waiting. Once the record is gone the unlink closes it too,
+/// as dropped with why, so nothing is left open for a desk no longer
+/// linked, and its sender is told at its next turn.
+#[tokio::test]
+async fn a_send_made_while_an_unlink_waits_for_the_policy_lock_is_closed_by_the_unlink() {
+    let (laptop, grizzly) = pair("files-f1");
+    // Grizzly knows the laptop's teammates, as after any channel.
+    grizzly
+        .federation_roster(
+            LAPTOP,
+            laptop.federation_roster_entries(),
+            linked::FEATURES.iter().map(ToString::to_string).collect(),
+        )
+        .unwrap();
+    let policy = grizzly.policy_update_lock();
+    let held = policy.lock().await;
+    let ending = tokio::spawn({
+        let grizzly = grizzly.clone();
+        async move { grizzly.unlinked(LAPTOP).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        linked::record(&grizzly.log, LAPTOP).is_some(),
+        "the record is still here while the unlink waits"
+    );
+    let said = TeammateTools::new(&grizzly, "lou")
+        .call(
+            "send",
+            &json!({"to": [CLEM_THERE], "title": "Late", "message": "sent during the unlink"}),
+        )
+        .await
+        .unwrap();
+    assert!(said.contains("not delivered yet"), "{said}");
+    drop(held);
+    ending.await.unwrap().unwrap();
+    assert!(linked::record(&grizzly.log, LAPTOP).is_none());
+    let left = kept::of(&grizzly.log, CLEM_THERE);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].state, InboxState::Closed, "closed by the unlink");
+    assert_eq!(left[0].outcome, Some(InboxOutcome::Dropped));
+    assert_eq!(
+        left[0].reason.as_deref(),
+        Some("laptop isn't linked any more.")
+    );
+    assert!(
+        left[0].receipts.len() > usize::try_from(left[0].sender_told).unwrap(),
+        "its sender has news to be told at its next turn"
+    );
+}

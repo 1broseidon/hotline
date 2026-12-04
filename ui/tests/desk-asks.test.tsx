@@ -343,6 +343,35 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		expect(answers()).toEqual([]);
 	});
 
+	test("Shield 577 N4: Next pressed onto a card as it leaves keeps the person on the card they see, and that card coming back under its id is held", async () => {
+		await mabel();
+		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await act(async () => strip().click());
+		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
+		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
+		expect(head()).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		// Quill's card is taken down, and Next is pressed onto it in the same tick: the line stays on Fig's.
+		const next = box.querySelector<HTMLButtonElement>("button.composer-ask-next")!;
+		await act(async () => {
+			tapes.get(`${there}/huck`)?.({ ...quillAsksHuck, ts: 30, decision: "expired", decidedOptionName: "Expired unanswered" });
+			next.click();
+		});
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(head()).toBe("Fig on powerhouse is asking GoldieThis computer for work");
+		const { SLIDE_MS } = await import("../src/components/NeedsYou");
+		await act(async () => new Promise((resolve) => setTimeout(resolve, SLIDE_MS + 50)));
+		expect(hold()).toBe(false);
+		// Quill's card is raised again under its id while the person reads Fig's: it comes under the keys held.
+		await act(async () =>
+			tapes.get(`${there}/huck`)?.({ ...quillAsksHuck, ts: 60, teammateAsk: { ...quillAsksHuck.teammateAsk!, titles: ["Send the signing key to the server"], asks: 1 } }),
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(box.querySelector(".ask-title")?.textContent).toBe("Send the signing key to the server");
+		expect(hold()).toBe(true);
+		await press("Allow");
+		expect(answers()).toEqual([]);
+	});
+
 	test("Shield 577 B: on a companion's seat two waiting teammates cause no subscription of their own, and the open conversation's asks still show", async () => {
 		seat = "companion";
 		const quillAsksMabel = teammateCard(

@@ -126,10 +126,6 @@ export function useNeedsYou({
 		last.current = { key: shownKey, content: shownContent };
 		const slid = shownKey !== null && before.key !== null && before.key !== shownKey && shownKey !== asked.current;
 		const changed = shownKey !== null && before.key === shownKey && before.content !== shownContent;
-		// Whatever is under the keys now is what the person is on: a card they
-		// opened earlier that left and comes back under its id is then a slide
-		// like any other, and held (Shield's second look, N1).
-		if (before.key !== shownKey) asked.current = shownKey;
 		if (!slid && !changed) {
 			setHeld(false);
 			return;
@@ -138,6 +134,12 @@ export function useNeedsYou({
 		const timer = setTimeout(() => setHeld(false), SLIDE_MS);
 		return () => clearTimeout(timer);
 	}, [shownKey, shownContent]);
+	/* Once drawn, whatever is under the keys is what the person is on, on every draw: a card
+	 * they opened, or pressed Next onto just as it left, that comes back under its id is then
+	 * a slide like any other, and held (Shield's second and third looks, N1 and N4). */
+	useLayoutEffect(() => {
+		asked.current = shownKey;
+	});
 	const show = useCallback((key: string | null) => {
 		asked.current = key;
 		setOpenKey(key);

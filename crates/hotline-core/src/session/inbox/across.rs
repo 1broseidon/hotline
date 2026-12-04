@@ -89,12 +89,8 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
             LinkedFate::In
         };
     }
-    // Its answer or result never got through that desk's door.
-    if item.far_closed {
-        return LinkedFate::Closed;
-    }
     let reason = item.reason.as_deref().unwrap_or_default();
-    match item.outcome {
+    let fate = match item.outcome {
         Some(InboxOutcome::Expired) => LinkedFate::Expired,
         Some(InboxOutcome::Answered) => LinkedFate::In,
         Some(InboxOutcome::Done) if item.request.is_some() => LinkedFate::In,
@@ -107,7 +103,14 @@ pub(in crate::session) fn fate_of(item: &InboxItem) -> LinkedFate {
         }
         Some(InboxOutcome::Combined) => LinkedFate::Combined,
         _ => LinkedFate::Closed,
+    };
+    // Its answer or result never got through that desk's door: what reads
+    // as in, answered or done, is `closed` there. The person's own word
+    // here, a no or a Stop, is still told as theirs.
+    if item.far_closed && fate == LinkedFate::In {
+        return LinkedFate::Closed;
     }
+    fate
 }
 
 /// Whether a fate is news to a desk last told `told`.

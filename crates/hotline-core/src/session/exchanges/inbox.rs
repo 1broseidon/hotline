@@ -13,7 +13,7 @@
 //! request needs none of its own.
 
 use super::*;
-use crate::contract::{InboxItem, InboxOutcome, InboxWants, Persona};
+use crate::contract::{InboxCrossing, InboxItem, InboxOutcome, InboxState, InboxWants, Persona};
 
 /// A work result for a teammate on a linked desk, cut to the most an item's
 /// words may be there, at a word, with a line saying so and where the whole
@@ -36,6 +36,15 @@ fn cut_to_cross(result: &str, worker: &str) -> String {
         _ => kept.as_str(),
     };
     format!("{}{line}", at_a_word.trim_end())
+}
+
+/// Whether a reply for a teammate on a linked desk closed here without ever
+/// getting in there.
+fn never_arrived(reply: &InboxItem) -> bool {
+    reply.state == InboxState::Closed
+        && reply
+            .crossing
+            .is_some_and(|crossing| crossing != InboxCrossing::In)
 }
 
 impl Room {
@@ -162,13 +171,16 @@ impl Room {
             }
             told.push(&item.from);
             // A reply that asks something back was a question about the
-            // work, not its result.
+            // work, not its result. One for a linked desk that closed here
+            // without ever getting in there (refused at its door, expired
+            // unsent, or not let in) never arrived, so it is no reply.
             let answered = crate::store::inbox::of(&self.log, &item.from)
                 .iter()
                 .any(|reply| {
                     reply.reply_to.as_deref() == Some(item.id.as_str())
                         && reply.from == worker.id
                         && reply.wants == InboxWants::Nothing
+                        && !never_arrived(reply)
                 });
             if !answered {
                 let text = if crate::linked::is_linked(&item.from) {

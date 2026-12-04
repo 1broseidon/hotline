@@ -766,7 +766,9 @@ in a stage after text).
   answered `closed`, so the asking desk's copy closes instead of waiting for
   ever. So does one that waited three days unsent, the asking desk asleep,
   and closed as expired on the worker's desk: the receipt goes when that desk
-  is back.
+  is back. A note about the work that never got in so is no reply: the
+  work's result is still sent when it is done, and the person's Stop of the
+  work there is still told as `stopped`.
 - **What the receiver hears.** "Clementine on laptop", from the plain roster
   name, in the index's fence, as a colleague here is heard. A linked item is
   never steered into a turn in flight: it is heard at the next turn's start

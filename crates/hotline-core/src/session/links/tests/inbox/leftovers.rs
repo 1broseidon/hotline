@@ -41,6 +41,43 @@ fn relink(laptop: &Room, grizzly: &Room) {
     }
 }
 
+/// Clementine sends Lou work across the link, and it is in Lou's inbox.
+async fn work_is_in(laptop: &Arc<Room>, grizzly: &Arc<Room>) -> InboxItem {
+    tool(
+        laptop,
+        "clementine",
+        "send",
+        json!({"to": ["Lou on grizzly"], "title": "Fix runner 3", "message": "Please fix it.", "wants": "work"}),
+    )
+    .await
+    .unwrap();
+    until("in", || lous(grizzly).len() == 1).await;
+    lous(grizzly).remove(0)
+}
+
+async fn lou_takes(grizzly: &Arc<Room>, id: &str) {
+    tool(
+        grizzly,
+        "lou",
+        "update_inbox",
+        json!({"items": [{"id": id, "state": "taken"}]}),
+    )
+    .await
+    .unwrap();
+}
+
+/// Lou's note about the work, wanting nothing, naming the work item.
+async fn lou_notes(grizzly: &Arc<Room>, work: &str) {
+    tool(
+        grizzly,
+        "lou",
+        "send",
+        json!({"to": ["Clementine on laptop"], "message": "Started on it.", "reply_to": work, "wants": "nothing"}),
+    )
+    .await
+    .unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // Real run: a link made again
 // ---------------------------------------------------------------------------
@@ -183,5 +220,120 @@ async fn a_desk_back_after_the_backstop_listens_before_it_closes_an_item_held_th
     assert!(
         notices_about(&laptop, &sent.id).is_empty(),
         "no word notice"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// R4: a reply that never arrived is not the reply
+// ---------------------------------------------------------------------------
+
+/// A note about open work that the asking desk's door refused never
+/// arrived, so it does not stand for the result: when the work is done its
+/// result is still sent, and closes the work there as done.
+#[tokio::test]
+async fn a_note_the_asking_desk_refused_does_not_stand_for_the_result() {
+    let (laptop, grizzly) = pair("refused-note");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    let asked = work_is_in(&laptop, &grizzly).await;
+    laptop.take_messages(GRIZZLY, false).await.unwrap();
+    lou_notes(&grizzly, &asked.id).await;
+    until("the note was refused", || {
+        kept::of(&grizzly.log, CLEM_THERE)
+            .iter()
+            .any(|reply| reply.state == InboxState::Closed)
+    })
+    .await;
+    assert_ne!(sent_there(&laptop)[0].state, InboxState::Closed);
+
+    laptop.take_messages(GRIZZLY, true).await.unwrap();
+    lou_takes(&grizzly, &asked.id).await;
+    until("the laptop's item is done", || {
+        sent_there(&laptop)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    assert_eq!(
+        kept::of(&grizzly.log, CLEM_THERE).len(),
+        2,
+        "the note and the result"
+    );
+    let result = kept::of(&laptop.log, "clementine")
+        .into_iter()
+        .find(|item| item.from == LOU_THERE && item.notice.is_none())
+        .expect("the result reached Clementine");
+    assert!(!result.held);
+}
+
+/// The same for a note that waited unsent for three days and expired, the
+/// asking desk asleep: the work's result still goes when that desk is back.
+#[tokio::test]
+async fn a_note_that_expired_unsent_does_not_stand_for_the_result() {
+    let (laptop, grizzly) = pair("expired-note");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    let asked = work_is_in(&laptop, &grizzly).await;
+    channel.close(&laptop, &grizzly);
+    lou_notes(&grizzly, &asked.id).await;
+    let note = kept::of(&grizzly.log, CLEM_THERE).remove(0);
+    assert_eq!(note.crossing, Some(InboxCrossing::Waiting));
+    grizzly.change_item(CLEM_THERE, &note.id, |kept| {
+        kept.ts -= crate::session::inbox::expire_after() + 1_000;
+        true
+    });
+    grizzly.inbox_due(crate::session::now_ms()).await;
+    assert_eq!(
+        kept::of(&grizzly.log, CLEM_THERE)[0].outcome,
+        Some(InboxOutcome::Expired)
+    );
+
+    lou_takes(&grizzly, &asked.id).await;
+    until("grizzly's item is done", || {
+        lous(&grizzly)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+    let _channel = Channel::open(&laptop, &grizzly);
+    grizzly.forward_to(LAPTOP);
+    until("the laptop's item is done", || {
+        sent_there(&laptop)[0].outcome == Some(InboxOutcome::Done)
+    })
+    .await;
+}
+
+/// A refused note marks the work as owing `closed`; the person's Stop of
+/// that work there is still told as their Stop, not as `closed`.
+#[tokio::test]
+async fn the_persons_stop_there_is_told_as_their_stop_after_a_refused_note() {
+    let (laptop, grizzly) = pair("stop-after-note");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let _channel = Channel::open(&laptop, &grizzly);
+    let asked = work_is_in(&laptop, &grizzly).await;
+    laptop.take_messages(GRIZZLY, false).await.unwrap();
+    lou_notes(&grizzly, &asked.id).await;
+    until("the note was refused", || {
+        kept::of(&grizzly.log, CLEM_THERE)
+            .iter()
+            .any(|reply| reply.state == InboxState::Closed)
+    })
+    .await;
+    laptop.take_messages(GRIZZLY, true).await.unwrap();
+
+    grizzly.close_item(
+        "lou",
+        &asked.id,
+        InboxOutcome::Dropped,
+        Some(crate::session::peers::HANDOFF_STOPPED_BY_THE_PERSON.to_string()),
+    );
+    grizzly.forward_to(LAPTOP);
+    until("closed on the laptop", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
+    })
+    .await;
+    assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::Stopped));
+    let work = sent_there(&laptop).remove(0);
+    assert_eq!(work.outcome, Some(InboxOutcome::Dropped));
+    assert!(
+        work.reason.as_deref().unwrap().contains("stopped the work"),
+        "{:?}",
+        work.reason
     );
 }

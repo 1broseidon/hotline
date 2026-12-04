@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronRightIcon } from "../icons";
 
 /**
  * A choice that has a good default: one line saying what it is now, opened
@@ -12,6 +13,7 @@ export function Fold({
 	onToggle,
 	action,
 	label = false,
+	chevron = false,
 	children,
 }: {
 	title: string;
@@ -22,6 +24,8 @@ export function Fold({
 	action?: string;
 	/** In a form, the title is a field label like the rows around it. */
 	label?: boolean;
+	/** A flat settings page's row: the value then a chevron that turns down open, no verb. */
+	chevron?: boolean;
 	children: ReactNode;
 }) {
 	return (
@@ -29,7 +33,11 @@ export function Fold({
 			<button type="button" className="nt-fold-row nt-fold-head" aria-expanded={open} onClick={onToggle}>
 				<span className={label ? "nt-fold-title nt-fold-label" : "nt-fold-title"}>{title}</span>
 				<span className="nt-fold-value">{value}</span>
-				<span className="nt-fold-action">{open ? "Done" : (action ?? "Change")}</span>
+				{chevron ? (
+					<ChevronRightIcon className="nt-fold-chevron" />
+				) : (
+					<span className="nt-fold-action">{open ? "Done" : (action ?? "Change")}</span>
+				)}
 			</button>
 			{open && <div className="nt-fold-body">{children}</div>}
 		</div>

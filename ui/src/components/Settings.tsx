@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { appVersion, watchUpdates } from "../native";
+import { appVersion, isDesktop, platform, watchUpdates } from "../native";
 import { chordKeys } from "../chords";
-import { ArrowLeftIcon, KeyboardIcon } from "../icons";
+import { ArrowLeftIcon, ChevronDownIcon, KeyboardIcon } from "../icons";
 import { useRoomSettings } from "../room";
 import { BackKey, Band } from "../ui/Band";
-import { Picker } from "../ui/Menu";
+import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
@@ -16,7 +16,9 @@ import { UpdatesSection } from "./UpdatesSection";
 import { RemoteSection } from "./RemoteSection";
 import { onServer } from "../serverFiles";
 import { DesksSection } from "./DesksSection";
-import { useActiveDesk, useDesks } from "../desks";
+import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
+import { deskTagName, useLinkNames } from "../deskLinks";
+import type { Scope } from "./settings/Group";
 import { ComputerSection } from "./settings/Computer";
 import { GeneralSection } from "./settings/General";
 import { ImportSection } from "./settings/Import";
@@ -76,6 +78,7 @@ export function SettingsRail({
 	onBack,
 	onDesk,
 	width,
+	onAddDesk,
 }: {
 	section: SettingsSection;
 	onSection(section: SettingsSection): void;
@@ -84,6 +87,8 @@ export function SettingsRail({
 	onDesk?: ((deskId: string) => void) | undefined;
 	/** The rail's dragged width: settings' menu stands where the rail does. */
 	width?: number | undefined;
+	/** Opens the pane that pairs another desk, from the desk menu's foot. */
+	onAddDesk?: (() => void) | undefined;
 }) {
 	const desks = useDesks();
 	const here = useActiveDesk();
@@ -92,16 +97,7 @@ export function SettingsRail({
 			{/* Settings are a desk's: the desk of the teammate open, or another one picked here. */}
 			{desks.length > 1 && here !== null && onDesk !== undefined && (
 				<div className="shrink-0 px-2 pt-1">
-					<Picker
-						field
-						value={here.id}
-						choices={desks.map((desk) => ({ id: desk.id, name: desk.name, group: desk.kind === "local" ? "On this computer" : "Remote" }))}
-						placeholder="Desk"
-						label="Whose settings"
-						onChange={(deskId) => {
-							if (deskId !== here.id) onDesk(deskId);
-						}}
-					/>
+					<DeskSwitcher desks={desks} here={here} onDesk={onDesk} onAddDesk={onAddDesk} />
 				</div>
 			)}
 			<div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1">
@@ -119,6 +115,95 @@ export function SettingsRail({
 			</div>
 			<SettingsDock section={section} onSection={onSection} onBack={onBack} />
 		</nav>
+	);
+}
+
+/** How a desk is doing, for its dot: a local desk is reachable while the window runs. */
+function deskState(desk: Desk): "open" | "connecting" | "unreachable" | "revoked" {
+	return desk.kind === "local" ? "open" : (desk.state ?? "open");
+}
+
+/**
+ * The Hotline each desk runs, as far as this window knows: the local desk is
+ * this app's own; a served desk names its version in the hello it sends its
+ * owner (`Wire.deskVersion`). None is said for a desk that has not said.
+ */
+function useDeskVersions(desks: readonly Desk[]): Readonly<Record<string, string>> {
+	const remote = desks.filter((desk) => desk.kind === "remote").map((desk) => desk.id).join("\n");
+	const [told, setTold] = useState<Readonly<Record<string, string>>>({});
+	useEffect(() => {
+		const ids = remote === "" ? [] : remote.split("\n");
+		const read = () => {
+			const next: Record<string, string> = {};
+			for (const id of ids) {
+				const version = wireFor(id).deskVersion();
+				if (version !== null) next[id] = version;
+			}
+			setTold((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+		};
+		const stops = ids.map((id) => wireFor(id).onConnection(read));
+		read();
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [remote]);
+	const local = appVersion();
+	const versions: Record<string, string> = { ...told };
+	for (const desk of desks) if (desk.kind === "local" && local !== "") versions[desk.id] = local;
+	return versions;
+}
+
+/** What stands at a desk's right in the menu: its version, or why it has none to show. */
+function deskAside(desk: Desk, version: string | undefined): string | undefined {
+	const state = deskState(desk);
+	if (state === "unreachable") return "can't reach";
+	if (state === "connecting") return "connecting";
+	if (state === "revoked") return "revoked";
+	return version;
+}
+
+/**
+ * Whose settings these are, at the head of the settings rail: one quiet
+ * line, the desk's state and its short name, the name the rail and the
+ * cards call it (`deskTagName`), never its host name. It opens the menu of
+ * every desk in the window, each with its state and its version when the
+ * window knows it, and Add a desk at its foot.
+ */
+function DeskSwitcher({
+	desks,
+	here,
+	onDesk,
+	onAddDesk,
+}: {
+	desks: readonly Desk[];
+	here: Desk;
+	onDesk(deskId: string): void;
+	onAddDesk: (() => void) | undefined;
+}) {
+	const names = useLinkNames();
+	const versions = useDeskVersions(desks);
+	const name = deskTagName(here, names);
+	const entries: MenuEntry[] = desks.map((desk) => {
+		const aside = deskAside(desk, versions[desk.id]);
+		return {
+			kind: "item",
+			id: desk.id,
+			text: deskTagName(desk, names),
+			icon: <span className="desk-dot" data-state={deskState(desk)} aria-hidden="true" />,
+			...(aside === undefined ? {} : { shortcut: aside }),
+			checked: desk.id === here.id,
+			onSelect: () => {
+				if (desk.id !== here.id) onDesk(desk.id);
+			},
+		};
+	});
+	if (onAddDesk !== undefined) entries.push({ kind: "rule" }, { kind: "item", id: "add-desk", text: "Add a desk…", onSelect: onAddDesk });
+	return (
+		<MenuButton entries={entries} align="start" className="desk-switch" label={`Whose settings: ${name}`} title="Switch desk">
+			<span className="desk-dot" data-state={deskState(here)} aria-hidden="true" />
+			<span className="desk-switch-name">{name}</span>
+			<ChevronDownIcon className="desk-switch-chevron" />
+		</MenuButton>
 	);
 }
 
@@ -202,6 +287,7 @@ export function Settings({
 }) {
 	const settings = useRoomSettings();
 	const [refusal, setRefusal] = useState<string | null>(null);
+	const scope = useScope();
 
 	const patch = (patch: Record<string, unknown>) => {
 		setRefusal(null);
@@ -220,12 +306,12 @@ export function Settings({
 		<div className="pane">
 			<Band>
 				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">
+				<h2 className={`pane-title min-w-0 flex-1 truncate pl-1 font-semibold ${section === "general" ? "settings-flat-title" : "text-lg"}`}>
 					{SECTIONS.find((one) => one.id === section)?.title}
 				</h2>
 			</Band>
 			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
+				<div className={`pane-column flex flex-col ${section === "general" ? "settings-flat" : "gap-6"}`}>
 					{section === "general" && (
 						<GeneralSection
 							personName={settings.personName}
@@ -245,6 +331,7 @@ export function Settings({
 							onBackend={(id) => patch({ defaultBackendId: id })}
 							onDefaultModel={(id) => patch({ defaultModelId: id })}
 							onProviders={onSection === undefined ? undefined : () => onSection("providers")}
+							scope={scope}
 						/>
 					)}
 					{section === "computer" && (
@@ -269,6 +356,21 @@ export function Settings({
 	);
 }
 
+/**
+ * Where a settings page's groups are kept, said only with more than one
+ * desk in the window: this window's own on this computer (this Mac on a
+ * Mac; in a browser, this browser), the room's on the active desk, by the
+ * short name the rail calls it.
+ */
+function useScope(): Scope {
+	const desks = useDesks();
+	const here = useActiveDesk();
+	const names = useLinkNames();
+	if (desks.length < 2 || here === null) return undefined;
+	// As Settings › Voice says where a model runs (`deviceName`): this Mac on a Mac.
+	const computer = !isDesktop() ? "this browser" : platform() === "macos" ? "this Mac" : "this computer";
+	return { computer, desk: here.kind === "local" ? computer : deskTagName(here, names) };
+}
 
 /**
  * A desk on a server keeps its listener and its devices to itself: a remote

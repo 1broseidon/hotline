@@ -479,6 +479,8 @@ export class Wire {
 	 * none, and neither does an older server: null is "not said".
 	 */
 	private said: string[] | null = null;
+	/** The version the same hello names, for its owner only: null where none was said (the local Door, an older server). */
+	private told: string | null = null;
 	/**
 	 * What the desk's answer to this socket's `client.hello` said this seat
 	 * may do (`browserDrive`, `browserVisitAnyway`). A seat is the socket's,
@@ -500,6 +502,7 @@ export class Wire {
 		socket.onopen = () => {
 			this.failures = 0;
 			this.said = null;
+			this.told = null;
 			this.granted = [];
 			// The window reads `threads2`: links and one delta for every kind
 			// of thread. The core reads the declaration as each frame is made,
@@ -543,6 +546,11 @@ export class Wire {
 	/** What the desk's hello on this socket said it runs, or null when it said nothing. */
 	serves(): string[] | null {
 		return this.said;
+	}
+
+	/** The Hotline version the desk's hello on this socket named, or null when it named none. */
+	deskVersion(): string | null {
+		return this.told;
 	}
 
 	/**
@@ -639,6 +647,8 @@ export class Wire {
 		if (frame["type"] === "hello") {
 			const serves = frame["serves"];
 			this.said = Array.isArray(serves) ? serves.filter((one): one is string => typeof one === "string") : null;
+			const version = frame["version"];
+			this.told = typeof version === "string" && version !== "" ? version : null;
 			return;
 		}
 

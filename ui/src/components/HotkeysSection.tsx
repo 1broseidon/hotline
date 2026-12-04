@@ -3,7 +3,8 @@ import { matchChord, withCurrentKeys, CHORDS } from "../chords";
 import { HOTKEYS, hotkeyFromPress, hotkeyLabel, setHotkey, setRecording, useHotkeyRefusals, useHotkeys, type HotkeyId } from "../hotkeys";
 import { CloseIcon } from "../icons";
 import { isDesktop, platform } from "../native";
-import { Chips } from "../ui/Chips";
+import { FlatGroup } from "./settings/Group";
+import { Segmented } from "../ui/Segmented";
 import { SEND_AFTER_MS, setAfterDictation, useAfterDictation, useDictationAvailable, type AfterDictation } from "../voice/dictation";
 
 const AFTER_CHOICES: { id: AfterDictation; name: string; title: string }[] = [
@@ -20,7 +21,7 @@ const HOLD = platform() === "macos" ? "Hold Control, Option or Command, then pre
  * what becomes of dictated words, are offered only where this Mac can
  * dictate.
  */
-export function HotkeysSection() {
+export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 	const bindings = useHotkeys();
 	const refused = useHotkeyRefusals();
 	const dictation = useDictationAvailable();
@@ -28,47 +29,45 @@ export function HotkeysSection() {
 	if (!isDesktop()) return null;
 	const rows = HOTKEYS.filter((hotkey) => hotkey.id !== "dictate" || dictation);
 	return (
-		<section>
-			<h3 className="group-title">Shortcuts</h3>
-			<div className="grouped">
-				{rows.map((hotkey) => (
-					<Fragment key={hotkey.id}>
-						<HotkeyRow
-							id={hotkey.id}
-							label={hotkey.label}
-							keys={bindings[hotkey.id]}
-							refusal={refused[hotkey.id]}
-							usedBy={(accelerator) => rows.find((other) => other.id !== hotkey.id && bindings[other.id] === accelerator)?.label}
-						/>
-						{hotkey.id === "dictate" && (
-							<div className="group-row">
-								<span className="group-row-text">
-									<span className="group-row-title">After dictating</span>
-								</span>
-								<Chips value={after} choices={AFTER_CHOICES} label="After dictating" onChange={setAfterDictation} />
-							</div>
-						)}
-					</Fragment>
-				))}
-			</div>
-			<p className="group-hint">
-				{dictation
-					? "Work from any app. Tap Dictate to start and stop, or hold it while you talk."
-					: "Work from any app. Press again to hang up."}
-			</p>
-		</section>
+		<FlatGroup title="Shortcuts" where={where}>
+			{rows.map((hotkey) => (
+				<Fragment key={hotkey.id}>
+					<HotkeyRow
+						id={hotkey.id}
+						label={hotkey.label}
+						under={hotkey.id === "dictate" ? "Tap to start and stop, or hold while you talk" : undefined}
+						keys={bindings[hotkey.id]}
+						refusal={refused[hotkey.id]}
+						usedBy={(accelerator) => rows.find((other) => other.id !== hotkey.id && bindings[other.id] === accelerator)?.label}
+					/>
+					{hotkey.id === "dictate" && (
+						<div className="group-row">
+							<span className="group-row-text">
+								<span className="group-row-title">After dictating</span>
+							</span>
+							<Segmented value={after} choices={AFTER_CHOICES} label="After dictating" onChange={setAfterDictation} />
+						</div>
+					)}
+				</Fragment>
+			))}
+			{/* Where this Mac can dictate, Dictate's own line says how; the calls need no word beyond their names. */}
+			{!dictation && <p className="group-hint">Work from any app. Press again to hang up.</p>}
+		</FlatGroup>
 	);
 }
 
 function HotkeyRow({
 	id,
 	label,
+	under,
 	keys,
 	refusal,
 	usedBy,
 }: {
 	id: HotkeyId;
 	label: string;
+	/** The row's quiet second line, while nothing more pressing is said there. */
+	under: string | undefined;
 	keys: string;
 	refusal: string | undefined;
 	usedBy(accelerator: string): string | undefined;
@@ -122,15 +121,25 @@ function HotkeyRow({
 
 	const message = note ?? refusal;
 	return (
-		<div className="group-row">
+		<div className="group-row hotkey-row">
 			<span className="group-row-text">
 				<span className="group-row-title">{label}</span>
-				{message !== undefined && <span className={`group-row-detail whitespace-normal ${note === null ? "text-danger" : ""}`}>{message}</span>}
+				{message !== undefined ? (
+					<span className={`group-row-detail whitespace-normal ${note === null ? "text-danger" : ""}`}>{message}</span>
+				) : (
+					under !== undefined && <span className="group-row-detail whitespace-normal">{under}</span>
+				)}
 			</span>
 			<span className="flex items-center gap-1">
+				{keys !== "" && !recording && (
+					<button type="button" className="chip-x hotkey-clear" title="Turn off" aria-label={`Turn off the ${label} shortcut`} onClick={() => setHotkey(id, "")}>
+						<CloseIcon />
+					</button>
+				)}
 				<button
 					type="button"
-					className="control btn btn-sm min-w-24 justify-center"
+					className="control hotkey-key"
+					data-off={keys === "" && !recording ? "" : undefined}
 					aria-label={recording ? `Press the keys for ${label}` : `${label} shortcut: ${keys === "" ? "off" : hotkeyLabel(keys)}. Change`}
 					aria-pressed={recording}
 					onClick={() => {
@@ -150,11 +159,6 @@ function HotkeyRow({
 				>
 					{recording ? "Press keys…" : keys === "" ? "Off" : <kbd className="kbd">{hotkeyLabel(keys)}</kbd>}
 				</button>
-				{keys !== "" && !recording && (
-					<button type="button" className="chip-x" title="Turn off" aria-label={`Turn off the ${label} shortcut`} onClick={() => setHotkey(id, "")}>
-						<CloseIcon />
-					</button>
-				)}
 			</span>
 		</div>
 	);

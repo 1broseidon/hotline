@@ -672,6 +672,7 @@ export function App() {
 						onSection={setSettingsSection}
 						onBack={closePane}
 						onDesk={(deskId) => openOnDesk(deskId, { pane: "settings", section: settingsSection })}
+						onAddDesk={() => togglePane("add-desk")}
 						width={settingsWidth}
 					/>
 				</Suspense>

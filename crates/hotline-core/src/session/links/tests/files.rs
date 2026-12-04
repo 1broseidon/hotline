@@ -1024,11 +1024,13 @@ async fn a_fetch_asks_nothing_while_the_pair_is_paused_at_its_brake_and_goes_on_
     );
 }
 
-/// S2. The person's Revoke of the Always that let the item in, mid-fetch.
-/// The next item from that sender meets the card again; the one already
-/// fetching lands with no card.
+/// S2 (Shield), B2. The person's Revoke of the Always that let an item in,
+/// mid-fetch: the item goes back to held for the card, as the next one
+/// from that sender is, what was fetched is let go of and the piece in
+/// flight is not written; nothing lands until the person allows it on the
+/// card, and then it is fetched again from the start.
 #[tokio::test]
-async fn shield_s2_a_revoked_always_mid_fetch_still_lands_the_item_it_let_in() {
+async fn a_revoked_always_mid_fetch_sends_the_item_it_let_in_back_to_the_card() {
     let (laptop, grizzly) = pair("shield-s2");
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let fetches = Arc::new(Fetches::default());
@@ -1038,21 +1040,40 @@ async fn shield_s2_a_revoked_always_mid_fetch_still_lands_the_item_it_let_in() {
     let files = [a_file("shield-s2", &logs)];
     send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
 
     assert!(crate::session::consent::revoke(&grizzly.log, CLEM_THERE, "lou").unwrap());
     let next = deliver(&grizzly, wire_with("far-after-revoke", json!([])))
         .await
         .unwrap();
-    println!("S2 a new item after the Revoke: {next}");
     assert_eq!(next["delivery"], "held", "the Always is gone");
 
     gate.add_permits(10);
-    until("Lou has it all the same", || {
+    until("the item is back on its card", || {
         lous(&grizzly)
             .iter()
-            .any(|item| item.title == "Logs" && !item.held)
+            .any(|item| item.id == id && item.held && !item.fetching)
     })
     .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        held_under(&grizzly, &id),
+        None,
+        "what was fetched is let go of"
+    );
+    assert_eq!(fetches.asked().len(), 2, "nothing more is asked");
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_eq!(crate::store::inbox::received(&grizzly.log, "lou"), []);
+    assert_eq!(cards(&grizzly, "lou").len(), 1, "one card, for both items");
+
+    answer_card(&grizzly, "lou", "allow").await;
+    until("Lou has it", || {
+        lous(&grizzly)
+            .iter()
+            .any(|item| item.id == id && !item.held)
+    })
+    .await;
+    assert_eq!(fetches.asked()[2].at, 0, "fetched again from the start");
     assert_eq!(
         received(&grizzly, "lou"),
         [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]

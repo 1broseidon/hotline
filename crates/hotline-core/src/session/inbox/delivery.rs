@@ -78,6 +78,7 @@ impl Room {
             Delivery::Fetch => {
                 item.held = true;
                 item.fetching = true;
+                item.let_in_by_always = true;
             }
             Delivery::Reply { .. } | Delivery::LoopIn | Delivery::Out { .. } => {}
         }

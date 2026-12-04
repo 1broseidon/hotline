@@ -208,8 +208,15 @@ impl Room {
             if self.closing() {
                 return false;
             }
+            if self.always_gone(&item) {
+                self.back_to_card(&item);
+                continue;
+            }
             match self.fetch_one(desk_id, &item).await {
-                Ok(()) | Err(Stopped::NotNow) => {}
+                Ok(()) => {}
+                // Its Always taken away mid-fetch: back to its card.
+                Err(Stopped::NotNow) if self.always_gone(&item) => self.back_to_card(&item),
+                Err(Stopped::NotNow) => {}
                 Err(Stopped::Offline) => return false,
                 Err(Stopped::Failed(why)) => self.fetch_failed(&item, desk_id, why),
             }
@@ -217,11 +224,43 @@ impl Room {
         true
     }
 
+    /// Whether an item an Always let in has lost it: revoked, or suspended
+    /// by the receiver moving to another footing. One the person let in on
+    /// its card has no Always behind it.
+    fn always_gone(&self, item: &InboxItem) -> bool {
+        item.let_in_by_always
+            && !match (self.participant(&item.from), self.persona(&item.to)) {
+                (Ok(sender), Ok(receiver)) => self.collaboration_granted(&sender, &receiver),
+                _ => false,
+            }
+    }
+
+    /// An item an Always let in that lost it mid-fetch goes back to held for
+    /// the person's card, as one sent after the Revoke would be: what was
+    /// fetched is let go of, and the card's yes fetches it again from the
+    /// start.
+    fn back_to_card(self: &Arc<Self>, item: &InboxItem) {
+        let held = self.change_item(&item.to, &item.id, |kept| {
+            if !fetching(kept) {
+                return false;
+            }
+            kept.fetching = false;
+            kept.let_in_by_always = false;
+            true
+        });
+        self.let_go_of_files(&item.id);
+        if let Some(held) = held {
+            drop(self.await_consent(held, None));
+        }
+    }
+
     /// Whether `item` is still to be fetched from `desk_id` now: open, let
-    /// in and fetching, that desk still linked and its messages on, and the
-    /// two teammates not at their brake.
+    /// in and fetching, that desk still linked and its messages on, the two
+    /// teammates not at their brake, and the Always that let it in, if one
+    /// did, still in force.
     fn still_fetching(&self, item: &InboxItem, desk_id: &str) -> bool {
-        linked::record(&self.log, desk_id).is_some_and(|record| !record.paused)
+        !self.always_gone(item)
+            && linked::record(&self.log, desk_id).is_some_and(|record| !record.paused)
             && crate::paths::thread_key(&item.from, &item.to)
                 .is_some_and(|key| self.brake(&key).is_none())
             && kept::of(&self.log, &item.to)
@@ -449,6 +488,7 @@ impl Room {
                     return false;
                 }
                 kept.fetching = true;
+                kept.let_in_by_always = false;
                 true
             })
             .is_some();

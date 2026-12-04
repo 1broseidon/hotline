@@ -371,6 +371,7 @@ fn item(
         files: Vec::new(),
         far_files: Vec::new(),
         fetching: false,
+        let_in_by_always: false,
         offered: None,
         sender_told: 0,
         looped_in: false,

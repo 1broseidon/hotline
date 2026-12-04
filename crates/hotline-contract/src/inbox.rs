@@ -304,6 +304,12 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub fetching: bool,
+    /// On a `fetching` item: an Always let it in, not the person's yes on
+    /// its card, so it is fetched only while that Always is in force; once
+    /// it is not, the item goes back to held for the card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub let_in_by_always: bool,
     /// When a turn of the receiver's first opened with its title, at the
     /// turn's start: it wakes an idle receiver at most once, and only until
     /// then.

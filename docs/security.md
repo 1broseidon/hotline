@@ -2799,7 +2799,9 @@ of 0.51.
   lands; one that never lands closes the question with Hotline's notice to
   the asker. The card and the held row say how many files an item carries
   and what they come to. Names from a linked desk keep no direction
-  override or invisible character (`fence::unseen` in `linked::plain`).
+  override, zero-width character or character that draws nothing (the
+  Hangul fillers, the blank braille cell: `fence::unseen` in
+  `linked::plain`, `a_landing_name_keeps_no_character_that_draws_nothing`).
 - **Tests:** `session/links/tests/files.rs`
   `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`,
   `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`,

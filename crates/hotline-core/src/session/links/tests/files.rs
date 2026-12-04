@@ -1715,3 +1715,29 @@ async fn a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card
     assert_eq!(received(&grizzly, "lou"), []);
     assert_ne!(only_item(&grizzly).state, InboxState::Closed);
 }
+
+/// B4, completed (Shield's P4, final pass). A landing name keeps no
+/// direction control, zero-width character or tag, and no character that
+/// draws nothing: the Hangul fillers and the blank braille cell go too, so
+/// a name is never blank to the eye and `invoice.pdf` padded with blanks
+/// before `.exe` reads as the `.exe` it is.
+#[test]
+fn a_landing_name_keeps_no_character_that_draws_nothing() {
+    assert_eq!(
+        landing_name("a\u{061C}b\u{200E}c\u{200F}d.txt", 0),
+        "abcd.txt"
+    );
+    assert_eq!(
+        landing_name("a\u{2067}b\u{2068}c\u{202B}d.txt", 0),
+        "abcd.txt"
+    );
+    assert_eq!(landing_name("a\u{E0041}\u{E007F}b.txt", 0), "ab.txt");
+    assert_eq!(landing_name("a\u{2028}b\u{2029}c.txt", 0), "a b c.txt");
+    assert_eq!(landing_name("\u{3164}", 0), "file-1");
+    assert_eq!(landing_name("\u{115F}\u{1160}\u{FFA0}", 2), "file-3");
+    assert_eq!(
+        landing_name("invoice.pdf\u{2800}\u{2800}\u{2800}.exe", 0),
+        "invoice.pdf.exe"
+    );
+    assert_eq!(linked::plain("Lou\u{3164}\u{2800}", 100), "Lou");
+}

@@ -22,18 +22,25 @@ pub fn fenced(tag: &str, body: &str) -> String {
 
 /// Whether a person reading the text never sees `c` though a model reads
 /// it: a direction override or isolate, a zero-width character, a soft
-/// hyphen, a byte-order mark or a tag character. Such a character lets one
-/// line read one way on the desk and another way to a model, or a file's
-/// name read as another kind of file.
+/// hyphen, a byte-order mark or a tag character; or a letter or symbol
+/// that draws nothing (the Hangul fillers, the blank braille cell). Such a
+/// character lets one line read one way on the desk and another way to a
+/// model, a name be blank to the eye, or a file's name read as another
+/// kind of file.
 pub fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
             | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FFA0}'
             | '\u{FEFF}'
             | '\u{FFF9}'..='\u{FFFB}'
             | '\u{E0000}'..='\u{E007F}'

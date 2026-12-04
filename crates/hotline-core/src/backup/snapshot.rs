@@ -44,13 +44,16 @@ pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
         Ok(())
     })
     .map_err(|error| format!("The conversations could not be copied: {error}"))?;
+    // Every backup holds a room stream, empty for a desk that has never
+    // written one, so a file without one is never a backup.
     let room = copy.join("room.jsonl");
-    if room.exists() {
-        let text = fs::read_to_string(&room)
-            .map_err(|error| format!("The room stream could not be read: {error}"))?;
-        fs::write(&room, carried_room(&text))
-            .map_err(|error| format!("The room stream could not be copied: {error}"))?;
-    }
+    let text = match fs::read_to_string(&room) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("The room stream could not be read: {error}")),
+    };
+    fs::write(&room, carried_room(&text))
+        .map_err(|error| format!("The room stream could not be copied: {error}"))?;
 
     let mut walk = Walk::default();
     for name in ROOT_FILES {
@@ -63,14 +66,11 @@ pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
         walk.dir(&root.join(dir), dir);
     }
     walk.sources.sort_by(|a, b| a.path.cmp(&b.path));
-    if walk.left_out > LEFT_OUT_NAMED {
-        walk.named
-            .push(format!("and {} more", walk.left_out - LEFT_OUT_NAMED));
-    }
+    let sources = std::mem::take(&mut walk.sources);
     Ok(Snapshot {
         _streams: streams,
-        sources: walk.sources,
-        left_out: walk.named,
+        sources,
+        left_out: walk.named_all(),
     })
 }
 
@@ -101,21 +101,53 @@ pub(super) fn desk_record(event: &Value) -> bool {
 
 /// Tool sources as the room keeps them, with launch arguments and
 /// environment values dropped: a vault reference stays, and names a value
-/// only this desk's vault holds.
+/// only this desk's vault holds. A URL from before keys were kept out of one
+/// loses its user, its query and its fragment, where such a key was put.
 fn without_launch_values(servers: &Value) -> Value {
     let servers: Vec<Value> = crate::mcp::normalize_servers(servers)
         .into_iter()
         .map(|mut server| {
-            if let Some(object) = server.as_object_mut()
-                && object.get("type").and_then(Value::as_str) == Some("stdio")
-            {
-                object.insert("args".into(), json!([]));
-                object.remove("env");
+            if let Some(object) = server.as_object_mut() {
+                match object.get("type").and_then(Value::as_str) {
+                    Some("stdio") => {
+                        object.insert("args".into(), json!([]));
+                        object.remove("env");
+                    }
+                    Some("http") => {
+                        let url = object.get("url").and_then(Value::as_str).unwrap_or("");
+                        object.insert("url".into(), json!(without_key(url)));
+                    }
+                    _ => {}
+                }
             }
             server
         })
         .collect();
     Value::Array(servers)
+}
+
+/// A tool source's URL with no user, password, query or fragment; one that
+/// does not read as a URL is nothing.
+fn without_key(raw: &str) -> String {
+    let Ok(mut url) = url::Url::parse(raw) else {
+        return String::new();
+    };
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    url.set_fragment(None);
+    url.to_string()
+}
+
+/// What of the room at `root` a backup of it could not carry, as a backup
+/// names it: a restore over this room loses these, since the backup made
+/// before it cannot hold them.
+pub(super) fn lost_here(root: &Path) -> Vec<String> {
+    let mut walk = Walk::default();
+    for dir in FILE_DIRS {
+        walk.dir(&root.join(dir), dir);
+    }
+    walk.named_all()
 }
 
 /// A regular file, copied; a missing one is nothing to copy.
@@ -158,6 +190,15 @@ struct Walk {
 }
 
 impl Walk {
+    /// What was left out, the first [`LEFT_OUT_NAMED`] by name.
+    fn named_all(mut self) -> Vec<String> {
+        if self.left_out > LEFT_OUT_NAMED {
+            self.named
+                .push(format!("and {} more", self.left_out - LEFT_OUT_NAMED));
+        }
+        self.named
+    }
+
     fn leave_out(&mut self, path: &str, why: &str) {
         self.left_out += 1;
         if self.named.len() < LEFT_OUT_NAMED {
@@ -171,6 +212,7 @@ impl Walk {
                 path,
                 from: from.to_path_buf(),
                 exec: executable(&meta),
+                size: meta.len(),
             }),
             Ok(_) => self.leave_out(&path, "not a plain file"),
             Err(_) => {}
@@ -209,6 +251,7 @@ impl Walk {
                     path: inner,
                     from,
                     exec: executable(&meta),
+                    size: meta.len(),
                 });
             }
         }

@@ -11,11 +11,12 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 ### Added
 
 - Settings › Backup, and `hotline backup` and `hotline restore` on a server:
-  one `.hotlinebackup` file of a desk's teammates, conversations, settings,
-  skills, schedules, tool and inbound sources and files, never its secrets,
-  pairings, links or identity; a restore that checks the whole file first,
-  saves the desk as it was, and keeps the desk's own secrets, devices and
-  links (`docs/backup.md`).
+  one unencrypted `.hotlinebackup` file of a desk's teammates, conversations,
+  settings, skills, schedules, tool and inbound sources and files, never its
+  secrets, pairings, links or identity; a restore that checks the whole file
+  first, saves the desk as it was, keeps the desk's own secrets, devices and
+  links, and brings a file this desk did not make back with no grants,
+  schedules ended and programs left out (`docs/backup.md`).
 
 ### Removed
 

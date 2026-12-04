@@ -22,7 +22,17 @@ const SHELL: BackupShell = {
 };
 
 /** What a backup never holds, said the same way wherever it is said. */
-const NOT_IN_IT = "Provider keys, sign-ins, secrets, cookies, paired devices and linked desks are not in a backup.";
+/** What a backup is, as `hotline_core::backup::NOT_ENCRYPTED` says it. */
+const NOT_ENCRYPTED =
+	"A backup is not encrypted. Conversations and teammates' files are in it as they are, including any key written in one. Provider keys, sign-ins, secrets, cookies, paired devices and linked desks are not.";
+
+/** Before restoring a file this desk did not make, as `backup::NOT_MADE_HERE` says it. */
+const NOT_MADE_HERE =
+	"This file was not made on this desk, so Hotline cannot tell who made it or whether it was changed. Its teammates come back working in their own folders only, with no secrets, granted folders, container folders or background work; its schedules come back ended, its tool sources that start programs are left out, and its inbound sources come back muted.";
+
+/** After restoring such a file, as `backup::TURN_BACK_ON` says it. */
+const TURN_BACK_ON =
+	"Once you have looked, turn back on what you trust: each teammate's reach, secrets, folders and background work in its pane, schedules again, programs in Settings › Tools, and inbound sources in Settings › Inbound.";
 
 type Restoring =
 	| { step: "reading"; path: string }
@@ -155,7 +165,7 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 						</span>
 					</div>
 				)}
-				<p className="group-hint">{NOT_IN_IT}</p>
+				<p className="group-hint">{NOT_ENCRYPTED}</p>
 			</FlatGroup>
 			<FlatGroup title="Restore" where={scope?.desk}>
 				{restoring === null && (
@@ -196,11 +206,22 @@ function HereSection({ scope, shell }: { scope?: Scope; shell: BackupShell }) {
 							<span className="group-row-detail whitespace-normal">
 								{when(lastRestore.at)}. Keys, sign-ins and secrets this desk did not already have are entered again in Providers and Secrets; phones pair
 								again only on a new desk. A teammate whose provider is not connected waits until it is.
+								{!lastRestore.madeHere && ` ${TURN_BACK_ON}`}
 							</span>
 						</span>
 						<button type="button" className="control btn-quiet shrink-0" title="Desk before restore" onClick={() => void shell.reveal(lastRestore.safetyBackup)}>
 							Show
 						</button>
+					</div>
+				)}
+				{status.restoreProblem !== undefined && restoring === null && (
+					<div className="group-row" data-testid="restore-problem">
+						<span className="group-row-text">
+							<span className="group-row-title">Restore not made</span>
+							<span className="group-row-detail whitespace-normal">
+								{when(status.restoreProblem.at)}. {status.restoreProblem.message} The desk opened as it was.
+							</span>
+						</span>
 					</div>
 				)}
 			</FlatGroup>
@@ -239,11 +260,29 @@ function Confirm({
 					<span className="group-row-detail whitespace-normal">{counts(summary)}</span>
 				</span>
 			</div>
-			{summary.programs.length > 0 && (
+			{!summary.madeHere && (
+				<div className="group-row" data-testid="not-made-here">
+					<span className="group-row-text">
+						<span className="group-row-title">Not made on this desk</span>
+						<span className="group-row-detail whitespace-normal">{NOT_MADE_HERE}</span>
+					</span>
+				</div>
+			)}
+			{summary.madeHere && summary.programs.length > 0 && (
 				<div className="group-row">
 					<span className="group-row-text">
 						<span className="group-row-title">Programs it starts</span>
 						<span className="group-row-detail font-mono whitespace-normal">{summary.programs.join(", ")}</span>
+					</span>
+				</div>
+			)}
+			{summary.lostHere.length > 0 && (
+				<div className="group-row" data-testid="lost-here">
+					<span className="group-row-text">
+						<span className="group-row-title">Lost by restoring</span>
+						<span className="group-row-detail whitespace-normal">
+							On this desk now, and not kept in the backup made before restoring: <span className="font-mono">{summary.lostHere.join(", ")}</span>
+						</span>
 					</span>
 				</div>
 			)}
@@ -272,7 +311,7 @@ function ElsewhereNote({ deskName }: { deskName: string }) {
 			<p className="group-hint" data-testid="backup-elsewhere">
 				This desk runs on {where}, and its backups are made there. On that computer, <code>hotline backup</code> writes one file of its teammates,
 				conversations, settings and files, and <code>hotline restore &lt;file&gt;</code> puts one back once the desk is stopped. Run both as the
-				account the desk runs as. {NOT_IN_IT}
+				account the desk runs as. {NOT_ENCRYPTED}
 			</p>
 		</FlatGroup>
 	);

@@ -44,6 +44,8 @@ const SUMMARY: BackupSummary = {
 	bytes: 2_500_000,
 	programs: ["github-mcp"],
 	digest: "abc123",
+	madeHere: true,
+	lostHere: [],
 };
 const MADE: BackupMade = { path: "/Users/g/Backups/Hotline-backup-beastie.hotlinebackup", size: 900_000, summary: SUMMARY, leftOut: [] };
 
@@ -216,7 +218,9 @@ describe("Settings › Backup", () => {
 
 	test("after a restore, the page says what was restored and what is entered again", async () => {
 		answers["backup.status"] = () =>
-			({ lastRestore: { at: Date.UTC(2026, 11, 4, 10, 0), file: "old.hotlinebackup", summary: SUMMARY, safetyBackup: "/room/backups/Hotline-before-restore.hotlinebackup" } }) satisfies BackupStatus;
+			({
+				lastRestore: { at: Date.UTC(2026, 11, 4, 10, 0), file: "old.hotlinebackup", summary: SUMMARY, safetyBackup: "/room/backups/Hotline-before-restore.hotlinebackup", madeHere: true },
+			}) satisfies BackupStatus;
 		await mount();
 		const row = container.querySelector('[data-testid="last-restore"]')!;
 		expect(row.textContent).toContain("Restored old.hotlinebackup");
@@ -246,5 +250,70 @@ describe("Settings › Backup", () => {
 		await settle();
 		expect(container.querySelector('[data-testid="backup-elsewhere"]')).toBeNull();
 		expect(button("Back up…")).toBeDefined();
+	});
+
+	test("the page says a backup is not encrypted and that files go in as they are", async () => {
+		await mount();
+		expect(container.textContent).toContain("A backup is not encrypted.");
+		expect(container.textContent).toContain("teammates' files are in it as they are, including any key written in one");
+		expect(container.textContent).not.toMatch(/safe to keep|cloud folder/i);
+	});
+
+	test("a file not made on this desk says so before the yes, in place of its programs", async () => {
+		answers["backup.inspect"] = () => ({ ...SUMMARY, madeHere: false });
+		await mount();
+		await act(async () => button("Choose…").click());
+		await settle();
+		const confirm = container.querySelector('[data-testid="restore-confirm"]')!;
+		const warning = confirm.querySelector('[data-testid="not-made-here"]')!;
+		expect(warning.textContent).toContain("Not made on this desk");
+		expect(warning.textContent).toContain("cannot tell who made it or whether it was changed");
+		expect(warning.textContent).toContain("no secrets, granted folders, container folders or background work");
+		expect(warning.textContent).toContain("schedules come back ended");
+		expect(confirm.textContent).not.toContain("Programs it starts");
+		// The yes is still the person's.
+		await act(async () => button("Restore and restart").click());
+		await settle();
+		expect(calls).toContain("restore /Users/g/Backups/old.hotlinebackup abc123");
+	});
+
+	test("a file made on this desk names the programs its tool sources start", async () => {
+		answers["backup.inspect"] = () => SUMMARY;
+		await mount();
+		await act(async () => button("Choose…").click());
+		await settle();
+		expect(container.querySelector('[data-testid="not-made-here"]')).toBeNull();
+		expect(container.textContent).toContain("Programs it starts");
+	});
+
+	test("what this desk would lose by restoring is named before the yes", async () => {
+		answers["backup.inspect"] = () => ({ ...SUMMARY, lostHere: ["workspaces/ada/node_modules/.bin/vite (a link or a device, not a file)"] });
+		await mount();
+		await act(async () => button("Choose…").click());
+		await settle();
+		const lost = container.querySelector('[data-testid="lost-here"]')!;
+		expect(lost.textContent).toContain("Lost by restoring");
+		expect(lost.textContent).toContain("node_modules/.bin/vite");
+	});
+
+	test("after restoring a file not made here, the page says what to turn back on", async () => {
+		answers["backup.status"] = () =>
+			({
+				lastRestore: { at: Date.UTC(2026, 11, 4, 10, 0), file: "old.hotlinebackup", summary: SUMMARY, safetyBackup: "/room/backups/x.hotlinebackup", madeHere: false },
+			}) satisfies BackupStatus;
+		await mount();
+		const row = container.querySelector('[data-testid="last-restore"]')!;
+		expect(row.textContent).toContain("turn back on what you trust");
+		expect(row.textContent).toContain("Settings › Tools");
+	});
+
+	test("a restore found waiting and not made is said, and the desk is as it was", async () => {
+		answers["backup.status"] = () =>
+			({ restoreProblem: { at: Date.UTC(2026, 11, 4, 10, 0), message: "A restore found waiting was not made: it has no room stream to restore." } }) satisfies BackupStatus;
+		await mount();
+		const row = container.querySelector('[data-testid="restore-problem"]')!;
+		expect(row.textContent).toContain("Restore not made");
+		expect(row.textContent).toContain("no room stream");
+		expect(row.textContent).toContain("The desk opened as it was.");
 	});
 });

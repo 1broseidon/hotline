@@ -38,6 +38,18 @@ pub struct BackupSummary {
     /// The SHA-256 of the archive file read, so a restore can refuse a file
     /// that changed after the person was shown this.
     pub digest: String,
+    /// Whether this desk wrote this very file (its digest is one this desk
+    /// recorded). A file not made here may have been made or changed by
+    /// anyone, so a restore brings its teammates back without the grants
+    /// that reach this desk's secrets, folders and programs.
+    #[serde(default)]
+    pub made_here: bool,
+    /// What of this desk a restore of the file could not keep: a link or a
+    /// device in a workspace, or a name another system cannot hold, which the
+    /// backup made before restoring cannot carry. Empty from a backup's own
+    /// answer.
+    #[serde(default)]
+    pub lost_here: Vec<String>,
 }
 
 /// What `backup.create` made.
@@ -67,6 +79,22 @@ pub struct RestoreDone {
     pub summary: BackupSummary,
     /// The backup of the desk as it was just before, written by the restore.
     pub safety_backup: String,
+    /// Whether the file was one this desk made. When it was not, teammates
+    /// came back without reach, secret grants, folders, container folders or
+    /// background work; schedules came back ended, programs that tool sources
+    /// start were left out, and inbound sources came back muted.
+    #[serde(default)]
+    pub made_here: bool,
+}
+
+/// A restore that was found waiting and was not made: a plan that did not
+/// hold up, or a swap undone. The desk opened as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct RestoreProblem {
+    pub at: i64,
+    pub message: String,
 }
 
 /// `backup.status`: when this desk last made a backup, and its last restore.
@@ -78,4 +106,7 @@ pub struct BackupStatus {
     pub last_backup: Option<BackupMade>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_restore: Option<RestoreDone>,
+    /// The last restore that was not made, until a restore is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_problem: Option<RestoreProblem>,
 }

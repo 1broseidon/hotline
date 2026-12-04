@@ -520,7 +520,9 @@ no desk running, the command reads the room itself under the room's lock.
 
 `hotline restore <file>` refuses while the desk runs: stop it first. It
 reads the whole file and checks it, says what it holds and what it
-replaces, and asks for `restore` to be typed (or takes `--yes`). It saves the
+replaces, whether this desk made it (a file it did not make comes back
+with no grants, schedules ended and programs left out), and what of the desk
+the restore would lose, and asks for `restore` to be typed (or takes `--yes`). It saves the
 desk as it was under `backups/` in the data directory, puts the backup's
 data in place, and leaves the desk's secrets, devices, links and identity as
 they are. Run both as the account the desk runs as: a room another account
@@ -584,7 +586,7 @@ is dropped. None of this is exactly-once. A desk killed outright
 | `secrets/` | The file store, 0700, one 0600 file per record. |
 | `pending.json` | Lines kept by the last stop for the next start; absent otherwise. |
 | `desk-browser/` | Each teammate's browser storage (cookies, sign-ins, cache), a folder each; a deleted teammate's goes with it. |
-| `backups/` | Backups a restore made of the desk as it was, and `state.json`, the last backup and restore. |
+| `backups/` | The newest three backups a restore made of the desk as it was; `state.json`, the last backup and restore; `made-here.json`, the digests of the backups this desk wrote. |
 | `.restore/` | A restore waiting for the desk to start, or one cut short; finished and removed at the next start. |
 
 ## Desktop client library

@@ -2,26 +2,41 @@
 //!
 //! `stage` runs while the desk is still open but idle: it unpacks and checks
 //! the whole archive into `.restore/incoming` in the room (on the same disk,
-//! so what follows is renames), writes a backup of the desk as it is now,
-//! reads that back whole, and only then writes `.restore/plan.json`. Nothing
-//! the desk uses has changed yet, and any failure leaves it as it was.
+//! so what follows is renames), rewrites its room stream as this desk will
+//! open it, writes a backup of the desk as it is now, reads that back whole,
+//! and only then writes `.restore/plan.json`. Nothing the desk uses has
+//! changed yet, and any failure leaves it as it was.
+//!
+//! A file this desk did not make may have been made or changed by anyone,
+//! and the teammate records in it are what say who may use this desk's
+//! vault, folders and programs. So it is restored as data, not authority:
+//! its teammates come back confined to their own workspace with no secret,
+//! folder, container folder or background work, its schedules ended, the
+//! programs its tool sources would start left out and its inbound sources
+//! muted (`withheld`). The person grants again what they trust.
 //!
 //! `apply` runs with the room's lock held and nothing open on it: from the
-//! boot, before the room opens, or from `hotline restore`. It adds this
-//! desk's own room records to the incoming room stream, moves each part of
-//! the room a backup replaces out of the way, moves the incoming parts in,
-//! and removes what it moved out. Each step is a rename that a crash can
-//! repeat, and the plan stays until the last one is done, so a desk killed
-//! halfway finishes the restore at its next start.
+//! boot, before the room opens, or from `hotline restore`. It does not trust
+//! what it finds in `.restore`: a plan without the room stream `stage`
+//! always writes, or without its backup of the desk, is thrown away, and
+//! this desk's own kinds of record are dropped from the incoming room stream
+//! again before this desk's are added. Then it moves each part of the room a
+//! backup replaces out of the way, notes that it has (`moved-out`), moves the
+//! incoming parts in, and removes what it moved out. Each step is a rename a
+//! crash can repeat, and the plan stays until the last one is done, so a
+//! desk killed halfway finishes the restore at its next start. A rename that
+//! fails puts the room back as it was. Neither a plan thrown away nor a swap
+//! put back stops the desk from starting: it opens as it was, and Settings ›
+//! Backup says what happened.
 
 use super::archive::{self, Header};
 use super::snapshot::{carried_room, desk_record};
-use super::{CLEARED, FILE_DIRS, ROOT_FILES, STREAM_DIRS};
+use super::{BACKUPS_DIR, CLEARED, FILE_DIRS, ROOT_FILES, STREAM_DIRS};
 use crate::contract::{BackupSummary, RestoreDone};
 use crate::log::Log;
 use crate::room_lock::RoomLock;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,6 +48,9 @@ const INCOMING: &str = "incoming";
 const OUTGOING: &str = "outgoing";
 /// Written once this desk's own records are in the incoming room stream.
 const MERGED: &str = "merged";
+/// Written once every part of the room a backup replaces is out of the way:
+/// from then on a part in the room is one that came in.
+const MOVED_OUT: &str = "moved-out";
 
 /// What `stage` leaves for `apply`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,6 +66,9 @@ struct Plan {
 pub struct Staged {
     pub summary: BackupSummary,
     pub safety_backup: PathBuf,
+    /// What of this desk the backup made before restoring could not hold,
+    /// and so is gone once the restore is made.
+    pub left_out: Vec<String>,
 }
 
 /// Unpacks and checks `archive` beside the room, writes a backup of the room
@@ -80,29 +101,38 @@ fn stage_into(
     let root = log.root();
     let incoming = work.join(INCOMING);
     fs::create_dir_all(&incoming).map_err(|error| unwritable(root, &error))?;
-    let opened = archive::read(archive, Some(&incoming))?;
+    let mut opened = archive::read(archive, Some(&incoming))?;
     if digest.is_some_and(|digest| digest != opened.summary.digest) {
         return Err("The backup file changed after it was read. Choose it again.".into());
     }
-    if let Some(room) = &opened.room {
-        let text = String::from_utf8_lossy(room);
-        fs::write(
-            incoming.join("room.jsonl"),
-            restored_room(&text, &opened.header, &super::absolute(root)),
-        )
-        .map_err(|error| unwritable(root, &error))?;
-    }
+    // Decided here, from this desk's own record, whatever the caller says.
+    opened.summary.made_here = super::made_here(root, &opened.summary.digest);
+    let room = opened.room.as_deref().unwrap_or_default();
+    let text = String::from_utf8_lossy(room);
+    let now = chrono::Utc::now().timestamp_millis();
+    fs::write(
+        incoming.join("room.jsonl"),
+        restored_room(
+            &text,
+            &opened.header,
+            &super::absolute(root),
+            opened.summary.made_here,
+            now,
+        ),
+    )
+    .map_err(|error| unwritable(root, &error))?;
 
     // The way back: this desk as it is now, written and read back whole
     // before anything is replaced.
     let safety = super::safety_path(root);
     fs::create_dir_all(safety.parent().unwrap_or(root))
         .map_err(|error| unwritable(root, &error))?;
-    super::write_backup(log, &safety).map_err(|error| {
+    let kept = super::write_backup(log, &safety).map_err(|error| {
         format!(
             "The backup of this desk as it is could not be made, so nothing was restored: {error}"
         )
     })?;
+    super::prune_safety(root);
 
     let plan = Plan {
         file: archive
@@ -121,14 +151,17 @@ fn stage_into(
     Ok(Staged {
         summary: opened.summary,
         safety_backup: safety,
+        left_out: kept.left_out,
     })
 }
 
 /// The archive's room stream as this desk will open it: what a backup
-/// carries of it, read again here because an archive is anybody's file, and
-/// each teammate whose folder was in the data directory it was made from
-/// moved to the same place in this one.
-fn restored_room(text: &str, header: &Header, root: &Path) -> String {
+/// carries of it, read again here because an archive is anybody's file; each
+/// teammate whose folder was in the data directory it was made from moved to
+/// the same place in this one, and no longer bound to the directory that was
+/// there (the folder is made anew, and is bound again at its first start);
+/// and, from a file this desk did not make, nothing that grants.
+fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool, now: i64) -> String {
     let from = Path::new(&header.data_dir);
     let mut out = String::new();
     for line in carried_room(text).lines() {
@@ -141,6 +174,12 @@ fn restored_room(text: &str, header: &Header, root: &Path) -> String {
             && let Ok(inside) = Path::new(cwd).strip_prefix(from)
         {
             event["cwd"] = Value::from(root.join(inside).display().to_string());
+            if let Some(object) = event.as_object_mut() {
+                object.remove("cwdIdentity");
+            }
+        }
+        if !made_here && !withheld(&mut event, root, now) {
+            continue;
         }
         out.push_str(&event.to_string());
         out.push('\n');
@@ -148,59 +187,253 @@ fn restored_room(text: &str, header: &Header, root: &Path) -> String {
     out
 }
 
-/// Finishes a restore `stage` left, with nothing open on the room. Answers
-/// what was restored, or nothing when no restore was waiting.
-pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, String> {
-    let work = root.join(WORK);
-    let plan: Plan = match fs::read(work.join(PLAN)) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|error| format!("{} cannot be read: {error}", work.join(PLAN).display()))?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            // A stage that never finished leaves its unpacked files behind.
-            remove(&work)?;
-            return Ok(None);
-        }
-        Err(error) => return Err(unfinished(&work, &error)),
+/// One record of a file this desk did not make, as data and not authority.
+/// False when the record is dropped whole.
+fn withheld(event: &mut Value, root: &Path, now: i64) -> bool {
+    let kind = event["kind"].as_str().unwrap_or_default().to_string();
+    let id = event["id"].as_str().unwrap_or_default().to_string();
+    let Some(object) = event.as_object_mut() else {
+        return false;
     };
-    let incoming = work.join(INCOMING);
-    let outgoing = work.join(OUTGOING);
-    fs::create_dir_all(&outgoing).map_err(|error| unfinished(&work, &error))?;
-
-    if !work.join(MERGED).exists() {
-        merge_desk_records(root, &incoming, &outgoing)
-            .map_err(|error| unfinished(&work, &error))?;
-        fs::write(work.join(MERGED), b"").map_err(|error| unfinished(&work, &error))?;
-    }
-    let parts = ROOT_FILES
-        .iter()
-        .chain(STREAM_DIRS)
-        .chain(FILE_DIRS)
-        .chain(CLEARED);
-    for name in parts.clone() {
-        let here = root.join(name);
-        let away = outgoing.join(name);
-        if exists(&here) && !exists(&away) {
-            fs::rename(&here, &away).map_err(|error| unfinished(&work, &error))?;
+    match kind.as_str() {
+        "persona" => {
+            object.insert("reach".into(), json!("workspace"));
+            object.insert(
+                "mcpPolicy".into(),
+                json!({ "mode": "none", "serverIds": [] }),
+            );
+            object.insert("backgroundWork".into(), json!(false));
+            for grant in [
+                "secrets",
+                "secretGrants",
+                "folders",
+                "skillPolicy",
+                "modeId",
+                "hopNotice",
+            ] {
+                object.remove(grant);
+            }
+            if let Some(computer) = object.get_mut("computer").and_then(Value::as_object_mut) {
+                for grant in ["mounts", "secrets", "image"] {
+                    computer.remove(grant);
+                }
+            }
+            // A folder outside the data directory is anywhere on this
+            // computer: the teammate works in its own workspace instead.
+            let workspaces = root.join("workspaces");
+            let inside = object
+                .get("cwd")
+                .and_then(Value::as_str)
+                .is_some_and(|cwd| Path::new(cwd).starts_with(&workspaces));
+            if !inside {
+                let own = crate::paths::default_workspace(root, &id);
+                object.insert("cwd".into(), json!(own.display().to_string()));
+            }
+            object.remove("cwdIdentity");
+            true
         }
+        // Ended, as a job that has fired its last is: never due at the start.
+        "schedule" => {
+            object.insert("operatorCreated".into(), json!(false));
+            object.entry("endedAt").or_insert(json!(now));
+            true
+        }
+        "inbound" => {
+            object.insert("muted".into(), json!(true));
+            object.remove("secret");
+            true
+        }
+        "collaboration_informed" => false,
+        "setting" => match id.as_str() {
+            "computerImage" | "skillsHome" => false,
+            "mcpServers" => {
+                let servers: Vec<Value> = object
+                    .get("value")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|server| server["type"] != "stdio")
+                    .cloned()
+                    .collect();
+                object.insert("value".into(), Value::Array(servers));
+                true
+            }
+            _ => true,
+        },
+        _ => true,
     }
-    for name in parts {
-        let new = incoming.join(name);
-        if exists(&new) {
-            fs::rename(&new, root.join(name)).map_err(|error| unfinished(&work, &error))?;
+}
+
+/// Finishes a restore `stage` left, with nothing open on the room. Answers
+/// what was restored, or nothing when no restore was waiting or the one
+/// waiting was not made; an error only when a swap that failed could not be
+/// put back either.
+pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, String> {
+    clear_stale_copies(root);
+    let work = root.join(WORK);
+    let plan_path = work.join(PLAN);
+    if !plan_path.exists() {
+        // A stage that never finished leaves its unpacked files behind.
+        let _ = remove(&work);
+        return Ok(None);
+    }
+    let moved_out = work.join(MOVED_OUT).exists();
+    let plan = match fs::read(&plan_path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| serde_json::from_slice::<Plan>(&bytes).map_err(|error| error.to_string()))
+    {
+        Ok(plan) => plan,
+        // Mid-swap the room is half restored, and finishing it is the way
+        // forward; before it, an unreadable plan is no restore at all.
+        Err(error) if !moved_out => {
+            return discard(root, &work, &format!("its plan cannot be read ({error})"));
+        }
+        Err(error) => {
+            return Err(format!(
+                "The restore could not finish: its plan cannot be read ({error}). It is under {}.",
+                work.display()
+            ));
+        }
+    };
+    if !moved_out && let Err(why) = check_plan(root, &work, &plan) {
+        return discard(root, &work, &why);
+    }
+    match swap(root, &work, moved_out) {
+        Ok(()) => {}
+        Err(error) => {
+            return match put_back(root, &work) {
+                Ok(()) => discard(
+                    root,
+                    &work,
+                    &format!(
+                        "a part of the room could not be moved ({error}), so the room was put back as it was"
+                    ),
+                ),
+                Err(back) => Err(format!(
+                    "The restore could not finish ({error}), and the room could not be put back as it was ({back}). What it was moving is under {}, and Hotline tries again at its next start.",
+                    work.display()
+                )),
+            };
         }
     }
     let done = RestoreDone {
         at: chrono::Utc::now().timestamp_millis(),
         file: plan.file,
+        made_here: plan.summary.made_here,
         summary: plan.summary,
         safety_backup: plan.safety_backup,
     };
     super::note_restore(root, &done);
-    remove(&work)?;
+    // Left behind, it is finished again at the next start, which moves
+    // nothing and notes the same restore.
+    if let Err(error) = remove(&work) {
+        eprintln!("[startup] {error}");
+    }
     Ok(Some(done))
 }
 
-/// This desk's own records — its credentials, links and cookie grants, as
+/// What `stage` always leaves: the incoming room stream, and its backup of
+/// the desk as it was, under `backups/`.
+fn check_plan(root: &Path, work: &Path, plan: &Plan) -> Result<(), String> {
+    if !work.join(INCOMING).join("room.jsonl").is_file() {
+        return Err("it has no room stream to restore".into());
+    }
+    let safety = Path::new(&plan.safety_backup);
+    let backups = super::absolute(root).join(BACKUPS_DIR);
+    if !safety.starts_with(&backups) || !safety.is_file() {
+        return Err("the backup of the desk as it was is not there".into());
+    }
+    Ok(())
+}
+
+/// The restore's renames, from wherever a run cut short left them.
+fn swap(root: &Path, work: &Path, moved_out: bool) -> io::Result<()> {
+    let incoming = work.join(INCOMING);
+    let outgoing = work.join(OUTGOING);
+    fs::create_dir_all(&outgoing)?;
+    if !work.join(MERGED).exists() {
+        merge_desk_records(root, &incoming, &outgoing)?;
+        fs::write(work.join(MERGED), b"")?;
+    }
+    if !moved_out {
+        for name in parts() {
+            let here = root.join(name);
+            let away = outgoing.join(name);
+            if exists(&here) && !exists(&away) {
+                fs::rename(&here, &away)?;
+            }
+        }
+        fs::write(work.join(MOVED_OUT), b"")?;
+    }
+    for name in parts() {
+        let new = incoming.join(name);
+        if exists(&new) {
+            fs::rename(&new, root.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Undoes a swap that failed: what came in goes back to `incoming`, what
+/// went out comes back.
+fn put_back(root: &Path, work: &Path) -> io::Result<()> {
+    let incoming = work.join(INCOMING);
+    let outgoing = work.join(OUTGOING);
+    if work.join(MOVED_OUT).exists() {
+        for name in parts() {
+            let here = root.join(name);
+            if exists(&here) && !exists(&incoming.join(name)) {
+                fs::rename(&here, incoming.join(name))?;
+            }
+        }
+    }
+    for name in parts() {
+        let away = outgoing.join(name);
+        if exists(&away) && !exists(&root.join(name)) {
+            fs::rename(&away, root.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn parts() -> impl Iterator<Item = &'static &'static str> {
+    ROOT_FILES
+        .iter()
+        .chain(STREAM_DIRS)
+        .chain(FILE_DIRS)
+        .chain(CLEARED)
+}
+
+/// A restore found waiting that will not be made: thrown away, said, and the
+/// desk opens as it is.
+fn discard(root: &Path, work: &Path, why: &str) -> Result<Option<RestoreDone>, String> {
+    let _ = remove(work);
+    super::note_problem(
+        root,
+        &format!("A restore found waiting was not made: {why}."),
+    );
+    Ok(None)
+}
+
+/// The private copies of the streams a backup that was killed left behind.
+fn clear_stale_copies(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let stale = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(".backup-"));
+        if stale && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The incoming room stream with any record of this desk's own kinds dropped
+/// (`stage` dropped them, but `apply` does not trust what it finds), then
+/// this desk's own records — its credentials, links and cookie grants, as
 /// they stand — added after the archive's, so on any id they share this
 /// desk's wins. Read from the room stream wherever it is now: still in
 /// place, or already moved out by an apply that stopped short.
@@ -212,26 +445,23 @@ fn merge_desk_records(root: &Path, incoming: &Path, outgoing: &Path) -> io::Resu
         Some(path) => fs::read_to_string(path)?,
         None => String::new(),
     };
-    let mut desk = String::new();
-    for event in crate::log::fold(crate::log::parse_lines(&text)) {
-        if desk_record(&event) && event["deleted"] != true {
-            desk.push_str(&event.to_string());
-            desk.push('\n');
+    let room = incoming.join("room.jsonl");
+    let mut merged = String::new();
+    for line in fs::read_to_string(&room)?.lines() {
+        match serde_json::from_str::<Value>(line) {
+            Ok(event) if !desk_record(&event) => {
+                merged.push_str(line);
+                merged.push('\n');
+            }
+            _ => {}
         }
     }
-    if desk.is_empty() {
-        return Ok(());
+    for event in crate::log::fold(crate::log::parse_lines(&text)) {
+        if desk_record(&event) && event["deleted"] != true {
+            merged.push_str(&event.to_string());
+            merged.push('\n');
+        }
     }
-    let room = incoming.join("room.jsonl");
-    let mut merged = match fs::read_to_string(&room) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error),
-    };
-    if !merged.is_empty() && !merged.ends_with('\n') {
-        merged.push('\n');
-    }
-    merged.push_str(&desk);
     let staged = incoming.join("room.jsonl.partial");
     fs::write(&staged, merged)?;
     fs::rename(staged, room)
@@ -252,11 +482,4 @@ fn remove(dir: &Path) -> Result<(), String> {
 
 fn unwritable(root: &Path, error: &io::Error) -> String {
     format!("{} cannot be written: {error}", root.display())
-}
-
-fn unfinished(work: &Path, error: &io::Error) -> String {
-    format!(
-        "The restore could not finish: {error}. Nothing was lost: what it was moving is under {}, and Hotline tries again at its next start.",
-        work.display()
-    )
 }

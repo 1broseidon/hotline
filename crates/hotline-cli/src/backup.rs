@@ -23,7 +23,7 @@ use std::time::Duration;
 /// commands that answer at once.
 const BACKUP_WAIT: Duration = Duration::from_hours(1);
 
-const NOT_IN_IT: &str = "Not in it: provider keys and sign-ins, secrets and saved logins, cookies, paired devices, linked desks, and this desk's identity.";
+const NOT_IN_IT: &str = backup::NOT_ENCRYPTED;
 
 fn outcome(result: Result<(), String>) -> ExitCode {
     match result {
@@ -89,7 +89,7 @@ fn put_back(room: &Room, file: &Path, yes: bool) -> Result<(), String> {
         ));
     }
     let held = own_room(room)?;
-    let summary = backup::inspect(file)?;
+    let summary = backup::inspect(&room.root, file)?;
     println!("{}", file.display());
     println!(
         "  Made by Hotline {} on {}, {}.",
@@ -98,10 +98,18 @@ fn put_back(room: &Room, file: &Path, yes: bool) -> Result<(), String> {
         when(summary.created_at)
     );
     println!("  {}", counts(&summary));
-    if !summary.programs.is_empty() {
+    if !summary.made_here {
+        println!("  {}", backup::NOT_MADE_HERE);
+    } else if !summary.programs.is_empty() {
         println!(
             "  Its tool sources start these programs: {}",
             summary.programs.join(", ")
+        );
+    }
+    if !summary.lost_here.is_empty() {
+        println!(
+            "  These are in the desk now and cannot be kept in its backup, so a restore loses them: {}",
+            summary.lost_here.join(", ")
         );
     }
     println!();
@@ -116,11 +124,20 @@ fn put_back(room: &Room, file: &Path, yes: bool) -> Result<(), String> {
         confirm()?;
     }
     let staged = backup::stage(&Log::open(&room.root), file, Some(&summary.digest))?;
-    backup::apply(&room.root, &held)?;
+    let Some(done) = backup::apply(&room.root, &held)? else {
+        let why = backup::status(&room.root).restore_problem.map_or_else(
+            || "The restore was not made.".to_string(),
+            |problem| problem.message,
+        );
+        return Err(why);
+    };
     println!(
         "Restored. The desk as it was is saved at {}.",
         staged.safety_backup.display()
     );
+    if !done.made_here {
+        println!("{}", backup::TURN_BACK_ON);
+    }
     println!(
         "Provider keys, secrets and sign-ins this desk did not already have are entered again in Settings, and phones pair again only if this is a new desk. Start Hotline to open it."
     );

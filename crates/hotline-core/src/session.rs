@@ -116,6 +116,9 @@ use prompt::{NextChapter, PendingTool, stamped};
 use secrets::PasskeyArming;
 pub use stopping::Stopped;
 pub(crate) use workspace_root::{bound_identity, moved_folder, moved_workspace, root_opener};
+// What a session start does with a workspace, for the restore's tests.
+#[cfg(test)]
+pub(crate) use workspace_root::bind_root;
 
 pub use peers::TEAMMATE_MESSAGE_MAX;
 pub(crate) use schedule::{Brief, Ends, Report, Trigger};

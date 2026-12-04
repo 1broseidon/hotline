@@ -27,11 +27,16 @@ const DATA: &str = "data/";
 
 /// The header is a handful of fields.
 const HEADER_MAX: u64 = 64 * 1024;
-/// The manifest names every file with its hash: a few hundred bytes each.
-const MANIFEST_MAX: u64 = 256 << 20;
-/// The room stream is read whole to count what the backup holds.
-const ROOM_MAX: u64 = 512 << 20;
+/// The manifest names every file with its hash, a couple of hundred bytes
+/// each: some three hundred thousand files. It is parsed in memory, in the
+/// desk's own process.
+const MANIFEST_MAX: u64 = 64 << 20;
+/// The room stream is read whole, in memory, to count what the backup holds.
+const ROOM_MAX: u64 = 64 << 20;
 const ENTRIES_MAX: usize = 2_000_000;
+/// Room on the disk beyond twice what an archive unpacks to: the unpacked
+/// files and the backup made before restoring each take up to that much.
+const SPARE: u64 = 64 << 20;
 const PATH_MAX: usize = 1024;
 const NAME_MAX: usize = 255;
 /// Past the first `RATIO_FLOOR` bytes unpacked, an archive may unpack to no
@@ -52,6 +57,9 @@ pub(super) struct Header {
     /// The data directory it was made from, so a teammate whose folder was
     /// under it is moved under the directory it is restored into.
     pub data_dir: String,
+    /// What its files come to, unpacked: no more is unpacked, and a restore
+    /// is refused before it starts when the disk cannot hold it twice.
+    pub size: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,12 +83,14 @@ pub(super) struct ManifestEntry {
     pub exec: bool,
 }
 
-/// One file to put in an archive: where its bytes are now, and the path it
-/// has in the data directory.
+/// One file to put in an archive: where its bytes are now, the path it has
+/// in the data directory, and its size when it was listed, which is the most
+/// of it that is carried.
 pub(super) struct Source {
     pub path: String,
     pub from: PathBuf,
     pub exec: bool,
+    pub size: u64,
 }
 
 /// Writes `sources` to `dest` through a file beside it, renamed into place
@@ -126,8 +136,12 @@ fn write_to(
     let bytes = serde_json::to_vec_pretty(header).map_err(|error| error.to_string())?;
     append(&mut tar, HEADER, &bytes, at, false).map_err(failed)?;
     let mut entries = Vec::with_capacity(sources.len());
+    let mut left_out = left_out;
     for source in sources {
-        entries.push(append_file(&mut tar, source, at)?);
+        match append_file(&mut tar, source, at)? {
+            Some(entry) => entries.push(entry),
+            None => left_out.push(format!("{} (a link or a device, not a file)", source.path)),
+        }
     }
     let manifest = Manifest { entries, left_out };
     let bytes = serde_json::to_vec(&manifest).map_err(|error| error.to_string())?;
@@ -159,17 +173,22 @@ fn append<W: Write>(
     tar.append_data(&mut header, name, bytes)
 }
 
-/// One file, read once: its size is taken from the open file, exactly that
-/// many bytes are written and hashed, and a file that shrank meanwhile is an
-/// error rather than a torn entry.
+/// One file, read once and never through a link: the walk listed a plain
+/// file, but a teammate may have swapped it for a link since, so it is
+/// opened without following one and is nothing when it is not a file now.
+/// At most its listed size is carried; exactly that many bytes are written
+/// and hashed, and a file that shrank meanwhile is an error rather than a
+/// torn entry.
 fn append_file<W: Write>(
     tar: &mut tar::Builder<W>,
     source: &Source,
     at: u64,
-) -> Result<ManifestEntry, String> {
+) -> Result<Option<ManifestEntry>, String> {
     let failed = |error: io::Error| format!("{} could not be read: {error}", source.path);
-    let file = File::open(&source.from).map_err(failed)?;
-    let size = file.metadata().map_err(failed)?.len();
+    let Some(file) = open_plain(&source.from).map_err(failed)? else {
+        return Ok(None);
+    };
+    let size = file.metadata().map_err(failed)?.len().min(source.size);
     let mut header = header_for(size, at, source.exec);
     let mut reading = Hashing {
         inner: file.take(size),
@@ -184,12 +203,34 @@ fn append_file<W: Write>(
             source.path
         ));
     }
-    Ok(ManifestEntry {
+    Ok(Some(ManifestEntry {
         path: source.path.clone(),
         size,
         sha256: hex::encode(reading.hash.finalize()),
         exec: source.exec,
-    })
+    }))
+}
+
+/// The file at `path` when it is a plain file now, opened without following
+/// a link; nothing when it is a link, a folder or a device.
+fn open_plain(path: &Path) -> io::Result<Option<File>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    // A link is opened as itself, and then is not a file.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(file.metadata()?.is_file().then_some(file))
 }
 
 struct Hashing<R> {
@@ -243,11 +284,26 @@ pub(super) fn read(path: &Path, into: Option<&Path>) -> Result<Opened, String> {
         return Err(not_a_backup("its header or its list of files is missing"));
     };
     reading.check(&manifest)?;
+    if reading.room.is_none() {
+        return Err(not_a_backup("it holds no room stream"));
+    }
 
-    // The rest of the stream, to its end: the gzip trailer is where a
-    // damaged archive shows, and nothing may follow it.
+    // The rest of the stream, to its end: past the tar's end only the zeros
+    // that pad it, then the gzip trailer, where a damaged archive shows, and
+    // nothing after that.
     let mut decoder = archive.into_inner();
-    io::copy(&mut decoder, &mut io::sink()).map_err(|error| not_a_backup(&error.to_string()))?;
+    let mut rest = [0u8; 64 * 1024];
+    loop {
+        let n = decoder
+            .read(&mut rest)
+            .map_err(|error| not_a_backup(&error.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        if rest[..n].iter().any(|byte| *byte != 0) {
+            return Err(not_a_backup("something follows its end"));
+        }
+    }
     let mut buffered = decoder.inner.into_inner();
     if !buffered
         .fill_buf()
@@ -319,6 +375,8 @@ struct Reading {
     /// hold `A` and `a` as one file.
     folded: HashSet<String>,
     room: Option<Vec<u8>>,
+    /// What its files have come to so far, unpacked.
+    unpacked: u64,
 }
 
 impl Reading {
@@ -353,6 +411,9 @@ impl Reading {
             let header: Header = serde_json::from_slice(&read_all(&mut entry, size)?)
                 .map_err(|_| not_a_backup("its header cannot be read"))?;
             check_header(&header)?;
+            if let Some(into) = into {
+                check_room_for(into, header.size)?;
+            }
             self.header = Some(header);
             return Ok(());
         }
@@ -377,6 +438,11 @@ impl Reading {
         let is_room = path == "room.jsonl";
         if is_room && size > ROOM_MAX {
             return Err(not_a_backup("its room stream is too large"));
+        }
+        let said = self.header.as_ref().map_or(0, |header| header.size);
+        self.unpacked = self.unpacked.saturating_add(size);
+        if self.unpacked > said {
+            return Err(not_a_backup("it unpacks to more than its header says"));
         }
         let mut sink = match into {
             Some(root) => Some(create_new(&root.join(path))?),
@@ -464,6 +530,49 @@ fn read_all<R: Read>(entry: &mut tar::Entry<'_, R>, size: u64) -> Result<Vec<u8>
         .read_to_end(&mut bytes)
         .map_err(|error| not_a_backup(&error.to_string()))?;
     Ok(bytes)
+}
+
+/// Refuses, before anything is unpacked, a restore the disk under `into`
+/// cannot hold twice: the unpacked files, and the backup of the desk made
+/// before restoring. Where the free space cannot be read, nothing is refused.
+fn check_room_for(into: &Path, size: u64) -> Result<(), String> {
+    let Some(free) = free_bytes(into) else {
+        return Ok(());
+    };
+    let needed = size.saturating_mul(2).saturating_add(SPARE);
+    if free < needed {
+        return Err(format!(
+            "This backup unpacks to {} MB, and the disk holding Hotline's data has {} MB free; a restore needs about {} MB. Make room, then try again.",
+            size >> 20,
+            free >> 20,
+            needed >> 20
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is a plain C struct of integers, for which all zeros is
+    // a valid value.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and
+    // `stat` is a struct statvfs the call fills and nothing else holds.
+    if unsafe { libc::statvfs(path.as_ptr(), &raw mut stat) } != 0 {
+        return None;
+    }
+    #[allow(
+        clippy::useless_conversion,
+        reason = "the field widths differ by platform"
+    )]
+    Some(u64::from(stat.f_bavail).saturating_mul(u64::from(stat.f_frsize)))
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_path: &Path) -> Option<u64> {
+    None
 }
 
 fn check_header(header: &Header) -> Result<(), String> {

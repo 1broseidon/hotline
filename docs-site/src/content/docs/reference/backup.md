@@ -9,10 +9,11 @@ inbox, settings, skills, schedules, tool and inbound sources, and the files
 teammates sent, received or keep in their own folders under Hotline. A
 backup can be made while teammates work.
 
-A backup never holds provider keys, sign-ins, secrets, saved logins,
-passkeys or cookies, nor paired phones, linked desks or the desk's own
-identity. That is what makes it safe to keep in a cloud folder. It does
-hold your conversations and files, so keep it where you would keep them.
+A backup is not encrypted. It holds no key Hotline keeps for you: no
+provider keys, sign-ins, secrets, saved logins, passkeys or cookies, nor
+paired phones, linked desks or the desk's own identity. It does hold your
+conversations and teammates' files, with anything written in them, so keep
+it where you would keep those.
 
 ## Restore
 
@@ -32,9 +33,13 @@ Restored onto another computer, teammates keep their agent and model, and
 wait for you to connect their provider under **Settings → Providers**.
 Enter shared secrets and tool sign-ins again there, and pair phones again.
 
-Restore only a backup you made: it can add tool sources that start
-programs on this computer. A file Hotline cannot read whole, or one made by
-a newer Hotline, is refused before anything changes.
+A desk knows the backups it made. A file it did not make, from another
+computer or changed since, comes back as data only: teammates work in their
+own folders with no secrets, granted folders or background work, schedules
+come back ended, tool sources that start programs are left out and inbound
+sources come back muted. Turn back on what you trust once you have looked.
+A file Hotline cannot read whole, one made by a newer Hotline, or one the
+disk cannot hold, is refused before anything changes.
 
 ## On a server
 

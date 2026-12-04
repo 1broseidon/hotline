@@ -823,12 +823,14 @@ pub enum Command {
     #[serde(rename = "chapter.list")]
     ChapterList { persona_id: String },
     /// Writes a backup of this desk to `path`, a file on the desk's own disk
-    /// that must not exist yet. The desk's own seat alone: secrets, pairings,
-    /// links and the desk's identity are never in it (`docs/backup.md`).
+    /// whose name ends in `.hotlinebackup`, replacing a file already there.
+    /// The desk's own seat alone: secrets, pairings, links and the desk's
+    /// identity are never in it (`docs/backup.md`).
     #[serde(rename = "backup.create")]
     BackupCreate { path: String },
-    /// Reads and checks the backup at `path` whole, and says what it holds.
-    /// Nothing is written.
+    /// Reads and checks the backup at `path` whole, and says what it holds,
+    /// whether this desk made it, and what of this desk a restore could not
+    /// keep. Nothing is written.
     #[serde(rename = "backup.inspect")]
     BackupInspect { path: String },
     /// When this desk last made a backup, and its last restore.

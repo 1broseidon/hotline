@@ -293,7 +293,11 @@ leftOut: Array<string>, };
 /**
  * `backup.status`: when this desk last made a backup, and its last restore.
  */
-export type BackupStatus = { lastBackup?: BackupMade, lastRestore?: RestoreDone, };
+export type BackupStatus = { lastBackup?: BackupMade, lastRestore?: RestoreDone, 
+/**
+ * The last restore that was not made, until a restore is made.
+ */
+restoreProblem?: RestoreProblem, };
 
 /**
  * What a backup holds, counted from the archive's own content rather than
@@ -341,7 +345,21 @@ programs: Array<string>,
  * The SHA-256 of the archive file read, so a restore can refuse a file
  * that changed after the person was shown this.
  */
-digest: string, };
+digest: string, 
+/**
+ * Whether this desk wrote this very file (its digest is one this desk
+ * recorded). A file not made here may have been made or changed by
+ * anyone, so a restore brings its teammates back without the grants
+ * that reach this desk's secrets, folders and programs.
+ */
+madeHere: boolean, 
+/**
+ * What of this desk a restore of the file could not keep: a link or a
+ * device in a workspace, or a name another system cannot hold, which the
+ * backup made before restoring cannot carry. Empty from a backup's own
+ * answer.
+ */
+lostHere: Array<string>, };
 
 /**
  * The person's own input to a teammate's desk browser from a seat away
@@ -2735,7 +2753,20 @@ file: string, summary: BackupSummary,
 /**
  * The backup of the desk as it was just before, written by the restore.
  */
-safetyBackup: string, };
+safetyBackup: string, 
+/**
+ * Whether the file was one this desk made. When it was not, teammates
+ * came back without reach, secret grants, folders, container folders or
+ * background work; schedules came back ended, programs that tool sources
+ * start were left out, and inbound sources came back muted.
+ */
+madeHere: boolean, };
+
+/**
+ * A restore that was found waiting and was not made: a plan that did not
+ * hold up, or a swap undone. The desk opened as it was.
+ */
+export type RestoreProblem = { at: number, message: string, };
 
 /**
  * A ring: an agent's mark on one of its own messages, saying "this is the

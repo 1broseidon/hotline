@@ -702,8 +702,10 @@ pub(crate) async fn run(
             .await
         }
         Command::BackupInspect { path } => {
+            let root = log.root().to_path_buf();
             off_the_reactor(move || {
-                crate::backup::inspect(std::path::Path::new(&path)).map(|summary| json!(summary))
+                crate::backup::inspect(&root, std::path::Path::new(&path))
+                    .map(|summary| json!(summary))
             })
             .await
         }

@@ -20,3 +20,7 @@ __pycache__/
 
 # The speech engine archive, fetched and checked by scripts/fetch-speech-engine.
 /.speech-engine/
+
+# ts-rs writes here when run without the workspace config (TS_RS_EXPORT_DIR); the
+# window reads ui/src/generated, and nothing reads this.
+/bindings/

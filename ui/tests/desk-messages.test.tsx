@@ -67,10 +67,10 @@ test("a link's switch turns its teammates' messages away and back on", async () 
 test("an item on its way to a linked desk reads as not delivered yet, and held there as awaiting approval", async () => {
 	const { stateWord, senderWords, toWords } = await import("../src/inbox");
 	const item = (fields: Partial<InboxItem>) => ({ id: "i", ts: 1, from: "clementine", fromThread: { kind: "dm", key: "clementine" }, to: "grizzly-desk/lou", title: "t", body: "", wants: "answer", state: "new", receipts: [], senderTold: 0, ...fields }) as InboxItem;
-	expect(stateWord(item({ crossing: "waiting" }))).toBe("Not delivered yet");
+	expect(stateWord(item({ crossing: "waiting" }))).toBe("Not delivered");
 	expect(stateWord(item({ crossing: "held" }))).toBe("Awaiting approval");
 	expect(stateWord(item({ crossing: "in" }))).toBe("Sent");
-	expect(stateWord(item({ crossing: "waiting", state: "closed", outcome: "expired" }))).not.toBe("Not delivered yet");
+	expect(stateWord(item({ crossing: "waiting", state: "closed", outcome: "expired" }))).not.toBe("Not delivered");
 	// Unknown to the roster, a linked teammate is a teammate until the desk names it.
 	expect(senderWords(item({ from: "grizzly-desk/lou" }), () => undefined)).toBe("A teammate");
 	expect(toWords(["grizzly-desk/lou"], () => undefined)).toBe("a teammate");

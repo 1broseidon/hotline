@@ -192,7 +192,8 @@ export function senderWords(item: InboxItem, nameOf: (personaId: string) => stri
 export function stateWord(item: InboxItem): string {
 	if (item.held) return "Awaiting approval";
 	// On its way to a teammate on a linked desk: kept here while that desk is away, or held for the card there.
-	if (item.state !== "closed" && item.crossing === "waiting") return "Not delivered yet";
+	// "Not delivered", not "…yet": the row's line names the teammate and its desk before it, and the pane at its narrowest cut the "yet" to an ellipsis.
+	if (item.state !== "closed" && item.crossing === "waiting") return "Not delivered";
 	if (item.state !== "closed" && item.crossing === "held") return "Awaiting approval";
 	switch (item.state) {
 		case "new":
@@ -236,7 +237,7 @@ export function sentState(group: SentGroup, items: ReadonlyMap<string, InboxItem
 }
 
 /** The state words in the order a send's words say them: what came back first, then what is still on its way, then what ended without an answer. */
-const ANSWERS_FIRST = ["Answered", "Done", "Picked up", "Seen", "Sent", "Later", "Not delivered yet", "Awaiting approval", "Noted", "Combined", "Dropped", "Expired", "Closed"];
+const ANSWERS_FIRST = ["Answered", "Done", "Picked up", "Seen", "Sent", "Later", "Not delivered", "Awaiting approval", "Noted", "Combined", "Dropped", "Expired", "Closed"];
 
 /** Where a send to several stands, answers first: "1 done · 1 seen · 1 awaiting approval". */
 export function groupWords(items: readonly InboxItem[]): string {

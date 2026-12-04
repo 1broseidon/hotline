@@ -827,8 +827,10 @@ impl Room {
             .filter(|_| a != b)
             .ok_or("Choose two different teammates")?;
         if stop {
-            // An item still held for the first-contact card goes with it.
+            // An item still held for the first-contact card goes with it, and
+            // so does one from a linked desk let in and waiting on its files.
             self.settle_pair_collaboration(a, b);
+            self.stop_pair_fetches(a, b);
         }
         let _guard = lock(&self.exchange_lock);
         let mut pair = match self.exchange_pair(&key) {

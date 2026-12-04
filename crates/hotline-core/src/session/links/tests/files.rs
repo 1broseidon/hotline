@@ -933,50 +933,94 @@ async fn an_answer_with_files_meets_the_card_and_is_fetched_once_let_in() {
 // behaviour found, so a pass is the finding standing.
 // ---------------------------------------------------------------------------
 
-/// S1. The person's Stop of the pair, mid-fetch. A held item goes with a
-/// Stop (its card is settled); a fetching one has no card, and nothing in
-/// the fetch reads the brake: the item still lands in Lou's inbox while the
-/// door refuses a new one from the same sender at that same brake.
+/// S1 (Shield), B1. The person's Stop of the pair, mid-fetch: a fetching
+/// item has no card for the Stop to settle, so the Stop closes it itself,
+/// as dropped in the person's words, lets go of what was fetched, and the
+/// piece in flight is never written; nothing lands, and the laptop is told.
 #[tokio::test]
-async fn shield_s1_the_persons_stop_of_the_pair_mid_fetch_does_not_stop_the_item_landing() {
+async fn the_persons_stop_of_the_pair_mid_fetch_drops_the_item_and_lands_nothing() {
     let (laptop, grizzly) = pair("shield-s1");
     grizzly.allow_sender("lou", CLEM_THERE).unwrap();
     let fetches = Arc::new(Fetches::default());
     let _channel = open_watching(&laptop, &grizzly, &fetches);
     let gate = fetches.gate(1);
-    let logs = big();
-    let files = [a_file("shield-s1", &logs)];
+    let files = [a_file("shield-s1", &big())];
     send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
 
     grizzly.stop_exchange(CLEM_THERE, "lou").unwrap();
     let key = crate::paths::thread_key(CLEM_THERE, "lou").unwrap();
     assert!(grizzly.brake(&key).is_some(), "the pair is stopped");
-    let refused = deliver(&grizzly, wire_with("far-after-stop", json!([])))
-        .await
-        .unwrap();
-    println!("S1 a new item at the brake: {refused}");
-    assert_eq!(refused["delivery"], "refused");
+    let item = only_item(&grizzly);
+    assert_eq!(item.state, InboxState::Closed);
+    assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("The person stopped this exchange.")
+    );
+    assert_eq!(
+        held_under(&grizzly, &id),
+        None,
+        "what was fetched is let go of"
+    );
 
     gate.add_permits(10);
-    until("Lou has it all the same", || {
-        lous(&grizzly)
-            .iter()
-            .any(|item| item.title == "Logs" && !item.held)
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        held_under(&grizzly, &id),
+        None,
+        "the piece in flight is not written"
+    );
+    assert_eq!(received(&grizzly, "lou"), []);
+    assert_eq!(crate::store::inbox::received(&grizzly.log, "lou"), []);
+    until("the laptop is told", || {
+        sent_there(&laptop)[0].state == InboxState::Closed
     })
     .await;
-    let item = lous(&grizzly)
-        .into_iter()
-        .find(|item| item.title == "Logs")
-        .unwrap();
-    assert_eq!(item.state, InboxState::New);
+    assert_eq!(sent_there(&laptop)[0].outcome, Some(InboxOutcome::Dropped));
+}
+
+/// B1. At the pair's brake a fetch asks for nothing more: paused at the
+/// cap, it waits with what it has, and goes on once the person says to
+/// keep going.
+#[tokio::test]
+async fn a_fetch_asks_nothing_while_the_pair_is_paused_at_its_brake_and_goes_on_after() {
+    let (laptop, grizzly) = pair("files-brake-paused");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    let logs = big();
+    let files = [a_file("brake-paused", &logs)];
+    send_files(&laptop, "Logs", &files).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+    let key = crate::paths::thread_key(CLEM_THERE, "lou").unwrap();
+    for _ in 0..crate::session::exchanges::EXCHANGE_CAP {
+        grizzly.count_wake(&key, CLEM_THERE, "lou");
+    }
+    assert!(grizzly.brake(&key).is_some(), "paused at the cap");
+    gate.add_permits(10);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        fetches.asked().len(),
+        2,
+        "nothing more is asked at the brake"
+    );
+    assert_eq!(
+        held_under(&grizzly, &id),
+        Some(vec!["0".into()]),
+        "and nothing is lost"
+    );
+    assert!(only_item(&grizzly).fetching);
+
+    grizzly.resume_exchange(CLEM_THERE, "lou").unwrap();
+    grizzly.forward_to(LAPTOP);
+    until("Lou has it", || !only_item(&grizzly).held).await;
     assert_eq!(
         received(&grizzly, "lou"),
         [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]
-    );
-    assert!(
-        grizzly.brake(&key).is_some(),
-        "and the pair is still stopped"
     );
 }
 

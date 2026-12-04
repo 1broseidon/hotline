@@ -218,9 +218,12 @@ impl Room {
     }
 
     /// Whether `item` is still to be fetched from `desk_id` now: open, let
-    /// in and fetching, and that desk still linked and its messages on.
+    /// in and fetching, that desk still linked and its messages on, and the
+    /// two teammates not at their brake.
     fn still_fetching(&self, item: &InboxItem, desk_id: &str) -> bool {
         linked::record(&self.log, desk_id).is_some_and(|record| !record.paused)
+            && crate::paths::thread_key(&item.from, &item.to)
+                .is_some_and(|key| self.brake(&key).is_none())
             && kept::of(&self.log, &item.to)
                 .iter()
                 .any(|kept| kept.id == item.id && fetching(kept))
@@ -405,6 +408,33 @@ impl Room {
             for item in kept::of(&self.log, &persona.id) {
                 if from_desk(&item, desk_id) && fetching(&item) {
                     self.let_go_of_files(&item.id);
+                }
+            }
+        }
+    }
+
+    /// The person stopped two teammates: an item between them that was let
+    /// in and waits on its files goes with the stop, as one held for its
+    /// card does, closed as dropped in the person's words, and what was
+    /// fetched for it is let go of. Its desk is owed `dropped`.
+    pub(in crate::session) fn stop_pair_fetches(&self, a: &str, b: &str) {
+        for (from, to) in [(a, b), (b, a)] {
+            if linked::is_linked(to) {
+                continue;
+            }
+            for item in kept::of(&self.log, to) {
+                if item.from != from || !fetching(&item) {
+                    continue;
+                }
+                self.close_item(
+                    to,
+                    &item.id,
+                    InboxOutcome::Dropped,
+                    Some(crate::session::peers::STOPPED_BY_THE_PERSON.to_string()),
+                );
+                self.let_go_of_files(&item.id);
+                if let (Some((desk, _)), Some(room)) = (linked::split(from), self.this()) {
+                    room.forward_to(desk);
                 }
             }
         }

@@ -2124,6 +2124,7 @@ extend; when a change adds a boundary, it adds a row.
 | Loop in… and End thread: the person may loop any colleague on this desk into an open work thread, which puts an item from the thread in the colleague's inbox with no card, its answer heard back in the thread; never the thread's own teammate or an ended thread; the phone may loop in on a work thread only, and mark asides seen; the person's End thread on a taken item's thread releases and stops its handoff with no result and no failure, and closes the item as dropped once, never a wake | `session/inbox/tests.rs` `loop_in_puts_an_item_in_the_colleagues_inbox_whose_answer_is_heard_in_the_thread`; `session/exchanges/tests/loop_in.rs` `loop_in_is_refused_for_the_threads_own_teammate_and_an_ended_thread`, `the_persons_end_thread_releases_the_handoff_and_drops_its_item_once`; `wire/tests/asides.rs` `aside_seen_marks_the_persons_reading_and_the_row_counts_the_new` | — |
 | Stop and Interrupt: the person's Stop on a taken item's turn, on its line it drops, or on what an Interrupt left a thread carrying ends that handoff for good, released and stopped with its leases revoked, never handed over or run again, and closes its item as dropped with the cut turn's words and the person's sentence, told to the sender once and never a wake; Interrupt only cuts the turn and the person's next line there carries the work to its result; the main conversation's Interrupt leaves a first-contact card up, and its Stop takes the card down and raises it again in its place; `session.cancel` and `thread.cancel` are the Stop without `interrupt`, as the phone and an older window send them, and the Interrupt with it | `session/exchanges/tests/stops.rs` `the_persons_stop_on_a_handoffs_turn_ends_it_for_good_and_tells_its_sender_once`, `the_persons_stop_while_a_handoffs_agent_starts_ends_it_and_it_never_runs`, `the_persons_stop_that_drops_a_cards_answer_ends_the_handoff_waiting_on_it`, `the_persons_interrupt_only_cuts_a_handoffs_turn_and_their_next_line_carries_it_on`, `the_persons_stop_after_an_interrupt_ends_the_handoff_the_thread_carried`, `send_it_again_is_never_said_after_the_persons_word`; `session/peers/tests.rs` `an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up`; `hotline-contract/src/tests.rs` `a_cancel_is_a_stop_unless_it_says_it_interrupts` | — |
 | The inbox across a link (0.51): an item from a linked desk enters by one door and then the local `send`, for the desk the channel proved and a sender on the roster it published, refused while the person's switch for that desk is off, after unlink, and to a desk whose roster names no `inbox`; its frame is its allow-list and nothing else; its id there is never a key here; `replyTo` resolves only to an item this desk sent that teammate; its first item to any receiver, whatever its access, is held for the card on the receiver's desk, the sending desk told so; Always holds across the receiver's agent moving and back and across a pause, and unlink leaves none; an answer to an open question crosses once without a card; an answer or result refused at the asking desk's door, or expired unsent while that desk slept, closes the item it answered there by a `closed` receipt; the sending desk holds what waits while the other sleeps, across a restart, sends it once and in order, closes it at three days unsent with one notice and never sends it in its last minutes, leaves one held there to that desk's clock and its `expired` receipt with a five-day backstop counted from `held` whose notice says only that no word came, and a lost answer or two deliveries at once keep one item; unlink ends what is waiting, held, unread and taken on both desks; a receipt moves only an item this desk sent there, once, and a stop there sets no brake here; an `expired` receipt, or a `closed` one for an item that wanted something, sends its sender one notice in Hotline's own words from the code alone, however often it comes, and a `combined` one closes the copy as combined and tells nobody; 48 open from one desk, five held for one receiver whatever senders it names, three cards up; the brake counts both directions on both desks and the hourly limit a linked wake; the receiver hears the teammate and its desk in the fence as one plain line, never steered into a turn in flight; a 0.50 desk refuses this build's item and receipt and this build reads its frames; an item crosses a relay and the relay keeps nothing | `session/links/tests/inbox.rs` `an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_and_after_unlink`, `an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_names`, `an_item_beyond_its_allow_list_or_caps_is_refused_and_nothing_is_stored`, `a_far_item_id_equal_to_a_local_items_leaves_the_local_item_untouched`, `a_reply_to_an_item_this_desk_did_not_send_that_teammate_is_a_new_item_held_for_the_card`, `the_first_item_from_a_linked_sender_is_held_and_carded_on_the_receivers_desk_for_every_receiver`, `always_holds_through_an_agent_switch_and_a_pause_and_unlink_leaves_none`, `an_answer_to_an_open_question_crosses_without_a_card_once`, `a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there`, `a_result_of_linked_work_that_expires_unsent_closes_the_work_there`, `items_for_a_sleeping_desk_wait_across_a_restart_and_go_once_in_order_on_reconnect`, `an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_desk`, `the_same_item_delivered_twice_at_once_is_kept_once`, `an_undelivered_item_expires_at_three_days_with_one_notice_and_is_never_delivered_after`, `an_item_within_minutes_of_its_expiry_is_never_sent`, `an_item_delivered_late_stays_open_on_the_sender_while_its_card_stands_there`, `a_held_item_closes_on_the_sender_by_the_receiving_desks_expiry`, `an_item_held_on_a_desk_that_never_returns_closes_here_at_the_backstop_with_no_word`, `unlinking_ends_items_waiting_held_unread_and_taken_on_both_desks`, `a_receipt_for_an_item_never_sent_there_or_a_second_one_changes_nothing`, `an_item_expired_or_closed_on_the_other_desk_tells_its_sender_once_in_hotlines_words`, `an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_nobody`, `the_49th_item_from_one_desk_held_or_unread_here_is_refused`, `a_fourth_card_waits_for_one_of_three_and_a_desk_holds_five_for_one_receiver`, `the_pair_brake_counts_both_directions_on_both_desks_and_the_hourly_limit_a_linked_wake`, `a_linked_item_names_teammate_and_desk_inside_the_fence_as_one_plain_line`, `a_linked_item_is_not_steered_into_a_turn_in_flight`, `a_stop_by_the_person_there_closes_its_own_item_and_sets_no_brake_here`, `turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raises_them_again`, `the_persons_no_there_comes_back_as_a_receipt_and_closes_the_item_here`, `the_result_of_taken_work_comes_back_without_a_card_and_closes_the_item`; `hotline-contract/src/tests.rs` `an_older_desk_refuses_an_item_or_a_receipt_and_this_build_reads_its_frames`, `an_item_crosses_as_its_allow_list_and_a_field_beyond_it_refuses_the_frame`; `hotline-support/src/paths.rs` `a_linked_teammates_inbox_is_one_file_no_local_teammate_can_share`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways`, `a_desk_reachable_only_through_its_relay_is_linked_through_it`; `wire/tests/linked.rs` `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`; `ui/tests/desk-messages.test.tsx` | — |
+| Files across a link (0.51): an item names its files by name, size and hash and carries no byte of them; the receiving desk takes at most ten coming to 25 MB, each name made plain there and never a path, and fetches nothing while the item is held for its card, declined or expired, only once its person or an Always lets it in, a piece at a time inside the link's frame; a piece of another length than asked, a file of another size or hash, or a refusal closes the item as dropped and removes every piece and file fetched for it; a fetch goes on from where it was after a restart, and pausing or unlinking mid-fetch lets go of what was fetched; the sending desk gives a piece only to the desk it sent the item to, while open there and not yet in, the same ask answered the same, and lets its files go once the item is in there or closed; an answer with files meets the card and is fetched by the same rules | `session/links/tests/files.rs` `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`, `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`, `a_held_item_declined_or_expired_never_fetches_and_the_sender_lets_its_files_go`, `an_item_naming_more_files_or_bytes_than_the_caps_is_refused_whole`, `a_piece_longer_or_shorter_than_asked_ends_the_fetch_and_removes_what_came`, `a_file_of_the_wrong_hash_or_size_is_refused_and_what_was_fetched_is_removed`, `a_fetch_goes_on_from_where_it_was_after_the_receiving_desk_restarts`, `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`, `a_file_name_from_the_sender_never_becomes_a_path`, `a_piece_is_given_only_to_the_desk_the_item_went_to_while_it_is_open`, `an_answer_with_files_meets_the_card_and_is_fetched_once_let_in`; `hotline-contract/src/tests.rs` `an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list`; `ui/tests/desk-messages.test.tsx` | — |
 | Files and links: a file is sent only from where the sender's read tools reach, from a job's thread only within the job's narrowing, at most 25 MB together, each refused with why, lands only once its item is let in, under `received/<recipient>/<sender>/` on the desk, outside the recipient's working directory, never over a file, a name or id that would climb out of it refused or made one plain name; no file crosses a link yet | `hotline-contract/src/tests.rs` `a_thread_names_its_desk_only_when_it_is_on_a_linked_one`, `what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out`; `session/exchanges/tests/files.rs` `an_item_carries_files_into_the_recipients_inbox_once_it_is_let_in`, `an_allowed_items_files_land_at_once_and_never_over_another`, `files_outside_the_senders_reach_or_over_the_cap_are_refused_with_a_reason`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`, `a_name_or_a_sender_that_would_leave_the_received_folder_is_refused_or_kept_inside`; `session/tests/sent_files.rs` `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `hotline-tools/src/workspace/tests.rs` `a_received_file_lands_under_its_handle_and_overwrites_nothing`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways`; `ui/tests/asides.test.ts` | — |
 | Received files (task-467): a teammate's sessions and its `send`/`send_file` reads are given its received folder read-only, the record unchanged; in a real Hotline Agent turn under workspace reach a received file is read, a write or edit there is refused, the confined shell copies it into the workspace but deletes, moves and writes nothing there, and another teammate's received folder is not reached; whole-machine reach reads it; Hotline's ACP callbacks read it and refuse a write over, beside or under it and another's folder; a job made `without` folders sends nothing from it while the home conversation forwards it; the preamble and the computer get the person's folders alone; a file an older build put in the working directory stays | `tests/folders.rs` `received_files_are_read_only_to_the_real_tools_and_another_teammates_are_hidden`; `session/exchanges/tests/files.rs` `a_receiver_reads_what_it_was_sent_and_changes_nothing_there`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `driver/acp/tests/session_new.rs` `acp_callbacks_read_the_received_folder_and_change_nothing_in_it`; `session/files_between.rs` `a_senders_files_land_in_a_folder_of_its_own_that_no_id_can_leave` | — |
 | The thread index: a turn is told only its own teammate's threads, fenced and labelled as Hotline's note with each title, last line and aside quoted as data; a job's firing and a run are told only their parent thread and the asides about them; work handed to a colleague is quoted to its sender in the colleague's words, never the person's | `session/index/tests.rs` `the_main_conversation_opens_each_turn_with_the_index_of_its_threads`, `a_jobs_firing_hears_only_its_parent_thread_and_the_asides_about_it`, `a_run_hears_only_its_parent_thread`, `handed_over_work_is_listed_for_its_sender_in_the_colleagues_words_only` | — |
@@ -2592,10 +2593,12 @@ it lets a colleague use another's tools.
   A keys one (sender, receiver, the receiver's footing). Nothing a linked
   desk sends answers, raises or pre-answers a card here, and no field on an
   item says the person asked, approved or stopped anything on this desk.
-  The link carries rosters, items and receipts, and the answer to a request
-  an older version forwarded; a request or an aside is refused, so nothing
-  from a linked desk waits on a card but an item, which waits at most three
-  days.
+  The link carries rosters, items, receipts and pieces of an item's files,
+  and the answer to a request an older version forwarded; a request or an
+  aside is refused, so nothing from a linked desk waits on a card but an
+  item, which waits at most three days. An item names its files, never
+  carries them: no byte of one moves before the item is let in on the desk
+  it was sent to ([Files across a link](#files-across-a-link-051)).
 - **Enforcement points:** `remote/link.rs` `answer` admits `/v2/link` only for
   a key a link record names, under the desk id bound in the authenticated
   Noise payload, and under the existing admission limits; any other key gets
@@ -2610,14 +2613,16 @@ it lets a colleague use another's tools.
   (`session/links.rs`) and nothing is queued or kept. An item passes one
   door, `Room::receive_linked_item` (`session/inbox/across.rs`): its frame
   is exactly `LinkedItem`'s allow-list (`deny_unknown_fields`, so `notice`,
-  `held`, `state`, `about`, `fromThread`, files or any other field refuses
-  it before anything runs); its sender is `<the proven desk>/<persona id>`,
+  `held`, `state`, `about`, `fromThread`, a file's bytes or any other field
+  refuses it before anything runs; its files are `LinkedItemFile`s, name,
+  size and hash and nothing else); its sender is `<the proven desk>/<persona id>`,
   on the roster that desk last published over the open channel; it is
   refused while the person's "Take messages" switch for that desk is off,
   past 48 items from that desk held or unread here, past five held for one
   receiver from that desk whatever senders it names (a desk mints its own
   sender ids, so a cap per sender alone would be none), at the pair's brake,
-  or over the local title and body caps; the same id from the same desk is
+  or over the local title and body caps, or naming more than ten files or
+  25 MB; the same id from the same desk is
   the same item, checked and kept under `linked_door` so two at once keep
   one; this desk mints the item's id and keeps the far one beside it
   (`farId`), never as a key; `replyTo` resolves only to an item this desk
@@ -2669,16 +2674,21 @@ it lets a colleague use another's tools.
   three cards up. Each of its frames is at most 1 MiB; it may send 200 at once and
   20 a second after that, and past that it is read more slowly rather than
   refused, the budget kept per link so dialing again does not refill it. A
-  roster whose names have not moved reads nothing from disk. Ending the link
-  stops all of it. Ending a link from the
+  roster whose names have not moved reads nothing from disk. Files it names
+  land only once the person here lets their item in (or an Always does),
+  at most ten and 25 MB an item, checked against the hashes it named, under
+  names this desk makes; with Always grants for several of its senders it
+  can fill receivers' received folders as a local colleague with the same
+  grants could, bounded by the same brake and caps. A desk that stalls a
+  fetch holds up only that link's own task, 30 seconds a piece, and the
+  item expires at its three days. Ending the link stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too.
 
 ## Files between teammates (epic-28, task-325)
 
-What an inbox item may carry (`docs/design/thread-awareness.md` §3). No file
-crosses a link yet: `send` with files to a teammate on a linked desk is
-refused whole, and `LinkedItem` has no field for one.
+What an inbox item may carry (`docs/design/thread-awareness.md` §3). Across a
+link, see [Files across a link](#files-across-a-link-051).
 
 - **Default and old records:** nothing is sent to an inbox folder unless a
   teammate names the file. A `ThreadId` without `desk` is a thread of this
@@ -2716,6 +2726,87 @@ refused whole, and `LinkedItem` has no field for one.
   recipient may read it with every permission it has, as it would a file the
   sender pasted into a message; the person sees the item that names it, not
   the bytes.
+
+## Files across a link (0.51)
+
+What an inbox item for a teammate on a linked desk may carry, and how its
+files cross (`docs/design/agent-inbox.md`, Across a link, Files across a
+link). Spec: `cross-desk-inbox-0.51.md` §2, Files; George made files the goal
+of 0.51.
+
+- **Default and old records:** nothing crosses unless a teammate names a
+  file in `send`. A desk that predates this refuses an item naming files
+  whole (its `LinkedItem` has no `files`), and the sender hears that desk
+  refused it. No released desk spoke `inbox` without files, so there is no
+  feature word of its own.
+- **Grant source:** the item's, as on one desk, decided on the receiving
+  desk: its person's card or Always lets the item in, and only then are its
+  files fetched. An item with files never rides a question's grant. Nothing
+  the sending desk says lets an item in or starts a fetch.
+- **What may be sent:** as on one desk (the sender's own read tools, at
+  most 10 files coming to at most 25 MB), kept on the sending desk in
+  `files-between/inbox-<item id>/` beside its sent item; the item names
+  each by name, size and SHA-256 and carries none of its bytes.
+- **What the receiving desk takes:** at the door, at most 10 files coming to
+  at most 25 MB, each hash 64 lowercase hex digits, else the item is
+  refused whole (`invalid`). Each name is made plain here
+  (`inbox/fetch.rs` `landing_name`: one plain line, no `/`, `\`, `:` or
+  other character a filesystem reads as more than a name, no leading dot, a
+  Windows device name prefixed, at most 200 bytes, `file-<n>` if nothing is
+  left); the sender's name is never a path. Held for its card, nothing is
+  fetched or kept. Let in, the item stays held and unseen (`fetching`) and
+  this desk asks the sending desk for each file a piece at a time
+  (`federation.deliver` `fetch`, no new command), at most 512 KiB a piece
+  so a piece's answer fits in the link's 1 MiB frame. A piece must be
+  exactly as long as asked; this desk counts what it wrote itself and never
+  lets a file pass its stated size or the files pass 25 MB; pieces are
+  written under the item's key and their place in it, checked under
+  `fetch_files` against the item still being let in, the link still there
+  and its messages on. Whole, each file must have the stated size and hash.
+  Then, as on one desk, each is received through `Workspace::receive_file`
+  into `received/<receiver>/<personaId>@<deskId>/`, never over a file, under
+  the receiver's live lease, and only then is the item in its inbox. Any
+  piece of the wrong length, a refusal, a wrong size or hash, or a file it
+  cannot keep closes the item as dropped with why in this desk's words, and
+  removes every piece and every file already received for it.
+- **What the sending desk gives:** a piece only to the desk the item was
+  sent to (the desk the channel proved), only for an item open there and
+  not yet `in`, only inside a file the item named, at most 512 KiB; it
+  reads and changes nothing, so a replayed or repeated ask is answered the
+  same and gains nothing. Its files go once the other desk says `in`, or its
+  copy closes for any reason, and at the start's sweep after either.
+- **Enforcement points:** `session/inbox/fetch.rs` (`declared`,
+  `landing_name`, `serve_chunk`, `fetch_pass`, `fetch_one`, `land_fetched`,
+  `fetch_failed`, `stop_fetches`); `session/inbox/across.rs`
+  `receive_linked_item` and `take_messages`; `session/inbox/held.rs`
+  `consent_decided`; `session/inbox.rs` `change_item` (letting files go) and
+  `recover_inbox`.
+- **Revocation:** "Take messages" off stops a fetch and lets go of what was
+  fetched (the item stays let in, and starts over when on again); unlinking
+  closes the item and lets go of what was fetched; the receiving desk's
+  three days close it; the sending desk's copy closing frees its files.
+- **Tests:** `session/links/tests/files.rs`
+  `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`,
+  `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`,
+  `a_held_item_declined_or_expired_never_fetches_and_the_sender_lets_its_files_go`,
+  `an_item_naming_more_files_or_bytes_than_the_caps_is_refused_whole`,
+  `a_piece_longer_or_shorter_than_asked_ends_the_fetch_and_removes_what_came`,
+  `a_file_of_the_wrong_hash_or_size_is_refused_and_what_was_fetched_is_removed`,
+  `a_fetch_goes_on_from_where_it_was_after_the_receiving_desk_restarts`,
+  `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`,
+  `a_file_name_from_the_sender_never_becomes_a_path`,
+  `a_piece_is_given_only_to_the_desk_the_item_went_to_while_it_is_open`,
+  `an_answer_with_files_meets_the_card_and_is_fetched_once_let_in`;
+  `hotline-contract/src/tests.rs`
+  `an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list`.
+- **Residual risk:** a compromised linked desk decides what bytes its files
+  are, as a colleague here decides what it sends; the hash binds the bytes
+  to what the item named, not to anything true. The sending desk serves a
+  piece of an item the other desk still holds for its card if that desk
+  asks: that desk is the one it was sent to, and its own rule is what keeps
+  the bytes out until the person lets the item in. The relay sees a link
+  moving larger frames while files cross, and how many, and nothing of what
+  they hold. Not run against two real machines.
 
 ## Received files (task-467)
 

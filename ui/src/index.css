@@ -4799,6 +4799,19 @@
 	.menu-pane .menu-row[data-kid]:has(.menu-row-under)::before {
 		height: 24px;
 	}
+	/* An Always under Collaboration (teammate/Always.tsx): its sender and
+	 * what it covers are facts, so at the narrowest they wrap under
+	 * themselves rather than lose their end ("paused on G…", "no longer on
+	 * gri…"); the row grows past 48 only then. */
+	.menu-pane .always-row {
+		padding-top: 6px;
+		padding-bottom: 6px;
+	}
+	.menu-pane .always-row :is(.group-row-title, .group-row-detail) {
+		overflow: visible;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
 	/* A child reached by the keyboard: its branch comes down from above its
 	 * box and would cross the ring's top edge, so the ring is drawn over the
 	 * branch, on a layer of its own, in place of the row's outline. */

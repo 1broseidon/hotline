@@ -103,7 +103,7 @@ export function ToldHint({ line, onShow }: { line: string; onShow?: (() => void)
 export function CollaborationRows({
 	personaId,
 	always,
-	currentFooting,
+	receiver,
 	nameOf,
 	backends,
 	open,
@@ -114,7 +114,8 @@ export function CollaborationRows({
 }: {
 	personaId: string;
 	always: readonly AlwaysGrant[];
-	currentFooting: string;
+	/** The teammate's name, for the line after a Revoke. */
+	receiver: string;
 	nameOf(id: string): string;
 	backends: readonly BackendChoice[] | undefined;
 	open: boolean;
@@ -180,6 +181,7 @@ export function CollaborationRows({
 						</div>
 					);
 				})}
+			{revokedLine}
 		</>
 	);
 }

@@ -175,12 +175,16 @@ test("Collaboration lists each Always with what it covers, marks a paused one, a
 	const fold = [...permissions.querySelectorAll<HTMLButtonElement>("[aria-expanded]")].find((node) => node.textContent?.includes("Collaboration"))!;
 	await act(async () => fold.click());
 	expect(permissions.textContent).toContain("Bob · On Hotline Agent, Whole machine");
-	expect(permissions.textContent).toContain("Cy · On Whole machine · paused on Hotline Agent");
+	// Paused says so first, so the narrowest pane never cuts it off the end.
+	expect(permissions.textContent).toContain("Cy · Paused · given on Whole machine");
+	expect(permissions.querySelectorAll(".always-row")).toHaveLength(2);
 	const revokes = button(permissions, "Revoke");
 	expect(revokes.length).toBe(2);
 	await act(async () => revokes[1]!.click());
 	expect(calls.at(-1)).toEqual({ cmd: "collaboration.revoke", params: { from: "cy", to: "ada" } });
 	expect(calls.some((call) => call.cmd === "persona.update"), "Revoke never writes a list").toBe(false);
+	// One quiet line says what the Revoke did.
+	expect(permissions.querySelector(".group-hint")?.textContent).toBe("Cy will ask before handing Ada work.");
 });
 
 test("a change that grows access while an Always is in force says so under the change, with the way to Collaboration", async () => {

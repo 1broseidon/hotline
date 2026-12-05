@@ -1437,14 +1437,11 @@ fn responses_round(items: Vec<Value>) -> Answer {
     events(true, &all)
 }
 
-/// A prompt cache matches a request's prefix, so every request of a
-/// conversation must begin with the whole of the one before it: the same
-/// instructions and tools, and its input item for item, byte for byte, with
-/// only new items after. Over two rounds of a turn and the next turn on a
-/// ChatGPT sign-in, after a history a restart read back (whose reply has no
-/// provider id).
-#[tokio::test]
-async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() {
+/// The bodies of a ChatGPT sign-in's requests over two rounds of a turn and
+/// the next turn, after a history a restart read back (whose reply has no
+/// provider id): as Rig writes them, or through the hook Hotline sends them
+/// through ([`crate::providers::chatgpt::codex_shape`]) when `codex_shaped`.
+async fn chatgpt_requests(codex_shaped: bool) -> Vec<Value> {
     let reasoning = |id: &str| {
         json!({"type": "reasoning", "id": id, "summary": [{"type": "summary_text", "text": "Noting it."}],
             "encrypted_content": format!("encrypted-{id}")})
@@ -1461,11 +1458,16 @@ async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() 
         responses_round(vec![reasoning("rs_3"), message("msg_3")]),
     ])
     .await;
-    let model = openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
-        .with_base_url(&stub.url)
-        .client()
-        .completion("gpt-test")
-        .erase();
+    let config = openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
+        .with_base_url(&stub.url);
+    let model = if codex_shaped {
+        let hook =
+            crate::providers::outgoing::Outgoing::mended(crate::providers::chatgpt::codex_shape)
+                .unwrap();
+        config.connect(hook).completion("gpt-test").erase()
+    } else {
+        config.client().completion("gpt-test").erase()
+    };
     let scratch = tempfile::tempdir().unwrap();
     let turn = turn_on(
         api_key("openai-codex"),
@@ -1488,6 +1490,14 @@ async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() 
         .map(|body| serde_json::from_slice(body).unwrap())
         .collect();
     assert_eq!(sent.len(), 3);
+    assert_eq!(stub.bodies().len(), 3);
+    sent
+}
+
+/// Every request of `sent` begins with the whole of the one before it: the
+/// same instructions and tools, and its input item for item, byte for byte,
+/// with only new items after.
+fn assert_each_begins_with_the_one_before(sent: &[Value]) {
     for (round, pair) in sent.windows(2).enumerate() {
         let (before, after) = (&pair[0], &pair[1]);
         let rest = |body: &Value| {
@@ -1509,5 +1519,68 @@ async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() 
             );
         }
     }
-    assert_eq!(stub.bodies().len(), 3);
+}
+
+/// A prompt cache matches a request's prefix, so every request of a
+/// conversation must begin with the whole of the one before it. Over two
+/// rounds of a turn and the next turn on a ChatGPT sign-in, after a history
+/// a restart read back (whose reply has no provider id).
+#[tokio::test]
+async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() {
+    assert_each_begins_with_the_one_before(&chatgpt_requests(false).await);
+}
+
+/// The same requests shaped like the Codex CLI's on their way out still each
+/// begin with the whole of the one before: no top-level `instructions`, the
+/// preamble first in `input` as a developer message, and every item with an
+/// id that is the same in every request it is in.
+#[tokio::test]
+async fn rig_pin_codex_shaped_chatgpt_requests_keep_the_prefix_and_their_ids() {
+    let sent = chatgpt_requests(true).await;
+    assert_each_begins_with_the_one_before(&sent);
+    for body in &sent {
+        assert!(body.get("instructions").is_none(), "{body}");
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[0]["role"], "developer");
+        assert!(
+            input[0]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with(PREAMBLE)
+        );
+        let ids: Vec<&str> = input
+            .iter()
+            .map(|item| {
+                item["id"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("no id: {item}"))
+            })
+            .collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+    }
+    let last = sent.last().unwrap()["input"].as_array().unwrap();
+    let kinds: Vec<(&str, &str)> = last
+        .iter()
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            (item["type"].as_str().unwrap(), &id[..id.find('_').unwrap()])
+        })
+        .collect();
+    assert!(
+        kinds.contains(&("function_call_output", "fco")),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.iter().all(|(kind, prefix)| match *kind {
+            "message" => *prefix == "msg",
+            "reasoning" => *prefix == "rs",
+            "function_call" => *prefix == "fc",
+            "function_call_output" => *prefix == "fco",
+            _ => false,
+        }),
+        "{kinds:?}"
+    );
 }

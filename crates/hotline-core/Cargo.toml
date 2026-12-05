@@ -63,7 +63,7 @@ rusqlite.workspace = true
 regex = "1"
 futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
-uuid = { version = "1.26.0", features = ["v4", "serde"] }
+uuid = { version = "1.26.0", features = ["v4", "v5", "serde"] }
 # Pinned: these features are the SDK's own "unstable", and a minor release
 # may change them. They expose turn token counts and the session fork
 # capability. Authentication methods are stable in the schema this pins and

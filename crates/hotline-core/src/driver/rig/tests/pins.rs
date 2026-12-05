@@ -66,6 +66,8 @@ struct Stub {
     requests: mpsc::UnboundedReceiver<(String, Value)>,
     /// Each request's `session-id` header, in order; empty where none came.
     sessions: Arc<Mutex<Vec<String>>>,
+    /// Each request's body exactly as it was sent, in order.
+    raw: Arc<Mutex<Vec<Bytes>>>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -75,11 +77,15 @@ impl Stub {
         let answers = Arc::new(Mutex::new(VecDeque::from(answers)));
         let sessions = Arc::new(Mutex::new(Vec::new()));
         let heard = sessions.clone();
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let sent = raw.clone();
         let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let seen = seen.clone();
             let answers = answers.clone();
             let heard = heard.clone();
+            let sent = sent.clone();
             async move {
+                lock(&sent).push(body.clone());
                 let session = headers.get("session-id").and_then(|id| id.to_str().ok());
                 lock(&heard).push(session.unwrap_or_default().to_owned());
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -110,6 +116,7 @@ impl Stub {
             url,
             requests,
             sessions,
+            raw,
             server,
         }
     }
@@ -543,25 +550,10 @@ fn responses_two_rounds() -> Vec<Answer> {
     let message = json!({"type": "message", "id": "msg_pin", "role": "assistant",
         "status": "completed",
         "content": [{"type": "output_text", "text": "Noted.", "annotations": []}]});
-    let response = |status: &str, output: Value| {
-        json!({"id": "resp_pin", "object": "response", "created_at": 1, "status": status,
-            "model": "gpt-test", "output": output,
-            "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}})
-    };
-    let round = |items: Vec<Value>| {
-        let mut all = vec![json!({"type": "response.created", "sequence_number": 0,
-            "response": response("in_progress", json!([]))})];
-        for (index, item) in items.iter().enumerate() {
-            all.push(json!({"type": "response.output_item.done",
-                "sequence_number": index + 1, "output_index": index, "item": item}));
-        }
-        all.push(
-            json!({"type": "response.completed", "sequence_number": items.len() + 1,
-            "response": response("completed", json!(items))}),
-        );
-        events(true, &all)
-    };
-    vec![round(vec![reasoning, call]), round(vec![message])]
+    vec![
+        responses_round(vec![reasoning, call]),
+        responses_round(vec![message]),
+    ]
 }
 
 /// Every round of a turn carries its conversation's cache key, the same
@@ -1422,4 +1414,173 @@ async fn refused(model: &DynModel<Completion>) -> Failure {
             }
         },
     }
+}
+
+/// A Responses round whose output is `items`, streamed as the ChatGPT
+/// backend streams it.
+fn responses_round(items: Vec<Value>) -> Answer {
+    let response = |status: &str, output: Value| {
+        json!({"id": "resp_pin", "object": "response", "created_at": 1, "status": status,
+            "model": "gpt-test", "output": output,
+            "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}})
+    };
+    let mut all = vec![json!({"type": "response.created", "sequence_number": 0,
+        "response": response("in_progress", json!([]))})];
+    for (index, item) in items.iter().enumerate() {
+        all.push(json!({"type": "response.output_item.done",
+            "sequence_number": index + 1, "output_index": index, "item": item}));
+    }
+    all.push(
+        json!({"type": "response.completed", "sequence_number": items.len() + 1,
+        "response": response("completed", json!(items))}),
+    );
+    events(true, &all)
+}
+
+/// The bodies of a ChatGPT sign-in's requests over two rounds of a turn and
+/// the next turn, after a history a restart read back (whose reply has no
+/// provider id): as Rig writes them, or through the hook Hotline sends them
+/// through ([`crate::providers::chatgpt::codex_shape`]) when `codex_shaped`.
+async fn chatgpt_requests(codex_shaped: bool) -> Vec<Value> {
+    let reasoning = |id: &str| {
+        json!({"type": "reasoning", "id": id, "summary": [{"type": "summary_text", "text": "Noting it."}],
+            "encrypted_content": format!("encrypted-{id}")})
+    };
+    let message = |id: &str| {
+        json!({"type": "message", "id": id, "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "Noted.", "annotations": []}]})
+    };
+    let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": "note", "arguments": "{\"text\":\"hi\"}", "status": "completed"});
+    let mut stub = Stub::serve(vec![
+        responses_round(vec![reasoning("rs_1"), call]),
+        responses_round(vec![reasoning("rs_2"), message("msg_2")]),
+        responses_round(vec![reasoning("rs_3"), message("msg_3")]),
+    ])
+    .await;
+    let config = openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
+        .with_base_url(&stub.url);
+    let model = if codex_shaped {
+        let hook =
+            crate::providers::outgoing::Outgoing::mended(crate::providers::chatgpt::codex_shape)
+                .unwrap();
+        config.connect(hook).completion("gpt-test").erase()
+    } else {
+        config.client().completion("gpt-test").erase()
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![
+            Message::user("Earlier."),
+            Message::assistant("An earlier reply."),
+            Message::user("Note hi."),
+        ],
+        scratch.path(),
+    );
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+    turn.history.lock().await.push(Message::user("Again."));
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+
+    let sent: Vec<Value> = lock(&stub.raw)
+        .iter()
+        .map(|body| serde_json::from_slice(body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(stub.bodies().len(), 3);
+    sent
+}
+
+/// Every request of `sent` begins with the whole of the one before it: the
+/// same instructions and tools, and its input item for item, byte for byte,
+/// with only new items after.
+fn assert_each_begins_with_the_one_before(sent: &[Value]) {
+    for (round, pair) in sent.windows(2).enumerate() {
+        let (before, after) = (&pair[0], &pair[1]);
+        let rest = |body: &Value| {
+            let mut body = body.clone();
+            body.as_object_mut().unwrap().remove("input");
+            body.to_string()
+        };
+        assert_eq!(rest(before), rest(after), "request {round} and the next");
+        let (earlier, later) = (
+            before["input"].as_array().unwrap(),
+            after["input"].as_array().unwrap(),
+        );
+        assert!(later.len() > earlier.len(), "request {round}: {after}");
+        for (index, item) in earlier.iter().enumerate() {
+            assert_eq!(
+                item.to_string(),
+                later[index].to_string(),
+                "request {round}, input item {index}"
+            );
+        }
+    }
+}
+
+/// A prompt cache matches a request's prefix, so every request of a
+/// conversation must begin with the whole of the one before it. Over two
+/// rounds of a turn and the next turn on a ChatGPT sign-in, after a history
+/// a restart read back (whose reply has no provider id).
+#[tokio::test]
+async fn rig_pin_each_chatgpt_request_begins_with_the_whole_of_the_one_before() {
+    assert_each_begins_with_the_one_before(&chatgpt_requests(false).await);
+}
+
+/// The same requests shaped like the Codex CLI's on their way out still each
+/// begin with the whole of the one before: no top-level `instructions`, the
+/// preamble first in `input` as a developer message, and every item with an
+/// id that is the same in every request it is in.
+#[tokio::test]
+async fn rig_pin_codex_shaped_chatgpt_requests_keep_the_prefix_and_their_ids() {
+    let sent = chatgpt_requests(true).await;
+    assert_each_begins_with_the_one_before(&sent);
+    for body in &sent {
+        assert!(body.get("instructions").is_none(), "{body}");
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[0]["role"], "developer");
+        assert!(
+            input[0]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with(PREAMBLE)
+        );
+        let ids: Vec<&str> = input
+            .iter()
+            .map(|item| {
+                item["id"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("no id: {item}"))
+            })
+            .collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+    }
+    let last = sent.last().unwrap()["input"].as_array().unwrap();
+    let kinds: Vec<(&str, &str)> = last
+        .iter()
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            (item["type"].as_str().unwrap(), &id[..id.find('_').unwrap()])
+        })
+        .collect();
+    assert!(
+        kinds.contains(&("function_call_output", "fco")),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.iter().all(|(kind, prefix)| match *kind {
+            "message" => *prefix == "msg",
+            "reasoning" => *prefix == "rs",
+            "function_call" => *prefix == "fc",
+            "function_call_output" => *prefix == "fco",
+            _ => false,
+        }),
+        "{kinds:?}"
+    );
 }

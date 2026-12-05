@@ -8,6 +8,7 @@ use crate::models::Said;
 use bytes::Bytes;
 use rig::http_client::HttpClientExt;
 use serde::Deserialize;
+use serde_json::Value;
 use std::path::Path;
 
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
@@ -185,10 +186,8 @@ pub(crate) fn model(
     model: &str,
     tier: Option<&str>,
 ) -> Result<rig::DynModel<rig::operation::Completion>, String> {
-    let mut transport = super::outgoing::Outgoing::signed(
-        super::rig_login::chatgpt(token_dir),
-        std::convert::identity,
-    )?;
+    let mut transport =
+        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), codex_shaped)?;
     if let Some(tier) = tier {
         let hint = http::HeaderValue::from_str(&format!("model={model};tier={tier}"))
             .map_err(|_| format!("{tier} is not a speed tier a request can carry."))?;
@@ -206,6 +205,163 @@ pub(crate) fn model(
         .connect(transport)
         .completion(model)
         .erase())
+}
+
+/// The switch for [`codex_shape`]. Every ChatGPT request is shaped like the
+/// Codex CLI's unless this is `0`, `off`, `false` or `no`, which sends the
+/// body exactly as Rig wrote it. Read on every request, so a desk started
+/// with it set needs no rebuild.
+pub(crate) const CODEX_SHAPE_SWITCH: &str = "HOTLINE_CHATGPT_CODEX_SHAPE";
+
+/// Whether the switch, set to `setting` or unset, leaves [`codex_shape`] on.
+fn codex_shape_on(setting: Option<&str>) -> bool {
+    !setting.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
+}
+
+/// A ChatGPT request's body on its way out: [`codex_shape`]d unless
+/// [`CODEX_SHAPE_SWITCH`] turns it off.
+fn codex_shaped(body: Bytes) -> Bytes {
+    shaped_when(
+        codex_shape_on(std::env::var(CODEX_SHAPE_SWITCH).ok().as_deref()),
+        body,
+    )
+}
+
+fn shaped_when(on: bool, body: Bytes) -> Bytes {
+    if on { codex_shape(body) } else { body }
+}
+
+/// The id prefix the Codex CLI gives each Responses input item type
+/// (`ResponseItem::id_prefix` in openai/codex
+/// `codex-rs/protocol/src/models.rs`, its serde names snake_case). A type
+/// not here is one Codex gives no id, and gets none.
+const ID_PREFIXES: &[(&str, &str)] = &[
+    ("message", "msg"),
+    ("agent_message", "amsg"),
+    ("reasoning", "rs"),
+    ("local_shell_call", "lsh"),
+    ("function_call", "fc"),
+    ("tool_search_call", "tsc"),
+    ("function_call_output", "fco"),
+    ("custom_tool_call", "ctc"),
+    ("custom_tool_call_output", "ctco"),
+    ("tool_search_output", "tso"),
+    ("web_search_call", "ws"),
+    ("image_generation_call", "ig"),
+    ("compaction", "cmp"),
+    ("compaction_summary", "cmp"),
+    ("context_compaction", "cmp"),
+    ("additional_tools", "at"),
+];
+
+/// A Responses body shaped as the Codex CLI shapes its own, so the ChatGPT
+/// backend can cache past the tools: Rig puts the preamble in a top-level
+/// `instructions` field and sends user messages and tool results with no
+/// id, and every request so far cached the tools and nothing after them.
+///
+/// - `instructions` leaves the top level and comes first in `input` as the
+///   developer message Codex sends its base instructions as
+///   (`build_responses_request` in openai/codex `codex-rs/core/src/client.rs`),
+///   id'd the way Codex ids it: `msg_` and a v5 uuid of the text, in a
+///   namespace that is the v5 uuid of the conversation (Codex's thread id,
+///   here the `prompt_cache_key`). Empty instructions send none, as Codex.
+/// - Every input item of a type Codex ids that has no id gets one: the
+///   type's prefix and a v5 uuid of its position and its JSON in the same
+///   namespace. An item keeps its place and its bytes from one request of a
+///   conversation to the next, so its id never changes. Ids the backend
+///   gave (`rs_…`, `fc_…`, `msg_…`) are kept.
+///
+/// A body with no `prompt_cache_key`, no `input` array, a non-string
+/// `instructions`, or that is not JSON passes as it came.
+pub(crate) fn codex_shape(body: Bytes) -> Bytes {
+    let Ok(Value::Object(mut request)) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let Some(key) = request.get("prompt_cache_key").and_then(Value::as_str) else {
+        return body;
+    };
+    let conversation = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, key.as_bytes());
+    let instructions = match request.get("instructions") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(_) => return body,
+    };
+    let Some(Value::Array(input)) = request.get_mut("input") else {
+        return body;
+    };
+    let mut shaped = Vec::with_capacity(input.len() + 1);
+    if let Some(text) = instructions.filter(|text| !text.is_empty()) {
+        shaped.push(developer_message(&conversation, text));
+    }
+    for item in input.drain(..) {
+        let position = shaped.len();
+        shaped.push(with_id(&conversation, position, item));
+    }
+    *input = shaped;
+    request.shift_remove("instructions");
+    serde_json::to_vec(&request).map_or(body, Bytes::from)
+}
+
+/// `instructions` as the item the Codex CLI sends its base instructions as:
+/// `BaseInstructionsFragment` made a message, with the content kind Codex
+/// passes through on it by default (`content_item_kinds` is a stable
+/// feature, on by default, and a ChatGPT sign-in keeps the passthrough).
+fn developer_message(conversation: &uuid::Uuid, text: String) -> Value {
+    let id = format!("msg_{}", uuid::Uuid::new_v5(conversation, text.as_bytes()));
+    serde_json::json!({
+        "type": "message",
+        "id": id,
+        "role": "developer",
+        "content": [{"type": "input_text", "text": text}],
+        "internal_chat_message_metadata_passthrough": {
+            "content_item_kinds": ["model.base_instructions"]
+        }
+    })
+}
+
+/// `item` with an id right after its `type` when it has none and Codex
+/// would give its type one; otherwise as it came.
+fn with_id(conversation: &uuid::Uuid, position: usize, item: Value) -> Value {
+    let Value::Object(fields) = item else {
+        return item;
+    };
+    let has_id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty());
+    let prefix = fields.get("type").and_then(Value::as_str).and_then(|kind| {
+        ID_PREFIXES
+            .iter()
+            .find(|(named, _)| *named == kind)
+            .map(|(_, prefix)| *prefix)
+    });
+    let (false, Some(prefix)) = (has_id, prefix) else {
+        return Value::Object(fields);
+    };
+    let mut seen = fields.clone();
+    seen.shift_remove("id");
+    let name = format!("{position}:{}", Value::Object(seen));
+    let id = format!(
+        "{prefix}_{}",
+        uuid::Uuid::new_v5(conversation, name.as_bytes())
+    );
+    let mut shaped = serde_json::Map::with_capacity(fields.len() + 1);
+    for (key, value) in fields {
+        if key == "id" {
+            continue;
+        }
+        let typed = key == "type";
+        shaped.insert(key, value);
+        if typed {
+            shaped.insert("id".into(), Value::String(id.clone()));
+        }
+    }
+    Value::Object(shaped)
 }
 
 /// The login's live token, refreshed first when it has expired. With no
@@ -435,6 +591,180 @@ mod tests {
                 .map(|m| m.id)
                 .collect::<Vec<_>>(),
             ["gpt-6-luna"]
+        );
+    }
+
+    const LEAD: &str =
+        "You are ChatGPT, a helpful AI assistant.\n\nYou are Ada, a teammate in Hotline.";
+
+    /// A body the shape Rig writes for a ChatGPT sign-in (as recorded off a
+    /// desk), its input `input`.
+    fn rig_body(key: &str, input: &[Value]) -> Bytes {
+        Bytes::from(
+            json!({"model": "gpt-5.4", "instructions": LEAD,
+                "tools": [{"type": "function", "name": "read", "parameters": {"type": "object"}}],
+                "prompt_cache_key": key, "reasoning": {"effort": "medium"}, "stream": true,
+                "store": false, "include": ["reasoning.encrypted_content"], "input": input})
+            .to_string(),
+        )
+    }
+
+    fn user(text: &str) -> Value {
+        json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
+    }
+
+    /// One tool round's worth of history after `user`: the backend's
+    /// reasoning and call, with their ids, and Rig's id-less tool result.
+    fn round(text: &str) -> Vec<Value> {
+        vec![
+            user(text),
+            json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc-rs_1"}),
+            json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read",
+                "arguments": "{\"path\":\"note.txt\"}", "status": "completed"}),
+            json!({"type": "function_call_output", "call_id": "call_1", "output": "1|hello",
+                "status": "completed"}),
+        ]
+    }
+
+    fn shaped(body: Bytes) -> Value {
+        serde_json::from_slice(&codex_shape(body)).unwrap()
+    }
+
+    /// The instructions leave the top level for a developer message first in
+    /// `input`, the item Codex sends its base instructions as, with Codex's
+    /// id for it; id-less items get Codex's prefix for their type; ids the
+    /// backend gave are kept; the rest of the body is as Rig wrote it, in
+    /// its order. The ids are pinned: one that moves invalidates every cache.
+    #[test]
+    fn instructions_become_a_developer_message_and_every_item_an_id() {
+        let body = shaped(rig_body("conv-1", &round("Read note.txt.")));
+        let keys: Vec<&str> = body
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "model",
+                "tools",
+                "prompt_cache_key",
+                "reasoning",
+                "stream",
+                "store",
+                "include",
+                "input"
+            ]
+        );
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(
+            input[0],
+            json!({"type": "message", "id": "msg_90b26b8c-5f63-567b-8ac9-5dac7a3605c9",
+                "role": "developer", "content": [{"type": "input_text", "text": LEAD}],
+                "internal_chat_message_metadata_passthrough":
+                    {"content_item_kinds": ["model.base_instructions"]}})
+        );
+        assert_eq!(
+            input[1].to_string(),
+            json!({"type": "message", "id": "msg_5231ff5f-27d4-56da-9d21-81d009091154",
+                "role": "user", "content": [{"type": "input_text", "text": "Read note.txt."}]})
+            .to_string()
+        );
+        assert_eq!(input[2]["id"], "rs_1");
+        assert_eq!(input[3]["id"], "fc_1");
+        assert_eq!(
+            input[4].to_string(),
+            json!({"type": "function_call_output", "id": "fco_c1b01174-79d3-5339-970f-82fe391651fc",
+                "call_id": "call_1", "output": "1|hello", "status": "completed"})
+            .to_string()
+        );
+        assert_eq!(input.len(), 5);
+    }
+
+    /// The same item has the same id in every request of a conversation,
+    /// and each request begins with the whole of the one before, byte for
+    /// byte. The same words said twice are two items with two ids; another
+    /// conversation's ids are its own.
+    #[test]
+    fn an_item_keeps_its_id_from_request_to_request() {
+        let mut history = round("Read note.txt.");
+        let first = shaped(rig_body("conv-1", &history[..1]));
+        let second = shaped(rig_body("conv-1", &history));
+        history.push(user("Again."));
+        history.push(user("Again."));
+        let third = shaped(rig_body("conv-1", &history));
+        for (before, after) in [(&first, &second), (&second, &third)] {
+            let (earlier, later) = (
+                before["input"].as_array().unwrap(),
+                after["input"].as_array().unwrap(),
+            );
+            for (index, item) in earlier.iter().enumerate() {
+                assert_eq!(item.to_string(), later[index].to_string(), "item {index}");
+            }
+        }
+        let ids: Vec<&str> = third["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 7);
+        assert!(ids[5].starts_with("msg_") && ids[6].starts_with("msg_"));
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+
+        let other = shaped(rig_body("conv-2", &history));
+        assert_ne!(other["input"][0]["id"], third["input"][0]["id"]);
+        assert_ne!(other["input"][1]["id"], third["input"][1]["id"]);
+        assert_eq!(other["input"][2]["id"], "rs_1");
+    }
+
+    /// With the switch off the body goes out byte for byte as Rig wrote it.
+    /// Unset, or set to anything else, it is on.
+    #[test]
+    fn with_the_switch_off_the_body_is_untouched() {
+        let body = rig_body("conv-1", &round("Read note.txt."));
+        assert_eq!(shaped_when(false, body.clone()), body);
+        assert_ne!(shaped_when(true, body.clone()), body);
+        for off in ["0", "off", "OFF", "false", "no", " 0 "] {
+            assert!(!codex_shape_on(Some(off)), "{off}");
+        }
+        for on in [None, Some("1"), Some("on"), Some("true"), Some("")] {
+            assert!(codex_shape_on(on), "{on:?}");
+        }
+    }
+
+    /// A body this was not written for passes byte for byte; empty
+    /// instructions are dropped and send no message, as Codex sends none.
+    #[test]
+    fn a_body_it_does_not_know_passes_as_it_came() {
+        let unknown = [
+            Bytes::from_static(b"not json"),
+            Bytes::from(json!({"instructions": LEAD, "input": [user("Hi.")]}).to_string()),
+            Bytes::from(json!({"prompt_cache_key": "k", "input": "Hi."}).to_string()),
+            Bytes::from(
+                json!({"prompt_cache_key": "k", "instructions": ["no"],
+                "input": [user("Hi.")]})
+                .to_string(),
+            ),
+        ];
+        for body in unknown {
+            assert_eq!(codex_shape(body.clone()), body);
+        }
+        let empty = shaped(Bytes::from(
+            json!({"prompt_cache_key": "k", "instructions": "", "input": [user("Hi.")]})
+                .to_string(),
+        ));
+        assert!(empty.get("instructions").is_none());
+        assert_eq!(empty["input"].as_array().unwrap().len(), 1);
+        assert_eq!(empty["input"][0]["role"], "user");
+        let unknown_type = json!({"type": "item_reference", "id": ""});
+        assert_eq!(
+            with_id(&uuid::Uuid::nil(), 0, unknown_type.clone()),
+            unknown_type
         );
     }
 }

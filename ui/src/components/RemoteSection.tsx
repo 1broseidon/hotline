@@ -7,7 +7,7 @@ import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
 import { FlatGroup, type Scope } from "./settings/Group";
-import { ListRow, RowKey, RowText } from "./settings/Rows";
+import { DocsKey, ListRow, RowKey, RowText } from "./settings/Rows";
 
 /** A relay device may only stand in on this desk's relay (ADR 0006). */
 const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
@@ -38,7 +38,7 @@ function PublicAddress({ status, busy, onSave }: { status: RemoteStatus; busy: b
 				{saved && <button type="button" className="control btn-quiet shrink-0 text-danger" disabled={busy} onClick={() => void onSave(null).then(() => setOpen(false))}>Remove</button>}
 			</form>
 			<p className="hint">
-				{target ? <>Optional, for a tunnel. Point it at <code>{target}</code> (self-signed).</> : "Optional, for a tunnel. Turn Remote access on first."}
+				{target ? <>Tunnel to <code>{target}</code> · self-signed</> : "Turn on Remote access first"}
 			</p>
 		</Fold>
 	);
@@ -80,7 +80,7 @@ function useRelayOffer(desk: Desk | undefined): boolean {
  */
 export async function keepPairedRelay(deskId: string): Promise<{ relays: PairedRelay[]; relay: PairedRelay | undefined; status: RemoteStatus | null }> {
 	const local = allDesks().find((desk) => desk.kind === "local");
-	if (local === undefined) throw new Error("This window has no desk of its own to keep a relay.");
+	if (local === undefined) throw new Error("No local desk for relays");
 	const core = wireFor(local.id);
 	const relays = await core.command("remote.relays", {});
 	const relay = relays.find((one) => one.deskId === deskId);
@@ -103,7 +103,7 @@ function RelayServers({ relays, busy, onAdd, onForget }: { relays: PairedRelay[]
 				<span className="min-w-0 flex-1 truncate text-sm">{relay.name}</span>
 				<RowKey danger disabled={busy} onClick={() => onForget(relay.deskId)}>Forget</RowKey>
 			</li>)}</ul>}
-			<p className="hint">On the server, run <code>hotline pair --relay --link</code> and paste the link here. It works once, for two minutes.</p>
+			<p className="hint">From <code>hotline pair --relay --link</code></p>
 			<form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void onAdd(link.trim()).then((added) => { if (added) setLink(""); }); }}>
 				<input className="field min-w-0 flex-1 font-mono text-sm" spellCheck={false} placeholder="hotline://pair?p=…" aria-label="Relay link" value={link} disabled={busy} onChange={(e) => setLink(e.target.value)} />
 				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !ready}>Pair</button>
@@ -197,7 +197,7 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 		// A replacement invalidates the displayed invitation, even while its reply is pending.
 		setPairing(null);
 		const next = await wire.command("remote.pairing", { cancel: false });
-		if (!next || !("qrSvg" in next)) throw new Error("The desk did not return a pairing invitation.");
+		if (!next || !("qrSvg" in next)) throw new Error("No pairing invitation returned");
 		if (!mounted.current) {
 			await cancelPairing(next.id);
 			return;
@@ -224,7 +224,7 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 			const kept = await keepPairedRelay(await pairDeskByLink(link));
 			setRelays(kept.relays);
 			// A desk's link pairs a desk, which the shell keeps as one.
-			if (!kept.status) throw new Error("That link paired a desk, not a relay. It is under Desks.");
+			if (!kept.status) throw new Error("Paired a desk · see Desks");
 			setStatus(kept.status);
 			added = true;
 		});
@@ -254,13 +254,13 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 						<span className="group-row-title">Remote access</span>
 						{/* On is the setting; whether phones can reach the desk is the address it listens on, said apart. */}
 						<span className={hostGone ? "group-row-detail text-warn-ink" : "group-row-detail"}>
-							{!status?.enabled ? "Off" : hostGone ? `On · ${host} is unavailable` : "On · Linked phones can reach this desk"}
+							{!status?.enabled ? "Off" : hostGone ? `On · ${host} is unavailable` : "On"}
 						</span>
 					</span>
 					<input type="checkbox" role="switch" className="switch" aria-label="Remote access" checked={status?.enabled ?? false} disabled={busy || !status} onChange={(e) => void configure(e.target.checked)} />
 				</label>
 				<div className="group-row">
-					<RowText title="Listen on" detail="Which network phones use." />
+					<RowText title="Listen on" detail="Which network phones use" />
 					<Picker
 						value={host}
 						choices={[
@@ -275,7 +275,7 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 					/>
 				</div>
 				{(desks.length > 0 || relayOnly.length > 0 || relay) && <div className="group-row">
-					<RowText title="Relay" detail={relay?.url ? `Phones also reach this desk through ${relay.name}.` : "Through a server it is paired with, no VPN needed."} />
+					<RowText title="Relay" detail={relay?.url ? `Also through ${relay.name}` : "Through a paired server"} />
 					<Picker
 						value={relay?.deskId ?? ""}
 						choices={[
@@ -296,41 +296,42 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 				{status && <PublicAddress key={status.publicUrl ?? ""} status={status} busy={busy} onSave={(url) => run(async () => {
 					setStatus(await wire.command("remote.public_url", url ? { url } : {}));
 				})} />}
-				{status?.enabled && <Fold title="Addresses" value={`${status.endpoints.length} this desk answers on`} chevron open={showAddresses} onToggle={() => setShowAddresses((was) => !was)}>
+				{status?.enabled && <Fold title="Addresses" value={String(status.endpoints.length)} chevron open={showAddresses} onToggle={() => setShowAddresses((was) => !was)}>
 					<ul className="space-y-1 font-mono text-sm text-ink-2">{status.endpoints.map((endpoint) => <li key={endpoint} className="selectable break-all">{endpoint}</li>)}</ul>
 				</Fold>}
 				{relay?.error && status?.enabled && <p className="group-hint">{relay.name}: {relay.error}</p>}
 				{offered && relayDesk && <fieldset className="group-row flat-list-row m-0 min-w-0 border-0" aria-label="Relay only">
-					<span className="group-row-text text-sm text-ink-2">Use {relayDesk.name} only as your relay? Your desktop will no longer be able to run or read anything on it.</span>
+					<RowText title={`Use ${relayDesk.name} only as relay?`} detail="Its desk access ends" />
 					<span className="flat-keys">
 						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>Use only as relay</button>
 						<button type="button" className="control btn" disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>Keep as desk</button>
 					</span>
 				</fieldset>}
-				<p className="group-hint">Turning Remote off disconnects every phone.</p>
+				<p className="group-hint">Off disconnects every phone</p>
+				<DocsKey path="phone/away/" />
 			</FlatGroup>
 		</section>
 		{status?.enabled && <section aria-label="Mobile pairing">
 			<FlatGroup title="Link a phone" where={where}>
 				<div className="group-row flat-list-row">
-					<span className="group-row-text text-sm text-ink-2">Scan the QR in Hotline on your phone, or open the pairing link there.</span>
+					<RowText title="Scan with the phone app" />
 					<span className="flat-keys">
 						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void beginPairing()}>Link a phone</button>
 						{pairing && !expired && !linked && <button type="button" className="control btn" disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>{copied ? "Copied" : "Copy link"}</button>}
 					</span>
 				</div>
 				{pairing && !expired && !linked && <div className="flex flex-col items-center gap-3 py-3">
-					<img className="h-72 w-72 max-w-full rounded-lg bg-white" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Scan with Hotline to pair this desktop" />
+					<img className="h-72 w-72 max-w-full rounded-lg bg-white" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Pairing QR code" />
 					<p className="text-sm text-ink-3">Expires in {Math.max(0, Math.ceil((expiresAt - clock) / 1000))} seconds.</p>
 				</div>}
 				{linked && <p role="status" className="group-hint text-accent-ink">Phone linked.</p>}
-				{expired && !linked && <p role="status" className="group-hint">This QR expired. Link your phone again.</p>}
+				{expired && !linked && <p role="status" className="group-hint">QR expired</p>}
 			</FlatGroup>
 		</section>}
 		{status && status.devices.length > 0 && <section aria-label="Paired phones">
 			<FlatGroup title="Paired phones" where={where}>
 				{status.devices.map((device) => (
-					<ListRow key={device.id} title={device.name} detail={`${ROLE_LABELS[device.role]} · ${device.publicKey ? `Paired ${new Date(Number(device.pairedAt)).toLocaleDateString()}` : "Needs re-pair · Scan a new QR"}`}>
+					<ListRow key={device.id} title={device.name} detail={`${ROLE_LABELS[device.role]} · ${device.publicKey ? `Paired ${new Date(Number(device.pairedAt)).toLocaleDateString()}` : "Needs re-pair"}`}>
 						<RowKey danger disabled={busy} onClick={() => void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); })}>Revoke</RowKey>
 					</ListRow>
 				))}

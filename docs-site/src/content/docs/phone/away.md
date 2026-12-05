@@ -24,6 +24,14 @@ works. For example:
 The phone shows **Reachable over your VPN** under the desk once it has seen
 the desk's VPN address.
 
+## A tunnel
+
+If you already run a tunnel, a reverse proxy or a forwarded port, put its
+`https` address under **Settings → Remote → Public address**. Point the tunnel
+at the address shown there (Hotline's certificate is self-signed). Phones try
+it after the computer's own addresses, so pairing still works on the network
+the phone is on. It needs **Remote access** on.
+
 ## A Hotline server
 
 Pair the desk with a [Hotline server](/docs/server/) and choose it under

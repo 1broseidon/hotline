@@ -131,7 +131,7 @@ test("a key's start suggests what it is Used with, the person sees it picked, an
 		await type(container.querySelector<HTMLInputElement>("#secret-name")!, "GITHUB_TOKEN");
 		await type(container.querySelector<HTMLInputElement>("#secret-value")!, "ghp_notarealtoken0001");
 		expect(chip("GitHub").getAttribute("aria-pressed")).toBe("true");
-		expect(container.textContent).toContain("Picked from how the key starts.");
+		expect(container.textContent).toContain("Guessed from the key");
 		await act(async () => button("Store").click());
 		expect(calls.find((call) => call.cmd === "secrets.set")?.params).toEqual({ name: "GITHUB_TOKEN", value: "ghp_notarealtoken0001", usedWith: { service: "github" } });
 
@@ -198,7 +198,7 @@ test("the list and the forms describe what happens, and say readable for Other a
 		expect(row("GITHUB_LOGIN").textContent).not.toContain("Readable");
 		expect(row("GITHUB_TOKEN").textContent).not.toContain("Readable");
 		await act(async () => button(row("GITHUB_TOKEN"), "Used with").click());
-		expect(container.textContent).toContain("Programs get a stand-in; the key is added on the way to GitHub.");
+		expect(container.textContent).toContain("Programs see a stand-in");
 		await act(async () => button(container, "Cancel").click());
 		await act(async () => button(row("GITHUB_LOGIN"), "Replace").click());
 		expect(container.textContent).toContain("Typed only on these sites.");

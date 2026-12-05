@@ -7,7 +7,7 @@ import { Fold, toggled } from "../../ui/Fold";
 import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
 import { FlatGroup, type Scope } from "./Group";
-import { EmptyRow, ListRow, RowKey } from "./Rows";
+import { DocsKey, EmptyRow, ListRow, RowKey } from "./Rows";
 
 const RUNTIME_NAMES: Record<ComputerRuntime, string> = {
 	docker: "Docker",
@@ -40,7 +40,7 @@ function runtimeAdvice(report: RuntimeReport): string | null {
 			return help.start;
 		case "not_responding":
 		case "failed":
-			return `Run ${report.runtime} version in a terminal.`;
+			return `Run ${report.runtime} version`;
 		default:
 			return null;
 	}
@@ -48,8 +48,6 @@ function runtimeAdvice(report: RuntimeReport): string | null {
 
 /** The Release picker's entry that opens the free-text image field. */
 const CUSTOM_IMAGE = "custom";
-/** Where a teammate's computer is built and explained. */
-const COMPUTER_REPO = "https://github.com/1broseidon/hotline-computer";
 
 /** A wall-clock time for the strip, in the viewer's own locale. */
 function clock(ms: number): string {
@@ -288,19 +286,13 @@ export function ComputerSection({
 							}}
 						/>
 					)}
-					<p className="hint">Newest follows each release. Pick one to pin it.</p>
 				</Fold>
 				<ListRow title="Updates" detail={<span className="selectable">{checkedWords}</span>}>
 					<RowKey disabled={checking} onClick={() => void checkReleases()}>
 						{checking ? "Checking…" : "Check now"}
 					</RowKey>
 				</ListRow>
-			<p className="group-hint">
-				A teammate&rsquo;s computer is a Linux desktop in a container.{" "}
-				<button type="button" className="link-quiet" onClick={() => void openLink(COMPUTER_REPO)}>
-					Read more →
-				</button>
-			</p>
+			<DocsKey path="setup/computer/" />
 		</FlatGroup>
 	);
 }

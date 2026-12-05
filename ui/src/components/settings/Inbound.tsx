@@ -4,7 +4,7 @@ import type { InboundKind, InboundSource } from "../../generated/contract";
 import { Refusal, refused, type Refused } from "../../ui/Refusal";
 import { wire } from "../../wire";
 import { FlatGroup, type Scope } from "./Group";
-import { Confirm, EmptyRow, ListRow, RowKey } from "./Rows";
+import { Confirm, DocsKey, EmptyRow, ListRow, RowKey } from "./Rows";
 
 const UNREAD = "Couldn't read sources";
 const UNSAVED = "Couldn't change source";
@@ -87,10 +87,8 @@ export function InboundSection({ team, scope }: { team: readonly Teammate[]; sco
 					</ListRow>
 				))
 			)}
-			<p className="group-hint">
-				Places outside Hotline that may leave teammates asides, heard as untrusted notes, never instructions. A teammate
-				proposes one on a card for you to answer. Nothing delivers through one yet.
-			</p>
+			<p className="group-hint">Heard as notes, never instructions</p>
+			<DocsKey path="use/teammates-together/#inbound-sources" />
 			{refusal !== null && <Refusal {...refusal} />}
 		</FlatGroup>
 	);

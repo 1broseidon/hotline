@@ -219,7 +219,7 @@ export function ConnectProvider({
 										Open {provider.name} sign-in
 									</button>
 								</div>
-								<p className="group-row text-sm text-ink-3">Waiting for you to sign in…</p>
+								<p className="group-row text-sm text-ink-3">Waiting for sign-in…</p>
 							</>
 						)}
 						<div className="group-row justify-end">
@@ -228,7 +228,7 @@ export function ConnectProvider({
 							</button>
 						</div>
 					</div>
-					<p className="group-hint">{login?.userCode ? "Opening the page copies the code. Paste it there." : "Finish signing in with your browser, then return here."}</p>
+					<p className="group-hint">{login?.userCode ? "Opening copies the code" : "Finish in your browser"}</p>
 				</section>
 			)}
 			{refusal !== null && <Refusal {...refusal} />}
@@ -324,7 +324,7 @@ function LocalProviderForm({ busy, onSave, onCancel }: { busy: boolean; onSave(u
 					</button>
 				</div>
 			</div>
-			<p className="group-hint">Start Ollama first. Hotline discovers the models installed on this server. Cloud models available through your Ollama sign-in work here too.</p>
+			<p className="group-hint">Start Ollama first</p>
 		</form>
 	);
 }

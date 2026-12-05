@@ -14,7 +14,7 @@ import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
 import { FlatGroup, type Scope } from "./Group";
 import { FlatPage } from "./Page";
-import { AddRow, EmptyRow, FieldRow, FormFoot, ListRow, OpenRow, RowKey } from "./Rows";
+import { AddRow, DocsKey, EmptyRow, FieldRow, FormFoot, ListRow, OpenRow, RowKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
 
@@ -63,7 +63,7 @@ export type TeamMember = {
 export function newServerLine(team: readonly TeamMember[]): string | null {
 	const reached = team.filter((one) => one.mcpPolicy?.mode === "all" && (one.always ?? []).some((grant) => grant.inForce));
 	if (reached.length === 0) return null;
-	return `${namesSaid(reached.map((one) => one.name))} ${reached.length === 1 ? "takes" : "take"} work from teammates without asking. That now includes this tool server.`;
+	return `Also reached unasked via ${namesSaid(reached.map((one) => one.name))}`;
 }
 
 /**
@@ -141,7 +141,7 @@ export function ToolsSection({
 					))
 				)}
 				{!adding && <AddRow label="Add server" onAdd={() => setAdding(true)} />}
-				<p className="group-hint">Allow servers per teammate, in that teammate's settings.</p>
+				<p className="group-hint">Allowed per teammate</p>
 				{added !== null && <p className="group-hint">{added}</p>}
 			</FlatGroup>
 			{adding && (
@@ -264,7 +264,8 @@ function WebSearchGroup({ where }: { where?: string | undefined }) {
 						</Fragment>
 					))
 				)}
-			<p className="group-hint">Tried in order, one with a key first. Off here is off for every teammate.</p>
+			<p className="group-hint">Switches apply to every teammate</p>
+			<DocsKey path="setup/tools/#web-search" />
 			{refusal !== null && <Refusal message={refusal} />}
 		</FlatGroup>
 	);
@@ -415,7 +416,7 @@ function ServerPage({
 			{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} where={where} />}
 			{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} where={where} />}
 			<FlatGroup title="Remove" where={where}>
-				<ListRow title="Remove server" detail="Teammates that used it lose its tools on their next start.">
+				<ListRow title="Remove server" detail="Gone at next start">
 					<RowKey danger disabled={writing} onClick={onRemove}>
 						Remove
 					</RowKey>
@@ -478,7 +479,7 @@ export function McpOAuthControls({ server, where }: { server: Extract<McpServer,
 		state === "signed_in"
 			? "Signed in."
 			: state === "pending"
-				? "Waiting for consent in your browser…"
+				? "Waiting for your browser…"
 				: state === "failed"
 					? "Sign-in failed."
 					: "No saved sign-in.";
@@ -545,7 +546,7 @@ function McpTokenControls({ server, where }: { server: Extract<McpServer, { type
 		<FlatGroup title="Token" where={where}>
 			<ListRow
 				title={saved === true ? "Token saved" : saved === false ? "No token saved" : "…"}
-				detail={saved === true ? "Sent on every request." : "Not connected until a token is saved."}
+				detail={saved === true ? "Sent on every request" : "Not connected"}
 			>
 				<RowKey danger disabled={busy || saved !== true} onClick={() => void forget()}>
 					Forget token
@@ -649,8 +650,8 @@ function ServerForm({
 					<Segmented
 						value={draft.kind}
 						choices={[
-							{ id: "stdio", name: "On this computer", title: "A command Hotline starts and talks to over stdio" },
-							{ id: "http", name: "At a URL", title: "A server reached over HTTP" },
+							{ id: "stdio", name: "As a command", title: "Started over stdio" },
+							{ id: "http", name: "At a URL", title: "Over HTTP" },
 						]}
 						label="Where the server runs"
 						onChange={(kind) => setDraft({ ...draft, kind })}
@@ -692,7 +693,7 @@ function ServerForm({
 				{draft.kind === "stdio" && savedLaunch && (
 					<ListRow
 						title={server?.type === "stdio" && server.launchValuesPending ? "Launch values need credential migration" : "Launch values stored securely"}
-						detail={keepLaunch ? server?.type === "stdio" && server.launchValuesPending ? "Unlock the OS credential store and retry this source, or replace its launch values." : "Saved arguments and environment variables are kept when you rename this source." : "Enter the complete command and environment to replace the saved launch values."}
+						detail={keepLaunch ? server?.type === "stdio" && server.launchValuesPending ? "Unlock the credential store, retry" : "Kept on rename" : "Enter full command and environment"}
 					>
 						<RowKey onClick={() => {
 							setReplaceLaunch(!replaceLaunch);
@@ -723,11 +724,11 @@ function ServerForm({
 							value={environment}
 							onChange={(event) => setEnvironment(event.target.value)}
 						/>
-						<p className="hint">One NAME=value per line. Kept in the keychain.</p>
+						<p className="hint">One NAME=value per line</p>
 					</Fold>
 				)}
 				{draft.kind === "http" && server?.type === "http" && server.urlNeedsRepair && (
-					<p className="group-hint">Re-enter the endpoint without credentials, a query, or a fragment. Put tokens in the authentication fields below.</p>
+					<p className="group-hint">Re-enter a plain URL</p>
 				)}
 				{draft.kind === "http" && (
 					<FieldRow label="Signs in">
@@ -735,9 +736,9 @@ function ServerForm({
 							value={draft.authMode}
 							choices={[
 								{ id: "none", name: "No sign-in", title: "Connect without credentials" },
-								{ id: "oauth", name: "With an account", title: "Sign in on the server's own page (OAuth 2.1)" },
-								{ id: "bearer", name: "Token", title: "Send a token you paste as Authorization: Bearer" },
-								{ id: "header", name: "Header", title: "Send a token you paste in a header you name" },
+								{ id: "oauth", name: "With an account", title: "OAuth sign-in" },
+								{ id: "bearer", name: "Token", title: "Bearer token" },
+								{ id: "header", name: "Header", title: "Token in a header" },
 							]}
 							label="How the server signs in"
 							onChange={(authMode) => setDraft({ ...draft, authMode })}
@@ -769,7 +770,7 @@ function ServerForm({
 						/>
 					</FieldRow>
 				)}
-				<FormFoot note="Kept on this machine.">
+				<FormFoot>
 					{onCancel !== undefined && (
 						<RowKey disabled={writing} onClick={onCancel}>
 							Cancel

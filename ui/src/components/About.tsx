@@ -90,7 +90,7 @@ export function AboutSection() {
 								<button
 									type="button"
 									className="flat-key gap-1"
-									title="Reveal in the file manager"
+									title="Reveal folder"
 									onClick={() => void revealPath(dir)}
 								>
 									<RevealIcon />

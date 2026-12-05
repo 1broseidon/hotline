@@ -63,7 +63,7 @@ test("the track row says what each track is offered, and what a beta build does 
 	expect(trackValue("stable", "0.48.3")).toBe("Final releases");
 	expect(trackValue("beta", "0.48.3")).toBe("Final releases and betas");
 	expect(trackValue("beta", "0.49.0-beta.1")).toBe("Final releases and betas");
-	expect(trackValue("stable", "0.49.0-beta.1")).toBe("Keeps 0.49.0-beta.1 until a newer final release");
+	expect(trackValue("stable", "0.49.0-beta.1")).toBe("Keeps 0.49.0-beta.1 until next final");
 });
 
 test("a desk is on Stable until Beta is chosen, and choosing it asks the desk once", async () => {
@@ -90,7 +90,7 @@ test("a beta build shows its whole version, and back on Stable the row says it s
 	expect(container.textContent).toContain("Hotline 0.49.0-beta.1");
 	await act(async () => chip("Stable").click());
 	expect(asked).toEqual(["stable"]);
-	expect(row().textContent).toContain("Keeps 0.49.0-beta.1 until a newer final release");
+	expect(row().textContent).toContain("Keeps 0.49.0-beta.1 until next final");
 });
 
 test("an installation that cannot update itself cannot change track", async () => {

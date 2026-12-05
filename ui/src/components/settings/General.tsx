@@ -217,7 +217,7 @@ export function GeneralSection({
 							onProviders={onProviders}
 						/>
 					) : (
-						<p className="text-sm text-ink-3">Reading which agents this computer can start…</p>
+						<p className="text-sm text-ink-3">Reading agents…</p>
 					)}
 				</Fold>
 				{(defaultBackendId === "hotline" || defaultBackendId === "") && (
@@ -245,8 +245,8 @@ export function GeneralSection({
 				</div>
 				{/* A teammate that begins this many quiet turns in an hour is paused with a card: to the person, times it works without them. */}
 				<div className="group-row">
-					<RowText title="Pause a teammate that works" htmlFor="setting-quiet-turns" />
-					<NumberWords id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} fallback={DEFAULT_QUIET_TURNS} words="times an hour without you" onChange={commitTurns} />
+					<RowText title="Pause a teammate after" htmlFor="setting-quiet-turns" />
+					<NumberWords id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} fallback={DEFAULT_QUIET_TURNS} words="turns an hour without you" onChange={commitTurns} />
 				</div>
 				{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. */}
 				<label className="group-row group-row-choice" title="Cards, pictures, icons">

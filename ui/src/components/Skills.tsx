@@ -74,7 +74,7 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 	};
 
 	const add = async () => {
-		const path = await chooseFolder(undefined, "Choose a skill folder on the server");
+		const path = await chooseFolder(undefined, "Choose a skill folder");
 		if (path === null) return;
 		await run("Couldn't add skill", async () => {
 			await wire.command("skills.add", { path });
@@ -99,7 +99,7 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 			}
 		});
 	const changeFolder = async () => {
-		const path = await chooseFolder(undefined, "Choose the skills folder on the server");
+		const path = await chooseFolder(undefined, "Choose the skills folder");
 		if (path === null) return;
 		await run(FOLDER_FAILED, async () => {
 			await wire.command("settings.update", { patch: { skillsHome: path } });
@@ -164,7 +164,7 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 						</RowKey>
 					</div>
 				)}
-				<p className="group-hint">Switch one on to make it available. Allow it for a teammate in that teammate's settings.</p>
+				<p className="group-hint">Allowed per teammate</p>
 			</FlatGroup>
 			<FlatGroup title="From other folders" where={where}>
 				{gateway.length === 0 ? (
@@ -173,7 +173,7 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 					gateway.map((entry) => <SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />)
 				)}
 				<AddRow label="Add a skill folder" disabled={busy} onAdd={() => void add()} />
-				<p className="group-hint">Any folder with a SKILL.md, copied in and made available to every teammate.</p>
+				<p className="group-hint">Copied in · offered to all</p>
 			</FlatGroup>
 			<FlatGroup title="Built in" where={where}>
 				{builtins.map((entry) => (
@@ -258,7 +258,7 @@ function SkillPage({
 					{onDisk && <RowKey onClick={() => showPath(entry.path)}>Reveal</RowKey>}
 				</ListRow>
 				{entry.source === "gateway" && (
-					<ListRow title="Remove" detail="Teammates given it lose it at their next start.">
+					<ListRow title="Remove" detail="Gone at next start">
 						<RowKey danger disabled={busy} onClick={onRemove}>
 							Remove
 						</RowKey>

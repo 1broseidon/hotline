@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronRightIcon, PlusIcon } from "../../icons";
+import { openLink } from "../../native";
 
 /*
  * The flat settings page's rows, one idiom per pattern, so every page draws
@@ -146,6 +147,21 @@ export function AddRow({ label, disabled = false, onAdd }: { label: string; disa
 			<PlusIcon />
 			{label}
 		</button>
+	);
+}
+
+/**
+ * DocsKey: the one quiet way from a page to the docs page that explains it
+ * (owner 2026-12-04: anything more than a few words belongs in the docs).
+ * `path` is the docs-site slug, as `setup/computer` or `server/link/#link`.
+ */
+export function DocsKey({ path }: { path: string }) {
+	return (
+		<p className="group-hint">
+			<button type="button" className="link-quiet" onClick={() => void openLink(`https://hotline.dev/docs/${path}`).catch(() => {})}>
+				Docs ↗
+			</button>
+		</p>
 	);
 }
 

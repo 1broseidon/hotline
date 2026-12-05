@@ -43,7 +43,7 @@ const TRACKS: readonly { id: UpdateTrack; name: string; title: string }[] = [
  */
 export function trackValue(track: UpdateTrack, current: string): string {
 	if (track === "beta") return "Final releases and betas";
-	return current.includes("-") ? `Keeps ${current} until a newer final release` : "Final releases";
+	return current.includes("-") ? `Keeps ${current} until next final` : "Final releases";
 }
 const mb = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
@@ -100,7 +100,7 @@ export function UpdatesSection({ scope }: { scope?: Scope } = {}) {
 								<progress className="w-full accent-[var(--accent)]" aria-label="Update download" max={status?.total ?? undefined} value={status?.total ? status.downloaded : undefined} />
 								<p className="text-sm text-ink-2" role="status">Downloading {mb(status?.downloaded ?? 0)}{status?.total ? ` of ${mb(status.total)}` : ""}…</p>
 							</div>}
-							{installing && <p className="text-sm text-ink-2" role="status">{phase === "restarting" ? "Restarting Hotline…" : "Installing… Complete any system permission prompt to continue."}</p>}
+							{installing && <p className="text-sm text-ink-2" role="status">{phase === "restarting" ? "Restarting Hotline…" : "Installing… approve any prompt"}</p>}
 							{waiting && <p className="text-sm text-ink-2" role="status">Restarts when teammates are idle.</p>}
 							<div className="flex items-center gap-3">
 								{ready ? (
@@ -113,7 +113,7 @@ export function UpdatesSection({ scope }: { scope?: Scope } = {}) {
 									</button>
 								)}
 								{(downloading || waiting) && <button type="button" className="control btn-quiet" onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel", error)))}>Cancel</button>}
-								<span className="min-w-0 flex-1 text-sm text-ink-3">Waits for teammates to finish. Nothing is lost.</span>
+								<span className="min-w-0 flex-1 text-sm text-ink-3">Waits for idle teammates</span>
 							</div>
 						</div>
 					)}
@@ -259,7 +259,7 @@ export function HarnessSection({ where }: { where?: string | undefined } = {}) {
 					);
 				})}
 				{shown !== null && shown.harnesses.length === 0 && shown.checkedAt !== undefined && (
-					<EmptyRow>No agent harnesses are installed on this desk.</EmptyRow>
+					<EmptyRow>No harnesses installed</EmptyRow>
 				)}
 				{listing.k === "refused" && <Refusal {...listing.refusal} />}
 			</FlatGroup>

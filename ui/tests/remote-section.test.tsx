@@ -142,11 +142,11 @@ describe("Remote settings over the wire", () => {
 		};
 		await mount();
 		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Public address"))!.click());
-		expect(text()).toContain("Point it at https://localhost:8788");
+		expect(text()).toContain("Tunnel to https://localhost:8788 · self-signed");
 		await pick("Listen on", "192.0.2.1");
-		expect(text()).toContain("Point it at https://192.0.2.1:8788");
+		expect(text()).toContain("Tunnel to https://192.0.2.1:8788");
 		await pick("Listen on", "2001:db8::1");
-		expect(text()).toContain("Point it at https://[2001:db8::1]:8788");
+		expect(text()).toContain("Tunnel to https://[2001:db8::1]:8788");
 	});
 
 	test("a paired server is offered as a relay, and the choice is the desk's", async () => {
@@ -164,7 +164,7 @@ describe("Remote settings over the wire", () => {
 		await mount();
 		await pick("Relay", "Grizzly");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: server.id } });
-		expect(text()).toContain("Phones also reach this desk through Grizzly.");
+		expect(text()).toContain("Also through Grizzly");
 		await pick("Relay", "None");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: {} });
 		await settle(() => replaceDesks([]));
@@ -188,7 +188,7 @@ describe("Remote settings over the wire", () => {
 		const oldPhone = { ...owner, name: "Old phone", publicKey: undefined };
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [oldPhone] } : enabled;
 		await mount();
-		expect(text()).toContain("Old phoneOwner · Needs re-pair · Scan a new QR");
+		expect(text()).toContain("Old phoneOwner · Needs re-pair");
 		await click("Revoke");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: oldPhone.id } });
 		expect(text()).not.toContain("Old phone");
@@ -214,14 +214,14 @@ describe("Remote settings over the wire", () => {
 		await tick();
 		await tick(120_000);
 		expect(polls()).toHaveLength(count);
-		expect(text()).not.toContain("This QR expired");
+		expect(text()).not.toContain("QR expired");
 	});
 
 	test("expired sealed QR disappears and never polls again", async () => {
 		await mount();
 		await click("Link a phone");
 		await tick(120_000);
-		expect(text()).toContain("This QR expired");
+		expect(text()).toContain("QR expired");
 		expect(text()).not.toContain("Copy link");
 		expect(container.querySelector("img") === null).toBe(true);
 		expect(polls()).toHaveLength(0);

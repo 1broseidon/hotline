@@ -20,6 +20,7 @@ import { type Desk, useActiveDesk, useDesks, wireFor } from "../desks";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { FlatGroup, type Scope } from "./settings/Group";
 import { FlatPage } from "./settings/Page";
+import { DocsKey, ListRow } from "./settings/Rows";
 import { ComputerSection } from "./settings/Computer";
 import { GeneralSection } from "./settings/General";
 import { ImportSection } from "./settings/Import";
@@ -388,10 +389,10 @@ function useScope(): Scope {
 function ServerRemoteNote({ scope }: { scope: Scope }) {
 	return (
 		<FlatGroup title="Phones and other computers" where={scope?.desk}>
-			<p className="group-hint">
-				This desk runs on a server, and it pairs devices there. On the server, <code>hotline pair</code> shows a QR code for
-				the phone, <code>hotline devices</code> lists what is paired, and <code>hotline revoke</code> removes one.
-			</p>
+			<ListRow mono title="hotline pair" detail="Pair on the server" />
+			<ListRow mono title="hotline devices" detail="List paired devices" />
+			<ListRow mono title="hotline revoke" detail="Remove one" />
+			<DocsKey path="server/pair/" />
 		</FlatGroup>
 	);
 }

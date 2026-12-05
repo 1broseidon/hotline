@@ -4,6 +4,7 @@ import { Refusal } from "../ui/Refusal";
 import { Picker } from "../ui/Menu";
 import { wire } from "../wire";
 import { FlatGroup } from "./settings/Group";
+import { DocsKey } from "./settings/Rows";
 import { deviceTranscription } from "../voice/transcription";
 import { setHearOnThisMac, setInterruptBySpeaking, useHearOnThisMac, useInterruptBySpeaking } from "../voice/hearing";
 import { Fold } from "../ui/Fold";
@@ -145,7 +146,7 @@ export function CallSettings({
 	const chosen = chosenLive(live, front);
 	const setVoice = (job: "stt" | "tts" | "dispatcher", choice: Stored | null) => write({ voice: voicePatch(voice, job, choice) });
 	const words = CALL_WORDS[kind];
-	const detail = kind === "live" && chosen === undefined ? "Not connected. Connect its provider above, or choose another." : words.detail;
+	const detail = kind === "live" && chosen === undefined ? "Not connected" : words.detail;
 	const onDesk = options.stt.options.some((one) => one.providerId === ON_THE_DESK);
 	return (
 		// No place at the rule's end: the desk keeps how calls run, but
@@ -197,7 +198,7 @@ export function CallSettings({
 					</JobRow>
 				)}
 				{rows.includes("Call assistant") && (
-					<JobRow title="Call assistant" detail="Answers calls to the desk, and rewrites a teammate's reply for speech when needed." job={options.dispatcher} wrap>
+					<JobRow title="Call assistant" detail="Answers desk calls" job={options.dispatcher}>
 						<Picker
 							value={currentId(options.dispatcher)}
 							choices={shortChoices(options.dispatcher)}
@@ -243,7 +244,7 @@ export function CallSettings({
 				{rows.includes("Interrupt") && <InterruptBySpeaking />}
 				{rows.includes("Transcription") && onDesk && <ListenFor saved={listenForOf(voice)} onSave={(words) => write({ voice: listenForPatch(voice, words) })} />}
 			</div>
-			{words.hint !== undefined && <p className="group-hint">{words.hint}</p>}
+			<DocsKey path="use/voice/#set-up-calls" />
 			{refusal !== null && <Refusal message={refusal} />}
 		</FlatGroup>
 	);
@@ -388,7 +389,6 @@ function ListenFor({ saved, onSave }: { saved: string[]; onSave(words: string[])
 					Save
 				</button>
 			</form>
-			<p className="hint">Parakeet listens for these, separated by commas, and for your teammates' names.</p>
 		</Fold>
 	);
 }
@@ -403,7 +403,6 @@ function JobRow({
 	tag,
 	job,
 	ownChoice = false,
-	wrap = false,
 	children,
 }: {
 	title: string;
@@ -413,8 +412,6 @@ function JobRow({
 	job: CapabilityJob;
 	/** The picker offers a choice of its own besides the job's providers (this Mac's recognizer). */
 	ownChoice?: boolean;
-	/** The detail is a sentence to read whole, not a value to clip. */
-	wrap?: boolean;
 	children: React.ReactNode;
 }) {
 	const nothing = job.options.length === 0 && !ownChoice;
@@ -426,7 +423,7 @@ function JobRow({
 					{tag !== undefined && !nothing && <span className="use-for-tag">{tag}</span>}
 				</span>
 				{(nothing ? (job.unavailable ?? detail) : detail) !== "" && (
-					<span className="group-row-detail" style={nothing || wrap ? { whiteSpace: "normal" } : undefined}>
+					<span className="group-row-detail" style={nothing ? { whiteSpace: "normal" } : undefined}>
 						{nothing ? (job.unavailable ?? detail) : detail}
 					</span>
 				)}

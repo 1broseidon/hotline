@@ -98,7 +98,7 @@ export function BackendPicker({
 			{builtIn.length > 0 && <div className="grouped">{builtIn.map(choice)}</div>}
 			{(external.length > 0 || more.length > 0) && (
 				<>
-					<p className="group-title mt-4">Or an agent you already use</p>
+					<p className="group-title mt-4">Agents you already use</p>
 					<div className="grouped">
 						{external.map(choice)}
 						{more.length > 0 && (
@@ -116,7 +116,7 @@ export function BackendPicker({
 						)}
 						{open && more.map(choice)}
 					</div>
-					<p className="group-hint">Hotline starts that agent's own CLI. It signs in, picks its models and runs its tools its own way.</p>
+					<p className="group-hint">Own sign-in, models and tools</p>
 				</>
 			)}
 		</div>
@@ -163,15 +163,14 @@ function HotlineAgentDetail({ connected, onProviders }: { connected: string[] | 
 	return (
 		<>
 			<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-				Hotline's own agent. Runs any model from the providers you connect in{" "}
+				Any model from{" "}
 				{onProviders === undefined ? (
-					"Settings › Providers"
+					"Providers"
 				) : (
 					<button type="button" className="text-accent-ink hover:underline" onClick={onProviders}>
-						Settings › Providers
+						Providers
 					</button>
 				)}
-				.
 			</span>
 			{connected !== null && (
 				<span className="mt-1.5 flex flex-wrap gap-1">

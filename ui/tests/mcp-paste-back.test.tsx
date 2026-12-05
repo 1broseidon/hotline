@@ -91,7 +91,7 @@ const callbacks = () => calls.filter(({ cmd }) => cmd === "mcp.auth_callback");
 describe("MCP sign-in on a desk on a server", () => {
 	test("asks for the address the browser lands on, in one sentence, while the sign-in is pending", async () => {
 		await mount("server");
-		expect(text()).toContain("Approve in your browser, then paste the address of the page you land on (it won't load, and that's expected).");
+		expect(text()).toContain("Approve, then paste the address");
 		expect(field()).not.toBeNull();
 		expect(button("Finish sign-in").disabled).toBe(true);
 		await paste("   ");
@@ -117,7 +117,7 @@ describe("MCP sign-in on a desk on a server", () => {
 		await mount("server");
 		await paste(CALLBACK);
 		await click("Finish sign-in");
-		expect(text()).toContain("That address didn't finish the sign-in.");
+		expect(text()).toContain("Sign-in not finished");
 		expect(text()).not.toContain("state did not match");
 		await click("Details");
 		expect(container.querySelector("pre")?.textContent).toBe("MCP OAuth callback state did not match this sign-in.");
@@ -131,7 +131,7 @@ describe("MCP sign-in on a desk on a server", () => {
 		answer = ({ cmd }) => ({ serverId: "linear", status: cmd === "mcp.auth_status" ? "signed_out" : "failed" });
 		await mount("server");
 		expect(field()).toBeNull();
-		expect(text()).not.toContain("Approve in your browser");
+		expect(text()).not.toContain("Approve, then paste");
 	});
 });
 
@@ -139,9 +139,9 @@ describe("MCP sign-in on this computer's own desk", () => {
 	test("is as it was: the provider's redirect arrives on this machine, so there is nothing to paste", async () => {
 		await mount("local");
 		expect(text()).toContain("Signing in…");
-		expect(text()).toContain("Waiting for consent in your browser…");
+		expect(text()).toContain("Waiting for your browser…");
 		expect(field()).toBeNull();
-		expect(text()).not.toContain("Approve in your browser");
+		expect(text()).not.toContain("Approve, then paste");
 		expect(callbacks()).toEqual([]);
 	});
 });

@@ -5,7 +5,7 @@ import { linkDesk, linkWords, renameDesk, takeMessages, unlinkDesk, useDeskLinks
 import type { DeskLink } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import { FlatGroup, type Scope } from "./settings/Group";
-import { AddRow, Confirm, ListRow, RowKey } from "./settings/Rows";
+import { AddRow, Confirm, DocsKey, ListRow, RowKey } from "./settings/Rows";
 
 /**
  * The desks this window reaches (BRO-145): this computer's, and the servers
@@ -82,7 +82,7 @@ export function DesksSection({ onAddDesk, scope }: { onAddDesk(): void; scope?: 
 								) : (
 									<>
 										{local && link === undefined && desk.state === "open" && (
-											<RowKey disabled={linking === desk.id} tip="Link both desks' teams" onClick={() => void act(desk.id, () => linkDesk(desk.id))}>
+											<RowKey disabled={linking === desk.id} tip="Link teams" onClick={() => void act(desk.id, () => linkDesk(desk.id))}>
 												{linking === desk.id ? "Linking…" : "Link teammates"}
 											</RowKey>
 										)}
@@ -116,12 +116,7 @@ export function DesksSection({ onAddDesk, scope }: { onAddDesk(): void; scope?: 
 					<MessagesRow key={`${link.deskId}-messages`} link={link} onSet={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))} />,
 				])}
 				<AddRow label="Add a server" onAdd={onAddDesk} />
-				<p className="group-hint">
-					Linked desks' teammates see each other and message each other the way teammates on one desk do, each
-					under its own grants: the first message to a teammate still asks the person on that teammate's desk.
-					Nothing else crosses a link. To also remove this computer from a server, run <code>hotline revoke</code>{" "}
-					there.
-				</p>
+				<DocsKey path="server/link/" />
 			</FlatGroup>
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
@@ -138,7 +133,7 @@ function MessagesRow({ link, onSet }: { link: DeskLink; onSet(on: boolean): void
 		<label className="group-row group-row-choice flat-kid">
 			<span className="group-row-text min-w-0">
 				<span className="group-row-title">Take messages from {link.name}</span>
-				{!link.takesMessages && <span className="group-row-detail">Turned away for now; waiting ones stay</span>}
+				{!link.takesMessages && <span className="group-row-detail">Turned away · waiting ones kept</span>}
 			</span>
 			<input
 				type="checkbox"

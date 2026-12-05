@@ -440,11 +440,11 @@ export function callRows(kind: CallKind): string[] {
 	}
 }
 
-/** What the Model row says of each choice, and the hint under the group. */
-export const CALL_WORDS: Record<CallKind, { detail: string; hint?: string }> = {
-	live: { detail: "One model from a provider hears, talks and uses tools in one stream", hint: "Talk over it to interrupt." },
-	"turn-by-turn": { detail: "The desk hears you and speaks for your teammate, on the transcription, model and speech you choose", hint: "Tap to interrupt." },
-	off: { detail: "No calls, to the desk or a teammate" },
+/** What the Model row says of each choice; how each is interrupted is in the docs (use/voice). */
+export const CALL_WORDS: Record<CallKind, { detail: string }> = {
+	live: { detail: "One realtime model" },
+	"turn-by-turn": { detail: "Your models, turn by turn" },
+	off: { detail: "No calls" },
 };
 
 /** A live model's picker id: the model and the login it runs on, `grok|xai`. */

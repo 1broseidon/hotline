@@ -43,8 +43,3 @@ export function Fold({
 		</div>
 	);
 }
-
-/** One open fold at a time in a group, by name; opening the open one closes it. */
-export function toggled<T extends string>(was: T | null, which: T): T | null {
-	return was === which ? null : which;
-}

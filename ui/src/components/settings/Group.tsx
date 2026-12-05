@@ -1,36 +1,70 @@
 import type { ReactNode } from "react";
 import { SectionRule } from "../thread/Spine";
+import { usePageScope } from "./scope";
 
 /**
- * Where a page's settings are kept, to say at the end of each group's rule:
- * `computer` for what this window keeps on this computer (the theme, the
- * shortcuts), `desk` for what the active desk keeps, by its short name.
- * Undefined with only one desk in the window, where saying so is noise.
+ * Where a page's settings are kept: `computer` for what this window keeps on
+ * this computer (the theme, the shortcuts), `desk` for what the active desk
+ * keeps, by its short name. Undefined with only one desk in the window,
+ * where saying so is noise.
  */
 export type Scope = { computer: string; desk: string } | undefined;
 
 /**
- * A flat settings page's group: its name on a hairline that runs to the
- * right edge, as the menu pane's sections are (`SectionRule`), and its rows
- * on the page under it, no card. `where`, when given, ends the rule quietly.
+ * A settings group: its name in the instrument face on a hairline that runs
+ * to the right edge, as the menu pane's sections are (`SectionRule`), and
+ * its rows under it, hairlines between them. The rule's end holds one
+ * thing: a list's count, where the group is kept when that differs from the
+ * page, a fact (`aside`), or one group key (`action`).
  */
-export function FlatGroup({ title, where, children }: { title: string; where?: string | undefined; children: ReactNode }) {
+export function Group({
+	title,
+	count,
+	where,
+	aside,
+	action,
+	label,
+	children,
+}: {
+	title: string;
+	/** How many the list holds, in tabular mono. */
+	count?: number | string | undefined;
+	/** Where this group is kept; said only when it is not where the page is. */
+	where?: string | undefined;
+	/** A fact at the rule's end, in the rule's mono (a time checked). */
+	aside?: ReactNode;
+	/** One key for the whole group ("Make all available", "Link a phone"). */
+	action?: ReactNode;
+	/** The group's region name, when its title is not what a screen reader should hear. */
+	label?: string | undefined;
+	children?: ReactNode;
+}) {
+	const page = usePageScope();
+	const differs = where !== undefined && where !== page;
 	return (
-		<section className="flat-group">
+		<section className="set-group" aria-label={label ?? title}>
 			<SectionRule
 				level={3}
-				className="flat-rule"
+				className="set-rule"
 				title={title}
+				count={action === undefined ? count : undefined}
 				aside={
-					where === undefined ? undefined : (
-						<span className="flat-where" title={`Kept on ${where}`}>
-							<span className="sr-only">, kept on </span>
-							{where}
-						</span>
-					)
+					differs || aside !== undefined || action !== undefined ? (
+						<>
+							{differs && (
+								<span className="set-rule-aside set-where" title={`Kept on ${where}`}>
+									<span className="sr-only">, kept on </span>
+									{where}
+								</span>
+							)}
+							{aside !== undefined && aside !== null && <span className="set-rule-aside">{aside}</span>}
+							{action !== undefined && count !== undefined && <span className="spine-rule-count">{count}</span>}
+							{action}
+						</>
+					) : undefined
 				}
 			/>
-			<div className="flat-rows">{children}</div>
+			<div className="set-rows">{children}</div>
 		</section>
 	);
 }

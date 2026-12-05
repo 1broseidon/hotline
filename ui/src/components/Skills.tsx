@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SkillEntry } from "../generated/contract";
-import { ChevronRightIcon } from "../icons";
 import { chooseFolder, showPath } from "../serverFiles";
 import { useRoomSettings } from "../room";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { wire } from "../wire";
-import { FlatGroup, type Scope } from "./settings/Group";
-import { FlatPage } from "./settings/Page";
-import { AddRow, EmptyRow, ListRow, OpenRow, RowKey } from "./settings/Rows";
+import { Group, type Scope } from "./settings/Group";
+import { SettingsPage } from "./settings/Page";
+import { AddRow, EmptyRow, Footnote, Glyph, MoreKey, OpenRow, RemoveFoot, Row, SplitRow, Switch, TextKey } from "./settings/Rows";
 
 /** Where the person's own skills are read from when the room does not say. */
 const STANDARD_FOLDER = "~/.agents/skills";
@@ -124,28 +123,48 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 		);
 	}
 
-	const home = entries.filter((one) => one.source === "home");
+	// A skill that is not one needs the person: it stands first.
+	const home = entries.filter((one) => one.source === "home").sort((a, b) => Number(b.invalid !== undefined) - Number(a.invalid !== undefined));
 	const builtins = entries.filter((one) => one.source === "builtin");
 	const gateway = entries.filter((one) => one.source === "gateway");
+	const available = entries.filter((one) => one.invalid === undefined && (one.source !== "home" || one.offered === true)).length;
+	const broken = entries.filter((one) => one.invalid !== undefined).length;
+	const offerable = home.some((one) => one.invalid === undefined && one.offered !== true);
 
 	// The list, the folder and what is offered are the desk's (`skills.*`,
 	// `settings.update` on the active desk).
-	const where = scope?.desk;
 	return (
-		<FlatPage title="Skills" onBack={onBack}>
-			<FlatGroup title="Your skills" where={where}>
-				<ListRow title="Folder" detail={<span className="selectable font-mono">{skillsHome ?? STANDARD_FOLDER}</span>}>
-					{skillsHome !== null && (
-						<RowKey disabled={busy} onClick={() => void standardFolder()}>
-							Use default
-						</RowKey>
+		<SettingsPage title="Skills" meta={`${available} available${broken > 0 ? ` · ${broken} broken` : ""}`} scope={scope?.desk} onBack={onBack}>
+			<Group title="Folder">
+				<Row title="Your skills folder" detail={<span className="set-mono selectable">{skillsHome ?? STANDARD_FOLDER}</span>} tip={skillsHome ?? STANDARD_FOLDER}>
+					{skillsHome !== null ? (
+						<MoreKey
+							label="Skills folder"
+							entries={[
+								{ kind: "item", id: "change", text: "Change…", disabled: busy, onSelect: () => void changeFolder() },
+								{ kind: "item", id: "default", text: "Use default", disabled: busy, onSelect: () => void standardFolder() },
+							]}
+						/>
+					) : (
+						<TextKey disabled={busy} onClick={() => void changeFolder()}>
+							Change…
+						</TextKey>
 					)}
-					<RowKey disabled={busy} onClick={() => void changeFolder()}>
-						Change
-					</RowKey>
-				</ListRow>
+				</Row>
+			</Group>
+			<Group
+				title="Your skills"
+				count={home.length}
+				action={
+					offerable ? (
+						<TextKey disabled={busy} onClick={() => void offerAll()}>
+							Make all available
+						</TextKey>
+					) : undefined
+				}
+			>
 				{home.length === 0 ? (
-					<EmptyRow>Nothing there yet.</EmptyRow>
+					<EmptyRow>Nothing there yet</EmptyRow>
 				) : (
 					home.map((entry) => (
 						<HomeRow
@@ -157,40 +176,49 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 						/>
 					))
 				)}
-				{home.some((one) => one.invalid === undefined && one.offered !== true) && (
-					<div className="group-row">
-						<RowKey disabled={busy} onClick={() => void offerAll()}>
-							Make all available
-						</RowKey>
-					</div>
-				)}
-				<p className="group-hint">Allowed per teammate</p>
-			</FlatGroup>
-			<FlatGroup title="From other folders" where={where}>
-				{gateway.length === 0 ? (
-					<EmptyRow>No skills yet.</EmptyRow>
-				) : (
-					gateway.map((entry) => <SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />)
-				)}
+				<Footnote>Allowed per teammate</Footnote>
+			</Group>
+			<Group title="From other folders" count={gateway.length}>
+				{gateway.map((entry) => (
+					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
+				))}
 				<AddRow label="Add a skill folder" disabled={busy} onAdd={() => void add()} />
-				<p className="group-hint">Copied in · offered to all</p>
-			</FlatGroup>
-			<FlatGroup title="Built in" where={where}>
+				<Footnote>Copied in · offered to all</Footnote>
+			</Group>
+			<Group title="Built in" count={builtins.length}>
 				{builtins.map((entry) => (
 					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
 				))}
-				<p className="group-hint">Every teammate has these.</p>
-			</FlatGroup>
+				<Footnote>Every teammate has these</Footnote>
+			</Group>
 			{refusal !== null && <Refusal {...refusal} />}
-		</FlatPage>
+		</SettingsPage>
 	);
 }
 
-function SkillRow({ entry, onOpen }: { entry: SkillEntry; onOpen(): void }) {
-	return <OpenRow title={entry.name} detail={entry.invalid ?? entry.description} danger={entry.invalid !== undefined} onOpen={onOpen} />;
+/** A skill's line: what it is for, without the sentence's period; what is wrong, short. */
+function skillLine(entry: SkillEntry): string {
+	if (entry.invalid !== undefined) return /SKILL\.md/.test(entry.invalid) ? "Missing skill file" : entry.invalid.replace(/\.$/, "");
+	return entry.description.replace(/\.$/, "");
 }
 
-/** One of the person's own: the row opens its page, the switch offers it. An entry that is not a skill has no switch, only its reason. */
+function SkillRow({ entry, onOpen }: { entry: SkillEntry; onOpen(): void }) {
+	const broken = entry.invalid !== undefined;
+	return (
+		<OpenRow
+			glyph={broken ? <Glyph state="broken" /> : undefined}
+			mono
+			title={entry.name}
+			tag={entry.version}
+			detail={skillLine(entry)}
+			tip={entry.invalid ?? entry.description}
+			tone={broken ? "danger" : undefined}
+			onOpen={onOpen}
+		/>
+	);
+}
+
+/** One of the person's own: the words open its page, the switch offers it. An entry that is not a skill has no switch, only its reason. */
 function HomeRow({
 	entry,
 	busy,
@@ -202,27 +230,11 @@ function HomeRow({
 	onOpen(): void;
 	onOffer(offered: boolean): void;
 }) {
+	if (entry.invalid !== undefined) return <SkillRow entry={entry} onOpen={onOpen} />;
 	return (
-		<div className="group-row flat-split">
-			<button type="button" className="group-row-text min-w-0 flex-1 text-left" onClick={onOpen}>
-				<span className="group-row-title">{entry.name}</span>
-				<span className={entry.invalid !== undefined ? "group-row-detail text-danger" : "group-row-detail"}>
-					{entry.invalid ?? entry.description}
-				</span>
-			</button>
-			{entry.invalid === undefined ? (
-				<input
-					type="checkbox"
-					className="switch"
-					aria-label={`Offer ${entry.name} to teammates`}
-					checked={entry.offered === true}
-					disabled={busy}
-					onChange={(event) => onOffer(event.target.checked)}
-				/>
-			) : (
-				<ChevronRightIcon className="flat-chevron" />
-			)}
-		</div>
+		<SplitRow mono title={entry.name} detail={skillLine(entry)} tip={entry.description} label={`${entry.name} details`} onOpen={onOpen}>
+			<Switch label={`Offer ${entry.name} to teammates`} checked={entry.offered === true} disabled={busy} onChange={onOffer} />
+		</SplitRow>
 	);
 }
 
@@ -243,29 +255,33 @@ function SkillPage({
 	onRemove(): void;
 }) {
 	const onDisk = entry.source === "gateway" || entry.source === "home";
-	const facts = [entry.version !== undefined ? `release ${entry.version}` : undefined, entry.source === "home" ? (entry.offered === true ? "Available to teammates" : "Not available") : undefined].filter(Boolean);
+	const meta = [
+		skillSourceName(entry),
+		entry.version,
+		entry.invalid !== undefined ? "broken" : entry.source === "home" ? (entry.offered === true ? "available" : "not offered") : undefined,
+	]
+		.filter(Boolean)
+		.join(" · ");
 	return (
-		<FlatPage title={entry.name} onBack={onBack}>
-			{/* Where it came from names the group, as its badge did. */}
-			<FlatGroup title={skillSourceName(entry)} where={where}>
-				{entry.invalid !== undefined ? (
-					<p className="flat-prose text-danger">{entry.invalid}</p>
-				) : (
-					<p className="flat-prose selectable">{entry.description}</p>
-				)}
-				{facts.length > 0 && <p className="group-hint">{facts.join(" · ")}</p>}
-				<ListRow title={entry.source === "builtin" ? "In each workspace" : "Folder"} detail={<span className="selectable font-mono">{entry.path}</span>}>
-					{onDisk && <RowKey onClick={() => showPath(entry.path)}>Reveal</RowKey>}
-				</ListRow>
-				{entry.source === "gateway" && (
-					<ListRow title="Remove" detail="Gone at next start">
-						<RowKey danger disabled={busy} onClick={onRemove}>
-							Remove
-						</RowKey>
-					</ListRow>
-				)}
-			</FlatGroup>
+		<SettingsPage title={entry.name} back={{ label: "Skills", onBack }} meta={meta} scope={where}>
+			<Group title="What it does">
+				<div className="set-block">
+					{entry.invalid !== undefined ? (
+						<p className="set-prose text-danger">{entry.invalid}</p>
+					) : (
+						<p className="set-prose selectable">{entry.description}</p>
+					)}
+				</div>
+			</Group>
+			<Group title="Where">
+				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"} detail={<span className="set-mono selectable">{entry.path}</span>} tip={entry.path}>
+					{onDisk && <TextKey onClick={() => showPath(entry.path)}>Reveal</TextKey>}
+				</Row>
+			</Group>
 			{refusal !== null && <Refusal {...refusal} />}
-		</FlatPage>
+			{entry.source === "gateway" && (
+				<RemoveFoot label="Remove skill" question={`Remove ${entry.name}?`} detail="Teammates lose it" note="Gone at next start" busy={busy} onRemove={onRemove} />
+			)}
+		</SettingsPage>
 	);
 }

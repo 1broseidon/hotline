@@ -6,6 +6,8 @@ import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { formOf, restingAfter, signInBusy, signInStep } from "../signIn";
 import { wire } from "../wire";
 import { CustomProviderForm } from "./CustomProviderForm";
+import { Group } from "./settings/Group";
+import { FormFoot, FormRow, Glyph, OpenRow, PrimaryButton, Row, TextKey } from "./settings/Rows";
 
 const SIGN_IN_FAILED = "Sign-in failed";
 
@@ -23,10 +25,13 @@ export function ConnectProvider({
 	provider,
 	replacing,
 	label,
+	flat = false,
 	onConnected,
 	onCancel,
 }: {
 	provider: Provider;
+	/** Drawn on a settings page: its groups and rows (settings/Rows.tsx), not the welcome's cards. */
+	flat?: boolean;
 	/** The connection being replaced, for a custom edit or a sign-in again. */
 	replacing?: Credential | undefined;
 	/** The name a new account starts with: the provider's, numbered when it already has one. */
@@ -167,7 +172,53 @@ export function ConnectProvider({
 	};
 
 	if (provider.id === "openai-compatible") {
-		return <CustomProviderForm key={replacing?.id ?? "new"} credential={replacing} onSaved={(made) => void finish(made)} onCancel={onCancel} />;
+		return <CustomProviderForm key={replacing?.id ?? "new"} flat={flat} credential={replacing} onSaved={(made) => void finish(made)} onCancel={onCancel} />;
+	}
+
+	if (flat) {
+		const waiting = flow.k === "preparing" || flow.k === "waiting" || (flow.k === "finishing" && form.k === "choosing");
+		return (
+			<>
+				{form.k === "choosing" && (flow.k === "choosing" || flow.k === "refused") && (
+					<Group title="Connect with">
+						{provider.credentialKinds.map((kind) => (
+							<OpenRow
+								key={kind}
+								title={provider.id === "xai" && kind === "oauth" ? "SuperGrok or X Premium+" : connectionMethod(kind)}
+								detail={kind === "oauth" ? "Finish in your browser" : kind === "local" ? "A server you run" : "Paste a key"}
+								disabled={busy}
+								onOpen={() => (kind === "oauth" ? void signIn() : step({ type: "enter", kind }))}
+							/>
+						))}
+					</Group>
+				)}
+				{form.k === "entering" && form.kind === "local" && <LocalProviderForm flat busy={busy} onSave={(url) => void connectLocal(url)} onCancel={onCancel} />}
+				{form.k === "entering" && form.kind === "api_key" && <KeyForm flat provider={provider} busy={busy} onSave={(secret) => void saveKey(secret)} onCancel={onCancel} />}
+				{waiting && (
+					<Group title="Sign in">
+						{login === null ? (
+							<Row glyph={<Glyph state="warn" />} title={flow.k === "finishing" ? "Finishing sign-in…" : "Preparing sign-in…"} />
+						) : (
+							<>
+								{login.userCode !== "" && (
+									<Row title={<span className="set-code selectable">{login.userCode}</span>} detail="Your code">
+										<CopyCode flat code={login.userCode} />
+									</Row>
+								)}
+								<OpenRow external title={`Open ${provider.name} sign-in`} detail={login.userCode ? "Opening copies the code" : "Finish in your browser"} onOpen={() => void openSignIn(login)} />
+								<Row glyph={<Glyph state="warn" />} title="Waiting for sign-in…" />
+							</>
+						)}
+					</Group>
+				)}
+				{refusal !== null && <Refusal {...refusal} />}
+				{waiting && (
+					<FormFoot>
+						<TextKey onClick={() => void cancelLogin()}>Cancel</TextKey>
+					</FormFoot>
+				)}
+			</>
+		);
 	}
 
 	return (
@@ -244,13 +295,19 @@ async function openSignIn(login: { userCode: string; verificationUri: string }) 
 
 /** A sign-in code's Copy, so it is pasted on the sign-in page rather than
  * typed: it says Copied for a moment once the clipboard has it. */
-function CopyCode({ code }: { code: string }) {
+function CopyCode({ code, flat = false }: { code: string; flat?: boolean }) {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
 		if (!copied) return;
 		const timer = window.setTimeout(() => setCopied(false), 1500);
 		return () => window.clearTimeout(timer);
 	}, [copied]);
+	if (flat)
+		return (
+			<TextKey label="Copy sign-in code" onClick={() => void writeClipboard(code).then(() => setCopied(true))}>
+				{copied ? "Copied" : "Copy"}
+			</TextKey>
+		);
 	return (
 		<button type="button" className="control btn btn-sm gap-1.5" title="Copy code" aria-label="Copy sign-in code" onClick={() => void writeClipboard(code).then(() => setCopied(true))}>
 			{copied ? <CheckIcon /> : <CopyIcon />}
@@ -289,8 +346,31 @@ export function connectionMethod(kind: CredentialKind): string {
 	return kind === "oauth" ? "Sign in" : kind === "local" ? "Server URL" : "API key";
 }
 
-function LocalProviderForm({ busy, onSave, onCancel }: { busy: boolean; onSave(url: string): void; onCancel(): void }) {
+function LocalProviderForm({ busy, flat = false, onSave, onCancel }: { busy: boolean; flat?: boolean; onSave(url: string): void; onCancel(): void }) {
 	const [url, setUrl] = useState("http://localhost:11434");
+	if (flat)
+		return (
+			<form
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (url.trim()) onSave(url.trim());
+				}}
+			>
+				<Group title="Server">
+					<FormRow label="Server URL" htmlFor="ollama-url">
+						<input id="ollama-url" type="url" className="field font-mono text-sm" value={url} onChange={(event) => setUrl(event.target.value)} disabled={busy} spellCheck={false} autoComplete="off" />
+					</FormRow>
+				</Group>
+				<FormFoot note="Start Ollama first">
+					<TextKey disabled={busy} onClick={onCancel}>
+						Cancel
+					</TextKey>
+					<PrimaryButton type="submit" disabled={busy || !url.trim()}>
+						{busy ? "Connecting…" : "Connect"}
+					</PrimaryButton>
+				</FormFoot>
+			</form>
+		);
 	return (
 		<form
 			onSubmit={(event) => {
@@ -333,10 +413,12 @@ function LocalProviderForm({ busy, onSave, onCancel }: { busy: boolean; onSave(u
 function KeyForm({
 	provider,
 	busy,
+	flat = false,
 	onSave,
 	onCancel,
 }: {
 	provider: Provider;
+	flat?: boolean;
 	busy: boolean;
 	onSave(secret: string): void;
 	onCancel(): void;
@@ -344,6 +426,29 @@ function KeyForm({
 	const [secret, setSecret] = useState("");
 	const field = useRef<HTMLInputElement>(null);
 	useEffect(() => field.current?.focus(), []);
+	if (flat)
+		return (
+			<form
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (secret.trim() !== "") onSave(secret.trim());
+				}}
+			>
+				<Group title="Key" action={provider.doc !== undefined ? <TextKey onClick={() => void openLink(provider.doc ?? "")}>Get a key ↗</TextKey> : undefined}>
+					<FormRow label="API key" htmlFor="key-secret">
+						<input ref={field} id="key-secret" type="password" className="field font-mono text-sm" spellCheck={false} autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} />
+					</FormRow>
+				</Group>
+				<FormFoot note="Kept in the keychain">
+					<TextKey disabled={busy} onClick={onCancel}>
+						Cancel
+					</TextKey>
+					<PrimaryButton type="submit" disabled={busy || secret.trim() === ""}>
+						{busy ? "Saving…" : "Save key"}
+					</PrimaryButton>
+				</FormFoot>
+			</form>
+		);
 	return (
 		<form
 			onSubmit={(event) => {

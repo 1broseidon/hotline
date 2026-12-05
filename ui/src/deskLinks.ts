@@ -156,7 +156,7 @@ export function useLinkNames(): Readonly<Record<string, string>> {
 }
 
 /** A desk's own name as a tag: a host name reads by its first label (s223265.example.net is s223265), any other name as it is. */
-function shortDeskName(name: string): string {
+export function shortDeskName(name: string): string {
 	return /^[\w-]+(\.[\w-]+)+$/.test(name) ? (name.split(".")[0] ?? name) : name;
 }
 

@@ -7,8 +7,8 @@ import { useActiveDesk } from "../../desks";
 import { useCookiesRevision } from "../../room";
 import { Avatar } from "../../ui/Avatar";
 import { wire } from "../../wire";
-import { FlatGroup } from "./Group";
-import { EmptyRow, OpenRow } from "./Rows";
+import { Group } from "./Group";
+import { EmptyRow, Footnote, OpenRow, SwitchRow } from "./Rows";
 
 function reason(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -21,7 +21,7 @@ function reason(error: unknown): string {
  * cookie store. A server shares no cookies, so it has no group at all, nor
  * a "Looking for browsers…" line before it says so.
  */
-export function CookieSourcesGroup({ where }: { where?: string | undefined } = {}) {
+export function CookieSourcesGroup() {
 	const [sources, setSources] = useState<CookieSources | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -49,42 +49,30 @@ export function CookieSourcesGroup({ where }: { where?: string | undefined } = {
 	};
 	if (sources?.off === true || (remote && sources === null)) return null;
 	return (
-		<FlatGroup title="Cookie Sources" where={where}>
-				{sources === null ? (
-					<EmptyRow>{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</EmptyRow>
-				) : sources.sources.length === 0 ? (
-					<EmptyRow>No browsers found</EmptyRow>
-				) : (
-					sources.sources.map((source) => (
-						<label key={`${source.browserId}/${source.profileId}`} className="group-row group-row-choice">
-							<span className="group-row-text">
-								<span className="group-row-title">
-									{source.browserName} · {source.profileName}
-								</span>
-							</span>
-							<input
-								type="checkbox"
-								className="switch"
-								aria-label={`${source.browserName} · ${source.profileName}`}
-								checked={source.on}
-								disabled={busy !== null}
-								onChange={(event) => void set(source.browserId, source.profileId, event.target.checked)}
-							/>
-						</label>
-					))
-				)}
-			<p className="group-hint">Used only to share cookies</p>
-			{sources?.blocked.map((line) => (
-				<p key={line} className="group-hint">
-					{line}
-				</p>
-			))}
-			{error !== null && sources !== null && (
-				<p role="alert" className="group-hint text-danger">
-					{error}
-				</p>
+		<Group title="Cookie sources" count={sources === null ? undefined : `${sources.sources.filter((one) => one.on).length} on`}>
+			{sources === null ? (
+				<EmptyRow>{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</EmptyRow>
+			) : sources.sources.length === 0 ? (
+				<EmptyRow>No browsers found</EmptyRow>
+			) : (
+				sources.sources.map((source) => (
+					<SwitchRow
+						key={`${source.browserId}/${source.profileId}`}
+						title={source.browserName}
+						tag={source.profileName}
+						label={`${source.browserName} · ${source.profileName}`}
+						checked={source.on}
+						disabled={busy !== null}
+						onChange={(on) => void set(source.browserId, source.profileId, on)}
+					/>
+				))
 			)}
-		</FlatGroup>
+			<Footnote>Read only to share cookies</Footnote>
+			{sources?.blocked.map((line) => (
+				<Footnote key={line}>{line}</Footnote>
+			))}
+			{error !== null && sources !== null && <Footnote tone="danger">{error}</Footnote>}
+		</Group>
 	);
 }
 
@@ -96,11 +84,9 @@ export function CookieSourcesGroup({ where }: { where?: string | undefined } = {
 export function CookiesInUse({
 	team,
 	onOpenTeammate,
-	where,
 }: {
 	team: readonly Member[];
 	onOpenTeammate?: ((personaId: string) => void) | undefined;
-	where?: string | undefined;
 }) {
 	const [holders, setHolders] = useState<CookieHolder[]>([]);
 	const revision = useCookiesRevision();
@@ -117,22 +103,22 @@ export function CookiesInUse({
 	}, [revision]);
 	if (holders.length === 0) return null;
 	return (
-		<FlatGroup title="In Use" where={where}>
+		<Group title="Holding your cookies" count={holders.length}>
 			{holders.map((holder) => (
 				<OpenRow
 					key={holder.teammate}
-					icon={<Avatar id={holder.teammate} name={holder.name} size={20} hash={team.find((persona) => persona.id === holder.teammate)?.avatar?.hash} />}
-					title={
-						<>
-							{holder.name}
-							<span className="text-ink-3"> · {holder.sites.join(", ")}</span>
-						</>
+					glyph={
+						<span className="set-face">
+							<Avatar id={holder.teammate} name={holder.name} size={16} hash={team.find((persona) => persona.id === holder.teammate)?.avatar?.hash} />
+						</span>
 					}
-					tip={`Shared with ${holder.name}`}
+					title={holder.name}
+					detail={holder.sites.join(", ")}
+					label={`Shared with ${holder.name}`}
 					disabled={onOpenTeammate === undefined}
 					onOpen={() => onOpenTeammate?.(holder.teammate)}
 				/>
 			))}
-		</FlatGroup>
+		</Group>
 	);
 }

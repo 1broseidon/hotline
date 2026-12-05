@@ -72,12 +72,13 @@ export function Scroll({
 		el.addEventListener("scroll", onScroll, { passive: true });
 		// Content lays out after it lands, so the height changes without a
 		// scroll event; the first child is the column that grows.
-		const observer = new ResizeObserver(measure);
-		observer.observe(el);
-		if (el.firstElementChild) observer.observe(el.firstElementChild);
+		// (A page drawn where there is none, as a test's DOM, measures once.)
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+		observer?.observe(el);
+		if (el.firstElementChild) observer?.observe(el.firstElementChild);
 		return () => {
 			el.removeEventListener("scroll", onScroll);
-			observer.disconnect();
+			observer?.disconnect();
 			window.clearTimeout(linger.current);
 		};
 	}, [ref, programmatic]);

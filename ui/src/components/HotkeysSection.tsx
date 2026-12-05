@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { matchChord, CHORDS } from "../chords";
 import { HOTKEYS, hotkeyFromPress, hotkeyLabel, setHotkey, setRecording, useHotkeyRefusals, useHotkeys, type HotkeyId } from "../hotkeys";
-import { CloseIcon } from "../icons";
 import { isDesktop, platform } from "../native";
-import { FlatGroup } from "./settings/Group";
+import { Group } from "./settings/Group";
+import { Keycap, Row, RowText } from "./settings/Rows";
 import { Segmented } from "../ui/Segmented";
 import { SEND_AFTER_MS, setAfterDictation, useAfterDictation, useDictationAvailable, type AfterDictation } from "../voice/dictation";
 
@@ -29,7 +29,7 @@ export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 	if (!isDesktop()) return null;
 	const rows = HOTKEYS.filter((hotkey) => hotkey.id !== "dictate" || dictation);
 	return (
-		<FlatGroup title="Shortcuts" where={where}>
+		<Group title="Shortcuts" where={where}>
 			{rows.map((hotkey) => (
 				<Fragment key={hotkey.id}>
 					<HotkeyRow
@@ -41,16 +41,13 @@ export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 						usedBy={(accelerator) => rows.find((other) => other.id !== hotkey.id && bindings[other.id] === accelerator)?.label}
 					/>
 					{hotkey.id === "dictate" && (
-						<div className="group-row">
-							<span className="group-row-text">
-								<span className="group-row-title">After dictating</span>
-							</span>
+						<Row title="After dictating">
 							<Segmented value={after} choices={AFTER_CHOICES} label="After dictating" onChange={setAfterDictation} />
-						</div>
+						</Row>
 					)}
 				</Fragment>
 			))}
-		</FlatGroup>
+		</Group>
 	);
 }
 
@@ -102,7 +99,7 @@ function HotkeyRow({
 		}
 		const other = usedBy(accelerator);
 		if (other !== undefined) {
-			setNote(`${other} already uses ${hotkeyLabel(accelerator)}.`);
+			setNote(`${other} already uses ${hotkeyLabel(accelerator)}`);
 			return;
 		}
 		const chord = matchChord(press);
@@ -118,20 +115,14 @@ function HotkeyRow({
 	};
 
 	const message = note ?? refusal;
+	// One line under the name: what went wrong or what to press, else what the keys do.
 	return (
-		<div className="group-row hotkey-row">
-			<span className="group-row-text">
-				<span className="group-row-title">{label}</span>
-				{message !== undefined ? (
-					<span className={`group-row-detail whitespace-normal ${note === null ? "text-danger" : ""}`}>{message}</span>
-				) : (
-					under !== undefined && <span className="group-row-detail whitespace-normal">{under}</span>
-				)}
-			</span>
-			<span className="flex items-center gap-1">
+		<div className="set-row hotkey-row">
+			<RowText title={label} detail={message ?? under} tone={message !== undefined && note === null ? "danger" : undefined} />
+			<span className="set-end">
 				{keys !== "" && !recording && (
-					<button type="button" className="chip-x hotkey-clear" title="Turn off" aria-label={`Turn off ${label} shortcut`} onClick={() => setHotkey(id, "")}>
-						<CloseIcon />
+					<button type="button" className="set-key hotkey-clear" title="Turn off" aria-label={`Turn off ${label} shortcut`} onClick={() => setHotkey(id, "")}>
+						Clear
 					</button>
 				)}
 				<button
@@ -155,7 +146,7 @@ function HotkeyRow({
 						setNote(null);
 					}}
 				>
-					{recording ? "Press keys…" : keys === "" ? "Off" : <kbd className="kbd">{hotkeyLabel(keys)}</kbd>}
+					{recording ? <Keycap>Press keys…</Keycap> : keys === "" ? <Keycap off>Off</Keycap> : <Keycap>{hotkeyLabel(keys)}</Keycap>}
 				</button>
 			</span>
 		</div>

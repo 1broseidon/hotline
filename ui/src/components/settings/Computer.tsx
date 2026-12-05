@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import type { ComputerReleases, ComputerRuntime, RuntimeReport, RuntimeState } from "../../generated/contract";
 import { openLink, pinnedComputerImage } from "../../native";
 import { useCommitOnLeave } from "../../commitOnLeave";
-import { InfoIcon } from "../../icons";
-import { Fold, toggled } from "../../ui/Fold";
 import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
-import { FlatGroup, type Scope } from "./Group";
-import { DocsKey, EmptyRow, ListRow, RowKey } from "./Rows";
+import { clockTime } from "./format";
+import { Group, type Scope } from "./Group";
+import { SettingsPage } from "./Page";
+import { EmptyRow, FormRow, Glyph, OpenRow, Row, TextKey, Value } from "./Rows";
 
 const RUNTIME_NAMES: Record<ComputerRuntime, string> = {
 	docker: "Docker",
@@ -49,10 +49,6 @@ function runtimeAdvice(report: RuntimeReport): string | null {
 /** The Release picker's entry that opens the free-text image field. */
 const CUSTOM_IMAGE = "custom";
 
-/** A wall-clock time for the strip, in the viewer's own locale. */
-function clock(ms: number): string {
-	return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 /**
  * Computer: which container runtime wakes a teammate's desktop, and which
@@ -68,12 +64,17 @@ export function ComputerSection({
 	onRuntime,
 	onImage,
 	scope,
+	onBack,
+	refusal,
 }: {
 	runtime: string | null;
 	image: string | null;
 	onRuntime(id: string | null): void;
 	onImage(image: string | null): void;
 	scope?: Scope;
+	onBack?: (() => void) | undefined;
+	/** What the desk refused of the last change. */
+	refusal?: ReactNode;
 }) {
 	const [reports, setReports] = useState<RuntimeReport[] | undefined>(undefined);
 	const [releases, setReleases] = useState<ComputerReleases | null>(null);
@@ -120,9 +121,9 @@ export function ComputerSection({
 		return CUSTOM_IMAGE;
 	})();
 	const releaseChoices = [
-		{ id: "", name: releases?.newest !== undefined ? `Newest · ${releases.newest}` : "Newest" },
+		{ id: "", name: "Newest", ...(releases?.newest !== undefined ? { detail: releases.newest } : {}) },
 		...(releases?.releases ?? []).map((tag) => ({ id: tag, name: tag })),
-		{ id: CUSTOM_IMAGE, name: "Custom image…" },
+		{ id: CUSTOM_IMAGE, name: "Custom image" },
 	];
 	const pickRelease = (id: string) => {
 		if (id === CUSTOM_IMAGE) {
@@ -143,8 +144,7 @@ export function ComputerSection({
 		if (releases === null) return "";
 		if (checking) return "Checking…";
 		if (releases.error !== undefined) return releases.error;
-		const when = releases.checkedAt !== undefined ? ` · checked ${clock(releases.checkedAt)}` : "";
-		return `${releases.newest ?? "No release known"}${when}`;
+		return releases.checkedAt !== undefined ? `Checked ${clockTime(releases.checkedAt)}` : "Not checked yet";
 	})();
 
 	useEffect(() => {
@@ -171,47 +171,50 @@ export function ComputerSection({
 
 	const chosen = runtime ?? "";
 	const rows: { id: string; name: string; detail: string; off: boolean; report?: RuntimeReport }[] = [
-		{ id: "", name: "Automatic", detail: "First runtime that answers.", off: false },
+		{ id: "", name: "Automatic", detail: "First one that answers", off: false },
 		...(reports ?? []).map((one) => ({
 			id: one.runtime,
 			name: RUNTIME_NAMES[one.runtime],
-			detail: one.state === "ready" ? (one.rootless ? "Ready, rootless" : "Ready") : STATE_NAMES[one.state],
+			detail: one.state === "ready" ? (one.rootless ? "Ready · rootless" : "Ready") : STATE_NAMES[one.state],
 			off: one.state !== "ready",
 			report: one,
 		})),
 	];
 
-	const [open, setOpen] = useState<"runs" | "image" | null>(null);
-	const readyName = reports?.find((one) => one.state === "ready")?.runtime;
-	const runsOn =
-		chosen === ""
-			? `Automatic${readyName !== undefined ? ` · ${RUNTIME_NAMES[readyName]}` : ""}`
-			: (RUNTIME_NAMES[chosen as ComputerRuntime] ?? chosen);
-	const imageWords =
-		pickedRelease === ""
-			? releases?.newest !== undefined
-				? `Newest · ${releases.newest}`
-				: "Newest"
-			: pickedRelease === CUSTOM_IMAGE
-				? draft.trim() || "Custom image"
-				: `${pickedRelease} · pinned`;
+	const [choosing, setChoosing] = useState(false);
+	const ready = (reports ?? []).filter((one) => one.state === "ready");
+	const readyName = ready[0]?.runtime;
+	const chosenReport = reports?.find((one) => one.runtime === chosen);
+	const runsOn = chosen === "" ? (readyName !== undefined ? RUNTIME_NAMES[readyName] : "Automatic") : (RUNTIME_NAMES[chosen as ComputerRuntime] ?? chosen);
+	// The page's state: what will wake a desktop now, or that nothing can.
+	const meta =
+		reports === undefined
+			? undefined
+			: chosen === ""
+				? readyName !== undefined
+					? `${RUNTIME_NAMES[readyName]} · ready`
+					: "No runtime ready"
+				: chosenReport === undefined || chosenReport.state === "ready"
+					? `${runsOn} · ready`
+					: `${runsOn} · ${STATE_NAMES[chosenReport.state as Exclude<RuntimeState, "ready">].toLowerCase()}`;
+	const blocked = reports !== undefined && (chosen === "" ? readyName === undefined : chosenReport !== undefined && chosenReport.state !== "ready");
+	const where = scope?.desk;
 
-	// The runtime and the image are the room's (`settings.update` on the
-	// active desk), and the runtimes and releases are the desk's to read.
-	return (
-		<FlatGroup title="Teammate computers" where={scope?.desk}>
-				<Fold title="Runs on" value={runsOn} chevron open={open === "runs"} onToggle={() => setOpen((was) => toggled(was, "runs"))}>
+	if (choosing) {
+		return (
+			<SettingsPage title="Runtime" back={{ label: "Computer", onBack: () => setChoosing(false) }} meta={meta} scope={where} docs="setup/computer/">
+				<Group title="Runtimes" count={reports === undefined ? undefined : `${ready.length} ready`}>
 					{reports === undefined ? (
 						<EmptyRow>Looking for a container runtime…</EmptyRow>
 					) : (
-						<div role="radiogroup" aria-labelledby="setting-computer-runtime">
+						<div role="radiogroup" aria-label="Runtime" className="contents">
 							{rows.map((row) => {
 								const advice = row.report === undefined ? null : runtimeAdvice(row.report);
 								const more = row.report !== undefined && (row.report.detail !== undefined || advice !== null);
 								const open = more && shown === row.report?.runtime;
 								return (
 									<Fragment key={row.id}>
-										<label className="group-row group-row-choice" data-off={row.off ? "true" : undefined}>
+										<label className="set-row set-choice set-radio-row" data-dim={row.off || undefined}>
 											<input
 												type="radio"
 												className="radio"
@@ -223,39 +226,31 @@ export function ComputerSection({
 													onRuntime(row.id === "" ? null : row.id);
 												}}
 											/>
-											<span className="group-row-text">
-												<span className="group-row-title">{row.name}</span>
-												<span className="group-row-detail">{row.detail}</span>
+											<span className="set-row-text">
+												<span className="set-row-title">
+													<span className="set-row-name">{row.name}</span>
+												</span>
+												<span className="set-row-detail" data-tone={row.off ? undefined : undefined}>
+													{row.detail}
+												</span>
 											</span>
 											{more && (
-												<button
-													type="button"
-													className="control btn-icon"
-													title="Why"
-													aria-label={`Why ${row.name} is ${row.detail.toLowerCase()}`}
-													aria-expanded={open}
-													onClick={(event) => {
-														event.preventDefault();
-														setShown(open ? null : (row.report?.runtime ?? null));
-													}}
-												>
-													<InfoIcon />
-												</button>
+												<span className="set-end">
+													<TextKey
+														label={`Why ${row.name} is ${row.detail.toLowerCase()}`}
+														expanded={open}
+														onClick={() => setShown(open ? null : (row.report?.runtime ?? null))}
+													>
+														Why
+													</TextKey>
+												</span>
 											)}
 										</label>
 										{open && row.report !== undefined && (
-											<div className="group-row flex-col items-stretch gap-1.5 pl-10">
-												{advice !== null && <span className="text-sm text-ink-2">{advice}</span>}
-												{row.report.detail !== undefined && (
-													<pre className="refusal-detail selectable">{row.report.detail}</pre>
-												)}
-												<button
-													type="button"
-													className="self-start text-sm underline"
-													onClick={() => void openLink(RUNTIME_HELP[row.report?.runtime ?? "docker"].docs)}
-												>
-													{row.name} docs
-												</button>
+											<div className="set-block set-why">
+												{advice !== null && <p className="set-prose">{advice}</p>}
+												{row.report.detail !== undefined && <pre className="refusal-detail selectable">{row.report.detail}</pre>}
+												<TextKey onClick={() => void openLink(RUNTIME_HELP[row.report?.runtime ?? "docker"].docs)}>{row.name} docs ↗</TextKey>
 											</div>
 										)}
 									</Fragment>
@@ -263,10 +258,30 @@ export function ComputerSection({
 							})}
 						</div>
 					)}
-				</Fold>
-				<Fold title="Image" value={imageWords} chevron open={open === "image"} onToggle={() => setOpen((was) => toggled(was, "image"))}>
-					<Picker field value={pickedRelease} choices={releaseChoices} placeholder="Release" label="Release" onChange={pickRelease} />
-					{pickedRelease === CUSTOM_IMAGE && (
+				</Group>
+			</SettingsPage>
+		);
+	}
+
+	// The runtime and the image are the room's (`settings.update` on the
+	// active desk), and the runtimes and releases are the desk's to read.
+	return (
+		<SettingsPage title="Computer" meta={meta} scope={where} docs="setup/computer/" onBack={onBack}>
+			<Group title="Teammate computers">
+				<OpenRow
+					glyph={blocked ? <Glyph state="warn" label="No runtime ready" /> : undefined}
+					title="Runtime"
+					detail={chosen === "" ? "Automatic · wakes desktops" : "Wakes teammate desktops"}
+					tone={blocked ? "warn" : undefined}
+					value={runsOn}
+					label={`Runtime: ${runsOn}`}
+					onOpen={() => setChoosing(true)}
+				/>
+				<Row title="Image" detail="The desktop's system">
+					<Picker updown value={pickedRelease} choices={releaseChoices} placeholder="Newest" label="Release" onChange={pickRelease} />
+				</Row>
+				{pickedRelease === CUSTOM_IMAGE && (
+					<FormRow label="Custom image" htmlFor="setting-computer-image">
 						<input
 							id="setting-computer-image"
 							aria-label="Desktop image"
@@ -285,14 +300,16 @@ export function ComputerSection({
 								commitImage();
 							}}
 						/>
-					)}
-				</Fold>
-				<ListRow title="Updates" detail={<span className="selectable">{checkedWords}</span>}>
-					<RowKey disabled={checking} onClick={() => void checkReleases()}>
+					</FormRow>
+				)}
+				<Row title="Newest release" detail={checkedWords} tone={releases?.error !== undefined ? "danger" : undefined}>
+					{releases?.newest !== undefined && <Value mono>{releases.newest}</Value>}
+					<TextKey disabled={checking} onClick={() => void checkReleases()}>
 						{checking ? "Checking…" : "Check now"}
-					</RowKey>
-				</ListRow>
-			<DocsKey path="setup/computer/" />
-		</FlatGroup>
+					</TextKey>
+				</Row>
+			</Group>
+			{refusal}
+		</SettingsPage>
 	);
 }

@@ -82,7 +82,7 @@ export function modelKind(model: SpeechModel, options: CapabilityOptions | null)
 }
 
 /** What the installed models take on the desk's disk, in bytes. */
-export function usedBytes(models: readonly SpeechModel[]): number {
+function usedBytes(models: readonly SpeechModel[]): number {
 	return models.filter((model) => model.state === "installed").reduce((sum, model) => sum + model.diskBytes, 0);
 }
 

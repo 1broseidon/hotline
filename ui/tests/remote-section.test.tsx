@@ -109,6 +109,14 @@ async function pick(label: string, item: string) {
 	if (!found) throw new Error(`Missing ${item} in ${label}`);
 	await settle(() => found.click());
 }
+/** The listener, its addresses, the relay and the public address are on Remote's Network page. */
+async function network() { await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Network"))!.click()); }
+async function back() { await settle(() => container.querySelector<HTMLButtonElement>(".set-back")!.click()); }
+/** A taking-away is asked again in place: the row's key, then the danger button. */
+async function revoke(nth = 0) {
+	await settle(() => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((node) => node.textContent === "Revoke")[nth]!.click());
+	await settle(() => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
+}
 function pairingCalls() { return calls.filter(({ cmd }) => cmd === "remote.pairing"); }
 function polls() { return pairingCalls().filter(({ params }) => params["id"] && !params["cancel"]); }
 function cancellations() { return pairingCalls().filter(({ params }) => params["cancel"]); }
@@ -122,13 +130,15 @@ describe("Remote settings over the wire", () => {
 		expect(container.querySelector('[aria-label="Mobile pairing"]')).toBeNull();
 		await settle(() => (container.querySelector('[role="switch"]') as HTMLInputElement).click());
 		expect(calls.at(-1)).toEqual({ cmd: "remote.configure", params: { enabled: true, host: "all" } });
-		expect(text()).toContain("Owner · Paired");
-		expect(text()).toContain("Companion · Paired");
-		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Addresses"))!.click());
-		expect(text()).toContain("https://[2001:db8::1]:8788");
+		// Each phone's role is the mono tag after its name.
+		expect([...container.querySelectorAll(".set-tag")].map((node) => node.textContent)).toEqual(["owner", "companion"]);
+		expect(text()).toContain("Paired");
+		await network();
+		expect(text()).toContain("[2001:db8::1]:8788");
 		await pick("Listen on", "2001:db8::1");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.configure", params: { enabled: true, host: "2001:db8::1" } });
-		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent === "Revoke")!.click());
+		await back();
+		await revoke();
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: owner.id } });
 		expect(text()).not.toContain("Test owner");
 	});
@@ -141,18 +151,25 @@ describe("Remote settings over the wire", () => {
 			return { ...enabled, host, endpoint, endpoints: host === "all" ? enabled.endpoints : [endpoint] };
 		};
 		await mount();
-		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Public address"))!.click());
-		expect(text()).toContain("Tunnel to https://localhost:8788 · self-signed");
+		await network();
+		const tunnel = async () => {
+			await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Public address"))!.click());
+			const said = text();
+			await back();
+			return said;
+		};
+		expect(await tunnel()).toContain("Tunnel to localhost:8788 · self-signed");
 		await pick("Listen on", "192.0.2.1");
-		expect(text()).toContain("Tunnel to https://192.0.2.1:8788");
+		expect(await tunnel()).toContain("Tunnel to 192.0.2.1:8788");
 		await pick("Listen on", "2001:db8::1");
-		expect(text()).toContain("Tunnel to https://[2001:db8::1]:8788");
+		expect(await tunnel()).toContain("Tunnel to [2001:db8::1]:8788");
 	});
 
 	test("a paired server is offered as a relay, and the choice is the desk's", async () => {
 		const server = { id: "server-desk", name: "Grizzly", kind: "remote" as const, origin: "http://127.0.0.1:1", token: "t" };
 		await settle(() => replaceDesks([{ id: "local", name: "This computer", kind: "local", origin: "http://127.0.0.1:2", token: "t" }]));
 		await mount();
+		await network();
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
 		await unmount();
 		root = createRoot(container);
@@ -162,6 +179,7 @@ describe("Remote settings over the wire", () => {
 			? { ...enabled, relay: { deskId: params["deskId"], name: "Grizzly", url: relayUrl, error: null } }
 			: enabled;
 		await mount();
+		await network();
 		await pick("Relay", "Grizzly");
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: server.id } });
 		expect(text()).toContain("Also through Grizzly");
@@ -188,8 +206,8 @@ describe("Remote settings over the wire", () => {
 		const oldPhone = { ...owner, name: "Old phone", publicKey: undefined };
 		respond = ({ cmd }) => cmd === "remote.status" ? { ...enabled, devices: [oldPhone] } : enabled;
 		await mount();
-		expect(text()).toContain("Old phoneOwner · Needs re-pair");
-		await click("Revoke");
+		expect(text()).toContain("Old phoneownerNeeds re-pair");
+		await revoke();
 		expect(calls.at(-1)).toEqual({ cmd: "remote.revoke", params: { deviceId: oldPhone.id } });
 		expect(text()).not.toContain("Old phone");
 	});
@@ -203,25 +221,25 @@ describe("Remote settings over the wire", () => {
 		expect(container.querySelector("dl")).toBeNull();
 		await tick();
 		expect(polls()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: false } }]);
-		expect(text()).not.toContain("Phone linked.");
+		expect(text()).not.toContain("Phone linked");
 		const fallback = respond;
 		respond = (call) => call.params["id"] && !call.params["cancel"] ? owner : fallback(call);
 		await tick();
-		expect(text()).toContain("Phone linked.");
+		expect(text()).toContain("Phone linked");
 		expect(container.querySelector("img") === null).toBe(true);
 		expect(text()).not.toContain("Copy link");
 		const count = polls().length;
 		await tick();
 		await tick(120_000);
 		expect(polls()).toHaveLength(count);
-		expect(text()).not.toContain("QR expired");
+		expect(text()).not.toContain("Code expired");
 	});
 
 	test("expired sealed QR disappears and never polls again", async () => {
 		await mount();
 		await click("Link a phone");
 		await tick(120_000);
-		expect(text()).toContain("QR expired");
+		expect(text()).toContain("Code expired");
 		expect(text()).not.toContain("Copy link");
 		expect(container.querySelector("img") === null).toBe(true);
 		expect(polls()).toHaveLength(0);
@@ -242,7 +260,7 @@ describe("Remote settings over the wire", () => {
 			if (action === "unmount") await unmount();
 			expect(cancellations()).toEqual([{ cmd: "remote.pairing", params: { id: "invitation-test", cancel: true } }]);
 			await settle(() => pending.resolve(owner));
-			expect(text()).not.toContain("Phone linked.");
+			expect(text()).not.toContain("Phone linked");
 			expect(polls()).toHaveLength(1);
 			if (action === "replace") expect(container.querySelector("img")).not.toBeNull();
 			if (action === "unmount") expect(intervals.size).toBe(0);
@@ -292,7 +310,7 @@ describe("Remote settings over the wire", () => {
 		expect(text()).not.toContain("stale poll failure");
 		await settle(() => replacement.resolve(sealed("replacement-test")));
 		expect(container.querySelector("img")?.getAttribute("src")).toContain("replacement-test");
-		expect(text()).not.toContain("Phone linked.");
+		expect(text()).not.toContain("Phone linked");
 	});
 
 	test("a refresh started before configure cannot overwrite the newer settings", async () => {

@@ -86,7 +86,7 @@ test("closed messages are kept 30 days by default, and a whole number of days ty
 	await mount("Ada");
 	const field = container.querySelector<HTMLInputElement>("#setting-keep-days")!;
 	expect(field.value).toBe("30");
-	expect(container.querySelector("label[for=setting-keep-days]")?.textContent).toBe("Keep closed messages for");
+	expect(container.querySelector("label[for=setting-keep-days]")?.textContent).toBe("Keep closed messages");
 	await act(async () => type(field, "0"));
 	await act(async () => type(field, "7.5"));
 	expect(kept).toEqual([]);
@@ -98,8 +98,8 @@ test("a teammate is paused once it works 20 times an hour without you by default
 	await mount("Ada");
 	const field = container.querySelector<HTMLInputElement>("#setting-quiet-turns")!;
 	expect(field.value).toBe("20");
-	expect(container.querySelector("label[for=setting-quiet-turns]")?.textContent).toBe("Pause a teammate after");
-	expect(field.parentElement?.textContent).toBe("turns an hour without you");
+	expect(container.querySelector("label[for=setting-quiet-turns]")?.textContent).toBe("Pause after quiet turns");
+	expect(field.parentElement?.textContent).toBe("per hour");
 	await act(async () => type(field, "0"));
 	await act(async () => type(field, "2.5"));
 	expect(limits).toEqual([]);

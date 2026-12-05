@@ -157,15 +157,16 @@ test("Settings › Secrets has Cookie Sources, a switch each, and In Use, which 
 	const { SecretsSection } = await import("../src/components/Secrets");
 	const opened: string[] = [];
 	await act(async () => root.render(<SecretsSection team={[{ id: "kit" }]} onOpenTeammate={(id) => opened.push(id)} />));
-	expect(text()).toContain("Cookie Sources");
-	expect(text()).toContain("Brave · George");
+	expect(text()).toContain("Cookie sources");
+	// The browser is the row's title, its profile the mono tag after it.
+	expect(text()).toContain("BraveGeorge");
 	const toggle = container.querySelector<HTMLInputElement>("input[aria-label='Brave · George']")!;
 	expect(toggle.checked).toBe(true);
 	await act(async () => toggle.click());
 	expect(asked.at(-1)).toEqual({ cmd: "computer.cookies.source.set", params: { browserId: "brave", profileId: "Default", on: false } });
 	expect(container.querySelector<HTMLInputElement>("input[aria-label='Brave · George']")!.checked).toBe(false);
-	expect(text()).toContain("In Use");
-	expect(text()).toContain("Kit · github.com, linear.app");
+	expect(text()).toContain("Holding your cookies");
+	expect(text()).toContain("Kitgithub.com, linear.app");
 	await act(async () => button("Kit").click());
 	expect(opened).toEqual(["kit"]);
 	expect(commands()).not.toContain("computer.cookies.lendable");
@@ -176,7 +177,7 @@ test("A server's Settings › Secrets has no Cookie Sources, since it shares no 
 	const { SecretsSection } = await import("../src/components/Secrets");
 	await act(async () => root.render(<SecretsSection team={[{ id: "kit" }]} />));
 	expect(commands()).toContain("computer.cookies.sources");
-	expect(text()).not.toContain("Cookie Sources");
+	expect(text()).not.toContain("Cookie sources");
 	expect(text()).not.toContain("Looking for browsers");
 });
 

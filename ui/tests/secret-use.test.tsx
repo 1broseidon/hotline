@@ -22,19 +22,24 @@ test("Settings shows Automatic or Ask me for each key and saves the selected pol
 	}) as typeof wire.command);
 	const container = document.createElement("div"); document.body.append(container);
 	const root = createRoot(container);
-	const choice = (name: string, label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(`fieldset[aria-label="Use ${name}"] button`)).find(b => b.textContent === label)!;
+	// A login's or passkey's use is a pull-down on its row: the one control there.
+	const shown = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="Use ${name}"]`)?.querySelector(".picker-label")?.textContent;
+	const pick = async (name: string, label: string) => {
+		await act(async () => { container.querySelector<HTMLButtonElement>(`button[aria-label="Use ${name}"]`)!.click(); });
+		await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b => b.textContent?.includes(label))!.click(); });
+	};
 	try {
 		await act(async () => { root.render(<SecretsSection />); });
-		expect(choice("LOGIN", "Automatic").getAttribute("aria-pressed")).toBe("true");
-		expect(choice("KEY", "Ask me").getAttribute("aria-pressed")).toBe("true");
+		expect(shown("LOGIN")).toBe("Automatic");
+		expect(shown("KEY")).toBe("Ask me");
 		expect(container.querySelector('[aria-label="Use TOKEN"]')).toBeNull();
-		await act(async () => { choice("LOGIN", "Ask me").click(); });
-		await act(async () => { choice("KEY", "Automatic").click(); });
+		await pick("LOGIN", "Ask me");
+		await pick("KEY", "Automatic");
 		expect(commands).toEqual([{ cmd: "secrets.use.set", params: { name: "LOGIN", use: "ask" } }, { cmd: "secrets.use.set", params: { name: "KEY", use: "auto" } }]);
 		await act(async () => { root.render(null); });
 		await act(async () => { root.render(<SecretsSection />); });
-		expect(choice("LOGIN", "Ask me").getAttribute("aria-pressed")).toBe("true");
-		expect(choice("KEY", "Automatic").getAttribute("aria-pressed")).toBe("true");
+		expect(shown("LOGIN")).toBe("Ask me");
+		expect(shown("KEY")).toBe("Automatic");
 	} finally { await act(async () => root.unmount()); command.mockRestore(); await teardown(); }
 });
 
@@ -124,20 +129,26 @@ test("a key's start suggests what it is Used with, the person sees it picked, an
 		field.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 	const button = (label: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label)!;
-	const chip = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('fieldset[aria-label="Used with"] button')).find((b) => b.textContent === label)!;
+	// Used with is a pull-down: what it shows, and picking from its menu.
+	const usedWith = () => container.querySelector<HTMLButtonElement>('button[aria-label="Used with"]')!;
+	const pick = async (label: string) => {
+		await act(async () => usedWith().click());
+		await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent?.includes(label))!.click());
+	};
 	try {
 		await act(async () => { root.render(<SecretsSection />); });
 		await act(async () => button("Add a secret").click());
 		await type(container.querySelector<HTMLInputElement>("#secret-name")!, "GITHUB_TOKEN");
 		await type(container.querySelector<HTMLInputElement>("#secret-value")!, "ghp_notarealtoken0001");
-		expect(chip("GitHub").getAttribute("aria-pressed")).toBe("true");
+		expect(usedWith().querySelector(".picker-label")?.textContent).toBe("GitHub");
 		expect(container.textContent).toContain("Guessed from the key");
 		await act(async () => button("Store").click());
 		expect(calls.find((call) => call.cmd === "secrets.set")?.params).toEqual({ name: "GITHUB_TOKEN", value: "ghp_notarealtoken0001", usedWith: { service: "github" } });
 
-		// A stored key is given its Used with without its value typed again.
-		await act(async () => button("Used with").click());
-		await act(async () => chip("Other").click());
+		// A stored key is given its Used with on its own page, without its value typed again.
+		await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>(".set-open")).find((b) => b.textContent?.includes("OLD_KEY"))!.click());
+		await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>(".set-open")).find((b) => b.textContent?.includes("Used with"))!.click());
+		await pick("Other");
 		await type(container.querySelector<HTMLInputElement>("#secret-host")!, "api.example.com");
 		await act(async () => button("Save").click());
 		expect(calls.at(-1)).toEqual({ cmd: "secrets.used_with.set", params: { name: "OLD_KEY", usedWith: { service: "other", host: "api.example.com" } } });
@@ -189,19 +200,25 @@ test("the list and the forms describe what happens, and say readable for Other a
 	}) as typeof wire.command);
 	const container = document.createElement("div"); document.body.append(container);
 	const root = createRoot(container);
-	const row = (name: string) => Array.from(container.querySelectorAll(".group-row")).find((node) => node.querySelector(".group-row-title")?.textContent === name)!;
+	const row = (name: string) => Array.from(container.querySelectorAll(".set-row")).find((node) => node.querySelector(".set-row-name")?.textContent === name)!;
 	const button = (within: Element, label: string) => Array.from(within.querySelectorAll("button")).find((b) => b.textContent === label)!;
+	// Readable is the warn glyph in the row's gutter, and the whole sentence its line's tooltip.
+	const readable = (name: string) => row(name).querySelector('[aria-label="Readable by its programs"]') !== null && (row(name).querySelector(".set-row-detail")?.getAttribute("title") ?? "").includes("Readable by this teammate's programs");
+	const open = async (name: string) => act(async () => (row(name).querySelector<HTMLButtonElement>("button.set-split-open") ?? (row(name) as HTMLButtonElement)).click());
 	try {
 		await act(async () => { root.render(<SecretsSection />); });
-		expect(row("DEV_LOGIN").textContent).toContain("Readable by this teammate's programs");
-		expect(row("OTHER_KEY").textContent).toContain("Readable by this teammate's programs");
-		expect(row("GITHUB_LOGIN").textContent).not.toContain("Readable");
-		expect(row("GITHUB_TOKEN").textContent).not.toContain("Readable");
-		await act(async () => button(row("GITHUB_TOKEN"), "Used with").click());
+		expect(readable("DEV_LOGIN")).toBe(true);
+		expect(readable("OTHER_KEY")).toBe(true);
+		expect(readable("GITHUB_LOGIN")).toBe(false);
+		expect(readable("GITHUB_TOKEN")).toBe(false);
+		await open("GITHUB_TOKEN");
+		await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>(".set-open")).find((b) => b.textContent?.includes("Used with"))!.click());
 		expect(container.textContent).toContain("Programs see a stand-in");
 		await act(async () => button(container, "Cancel").click());
-		await act(async () => button(row("GITHUB_LOGIN"), "Replace").click());
-		expect(container.textContent).toContain("Typed only on these sites.");
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
+		await open("GITHUB_LOGIN");
+		await act(async () => button(container, "Replace").click());
+		expect(container.textContent).toContain("Typed only on these sites");
 		expect(container.textContent).not.toContain("never");
 	} finally { await act(async () => root.unmount()); command.mockRestore(); await teardown(); }
 });

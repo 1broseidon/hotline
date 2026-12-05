@@ -41,11 +41,11 @@ async function mount(section: SettingsSection) {
 function buttons() { return [...container.querySelectorAll("button")]; }
 
 describe("settings rail", () => {
-	test("the list has no About or Shortcuts; the dock goes back, opens About by the version, and the shortcuts", async () => {
+	test("About is in the list as well as by the version; the dock goes back, opens About by the version, and the shortcuts", async () => {
 		await mount("general");
 		const names = buttons().map((node) => node.textContent);
 		expect(names).not.toContain("Keyboard shortcuts");
-		expect(names).not.toContain("About Hotline");
+		expect(names).toContain("About");
 		const dock = container.querySelector("footer.settings-dock")!;
 		const [back, about, shortcuts] = [...dock.querySelectorAll("button")] as HTMLButtonElement[];
 		// One pill, three keys: back, the version, the shortcuts' key.
@@ -57,15 +57,16 @@ describe("settings rail", () => {
 		expect(container.querySelectorAll('button[aria-label="Back to the team"]').length).toBe(1);
 		// Tab order: the list, then the dock.
 		const order = buttons();
-		expect(order.indexOf(back!)).toBeGreaterThan(order.findIndex((node) => node.textContent === "Import"));
+		expect(order.indexOf(back!)).toBeGreaterThan(order.findIndex((node) => node.textContent === "About"));
 		await act(async () => { back!.click(); });
 		await act(async () => { about!.click(); });
 		await act(async () => { shortcuts!.click(); });
 		expect(opened).toEqual(["back", "about", "shortcuts"]);
 	});
 
-	test("the open footer item carries aria-current", async () => {
+	test("the open footer item carries aria-current, and About's row in the list does too", async () => {
 		await mount("about");
+		expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("About");
 		const about = container.querySelector('button[aria-label^="About Hotline"]')!;
 		const shortcuts = container.querySelector('button[aria-label="Keyboard shortcuts"]')!;
 		expect(about.getAttribute("aria-current")).toBe("true");

@@ -62,7 +62,7 @@ test("ChatGPT images require a picker selection, Automatic clears it, calls with
 		// Turn by turn offers the acknowledgement, on while it was never set; the switch writes off as false, so it stays off, and on as true.
 		const acknowledge = () => container.querySelector<HTMLInputElement>('[aria-label="Acknowledge while the teammate thinks"]')!;
 		expect(acknowledge().checked).toBe(true);
-		expect(acknowledge().closest("label")!.title).toBe("Covers the wait");
+		expect(acknowledge().title).toBe("Covers the wait");
 		await act(async () => { acknowledge().click(); });
 		expect(calls.at(-1)).toEqual({ cmd: "settings.update", params: { patch: { voice: { acknowledge: false } } } });
 		await act(async () => { root.render(<Blocks options={options} voice={{ acknowledge: false }} onChanged={() => {}} />); });
@@ -111,23 +111,23 @@ test("each call model shows only its own rows: a live model its voice, Turn by t
 		live: [{ front: "grok", credential: "xai-subscription", modelId: "grok-voice-latest", name: "Grok Voice", providerName: "Grok subscription", voices: ["eve", "ara"] }],
 		deviceName: "this computer",
 	};
-	const rows = () => [...container.querySelectorAll(".group-row-title")].map((node) => node.firstChild?.textContent);
+	const rows = () => [...container.querySelectorAll(".set-row-name")].map((node) => node.textContent);
 	const render = (voice: unknown) => act(async () => root.render(<Blocks options={options} voice={voice} onChanged={() => {}} />));
 	try {
 		await render({ front: { provider: "grok", credential: "xai-subscription" } });
-		expect(rows()).toEqual(["Images", "Model", "Voice", "Call assistant"]);
+		expect(rows()).toEqual(["Makes images", "Model", "Voice", "Call assistant"]);
 		expect(container.textContent).toContain("One realtime model");
 		expect(container.textContent).toContain("Eve on Grok subscription");
-		expect(container.querySelector(".group-hint")?.textContent).toBe("Docs ↗");
 
 		for (const provider of ["turn-by-turn", "legacy"]) {
 			await render({ front: { provider }, stt: { provider: "local", model: "parakeet-tdt-0.6b-v3" }, tts: { provider: "ollama", model: "phonon", voice: "Zoey" } });
-			expect(rows()).toEqual(["Images", "Model", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks"]);
+			expect(rows()).toEqual(["Makes images", "Model", "Transcription", "Speech", "Call assistant", "Fill the pause"]);
 			expect(container.textContent).toContain("Your models, turn by turn");
-			expect(container.textContent).toContain("Parakeet · free");
-			expect(container.textContent).toContain("Phonon through Ollama · free");
+			// Where a model runs ends its line, words not a badge.
+			expect(container.textContent).toContain("Parakeet · free · on this computer");
+			expect(container.textContent).toContain("Phonon through Ollama · free · on this computer");
 			expect(container.textContent).toContain("Phonon · Zoey");
-			expect([...container.querySelectorAll(".use-for-tag")].map((node) => node.textContent)).toEqual(["on this computer", "on this computer"]);
+			expect(container.querySelector(".use-for-tag")).toBeNull();
 			expect(container.textContent).not.toMatch(/legacy/i);
 		}
 	} finally {

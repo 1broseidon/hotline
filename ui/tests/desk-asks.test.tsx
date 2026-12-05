@@ -562,10 +562,14 @@ describe("renaming a linked desk in Settings › Desks", () => {
 		try {
 			await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
 			await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-			const titles = () => [...box.querySelectorAll(".group-row-title")].map((one) => one.textContent);
+			const titles = () => [...box.querySelectorAll(".set-row-name")].map((one) => one.textContent);
+			// Rename is one of the row's "…" actions: its one control at rest.
+			const renameFrom = async (name: string) => {
+				await act(async () => box.querySelector<HTMLButtonElement>(`button[aria-label="More for ${name}"]`)!.click());
+				await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((one) => one.textContent === "Rename…")!.click());
+			};
 			expect(titles()).toContain("s223265");
-			const rename = [...box.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Rename…")!;
-			await act(async () => rename.click());
+			await renameFrom("s223265");
 			const field = box.querySelector<HTMLInputElement>('input[aria-label="Name for s223265"]')!;
 			await act(async () => {
 				Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(field, "powerhouse");
@@ -576,10 +580,10 @@ describe("renaming a linked desk in Settings › Desks", () => {
 			expect(sent).toContainEqual({ cmd: "desks.rename", params: { deskId: "server", name: "powerhouse" } });
 			expect(titles()).toContain("powerhouse");
 			// Shield 577-3: the desk's own full name is always somewhere to read.
-			const row = [...box.querySelectorAll(".group-row")].find((one) => one.querySelector(".group-row-title")?.textContent === "powerhouse");
-			expect(row?.querySelector(".group-row-detail")?.textContent?.startsWith("s223265.wholesaleinternet.net · ")).toBe(true);
+			const row = [...box.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "powerhouse");
+			expect(row?.querySelector(".set-row-detail")?.textContent?.startsWith("s223265.wholesaleinternet.net · ")).toBe(true);
 			// A name another desk goes by is refused by the desk, in its words.
-			await act(async () => [...box.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Rename…")!.click());
+			await renameFrom("powerhouse");
 			const again = box.querySelector<HTMLInputElement>('input[aria-label="Name for powerhouse"]')!;
 			await act(async () => {
 				Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(again, "grizzly");

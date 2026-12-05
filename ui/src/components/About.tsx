@@ -4,8 +4,8 @@ import { Group } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { OpenRow, Row, TextKey, Value } from "./settings/Rows";
 
-/** README.md's first sentence. The section is not a reader of that file. */
-const WHAT = "A local-first room for your team of coding agents.";
+/** What Hotline is, in one line: a team of assistants, never a coding tool. */
+const WHAT = "A local-first room for your team of assistants.";
 
 /**
  * What the desk's own hearing is made of, credited as their licences ask

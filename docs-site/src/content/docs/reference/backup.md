@@ -3,7 +3,7 @@ title: Back up and restore
 description: One file of a desk's teammates, conversations and settings, and how to put it back.
 ---
 
-**Settings → Backup → Back up…** saves one `.hotlinebackup` file of this
+**Settings → Backup → Back up** saves one `.hotlinebackup` file of this
 desk: its teammates and their faces, every conversation and thread, the
 inbox, settings, skills, schedules, tool and inbound sources, and the files
 teammates sent, received or keep in their own folders under Hotline. A
@@ -17,7 +17,7 @@ it where you would keep those.
 
 ## Restore
 
-**Settings → Backup → Restore → Choose…** reads the whole file first and
+**Settings → Backup → Restore → Choose** reads the whole file first and
 shows what it holds: where and when it was made, how many teammates,
 conversations and files, and any programs its tool sources start. Nothing
 changes until **Restore and restart**.

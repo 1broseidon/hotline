@@ -136,7 +136,7 @@ export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undef
 	return (
 		<SettingsPage title="Skills" meta={`${available} available${broken > 0 ? ` · ${broken} broken` : ""}`} scope={scope?.desk} onBack={onBack}>
 			<Group title="Folder">
-				<Row title="Your skills folder" detail={<span className="set-mono selectable">{skillsHome ?? STANDARD_FOLDER}</span>} tip={skillsHome ?? STANDARD_FOLDER}>
+				<Row title="Location" detail={<span className="set-mono selectable">{skillsHome ?? STANDARD_FOLDER}</span>} tip={skillsHome ?? STANDARD_FOLDER}>
 					{skillsHome !== null ? (
 						<MoreKey
 							label="Skills folder"

@@ -66,7 +66,7 @@ export function CustomProviderForm({ credential, flat = false, onSaved, onCancel
 						<FormRow label="Name" htmlFor="custom-name">
 							<input id="custom-name" className="field" value={name} onChange={(event) => setName(event.target.value)} placeholder="LM Studio" required />
 						</FormRow>
-						<FormRow label="Base URL" htmlFor="custom-url">
+						<FormRow wide label="Base URL" htmlFor="custom-url">
 							<input id="custom-url" type="url" className="field font-mono text-sm" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="http://localhost:1234/v1" spellCheck={false} autoComplete="off" required />
 						</FormRow>
 						<FormRow label="API">
@@ -76,14 +76,14 @@ export function CustomProviderForm({ credential, flat = false, onSaved, onCancel
 							<Segmented value={useKey ? "key" : "none"} choices={[{ id: "none", name: "No key" }, { id: "key", name: "API key" }]} label="Server key" onChange={(id) => { setUseKey(id === "key"); setSecret(""); }} />
 						</FormRow>
 						{useKey && (
-							<FormRow label="API key" htmlFor="custom-key">
+							<FormRow wide label="API key" htmlFor="custom-key">
 								<input id="custom-key" type="password" className="field font-mono text-sm" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder={credential?.credentialKind === "api_key" ? "Blank keeps the saved key" : "API key"} autoComplete="off" spellCheck={false} />
 								{credential?.credentialKind === "api_key" && <span className="set-hint">New URL needs the key again</span>}
 							</FormRow>
 						)}
 					</Group>
 					<Group title="Models" action={<TextKey disabled={!baseUrl.trim()} onClick={() => void discover()}>Discover</TextKey>}>
-						<FormRow label="Model IDs" htmlFor="custom-models" top>
+						<FormRow wide label="Model IDs" htmlFor="custom-models">
 							<textarea id="custom-models" className="field min-h-32 w-full font-mono text-sm" rows={5} value={models} onChange={(event) => setModels(event.target.value)} placeholder="One model ID per line" spellCheck={false} required />
 							<span className="set-hint" role={discovered === null ? undefined : "status"}>
 								{discovered === null ? "Models must support tools" : discovered === 0 ? "No models found" : `Found ${discovered} models`}

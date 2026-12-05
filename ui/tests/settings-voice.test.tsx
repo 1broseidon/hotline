@@ -137,7 +137,7 @@ test("the models page lists the desk's voice under Speech and Parakeet under Tra
 	expect(tagOf("Parakeet")).toBe("transcription");
 	expect(tagOf("Whisper")).toBe("transcription");
 	const details = [...container.querySelectorAll(".set-row-detail")].map((node) => node.textContent);
-	expect(details).toEqual(["25 European languages · Used for calls", "Speaks English · Used for calls", "99 languages, slower · 1.0 GB"]);
+	expect(details).toEqual(["25 European languages · Used for calls", "Speaks English · Used for calls", "99 languages, slower"]);
 	// Credits wait behind each installed model's "…", with its licence.
 	expect(document.body.textContent).not.toContain("NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0");
 	const licence = await menuItem("More for Parakeet", "Licence");
@@ -181,7 +181,7 @@ test("Providers keeps its accounts, Images and Budgets, and nothing about calls 
 	expect(heading()).toBe("Providers");
 	expect(groupTitles()).toContain("Use and spending");
 	expect(rows()).toContain("OpenAI");
-	expect(rows()).toContain("Makes images");
+	expect(rows()).toContain("Image model");
 	for (const gone of ["Calls", "Transcription", "Speech", "Call assistant", "Fill the pause", "Words to listen for", "Models on the desk", "Voice models"]) {
 		expect(container.textContent).not.toContain(gone);
 	}

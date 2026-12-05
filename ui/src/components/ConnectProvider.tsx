@@ -343,7 +343,7 @@ export function jobsOf(provider: Provider): string | undefined {
 
 /** How a provider is connected, as the add list says it. */
 export function connectionMethod(kind: CredentialKind): string {
-	return kind === "oauth" ? "Sign in" : kind === "local" ? "Server URL" : "API key";
+	return kind === "oauth" ? "Sign in" : kind === "local" ? "Local server" : "API key";
 }
 
 function LocalProviderForm({ busy, flat = false, onSave, onCancel }: { busy: boolean; flat?: boolean; onSave(url: string): void; onCancel(): void }) {
@@ -357,7 +357,7 @@ function LocalProviderForm({ busy, flat = false, onSave, onCancel }: { busy: boo
 				}}
 			>
 				<Group title="Server">
-					<FormRow label="Server URL" htmlFor="ollama-url">
+					<FormRow wide label="Server URL" htmlFor="ollama-url">
 						<input id="ollama-url" type="url" className="field font-mono text-sm" value={url} onChange={(event) => setUrl(event.target.value)} disabled={busy} spellCheck={false} autoComplete="off" />
 					</FormRow>
 				</Group>
@@ -435,7 +435,7 @@ function KeyForm({
 				}}
 			>
 				<Group title="Key" action={provider.doc !== undefined ? <TextKey onClick={() => void openLink(provider.doc ?? "")}>Get a key ↗</TextKey> : undefined}>
-					<FormRow label="API key" htmlFor="key-secret">
+					<FormRow wide label="API key" htmlFor="key-secret">
 						<input ref={field} id="key-secret" type="password" className="field font-mono text-sm" spellCheck={false} autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} />
 					</FormRow>
 				</Group>

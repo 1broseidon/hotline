@@ -39,7 +39,7 @@ function PublicAddressPage({ status, busy, back, where, error, onSave }: { statu
 				}}
 			>
 				<Group title="Address" action={saved ? <TextKey danger disabled={busy} onClick={() => void onSave(null).then(back.onBack)}>Remove</TextKey> : undefined}>
-					<FormRow label="URL" htmlFor="public-address">
+					<FormRow wide label="URL" htmlFor="public-address">
 						<input id="public-address" className="field font-mono text-sm" type="url" inputMode="url" spellCheck={false} placeholder="https://desk.example.com" aria-label="Public address" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
 						<span className="set-hint">{target ? <>Tunnel to <span className="set-mono">{hostOf(target)}</span> · self-signed</> : "Turn on Remote access first"}</span>
 					</FormRow>
@@ -116,7 +116,7 @@ function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; bac
 				}}
 			>
 				<Group title="Relay">
-					<FormRow label="Link" htmlFor="relay-link">
+					<FormRow wide label="Link" htmlFor="relay-link">
 						<input id="relay-link" className="field font-mono text-sm" spellCheck={false} placeholder="hotline://pair?p=…" aria-label="Relay link" value={link} disabled={busy} onChange={(e) => setLink(e.target.value)} />
 						<span className="set-hint">
 							From <span className="set-mono">hotline pair --relay --link</span>
@@ -438,7 +438,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 									glyph={<Glyph state={device.publicKey ? "on" : "warn"} label={device.publicKey ? "Paired" : "Needs re-pair"} />}
 									title={device.name}
 									tag={ROLE_LABELS[device.role].toLowerCase()}
-									detail={device.publicKey ? <>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></> : "Needs re-pair"}
+									detail={device.publicKey ? <>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></> : "Needs re-pair · link it again"}
 									tone={device.publicKey ? undefined : "warn"}
 								>
 									<TextKey danger disabled={busy} onClick={() => setAsking({ kind: "revoke", id: device.id })}>

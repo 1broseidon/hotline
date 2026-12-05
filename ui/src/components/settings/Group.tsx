@@ -26,7 +26,8 @@ export function Group({
 	label,
 	children,
 }: {
-	title: string;
+	/** The group's label on its rule; none for a sub-page's one list, whose title the page already says. */
+	title?: string | undefined;
 	/** How many the list holds, in tabular mono. */
 	count?: number | string | undefined;
 	/** Where this group is kept; said only when it is not where the page is. */
@@ -43,6 +44,7 @@ export function Group({
 	const differs = where !== undefined && where !== page;
 	return (
 		<section className="set-group" aria-label={label ?? title}>
+			{title !== undefined && (
 			<SectionRule
 				level={3}
 				className="set-rule"
@@ -64,6 +66,7 @@ export function Group({
 					) : undefined
 				}
 			/>
+			)}
 			<div className="set-rows">{children}</div>
 		</section>
 	);

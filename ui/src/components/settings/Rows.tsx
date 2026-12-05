@@ -204,6 +204,7 @@ export function SwitchRow({
 	tone,
 	mono,
 	kid,
+	dim = false,
 	checked,
 	label,
 	disabled = false,
@@ -219,7 +220,7 @@ export function SwitchRow({
 }) {
 	return (
 		// biome-ignore lint/a11y/noLabelWithoutControl: the switch inside it (Switch) is its control.
-		<label className="set-row set-choice" data-kid={kid || undefined} data-disabled={disabled || undefined}>
+		<label className="set-row set-choice" data-kid={kid || undefined} data-dim={dim || undefined} data-disabled={disabled || undefined}>
 			{glyph}
 			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
 			<span className="set-end">
@@ -439,10 +440,27 @@ export function Keycap({ children, off = false }: { children: ReactNode; off?: b
 	);
 }
 
-/** A form's row on a sub-page: a mono label in a 120px column, its field filling the rest. */
-export function FormRow({ label, htmlFor, top = false, children }: { label: string; htmlFor?: string | undefined; top?: boolean; children: ReactNode }) {
+/**
+ * A form's row on a sub-page, in the rows' own grammar: its label as a row
+ * title at the left, its control on the right edges; a long field under its
+ * label across the column.
+ */
+export function FormRow({
+	label,
+	htmlFor,
+	wide = false,
+	children,
+}: {
+	label: string;
+	htmlFor?: string | undefined;
+	/** A long field (a URL, a value, a list): it takes the column's width under its label. */
+	wide?: boolean;
+	/** Kept for callers; a wide row's label is always over its field. */
+	top?: boolean;
+	children: ReactNode;
+}) {
 	return (
-		<div className="set-row set-form-row" data-top={top || undefined}>
+		<div className="set-row set-form-row" data-wide={wide || undefined}>
 			{htmlFor === undefined ? (
 				<span className="set-form-label">{label}</span>
 			) : (
@@ -503,9 +521,9 @@ export function RemoveFoot({
 }
 
 /**
- * A row whose words open its page and whose one control is its own (a
- * search provider's switch, a skill's): the fill shows under the row while
- * its words are pointed at.
+ * A row that opens its page and also has one control of its own (a search
+ * provider's switch, an inbound source's): the control, then › in the slot.
+ * Pressing anywhere on the row but the control opens the page.
  */
 export function SplitRow({
 	glyph,
@@ -522,11 +540,13 @@ export function SplitRow({
 }: RowWords & { label?: string | undefined; onOpen(): void; children?: ReactNode }) {
 	return (
 		<div className="set-row set-split" data-dim={dim || undefined}>
+			<button type="button" className="set-split-open" aria-label={label ?? (typeof title === "string" ? title : undefined)} onClick={onOpen} />
 			{glyph}
-			<button type="button" className="set-split-open" aria-label={label} onClick={onOpen}>
-				<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
-			</button>
-			{children !== undefined && children !== null && children !== false && <span className="set-end">{children}</span>}
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
+			<span className="set-end">
+				{children}
+				<ChevronRightIcon className="set-slot" />
+			</span>
 		</div>
 	);
 }

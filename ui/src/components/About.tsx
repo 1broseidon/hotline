@@ -34,6 +34,11 @@ const CREDITS = [
 	{ name: "ptts", role: "Voice engine · Gradium", licence: "MIT or Apache 2.0", url: "https://github.com/gradium-ai/xn-ptts" },
 ];
 
+/** A path in the home folder as "~/…", as Skills writes its folder. */
+function homeShort(path: string): string {
+	return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+}
+
 /**
  * Who this window is, and where it keeps the room. The version and the
  * data directory are facts the shell injected; a browser tab has neither.
@@ -42,7 +47,7 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 	const version = appVersion();
 	const dir = dataDirectory();
 	return (
-		<SettingsPage title="About Hotline" onBack={onBack}>
+		<SettingsPage title="About" onBack={onBack}>
 			<div className="set-block set-about">
 				<HotlineMark className="set-about-mark" width={40} plain />
 				<div className="min-w-0">
@@ -58,7 +63,7 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 						</Row>
 					)}
 					{dir !== "" && (
-						<Row title="Data folder" detail={<span className="set-mono selectable">{dir}</span>} tip={dir}>
+						<Row title="Data folder" detail={<span className="set-mono selectable">{homeShort(dir)}</span>} tip={dir}>
 							<TextKey tip="Show in Finder" onClick={() => void revealPath(dir)}>
 								Reveal
 							</TextKey>

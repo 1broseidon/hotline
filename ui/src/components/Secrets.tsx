@@ -8,7 +8,7 @@ import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
 import { count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
-import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, TextKey, Value } from "./settings/Rows";
+import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, OpenRow, PrimaryButton, RemoveFoot, Row, TextKey, Value } from "./settings/Rows";
 
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
@@ -396,7 +396,7 @@ export function SecretsSection({
 		return (
 			<SettingsPage title={opened.name} back={back} meta={`${kindLine(opened, services)} · ${shortDate(opened.updatedAt)}`} scope={where}>
 				<Group title="Use">
-					{readableWherever(opened) && <Row glyph={<Glyph state="warn" />} title="Readable by its programs" detail="Wherever it is granted" tone="warn" />}
+					{readableWherever(opened) && <Row title="Readable by its programs" detail="Wherever it is granted" />}
 					{opened.kind === "variable" && (
 						<OpenRow title="Used with" value={opened.usedWith === undefined ? "None" : usedWithName(opened.usedWith, services)} onOpen={() => setUsing(opened.name)} />
 					)}
@@ -464,33 +464,25 @@ export function SecretsSection({
 				) : (
 					stored.map((secret) => {
 						const words = {
-							glyph: readableWherever(secret) ? <Glyph state="warn" label="Readable by its programs" /> : undefined,
 							mono: true,
 							title: secret.name,
 							detail: (
 								<>
 									{kindLine(secret, services)} · <span className="set-mono">{shortDate(secret.updatedAt)}</span>
+									{readableWherever(secret) && " · readable"}
 								</>
 							),
 							tip: `${describe(secret, services)} · stored ${shortDate(secret.updatedAt)}${readableWherever(secret) ? ` · ${READABLE}` : ""}`,
 						};
-						return secret.kind === "variable" ? (
-							<OpenRow key={secret.name} {...words} onOpen={() => setOpen(secret.name)} />
-						) : (
-							<SplitRow key={secret.name} {...words} label={`${secret.name} details`} onOpen={() => setOpen(secret.name)}>
-								<Picker
-									updown
-									label={`Use ${secret.name}`}
-									value={secret.use ?? "auto"}
-									placeholder="Automatic"
-									disabled={busy}
-									choices={[
-										{ id: "auto", name: "Automatic" },
-										{ id: "ask", name: "Ask me" },
-									]}
-									onChange={(use) => void changeUse(secret.name, use as SecretUse)}
-								/>
-							</SplitRow>
+						// One shape for every secret: its words, how it is used when that is a choice, and ›.
+						return (
+							<OpenRow
+								key={secret.name}
+								{...words}
+								value={secret.kind === "variable" ? undefined : secret.use === "ask" ? "Ask me" : "Automatic"}
+								label={`${secret.name} details`}
+								onOpen={() => setOpen(secret.name)}
+							/>
 						);
 					})
 				)}
@@ -573,7 +565,7 @@ function VariableForm({
 					/>
 				</FormRow>
 			)}
-			<FormRow label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
+			<FormRow wide label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
 				<input
 					id="secret-value"
 					type="password"
@@ -700,7 +692,7 @@ function LoginForm({
 					/>
 				</FormRow>
 			)}
-			<FormRow label="Sites" htmlFor="login-sites" top>
+			<FormRow wide label="Sites" htmlFor="login-sites">
 				<textarea
 					id="login-sites"
 					className="field min-h-16 w-full font-mono text-sm"

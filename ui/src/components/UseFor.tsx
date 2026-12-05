@@ -70,7 +70,7 @@ export function UseFor({
 	const { write, refusal } = useWrite(onChanged);
 	return (
 		<>
-			<JobRow title="Makes images" detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)} job={options.images}>
+			<JobRow title="Image model" detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)} job={options.images}>
 				<Picker
 					updown
 					value={currentId(options.images)}
@@ -367,7 +367,7 @@ export function ListenForPage({ voice, back, where, onChanged }: { voice: unknow
 				}}
 			>
 				<Group title="Words">
-					<FormRow label="Words" htmlFor="listen-for">
+					<FormRow wide label="Words" htmlFor="listen-for">
 						<input id="listen-for" className="field" spellCheck={false} placeholder="Ophelia, Groq, Kubernetes" aria-label="Words to listen for" value={text} onChange={(event) => setText(event.target.value)} />
 						<span className="set-hint">Names and product words</span>
 					</FormRow>

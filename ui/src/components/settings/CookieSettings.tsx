@@ -67,7 +67,7 @@ export function CookieSourcesGroup() {
 					/>
 				))
 			)}
-			<Footnote>Read only to share cookies</Footnote>
+			<Footnote>Only read when sharing</Footnote>
 			{sources?.blocked.map((line) => (
 				<Footnote key={line}>{line}</Footnote>
 			))}

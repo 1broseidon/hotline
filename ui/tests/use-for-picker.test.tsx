@@ -115,14 +115,14 @@ test("each call model shows only its own rows: a live model its voice, Turn by t
 	const render = (voice: unknown) => act(async () => root.render(<Blocks options={options} voice={voice} onChanged={() => {}} />));
 	try {
 		await render({ front: { provider: "grok", credential: "xai-subscription" } });
-		expect(rows()).toEqual(["Makes images", "Model", "Voice", "Call assistant"]);
+		expect(rows()).toEqual(["Image model", "Model", "Voice", "Call assistant"]);
 		expect(container.textContent).toContain("One realtime model");
 		expect(container.textContent).toContain("Eve on Grok subscription");
 
 		for (const provider of ["turn-by-turn", "legacy"]) {
 			await render({ front: { provider }, stt: { provider: "local", model: "parakeet-tdt-0.6b-v3" }, tts: { provider: "ollama", model: "phonon", voice: "Zoey" } });
-			expect(rows()).toEqual(["Makes images", "Model", "Transcription", "Speech", "Call assistant", "Fill the pause"]);
-			expect(container.textContent).toContain("Your models, turn by turn");
+			expect(rows()).toEqual(["Image model", "Model", "Transcription", "Speech", "Call assistant", "Fill the pause"]);
+			expect(container.textContent).toContain("Listens, answers, then speaks");
 			// Where a model runs ends its line, words not a badge.
 			expect(container.textContent).toContain("Parakeet · free · on this computer");
 			expect(container.textContent).toContain("Phonon through Ollama · free · on this computer");

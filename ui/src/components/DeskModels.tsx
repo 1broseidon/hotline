@@ -157,9 +157,10 @@ export function DeskModels({
 								glyph={moving ? <Glyph state="warn" label="Downloading" /> : undefined}
 								title={model.name}
 								tag={modelKind(model, options).toLowerCase()}
-								detail={model.error ?? (moving ? modelLine(model) : [model.detail, megabytes(model.downloadBytes)].filter((part) => part !== "").join(" · "))}
+								detail={model.error ?? (moving ? modelLine(model) : model.detail)}
 								tone={model.error === undefined ? undefined : "danger"}
 							>
+								{!moving && <span className="set-value set-value-slotted" data-mono="">{megabytes(model.downloadBytes)}</span>}
 								{model.state === "available" && (
 									<TextKey label={`Download ${model.name}, ${megabytes(model.downloadBytes)}`} onClick={() => act("voice.model_install", model.id)}>
 										Download

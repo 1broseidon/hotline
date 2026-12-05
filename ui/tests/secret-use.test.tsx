@@ -22,17 +22,20 @@ test("Settings shows Automatic or Ask me for each key and saves the selected pol
 	}) as typeof wire.command);
 	const container = document.createElement("div"); document.body.append(container);
 	const root = createRoot(container);
-	// A login's or passkey's use is a pull-down on its row: the one control there.
-	const shown = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="Use ${name}"]`)?.querySelector(".picker-label")?.textContent;
+	// Every secret is one row that opens its page; a login's or passkey's use is its row's value, chosen on its page.
+	const row = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${name} details"]`)!;
+	const shown = (name: string) => row(name).querySelector(".set-value")?.textContent ?? null;
 	const pick = async (name: string, label: string) => {
+		await act(async () => { row(name).click(); });
 		await act(async () => { container.querySelector<HTMLButtonElement>(`button[aria-label="Use ${name}"]`)!.click(); });
 		await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b => b.textContent?.includes(label))!.click(); });
+		await act(async () => { container.querySelector<HTMLButtonElement>(".set-back")!.click(); });
 	};
 	try {
 		await act(async () => { root.render(<SecretsSection />); });
 		expect(shown("LOGIN")).toBe("Automatic");
 		expect(shown("KEY")).toBe("Ask me");
-		expect(container.querySelector('[aria-label="Use TOKEN"]')).toBeNull();
+		expect(shown("TOKEN")).toBeNull();
 		await pick("LOGIN", "Ask me");
 		await pick("KEY", "Automatic");
 		expect(commands).toEqual([{ cmd: "secrets.use.set", params: { name: "LOGIN", use: "ask" } }, { cmd: "secrets.use.set", params: { name: "KEY", use: "auto" } }]);
@@ -202,8 +205,8 @@ test("the list and the forms describe what happens, and say readable for Other a
 	const root = createRoot(container);
 	const row = (name: string) => Array.from(container.querySelectorAll(".set-row")).find((node) => node.querySelector(".set-row-name")?.textContent === name)!;
 	const button = (within: Element, label: string) => Array.from(within.querySelectorAll("button")).find((b) => b.textContent === label)!;
-	// Readable is the warn glyph in the row's gutter, and the whole sentence its line's tooltip.
-	const readable = (name: string) => row(name).querySelector('[aria-label="Readable by its programs"]') !== null && (row(name).querySelector(".set-row-detail")?.getAttribute("title") ?? "").includes("Readable by this teammate's programs");
+	// Readable is a word on the row's line, and the whole sentence its tooltip.
+	const readable = (name: string) => (row(name).querySelector(".set-row-detail")?.textContent ?? "").endsWith("· readable") && (row(name).querySelector(".set-row-detail")?.getAttribute("title") ?? "").includes("Readable by this teammate's programs");
 	const open = async (name: string) => act(async () => (row(name).querySelector<HTMLButtonElement>("button.set-split-open") ?? (row(name) as HTMLButtonElement)).click());
 	try {
 		await act(async () => { root.render(<SecretsSection />); });

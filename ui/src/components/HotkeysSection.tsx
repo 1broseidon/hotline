@@ -92,6 +92,13 @@ function HotkeyRow({
 			setNote(null);
 			return;
 		}
+		// Delete while recording turns the shortcut off: the row says so while it listens.
+		if ((press.key === "Backspace" || press.key === "Delete") && !held) {
+			setHotkey(id, "");
+			setRecordingHere(false);
+			setNote(null);
+			return;
+		}
 		const accelerator = hotkeyFromPress(press);
 		if (accelerator === null) {
 			if (!["Control", "Alt", "Shift", "Meta"].includes(press.key)) setNote(HOLD);
@@ -114,17 +121,12 @@ function HotkeyRow({
 		swallowKeyUp.current = true;
 	};
 
-	const message = note ?? refusal;
+	const message = note ?? refusal ?? (recording ? (keys === "" ? "Press the keys" : "Press keys · ⌫ turns off") : undefined);
 	// One line under the name: what went wrong or what to press, else what the keys do.
 	return (
 		<div className="set-row hotkey-row">
-			<RowText title={label} detail={message ?? under} tone={message !== undefined && note === null ? "danger" : undefined} />
+			<RowText title={label} detail={message ?? under} tone={note === null && refusal !== undefined ? "danger" : undefined} />
 			<span className="set-end">
-				{keys !== "" && !recording && (
-					<button type="button" className="set-key hotkey-clear" title="Turn off" aria-label={`Turn off ${label} shortcut`} onClick={() => setHotkey(id, "")}>
-						Clear
-					</button>
-				)}
 				<button
 					type="button"
 					className="control hotkey-key"

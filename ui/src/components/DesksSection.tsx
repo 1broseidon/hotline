@@ -51,8 +51,10 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	const elsewhere = links.filter((link) => !desks.some((desk) => desk.id === link.deskId));
 	// A desk that needs the person (out of reach, unpaired) stands first.
 	const ordered = [...desks].sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)));
-	const away = desks.filter(needsYou).length;
-	const meta = `${count(desks.length, "desk")}${away > 0 ? ` · ${away} unreachable` : ""}`;
+	const away = desks.filter((desk) => desk.kind === "remote" && desk.state === "unreachable").length;
+	const unpaired = desks.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
+	const problems = [away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
+	const meta = problems.length === 2 ? problems.join(" · ") : [count(desks.length, "desk"), ...problems].join(" · ");
 
 	const messages = (link: DeskLink) => (
 		<SwitchRow
@@ -117,7 +119,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 								.filter(Boolean)
 								.join(" · ")}
 							tip={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-							tone={needsYou(desk) ? "warn" : undefined}
+							tone={desk.kind === "remote" && desk.state === "revoked" ? "danger" : needsYou(desk) ? "warn" : undefined}
 						>
 							{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
 						</Row>,
@@ -171,7 +173,7 @@ function glyphOf(desk: Desk): GlyphState {
 		case "connecting":
 			return "warn";
 		case "revoked":
-			return "warn";
+			return "broken";
 		default:
 			return "on";
 	}
@@ -179,7 +181,7 @@ function glyphOf(desk: Desk): GlyphState {
 
 /** Two words for where a desk stands; the whole of it is the row's tooltip. */
 function stateWords(desk: Desk): string {
-	if (desk.kind === "local") return "This window's own";
+	if (desk.kind === "local") return "Local desk";
 	switch (desk.state) {
 		case "connecting":
 			return "Connecting…";

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { Window } from "happy-dom";
 import type { Root } from "react-dom/client";
 import type { Handlers } from "../src/wire";
@@ -148,7 +149,7 @@ function controlsAtRest(row: Element): Element[] {
 	const end = row.querySelector(":scope > .set-end");
 	if (end === null) return [];
 	return [...end.querySelectorAll("button, input, select, textarea, fieldset")].filter(
-		(one) => one.closest(".set-hover, .hotkey-clear") === null && one.parentElement?.closest("fieldset") === null,
+		(one) => one.parentElement?.closest("fieldset") === null,
 	);
 }
 
@@ -164,9 +165,10 @@ async function eachScreen(check: (name: string) => void) {
 		["providers", "budget", ".set-open", "Chat budget"],
 		["tools", "server", ".set-open", "Linear"],
 		["tools", "add", ".set-add", "Add server"],
-		["tools", "search", ".set-split-open", "Exa"],
+		["tools", "search", 'button[aria-label="Exa settings"]'],
 		["skills", "skill", ".set-open", "pdf"],
-		["secrets", "secret", ".set-split-open", "LINEAR_LOGIN"],
+		["secrets", "secret", ".set-open", "LINEAR_LOGIN"],
+		["inbound", "source", 'button[aria-label="hotline repo details"]'],
 		["secrets", "add", ".set-add", "Add a secret"],
 		["computer", "runtime", ".set-open", "Runtime"],
 		["remote", "network", ".set-open", "Network"],
@@ -194,12 +196,15 @@ describe("every page is drawn by the one system", () => {
 		});
 	});
 
-	test("a row holds at most one control at rest", async () => {
+	test("a row holds at most one control at rest, and › besides only when it opens a page", async () => {
 		replaceDesks([LOCAL, SERVER]);
 		setActiveDesk(LOCAL.id);
 		await eachScreen((name) => {
 			for (const row of container.querySelectorAll(".set-row:not([data-confirm])")) {
 				expect(controlsAtRest(row).length, `${name}: ${row.textContent}`).toBeLessThanOrEqual(1);
+				// A › is the row's own: on a row that opens a page, and nowhere else.
+				const slot = row.querySelector(":scope > .set-end > svg.set-slot");
+				if (slot !== null) expect(row.matches("button.set-open, .set-split"), `${name}: ${row.textContent}`).toBe(true);
 			}
 		});
 	});
@@ -284,6 +289,34 @@ describe("the scope is said once per page", () => {
 	});
 });
 
+describe("nothing a person can do is invisible at rest", () => {
+	test("no action shows only under the pointer", () => {
+		const css = readFileSync(new URL("../src/settings.css", import.meta.url), "utf8");
+		expect(css).not.toContain(".set-hover");
+		expect(css).not.toMatch(/:hover[^{]*\{[^}]*opacity:\s*1/);
+	});
+});
+
+describe("glyphs mean one thing each", () => {
+	test("a desk no longer paired is broken, one out of reach waits on you", async () => {
+		const AWAY = { id: "sp-away", name: "beastie.local", kind: "remote" as const, origin: "ws://away", token: "t", state: "unreachable" as const };
+		const GONE = { id: "sp-gone", name: "old-box", kind: "remote" as const, origin: "ws://gone", token: "t", state: "revoked" as const };
+		replaceDesks([LOCAL, SERVER, AWAY, GONE]);
+		await draw(<Settings section="desks" />);
+		const glyph = (name: string) =>
+			[...container.querySelectorAll(".set-row")].find((row) => row.querySelector(".set-row-name")?.textContent === name)?.querySelector(".set-glyph")?.getAttribute("data-state");
+		expect(glyph("old-box")).toBe("broken");
+		expect(glyph("beastie.local")).toBe("warn");
+		expect(glyph("This Mac")).toBe("on");
+	});
+
+	test("an update ready is the accent, never amber", async () => {
+		replaceDesks([LOCAL]);
+		const css = readFileSync(new URL("../src/components/UpdatesSection.tsx", import.meta.url), "utf8");
+		expect(css).toContain('<Glyph state="on" label="Update ready" />');
+	});
+});
+
 describe("adding and editing open a page, never a form mid-page", () => {
 	test("Add provider, Add server and Add a secret each open a page with a way back", async () => {
 		replaceDesks([LOCAL]);
@@ -326,11 +359,11 @@ describe("state that needs the person stands first, on the warn glyph", () => {
 		expect(first.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
 	});
 
-	test("an agent behind leads its list and is the only one offered Update; one up to date says so with no key", async () => {
+	test("an agent behind leads its list on the ready glyph and is the only one offered Update; one up to date says so with no key", async () => {
 		replaceDesks([LOCAL]);
 		await draw(<Settings section="updates" />);
 		const claude = container.querySelector('[aria-label="Claude Code"] .set-row')!;
-		expect(claude.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
+		expect(claude.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("on");
 		expect(claude.querySelector(".set-key")?.textContent).toBe("Update");
 		const codex = container.querySelector('[aria-label="Codex"] .set-row')!;
 		expect(codex.querySelector("button")).toBeNull();

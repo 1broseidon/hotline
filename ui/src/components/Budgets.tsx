@@ -102,11 +102,11 @@ export function BudgetPage({
 				))}
 			</Group>
 			<Group title="Limits">
-				<Row title="Daily limit">
-					<Cap label={`${name} daily limit`} value={limitsOf(budget).dayUsd} unit="per day" onCommit={(dayUsd) => write(budget.kind, { ...limitsOf(budget), dayUsd })} />
+				<Row title="Daily limit" detail="Dollars a day">
+					<Cap label={`${name} daily limit`} value={limitsOf(budget).dayUsd} onCommit={(dayUsd) => write(budget.kind, { ...limitsOf(budget), dayUsd })} />
 				</Row>
-				<Row title="Monthly limit">
-					<Cap label={`${name} monthly limit`} value={limitsOf(budget).monthUsd} unit="per month" onCommit={(monthUsd) => write(budget.kind, { ...limitsOf(budget), monthUsd })} />
+				<Row title="Monthly limit" detail="Dollars a month">
+					<Cap label={`${name} monthly limit`} value={limitsOf(budget).monthUsd} onCommit={(monthUsd) => write(budget.kind, { ...limitsOf(budget), monthUsd })} />
 				</Row>
 				<Footnote>{spending.unavailable === undefined ? "Empty is no limit · 0 is off" : "Some spending unread · totals low"}</Footnote>
 			</Group>
@@ -121,7 +121,7 @@ function shown(amount: number | null): string {
 }
 
 /** A limit typed in, saved on Enter or when you leave it. Empty is no limit; 0 turns paid use off. */
-function Cap({ label, value, unit, onCommit }: { label: string; value: number | null; unit: string; onCommit(usd: number | null): void }) {
+function Cap({ label, value, onCommit }: { label: string; value: number | null; onCommit(usd: number | null): void }) {
 	const [text, setText] = useState(shown(value));
 
 	useEffect(() => {
@@ -139,5 +139,5 @@ function Cap({ label, value, unit, onCommit }: { label: string; value: number | 
 	};
 	useCommitOnLeave(commit);
 
-	return <NumberField decimal prefix="$" label={label} placeholder="None" value={text} width={6} unit={unit} onChange={setText} onCommit={commit} />;
+	return <NumberField decimal prefix="$" label={label} placeholder="None" value={text} width={6} onChange={setText} onCommit={commit} />;
 }

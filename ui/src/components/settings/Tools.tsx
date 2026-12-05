@@ -65,14 +65,50 @@ export function newServerLine(team: readonly TeamMember[]): string | null {
 	return `Also reached unasked via ${namesSaid(reached.map((one) => one.name))}`;
 }
 
-/** How a server signs in, in a word, as its row says it. */
-const AUTH_WORDS: Record<AuthMode, string | undefined> = { none: undefined, oauth: "account", bearer: "token", header: "header token" };
-
 /** A server's line: where it runs and how it signs in, never its command line or its URL. */
 function serverLine(server: McpServer): string {
 	if (server.type === "stdio") return `Command · ${server.command.split("/").pop() ?? server.command}`;
 	if (server.urlNeedsRepair) return "Re-enter its URL";
-	return [hostOf(server.url), AUTH_WORDS[authModeOf(server.auth)]].filter(Boolean).join(" · ");
+	return hostOf(server.url);
+}
+
+/**
+ * Where each signing-in server's sign-in stands, read once as the list
+ * opens (`mcp.auth_status`, as its page reads it): the list's glyphs say
+ * only what the desk said. A server that signs in with nothing has none.
+ */
+function useSignIns(servers: McpServer[]): Record<string, McpOAuthStatus["status"]> {
+	const [states, setStates] = useState<Record<string, McpOAuthStatus["status"]>>({});
+	const ids = servers
+		.filter((one) => one.type === "http" && one.auth.mode !== "none" && !one.urlNeedsRepair)
+		.map((one) => one.id)
+		.join("\n");
+	useEffect(() => {
+		let gone = false;
+		for (const id of ids === "" ? [] : ids.split("\n")) {
+			void wire
+				.command("mcp.auth_status", { serverId: id })
+				.then((status) => !gone && status?.status !== undefined && setStates((was) => ({ ...was, [id]: status.status })))
+				.catch(() => {});
+		}
+		return () => {
+			gone = true;
+		};
+	}, [ids]);
+	return states;
+}
+
+function signInGlyph(state: McpOAuthStatus["status"] | undefined, server: McpServer) {
+	if (state === undefined) return undefined;
+	const words = signInWords(state, server);
+	return <Glyph state={state === "signed_in" ? "on" : state === "failed" ? "broken" : state === "pending" ? "warn" : "off"} label={words} />;
+}
+
+function signInWords(state: McpOAuthStatus["status"] | undefined, server: McpServer): string | undefined {
+	if (state === undefined) return undefined;
+	// A token server's "signed in" is the vault holding its token.
+	if (server.type === "http" && holdsToken(server.auth)) return state === "signed_in" ? "token saved" : "no token";
+	return state === "signed_in" ? "signed in" : state === "pending" ? "signing in" : state === "failed" ? "sign-in failed" : "signed out";
 }
 
 /** A server the person has to see to: its URL needs entering again. */
@@ -107,6 +143,7 @@ export function ToolsSection({
 	const [writing, setWriting] = useState(false);
 	const where = scope?.desk;
 	const web = useWebSearch();
+	const signIns = useSignIns(servers);
 
 	const persist = async (next: McpServer[]): Promise<boolean> => {
 		setWriting(true);
@@ -173,7 +210,7 @@ export function ToolsSection({
 	return (
 		<SettingsPage
 			title="Tools"
-			meta={`${count(servers.length, "server")}${searchesOn === undefined ? "" : ` · ${searchesOn} searches on`}`}
+			meta={`${count(servers.length, "server")}${searchesOn === undefined ? "" : ` · ${count(searchesOn, "search", "searches")} on`}`}
 			scope={where}
 			docs="setup/tools/#web-search"
 			onBack={onBack}
@@ -185,9 +222,9 @@ export function ToolsSection({
 					ordered.map((server) => (
 						<OpenRow
 							key={server.id}
-							glyph={needsYou(server) ? <Glyph state="warn" label="Needs its URL" /> : undefined}
+							glyph={needsYou(server) ? <Glyph state="warn" label="Needs its URL" /> : signInGlyph(signIns[server.id], server)}
 							title={server.name}
-							detail={serverLine(server)}
+							detail={[serverLine(server), signInWords(signIns[server.id], server)].filter(Boolean).join(" · ")}
 							tone={needsYou(server) ? "warn" : undefined}
 							onOpen={() => setOpen(server.id)}
 						/>
@@ -286,8 +323,8 @@ function WebSearchGroup({ web, onOpen }: { web: WebSearch; onOpen(provider: stri
 
 /** What a provider's row says under its name: the instance it searches, or whose key it uses. */
 function providerDetail(provider: WebSearchProviderStatus): string {
-	if (!provider.takesUrl) return provider.hasKey ? "Your key" : "No key";
-	if (provider.url === undefined) return "Your own instance";
+	if (!provider.takesUrl) return provider.hasKey ? "Your key" : "Works without a key";
+	if (provider.url === undefined) return "Needs its URL";
 	return hostOf(provider.url);
 }
 
@@ -337,7 +374,7 @@ function WebSearchPage({ provider, web, back, where }: { provider: WebSearchProv
 			>
 				<Group title={takesUrl ? "Instance" : "Key"} action={provider.hasKey ? <TextKey danger disabled={busy} onClick={() => void apply(() => wire.command("websearch.set_key", { provider: provider.provider }))}>Remove key</TextKey> : undefined}>
 					{takesUrl && (
-						<FormRow label="URL" htmlFor={`${provider.provider}-url`}>
+						<FormRow wide label="URL" htmlFor={`${provider.provider}-url`}>
 							<input
 								id={`${provider.provider}-url`}
 								className="field font-mono text-sm"
@@ -639,7 +676,7 @@ function ServerForm({
 					<input id="tool-name" ref={nameField} className="field" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
 				</FormRow>
 				{draft.kind === "stdio" ? (
-					<FormRow label="Command" htmlFor="tool-command">
+					<FormRow wide label="Command" htmlFor="tool-command">
 						<input
 							id="tool-command"
 							readOnly={keepLaunch}
@@ -651,7 +688,7 @@ function ServerForm({
 						/>
 					</FormRow>
 				) : (
-					<FormRow label="URL" htmlFor="tool-url">
+					<FormRow wide label="URL" htmlFor="tool-url">
 						<input
 							id="tool-url"
 							className="field font-mono text-sm"
@@ -680,7 +717,7 @@ function ServerForm({
 					</Row>
 				)}
 				{draft.kind === "stdio" && !keepLaunch && (
-					<FormRow label="Environment" htmlFor="tool-environment" top>
+					<FormRow wide label="Environment" htmlFor="tool-environment">
 						<textarea
 							id="tool-environment"
 							aria-label="Environment variables"

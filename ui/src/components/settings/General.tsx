@@ -205,16 +205,16 @@ export function GeneralSection({
 				)}
 			</Group>
 			<Group title="Conversations" where={scope?.desk}>
-				<Row title="New chapter after" htmlFor="setting-idle">
-					<NumberField id="setting-idle" value={hours} min={MIN_IDLE_HOURS} max={MAX_IDLE_HOURS} placeholder={String(DEFAULT_IDLE_HOURS)} unit="quiet hours" onChange={commitHours} />
+				<Row title="New chapter after" detail="Hours of quiet" htmlFor="setting-idle">
+					<NumberField id="setting-idle" value={hours} min={MIN_IDLE_HOURS} max={MAX_IDLE_HOURS} placeholder={String(DEFAULT_IDLE_HOURS)} onChange={commitHours} />
 				</Row>
 				{/* A message between teammates that has closed is removed this many days after it closed. */}
-				<Row title="Keep closed messages" htmlFor="setting-keep-days">
-					<NumberField id="setting-keep-days" value={days} min={MIN_KEEP_DAYS} max={MAX_KEEP_DAYS} placeholder={String(DEFAULT_KEEP_DAYS)} unit="days" onChange={commitDays} />
+				<Row title="Keep closed messages" detail="Days after they close" htmlFor="setting-keep-days">
+					<NumberField id="setting-keep-days" value={days} min={MIN_KEEP_DAYS} max={MAX_KEEP_DAYS} placeholder={String(DEFAULT_KEEP_DAYS)} onChange={commitDays} />
 				</Row>
 				{/* A teammate that begins this many quiet turns in an hour is paused with a card: to the person, times it works without them. */}
-				<Row title="Pause after quiet turns" htmlFor="setting-quiet-turns">
-					<NumberField id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} placeholder={String(DEFAULT_QUIET_TURNS)} unit="per hour" onChange={commitTurns} />
+				<Row title="Pause a teammate after" detail="Turns an hour without you" htmlFor="setting-quiet-turns">
+					<NumberField id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} placeholder={String(DEFAULT_QUIET_TURNS)} onChange={commitTurns} />
 				</Row>
 				{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. */}
 				<SwitchRow title="Link previews" checked={linkPreviews} switchTip="Cards, pictures, icons" onChange={onLinkPreviews} />

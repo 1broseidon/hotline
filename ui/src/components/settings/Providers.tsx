@@ -156,12 +156,12 @@ export function ProvidersSection({
 		return (
 			<SettingsPage title="Add provider" back={{ label: "Providers", onBack: () => setChoosing(false) }} meta={count(addable.length, "provider")} scope={where}>
 				{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
-				<Group title="Providers" count={addable.length}>
+				<Group label="Providers">
 					{addable.map((provider) => (
 						<OpenRow
 							key={provider.id}
 							title={provider.name}
-							detail={jobsOf(provider) ?? provider.credentialKinds.map(connectionMethod).join(" or ")}
+							detail={[jobsOf(provider), provider.credentialKinds.map(connectionMethod).join(" or ")].filter(Boolean).join(" · ")}
 							onOpen={() => begin(provider)}
 						/>
 					))}
@@ -222,7 +222,17 @@ export function ProvidersSection({
 								glyph={<Glyph state={one.credential.revoked ? "off" : "on"} label={one.credential.revoked ? "Disconnected" : "Connected"} />}
 								dim={one.credential.revoked}
 								title={titleOf(one)}
-								detail={one.credential.revoked ? "Disconnected" : [howOf(one.credential), modelsShownText(enabledModels[one.credential.providerId]), ...jobs].join(" · ")}
+								detail={
+									one.credential.revoked ? (
+										"Disconnected"
+									) : (
+										<>
+											{hostShown(one.credential) ? <span className="set-mono">{howOf(one.credential)}</span> : howOf(one.credential)}
+											{[modelsShownText(enabledModels[one.credential.providerId]), ...jobs].map((part) => ` · ${part}`).join("")}
+										</>
+									)
+								}
+								tip={one.credential.revoked ? undefined : [howOf(one.credential), modelsShownText(enabledModels[one.credential.providerId]), ...jobs].join(" · ")}
 								onOpen={() => setOpen(one.credential.id)}
 							/>
 						);
@@ -239,6 +249,11 @@ export function ProvidersSection({
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);
+}
+
+/** Whether a connection's line leads with a host, which is set in mono. */
+function hostShown(credential: Credential): boolean {
+	return credential.credentialKind === "local" && !credential.custom && Boolean(credential.baseUrl);
 }
 
 /** How a connection is made, in a word or two: a host, never a URL. */
@@ -479,7 +494,7 @@ function ProviderPage({
 					}}
 				>
 					<Group title="Model">
-						<FormRow label="Model ID" htmlFor="manual-model-id">
+						<FormRow wide label="Model ID" htmlFor="manual-model-id">
 							<input
 								id="manual-model-id"
 								className="field font-mono text-sm"
@@ -516,7 +531,28 @@ function ProviderPage({
 					{ kind: "item" as const, id: "off", text: "Turn all off", disabled: busy || visible.every((model) => !on.has(model.id)), onSelect: () => flipAll(visible.map((model) => model.id), false) },
 				]
 			: []),
+		// A model added by its id is taken away from the same menu, asked again on its row.
+		...(!custom ? manual.map((model) => ({ kind: "item" as const, id: `remove-${model.id}`, text: `Remove ${model.id}…`, danger: true, disabled: busy, onSelect: () => setRemoving(model.id) })) : []),
 	];
+	const modelRow = (model: CatalogModel, control: boolean) =>
+		removing === model.id ? (
+			<ConfirmRow key={model.id} question={`Remove ${model.id}?`} act="Remove" busy={busy} onCancel={() => setRemoving(null)} onAct={() => void removeManualModel(model.id)} />
+		) : control ? (
+			<SwitchRow
+				key={model.id}
+				dim={!on.has(model.id)}
+				title={model.name}
+				tag={model.manual && modelLine(model) !== ADDED ? "added" : undefined}
+				detail={modelLine(model) === ADDED ? ADDED : <span className="set-mono">{modelLine(model)}</span>}
+				tip={modelLine(model)}
+				label={model.name}
+				checked={on.has(model.id)}
+				disabled={busy}
+				onChange={(value) => flip(model.id, value)}
+			/>
+		) : (
+			<Row key={model.id} title={model.name} tag={modelLine(model) !== ADDED ? "added" : undefined} detail={modelLine(model) === ADDED ? ADDED : <span className="set-mono">{modelLine(model)}</span>} tip={modelLine(model)} />
+		);
 	return (
 		<SettingsPage
 			title={name}
@@ -584,44 +620,9 @@ function ProviderPage({
 							/>
 						</div>
 					)}
-					{some &&
-						visible.map((model) => (
-							<SwitchRow
-								key={model.id}
-								title={model.name}
-								tag={model.manual ? "added" : undefined}
-								detail={<span className="set-mono">{modelLine(model)}</span>}
-								tip={modelLine(model)}
-								label={model.name}
-								checked={on.has(model.id)}
-								disabled={busy}
-								onChange={(value) => flip(model.id, value)}
-							/>
-						))}
+					{some ? visible.map((model) => modelRow(model, true)) : manual.map((model) => modelRow(model, false))}
+					{!custom && <AddRow label="Add model ID" disabled={busy || catalog === null} onAdd={() => setAdding(true)} />}
 					{notice !== null && <Footnote tone="accent">{notice}</Footnote>}
-				</Group>
-			)}
-			{!credential.revoked && !custom && (
-				<Group title="Added by you" count={manual.length}>
-					{manual.map((model) =>
-						removing === model.id ? (
-							<ConfirmRow
-								key={model.id}
-								question={`Remove ${model.id}?`}
-								act="Remove"
-								busy={busy}
-								onCancel={() => setRemoving(null)}
-								onAct={() => void removeManualModel(model.id)}
-							/>
-						) : (
-							<Row key={model.id} mono title={model.id}>
-								<TextKey danger disabled={busy} label={`Remove manual model ${model.id}`} onClick={() => setRemoving(model.id)}>
-									Remove
-								</TextKey>
-							</Row>
-						),
-					)}
-					<AddRow label="Add model ID" disabled={busy || catalog === null} onAdd={() => setAdding(true)} />
 				</Group>
 			)}
 			{credential.revoked && notice !== null && <Footnote>{notice}</Footnote>}
@@ -641,11 +642,14 @@ function ProviderPage({
 /** A model's line: its id when its name is another, then its limits; added by you when that is all there is. */
 function modelLine(model: CatalogModel): string {
 	const parts = [model.name !== model.id ? model.id : "", tokensText(model)].filter((part) => part !== "");
-	return parts.length > 0 ? parts.join(" · ") : "Added by you";
+	return parts.length > 0 ? parts.join(" · ") : ADDED;
 }
+
+/** What a model added by its id says when nothing else is known of it. */
+const ADDED = "Added by you";
 
 /** A model's limits in a few characters: "1M · 128K". */
 function tokensText(model: CatalogModel): string {
 	const short = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : String(n));
-	return [model.contextLimit ? short(model.contextLimit) : null, model.outputLimit ? short(model.outputLimit) : null].filter(Boolean).join(" · ");
+	return [model.contextLimit ? `${short(model.contextLimit)} in` : null, model.outputLimit ? `${short(model.outputLimit)} out` : null].filter(Boolean).join(" · ");
 }

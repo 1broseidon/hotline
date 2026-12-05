@@ -8,6 +8,7 @@ import { installedSummary, megabytes, modelKind } from "../../voice/deskModels";
 import { wire } from "../../wire";
 import { DeskModels, useDeskModels } from "../DeskModels";
 import { CallSettings, ListenForPage } from "../UseFor";
+import { count } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
 import { OpenRow } from "./Rows";
@@ -72,7 +73,7 @@ export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefi
 	return (
 		<SettingsPage
 			title="Voice"
-			meta={kind === null ? undefined : `${KIND_WORDS[kind]}${desk.models !== null ? ` · ${installed.length} on the desk` : ""}`}
+			meta={kind === null ? undefined : `${KIND_WORDS[kind]}${desk.models !== null ? ` · ${count(installed.length, "voice model")}` : ""}`}
 			scope={where}
 			docs="use/voice/#set-up-calls"
 			onBack={onBack}
@@ -92,7 +93,8 @@ export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefi
 				))}
 				<OpenRow
 					title={installed.length === 0 ? "Download a model" : "All models"}
-					detail={desk.models === null ? undefined : "Free, run on the desk"}
+					detail={desk.models === null ? undefined : "Free to download"}
+					value={desk.models === null ? undefined : count(desk.models.length, "model")}
 					onOpen={() => setOpen("models")}
 				/>
 			</Group>

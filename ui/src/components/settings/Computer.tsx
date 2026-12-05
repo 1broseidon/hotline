@@ -271,17 +271,17 @@ export function ComputerSection({
 				<OpenRow
 					glyph={blocked ? <Glyph state="warn" label="No runtime ready" /> : undefined}
 					title="Runtime"
-					detail={chosen === "" ? "Automatic · wakes desktops" : "Wakes teammate desktops"}
+					detail={chosen === "" ? "Automatic · starts computers" : "Starts teammate computers"}
 					tone={blocked ? "warn" : undefined}
 					value={runsOn}
 					label={`Runtime: ${runsOn}`}
 					onOpen={() => setChoosing(true)}
 				/>
-				<Row title="Image" detail="The desktop's system">
+				<Row title="Image" detail="The computer's system">
 					<Picker updown value={pickedRelease} choices={releaseChoices} placeholder="Newest" label="Release" onChange={pickRelease} />
 				</Row>
 				{pickedRelease === CUSTOM_IMAGE && (
-					<FormRow label="Custom image" htmlFor="setting-computer-image">
+					<FormRow wide label="Custom image" htmlFor="setting-computer-image">
 						<input
 							id="setting-computer-image"
 							aria-label="Desktop image"
@@ -302,7 +302,7 @@ export function ComputerSection({
 						/>
 					</FormRow>
 				)}
-				<Row title="Newest release" detail={checkedWords} tone={releases?.error !== undefined ? "danger" : undefined}>
+				<Row title="Releases" detail={checkedWords} tone={releases?.error !== undefined ? "danger" : undefined}>
 					{releases?.newest !== undefined && <Value mono>{releases.newest}</Value>}
 					<TextKey disabled={checking} onClick={() => void checkReleases()}>
 						{checking ? "Checking…" : "Check now"}

@@ -205,7 +205,7 @@ export function speechLine(job: CapabilityJob): string {
  * this computer"); none for a model reached over the network.
  */
 export function whereTag(job: CapabilityJob, deviceName: string | undefined): string | undefined {
-	return runsOn(job)?.provider?.onDevice === true ? `on ${deviceName ?? "the desk"}` : undefined;
+	return runsOn(job)?.provider?.onDevice === true && deviceName !== undefined ? `on ${deviceName}` : undefined;
 }
 
 /** The thinking levels of the model the owner picked; none for Automatic, which stores no level. */
@@ -443,7 +443,7 @@ export function callRows(kind: CallKind): string[] {
 /** What the Model row says of each choice; how each is interrupted is in the docs (use/voice). */
 export const CALL_WORDS: Record<CallKind, { detail: string }> = {
 	live: { detail: "One realtime model" },
-	"turn-by-turn": { detail: "Your models, turn by turn" },
+	"turn-by-turn": { detail: "Listens, answers, then speaks" },
 	off: { detail: "No calls" },
 };
 

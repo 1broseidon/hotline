@@ -136,13 +136,13 @@ export function UpdatesSection({ scope, onBack }: { scope?: Scope; onBack?: (() 
 					where={scope?.computer}
 					action={
 						<TextKey disabled={phase === "checking"} onClick={checkAll}>
-							{phase === "checking" ? "Checking…" : "Check now"}
+							{phase === "checking" ? "Checking…" : "Check all"}
 						</TextKey>
 					}
 				>
 					{available && (
 						<section className="set-callout set-update" aria-label={`Hotline ${available.version}`}>
-							<Row glyph={<Glyph state="warn" label="Update ready" />} title={`Hotline ${available.version}`} detail={updateLine}>
+							<Row glyph={<Glyph state="on" label="Update ready" />} title={`Hotline ${available.version}`} detail={updateLine}>
 								{(downloading || waiting) && <TextKey onClick={() => void cancelUpdate().catch((error) => setError(refusal("Couldn't cancel", error)))}>Cancel</TextKey>}
 								{ready ? (
 									<PrimaryButton disabled={pending || !!status?.disabledReason} onClick={() => void run("Update failed", restartUpdate)}>
@@ -309,7 +309,7 @@ export function HarnessSection({
 					return (
 						<section key={harness.backendId} className="set-unit" aria-label={harness.name}>
 							<Row
-								glyph={behind(harness) ? <Glyph state={harness.state === "failed" ? "broken" : "warn"} label={harnessValue(harness)} /> : undefined}
+								glyph={behind(harness) ? <Glyph state={harness.state === "failed" ? "broken" : "on"} label={harnessValue(harness)} /> : undefined}
 								title={harness.name}
 								detail={
 									<>

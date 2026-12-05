@@ -88,11 +88,12 @@ const open = (name: string) => act(async () => row(name).querySelector<HTMLButto
 
 test("SearXNG is listed with no instance and offers Set up in place of a switch", async () => {
 	await show();
-	expect(row("SearXNG").querySelector(".set-row-detail")?.textContent).toBe("Your own instance");
+	expect(row("SearXNG").querySelector(".set-row-detail")?.textContent).toBe("Needs its URL");
 	expect(searxngSwitch()).toBeNull();
 	expect(button(row("SearXNG"), "Set up")).toBeDefined();
-	// A hosted row is its switch alone; its key is on its page, which has no URL.
-	expect(row("Exa").querySelector(".set-row-detail")?.textContent).toBe("No key");
+	// A hosted row is its switch and ›; its key is on its page, which has no URL.
+	expect(row("Exa").querySelector(".set-row-detail")?.textContent).toBe("Works without a key");
+	expect(row("Exa").querySelector(".set-end > svg.set-slot")).not.toBeNull();
 	expect(row("Exa").querySelectorAll("button:not(.set-split-open), input").length).toBe(1);
 	await open("Exa");
 	expect(container.querySelector("#exa-key")).not.toBeNull();

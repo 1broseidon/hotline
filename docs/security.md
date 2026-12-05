@@ -2711,8 +2711,15 @@ switch.
   seat it already holds on the other desk, under that desk's own check. A
   linked desk can never turn this desk's side on: it can only ask, and the
   person here answers (`nothing_a_linked_desk_sends_turns_this_side_on`).
-  It can make this side go off, one way only: its person's no to this
-  desk's own open ask turns this side back off (below, A no).
+  **A linked desk can make this side go off at any time, and never on.**
+  Its honest way is its person's no to this desk's own open ask (below, A
+  no); a hostile desk can do as much by saying `asked` then `declined`
+  whenever this desk has an ask open there, and again each time the person
+  here turns this side on and asks again, and it can always stop the link
+  outright with its own switch. Going off costs this desk only that link's
+  traffic: what waits to go there closes, a fetch from it stops and lets go
+  of what came. A desk this one has not asked cannot move this side by what
+  it says (`a_desk_never_asked_cannot_turn_this_side_off_by_saying_asked_then_declined`).
 - **What off guarantees, out:** every delivery this desk sends over a link
   passes `Room::deliver_over` (`session/links/comms.rs`), which returns
   `CallError::Off` without sending while either side is off. The roster it
@@ -2790,6 +2797,9 @@ switch.
     served, or its roster's teammates read while the side is off; cannot
     learn more than this desk's side (one of four words), which this desk
     tells it so it stops sending;
+  - *can* make this side go off at any time while an ask of this desk's is
+    open there (`asked`, then `declined`), never on; it gains nothing by it
+    that its own switch does not already give it;
   - *can* lie about its own side: saying `on` when it is not only lets it
     ask (bounded above) and makes this desk send it what it would send a
     desk whose side is on, which its own door then decides on, exactly as
@@ -2797,14 +2807,19 @@ switch.
   - A companion phone cannot set a side or answer an ask on any desk; an
     owner seat can, on the desk it is seated on, which is the person's own
     authority there.
-- **A no:** when the asked desk answers this desk's ask `declined`, or its
-  side moves from `asked` to `declined`, the asking desk turns its own side
+- **A no:** when the asked desk's side moves to `declined` while this
+  desk's ask is open there (`ask_open`: that desk answered the ask `asked`,
+  and has said no other side since), the asking desk turns its own side
   back off (`declined_there`), so neither switch claims a link that carries
   nothing. That is the one way a linked desk's word moves this side, and
-  only off. The person can always turn it on again: within that desk's day
-  it is on and not live, and nothing is asked; a `declined` already
-  standing, or heard before that desk went away, never turns it off again
-  (`a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_asking_nothing`).
+  only off. The person can always turn it on again: while that desk says
+  `declined` (its day) it is on and not live, and the ask waits, kept and
+  unsent; a `declined` already standing, heard before that desk went away
+  or after this desk restarted, never turns it off again
+  (`a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_asking_nothing`,
+  `a_standing_no_holds_the_ask_until_its_day_ends_and_then_it_goes_by_itself`).
+  When the day is over that desk's side reads `off`, and the waiting ask
+  goes by itself, once.
   Turning a side on by hand while an ask is open is the card's Allow and
   asks nothing back (`turning_on_by_hand_while_asked_is_allow_and_asks_nothing_back`).
 - **Phones:** no phone shows the ask or a switch for it, and an ask sends

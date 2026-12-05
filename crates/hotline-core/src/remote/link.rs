@@ -164,6 +164,7 @@ impl Remote {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                ask_open: false,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -217,6 +218,7 @@ impl Remote {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                ask_open: false,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))

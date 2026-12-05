@@ -989,14 +989,18 @@ in a stage after text).
     down. Turning a side off asks nobody. The asking desk shows "Waiting on
     grizzly" (its switch on, in the pending look: on here, not live, never
     the accent, which is for both sides on), then both sides on, or, on a
-    no (the answer to its ask, or that desk's side moving from `asked` to
-    `declined`), turns its own side back off and says "grizzly declined":
-    nothing was crossing either way, and a switch left on would say
-    otherwise. The person here can always turn it on again: while that
-    desk still says `declined` (its day) it is on in the pending look, says
-    "grizzly declined", and asks nothing, as that desk would only answer
-    with the no; a no already standing never turns it off again. A linked
-    desk's word can turn this side off this way, and never on. The asked desk's row
+    no (that desk's side moving to `declined` while this desk's ask is
+    open there: `ask_open`, set when it answered the ask `asked`), turns its
+    own side back off and says "grizzly declined": nothing was crossing
+    either way, and a switch left on would say otherwise. The person here
+    can always turn it on again: while that desk still says `declined` (its
+    day) it is on in the pending look and says "grizzly declined", and its
+    ask waits, kept and unsent, as that desk would only answer with the no;
+    when the day is over that side reads `off` and the ask goes by itself.
+    A no already standing (heard before that desk went away, or after this
+    desk restarted) never turns it off again, and a desk never asked cannot
+    turn it off by what it says. A linked desk can make this side go off at
+    any time (with a no to an open ask, or its own switch), and never on. The asked desk's row
     answers the ask in place, Allow or Deny, as its card does: with no
     conversation open the row is the one place it shows.
   - *Both sides from one window.* A window that holds an owner seat on the

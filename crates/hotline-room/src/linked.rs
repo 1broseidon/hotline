@@ -98,10 +98,17 @@ pub struct Record {
     /// asked again for [`ASK_AGAIN_AFTER_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declined_at: Option<i64>,
-    /// The person here turned this side on, and the ask for the other side
-    /// is still to be sent or answered.
+    /// The person here turned this side on while the other side was not,
+    /// and this desk's ask for it is still to go: sent once the channel is
+    /// up and that side is neither on nor still on its day after a no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asking: bool,
+    /// This desk's ask is open there: the other desk answered it `asked`,
+    /// and its side has said nothing else since. Only while it is does a
+    /// `declined` from that desk turn this side back off, so a desk never
+    /// asked cannot move this side by what it says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_open: bool,
 }
 
 /// How long a desk whose person said no to a linked desk's ask answers that
@@ -834,6 +841,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                ask_open: false,
             },
         )
         .unwrap();
@@ -881,6 +889,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                ask_open: false,
             },
         )
         .unwrap();
@@ -967,6 +976,7 @@ mod tests {
                 asked_at: None,
                 declined_at: None,
                 asking: false,
+                ask_open: false,
             },
         )
         .unwrap();

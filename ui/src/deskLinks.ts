@@ -254,9 +254,10 @@ export function linkComms(link: DeskLink, theirs: boolean | undefined, here: str
 		if (link.theirSide === "declined") return row(false, `${link.name} declined`, { tone: "danger" });
 		return row(false, "Nothing in or out");
 	}
-	if (link.asking || link.theirSide === "asked") return row(true, `Waiting on ${link.name}`, { pending: true });
-	// On again by the person after a no: on here, not live, and the no still stands there for its day.
+	// On again by the person after a no: on here, not live, and the no still stands there for its day
+	// (this desk's ask waits it out, and goes by itself once it is over).
 	if (link.theirSide === "declined") return row(true, `${link.name} declined`, { pending: true, tone: "danger" });
+	if (link.asking || link.theirSide === "asked") return row(true, `Waiting on ${link.name}`, { pending: true });
 	if (link.theirSide === "off") return row(true, `Off on ${link.name}`, { pending: true });
 	return row(true);
 }

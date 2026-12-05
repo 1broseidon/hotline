@@ -219,15 +219,20 @@ impl Room {
         let comms = comms.filter(|_| features.iter().any(|said| said == linked::COMMS));
         let opened = self.links.roster(desk_id).is_none();
         // Its person said no to this desk's open ask, just now: this side
-        // goes back off (`links/comms.rs`, `declined_there`). Only the move
-        // from `asked`, so a no already standing never turns off a side the
-        // person here turned on since.
-        let said_no = self.links.theirs(desk_id) == Some(LinkSide::Asked)
-            && comms == Some(LinkSide::Declined)
-            && !record.paused;
+        // goes back off (`links/comms.rs`, `declined_there`). Only while this
+        // desk's ask is open there (`ask_open`, set when that desk answered
+        // it `asked`), so a desk never asked cannot turn this side off by
+        // what it says, and a no already standing never turns off a side the
+        // person here turned on since. Any other side settles the ask.
+        let said_no = record.ask_open && comms == Some(LinkSide::Declined) && !record.paused;
         if said_no && let Some(room) = self.this() {
             let desk_id = desk_id.to_string();
             tokio::spawn(async move { room.declined_there(&desk_id).await });
+        }
+        if record.ask_open && comms != Some(LinkSide::Asked) {
+            linked::update(&self.log, desk_id, |record| {
+                std::mem::replace(&mut record.ask_open, false)
+            })?;
         }
         if record.paused {
             let moved = self.links.set_roster(desk_id, Vec::new(), features, comms);

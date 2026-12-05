@@ -824,11 +824,12 @@ async fn a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_aski
     settle().await;
     watched.laptop_sent();
 
-    // On again by the person: on, not asking, and it stays on.
+    // On again by the person: on, its ask waiting out that desk's day
+    // unsent, and it stays on.
     laptop.take_messages(GRIZZLY, true, false).await.unwrap();
     settle().await;
     let on_again = record(&laptop, GRIZZLY);
-    assert!(!on_again.paused && !on_again.asking, "{on_again:?}");
+    assert!(!on_again.paused && on_again.asking, "{on_again:?}");
     assert!(
         !watched
             .laptop_sent()
@@ -951,4 +952,86 @@ async fn turning_on_by_hand_while_asked_is_allow_and_asks_nothing_back() {
             .iter()
             .any(|frame| frame == "ask_comms")
     );
+}
+
+/// Shield's second pass, S1 inverted: with both sides on and no ask of this
+/// desk's open there, a linked desk saying `asked` and then `declined` moves
+/// nothing here, however often it says it. Only a no to this desk's own
+/// open ask turns this side off.
+#[tokio::test]
+async fn a_desk_never_asked_cannot_turn_this_side_off_by_saying_asked_then_declined() {
+    let (laptop, grizzly) = pair("comms-never-asked");
+    let features: Vec<String> = linked::FEATURES.iter().map(ToString::to_string).collect();
+    for _ in 0..3 {
+        for side in [LinkSide::On, LinkSide::Asked, LinkSide::Declined] {
+            laptop
+                .federation_roster(GRIZZLY, Vec::new(), features.clone(), Some(side))
+                .unwrap();
+        }
+        settle().await;
+        let after = record(&laptop, GRIZZLY);
+        assert!(!after.paused && !after.ask_open, "{after:?}");
+    }
+    drop(grizzly);
+}
+
+/// Shield's second pass, S2 inverted, and S3: this desk restarted inside the
+/// other desk's day after a no, so it holds no side for it. The person turns
+/// this side on; the roster that opens the channel says `declined`, the ask
+/// waits, unsent and kept, and this side stays on. When that desk's day is
+/// over its side reads `off`, and the ask goes by itself, raising the card.
+#[tokio::test]
+async fn a_standing_no_holds_the_ask_until_its_day_ends_and_then_it_goes_by_itself() {
+    let (laptop, grizzly) = pair("comms-standing-no");
+    linked::update(&grizzly.log, LAPTOP, |record| {
+        record.paused = true;
+        record.declined_at = Some(now_ms() - 60 * 60 * 1000);
+        true
+    })
+    .unwrap();
+    assert_eq!(laptop.links.theirs(GRIZZLY), None);
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    assert!(record(&laptop, GRIZZLY).asking);
+    let watched = Watched::open(&laptop, &grizzly);
+    until("the laptop heard the no still stands", || {
+        laptop.links.theirs(GRIZZLY) == Some(LinkSide::Declined)
+    })
+    .await;
+    laptop.forward_to(GRIZZLY);
+    settle().await;
+    let held = record(&laptop, GRIZZLY);
+    assert!(!held.paused && held.asking, "{held:?}");
+    assert!(
+        !watched
+            .laptop_sent()
+            .iter()
+            .any(|frame| frame == "ask_comms"),
+        "nothing is asked while the no stands"
+    );
+    assert_eq!(record(&grizzly, LAPTOP).asked_at, None);
+
+    // The day ends there: its side reads `off` at its next look.
+    linked::update(&grizzly.log, LAPTOP, |record| {
+        record.declined_at = Some(now_ms() - linked::ASK_AGAIN_AFTER_MS - 1);
+        true
+    })
+    .unwrap();
+    grizzly.links.nudge(LAPTOP);
+    until("grizzly's card is up", || {
+        record(&grizzly, LAPTOP).asked_at.is_some()
+    })
+    .await;
+    assert!(
+        watched
+            .laptop_sent()
+            .iter()
+            .any(|frame| frame == "ask_comms")
+    );
+    until("the ask is open there", || {
+        let now = record(&laptop, GRIZZLY);
+        !now.asking && now.ask_open
+    })
+    .await;
+    assert!(!record(&laptop, GRIZZLY).paused);
 }

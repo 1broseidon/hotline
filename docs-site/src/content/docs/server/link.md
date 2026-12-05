@@ -61,7 +61,8 @@ same **Allow** and **Deny**. Your switch shows on but grey, not in your
 accent colour, with **Waiting on grizzly**, until they answer. Allowed, both
 sides are on. Denied, your side turns back off and the row says **grizzly
 declined**; that desk can't be asked again for a day. You can still turn
-your side on: it stays grey until the other desk turns its side on. Turning
+your side on: it stays grey, and once that day is over your desk asks again
+by itself. Turning
 a side off never asks anyone.
 
 A desk running a Hotline from before this switch is never asked. Your side

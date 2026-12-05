@@ -44,6 +44,8 @@ test("a link's row says where each side stands in at most five words, and draws 
 	expect(words(link({ takesMessages: false, theirSide: "declined" }))).toEqual(["off", "grizzly declined", "danger", false, false]);
 	// Turned on again by the person while the no stands there: on, not live, the no said.
 	expect(words(link({ theirSide: "declined" }))).toEqual(["pending", "grizzly declined", "danger", false, false]);
+	// Its ask waiting out the day there still says the no, not that it waits.
+	expect(words(link({ theirSide: "declined", asking: true }))).toEqual(["pending", "grizzly declined", "danger", false, false]);
 	// The other desk asks this one: amber, and the row answers it in place of the switch.
 	expect(words(link({ takesMessages: false, asked: true, theirSide: "on" }))).toEqual(["off", "grizzly is asking", "warn", true, false]);
 	// An older desk says no side: nothing is claimed for it.

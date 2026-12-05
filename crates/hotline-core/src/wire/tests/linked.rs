@@ -28,6 +28,7 @@ async fn a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_throu
             asked_at: None,
             declined_at: None,
             asking: false,
+            ask_open: false,
         },
     )
     .unwrap();
@@ -201,6 +202,7 @@ async fn only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real
             asked_at: Some(1),
             declined_at: None,
             asking: false,
+            ask_open: false,
         },
     )
     .unwrap();
@@ -259,6 +261,7 @@ async fn a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler() 
             asked_at: None,
             declined_at: None,
             asking: false,
+            ask_open: false,
         },
     )
     .unwrap();

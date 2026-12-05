@@ -144,14 +144,20 @@ impl Room {
     /// other side is not: the one frame sent to a desk whose side is off. A
     /// desk that does not speak the switch, or whose side is on already, is
     /// not asked. False when the channel could not carry it.
+    /// While that desk's side still says `declined` (its day after a no) the
+    /// ask waits, kept, and goes by itself once that side reads `off`.
     pub(in crate::session) async fn ask_if_owed(&self, record: &Record) -> bool {
         if !record.asking || record.paused {
             return true;
         }
         let desk_id = &record.desk_id;
         let speaks = self.links.takes(desk_id, linked::COMMS) == Some(true);
-        if !speaks || self.links.theirs(desk_id) == Some(LinkSide::On) {
+        let theirs = self.links.theirs(desk_id);
+        if !speaks || theirs == Some(LinkSide::On) {
             self.done_asking(desk_id);
+            return true;
+        }
+        if theirs == Some(LinkSide::Declined) {
             return true;
         }
         match self
@@ -160,12 +166,14 @@ impl Room {
             .await
         {
             Ok(answer) => match serde_json::from_value::<CommsAnswer>(answer) {
+                // A no still standing there: the ask waits out its day,
+                // kept, and this side stays as the person set it.
+                Ok(CommsAnswer {
+                    side: Some(LinkSide::Declined),
+                }) => self.links.heard_side(desk_id, LinkSide::Declined),
                 Ok(CommsAnswer { side: Some(side) }) => {
                     self.links.heard_side(desk_id, side);
-                    self.done_asking(desk_id);
-                    if side == LinkSide::Declined {
-                        self.declined_there(desk_id).await;
-                    }
+                    self.asked_there(desk_id, side == LinkSide::Asked);
                 }
                 // Not now (held, restarting): asked again at the next pass.
                 Ok(CommsAnswer { side: None }) => {}
@@ -181,10 +189,10 @@ impl Room {
         true
     }
 
-    /// The other desk's person said no to this desk's ask (its card's Deny,
-    /// or its no within the day): this side goes back off, so neither switch
-    /// says a link is on that carries nothing. The one way a linked desk's
-    /// word moves this side, and only ever off: nothing it says turns it on.
+    /// The other desk's person said no to this desk's open ask (its card's
+    /// Deny): this side goes back off, so neither switch says a link is on
+    /// that carries nothing. The one way a linked desk's word moves this
+    /// side, and only ever off: nothing it says turns it on.
     pub(in crate::session) async fn declined_there(&self, desk_id: &str) {
         if let Err(error) = self.take_messages(desk_id, false, true).await {
             eprintln!("[link] {desk_id}: this side could not be turned off after a no: {error}");
@@ -192,8 +200,17 @@ impl Room {
     }
 
     fn done_asking(&self, desk_id: &str) {
+        self.asked_there(desk_id, false);
+    }
+
+    /// This desk's ask is answered: no longer to go, and open there when that
+    /// desk raised its card for it (`open`).
+    fn asked_there(&self, desk_id: &str, open: bool) {
         let done = linked::update(&self.log, desk_id, |record| {
-            std::mem::replace(&mut record.asking, false)
+            let moved = record.asking || record.ask_open != open;
+            record.asking = false;
+            record.ask_open = open;
+            moved
         });
         if let Err(error) = done {
             eprintln!("[link] {desk_id}: this desk's ask could not be marked answered: {error}");

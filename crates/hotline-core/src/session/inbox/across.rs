@@ -1080,11 +1080,10 @@ impl Room {
         on: bool,
         quiet: bool,
     ) -> Result<(), String> {
-        let theirs = self.links.theirs(desk_id);
-        // Nothing to ask of a side that is on, nor of one whose no still
-        // stands there (its day): it would only answer with the no. The
-        // person's own side turns on all the same.
-        let ask = !matches!(theirs, Some(LinkSide::On | LinkSide::Declined));
+        // Nothing to ask of a side that is on. One whose no still stands
+        // there (its day) is asked once that day is over (`ask_if_owed`
+        // waits); the person's own side turns on all the same.
+        let ask = self.links.theirs(desk_id) != Some(LinkSide::On);
         {
             let _door = self.linked_door.lock().await;
             linked::update(&self.log, desk_id, |record| {
@@ -1097,6 +1096,7 @@ impl Room {
                     record.declined_at = None;
                 } else {
                     record.asking = false;
+                    record.ask_open = false;
                 }
                 record.paused = !on;
                 *record != before

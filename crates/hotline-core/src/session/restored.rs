@@ -6,8 +6,10 @@
 //! between teammates, offers what was set aside, fires schedules, hands an
 //! expired card's answer to its teammate, sends a stale chapter to a model
 //! for its closing note, offers a teammate what it set aside after a turn,
-//! and sends the outbox for a linked desk and takes in what is fetching from
-//! one. Each reads the restored streams, so each is
+//! sends the outbox for a linked desk and takes in what is fetching from
+//! one, deletes a saved login when a sign-in card's hour is up, shows linked
+//! desks its teammates, takes what a linked desk sends, and fetches link
+//! previews. Each reads the restored streams, so each is
 //! held: it returns early while the desk is held, and runs once when the
 //! person lets the teammates work. A message the person sends a teammate
 //! runs that turn as ever; only what starts by itself waits.

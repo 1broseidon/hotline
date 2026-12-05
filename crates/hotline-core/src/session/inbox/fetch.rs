@@ -42,7 +42,7 @@ use crate::contract::{
     LinkedItemFile,
 };
 use crate::linked::{self, CallError};
-use crate::session::files_between::{FILES_COUNT_MAX, FILES_MAX, held_file};
+use crate::session::files_between::{FILES_COUNT_MAX, FILES_MAX, held_file, held_piece};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -176,8 +176,9 @@ impl Room {
             return Err("That is not a piece of the file.".into());
         }
         let read = || -> std::io::Result<Vec<u8>> {
-            let mut kept =
-                std::fs::File::open(held_file(self.log.root(), &held_key(&item.id), name))?;
+            let path = held_file(self.log.root(), &held_key(&item.id), name)
+                .ok_or_else(|| std::io::Error::other("not a plain name"))?;
+            let mut kept = std::fs::File::open(path)?;
             kept.seek(SeekFrom::Start(fetch.at))?;
             let mut piece = vec![0; fetch.len as usize];
             kept.read_exact(&mut piece)?;
@@ -277,7 +278,7 @@ impl Room {
         // This desk's own count of what it wrote, never the other's word.
         let mut written = 0u64;
         for (at, file) in item.far_files.iter().enumerate() {
-            let path = held_file(&root, &key, &at.to_string());
+            let path = held_piece(&root, &key, at);
             let mut have = std::fs::metadata(&path).map_or(0, |kept| kept.len());
             if have > file.size {
                 return Err(Stopped::Failed("a file came to more than the item said."));
@@ -352,7 +353,7 @@ impl Room {
         let mut files = Vec::new();
         for (at, file) in item.far_files.iter().enumerate() {
             // An empty file has no piece to fetch, so nothing was written.
-            let bytes = match std::fs::read(held_file(&root, &key, &at.to_string())) {
+            let bytes = match std::fs::read(held_piece(&root, &key, at)) {
                 Ok(bytes) => bytes,
                 Err(error) if file.size == 0 && error.kind() == std::io::ErrorKind::NotFound => {
                     Vec::new()

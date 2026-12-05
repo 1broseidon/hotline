@@ -279,6 +279,67 @@ async fn a_far_item_id_equal_to_a_local_items_leaves_the_local_item_untouched() 
     assert_eq!(crossed.far_id.as_deref(), Some(local_id.as_str()));
 }
 
+/// Shield's fourth pass, U1, at the wire: a linked desk cannot name the
+/// folder an item's files are held in. An item id, a sender id or a receiver
+/// with a separator, `..` or a whole path is refused before anything is
+/// kept; an id that is kept is this desk's own, the far one beside it; and
+/// each file name is made one plain name on receipt.
+#[tokio::test]
+async fn a_linked_desk_names_no_folder_by_an_items_id_or_its_file_names() {
+    let (laptop, grizzly) = pair("wire-names");
+    let _channel = Channel::open(&laptop, &grizzly);
+    let climb = format!("x{}/Users/me/.ssh", "/..".repeat(40));
+    for id in [climb.as_str(), "..", "a/b", "/etc", "a\\b", "inbox-x/../.."] {
+        let answer = deliver(&grizzly, LAPTOP, wire(id, "clementine", "Climbs"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (landed(&answer), answer["why"].as_str()),
+            ("refused", Some("invalid")),
+            "{id}"
+        );
+        for (field, value) in [("fromPersonaId", id), ("to", id)] {
+            let mut frame = wire("plain-id", "clementine", "Climbs");
+            frame[field] = json!(value);
+            let answer = deliver(&grizzly, LAPTOP, frame).await;
+            let refused = match &answer {
+                Err(_) => true,
+                Ok(answer) => landed(answer) == "refused",
+            };
+            assert!(refused, "{field} {id}: {answer:?}");
+        }
+    }
+    assert_eq!(lous(&grizzly).len(), 0, "nothing is kept");
+
+    let sha = "0".repeat(64);
+    let mut frame = wire("with-files", "clementine", "Files");
+    frame["files"] = json!([
+        {"name": "/etc/passwd", "size": 1, "sha256": sha},
+        {"name": "../../x", "size": 1, "sha256": sha},
+        {"name": "..", "size": 1, "sha256": sha},
+        {"name": "C:\\x", "size": 1, "sha256": sha},
+    ]);
+    deliver(&grizzly, LAPTOP, frame).await.unwrap();
+    let kept = lous(&grizzly);
+    assert_eq!(kept.len(), 1);
+    assert_ne!(kept[0].id, "with-files", "the id kept is this desk's");
+    assert!(
+        crate::paths::valid_persona_id(&kept[0].id),
+        "{}",
+        kept[0].id
+    );
+    assert_eq!(kept[0].far_id.as_deref(), Some("with-files"));
+    assert_eq!(kept[0].far_files.len(), 4);
+    for file in &kept[0].far_files {
+        let name = file.name.as_str();
+        assert!(
+            !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']),
+            "{name}"
+        );
+        assert_eq!(std::path::Path::new(name).components().count(), 1, "{name}");
+    }
+}
+
 /// 6. `reply_to` resolves only to an item this desk sent that teammate:
 /// naming any other makes a new item, held for the card.
 #[tokio::test]
@@ -1922,4 +1983,90 @@ async fn a_held_desk_sends_nothing_to_a_linked_desk_until_let_go() {
         lous(&grizzly).len() == 2
     })
     .await;
+}
+
+/// Shield's fourth pass: a desk held after restoring a file it did not make
+/// shows linked desks none of the file's teammates, answers an item `later`
+/// (the desk that sent it keeps it), and refuses a receipt or anything else
+/// that would move a restored item or wake a teammate. Once the person lets
+/// go, each is taken as ever.
+#[tokio::test]
+async fn a_held_desk_shows_no_teammate_and_takes_nothing_from_a_linked_desk_until_let_go() {
+    let (laptop, grizzly) = pair("held-receive");
+    let _channel = Channel::open(&laptop, &grizzly);
+    send_to(&laptop, "clementine", "Lou on grizzly", "Sent before")
+        .await
+        .unwrap();
+    until("it is held on grizzly", || lous(&grizzly).len() == 1).await;
+    let sent = sent_there(&laptop).remove(0);
+    assert!(
+        !laptop.federation_roster_entries().is_empty(),
+        "its teammates are shown"
+    );
+
+    crate::backup::hold(laptop.log.root(), "theirs.hotlinebackup").unwrap();
+    assert!(
+        laptop.federation_roster_entries().is_empty(),
+        "nobody shown"
+    );
+    let to_clem = |id: &str, title: &str| {
+        let mut frame = wire(id, "lou", title);
+        frame["to"] = json!("clementine");
+        frame
+    };
+    let answer = deliver(&laptop, GRIZZLY, to_clem("h1", "While held"))
+        .await
+        .unwrap();
+    assert_eq!(landed(&answer), "later");
+    assert!(
+        kept::of(&laptop.log, "clementine").is_empty(),
+        "nothing kept"
+    );
+    let receipt = json!({"kind": "receipt", "id": sent.id, "fate": "declined"});
+    assert!(deliver(&laptop, GRIZZLY, receipt.clone()).await.is_err());
+    assert_eq!(
+        sent_there(&laptop),
+        vec![sent.clone()],
+        "the item is as it was"
+    );
+
+    laptop.let_them_work().await.unwrap();
+    assert!(
+        !laptop.federation_roster_entries().is_empty(),
+        "its teammates are shown"
+    );
+    let answer = deliver(&laptop, GRIZZLY, to_clem("h2", "After"))
+        .await
+        .unwrap();
+    assert_ne!(landed(&answer), "later");
+    deliver(&laptop, GRIZZLY, receipt).await.unwrap();
+    assert_eq!(sent_there(&laptop)[0].state, InboxState::Closed);
+}
+
+/// Shield's fourth pass: an item let in and fetching from a linked desk, with
+/// no files left to fetch, does not land while the desk is held, so nobody
+/// is woken for it; once the person lets go, it lands.
+#[tokio::test]
+async fn a_held_desk_lands_no_fetching_item_until_let_go() {
+    let (laptop, grizzly) = pair("held-fetching");
+    let _channel = Channel::open(&laptop, &grizzly);
+    deliver(&grizzly, LAPTOP, wire("f1", "clementine", "Fetch me"))
+        .await
+        .unwrap();
+    let item = lous(&grizzly).remove(0);
+    assert!(item.held);
+    grizzly
+        .change_item("lou", &item.id, |item| {
+            item.fetching = true;
+            true
+        })
+        .unwrap();
+    crate::backup::hold(grizzly.log.root(), "theirs.hotlinebackup").unwrap();
+    grizzly.forward_to(LAPTOP);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let still = lous(&grizzly).remove(0);
+    assert!(still.held && still.fetching, "{still:?}");
+
+    grizzly.let_them_work().await.unwrap();
+    until("it lands once let go", || !lous(&grizzly)[0].held).await;
 }

@@ -133,11 +133,18 @@ out until someone decides:
 - a quiet-turn pause is kept (it holds, it never starts);
 - of settings, only how the desk looks and what it defaults to:
   `personName`, `accent`, `theme`, `teamOrder`, `teamLead`,
-  `pinnedTeammates`, `chapterIdleHours`, `inboxKeepDays`, `voice`, `images`,
-  `enabledModels`, `defaultModelId`, `lastModelId`, `defaultBackendId`, and
-  `mcpServers` with only its http sources (id, name, URL, how they sign in);
-  where web searches go, spending limits, how often teammates work unasked
-  and what the desk fetches by itself fall to their defaults;
+  `pinnedTeammates`, `chapterIdleHours`, `inboxKeepDays`, `voice`,
+  `defaultBackendId`, and `mcpServers` with only its http sources (id,
+  name, URL, how they sign in); where web searches go, spending limits, how
+  often teammates work unasked, and which models and image models run on
+  this desk's keys (`enabledModels`, `defaultModelId`, `lastModelId`,
+  `images`; the chapter note's model is picked from these) fall to their
+  defaults; and what the desk fetches by itself (`linkPreviews`,
+  `modelsDev`) stays as this desk had it, whatever the file says
+  (`restore::merge_desk_records`);
+- an inbox item whose id could not name a folder of its own (letters,
+  digits, `-` and `_` only), or whose `files` are not each one plain name,
+  is left out: the desk holds an item's files under its id;
 - every other kind (standing Always, queued exchanges, anything unknown) is
   left out.
 
@@ -149,16 +156,21 @@ rebuilt, so the rebuild has the last word and an id that spells a field or a
 value (`endedAt`, `muted`, `held`, `workspaces`) takes back nothing it set.
 They are written only where an id is written: a string that is an id, or a
 side of a thread's key (`a~b`), and the folders and files named by one;
-never an object's key, a path, or what someone wrote (a name, a message).
-Every stream line is read exactly as the log reads it (trimmed, so a line
-with a no-break space or a form feed around it is still read), and a line
-the log would not read is dropped rather than kept unread. So nothing this desk keeps by a teammate's id is found by a
+never an object's key, a path, a record's `kind`, or what someone wrote (a
+name, a message), so a teammate called `persona` or `schedule` empties
+nothing. Every stream line is read exactly as the log reads it (trimmed, so
+a line with a no-break space or a form feed around it is still read), a
+line the log would not read is dropped rather than kept unread, and a file
+is read as lines by its extension compared without case (`s1.JSONL` is the
+stream `s1.jsonl` on a Mac's disk). So nothing this desk keeps by a teammate's id is found by a
 teammate the file brings: not its computer's container or home volume, not
 its desk browser's storage and sign-ins (keyed by id outside the data
 folder, where a restore cannot reach), not this desk's cookie shares or
 imports (which a restore of a file not made here also leaves out). A cookie
 card the file says was answered Use reads as expired, so it counts as no
-share of the person's browser. A desk's own older backup keeps its ids, and
+share of the person's browser, and a sign-in card loses its `keptUntil`,
+which would name one of this desk's saved logins for the sweep to delete
+(`cookie_asks::forget_unsaved_logins`). A desk's own older backup keeps its ids, and
 with them what this desk keeps for them, by design.
 
 **The desk opens held.** `backups/held.json` (beside `made-here.json`, so no
@@ -167,10 +179,15 @@ anything of the file is moved in. While it is there nothing the file brought
 starts a turn by itself: the start-up recovery that wakes a teammate for an
 inbox item no turn was offered, hands on deliveries nobody read and drives
 queued exchanges, what came back to jobs, the schedule clock, an expired
-card's answer, and the idle sweep's model call for a stale chapter's note
-all wait, and so do a teammate's quiet turn for what it set aside after a
-turn of the person's and everything that crosses a linked desk: the outbox
-sent, receipts, and items fetching in (`session/restored.rs`). A message the
+card's answer, the idle sweep's model call for a stale chapter's note, and
+the sweep that deletes a saved login when a sign-in card's hour is up all
+wait, and so do a teammate's quiet turn for what it set aside after a turn
+of the person's and everything that crosses a linked desk: the outbox sent,
+receipts, items fetching in, the roster (none is shown), and what a linked
+desk sends (an item is answered `later` and stays on that desk, which sends
+it again; a receipt, an answer to a request or a piece of a file is
+refused, and that desk takes it as any refusal) (`session/restored.rs`). Link previews and site icons show
+nothing, so reading the file's conversations calls no address it chose. A message the
 person sends a teammate runs that turn as ever, and it may wake the others:
 an item that turn writes to another restored teammate is new, not held, and
 between two confined Hotline Agent teammates no card is asked, so one message
@@ -307,9 +324,12 @@ calls it.
 | What came back to jobs (`resume_job_deliveries`) | Start | Yes | Held (`job_thread.rs`) |
 | Schedules (`schedule::due`) | The clock | Yes | Held (`schedule.rs`), and a foreign file's schedules come back ended |
 | An expired card's answer (`expire_stale_asks`) | The sweep, every 60 s | Yes | Held (`asking.rs`) |
-| A stale chapter's closing note (`sweep` → `sweep_chapters`) | The sweep | Yes (a model call, no tools) | Held (`lifecycle.rs`) |
+| A stale chapter's closing note (`sweep` → `sweep_chapters`) | The sweep | Yes (a model call, no tools) | Held (`lifecycle.rs`); its model is picked from the model settings, which a foreign file leaves at their defaults |
+| A saved login let go when a sign-in card's hour is up (`forget_unsaved_logins`) | The sweep | Yes: a card's `keptUntil`, `storedAs`, `origin` | Held (`cookie_asks.rs`), and a foreign file's cards lose `keptUntil` |
 | A quiet turn for what was set aside (`arm_pick_up` → `pick_up`) | The end of any DM turn, the person's included | Yes | Held (`inbox/pick_up.rs`) |
+| What follows a turn besides the pick-up: the gather at its end, a nudge aside left unheard (`rewake`), a driver's own wakes (a background process ending) | A turn the person started | Yes, once that turn runs | Follows the person's turn: none runs without one |
 | A linked desk (`forward_pass`): the outbox sent, receipts, items fetching in and released | A link's channel opening, the clock | Yes | Held (`inbox/across.rs`); `fetch_pass` and `send_receipts` run only inside it |
+| A linked desk asking for a piece of a file (`serve_chunk`) | The other desk | Yes: the restored outbox item's id and file names | The id and name are checked: the folder is the id made one plain name, and only a plain file name is read (`files_between::held_dir`, `held_file`); held, refused (`links.rs`) |
 | Queued exchanges and standing Always | Recovery, a live item | Only through recovery | Held there; `exchange_pair` and `collaboration_informed` are left out of a foreign file |
 | Schedules, inbound sources, cookie shares the file names | Clock, transport, the cookie watch | Not for a foreign file | Ended, muted, left out; cookie cards expired; fresh ids |
 | `pending.json` (`resume_pending`) | Start | No | Cleared by every restore |
@@ -317,13 +337,13 @@ calls it.
 | Secret-use asks (`secret_uses::watch`), credential capture | A live browser or computer asking | No: in memory, from the running browser | A foreign teammate has no computer, no secret |
 | An inbound source's aside (`inbound_aside`) | A transport | — | None is built; a foreign file's sources come back muted |
 | A turn the person started writing to another teammate (send, aside, exchange) | The person's message | Live, not restored | Not held, by design: a message may wake the others (said in the CLI and above) |
-| An item from a linked desk (`federation.deliver`) | The other desk | Live | Not held; its first item from a sender waits on a card |
+| An item, answer or receipt from a linked desk (`federation.deliver`) | The other desk | Live, but an answer (`reply_to`) to a restored outbox item is let in with no card, and a receipt closes a restored item and tells its sender: either wakes a restored teammate | Held: an item is answered `later` and kept by the desk that sent it, which sends it again (it expires there after three days unsent); a receipt, a request's answer or a fetch is refused, and the other desk takes it as any refusal: a receipt counts as told, so the restored item here closes by its own clock, and a fetch fails there and its item is dropped (`links.rs`, `inbox/across.rs`) |
 | A link ended (`unlinked`): restored items for it closed and their senders told | The person or the other desk ending a link | Yes | Not held: someone has to end a link |
 | The person answering a restored card, archiving a restored side thread, a fresh chapter, writing after a long quiet | The person | Yes | The person's act; the note is a model call with no tools |
-| The roster sent to linked desks (`remote/link.rs`, every `ROSTER_EVERY`) | A timer, while linked | Restored teammates' names, goals and whether they work | Not held: metadata to the person's own linked desks, no turn here or there |
-| Link previews (`link_preview`) | The window or a phone showing a restored conversation | Its URLs | Not held: fetched when the person reads it, https and never a local address; off in General (`linkPreviews`, at its default, on, after a foreign restore) |
+| The roster sent to linked desks (`remote/link.rs`, every `ROSTER_EVERY`) | A timer, while linked | Restored teammates' names, goals and whether they work | Held: none is shown (`federation_roster_entries`); the next tick after Release shows them |
+| Link previews and site icons (`link_preview`) | The window or a phone showing a restored conversation | Its URLs | Held: none is fetched or shown; after Release, https only and never a local address, and off in General if this desk had them off (`linkPreviews` is this desk's, never the file's) |
 | Pushes to paired phones (`push.rs`) | A teammate posting | Only after a turn | Follows the turn |
-| models.dev, the ACP registry, plan readings, harness and app updates, relays | Timers | No: the desk's own providers, logins and settings | — |
+| models.dev, the ACP registry, plan readings, harness and app updates, relays | Timers | No: the desk's own providers, logins and settings | `modelsDev` is this desk's, never the file's: a desk that had it off keeps it off |
 
 ## Who may
 
@@ -359,7 +379,35 @@ shows the two commands to run there instead of buttons.
   `a_held_desk_drives_no_restored_exchange_until_let_go`,
   `a_held_desk_fires_no_schedule_until_let_go`,
   `a_held_desk_hands_no_expired_card_to_its_teammate_until_let_go`,
-  `a_held_desk_sends_no_restored_chapter_for_its_note_until_let_go`).
+  `a_held_desk_sends_no_restored_chapter_for_its_note_until_let_go`,
+  `a_held_desk_forgets_no_login_until_let_go`,
+  `a_held_desk_shows_no_teammate_and_takes_nothing_from_a_linked_desk_until_let_go`,
+  `a_held_desk_lands_no_fetching_item_until_let_go`,
+  `a_held_desk_shows_no_card_or_icon`). What it names is not this desk's
+  to change: no secret to forget
+  (`a_foreign_sign_in_card_names_no_secret_to_forget`), no fetching turned
+  on and no model picked (`a_foreign_file_turns_no_fetching_on_and_picks_no_model`),
+  no share brought back by an id that spells a card's status or under an
+  upper-case extension (`an_id_that_spells_a_card_status_brings_back_no_share`,
+  `a_tape_under_an_upper_case_extension_brings_back_no_share`,
+  `a_side_thread_under_an_upper_case_extension_is_rewritten`), and no team
+  emptied by an id that spells a kind
+  (`an_id_that_spells_a_kind_keeps_the_team_and_one_that_spells_a_value_fails_closed`).
+- **An id or a file name that is a path.** An inbox item's id names the
+  folder its files are held in (`files-between/<id>`), which goes whole when
+  the item closes, and its files are read from there and served to a linked
+  desk. The id is made one plain name there and only a plain file name is
+  held, read or served, whoever wrote the record
+  (`no_id_or_name_holds_a_file_outside_the_folder_files_are_held_in`,
+  `an_items_id_in_the_desks_own_stream_removes_no_folder_outside_the_room`,
+  `no_piece_is_given_of_a_file_named_by_a_path`); a foreign file's item
+  with such an id or file is left out
+  (`a_foreign_inbox_item_whose_id_or_file_is_a_path_is_left_out`,
+  `a_foreign_items_id_removes_no_folder_outside_the_room`,
+  `a_foreign_items_id_hands_no_teammate_files_from_outside_the_room`); and a
+  linked desk cannot name either: its ids are checked and kept beside one
+  of this desk's, and its file names are made plain on receipt
+  (`a_linked_desk_names_no_folder_by_an_items_id_or_its_file_names`).
   The desk's own file keeps its grants and the record of it survives a
   restore (`a_file_made_here_keeps_its_grants_and_the_record_survives_a_restore`,
   `a_backup_restores_onto_its_own_desk_as_it_was`). Links and credentials

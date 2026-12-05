@@ -434,7 +434,10 @@ fn clear_stale_copies(root: &Path) {
 ///
 /// For a file this desk did not make, this desk's cookie shares and imports
 /// stay out too: they were the person's word for teammates the restore
-/// replaces, and the person shares again with the ones it brings.
+/// replaces, and the person shares again with the ones it brings. And this
+/// desk's `linkPreviews` and `modelsDev` settings are kept in place of the
+/// file's (which `foreign::kept` leaves out), so a file turns none of the
+/// desk's own fetching on.
 fn merge_desk_records(
     root: &Path,
     incoming: &Path,
@@ -464,7 +467,12 @@ fn merge_desk_records(
             event["kind"].as_str(),
             Some("cookie_lend" | "cookie-imports")
         );
-        if desk_record(&event) && event["deleted"] != true && !(foreign && shared) {
+        // A file not made here turns none of the desk's own fetching on:
+        // link previews and models.dev stay as this desk had them.
+        let fetching = event["kind"] == "setting"
+            && matches!(event["id"].as_str(), Some("modelsDev" | "linkPreviews"));
+        let kept = (desk_record(&event) && !(foreign && shared)) || (foreign && fetching);
+        if kept && event["deleted"] != true {
             merged.push_str(&event.to_string());
             merged.push('\n');
         }

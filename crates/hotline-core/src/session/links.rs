@@ -75,6 +75,9 @@ fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
     .expect("a linked teammate is a persona with nothing granted")
 }
 
+/// What a linked desk is told while this desk is held after a restore.
+const HELD_HERE: &str = "That desk has just restored a backup and is waiting for its person to look before anything moves.";
+
 impl Room {
     pub(crate) fn links(&self) -> Arc<linked::Links> {
         self.links.clone()
@@ -121,7 +124,14 @@ impl Room {
     /// its teammate's record, session and tape make it, with a profile the
     /// room's settings also feed; the profile is cheap and read every time,
     /// so the row is made again only when one of those has moved.
+    ///
+    /// Held after a restore of a file this desk did not make, it publishes
+    /// nobody: the restored teammates' names and goals are the file's words,
+    /// and they go to linked desks only once the person lets them work.
     pub(crate) fn federation_roster_entries(&self) -> Vec<LinkedTeammate> {
+        if self.held_after_restore() {
+            return Vec::new();
+        }
         let roster = room::roster(&self.log);
         let settings = room::settings(&self.log);
         let profiles: Vec<(&Persona, Profile)> = roster
@@ -302,6 +312,13 @@ impl Room {
         delivery: LinkedDelivery,
     ) -> Result<Value, String> {
         linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        // Held after a restore of a file this desk did not make, nothing a
+        // linked desk sends moves a restored item, wakes a teammate or takes
+        // a restored file's bytes off the desk: an item is answered `later`
+        // and kept there, and the rest is refused (`session/restored.rs`).
+        if self.held_after_restore() && !matches!(delivery, LinkedDelivery::Item(_)) {
+            return Err(HELD_HERE.to_string());
+        }
         match delivery {
             LinkedDelivery::Request { .. } | LinkedDelivery::Aside { .. } => {
                 Err(INBOX_ONLY.to_string())

@@ -109,15 +109,27 @@ fn pump_saying(
     to_id: &str,
     features: &[&str],
 ) -> (u64, tokio::task::JoinHandle<()>) {
-    let features = features.iter().map(ToString::to_string).collect();
-    to.federation_roster(from_id, from.federation_roster_entries(), features)
+    let features: Vec<String> = features.iter().map(ToString::to_string).collect();
+    let mut published = from.federation_roster_entries();
+    to.federation_roster(from_id, published.clone(), features.clone())
         .unwrap();
     let (calls, mut waiting) = mpsc::channel::<linked::Call>(32);
     let generation = from.links.opened(to_id, calls);
     let to = to.clone();
+    let sender = Arc::downgrade(from);
     let from_id = from_id.to_string();
     let task = tokio::spawn(async move {
         while let Some(call) = waiting.recv().await {
+            // As the real channel does (`remote/link.rs`): the roster goes
+            // again ahead of a call when it has changed.
+            if let Some(now) = sender
+                .upgrade()
+                .map(|from| from.federation_roster_entries())
+                .filter(|now| *now != published)
+            {
+                let _ = to.federation_roster(&from_id, now.clone(), features.clone());
+                published = now;
+            }
             let answer = match call.cmd {
                 "federation.deliver" => {
                     // What the real handler does: a frame it cannot read is

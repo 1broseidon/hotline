@@ -439,7 +439,7 @@ impl Agents for DeskAgents {
                 self.keys.clone(),
                 preamble,
                 said,
-                self.root.join("tool-output").join(&persona.id),
+                crate::paths::tool_output_dir(&self.root, &persona.id),
                 tools,
             )
             .with_mcp(grant.servers, grant.missing);

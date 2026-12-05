@@ -766,6 +766,11 @@ impl Room {
         let refused = |why| Ok(answer(LinkedLanded::Refused, Some(why)));
         let record =
             linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        // Held after a restore of a file this desk did not make, an item
+        // waits on the desk that sent it, which keeps it and sends it again.
+        if self.held_after_restore() {
+            return Ok(answer(LinkedLanded::Later, None));
+        }
         let plain_title = crate::fence::one_line(&wire.title);
         if !linked::valid_persona_id(&wire.id)
             || !linked::valid_persona_id(&wire.from_persona_id)

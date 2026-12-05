@@ -346,7 +346,7 @@ pub(super) async fn from_workspace(
     let workspace = Workspace::open_with_capability(
         PathBuf::from(&persona.cwd),
         persona.reach.unwrap_or_default(),
-        root.join("tool-output").join(&persona.id),
+        crate::paths::tool_output_dir(root, &persona.id),
         persona.folders.as_deref().unwrap_or_default(),
         crate::session::bound_identity(persona),
         capability,

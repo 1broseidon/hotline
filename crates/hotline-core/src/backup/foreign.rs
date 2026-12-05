@@ -69,7 +69,10 @@ const INBOUND: &[&str] = &[
 const QUIET_LIMIT: &[&str] = &["kind", "id", "teammate", "held"];
 /// Settings that say how the desk looks and what it defaults to. Where web
 /// searches go, what may be spent, how often teammates work unasked, and
-/// what the desk fetches by itself fall to their defaults.
+/// which models and image models run on this desk's keys (the chapter note's
+/// among them) fall to their defaults; whether the desk fetches link
+/// previews and models.dev by itself stays as this desk had it
+/// (`restore::merge_desk_records`).
 const SETTINGS: &[&str] = &[
     "personName",
     "accent",
@@ -80,10 +83,6 @@ const SETTINGS: &[&str] = &[
     "chapterIdleHours",
     "inboxKeepDays",
     "voice",
-    "images",
-    "enabledModels",
-    "defaultModelId",
-    "lastModelId",
     "defaultBackendId",
     "mcpServers",
 ];
@@ -266,9 +265,17 @@ fn rewrite_file(path: &Path, ids: &HashMap<String, String>) -> io::Result<()> {
     let Ok(text) = fs::read_to_string(path) else {
         return Ok(());
     };
-    let rewritten = if path.extension().is_some_and(|ext| ext == "jsonl") {
+    // Without case: on a Mac's disk `s1.JSONL` is the stream `s1.jsonl`.
+    let lines = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"));
+    let rewritten = if lines {
         let mut out = String::with_capacity(text.len());
         for mut value in crate::log::parse_lines(&text) {
+            if !usable_item(&value) {
+                continue;
+            }
             inert_card(&mut value);
             renamed(&mut value, ids);
             out.push_str(&value.to_string());
@@ -299,7 +306,12 @@ fn rename_children(dir: &Path, ids: &HashMap<String, String>) -> io::Result<()> 
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         let (stem, extension) = match name.rsplit_once('.') {
-            Some((stem, extension @ ("jsonl" | "json"))) => (stem, format!(".{extension}")),
+            Some((stem, extension))
+                if extension.eq_ignore_ascii_case("jsonl")
+                    || extension.eq_ignore_ascii_case("json") =>
+            {
+                (stem, format!(".{extension}"))
+            }
             _ => (name, String::new()),
         };
         if let Some(new) = renamed_id(stem, ids) {
@@ -309,11 +321,11 @@ fn rename_children(dir: &Path, ids: &HashMap<String, String>) -> io::Result<()> 
     Ok(())
 }
 
-/// Fields that hold someone's own words, never an id: a name or a message
-/// that happens to spell one stays as it was written.
+/// Fields that hold someone's own words, never an id, and a record's kind:
+/// a name, a message or a kind that happens to spell an id stays as written.
 const WORDS: &[&str] = &[
-    "name", "goal", "text", "body", "prompt", "title", "about", "reason", "summary", "note",
-    "excerpt", "reply", "answer",
+    "kind", "name", "goal", "text", "body", "prompt", "title", "about", "reason", "summary",
+    "note", "excerpt", "reply", "answer",
 ];
 
 /// Every string in `value` that is an id (`renamed_id`) renamed; an object's
@@ -355,12 +367,45 @@ fn renamed_id(text: &str, ids: &HashMap<String, String>) -> Option<String> {
 /// A cookie card the file says was answered Use, or was being, counts as a
 /// share of this desk's browser (`cookie_lends::lends_of`). From a file not
 /// made here it is nobody's answer: it reads as expired.
+///
+/// A sign-in card's `keptUntil` is when the desk lets go of a secret it saved
+/// for that card (`cookie_asks::forget_unsaved_logins`): from a file not made
+/// here it would name one of this desk's secrets to delete, so it goes.
 fn inert_card(value: &mut Value) {
     if value["kind"] == "cookie_offer"
         && matches!(value["status"].as_str(), Some("lent" | "unconfirmed"))
     {
         value["status"] = json!("expired");
     }
+    if value["kind"] == "cookie_ask"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("keptUntil");
+    }
+}
+
+/// An inbox item whose id could not name a folder of its own, or whose files
+/// are not each one plain name, is left out: the desk holds an item's files
+/// under its id (`files_between::held_dir`), and that is checked there too.
+fn usable_item(value: &Value) -> bool {
+    if value["kind"] != "inbox_item" {
+        return true;
+    }
+    let id_ok = value["id"]
+        .as_str()
+        .is_some_and(crate::paths::valid_persona_id);
+    let names_ok = value["files"].as_array().is_none_or(|files| {
+        files.iter().all(|file| {
+            file.as_str().is_some_and(|name| {
+                !name.is_empty()
+                    && name != "."
+                    && name != ".."
+                    && !name.contains(['/', '\\'])
+                    && !name.chars().any(char::is_control)
+            })
+        })
+    });
+    id_ok && names_ok
 }
 
 #[cfg(test)]

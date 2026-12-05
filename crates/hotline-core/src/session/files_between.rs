@@ -43,22 +43,33 @@ const HELD: &str = "files-between";
 /// each recipient.
 const RECEIVED: &str = "received";
 
+/// The folder files are held in under `id`: the id made one plain name,
+/// whatever it is (an item's id is the inbox stream's to say, and a restored
+/// stream is anybody's), so no id can name a folder outside this one. Ids
+/// this edition mints are their own encoding, so nothing on disk moves. An
+/// empty id is `%`, which no encoding makes.
 fn held_dir(root: &Path, id: &str) -> PathBuf {
-    root.join(HELD).join(id)
+    root.join(HELD).join(crate::paths::one_name(id))
 }
 
 /// One file held under `id`, by the name it is held under: a sender's own
-/// file kept for a linked desk to fetch, or a piece fetched from one, which
-/// is held under its place in the item (`0`, `1`, …), never a name another
-/// desk wrote (`inbox/fetch.rs`).
-pub(super) fn held_file(root: &Path, id: &str, name: &str) -> PathBuf {
-    held_dir(root, id).join(name)
+/// file kept for a linked desk to fetch. None when the name is not one plain
+/// name (`plain_name`), which no file is held under.
+pub(super) fn held_file(root: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    plain_name(name).then(|| held_dir(root, id).join(name))
+}
+
+/// A piece fetched from a linked desk, held under its place in the item
+/// (`0`, `1`, …), never a name another desk wrote (`inbox/fetch.rs`).
+pub(super) fn held_piece(root: &Path, id: &str, at: usize) -> PathBuf {
+    held_dir(root, id).join(at.to_string())
 }
 
 /// Where a transport stages what an inbound source delivered, on the desk:
-/// the one place a source's files are taken from.
+/// the one place a source's files are taken from, the source's id made one
+/// plain name.
 pub(super) fn inbound_dir(root: &Path, source_id: &str) -> PathBuf {
-    root.join("inbound").join(source_id)
+    root.join("inbound").join(crate::paths::one_name(source_id))
 }
 
 /// The folder a teammate's received files are kept in on the desk, and the
@@ -81,13 +92,15 @@ fn sender_folder(from: &str) -> PathBuf {
 }
 
 /// A name a file may be written under: one plain component, which a linked
-/// desk must keep to as well.
+/// desk must keep to as well. On Windows no name has a `:`, which would
+/// name a drive (`C:x`) or a stream.
 fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
         && name != "."
         && name != ".."
         && !name.contains(['/', '\\'])
+        && !(cfg!(windows) && name.contains(':'))
         && !name.chars().any(char::is_control)
 }
 
@@ -178,6 +191,9 @@ impl Room {
         if files.is_empty() {
             return Ok(Vec::new());
         }
+        if let Some((name, _)) = files.iter().find(|(name, _)| !plain_name(name)) {
+            return Err(format!("{name} is not a name a file can be held under."));
+        }
         let dir = held_dir(self.log.root(), id);
         let held = (|| {
             std::fs::create_dir_all(&dir)?;
@@ -203,6 +219,9 @@ impl Room {
         names
             .iter()
             .map(|name| {
+                if !plain_name(name) {
+                    return Err(format!("{name} is not a file held on the desk."));
+                }
                 std::fs::read(dir.join(name))
                     .map(|bytes| (name.clone(), bytes))
                     .map_err(|error| format!("{name} is no longer held on the desk: {error}"))
@@ -223,9 +242,19 @@ impl Room {
         let Ok(entries) = std::fs::read_dir(self.log.root().join(HELD)) else {
             return;
         };
+        let spent: Vec<PathBuf> = spent
+            .iter()
+            .filter_map(|key| {
+                held_dir(self.log.root(), key)
+                    .file_name()
+                    .map(PathBuf::from)
+            })
+            .collect();
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if spent.contains(&name) {
+            if spent
+                .iter()
+                .any(|name| name.as_os_str() == entry.file_name())
+            {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -352,7 +381,7 @@ impl Room {
         let kept = Workspace::open_with_capability(
             received,
             Reach::Workspace,
-            self.log.root().join("tool-output").join(&target.id),
+            crate::paths::tool_output_dir(self.log.root(), &target.id),
             &[],
             None,
             Some(self.capability_lease(&target.id)),
@@ -447,5 +476,45 @@ mod tests {
         let root = Path::new("/data");
         assert_eq!(received_dir(root, "bob"), Path::new("/data/received/bob"));
         assert_eq!(received_dir(root, ".."), Path::new("/data/received/%2E%2E"));
+    }
+
+    /// Shield's fourth pass, U1: an item's id is the inbox stream's to say,
+    /// so the folder its files are held in is one plain name under
+    /// `files-between` whatever the id is, and a file is held, read or served
+    /// only under one plain name.
+    #[test]
+    fn no_id_or_name_holds_a_file_outside_the_folder_files_are_held_in() {
+        let root = Path::new("/data");
+        let under = root.join(HELD);
+        assert_eq!(held_dir(root, "inbox-abc-123"), under.join("inbox-abc-123"));
+        let climb = format!("inbox-x{}/Users/me/Documents", "/..".repeat(40));
+        for id in [
+            climb.as_str(),
+            "..",
+            ".",
+            "",
+            "/etc",
+            "a/b",
+            "..\\x",
+            "C:\\x",
+        ] {
+            let dir = held_dir(root, id);
+            assert_eq!(dir.parent(), Some(under.as_path()), "{id:?}: {dir:?}");
+            assert!(
+                matches!(
+                    dir.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ),
+                "{id:?}: {dir:?}"
+            );
+            assert_eq!(held_piece(root, id, 0).parent(), Some(dir.as_path()));
+        }
+        assert_eq!(
+            held_file(root, "inbox-a", "brief.txt"),
+            Some(under.join("inbox-a").join("brief.txt"))
+        );
+        for name in ["", ".", "..", "/etc/passwd", "../x", "a/b", "a\\b"] {
+            assert_eq!(held_file(root, "inbox-a", name), None, "{name:?}");
+        }
     }
 }

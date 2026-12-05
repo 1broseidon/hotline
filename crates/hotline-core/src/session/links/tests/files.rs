@@ -886,6 +886,45 @@ async fn a_piece_is_given_only_to_the_desk_the_item_went_to_while_it_is_open() {
     assert_eq!(held_under(&laptop, &sent.id), None);
 }
 
+/// Shield's fourth pass, U1: the name a piece is read under is the sending
+/// desk's own record's, and a record (a restored one, say) whose file name
+/// is a path outside the folder files are held in gives no piece of it.
+#[tokio::test]
+async fn no_piece_is_given_of_a_file_named_by_a_path() {
+    let (laptop, grizzly) = pair("files-serve-path");
+    let _channel = Channel::open(&laptop, &grizzly);
+    let logs = big();
+    send_files(&laptop, "Logs", &[a_file("serve-path", &logs)]).await;
+    let sent = sent_there(&laptop).remove(0);
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("id_ed25519");
+    std::fs::write(&secret, &logs).unwrap();
+    let depth = "../".repeat(40);
+    for name in [
+        secret.display().to_string(),
+        format!(
+            "{depth}{}",
+            secret.display().to_string().trim_start_matches('/')
+        ),
+        "a/b".to_string(),
+        "..".to_string(),
+    ] {
+        let mut changed = sent.clone();
+        changed.files = vec![name.clone()];
+        laptop
+            .log
+            .append(&StreamId::Inbox(LOU_THERE.into()), &kept::line(&changed))
+            .unwrap();
+        let ask = LinkedFetch {
+            id: sent.id.clone(),
+            file: 0,
+            at: 0,
+            len: 10,
+        };
+        assert!(laptop.serve_chunk(GRIZZLY, &ask).is_err(), "{name}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Answers and results carry files by the same rules
 // ---------------------------------------------------------------------------

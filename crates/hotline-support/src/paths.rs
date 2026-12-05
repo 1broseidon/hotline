@@ -171,13 +171,34 @@ pub fn plan_usage_path(root: &Path) -> PathBuf {
 /// The empty folder a harness's CLI is started in to read its login's plan,
 /// one per agent. No session is opened there and nothing is written.
 pub fn plan_read_dir(root: &Path, backend_id: &str) -> PathBuf {
-    root.join("cache").join("plan-read").join(backend_id)
+    root.join("cache")
+        .join("plan-read")
+        .join(one_name(backend_id))
 }
 
 /// The empty folders the daily look at an agent's models opens its session
 /// in, one per agent. Nothing is asked of the agent there.
 pub fn acp_look_dir(root: &Path, backend_id: &str) -> PathBuf {
-    root.join("cache").join("acp-look").join(backend_id)
+    root.join("cache")
+        .join("acp-look")
+        .join(one_name(backend_id))
+}
+
+/// Where a teammate's tools leave the whole of an output too long to hand
+/// back, a folder per teammate, its id made one plain name.
+pub fn tool_output_dir(root: &Path, persona_id: &str) -> PathBuf {
+    root.join("tool-output").join(one_name(persona_id))
+}
+
+/// Any id or name from a record as one plain folder name: its encoding, or
+/// `%` for an empty one, which no encoding makes. Ids this edition mints are
+/// their own encoding.
+pub fn one_name(value: &str) -> String {
+    if value.is_empty() {
+        "%".to_string()
+    } else {
+        encode_file_component(value)
+    }
 }
 
 /// Where the desktop app writes what it would otherwise print: `[startup]`

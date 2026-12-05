@@ -50,9 +50,11 @@ static CARDS: LazyLock<Remembered<LinkPreview>> = LazyLock::new(|| Remembered::n
 static ICONS: LazyLock<Remembered<String>> = LazyLock::new(|| Remembered::new(KEEP));
 
 /// The card for `url`, read once and then remembered; `None` when the page
-/// has nothing to show, may not be read, or link previews are off.
+/// has nothing to show, may not be read, or link previews are off, and while
+/// the desk is held after restoring a file it did not make: reading that
+/// file's conversations would call the addresses it chose.
 pub async fn preview(log: &Log, url: &str) -> Option<LinkPreview> {
-    if !room::link_previews(log) {
+    if !room::link_previews(log) || crate::backup::held(log.root()) {
         return None;
     }
     let owned = url.to_string();
@@ -63,9 +65,9 @@ pub async fn preview(log: &Log, url: &str) -> Option<LinkPreview> {
 
 /// The icon of `site` (a bare host, as `github.com`) as a `data:` URL, read
 /// once and then remembered; `None` when it has none, may not be read, or
-/// link previews are off.
+/// link previews are off, or the desk is held (see [`preview`]).
 pub async fn icon(log: &Log, site: &str) -> Option<String> {
-    if !room::link_previews(log) {
+    if !room::link_previews(log) || crate::backup::held(log.root()) {
         return None;
     }
     let site = site.to_ascii_lowercase();
@@ -645,6 +647,41 @@ mod tests {
                 .is_none()
         );
         assert_eq!(reads.load(Ordering::SeqCst), 3);
+    }
+
+    /// Shield's fourth pass: held after a restore of a file this desk did
+    /// not make, the desk shows no card and no icon, not even one it holds,
+    /// so reading that file's conversations calls no address it chose; once
+    /// the person lets go, they show again.
+    #[tokio::test]
+    async fn a_held_desk_shows_no_card_or_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::open(dir.path());
+        let page = format!("https://held-{}.example/page", std::process::id());
+        let site = format!("held-{}.example", std::process::id());
+        let card = LinkPreview {
+            url: page.clone(),
+            title: "Held".into(),
+            site: site.clone(),
+            description: None,
+            image: None,
+        };
+        let kept = card.clone();
+        CARDS
+            .get(&page, move || async move { Some(kept) }.boxed())
+            .await;
+        ICONS
+            .get(&site, || async { Some("data:x".to_string()) }.boxed())
+            .await;
+        assert_eq!(preview(&log, &page).await, Some(card.clone()));
+
+        crate::backup::hold(log.root(), "theirs.hotlinebackup").unwrap();
+        assert_eq!(preview(&log, &page).await, None);
+        assert_eq!(icon(&log, &site).await, None);
+
+        crate::backup::release(log.root()).unwrap();
+        assert_eq!(preview(&log, &page).await, Some(card));
+        assert_eq!(icon(&log, &site).await.as_deref(), Some("data:x"));
     }
 
     #[tokio::test]

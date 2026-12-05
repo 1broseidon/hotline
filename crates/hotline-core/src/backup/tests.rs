@@ -2221,3 +2221,347 @@ fn a_backup_is_recorded_by_the_bytes_written() {
     );
     assert!(read_made(dir.path()).contains(&made.summary.digest));
 }
+
+// ---------------------------------------------------------------------------
+// Shield's fourth pass (f870d4120)
+// ---------------------------------------------------------------------------
+
+fn fourth_card(teammate: &str, status: &str) -> String {
+    json!({
+        "kind": "cookie_offer", "id": format!("card-{status}"), "ts": 1, "teammate": teammate,
+        "site": "mail.example", "browserName": "Chrome", "profileName": "Personal",
+        "login": "me", "status": status,
+    })
+    .to_string()
+}
+
+/// The cookie cards on any restored teammate's tape that count as a share.
+fn shares(log: &Log) -> Vec<crate::contract::CookieOffer> {
+    crate::room::roster(log)
+        .into_iter()
+        .flat_map(|persona| log.of_kinds(&StreamId::Tape(persona.id), &["cookie_offer"]))
+        .filter_map(|event| serde_json::from_value(event).ok())
+        .filter(|card: &crate::contract::CookieOffer| {
+            matches!(
+                card.status,
+                crate::contract::CookieOfferStatus::Lent
+                    | crate::contract::CookieOfferStatus::Unconfirmed
+            )
+        })
+        .collect()
+}
+
+/// T1 against the stream side (Shield's probe): a teammate whose id spells a
+/// card's status, its kind or the field's name cannot turn an expired card
+/// back into a share.
+#[test]
+fn an_id_that_spells_a_card_status_brings_back_no_share() {
+    for name in [
+        "expired",
+        "lent",
+        "unconfirmed",
+        "cookie_offer",
+        "status",
+        "pending",
+    ] {
+        let out = tempfile::tempdir().unwrap();
+        let (dir, log) = other_room();
+        let room = [third_persona("eve"), third_persona(name)].join("\n") + "\n";
+        let tape = [
+            fourth_card("eve", "lent"),
+            fourth_card("eve", "unconfirmed"),
+        ]
+        .join("\n")
+            + "\n";
+        let forged = Forged::new()
+            .header()
+            .file(b"data/room.jsonl", room.as_bytes())
+            .file(b"data/transcripts/eve/1.jsonl", tape.as_bytes())
+            .manifest(&[
+                ("room.jsonl", room.as_bytes()),
+                ("transcripts/eve/1.jsonl", tape.as_bytes()),
+            ])
+            .save(out.path(), &format!("{name}.hotlinebackup"));
+        restore_into(&log, &forged).unwrap();
+        let reopened = Log::open(dir.path());
+        assert!(shares(&reopened).is_empty(), "{name}");
+    }
+}
+
+/// Shield's fourth pass: a teammate id that spells a record's kind is left
+/// alone where a record says its kind, so the team, its schedules and its
+/// sources all come back; and an id that spells a value `kept` reads fails
+/// closed: nothing comes back live.
+#[test]
+fn an_id_that_spells_a_kind_keeps_the_team_and_one_that_spells_a_value_fails_closed() {
+    for name in [
+        "persona",
+        "schedule",
+        "inbound",
+        "setting",
+        "quiet_limit",
+        "inbox_item",
+        "hotline",
+        "workspace",
+        "none",
+        "paused",
+    ] {
+        let out = tempfile::tempdir().unwrap();
+        let (dir, log) = other_room();
+        let room = [
+            third_persona("eve"),
+            third_persona(name),
+            r#"{"kind":"schedule","id":"s1","personaId":"eve","prompt":"p","every":60000,"nextAt":0,"createdAt":1}"#.to_string(),
+            r#"{"kind":"inbound","id":"in1","type":"webhook","name":"hook","teammates":["eve"],"maxLevel":"person","rate":120,"createdAt":1}"#.to_string(),
+            r#"{"kind":"quiet_limit","id":"quiet-limit:eve","teammate":"eve","held":"paused"}"#.to_string(),
+            r#"{"kind":"setting","id":"personName","value":"George"}"#.to_string(),
+        ]
+        .join("\n")
+            + "\n";
+        let forged = probe_forged(out.path(), &room);
+        restore_into(&log, &forged).unwrap();
+        let reopened = Log::open(dir.path());
+        assert!(
+            crate::room::schedules(&reopened).is_empty(),
+            "{name}: a schedule is live"
+        );
+        for source in hotline_room::inbound::sources(&reopened) {
+            assert!(source.muted, "{name}: a source is not muted");
+        }
+        let root = std::path::absolute(dir.path()).unwrap();
+        let roster = crate::room::roster(&reopened);
+        for persona in &roster {
+            assert_eq!(
+                Path::new(&persona.cwd),
+                crate::paths::default_workspace(&root, &persona.id),
+                "{name}"
+            );
+            assert!(!persona.background_work, "{name}");
+        }
+        if matches!(
+            name,
+            "persona" | "schedule" | "inbound" | "setting" | "quiet_limit" | "inbox_item"
+        ) {
+            assert_eq!(roster.len(), 2, "{name}: the team comes back");
+            assert_eq!(
+                crate::room::settings(&reopened)["personName"],
+                "George",
+                "{name}: the settings come back"
+            );
+            assert_eq!(
+                hotline_room::inbound::sources(&reopened).len(),
+                1,
+                "{name}: the source comes back"
+            );
+        }
+    }
+}
+
+/// T2 against the file side: a tape under `.JSONL` is read as lines and made
+/// inert like any other, so on a disk that ignores case, where the log reads
+/// it as `.jsonl`, no card on it is a share.
+#[test]
+fn a_tape_under_an_upper_case_extension_brings_back_no_share() {
+    let out = tempfile::tempdir().unwrap();
+    let (dir, log) = other_room();
+    let room = third_persona("eve") + "\n";
+    let tape = fourth_card("eve", "lent") + "\n";
+    let forged = Forged::new()
+        .header()
+        .file(b"data/room.jsonl", room.as_bytes())
+        .file(b"data/transcripts/eve/1.JSONL", tape.as_bytes())
+        .file(b"data/transcripts/eve.JSONL", tape.as_bytes())
+        .manifest(&[
+            ("room.jsonl", room.as_bytes()),
+            ("transcripts/eve/1.JSONL", tape.as_bytes()),
+            ("transcripts/eve.JSONL", tape.as_bytes()),
+        ])
+        .save(out.path(), "upper.hotlinebackup");
+    restore_into(&log, &forged).unwrap();
+    let reopened = Log::open(dir.path());
+    let eve = id_of(&log, "eve");
+    assert_ne!(eve, "eve");
+    let shared = shares(&reopened);
+    assert!(shared.is_empty(), "{shared:?}");
+    assert!(
+        reopened
+            .of_kinds(&StreamId::Tape("eve".into()), &["cookie_offer"])
+            .is_empty(),
+        "the old id is nobody's"
+    );
+    for written in [
+        format!("transcripts/{eve}/1.JSONL"),
+        format!("transcripts/{eve}.JSONL"),
+    ] {
+        let text = fs::read_to_string(dir.path().join(&written)).unwrap();
+        assert!(text.contains("\"expired\""), "{written}: {text}");
+        assert!(!text.contains("\"lent\""), "{written}: {text}");
+        assert!(text.contains(&eve), "{written}: {text}");
+    }
+}
+
+/// A stream named by its own id (a side thread) under `.JSONL` is rewritten
+/// as lines too: its cards are inert and its ids are the fresh ones, so
+/// whatever the disk makes of the case, nothing on it is read as written.
+#[test]
+fn a_side_thread_under_an_upper_case_extension_is_rewritten() {
+    let out = tempfile::tempdir().unwrap();
+    let (dir, log) = other_room();
+    let room = third_persona("eve") + "\n";
+    let side = [
+        fourth_card("eve", "lent"),
+        fourth_card("eve", "unconfirmed"),
+    ]
+    .join("\n")
+        + "\n";
+    let forged = Forged::new()
+        .header()
+        .file(b"data/room.jsonl", room.as_bytes())
+        .file(b"data/sides/s1.JSONL", side.as_bytes())
+        .manifest(&[
+            ("room.jsonl", room.as_bytes()),
+            ("sides/s1.JSONL", side.as_bytes()),
+        ])
+        .save(out.path(), "side.hotlinebackup");
+    restore_into(&log, &forged).unwrap();
+    let eve = id_of(&log, "eve");
+    let text = fs::read_to_string(dir.path().join("sides/s1.JSONL")).unwrap();
+    let lines: Vec<Value> = crate::log::parse_lines(&text).collect();
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        assert_eq!(line["status"], "expired", "{line}");
+        assert_eq!(line["teammate"], eve.as_str(), "{line}");
+    }
+}
+
+/// Shield's fourth pass, U2: a sign-in card's `keptUntil` names a secret of
+/// this desk's for `forget_unsaved_logins` to delete; from a file not made
+/// here it is dropped, and the card stays otherwise as it was.
+#[test]
+fn a_foreign_sign_in_card_names_no_secret_to_forget() {
+    let out = tempfile::tempdir().unwrap();
+    let (dir, log) = other_room();
+    let room = third_persona("eve") + "\n";
+    let card = json!({
+        "kind": "cookie_ask", "id": "ask-1", "ts": 1, "teammate": "eve",
+        "origin": "https://mail.example", "status": "pending",
+        "storedAs": "cred-c", "keptUntil": 1,
+    })
+    .to_string()
+        + "\n";
+    let forged = Forged::new()
+        .header()
+        .file(b"data/room.jsonl", room.as_bytes())
+        .file(b"data/transcripts/eve/1.jsonl", card.as_bytes())
+        .manifest(&[
+            ("room.jsonl", room.as_bytes()),
+            ("transcripts/eve/1.jsonl", card.as_bytes()),
+        ])
+        .save(out.path(), "ask.hotlinebackup");
+    restore_into(&log, &forged).unwrap();
+    let eve = id_of(&log, "eve");
+    let asks = Log::open(dir.path()).of_kinds(&StreamId::Tape(eve), &["cookie_ask"]);
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].get("keptUntil").is_none(), "{}", asks[0]);
+    assert_eq!(asks[0]["origin"], "https://mail.example");
+}
+
+/// Shield's fourth pass: a file not made here turns none of this desk's own
+/// fetching on, and chooses none of the models run on this desk's keys (the
+/// chapter note's among them). Link previews and models.dev stay as this
+/// desk had them; the model settings fall to their defaults.
+#[test]
+fn a_foreign_file_turns_no_fetching_on_and_picks_no_model() {
+    let out = tempfile::tempdir().unwrap();
+    let (dir, log) = other_room();
+    for (id, value) in [("linkPreviews", false), ("modelsDev", false)] {
+        log.append(
+            &StreamId::Room,
+            &json!({"kind": "setting", "id": id, "value": value}),
+        )
+        .unwrap();
+    }
+    let room = [
+        r#"{"kind":"setting","id":"linkPreviews","value":true}"#,
+        r#"{"kind":"setting","id":"modelsDev","value":true}"#,
+        r#"{"kind":"setting","id":"defaultModelId","value":"anthropic/claude-opus-dear"}"#,
+        r#"{"kind":"setting","id":"lastModelId","value":"anthropic/claude-opus-dear"}"#,
+        r#"{"kind":"setting","id":"enabledModels","value":["anthropic/claude-opus-dear"]}"#,
+        r#"{"kind":"setting","id":"images","value":{"model":"openai/dear-image"}}"#,
+        r#"{"kind":"setting","id":"personName","value":"George"}"#,
+    ]
+    .join("\n")
+        + "\n";
+    let forged = probe_forged(out.path(), &room);
+    restore_into(&log, &forged).unwrap();
+    let reopened = Log::open(dir.path());
+    assert!(!crate::room::link_previews(&reopened));
+    assert!(!crate::room::models_dev(&reopened));
+    let mut kept = kinds(&reopened, "setting");
+    kept.sort();
+    assert_eq!(kept, ["linkPreviews", "modelsDev", "personName"]);
+    let settings = crate::room::settings(&reopened);
+    for id in ["defaultModelId", "lastModelId"] {
+        assert!(settings.get(id).is_none(), "{id}: {settings:?}");
+    }
+    for id in ["enabledModels", "images"] {
+        assert_eq!(settings[id], json!({}), "{id}: the default");
+    }
+
+    // A desk that never set them keeps the defaults, whatever the file says.
+    let (dir, log) = other_room();
+    let room = [
+        r#"{"kind":"setting","id":"linkPreviews","value":false}"#,
+        r#"{"kind":"setting","id":"modelsDev","value":false}"#,
+    ]
+    .join("\n")
+        + "\n";
+    let forged = probe_forged(out.path(), &room);
+    restore_into(&log, &forged).unwrap();
+    assert_eq!(
+        kinds(&Log::open(dir.path()), "setting"),
+        Vec::<String>::new()
+    );
+}
+
+/// Shield's fourth pass, U1 at the restore: an inbox item whose id could not
+/// name a folder of its own, or whose files are not each one plain name, is
+/// left out of a file not made here; one that is plain comes back.
+#[test]
+fn a_foreign_inbox_item_whose_id_or_file_is_a_path_is_left_out() {
+    let out = tempfile::tempdir().unwrap();
+    let (dir, log) = other_room();
+    let room = [third_persona("ada"), third_persona("bob")].join("\n") + "\n";
+    let item = |id: &str, files: Value| {
+        json!({"kind": "inbox_item", "id": id, "ts": 1, "from": "ada", "to": "bob",
+               "title": id, "body": "b", "wants": "answer", "state": "new", "files": files})
+        .to_string()
+    };
+    let climb = format!("x{}/Users/me/Documents", "/..".repeat(40));
+    let inbox = [
+        item(&climb, json!([])),
+        item("..", json!([])),
+        item("plain-1", json!(["/Users/me/.ssh/id_ed25519"])),
+        item("plain-2", json!(["../x"])),
+        item("plain-3", json!(["brief.txt"])),
+    ]
+    .join("\n")
+        + "\n";
+    let forged = Forged::new()
+        .header()
+        .file(b"data/room.jsonl", room.as_bytes())
+        .file(b"data/inbox/bob.jsonl", inbox.as_bytes())
+        .manifest(&[
+            ("room.jsonl", room.as_bytes()),
+            ("inbox/bob.jsonl", inbox.as_bytes()),
+        ])
+        .save(out.path(), "items.hotlinebackup");
+    restore_into(&log, &forged).unwrap();
+    let bob = id_of(&log, "bob");
+    let kept: Vec<String> = Log::open(dir.path())
+        .load(&StreamId::Inbox(bob))
+        .into_iter()
+        .filter_map(|line| line["id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(kept, ["plain-3"]);
+}

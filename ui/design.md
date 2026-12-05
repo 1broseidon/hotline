@@ -549,8 +549,11 @@ there is one, and never in the row.
   over one 13/18 line in ink-3 that never wraps, 44 or 56 tall, hairlines
   between; state glyphs hung in a 24px gutter; mono for every number.
   Two right edges: words end 22px short of the column, boxed controls on
-  it. One control at rest per row; an action key has a quiet surface at
-  rest; adding and editing open a sub-page; a taking-away is asked in place
+  it. One control at rest per row, plus › when the row opens a page;
+  nothing shows only under the pointer; an action key has a quiet surface
+  at rest; a form's label is a row title with its control on the right
+  edges; glyphs mean one thing (accent on or ready, ring off, amber needs
+  you for now, red × broken or for good); adding and editing open a sub-page; a taking-away is asked in place
   on the one inset surface, which also frames an update ready. Tokens:
   settings.css, made only of tokens.css.
 

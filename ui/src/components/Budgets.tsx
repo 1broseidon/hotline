@@ -95,11 +95,13 @@ export function BudgetPage({
 				<Row title="This month">
 					<Value mono>{usd(budget.spentMonthUsd)}</Value>
 				</Row>
-				{budget.lines.map((line) => (
-					<Row key={line.kind} title={LINES[line.kind]}>
-						<Value mono>{`${usd(line.dayUsd)} today · ${usd(line.monthUsd)} month`}</Value>
-					</Row>
-				))}
+				{/* What it went on, by source, only when there is more than one: a single source is the total above. */}
+				{budget.lines.length > 1 &&
+					budget.lines.map((line) => (
+						<Row key={line.kind} title={LINES[line.kind]}>
+							<Value mono>{`${usd(line.dayUsd)} today · ${usd(line.monthUsd)} this month`}</Value>
+						</Row>
+					))}
 			</Group>
 			<Group title="Limits">
 				<Row title="Daily limit" detail="Dollars a day">
@@ -139,5 +141,6 @@ function Cap({ label, value, onCommit }: { label: string; value: number | null; 
 	};
 	useCommitOnLeave(commit);
 
-	return <NumberField decimal prefix="$" label={label} placeholder="None" value={text} width={6} onChange={setText} onCommit={commit} />;
+	// Dollars are the row's line ("Dollars a day"): the box holds the amount, or a quiet None.
+	return <NumberField decimal label={label} placeholder="None" value={text} width={6} onChange={setText} onCommit={commit} />;
 }

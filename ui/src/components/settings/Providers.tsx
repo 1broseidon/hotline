@@ -137,7 +137,12 @@ export function ProvidersSection({
 		const from = connected.find((one) => one.credential.id === open);
 		const back: Back = adding.from === "account" && from !== undefined ? { label: titleOf(from), onBack: cancel } : { label: "Add provider", onBack: cancel };
 		return (
-			<SettingsPage title={adding.replacing === undefined ? `Connect ${adding.provider.name}` : adding.provider.name} back={back} scope={where}>
+			<SettingsPage
+				title={adding.replacing === undefined ? `Connect ${adding.provider.name}` : adding.provider.name}
+				back={back}
+				meta={jobsOf(adding.provider)}
+				scope={where}
+			>
 				<ConnectProvider
 					key={adding.provider.id}
 					flat

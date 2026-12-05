@@ -306,6 +306,25 @@ describe("an update's notes", () => {
 	});
 });
 
+describe("a budget's page", () => {
+	test("says what it went on by source only when there is more than one, and a limit unset is an empty box", async () => {
+		const { BudgetPage } = await import("../src/components/Budgets");
+		const one = { kind: "chat" as const, dayUsd: null, monthUsd: null, spentDayUsd: 3.42, spentMonthUsd: 61.1, lines: [{ kind: "teammates" as const, dayUsd: 3.42, monthUsd: 61.1 }] };
+		const two = { kind: "voice" as const, dayUsd: null, monthUsd: null, spentDayUsd: 0.12, spentMonthUsd: 2.3, lines: [{ kind: "transcription" as const, dayUsd: 0.02, monthUsd: 0.4 }, { kind: "speech" as const, dayUsd: 0.1, monthUsd: 1.9 }] };
+		const titles = () => [...container.querySelectorAll(".set-row-name")].map((node) => node.textContent);
+		await draw(<BudgetPage budget={one} spending={{ budgets: [one] }} where={undefined} onBack={() => {}} onChanged={() => {}} />);
+		expect(titles()).not.toContain("Teammates");
+		const box = container.querySelector<HTMLInputElement>('input[aria-label="Chat daily limit"]')!;
+		expect(box.value).toBe("");
+		expect(box.placeholder).toBe("None");
+		expect(container.querySelector(".set-number-unit")).toBeNull();
+		await draw(<BudgetPage budget={two} spending={{ budgets: [two] }} where={undefined} onBack={() => {}} onChanged={() => {}} />);
+		expect(titles()).toContain("Transcription");
+		expect(titles()).toContain("Speech");
+		expect(container.textContent).toContain("$0.10 today · $1.90 this month");
+	});
+});
+
 describe("an address phones reach", () => {
 	test("says what kind it is only when its range says so", async () => {
 		const { addressKind } = await import("../src/components/RemoteSection");

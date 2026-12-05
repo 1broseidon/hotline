@@ -18,7 +18,7 @@ function skillSourceName(entry: SkillEntry): string {
 		case "builtin":
 			return "Built in";
 		case "gateway":
-			return "Gateway";
+			return "Copied in";
 		case "home":
 			return "Your folder";
 		case "workspace":
@@ -274,10 +274,8 @@ function SkillPage({
 				</div>
 			</Group>
 			<Group title="Where">
-				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"}>
-					<span className="set-value selectable" data-mono="" title={entry.path}>
-						{entry.path}
-					</span>
+				{/* A path is the row's second line, in mono, under its name; its key at the right, as everywhere a path is shown. */}
+				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"} detail={<span className="set-mono selectable">{entry.path}</span>} tip={entry.path}>
 					{onDisk && <TextKey onClick={() => showPath(entry.path)}>Reveal</TextKey>}
 				</Row>
 			</Group>

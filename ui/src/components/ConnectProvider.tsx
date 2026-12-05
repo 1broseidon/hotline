@@ -436,7 +436,17 @@ function KeyForm({
 			>
 				<Group title="Key" action={provider.doc !== undefined ? <TextKey onClick={() => void openLink(provider.doc ?? "")}>Get a key ↗</TextKey> : undefined}>
 					<FormRow wide label="API key" htmlFor="key-secret">
-						<input ref={field} id="key-secret" type="password" className="field font-mono text-sm" spellCheck={false} autoComplete="off" value={secret} onChange={(event) => setSecret(event.target.value)} />
+						<input
+							ref={field}
+							id="key-secret"
+							type="password"
+							className="field font-mono text-sm"
+							placeholder="Paste API key"
+							spellCheck={false}
+							autoComplete="off"
+							value={secret}
+							onChange={(event) => setSecret(event.target.value)}
+						/>
 					</FormRow>
 				</Group>
 				<FormFoot note="Kept in the keychain">

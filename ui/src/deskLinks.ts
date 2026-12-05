@@ -86,7 +86,7 @@ let sides: Readonly<Record<string, boolean>> = {};
 const sideListeners = new Set<() => void>();
 
 /** Whether this window may set a linked desk's side itself: it holds an owner seat there, open now. */
-export function ownsDesk(deskId: string): boolean {
+function ownsDesk(deskId: string): boolean {
 	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(FULL_SEAT);
 }
 

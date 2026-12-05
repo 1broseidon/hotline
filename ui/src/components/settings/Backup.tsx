@@ -382,7 +382,7 @@ function CommandRow({ command, what }: { command: string; what: string }) {
 }
 
 /** What a backup holds, as the confirmation's grid counts it. */
-export function counts(summary: BackupSummary): [number, string, string][] {
+function counts(summary: BackupSummary): [number, string, string][] {
 	return [
 		[summary.teammates, "teammate", "teammates"],
 		[summary.conversations, "conversation", "conversations"],

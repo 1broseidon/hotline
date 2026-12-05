@@ -380,7 +380,7 @@ export function receiptRows(item: InboxItem, titleOf: (id: string) => string | u
 }
 
 /** What a held item brings with it, "2 files, 1.1 MB", so the person sees it before letting it in; none without files. */
-export function filesWords(item: Pick<InboxItem, "files" | "filesBytes">): string | undefined {
+function filesWords(item: Pick<InboxItem, "files" | "filesBytes">): string | undefined {
 	const count = (item.files ?? []).length;
 	if (count === 0) return undefined;
 	const files = `${count} file${count === 1 ? "" : "s"}`;

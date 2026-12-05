@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, type Desk } from "../desks";
 import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
@@ -63,11 +63,22 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	 * side, and turning it on asks the other desk's person with a card there. The other desk's
 	 * ask waits on the person here: its row answers it in place, Allow or Deny, as the card does,
 	 * since with no conversation open this row is the one place it shows. */
+	/* A link whose other desk asks stands with its desk's row in the one inset unit, as a decision
+	 * now does (an update ready): the tree line from the desk to the ask stays inside it. */
+	const asks = (link: DeskLink | undefined) => link !== undefined && linkComms(link, owned[link.deskId], ComputerWord()).asks;
+	const unit = (key: string, link: DeskLink | undefined, rows: ReactNode[]) =>
+		asks(link) ? (
+			<section key={`${key}-unit`} className="set-callout" aria-label={`${link?.name ?? key} is asking`}>
+				{rows}
+			</section>
+		) : (
+			rows
+		);
 	const messages = (link: DeskLink) => {
 		const comms = linkComms(link, owned[link.deskId], ComputerWord());
 		if (comms.asks)
 			return (
-				<div key={`${link.deskId}-messages`} className="set-row set-confirm" data-kid="">
+				<div key={`${link.deskId}-messages`} className="set-row" data-kid="">
 					<RowText title="Allow cross-desk communications" detail={comms.detail} tone="warn" />
 					<span className="set-end">
 						<TextKey disabled={linking === link.deskId} onClick={() => void act(link.deskId, () => answerComms(LOCAL_DESK, link.deskId, false))}>
@@ -137,7 +148,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 						}
 						actions.push({ kind: "item", id: "forget", text: "Forget…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "forget" }) });
 					}
-					return [
+					return unit(desk.id, link, [
 						<Row
 							key={desk.id}
 							glyph={<Glyph state={glyphOf(desk)} label={stateWords(desk)} />}
@@ -151,9 +162,10 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 							{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
 						</Row>,
 						link !== undefined && messages(link),
-					];
+					]);
 				})}
-				{elsewhere.map((link) => [
+				{elsewhere.map((link) =>
+					unit(link.deskId, link, [
 					renaming === link.deskId ? (
 						<RenameRow
 							key={link.deskId}
@@ -180,7 +192,8 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 						</Row>
 					),
 					messages(link),
-				])}
+					]),
+				)}
 				<AddRow label="Add desk" onAdd={onAddDesk} />
 			</Group>
 			{refusal !== null && <Refusal message={refusal} />}

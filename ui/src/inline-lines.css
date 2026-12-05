@@ -785,6 +785,10 @@
 		color: var(--ink-4);
 	}
 	/* A linked desk's ask is the desk's own: its headline is the fact, in the primary ink, the desk's name bold. */
+	/* Its keys end it: no more room under them than beside them. */
+	.ask-card[data-kind="link-ask"] {
+		padding-bottom: 10px;
+	}
 	.ask-card[data-kind="link-ask"] .ask-headline {
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);

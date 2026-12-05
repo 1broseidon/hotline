@@ -391,17 +391,22 @@ async fn changing_and_dropping_live_work_keeps_one_call_agent_and_home_keeps_run
                 .any(|line| line["kind"] == "human_action")
         })
         .await;
-        event(
-            &events,
-            RealtimeEvent::Heard("Use a red lens instead.".into()),
-        )
-        .await;
+        // The correction waits on the same gate. Hotline Agent steers it into
+        // the running turn, which drops the inference waiting there and asks
+        // again with the correction last: without a gate of its own that
+        // answer comes at once and the turn ends before the stop below,
+        // which then truly finds nothing running (on Linux every time).
+        let change = format!(
+            "Use a red lens instead.\nCALL list_teammates {{}}\nWAIT_FOR {}",
+            gate.display()
+        );
+        event(&events, RealtimeEvent::Heard(change.clone())).await;
         event(
             &events,
             RealtimeEvent::ToolCall {
                 call_id: "change".into(),
                 name: "work_on_it".into(),
-                arguments: json!({"words":"Use a red lens instead."}).to_string(),
+                arguments: json!({"words":change}).to_string(),
             },
         )
         .await;
@@ -508,7 +513,7 @@ async fn changing_and_dropping_live_work_keeps_one_call_agent_and_home_keeps_run
             desk.log
                 .load(&stream)
                 .iter()
-                .any(|line| line["text"] == "Work: Use a red lens instead.")
+                .any(|line| line["text"] == format!("Work: {change}"))
         );
         desk.client
             .call("voice.call_end", json!({"callId":call}))

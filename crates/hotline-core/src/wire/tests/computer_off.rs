@@ -603,6 +603,12 @@ async fn nothing_racing_a_change_brings_the_old_container_back() {
     assert!(started < stopped, "{commands:?}");
 
     let _ = starting.await.unwrap();
+    // The restart the change placed waits behind ada's start gate and runs
+    // to its end there; its last step asks the runtime whether her computer
+    // is running (`cookie_lends_follow`), which can come after she reads as
+    // settled. Once the gate is free it is done, and none of its commands
+    // land among the ones counted below.
+    drop(desk.room().start_gate("ada").lock_owned().await);
     until("ada has settled", || {
         matches!(desk.state(), SessionState::Ready | SessionState::Stopped)
     })

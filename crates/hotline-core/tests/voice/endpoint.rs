@@ -197,8 +197,17 @@ async fn the_desk_hears_the_microphone_and_ends_the_turn_itself() {
             send(&mut line.socket, again).await;
         }
     }
-    let frames = frames_until(&mut line.socket, |f| f["event"]["type"] == "heard").await;
-    // Every piece was taken, the one sent twice too.
+    // The pieces' answers and the call's events are written by different
+    // tasks, in no set order: sent as one burst, the turn commits on the
+    // 21st piece and may be heard before the last pieces are answered (on
+    // Linux every time; a window sending in real time always sees that).
+    // So the frames are read to the turn heard and to every answer.
+    let answered = |frames: &[Value]| frames.iter().filter(|f| f["id"].is_u64()).count();
+    let mut frames = frames_until(&mut line.socket, |f| f["event"]["type"] == "heard").await;
+    while answered(&frames) < pieces.len() + 1 {
+        frames.push(frame_where(&mut line.socket, |_| true).await);
+    }
+    // Every piece was taken, the one sent twice too, and the turn heard once.
     let answers: Vec<&Value> = frames.iter().filter(|f| f["id"].is_u64()).collect();
     assert_eq!(answers.len(), pieces.len() + 1);
     assert!(answers.iter().all(|f| f["ok"] == true), "{answers:?}");
@@ -214,7 +223,12 @@ async fn the_desk_hears_the_microphone_and_ends_the_turn_itself() {
     // No words to judge on these ears: the long pause, from the last sound.
     let silence = commit["event"]["silenceMs"].as_u64().unwrap();
     assert!(silence >= 1200, "{commit}");
-    let heard = frames.last().unwrap();
+    let heard: Vec<&Value> = frames
+        .iter()
+        .filter(|f| f["event"]["type"] == "heard")
+        .collect();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    let heard = heard[0];
     assert_eq!(heard["event"]["seq"], 1);
     assert_eq!(heard["event"]["text"], "Check the runners.");
     // The turn is the speech with the audio from just before its onset,

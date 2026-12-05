@@ -34,7 +34,10 @@ workspace's `.env`, is in the backup.
 The manifest comes last because each file is read once, hashed as it is
 written. The archive is written beside its destination and renamed into
 place once it is whole and synced, then read back whole before the backup
-is reported made. `backup.create` replaces a file already at the path; the
+is reported made. The digest a desk records as its own is the SHA-256 of the
+bytes it wrote, hashed as they went out; a file that reads back as anything
+else fails the backup, so a file put in its place meanwhile is never taken
+for one this desk made. `backup.create` replaces a file already at the path; the
 CLI refuses one. The file is 0600.
 
 ## What is in it
@@ -139,11 +142,17 @@ out until someone decides:
   left out.
 
 Then **every teammate gets a fresh id**: its old one with a random tail,
-which keeps every id in the same order against any other, so a thread's
-key (its two ids sorted, which also says which side is which) reads the
-same way. The new ids are written through the incoming streams and the
-folders named by an id; what someone wrote (a name, a message) is left as
-it was written. So nothing this desk keeps by a teammate's id is found by a
+which keeps ids as this edition mints them (UUIDs) in the same order against
+any other, so a thread's key (its two ids sorted, which also says which side
+is which) reads the same way. The fresh ids go in *before* the records are
+rebuilt, so the rebuild has the last word and an id that spells a field or a
+value (`endedAt`, `muted`, `held`, `workspaces`) takes back nothing it set.
+They are written only where an id is written: a string that is an id, or a
+side of a thread's key (`a~b`), and the folders and files named by one;
+never an object's key, a path, or what someone wrote (a name, a message).
+Every stream line is read exactly as the log reads it (trimmed, so a line
+with a no-break space or a form feed around it is still read), and a line
+the log would not read is dropped rather than kept unread. So nothing this desk keeps by a teammate's id is found by a
 teammate the file brings: not its computer's container or home volume, not
 its desk browser's storage and sign-ins (keyed by id outside the data
 folder, where a restore cannot reach), not this desk's cookie shares or
@@ -159,15 +168,24 @@ starts a turn by itself: the start-up recovery that wakes a teammate for an
 inbox item no turn was offered, hands on deliveries nobody read and drives
 queued exchanges, what came back to jobs, the schedule clock, an expired
 card's answer, and the idle sweep's model call for a stale chapter's note
-all wait (`session/restored.rs`). A message the person sends a teammate runs
-that turn as ever. Settings › Backup shows "Restored teammates are held"
+all wait, and so do a teammate's quiet turn for what it set aside after a
+turn of the person's and everything that crosses a linked desk: the outbox
+sent, receipts, and items fetching in (`session/restored.rs`). A message the
+person sends a teammate runs that turn as ever, and it may wake the others:
+an item that turn writes to another restored teammate is new, not held, and
+between two confined Hotline Agent teammates no card is asked, so one message
+can set the whole restored team working, each in its own wall, on the
+person's provider key, with spending limits at their defaults. Settings › Backup shows "Restored teammates are held"
 with **Release** (`backup.release`), and a server takes
 `hotline restore --release`; letting go runs at once what was held, once.
 
 The restore screen and `hotline restore` say all this before the yes, in
 place of the programs a file made here would start, and after it Settings ›
-Backup says what to turn back on. On a new computer this costs a few
-minutes: secrets are entered again and folder identities fail there
+Backup says what to turn back on. A restored teammate's folder is the
+file's too: whatever is turned back on for that teammate, the files in its
+folder get, a `Makefile`, `package.json` scripts, `node_modules/.bin`, a
+repository's hooks and `.hotline-home/.local/bin` alike. On a new computer
+this costs a few minutes: secrets are entered again and folder identities fail there
 regardless; the agent of each teammate is picked again in its pane.
 
 ## Restore
@@ -250,7 +268,11 @@ secrets, pairings, links and identity as they are. In order:
    cut short had already moved out, and when it cannot, removes nothing and
    says where it is. Neither a plan thrown away nor a swap put back stops the
    desk from starting: it opens as it was, and Settings › Backup says what
-   happened (`restoreProblem`). Only a swap that fails and cannot be put back
+   happened (`restoreProblem`); a hold this run set for a file not made here
+   is taken back with it, while one an earlier restore set stays. A plan that
+   cannot be read once the move-out began no longer stops the start: the
+   renames need no plan, so the swap is finished and the desk opens held, as
+   for a file not made here. Only a swap that fails and cannot be put back
    stops the start, with where its parts are. The search index is rebuilt
    from the restored conversations as the room opens.
 
@@ -266,6 +288,42 @@ whose folder was outside the data directory keeps its path only from a file
 made here; that folder is the project's and is not in the backup. A record
 whose id could not name a folder of its own (empty, `.`, `..`, or with a
 character other than letters, digits, `-` and `_`) is left out of any file.
+
+## What starts a turn or sends anything off the desk
+
+Every path that can start a turn, or send something off the desk, without
+the person typing, and what keeps a restored file from driving it. "Held"
+is `backup::held`: a return while `backups/held.json` is there. Found by
+following each turn starter (`Room::prompt`, `deliver_identified`,
+`pick_up`, `quiet_turn`, `fire`, `wake_exchange`, `wake_side`/`wake_work`,
+`wake_job_for_inbox`, `wake_to_hear`, `hand_over_answer`) and each timer the
+core starts (`tokio::time::sleep`/`interval` outside tests) back to what
+calls it.
+
+| Path | What sets it off | Fed by a restored file? | Kept from it by |
+| --- | --- | --- | --- |
+| Start-up recovery (`recover_exchanges`): inbox wakes, unread tape deliveries, queued exchanges, then `inbox_at_start` (expiry, job waits, set-aside offers) | 5 s after the room opens | Yes | Held (`peers/sessions.rs`) |
+| The inbox clock (`inbox_due`): expiry, wake retries, job waits, set-aside offers, linked desks | Every look, once started | Yes | Started only by `inbox_at_start`, so never while held |
+| What came back to jobs (`resume_job_deliveries`) | Start | Yes | Held (`job_thread.rs`) |
+| Schedules (`schedule::due`) | The clock | Yes | Held (`schedule.rs`), and a foreign file's schedules come back ended |
+| An expired card's answer (`expire_stale_asks`) | The sweep, every 60 s | Yes | Held (`asking.rs`) |
+| A stale chapter's closing note (`sweep` → `sweep_chapters`) | The sweep | Yes (a model call, no tools) | Held (`lifecycle.rs`) |
+| A quiet turn for what was set aside (`arm_pick_up` → `pick_up`) | The end of any DM turn, the person's included | Yes | Held (`inbox/pick_up.rs`) |
+| A linked desk (`forward_pass`): the outbox sent, receipts, items fetching in and released | A link's channel opening, the clock | Yes | Held (`inbox/across.rs`); `fetch_pass` and `send_receipts` run only inside it |
+| Queued exchanges and standing Always | Recovery, a live item | Only through recovery | Held there; `exchange_pair` and `collaboration_informed` are left out of a foreign file |
+| Schedules, inbound sources, cookie shares the file names | Clock, transport, the cookie watch | Not for a foreign file | Ended, muted, left out; cookie cards expired; fresh ids |
+| `pending.json` (`resume_pending`) | Start | No | Cleared by every restore |
+| `settle`, `sweep_threads`, `sweep_loops`, `sweep_computers` | Start, the sweep | Restored threads | Start no turn; a foreign teammate has no computer |
+| Secret-use asks (`secret_uses::watch`), credential capture | A live browser or computer asking | No: in memory, from the running browser | A foreign teammate has no computer, no secret |
+| An inbound source's aside (`inbound_aside`) | A transport | — | None is built; a foreign file's sources come back muted |
+| A turn the person started writing to another teammate (send, aside, exchange) | The person's message | Live, not restored | Not held, by design: a message may wake the others (said in the CLI and above) |
+| An item from a linked desk (`federation.deliver`) | The other desk | Live | Not held; its first item from a sender waits on a card |
+| A link ended (`unlinked`): restored items for it closed and their senders told | The person or the other desk ending a link | Yes | Not held: someone has to end a link |
+| The person answering a restored card, archiving a restored side thread, a fresh chapter, writing after a long quiet | The person | Yes | The person's act; the note is a model call with no tools |
+| The roster sent to linked desks (`remote/link.rs`, every `ROSTER_EVERY`) | A timer, while linked | Restored teammates' names, goals and whether they work | Not held: metadata to the person's own linked desks, no turn here or there |
+| Link previews (`link_preview`) | The window or a phone showing a restored conversation | Its URLs | Not held: fetched when the person reads it, https and never a local address; off in General (`linkPreviews`, at its default, on, after a foreign restore) |
+| Pushes to paired phones (`push.rs`) | A teammate posting | Only after a turn | Follows the turn |
+| models.dev, the ACP registry, plan readings, harness and app updates, relays | Timers | No: the desk's own providers, logins and settings | — |
 
 ## Who may
 

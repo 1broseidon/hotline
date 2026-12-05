@@ -34,7 +34,7 @@ pub const EXTENSION: &str = "hotlinebackup";
 pub const NOT_MADE_HERE: &str = "This file was not made on this desk, so Hotline cannot tell who made it or whether it was changed. Its teammates come back on Hotline Agent, confined to their own folders, with no secrets, granted folders, computer or background work, and new ids; its schedules come back ended, tool sources that start programs are left out, inbound sources come back muted, and search and spending settings reset. Nothing it brings starts by itself until you let its teammates work.";
 
 /// What the person is told after restoring a file this desk did not make.
-pub const TURN_BACK_ON: &str = "Once you have looked, let them work in Settings › Backup, then turn back on what you trust: each teammate's agent, reach, secrets, folders, computer and background work in its pane, schedules again, programs in Settings › Tools, inbound sources in Settings › Inbound, and search and spending settings.";
+pub const TURN_BACK_ON: &str = "Once you have looked, release them in Settings › Backup, then turn back on what you trust: each teammate's agent, reach, secrets, folders, computer and background work in its pane, schedules again, programs in Settings › Tools, inbound sources in Settings › Inbound, and search and spending settings. A restored teammate's folder is the file's too: whatever you turn back on, the files in it get.";
 
 /// What a backup is, said wherever one is made.
 pub const NOT_ENCRYPTED: &str = "A backup is not encrypted. Conversations and teammates' files are in it as they are, including any key written in one. Provider keys, sign-ins, secrets, cookies, paired devices and linked desks are not.";
@@ -162,18 +162,24 @@ fn write_backup(log: &Log, path: &Path) -> Result<BackupMade, String> {
         data_dir: absolute(log.root()).display().to_string(),
         size: snapshot.sources.iter().map(|source| source.size).sum(),
     };
-    let manifest = archive::write(path, &header, &snapshot.sources, snapshot.left_out.clone())?;
+    let written = archive::write(path, &header, &snapshot.sources, snapshot.left_out.clone())?;
     drop(snapshot);
     // Read back whole: a backup that cannot be restored is worse than none.
     let mut summary = archive::read(path, None)?.summary;
-    remember_made(log.root(), &summary.digest);
+    if summary.digest != written.digest {
+        return Err(format!(
+            "{} changed after it was written. Back up again.",
+            path.display()
+        ));
+    }
+    remember_made(log.root(), &written.digest);
     summary.made_here = true;
     let size = fs::metadata(path).map_or(0, |meta| meta.len());
     Ok(BackupMade {
         path: path.display().to_string(),
         size: i64::try_from(size).unwrap_or(i64::MAX),
         summary,
-        left_out: manifest.left_out,
+        left_out: written.manifest.left_out,
     })
 }
 

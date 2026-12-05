@@ -234,8 +234,12 @@ impl Room {
     /// that was let in fetched (`inbox/fetch.rs`), and what that changed
     /// told. Stops at the first call the channel cannot carry; the next
     /// channel starts it again.
+    /// Held after a restore of a file this desk did not make, it sends and
+    /// takes nothing: the outbox and the items fetching are the file's
+    /// (`session/restored.rs`). The inbox clock forwards every open link at
+    /// its first look once the person lets go.
     async fn forward_pass(self: &Arc<Self>, desk_id: &str) {
-        if self.closing() {
+        if self.closing() || self.held_after_restore() {
             return;
         }
         let Some(record) = linked::record(&self.log, desk_id) else {

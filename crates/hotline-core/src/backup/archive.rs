@@ -96,6 +96,14 @@ pub(super) struct Source {
     pub size: u64,
 }
 
+/// What `write` wrote: its list of files, and the SHA-256 of the bytes it
+/// wrote, which is what a desk records as its own (never what it reads back
+/// from the path afterwards, which anything may have replaced meanwhile).
+pub(super) struct Written {
+    pub manifest: Manifest,
+    pub digest: String,
+}
+
 /// Writes `sources` to `dest` through a file beside it, renamed into place
 /// once whole and on disk, so `dest` is either the old file or the new one.
 pub(super) fn write(
@@ -103,7 +111,7 @@ pub(super) fn write(
     header: &Header,
     sources: &[Source],
     left_out: Vec<String>,
-) -> Result<Manifest, String> {
+) -> Result<Written, String> {
     let parent = dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -113,7 +121,7 @@ pub(super) fn write(
         .suffix(".partial")
         .tempfile_in(parent)
         .map_err(|error| format!("{} cannot be written: {error}", parent.display()))?;
-    let manifest = write_to(partial.as_file(), header, sources, left_out)?;
+    let written = write_to(partial.as_file(), header, sources, left_out)?;
     partial
         .as_file()
         .sync_all()
@@ -121,7 +129,7 @@ pub(super) fn write(
     partial
         .persist(dest)
         .map_err(|error| format!("{} could not be written: {}", dest.display(), error.error))?;
-    Ok(manifest)
+    Ok(written)
 }
 
 fn write_to(
@@ -129,10 +137,14 @@ fn write_to(
     header: &Header,
     sources: &[Source],
     left_out: Vec<String>,
-) -> Result<Manifest, String> {
+) -> Result<Written, String> {
     let failed = |error: io::Error| format!("The backup could not be written: {error}");
     let mut tar = tar::Builder::new(GzEncoder::new(
-        io::BufWriter::new(out),
+        io::BufWriter::new(Hashing {
+            inner: out,
+            hash: Sha256::new(),
+            read: 0,
+        }),
         Compression::default(),
     ));
     let at = u64::try_from(header.created_at / 1000).unwrap_or(0);
@@ -149,11 +161,19 @@ fn write_to(
     let manifest = Manifest { entries, left_out };
     let bytes = serde_json::to_vec(&manifest).map_err(|error| error.to_string())?;
     append(&mut tar, MANIFEST, &bytes, at, false).map_err(failed)?;
-    tar.into_inner()
+    let hashing = tar
+        .into_inner()
         .and_then(GzEncoder::finish)
-        .and_then(|mut buffered| buffered.flush())
+        .and_then(|buffered| {
+            buffered
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)
+        })
         .map_err(failed)?;
-    Ok(manifest)
+    Ok(Written {
+        manifest,
+        digest: hex::encode(hashing.hash.finalize()),
+    })
 }
 
 fn header_for(size: u64, at: u64, exec: bool) -> tar::Header {
@@ -291,6 +311,20 @@ struct Hashing<R> {
     inner: R,
     hash: Sha256,
     read: u64,
+}
+
+/// Bytes written are hashed on their way, as bytes read are.
+impl<W: Write> Write for Hashing<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hash.update(&buf[..n]);
+        self.read += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 impl<R: Read> Read for Hashing<R> {

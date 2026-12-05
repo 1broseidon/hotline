@@ -1885,3 +1885,41 @@ async fn an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_no
     );
     assert_eq!(here("Fix runner 4").outcome, Some(InboxOutcome::Combined));
 }
+
+/// Shield's third pass, T5: a desk held after restoring a file it did not
+/// make sends none of the items waiting for a linked desk when the link
+/// opens; once the person lets its teammates work, each goes, once.
+#[tokio::test]
+async fn a_held_desk_sends_nothing_to_a_linked_desk_until_let_go() {
+    let (laptop, grizzly) = pair("held-forward");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let channel = Channel::open(&laptop, &grizzly);
+    channel.close(&laptop, &grizzly);
+    for title in ["One", "Two"] {
+        send_to(&laptop, "clementine", "Lou on grizzly", title)
+            .await
+            .unwrap();
+    }
+    laptop.stop_for_restart(std::time::Duration::ZERO).await;
+    let log = laptop.log.clone();
+    drop(laptop);
+    // What a restore of a file not made here leaves: the desk held.
+    crate::backup::hold(log.root(), "theirs.hotlinebackup").unwrap();
+    let laptop = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
+
+    let _channel = Channel::open(&laptop, &grizzly);
+    laptop.forward_to(GRIZZLY);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(lous(&grizzly).len(), 0, "nothing crosses while held");
+    assert!(
+        sent_there(&laptop)
+            .iter()
+            .all(|item| item.crossing == Some(InboxCrossing::Waiting))
+    );
+
+    laptop.let_them_work().await.unwrap();
+    until("both are in once the person lets go", || {
+        lous(&grizzly).len() == 2
+    })
+    .await;
+}

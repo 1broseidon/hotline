@@ -134,7 +134,13 @@ pub(super) fn kept(event: &Value, root: &Path, now: i64) -> Option<Value> {
             record.insert("muted".into(), json!(true));
             Some(Value::Object(record))
         }
-        "quiet_limit" => Some(Value::Object(pick(QUIET_LIMIT))),
+        // Its id names its teammate, so it is made again from the one it holds.
+        "quiet_limit" => {
+            let mut record = pick(QUIET_LIMIT);
+            let teammate = object.get("teammate")?.as_str()?;
+            record.insert("id".into(), json!(format!("quiet-limit:{teammate}")));
+            Some(Value::Object(record))
+        }
         "setting" => {
             let id = object.get("id")?.as_str()?;
             if !SETTINGS.contains(&id) {
@@ -170,6 +176,20 @@ pub(super) fn kept(event: &Value, root: &Path, now: i64) -> Option<Value> {
     }
 }
 
+/// The room stream of a file not made here as this desk will open it: each
+/// record as `kept` rebuilds it. Run after the fresh ids are in, so nothing
+/// rewrites what `kept` sets.
+pub(super) fn kept_room(text: &str, root: &Path, now: i64) -> String {
+    let mut out = String::new();
+    for event in crate::log::parse_lines(text) {
+        if let Some(kept) = kept(&event, root, now) {
+            out.push_str(&kept.to_string());
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// A fresh id for each teammate of a file this desk did not make: its old
 /// one with a random tail. Adding a tail keeps every id in the same order
 /// against any other, so a thread's key, which is its two ids sorted and
@@ -190,8 +210,10 @@ pub(super) fn fresh_ids(ids: &[String]) -> HashMap<String, String> {
 }
 
 /// The incoming room under the fresh ids: every stream's records, and each
-/// folder or file named by a teammate's id. Files a teammate keeps (in its
-/// workspace, its received files) are names and bytes of its own and are
+/// folder or file named by a teammate's id. Only where an id is written is it
+/// renamed: a whole string, or a side of a thread's key (`renamed_id`); never
+/// an object's key, a path, or what someone wrote. Files a teammate keeps (in
+/// its workspace, its received files) are names and bytes of its own and are
 /// not read.
 pub(super) fn rename_teammates(
     incoming: &Path,
@@ -235,22 +257,21 @@ fn rewrite_tree(dir: &Path, ids: &HashMap<String, String>) -> io::Result<()> {
 }
 
 /// A stream file, JSON lines or one JSON value, with each id in it renamed
-/// and every cookie card made inert. A file that is not JSON is left as it is.
+/// and every cookie card made inert. Lines are read exactly as the log reads
+/// them (`log::parse_lines`: trimmed, and a line that does not parse is no
+/// event), and a line the log would not read is dropped, so nothing passes
+/// here unread that the desk would read later. A single JSON value that does
+/// not parse is left as it is.
 fn rewrite_file(path: &Path, ids: &HashMap<String, String>) -> io::Result<()> {
     let Ok(text) = fs::read_to_string(path) else {
         return Ok(());
     };
     let rewritten = if path.extension().is_some_and(|ext| ext == "jsonl") {
         let mut out = String::with_capacity(text.len());
-        for line in text.lines() {
-            match serde_json::from_str::<Value>(line) {
-                Ok(mut value) => {
-                    renamed(&mut value, ids);
-                    inert_card(&mut value);
-                    out.push_str(&value.to_string());
-                }
-                Err(_) => out.push_str(line),
-            }
+        for mut value in crate::log::parse_lines(&text) {
+            inert_card(&mut value);
+            renamed(&mut value, ids);
+            out.push_str(&value.to_string());
             out.push('\n');
         }
         out
@@ -277,8 +298,12 @@ fn rename_children(dir: &Path, ids: &HashMap<String, String>) -> io::Result<()> 
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if let Some(new) = renamed_str(name, ids) {
-            fs::rename(entry.path(), dir.join(new))?;
+        let (stem, extension) = match name.rsplit_once('.') {
+            Some((stem, extension @ ("jsonl" | "json"))) => (stem, format!(".{extension}")),
+            _ => (name, String::new()),
+        };
+        if let Some(new) = renamed_id(stem, ids) {
+            fs::rename(entry.path(), dir.join(format!("{new}{extension}")))?;
         }
     }
     Ok(())
@@ -291,57 +316,40 @@ const WORDS: &[&str] = &[
     "excerpt", "reply", "answer",
 ];
 
-/// Every string in `value`, and every key, with each id in it renamed; what
-/// someone wrote (`WORDS`) left as written.
+/// Every string in `value` that is an id (`renamed_id`) renamed; an object's
+/// keys never, and what someone wrote (`WORDS`) left as written.
 fn renamed(value: &mut Value, ids: &HashMap<String, String>) {
     match value {
         Value::String(text) => {
-            if let Some(new) = renamed_str(text, ids) {
+            if let Some(new) = renamed_id(text, ids) {
                 *text = new;
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| renamed(item, ids)),
         Value::Object(object) => {
-            let old = std::mem::take(object);
-            for (key, mut item) in old {
+            for (key, item) in object.iter_mut() {
                 if !WORDS.contains(&key.as_str()) {
-                    renamed(&mut item, ids);
+                    renamed(item, ids);
                 }
-                let key = renamed_str(&key, ids).unwrap_or(key);
-                object.insert(key, item);
             }
         }
         _ => {}
     }
 }
 
-/// `text` with each id it is made of renamed: an id names a teammate as a
-/// whole word between `~` (a thread's key), `/` (a path, a linked id), `@`,
-/// `:` and `.` (a file's name). None when nothing changed.
-fn renamed_str(text: &str, ids: &HashMap<String, String>) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String, changed: &mut bool| {
-        match ids.get(word.as_str()) {
-            Some(new) => {
-                out.push_str(new);
-                *changed = true;
-            }
-            None => out.push_str(word),
-        }
-        word.clear();
-    };
-    for c in text.chars() {
-        if matches!(c, '~' | '/' | '@' | ':' | '.') {
-            flush(&mut word, &mut out, &mut changed);
-            out.push(c);
-        } else {
-            word.push(c);
-        }
+/// `text` renamed when it is a teammate's id, or a thread's key (`a~b`) with
+/// one on either side. None otherwise: a word inside other words, a path,
+/// a key of an object are never an id here.
+fn renamed_id(text: &str, ids: &HashMap<String, String>) -> Option<String> {
+    if let Some(new) = ids.get(text) {
+        return Some(new.clone());
     }
-    flush(&mut word, &mut out, &mut changed);
-    changed.then_some(out)
+    let (a, b) = text.split_once('~')?;
+    if b.contains('~') || !(ids.contains_key(a) || ids.contains_key(b)) {
+        return None;
+    }
+    let side = |part: &str| ids.get(part).map_or_else(|| part.to_string(), Clone::clone);
+    Some(format!("{}~{}", side(a), side(b)))
 }
 
 /// A cookie card the file says was answered Use, or was being, counts as a
@@ -360,23 +368,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_id_is_renamed_only_as_a_whole_word() {
+    fn an_id_is_renamed_only_where_an_id_is_written() {
         let ids: HashMap<String, String> = [("ada".to_string(), "ada-1".to_string())].into();
-        assert_eq!(renamed_str("ada~bob", &ids).as_deref(), Some("ada-1~bob"));
+        assert_eq!(renamed_id("ada", &ids).as_deref(), Some("ada-1"));
+        assert_eq!(renamed_id("ada~bob", &ids).as_deref(), Some("ada-1~bob"));
+        assert_eq!(renamed_id("bob~ada", &ids).as_deref(), Some("bob~ada-1"));
+        assert_eq!(renamed_id("bob~cat", &ids), None);
+        assert_eq!(renamed_id("ada~bob~ada", &ids), None);
+        assert_eq!(renamed_id("/x/files/ada/e1/a.png", &ids), None);
+        assert_eq!(renamed_id("quiet-limit:ada", &ids), None);
+        assert_eq!(renamed_id("adam", &ids), None);
+        let mut value =
+            json!({"ada": "ada", "name": "ada", "to": ["ada", "x"], "thread": {"key": "ada~bob"}});
+        renamed(&mut value, &ids);
         assert_eq!(
-            renamed_str("/x/files/ada/e1/a.png", &ids).as_deref(),
-            Some("/x/files/ada-1/e1/a.png")
+            value,
+            json!({"ada": "ada-1", "name": "ada", "to": ["ada-1", "x"], "thread": {"key": "ada-1~bob"}}),
+            "a key stays, and so does a name"
         );
-        assert_eq!(
-            renamed_str("ada.jsonl", &ids).as_deref(),
-            Some("ada-1.jsonl")
-        );
-        assert_eq!(
-            renamed_str("quiet-limit:ada", &ids).as_deref(),
-            Some("quiet-limit:ada-1")
-        );
-        assert_eq!(renamed_str("adam", &ids), None);
-        assert_eq!(renamed_str("canada", &ids), None);
     }
 
     #[test]

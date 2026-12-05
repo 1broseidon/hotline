@@ -4,8 +4,10 @@
 //! wakes a teammate for an inbox item no turn was offered, hands on a
 //! delivery nobody read and what came back to a job, drives queued exchanges
 //! between teammates, offers what was set aside, fires schedules, hands an
-//! expired card's answer to its teammate, and sends a stale chapter to a
-//! model for its closing note. Each reads the restored streams, so each is
+//! expired card's answer to its teammate, sends a stale chapter to a model
+//! for its closing note, offers a teammate what it set aside after a turn,
+//! and sends the outbox for a linked desk and takes in what is fetching from
+//! one. Each reads the restored streams, so each is
 //! held: it returns early while the desk is held, and runs once when the
 //! person lets the teammates work. A message the person sends a teammate
 //! runs that turn as ever; only what starts by itself waits.
@@ -29,6 +31,16 @@ impl Room {
         self.resume_job_deliveries().await;
         self.recover_exchanges().await;
         self.expire_stale_asks(now_ms());
+        // A turn the person started while held left its pick-up armed.
+        for persona in crate::room::roster(&self.log) {
+            self.arm_pick_up(&persona.id);
+        }
+        // What waits to cross a link, and what is fetching from one.
+        for record in crate::linked::records(&self.log) {
+            if self.links.is_open(&record.desk_id) {
+                self.forward_to(&record.desk_id);
+            }
+        }
         Ok(())
     }
 }

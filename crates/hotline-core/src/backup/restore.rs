@@ -124,20 +124,17 @@ fn stage_into(
     let room = opened.room.as_deref().unwrap_or_default();
     let text = String::from_utf8_lossy(room);
     let now = chrono::Utc::now().timestamp_millis();
+    let room_path = incoming.join("room.jsonl");
+    let root_here = super::absolute(root);
     fs::write(
-        incoming.join("room.jsonl"),
-        restored_room(
-            &text,
-            &opened.header,
-            &super::absolute(root),
-            opened.summary.made_here,
-            now,
-        ),
+        &room_path,
+        restored_room(&text, &opened.header, &root_here, opened.summary.made_here),
     )
     .map_err(|error| unwritable(root, &error))?;
     if !opened.summary.made_here {
-        let room = fs::read_to_string(incoming.join("room.jsonl"))
-            .map_err(|error| unwritable(root, &error))?;
+        // Fresh ids first, then what each record keeps: `kept` has the last
+        // word, and nothing rewrites what it sets.
+        let room = fs::read_to_string(&room_path).map_err(|error| unwritable(root, &error))?;
         let teammates: Vec<String> = crate::log::parse_lines(&room)
             .filter(|event| event["kind"] == "persona")
             .filter_map(|event| event["id"].as_str().map(str::to_string))
@@ -149,6 +146,9 @@ fn stage_into(
             NAMED_DIRS,
         )
         .map_err(|error| unwritable(root, &error))?;
+        let renamed = fs::read_to_string(&room_path).map_err(|error| unwritable(root, &error))?;
+        fs::write(&room_path, foreign::kept_room(&renamed, &root_here, now))
+            .map_err(|error| unwritable(root, &error))?;
     }
 
     // The way back: this desk as it is now, written and read back whole
@@ -186,12 +186,13 @@ fn stage_into(
 
 /// The archive's room stream as this desk will open it: what a backup
 /// carries of it, read again here because an archive is anybody's file; no
-/// teammate whose id could not name a folder of its own; each teammate whose
-/// folder was in the data directory it was made from moved to the same place
-/// in this one, and no longer bound to the directory that was there (the
-/// folder is made anew, and is bound again at its first start); and, from a
-/// file this desk did not make, each record only as `foreign::kept` keeps it.
-fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool, now: i64) -> String {
+/// teammate whose id could not name a folder of its own; and, from a file
+/// made here, each teammate whose folder was in the data directory it was
+/// made from moved to the same place in this one, and no longer bound to the
+/// directory that was there (the folder is made anew, and is bound again at
+/// its first start). A file not made here is rebuilt after this
+/// (`foreign::kept_room`), and every teammate's folder with it.
+fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool) -> String {
     let from = super::absolute(Path::new(&header.data_dir));
     let mut out = String::new();
     for line in carried_room(text).lines() {
@@ -207,12 +208,8 @@ fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool, now:
         {
             continue;
         }
-        if !made_here {
-            match foreign::kept(&event, root, now) {
-                Some(kept) => event = kept,
-                None => continue,
-            }
-        } else if event["kind"] == "persona"
+        if made_here
+            && event["kind"] == "persona"
             && !header.data_dir.is_empty()
             && let Some(cwd) = event["cwd"].as_str()
             && let Ok(inside) = super::absolute(Path::new(cwd)).strip_prefix(&from)
@@ -252,18 +249,27 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
         Err(error) if !moved_out => {
             return discard(root, &work, &format!("its plan cannot be read ({error})"));
         }
+        // The renames do not need the plan, so the swap is finished; with no
+        // word on where the file came from, it counts as not made here, and
+        // the desk is held.
         Err(error) => {
-            return Err(format!(
-                "The restore could not finish: its plan cannot be read ({error}). It is under {}.",
-                work.display()
-            ));
+            eprintln!(
+                "[startup] a restore's plan cannot be read ({error}); finishing it as a file not made here"
+            );
+            Plan {
+                file: "a backup whose plan could not be read".into(),
+                summary: BackupSummary::default(),
+                safety_backup: String::new(),
+            }
         }
     };
     if !moved_out && let Err(why) = check_plan(root, &work, &plan) {
         return discard(root, &work, &why);
     }
     // Held before anything of the file is in place, and never after: a
-    // desk that dies in between opens held, which is the safe side.
+    // desk that dies in between opens held, which is the safe side. A hold
+    // this run sets is taken back if the restore is not made after all.
+    let held_before = super::held(root);
     if !plan.summary.made_here
         && let Err(error) = super::hold(root, &plan.file)
     {
@@ -277,13 +283,18 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
         Ok(()) => {}
         Err(error) => {
             return match put_back(root, &work) {
-                Ok(()) => discard(
-                    root,
-                    &work,
-                    &format!(
-                        "a part of the room could not be moved ({error}), so the room was put back as it was"
-                    ),
-                ),
+                Ok(()) => {
+                    if !held_before {
+                        let _ = super::release(root);
+                    }
+                    discard(
+                        root,
+                        &work,
+                        &format!(
+                            "a part of the room could not be moved ({error}), so the room was put back as it was"
+                        ),
+                    )
+                }
                 Err(back) => Err(format!(
                     "The restore could not finish ({error}), and the room could not be put back as it was ({back}). What it was moving is under {}, and Hotline tries again at its next start.",
                     work.display()

@@ -98,8 +98,8 @@ test("a teammate is paused once it works 20 times an hour without you by default
 	await mount("Ada");
 	const field = container.querySelector<HTMLInputElement>("#setting-quiet-turns")!;
 	expect(field.value).toBe("20");
-	expect(container.querySelector("label[for=setting-quiet-turns]")?.textContent).toBe("Pause a teammate that works");
-	expect(field.parentElement?.textContent).toBe("times an hour without you");
+	expect(container.querySelector("label[for=setting-quiet-turns]")?.textContent).toBe("Pause a teammate after");
+	expect(field.parentElement?.textContent).toBe("turns an hour without you");
 	await act(async () => type(field, "0"));
 	await act(async () => type(field, "2.5"));
 	expect(limits).toEqual([]);

@@ -146,7 +146,7 @@ describe("the Relay picker", () => {
 		expect(items.map((item) => item.textContent)).toEqual(["None", "Grizzly", "MuskoxRelay"]);
 		await settle(() => items[2]!.click());
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox" } });
-		expect(text()).toContain("Phones also reach this desk through Muskox.");
+		expect(text()).toContain("Also through Muskox");
 	});
 
 	test("a relay-only server is never a desk in the window", async () => {
@@ -171,7 +171,7 @@ describe("the Relay picker", () => {
 		await click("Pair");
 		expect(shell).toEqual([{ cmd: "desk_pair_link", params: { link: "hotline://pair?p=relay" } }]);
 		expect(calls.at(-1)).toEqual({ cmd: "remote.relay", params: { deskId: "muskox" } });
-		expect(text()).toContain("Phones also reach this desk through Muskox.");
+		expect(text()).toContain("Also through Muskox");
 	});
 
 	test("forgetting the chosen relay first stops standing in on it", async () => {
@@ -196,7 +196,7 @@ describe("the offer to keep a server only as a relay", () => {
 		await mount();
 		expect(offer()).toBeNull();
 		await serverSays(["agents", "relay"], []);
-		expect(offer()?.textContent).toContain("Use Grizzly only as your relay? Your desktop will no longer be able to run or read anything on it.");
+		expect(offer()?.textContent).toContain("Use Grizzly only as relay?Its desk access ends");
 		await click("Use only as relay");
 		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
 		expect(offer()).toBeNull();

@@ -66,7 +66,7 @@ describe("the words an Always is said in", () => {
 				{ id: "walter", name: "Walter", mcpPolicy: { mode: "some", serverIds: [] }, always },
 				{ id: "donny", name: "Donny", mcpPolicy: all, always: paused },
 			]),
-		).toBe("The Dude and Honey take work from teammates without asking. That now includes this tool server.");
+		).toBe("Also reached unasked via The Dude and Honey");
 		expect(newServerLine([{ id: "donny", name: "Donny", mcpPolicy: all, always: paused }])).toBeNull();
 	});
 });

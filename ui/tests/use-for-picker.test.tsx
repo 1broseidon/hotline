@@ -79,7 +79,7 @@ test("ChatGPT images require a picker selection, Automatic clears it, calls with
 		expect(container.textContent).not.toContain("Not connected");
 		// A live model the owner chose stays shown, and says it is not connected.
 		await act(async () => { root.render(<Blocks options={options} voice={{ front: { provider: "grok" } }} onChanged={() => {}} />); });
-		expect(container.textContent).toContain("Not connected. Connect its provider above, or choose another.");
+		expect(container.textContent).toContain("ModelNot connected");
 		expect(container.textContent).not.toContain("Transcription");
 	} finally {
 		await act(async () => { root.unmount(); });
@@ -116,19 +116,18 @@ test("each call model shows only its own rows: a live model its voice, Turn by t
 	try {
 		await render({ front: { provider: "grok", credential: "xai-subscription" } });
 		expect(rows()).toEqual(["Images", "Model", "Voice", "Call assistant"]);
-		expect(container.textContent).toContain("One model from a provider hears, talks and uses tools in one stream");
+		expect(container.textContent).toContain("One realtime model");
 		expect(container.textContent).toContain("Eve on Grok subscription");
-		expect(container.textContent).toContain("Talk over it to interrupt.");
+		expect(container.querySelector(".group-hint")?.textContent).toBe("Docs ↗");
 
 		for (const provider of ["turn-by-turn", "legacy"]) {
 			await render({ front: { provider }, stt: { provider: "local", model: "parakeet-tdt-0.6b-v3" }, tts: { provider: "ollama", model: "phonon", voice: "Zoey" } });
 			expect(rows()).toEqual(["Images", "Model", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks"]);
-			expect(container.textContent).toContain("The desk hears you and speaks for your teammate, on the transcription, model and speech you choose");
+			expect(container.textContent).toContain("Your models, turn by turn");
 			expect(container.textContent).toContain("Parakeet · free");
 			expect(container.textContent).toContain("Phonon through Ollama · free");
 			expect(container.textContent).toContain("Phonon · Zoey");
 			expect([...container.querySelectorAll(".use-for-tag")].map((node) => node.textContent)).toEqual(["on this computer", "on this computer"]);
-			expect(container.textContent).toContain("Tap to interrupt.");
 			expect(container.textContent).not.toMatch(/legacy/i);
 		}
 	} finally {

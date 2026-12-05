@@ -159,7 +159,7 @@ export function ProvidersSection({
 				{held === null ? (
 					<EmptyRow>Reading…</EmptyRow>
 				) : connected.length === 0 ? (
-					<EmptyRow>No providers yet. Hotline Agent needs one to run a model.</EmptyRow>
+					<EmptyRow>No providers yet</EmptyRow>
 				) : (
 					connected.map((one) => (
 						<OpenRow
@@ -176,7 +176,6 @@ export function ProvidersSection({
 					))
 				)}
 				{adding === null && !choosing && <AddRow label="Add provider" onAdd={() => setChoosing(true)} />}
-				<p className="group-hint">Keys and sign-ins stay on this computer.</p>
 			</FlatGroup>
 			{choosing && (
 				<FlatGroup title="Add provider" where={scope?.desk}>
@@ -363,7 +362,7 @@ function ProviderPage({
 	const refresh = () =>
 		run(async () => {
 			applyCatalog(await wire.command("credential.refresh_models", { providerId }), true);
-			setNotice("Model list refreshed. Your choice is unchanged.");
+			setNotice("Model list refreshed");
 		});
 
 	const setManualModels = async (modelIds: string[]) => {
@@ -377,7 +376,7 @@ function ProviderPage({
 		if (!id || catalog === null) return;
 		const list = await setManualModels([...new Set([...catalog.filter((model) => model.manual).map((model) => model.id), id])]);
 		setManualId("");
-		setNotice(list.find((model) => model.id === id)?.enabled ? "Model added." : "Model added. Switch it on under Chosen to use it.");
+		setNotice(list.find((model) => model.id === id)?.enabled ? "Model added" : "Added · off under Chosen");
 	});
 
 	const removeManualModel = (id: string) => run(async () => {
@@ -449,7 +448,7 @@ function ProviderPage({
 						</span>
 					}
 					title={name}
-					detail={credential.revoked ? (oauth ? "Signed out of Hotline." : local ? "Disconnected." : "The key no longer works.") : how}
+					detail={credential.revoked ? (oauth ? "Signed out" : local ? "Disconnected" : "Key stopped working") : how}
 				>
 					{credential.revoked && (oauth || custom) ? (
 						<button type="button" className="control btn btn-primary" disabled={busy} onClick={onSignIn}>
@@ -466,10 +465,9 @@ function ProviderPage({
 				</ListRow>
 				<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
 				{oauth && providerId === "github-copilot" && (
-					<p className="group-hint">
-						Sign out removes this login from Hotline. To revoke GitHub access too, use{" "}
-						<button type="button" className="link-quiet" onClick={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}>Revoke at GitHub</button>.
-					</p>
+					<ListRow title="GitHub access" detail="Kept after sign out">
+						<RowKey onClick={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}>Revoke at GitHub ↗</RowKey>
+					</ListRow>
 				)}
 			</FlatGroup>
 			{!credential.revoked && (
@@ -482,7 +480,7 @@ function ProviderPage({
 										? "Model list unavailable"
 										: "Reading…"
 									: catalog.length === 0 && providerId === "ollama"
-										? "No models yet. Pull one with Ollama, then refresh."
+										? "No models yet"
 										: some
 											? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length}`
 											: `All ${catalog.length}`
@@ -500,7 +498,7 @@ function ProviderPage({
 									{ id: "all", name: "All" },
 									{ id: "some", name: "Chosen" },
 								]}
-								label="Which models are in the picker"
+								label="Models in the picker"
 								disabled={busy || catalog === null}
 								onChange={(id) => choose(id === "some")}
 							/>
@@ -558,7 +556,7 @@ function ProviderPage({
 					{!custom && (
 						<Fold
 							title="A model by ID"
-							value={manual.length === 0 ? "For one this list is missing" : manual.map((model) => model.id).join(", ")}
+							value={manual.length === 0 ? "None" : manual.map((model) => model.id).join(", ")}
 							chevron
 							open={adding}
 							onToggle={() => setAdding((was) => !was)}
@@ -593,8 +591,8 @@ function ProviderPage({
 							))}
 							<p className="hint">
 								{providerId === "github-copilot"
-									? "It must also be in your Copilot account's model list."
-									: "Use one that supports chat and tools."}
+									? "Copilot must offer it"
+									: "Needs chat and tools"}
 							</p>
 						</Fold>
 					)}

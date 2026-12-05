@@ -53,7 +53,7 @@ export function CookieSourcesGroup({ where }: { where?: string | undefined } = {
 				{sources === null ? (
 					<EmptyRow>{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</EmptyRow>
 				) : sources.sources.length === 0 ? (
-					<EmptyRow>No browser with cookies on this machine.</EmptyRow>
+					<EmptyRow>No browsers found</EmptyRow>
 				) : (
 					sources.sources.map((source) => (
 						<label key={`${source.browserId}/${source.profileId}`} className="group-row group-row-choice">
@@ -73,7 +73,7 @@ export function CookieSourcesGroup({ where }: { where?: string | undefined } = {
 						</label>
 					))
 				)}
-			<p className="group-hint">Hotline reads only these, and only to share cookies.</p>
+			<p className="group-hint">Used only to share cookies</p>
 			{sources?.blocked.map((line) => (
 				<p key={line} className="group-hint">
 					{line}

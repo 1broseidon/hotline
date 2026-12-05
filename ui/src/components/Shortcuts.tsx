@@ -29,7 +29,7 @@ export function ShortcutsSection() {
 									{chord.keys === "" ? <span className="text-sm text-ink-3">Off</span> : <Keys keys={chord.keys} />}
 								</div>
 							))}
-						{group.id === "anywhere" && <p className="group-hint">Pick their keys in Settings › General.</p>}
+						{group.id === "anywhere" && <p className="group-hint">Set in General</p>}
 					</FlatGroup>
 				);
 			})}

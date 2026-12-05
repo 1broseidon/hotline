@@ -9,7 +9,7 @@ import { wire } from "../wire";
 import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
 import { FlatGroup, type Scope } from "./settings/Group";
 import { FlatPage } from "./settings/Page";
-import { AddRow, Confirm, EmptyRow, FieldRow, FormFoot, ListRow, RowKey } from "./settings/Rows";
+import { AddRow, Confirm, DocsKey, EmptyRow, FieldRow, FormFoot, ListRow, RowKey } from "./settings/Rows";
 
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
@@ -165,7 +165,7 @@ function UsedWithRow({
 						disabled={busy}
 						onChange={onChoice}
 					/>
-					{suggested && choice !== "none" && <p className="hint">Picked from how the key starts.</p>}
+					{suggested && choice !== "none" && <p className="hint">Guessed from the key</p>}
 			</FieldRow>
 			{choice === "other" && (
 				<FieldRow label="Host" htmlFor="secret-host">
@@ -403,7 +403,7 @@ export function SecretsSection({
 							{removing === secret.name && (
 								<ListRow
 									title={`Remove ${secret.name}?`}
-									detail={secret.kind === "passkey" ? "Its sign-in stops at once. Delete it on the site too." : "It is gone for good, from every teammate."}
+									detail={secret.kind === "passkey" ? "Also delete it on the site" : "Gone from every teammate"}
 								>
 									<Confirm keep="Cancel" act="Remove" busy={busy} holdKeep onKeep={close} onAct={() => void remove(secret.name)} />
 								</ListRow>
@@ -421,7 +421,8 @@ export function SecretsSection({
 						}}
 					/>
 				)}
-				<p className="group-hint">Kept in your keychain. Allow one for a teammate's computer in that teammate's settings.</p>
+				<p className="group-hint">Allowed per teammate</p>
+				<DocsKey path="setup/sign-ins/#logins-and-passkeys" />
 			</FlatGroup>
 			{adding !== null && (
 				<FlatGroup title="Add a secret" where={where}>
@@ -429,8 +430,8 @@ export function SecretsSection({
 						<Segmented
 							value={adding === "login" ? "login" : "variable"}
 							choices={[
-								{ id: "variable", name: "Variable", title: "A key or token a teammate's computer finds as an environment variable" },
-								{ id: "login", name: "Login", title: "A username and password its computer types on the sites you name" },
+								{ id: "variable", name: "Variable", title: "Environment variable" },
+								{ id: "login", name: "Login", title: "Username and password" },
 							]}
 							label="Kind of secret"
 							disabled={busy}
@@ -574,7 +575,7 @@ function UsedWithForm({
 		<>
 			<UsedWithRow services={services} choice={choice} host={host} suggested={false} busy={busy} onChoice={setChoice} onHost={setHost} />
 			<SecretFoot
-				note={choice === "none" || choice === "other" ? READABLE : `Programs get a stand-in; the key is added on the way to ${services.find((service) => service.id === choice)?.name ?? "the service"}.`}
+				note={choice === "none" || choice === "other" ? READABLE : "Programs see a stand-in"}
 				busy={busy}
 				ready={ready}
 				label="Save"
@@ -681,7 +682,7 @@ function LoginForm({
 					className="field font-mono text-sm"
 					autoComplete="off"
 					spellCheck={false}
-					placeholder="The secret behind the site's QR code"
+					placeholder="Secret from the QR code"
 					value={totp}
 					onChange={(event) => setTotp(event.target.value)}
 					onKeyDown={(event) => {
@@ -690,7 +691,6 @@ function LoginForm({
 						submit();
 					}}
 				/>
-				<p className="hint">Only if the site asks for six-digit codes.</p>
 			</Fold>
 			<FieldRow label="Use">
 				<Segmented label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />

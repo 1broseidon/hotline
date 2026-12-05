@@ -34,6 +34,12 @@ desk is still asked about on the other.
 
 The two teammates' thread is kept on both desks.
 
+## Take messages
+
+Under a linked desk's row in **Settings → Desks**, **Take messages from**
+that desk lets its teammates' messages in. Off, they are turned away; ones
+already waiting stay, and so does every Always.
+
 ## See and end links
 
 On the server:
@@ -47,3 +53,8 @@ Or **Unlink…** on the server's row in the desktop's **Settings → Desks**.
 Ending a link ends it on both desks: the other desk's teammates leave the
 list, a message still waiting fails with a sentence saying so, and the
 grants given to them end too. Link again to start over.
+
+**Forget…** on a server's row stops this window reaching it. The server
+still lists this computer until you run `hotline devices` and
+`hotline revoke` there (see
+[Pair your phone](/docs/server/pair/#see-and-revoke-phones)).

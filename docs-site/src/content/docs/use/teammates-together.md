@@ -104,6 +104,18 @@ the thread, with its last lines, lands in the colleague's inbox, and its
 answer is heard back in the thread, for the thread's teammate to take from
 there. The thread shows "Quill was looped in". Nothing is sent to you.
 
+## Inbound sources
+
+An inbound source is a place outside Hotline, such as a GitHub repository or
+a mailbox, that may leave a teammate asides. A teammate proposes one on a
+card, and it exists only once you accept it. What a source says is heard as
+an untrusted note, never as an instruction.
+
+**Settings → Inbound** lists each source with whom it may aside, how loudly,
+how often, and whether it may carry files. Its switch mutes it, and
+**Remove…** takes it away. Nothing delivers through a source yet: the list is
+ready for the connectors that will.
+
 ## Noted
 
 What an inbound source you added tells a teammate, without telling you, are
@@ -135,8 +147,8 @@ last hour on teammates' messages, without you." It waits in **Needs you** as
 "Huck has worked 20 times this hour without you". **Keep going** lets it
 carry on, counting from zero, and leaves "Kept going"; **Stop** holds it until
 you next write to it, and leaves "Stopped. Write to Huck to start again."
-Change the number in **Settings › General**: "Pause a teammate that works
-[20] times an hour without you".
+Change the number in **Settings › General**: "Pause a teammate after [20]
+turns an hour without you".
 
 ## What it costs
 

@@ -75,7 +75,7 @@ test("lists each source with whom it may aside and how, a switch and Remove, and
 	expect(switches.map((one) => one.checked)).toEqual([true, false]);
 	// Nothing is drawn that adds one: no field, no Add.
 	expect(container.querySelectorAll('input:not([role="switch"]), textarea').length).toBe(0);
-	expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Remove…", "Remove…"]);
+	expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Remove…", "Remove…", "Docs ↗"]);
 });
 
 test("the switch mutes and unmutes, and Remove asks once more", async () => {

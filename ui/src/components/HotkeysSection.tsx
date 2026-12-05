@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { matchChord, withCurrentKeys, CHORDS } from "../chords";
+import { matchChord, CHORDS } from "../chords";
 import { HOTKEYS, hotkeyFromPress, hotkeyLabel, setHotkey, setRecording, useHotkeyRefusals, useHotkeys, type HotkeyId } from "../hotkeys";
 import { CloseIcon } from "../icons";
 import { isDesktop, platform } from "../native";
@@ -8,11 +8,11 @@ import { Segmented } from "../ui/Segmented";
 import { SEND_AFTER_MS, setAfterDictation, useAfterDictation, useDictationAvailable, type AfterDictation } from "../voice/dictation";
 
 const AFTER_CHOICES: { id: AfterDictation; name: string; title: string }[] = [
-	{ id: "send", name: "Send", title: `Sent ${SEND_AFTER_MS / 1000} seconds after you stop, unless you press Esc` },
-	{ id: "leave", name: "Don't send", title: "The words stay in the box for you to send" },
+	{ id: "send", name: "Send", title: `Sends after ${SEND_AFTER_MS / 1000}s` },
+	{ id: "leave", name: "Don't send", title: "Stays in the box" },
 ];
 
-const HOLD = platform() === "macos" ? "Hold Control, Option or Command, then press a key." : "Hold Ctrl or Alt, then press a key.";
+const HOLD = platform() === "macos" ? "Add Control, Option or Command" : "Add Ctrl or Alt";
 
 /**
  * Settings › General › Shortcuts: the keys that work from any app on this
@@ -35,7 +35,7 @@ export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 					<HotkeyRow
 						id={hotkey.id}
 						label={hotkey.label}
-						under={hotkey.id === "dictate" ? "Tap to start and stop, or hold while you talk" : undefined}
+						under={hotkey.id === "dictate" ? "Tap or hold" : undefined}
 						keys={bindings[hotkey.id]}
 						refusal={refused[hotkey.id]}
 						usedBy={(accelerator) => rows.find((other) => other.id !== hotkey.id && bindings[other.id] === accelerator)?.label}
@@ -50,8 +50,6 @@ export function HotkeysSection({ where }: { where?: string | undefined } = {}) {
 					)}
 				</Fragment>
 			))}
-			{/* Where this Mac can dictate, Dictate's own line says how; the calls need no word beyond their names. */}
-			{!dictation && <p className="group-hint">Work from any app. Press again to hang up.</p>}
 		</FlatGroup>
 	);
 }
@@ -110,7 +108,7 @@ function HotkeyRow({
 		const chord = matchChord(press);
 		if (chord !== null) {
 			const row = CHORDS.find((one) => one.id === chord || (one.id === "teammate-seat" && chord.startsWith("teammate-")));
-			setNote(`${withCurrentKeys(row!).keys} is Hotline's own ${row!.label} shortcut.`);
+			setNote(`Hotline uses it for ${row!.label}`);
 			return;
 		}
 		setHotkey(id, accelerator);
@@ -132,7 +130,7 @@ function HotkeyRow({
 			</span>
 			<span className="flex items-center gap-1">
 				{keys !== "" && !recording && (
-					<button type="button" className="chip-x hotkey-clear" title="Turn off" aria-label={`Turn off the ${label} shortcut`} onClick={() => setHotkey(id, "")}>
+					<button type="button" className="chip-x hotkey-clear" title="Turn off" aria-label={`Turn off ${label} shortcut`} onClick={() => setHotkey(id, "")}>
 						<CloseIcon />
 					</button>
 				)}

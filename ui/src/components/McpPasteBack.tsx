@@ -34,7 +34,7 @@ export function McpPasteBack({ loginId, onStatus }: { loginId: string; onStatus(
 
 	return (
 		<>
-			<p className="group-hint">Approve in your browser, then paste the address of the page you land on (it won't load, and that's expected).</p>
+			<p className="group-hint">Approve, then paste the address</p>
 			<label className="label mt-4" htmlFor="mcp-callback">
 				Page address
 			</label>
@@ -51,7 +51,7 @@ export function McpPasteBack({ loginId, onStatus }: { loginId: string; onStatus(
 					{busy ? "Finishing…" : "Finish sign-in"}
 				</button>
 			</div>
-			{refused !== null && <Refusal message="That address didn't finish the sign-in." detail={refused} />}
+			{refused !== null && <Refusal message="Sign-in not finished" detail={refused} />}
 		</>
 	);
 }

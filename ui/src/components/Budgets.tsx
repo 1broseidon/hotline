@@ -81,8 +81,8 @@ export function Budgets({ spending, onChanged, where }: { spending: Spending; on
 				))}
 			<p className="group-hint">
 				{spending.unavailable === undefined
-					? "Only keys billed per use count. Subscriptions and models on this computer are free."
-					: "Some spending could not be read, so these totals are short."}
+					? "Counts per-use keys only"
+					: "Some spending unread · totals low"}
 			</p>
 			{refusal !== null && <Refusal message={refusal} />}
 		</FlatGroup>

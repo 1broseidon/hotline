@@ -133,14 +133,14 @@ describe("the flat idioms", () => {
 				<FieldRow label="Name" htmlFor="sfp-name">
 					<input id="sfp-name" className="field" />
 				</FieldRow>
-				<FormFoot note="Kept on this machine.">
+				<FormFoot note="Not shown again.">
 					<button type="submit">Save</button>
 				</FormFoot>
 			</>,
 		);
 		expect(container.querySelector('label.flat-field-label[for="sfp-name"]')?.textContent).toBe("Name");
 		expect(container.querySelector(".flat-field-control > input#sfp-name")).not.toBeNull();
-		expect(container.querySelector(".flat-form-foot .flat-form-note")?.textContent).toBe("Kept on this machine.");
+		expect(container.querySelector(".flat-form-foot .flat-form-note")?.textContent).toBe("Not shown again.");
 	});
 
 	test("taking something away is asked again in place, and Keep can wait while it is under way", async () => {

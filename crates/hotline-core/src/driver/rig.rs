@@ -237,6 +237,8 @@ pub struct InProcess {
     /// listing gives it; `None` is Standard.
     tier: Mutex<Option<String>>,
     history: Arc<AsyncMutex<Vec<Message>>>,
+    /// This conversation's prompt-cache key, the same on every request.
+    cache_key: String,
     history_origin: Arc<Mutex<Option<recovery::Origin>>>,
     /// The stop for the turn in flight. A fresh one per prompt, so a stop
     /// nobody was running is not still standing over the next turn.
@@ -292,6 +294,7 @@ impl InProcess {
             effort: Mutex::new(None),
             tier: Mutex::new(None),
             history: Arc::new(AsyncMutex::new(history)),
+            cache_key: uuid::Uuid::new_v4().to_string(),
             history_origin: Arc::new(Mutex::new(None)),
             stop: Mutex::new(Arc::new(Stop::default())),
             steering: Mutex::new(None),
@@ -746,6 +749,7 @@ impl InProcess {
             cwd_identity: lock(&self.cwd_identity).clone(),
             reach,
             history: self.history.clone(),
+            cache_key: self.cache_key.clone(),
             stop,
             steering,
             output_dir: self.output_dir.clone(),
@@ -838,6 +842,8 @@ struct Turn {
     cwd_identity: Option<String>,
     reach: Reach,
     history: Arc<AsyncMutex<Vec<Message>>>,
+    /// The session's prompt-cache key, sent with every round.
+    cache_key: String,
     stop: Arc<Stop>,
     steering: Arc<turn::Steering>,
     output_dir: PathBuf,
@@ -912,16 +918,27 @@ impl Turn {
             completion_model(&self.keys, &self.model, self.tier.as_deref(), Reuse::Rounds).await?;
         let template = turn::Template {
             tools: tools.tool_definitions(),
-            settings: request_settings(
+            settings: self.settings(self.output_limit)?,
+        };
+        turn::run(&model, template, &tools, self, sender, shell).await
+    }
+}
+
+impl Turn {
+    /// What every round of this turn sends: the model's settings, and the
+    /// session's cache key so the rounds find each other's prompt cache.
+    fn settings(&self, output_limit: Option<u64>) -> Result<build::RequestSettings, String> {
+        Ok(build::RequestSettings {
+            cache_key: Some(self.cache_key.clone()),
+            ..request_settings(
                 &self.keys,
                 &self.model,
                 self.effort.as_deref(),
                 self.tier.as_deref(),
-                self.output_limit,
+                output_limit,
                 Reuse::Rounds,
-            )?,
-        };
-        turn::run(&model, template, &tools, self, sender, shell).await
+            )?
+        })
     }
 }
 

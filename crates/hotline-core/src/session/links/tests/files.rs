@@ -725,7 +725,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     assert_eq!(received(&grizzly, "lou"), []);
 }
 
-/// The desk serving the files turns its side of "Allow cross desk
+/// The desk serving the files turns its side of "Allow cross-desk
 /// communications" off mid-fetch: the piece in flight is refused there as
 /// off, which pauses the fetch rather than failing it; what was fetched is
 /// kept, nothing more is asked while that side is off, and on again the

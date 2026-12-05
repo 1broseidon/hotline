@@ -36,18 +36,18 @@ const TEAMMATES_MAX: usize = 200;
 /// What of the link's traffic this desk takes beyond requests and their
 /// answers, said in the roster that opens every channel: `asides`, the
 /// `aside` delivery; `inbox`, the `item` and `receipt` deliveries; and
-/// `comms`, its side of "Allow cross desk communications" in every roster and
+/// `comms`, its side of "Allow cross-desk communications" in every roster and
 /// the `federation.ask_comms` ask. A desk older than a word says nothing of
 /// it, and is sent none of it.
 pub const FEATURES: &[&str] = &["asides", INBOX, COMMS];
 
-/// The feature a desk speaks "Allow cross desk communications" under (0.51).
+/// The feature a desk speaks "Allow cross-desk communications" under (0.51).
 pub const COMMS: &str = "comms";
 
-/// What a desk whose side of "Allow cross desk communications" is off
+/// What a desk whose side of "Allow cross-desk communications" is off
 /// answers every frame it does not take, word for word, so the desk that
 /// sent it knows the refusal for a pause and not a failure.
-pub const COMMS_OFF: &str = "Cross desk communications with this desk are off.";
+pub const COMMS_OFF: &str = "Cross-desk communications with this desk are off.";
 
 /// The one feature asides cross a link under.
 pub const ASIDES: &str = "asides";
@@ -434,7 +434,7 @@ pub enum CallError {
     Offline,
     /// The other desk answered, and said no.
     Refused(String),
-    /// Nothing was sent: "Allow cross desk communications" is off on this
+    /// Nothing was sent: "Allow cross-desk communications" is off on this
     /// side, or the other desk said its side is.
     Off,
 }
@@ -468,7 +468,7 @@ struct Peer {
     /// What the other desk said it takes, in the roster that opened the
     /// channel that is open now.
     features: Vec<String>,
-    /// The other desk's side of "Allow cross desk communications", as it
+    /// The other desk's side of "Allow cross-desk communications", as it
     /// last said it; kept while the channel is down, never across a restart.
     comms: Option<LinkSide>,
     /// Wakes this link's open channel to publish this desk's roster now,

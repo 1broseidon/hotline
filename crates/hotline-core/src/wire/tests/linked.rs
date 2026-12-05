@@ -160,7 +160,7 @@ fn only_the_desk_and_an_owner_may_rename_a_linked_desk() {
 }
 
 /// Only the desk itself and an owner seat set this desk's side of a link's
-/// "Allow cross desk communications" or answer a linked desk's ask: a
+/// "Allow cross-desk communications" or answer a linked desk's ask: a
 /// companion phone is refused before anything runs, and so is a linked desk,
 /// through the real handlers. A window that sets the other desk's side does
 /// so over its owner seat there, under that desk's own check.

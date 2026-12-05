@@ -13,7 +13,7 @@
 //! here is refused at the door, so nothing from a linked desk waits on a
 //! card but an inbox item. What else crosses is the roster, and the answer
 //! to a request an older version forwarded before the inbox. Each side's
-//! "Allow cross desk communications" switch shuts all of it in both
+//! "Allow cross-desk communications" switch shuts all of it in both
 //! directions while either is off (`links/comms.rs`).
 
 use super::{Room, lock, now_ms};
@@ -84,8 +84,8 @@ fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
 /// teammate and a person both read.
 pub(super) fn comms_off_words(shut: Shut, desk: &str) -> String {
     match shut {
-        Shut::Here => format!("Cross desk communications with {desk} are off on this desk."),
-        Shut::There => format!("{desk} has cross desk communications with this desk turned off."),
+        Shut::Here => format!("Cross-desk communications with {desk} are off on this desk."),
+        Shut::There => format!("{desk} has cross-desk communications with this desk turned off."),
     }
 }
 
@@ -99,7 +99,7 @@ impl Room {
 
     /// Every teammate on every linked desk, live where the link is open and
     /// as last heard of where it is not, each with its desk's record. Where
-    /// either side has "Allow cross desk communications" off, each is the
+    /// either side has "Allow cross-desk communications" off, each is the
     /// name it last had, `off`, with why as its activity: listed, as a desk
     /// out of reach lists its teammates, and offered to nobody.
     fn linked_teammates(&self) -> Vec<(Record, LinkedTeammate)> {
@@ -200,7 +200,7 @@ impl Room {
     /// link's record when they change, so a message can still be addressed
     /// to one while that desk is away. The record is written only while the
     /// link exists: a roster that lands as the link ends must not bring it
-    /// back. While this side of "Allow cross desk communications" is off its
+    /// back. While this side of "Allow cross-desk communications" is off its
     /// teammates are not read at all, only what it takes and its side.
     pub(crate) fn federation_roster(
         &self,
@@ -218,6 +218,17 @@ impl Room {
         // A side is said only under the word that says this desk reads it.
         let comms = comms.filter(|_| features.iter().any(|said| said == linked::COMMS));
         let opened = self.links.roster(desk_id).is_none();
+        // Its person said no to this desk's open ask, just now: this side
+        // goes back off (`links/comms.rs`, `declined_there`). Only the move
+        // from `asked`, so a no already standing never turns off a side the
+        // person here turned on since.
+        let said_no = self.links.theirs(desk_id) == Some(LinkSide::Asked)
+            && comms == Some(LinkSide::Declined)
+            && !record.paused;
+        if said_no && let Some(room) = self.this() {
+            let desk_id = desk_id.to_string();
+            tokio::spawn(async move { room.declined_there(&desk_id).await });
+        }
         if record.paused {
             let moved = self.links.set_roster(desk_id, Vec::new(), features, comms);
             self.roster_heard(desk_id, opened || moved, moved);

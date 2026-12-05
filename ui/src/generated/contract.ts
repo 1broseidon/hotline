@@ -1214,7 +1214,7 @@ error?: string,
  */
 teammates: Array<LinkedTeammate>, 
 /**
- * This desk's side of "Allow cross desk communications": on unless the
+ * This desk's side of "Allow cross-desk communications": on unless the
  * person turned it off. Off sends that desk nothing and takes nothing
  * from it, refuses each item at the door and keeps every Always.
  */
@@ -1778,7 +1778,7 @@ site: string, description?: string,
 image?: string, };
 
 /**
- * One desk's side of a link's "Allow cross desk communications" switch, as
+ * One desk's side of a link's "Allow cross-desk communications" switch, as
  * that desk says it in the roster that opens every channel. A desk older
  * than the switch says nothing, and is read as not saying.
  */

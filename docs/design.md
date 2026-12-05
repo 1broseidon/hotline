@@ -1560,7 +1560,7 @@ after it arrived there it expires, and its receipt closes the copy here; this
 desk closes it only after five days with no word. The relay and any server
 hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
 later receipts), which this desk words itself. Each link has a switch on each
-desk, "Allow cross desk communications" (George, 2026-12-04: "It essentially
+desk, "Allow cross-desk communications" (George, 2026-12-04: "It essentially
 disables external comms on the desk it's off on"). Off on a desk, that desk
 sends the other nothing over the link (no item, answer, receipt, request
 result, piece of a file, or roster of its teammates) and takes nothing from

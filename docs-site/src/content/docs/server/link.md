@@ -34,9 +34,9 @@ desk is still asked about on the other.
 
 The two teammates' thread is kept on both desks.
 
-## Allow cross desk communications
+## Allow cross-desk communications
 
-Under a linked desk's row in **Settings → Desks**, **Allow cross desk
+Under a linked desk's row in **Settings → Desks**, **Allow cross-desk
 communications** is the link's switch. Each desk has its own side of it, and
 a side that is off stops the link's traffic on that desk both ways: it sends
 the other desk nothing (no messages, answers or files, and not even the names
@@ -51,15 +51,18 @@ comes back when the switch is on.
 
 **If this window is also the server's owner** (the server's row says
 **Connected, as owner**), the one switch sets both sides. If the two sides
-differ, the row says which side is off, such as **Off on grizzly**, and one
-press turns both on.
+differ, the row says which side is off, such as **grizzly off · sets both**,
+and one press turns both on.
 
 **Otherwise**, turning your side on asks the other desk. Its person sees
-**grizzly wants cross desk communications** in **Needs you**, with **Allow**
-and **Deny**, and the request also shows on the link's row there. Your row
-says **Waiting on grizzly** until they answer, then either nothing (both
-sides on) or **grizzly declined**. After a Deny, that desk is not asked
-again for a day. Turning a side off never asks anyone.
+**grizzly wants cross-desk communications** in **Needs you**, with **Allow**
+and **Deny**, and the link's row there says **grizzly is asking** with the
+same **Allow** and **Deny**. Your switch shows on but grey, not in your
+accent colour, with **Waiting on grizzly**, until they answer. Allowed, both
+sides are on. Denied, your side turns back off and the row says **grizzly
+declined**; that desk can't be asked again for a day. You can still turn
+your side on: it stays grey until the other desk turns its side on. Turning
+a side off never asks anyone.
 
 A desk running a Hotline from before this switch is never asked. Your side
 off still stops everything to and from it; its own switch only turns

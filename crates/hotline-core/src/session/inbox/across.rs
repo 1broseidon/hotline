@@ -147,7 +147,7 @@ impl Room {
 
     /// Whether a teammate here may send `target`, a teammate on a linked
     /// desk, an item: its desk is still linked, neither side has "Allow
-    /// cross desk communications" off, and it has not said it does not take
+    /// cross-desk communications" off, and it has not said it does not take
     /// them. While the channel is down nobody knows; the item waits, and is
     /// closed with why if that desk turns out not to.
     pub(super) fn reaches_linked(&self, target: &Persona) -> Result<(), String> {
@@ -252,7 +252,7 @@ impl Room {
     /// takes nothing: the outbox and the items fetching are the file's
     /// (`session/restored.rs`). The inbox clock forwards every open link at
     /// its first look once the person lets go.
-    /// While either side of "Allow cross desk communications" is off it
+    /// While either side of "Allow cross-desk communications" is off it
     /// sends nothing but this desk's ask for the other side to be turned on
     /// (`links/comms.rs`): what was waiting to go closes, and receipts and
     /// fetches wait, kept, until both sides are on.
@@ -364,7 +364,7 @@ impl Room {
         true
     }
 
-    /// Either side's "Allow cross desk communications" is off: each item this
+    /// Either side's "Allow cross-desk communications" is off: each item this
     /// desk's teammates sent `record`'s desk that has not been delivered
     /// there closes, saying so, as a link's end closes them, so nothing goes
     /// unexpectedly once the switch is on again. What was delivered already
@@ -373,10 +373,10 @@ impl Room {
         let desk = record.shown();
         let why = match shut {
             Shut::Here => format!(
-                "Cross desk communications with {desk} were turned off on this desk before it was delivered."
+                "Cross-desk communications with {desk} were turned off on this desk before {desk} said it arrived."
             ),
             Shut::There => format!(
-                "{desk} turned cross desk communications with this desk off before it was delivered."
+                "{desk} turned cross-desk communications with this desk off before it said it arrived."
             ),
         };
         for item in self.outbox(&record.desk_id) {
@@ -807,12 +807,20 @@ impl Room {
         wire: LinkedItem,
     ) -> Result<Value, String> {
         let refused = |why| Ok(answer(LinkedLanded::Refused, Some(why)));
-        let record =
-            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
         // Held after a restore of a file this desk did not make, an item
         // waits on the desk that sent it, which keeps it and sends it again.
         if self.held_after_restore() {
             return Ok(answer(LinkedLanded::Later, None));
+        }
+        // An item at the door is settled before the switch moves, so none
+        // checked before it lands after it.
+        let _door = self.linked_door.lock().await;
+        // This side's switch off answers `paused` before anything here is
+        // looked at: whether a receiver exists, where an item sent before
+        // stands. Off tells that desk nothing but that it is off.
+        if linked::record(&self.log, desk_id).is_none_or(|record| record.paused) {
+            return refused(LinkedRefusal::Paused);
         }
         let plain_title = crate::fence::one_line(&wire.title);
         if !linked::valid_persona_id(&wire.id)
@@ -833,7 +841,6 @@ impl Room {
         let Ok(receiver) = self.persona(&wire.to) else {
             return refused(LinkedRefusal::Receiver);
         };
-        let _door = self.linked_door.lock().await;
         // A desk restarting takes nothing new, and says not now rather than
         // no, so the sending desk keeps the item and sends it again.
         let Ok(_working) = self.working() else {
@@ -856,9 +863,6 @@ impl Room {
                 },
                 None,
             ));
-        }
-        if record.paused {
-            return refused(LinkedRefusal::Paused);
         }
         let on_roster = self.links.roster(desk_id).is_some_and(|roster| {
             roster
@@ -1058,7 +1062,7 @@ impl Room {
     // The person's switch, and the link's end
     // -----------------------------------------------------------------
 
-    /// Turns this desk's side of "Allow cross desk communications" with
+    /// Turns this desk's side of "Allow cross-desk communications" with
     /// `desk_id` off or on. Off takes that desk's teammates' cards down;
     /// what is held stays held, and every Always stays; it stops each fetch
     /// of an item let in here and lets go of what was fetched; and what this
@@ -1076,13 +1080,17 @@ impl Room {
         on: bool,
         quiet: bool,
     ) -> Result<(), String> {
-        let theirs_on = self.links.theirs(desk_id) == Some(LinkSide::On);
+        let theirs = self.links.theirs(desk_id);
+        // Nothing to ask of a side that is on, nor of one whose no still
+        // stands there (its day): it would only answer with the no. The
+        // person's own side turns on all the same.
+        let ask = !matches!(theirs, Some(LinkSide::On | LinkSide::Declined));
         {
             let _door = self.linked_door.lock().await;
             linked::update(&self.log, desk_id, |record| {
                 let before = record.clone();
                 if on && record.paused {
-                    record.asking = !quiet && !theirs_on;
+                    record.asking = !quiet && ask;
                 }
                 if on {
                     record.asked_at = None;

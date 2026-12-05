@@ -250,7 +250,7 @@ pub enum Command {
     /// it hears. Messages waiting for it fail with a sentence.
     #[serde(rename = "desks.unlink")]
     DesksUnlink { desk_id: String },
-    /// Turns this desk's side of "Allow cross desk communications" with a
+    /// Turns this desk's side of "Allow cross-desk communications" with a
     /// linked desk off or on again. Off sends that desk nothing and takes
     /// nothing from it: each item is refused at the door, their cards come
     /// down, what is held for them and every Always is kept, and what this
@@ -266,7 +266,7 @@ pub enum Command {
         quiet: bool,
     },
     /// The person's answer to a linked desk's ask to turn this side of
-    /// "Allow cross desk communications" on: Allow turns it on, Deny keeps
+    /// "Allow cross-desk communications" on: Allow turns it on, Deny keeps
     /// it off and that desk is not asked again for a day. Owner or local
     /// desk seat only.
     #[serde(rename = "desks.answer_comms")]
@@ -282,7 +282,7 @@ pub enum Command {
     /// all it may send. The first one on a channel is its hello: `features`
     /// says what of the link's traffic the sending desk takes (`asides`),
     /// and a desk older than features sends none.
-    /// `comms` is the sending desk's side of "Allow cross desk
+    /// `comms` is the sending desk's side of "Allow cross-desk
     /// communications" (`features` has `comms`); a desk older than the switch
     /// sends none, and an older desk reading it leaves it out.
     #[serde(rename = "federation.roster")]
@@ -306,7 +306,7 @@ pub enum Command {
     /// desk communications" on and asks this desk's to be turned on too. It
     /// carries nothing: the asker is the desk the channel proved. The one
     /// frame a desk whose side is off still takes (`docs/security.md`,
-    /// Allow cross desk communications). Answered with a `CommsAnswer`.
+    /// Allow cross-desk communications). Answered with a `CommsAnswer`.
     #[serde(rename = "federation.ask_comms")]
     FederationAskComms {},
     /// A paired phone supplies a stable operation id; retries never run twice.

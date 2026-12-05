@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Calendar, CalendarDay, ScheduledJob } from "./generated/contract";
 import { mcpServersFrom, type McpServer } from "./mcp";
-import { shortDeskName } from "./deskLinks";
+import { linkNamesFrom } from "./deskLinks";
 import { activeDeskId, wireFor } from "./desks";
 
 /**
@@ -297,15 +297,19 @@ export function useRoomJobs(): ScheduledJob[] {
 	return useRoom(pickJobs);
 }
 
-/** A linked desk's ask to turn a desk's side of "Allow cross desk communications" on: the desk whose card it is, the asking desk, its name there, and when it asked. */
+/** A linked desk's ask to turn a desk's side of "Allow cross-desk communications" on: the desk whose card it is, the asking desk, its name there, and when it asked. */
 export type LinkAsk = { deskId: string; from: string; name: string; ts: number; key: string };
 
 /** The asks a desk's links hold, oldest first: each is that desk's own card, never a teammate's. */
 export function linkAsksOf(deskId: string, links: ReadonlyMap<string, RoomItem>): LinkAsk[] {
+	const records = [...links.values()].flatMap((link) =>
+		link.deleted || typeof link.deskId !== "string" ? [] : [{ deskId: link.deskId, name: link.name ?? link.deskId, called: link.called, askedAt: link.askedAt }],
+	);
+	const names = linkNamesFrom(records);
 	const asks: LinkAsk[] = [];
-	for (const link of links.values()) {
-		if (link.deleted || typeof link.askedAt !== "number" || typeof link.deskId !== "string") continue;
-		const name = typeof link.called === "string" && link.called !== "" ? link.called : shortDeskName(link.name ?? link.deskId);
+	for (const link of records) {
+		if (typeof link.askedAt !== "number") continue;
+		const name = names.get(link.deskId) ?? link.name;
 		asks.push({ deskId, from: link.deskId, name, ts: link.askedAt, key: `${deskId}\u0000link-ask:${link.deskId}:${link.askedAt}` });
 	}
 	return asks.sort((a, b) => a.ts - b.ts);

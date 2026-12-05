@@ -3,7 +3,7 @@ import type { InboxItem } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 /*
- * Settings › Desks has one switch per link, "Allow cross desk communications with grizzly",
+ * Settings › Desks has one switch per link, "Allow cross-desk communications with grizzly",
  * the brake short of unlinking: off, the desk sends that desk nothing and
  * takes nothing from it, and keeps what already waits. And the inbox names a
  * teammate on a linked desk by its desk, and says an item still on its way
@@ -41,7 +41,7 @@ afterEach(async () => {
 	await teardown();
 });
 
-test("a link's switch turns cross desk communications off and back on", async () => {
+test("a link's switch turns cross-desk communications off and back on", async () => {
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { DesksSection } = await import("../src/components/DesksSection");
@@ -50,7 +50,7 @@ test("a link's switch turns cross desk communications off and back on", async ()
 	const root = createRoot(container);
 	await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
 	await act(async () => new Promise((done) => setTimeout(done, 10)));
-	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross desk communications with grizzly"]');
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
 	expect(box()?.checked).toBe(true);
 	expect(container.textContent).not.toContain("Nothing in or out");
 	await act(async () => box()!.click());

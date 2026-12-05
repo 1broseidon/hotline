@@ -1,4 +1,4 @@
-//! "Allow cross desk communications" (George, 2026-12-04): each desk keeps
+//! "Allow cross-desk communications" (George, 2026-12-04): each desk keeps
 //! its own side of a link's switch, and a side that is off disables the
 //! link's traffic on that desk in both directions. "It essentially disables
 //! external comms on the desk it's off on."
@@ -25,7 +25,7 @@ use crate::contract::{CommsAnswer, LinkSide, LinkedDelivery};
 use crate::linked::{self, CallError, Record};
 use serde_json::{Value, json};
 
-/// Which side of a link has "Allow cross desk communications" off.
+/// Which side of a link has "Allow cross-desk communications" off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::session) enum Shut {
     /// The person here turned it off.
@@ -163,6 +163,9 @@ impl Room {
                 Ok(CommsAnswer { side: Some(side) }) => {
                     self.links.heard_side(desk_id, side);
                     self.done_asking(desk_id);
+                    if side == LinkSide::Declined {
+                        self.declined_there(desk_id).await;
+                    }
                 }
                 // Not now (held, restarting): asked again at the next pass.
                 Ok(CommsAnswer { side: None }) => {}
@@ -176,6 +179,16 @@ impl Room {
             Err(CallError::Off) => self.done_asking(desk_id),
         }
         true
+    }
+
+    /// The other desk's person said no to this desk's ask (its card's Deny,
+    /// or its no within the day): this side goes back off, so neither switch
+    /// says a link is on that carries nothing. The one way a linked desk's
+    /// word moves this side, and only ever off: nothing it says turns it on.
+    pub(in crate::session) async fn declined_there(&self, desk_id: &str) {
+        if let Err(error) = self.take_messages(desk_id, false, true).await {
+            eprintln!("[link] {desk_id}: this side could not be turned off after a no: {error}");
+        }
     }
 
     fn done_asking(&self, desk_id: &str) {

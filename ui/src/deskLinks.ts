@@ -168,7 +168,7 @@ export async function unlinkDesk(deskId: string): Promise<void> {
 }
 
 /**
- * This computer's desk's side of a link's "Allow cross desk communications".
+ * This computer's desk's side of a link's "Allow cross-desk communications".
  * Off sends that desk nothing and takes nothing from it, and keeps what is
  * held; on again, it applies, and the desk asks the other to turn its side
  * on too.
@@ -189,10 +189,23 @@ export async function takeMessages(deskId: string, on: boolean): Promise<void> {
 export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
-	await wireFor(link.deskId).command("desks.take_messages", { deskId: link.thisDeskId, on, quiet: true });
-	await wire.command("desks.take_messages", { deskId: link.deskId, on, quiet: true });
-	await readDeskLinks();
-	await readOtherSides();
+	const here = () => wire.command("desks.take_messages", { deskId: link.deskId, on, quiet: true });
+	const there = () => wireFor(link.deskId).command("desks.take_messages", { deskId: link.thisDeskId, on, quiet: true });
+	// Off holds on this side alone, so it goes first: the other desk out of reach must never leave this
+	// side on. On is safe the other way, as this side stays off until the other is on. A failure of the
+	// second is told, and the first stands; the row then says which side is still on.
+	try {
+		if (on) {
+			await there();
+			await here();
+		} else {
+			await here();
+			await there();
+		}
+	} finally {
+		await readDeskLinks();
+		await readOtherSides();
+	}
 }
 
 /** The person's answer to a linked desk's ask, on the desk whose card it is: Allow turns its side on. */
@@ -206,29 +219,46 @@ export type LinkComms = {
 	/** The switch means both sides: this window can set the other's too. */
 	both: boolean;
 	checked: boolean;
+	/** On here and nothing can cross yet: drawn on a neutral track, never the accent. */
+	pending: boolean;
 	/** Where it stands, in at most five words, when that is not plain on. */
 	detail?: string;
-	/** The other desk's ask waits on the person here. */
-	needsYou: boolean;
+	tone?: "warn" | "danger";
+	/** The other desk's ask waits on the person here: the row answers it, Allow or Deny, in place of the switch. */
+	asks: boolean;
 };
 
 /**
  * A link's switch, from this desk's side, the other desk's as it said it,
  * and, where this window holds an owner seat there, that desk's own side
- * (`theirs`). `here` names this computer.
+ * (`theirs`). `here` names this computer ("This Mac"). The accent is drawn
+ * only when both sides are on: on here with the other side off, or waiting
+ * on it, is on in the pending look.
  */
 export function linkComms(link: DeskLink, theirs: boolean | undefined, here: string): LinkComms {
 	const mine = link.takesMessages;
+	const row = (checked: boolean, detail?: string, more: Partial<LinkComms> = {}): LinkComms => ({
+		both: false,
+		checked,
+		pending: false,
+		asks: false,
+		...(detail === undefined ? {} : { detail }),
+		...more,
+	});
 	if (theirs !== undefined) {
-		const detail = mine && theirs ? undefined : !mine && !theirs ? "Off on both desks" : mine ? `Off on ${link.name}` : `Off on ${here}`;
-		return { both: true, checked: mine && theirs, needsYou: false, ...(detail === undefined ? {} : { detail }) };
+		const detail = mine && theirs ? undefined : !mine && !theirs ? "Off on both desks" : `${mine ? link.name : here} off · sets both`;
+		return row(mine && theirs, detail, { both: true });
 	}
-	const said = (detail: string | undefined, needsYou = false): LinkComms => ({ both: false, checked: mine, needsYou, ...(detail === undefined ? {} : { detail }) });
-	if (!mine) return link.asked ? said(`${link.name} is asking`, true) : said("Nothing in or out");
-	if (link.asking || link.theirSide === "asked") return said(`Waiting on ${link.name}`);
-	if (link.theirSide === "declined") return said(`${link.name} declined`);
-	if (link.theirSide === "off") return said(`Off on ${link.name}`);
-	return said(undefined);
+	if (!mine) {
+		if (link.asked) return row(false, `${link.name} is asking`, { tone: "warn", asks: true });
+		if (link.theirSide === "declined") return row(false, `${link.name} declined`, { tone: "danger" });
+		return row(false, "Nothing in or out");
+	}
+	if (link.asking || link.theirSide === "asked") return row(true, `Waiting on ${link.name}`, { pending: true });
+	// On again by the person after a no: on here, not live, and the no still stands there for its day.
+	if (link.theirSide === "declined") return row(true, `${link.name} declined`, { pending: true, tone: "danger" });
+	if (link.theirSide === "off") return row(true, `Off on ${link.name}`, { pending: true });
+	return row(true);
 }
 
 /**
@@ -257,9 +287,35 @@ export function useLinkNames(): Readonly<Record<string, string>> {
 	);
 }
 
-/** A desk's own name as a tag: a host name reads by its first label (s223265.example.net is s223265), any other name as it is. */
+/**
+ * A desk's own name as a tag: a host name reads by its first label
+ * (s223265.example.net is s223265), any other name, and an address of
+ * numbers, as it is. The desk's own rule, word for word (`linked::short_desk_name`).
+ */
 export function shortDeskName(name: string): string {
-	return /^[\w-]+(\.[\w-]+)+$/.test(name) ? (name.split(".")[0] ?? name) : name;
+	const labels = name.split(".");
+	const host = labels.length > 1 && labels.every((label) => /^[A-Za-z0-9-]+$/.test(label));
+	const numbers = labels.every((label) => /^[0-9]*$/.test(label));
+	return host && !numbers ? (labels[0] ?? name) : name;
+}
+
+/**
+ * What the desk calls each of its links, by desk id, from the link records
+ * as its room keeps them: the person's name for one, else its own cut short,
+ * or whole when another link here goes by that short name too, whatever the
+ * case, so no two read as one. The desk's own rule (`linked::read`), applied
+ * to the same records, so a card never names a desk otherwise than its row.
+ */
+export function linkNamesFrom(records: readonly { deskId: string; name: string; called?: string | undefined }[]): Map<string, string> {
+	const shown = (record: { name: string; called?: string | undefined }) => (record.called !== undefined && record.called !== "" ? record.called : shortDeskName(record.name));
+	const names = new Map<string, string>();
+	for (const record of records) {
+		const short = shortDeskName(record.name);
+		const shortened = (record.called === undefined || record.called === "") && short !== record.name;
+		const clash = shortened && records.some((other) => other.deskId !== record.deskId && shown(other).toLowerCase() === short.toLowerCase());
+		names.set(record.deskId, clash ? record.name : shown(record));
+	}
+	return names;
 }
 
 /**

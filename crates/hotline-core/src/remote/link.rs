@@ -246,7 +246,7 @@ impl Remote {
         room.unlinked(desk_id).await
     }
 
-    /// This desk's side of a link's "Allow cross desk communications"
+    /// This desk's side of a link's "Allow cross-desk communications"
     /// (`inbox/across.rs`, `session/links/comms.rs`).
     pub async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
         let Agents { room, .. } = self.agents()?;

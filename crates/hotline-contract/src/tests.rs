@@ -316,7 +316,7 @@ mod desk_0502 {
     }
 }
 
-/// "Allow cross desk communications" (0.51) and a 0.50.2 desk: the side this
+/// "Allow cross-desk communications" (0.51) and a 0.50.2 desk: the side this
 /// build says in its roster is a field that desk leaves out, its roster
 /// reads here as saying no side, and the ask is a command that desk cannot
 /// read, so its handler refuses the frame before anything runs (this build

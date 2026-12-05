@@ -21,7 +21,7 @@ type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kin
 
 /** A linked desk's ask, as the collapsed line says it. */
 function linkAskLine(ask: LinkAsk): string {
-	return `${ask.name} wants cross desk communications`;
+	return `${ask.name} wants cross-desk communications`;
 }
 
 /** How long the keys stay dead under a card that slid into an answered one's place, or that changed under them. */

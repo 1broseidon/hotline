@@ -784,6 +784,15 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-4);
 	}
+	/* A linked desk's ask is the desk's own: its headline is the fact, in the primary ink, the desk's name bold. */
+	.ask-card[data-kind="link-ask"] .ask-headline {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink);
+	}
+	.ask-card[data-kind="link-ask"] .ask-headline b {
+		font-weight: 600;
+	}
 	.ask-why {
 		margin: 6px 0 10px;
 		font-size: var(--text-sm);

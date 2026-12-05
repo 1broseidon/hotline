@@ -31,6 +31,8 @@
 		--set-mark: 7px;
 		--set-hair: var(--line);
 		--set-switch-off: var(--line-strong);
+		/* On and not live yet: a neutral track, never the accent, which says ok. */
+		--set-switch-pending: var(--ink-4);
 		/* One width for a field beside its label, on every form and row (a row's own field is 280 too). */
 		--set-field: min(280px, 58%);
 	}
@@ -581,6 +583,10 @@
 	.set-pane .switch:checked::after {
 		background: var(--knob);
 		transform: translateX(14px);
+	}
+	/* The third look: on here, waiting on something else, so not the accent. */
+	.set-pane .switch[data-pending]:checked {
+		background: var(--set-switch-pending);
 	}
 	:root[data-theme="light"] .set-pane .switch::after {
 		background: oklch(100% 0 0);

@@ -1194,7 +1194,7 @@ pub(crate) async fn federation(
                 .get("params")
                 .is_some_and(|params| params.as_object().is_none_or(|said| !said.is_empty())) =>
         {
-            Err("An ask for cross desk communications carries nothing.".to_string())
+            Err("An ask for cross-desk communications carries nothing.".to_string())
         }
         Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,

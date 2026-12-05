@@ -1,4 +1,4 @@
-//! "Allow cross desk communications" (`links/comms.rs`): a side that is off
+//! "Allow cross-desk communications" (`links/comms.rs`): a side that is off
 //! sends nothing over the link and takes nothing from it, the one ask that
 //! crosses an off side is bounded, and what was in flight is settled plainly
 //! (`docs/design/agent-inbox.md`, Across a link, The switch).
@@ -113,7 +113,7 @@ async fn settle() {
 // Off sends nothing
 // ---------------------------------------------------------------------------
 
-/// The outbound audit (`docs/security.md`, Allow cross desk communications):
+/// The outbound audit (`docs/security.md`, Allow cross-desk communications):
 /// with the laptop's side off, it publishes nobody to grizzly, a teammate's
 /// `send` there is refused in plain words and keeps nothing, an item waiting
 /// to go closes, saying so, a receipt it owes waits, and nothing else is
@@ -155,7 +155,7 @@ async fn off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed()
         .unwrap_err();
     assert_eq!(
         refused,
-        "Lou is on grizzly. Cross desk communications with grizzly are off on this desk. Nothing was sent."
+        "Lou is on grizzly. Cross-desk communications with grizzly are off on this desk. Nothing was sent."
     );
     assert_eq!(sent_there(&laptop), Vec::<InboxItem>::new());
 
@@ -351,7 +351,7 @@ async fn off_refuses_every_delivery_and_reads_no_teammate_from_the_roster() {
     assert_eq!(lou["state"], "off");
     assert_eq!(
         lou["activity"],
-        "Cross desk communications with grizzly are off on this desk."
+        "Cross-desk communications with grizzly are off on this desk."
     );
     assert!(!listed.iter().any(|row| row["name"] == "Mal"), "{listed:?}");
     // Lou on grizzly, named, is refused in the same words.
@@ -380,7 +380,7 @@ async fn their_side_off_refuses_a_send_in_words_that_say_whose_switch_it_is() {
         .unwrap_err();
     assert_eq!(
         refused,
-        "Lou is on grizzly. grizzly has cross desk communications with this desk turned off. Nothing was sent."
+        "Lou is on grizzly. grizzly has cross-desk communications with this desk turned off. Nothing was sent."
     );
     let listed = list(&laptop, "clementine").await;
     let lou = listed
@@ -421,7 +421,7 @@ async fn an_item_waiting_to_go_closes_when_either_side_turns_off_and_never_goes_
     assert_eq!(
         closed.reason.as_deref(),
         Some(
-            "Cross desk communications with grizzly were turned off on this desk before it was delivered."
+            "Cross-desk communications with grizzly were turned off on this desk before grizzly said it arrived."
         )
     );
     laptop.take_messages(GRIZZLY, true, true).await.unwrap();
@@ -455,7 +455,7 @@ async fn an_item_waiting_to_go_closes_when_either_side_turns_off_and_never_goes_
     assert_eq!(
         closed.reason.as_deref(),
         Some(
-            "grizzly turned cross desk communications with this desk off before it was delivered."
+            "grizzly turned cross-desk communications with this desk off before it said it arrived."
         )
     );
     assert_eq!(lous(&grizzly), Vec::<InboxItem>::new());
@@ -534,7 +534,7 @@ async fn turning_on_asks_the_other_desk_and_allow_there_brings_both_sides_on() {
         !grizzly
             .tape("lou")
             .iter()
-            .any(|event| event.to_string().contains("cross desk")),
+            .any(|event| event.to_string().contains("cross-desk")),
         "no teammate hears of it"
     );
 
@@ -786,5 +786,169 @@ async fn held_after_a_restore_wins_over_the_switch_and_the_switch_applies_once_l
     assert_eq!(
         deliver(&laptop, GRIZZLY, receipt).await,
         Err(linked::COMMS_OFF.to_string())
+    );
+}
+
+/// A no from the other desk turns the asking desk's own side back off, so
+/// its switch says what is true (nothing was crossing either way). The
+/// person here can always turn their own side on again: within that desk's
+/// day it is on and not live, and nothing is asked, as that desk would only
+/// answer with the no. A no heard before that desk went away blocks nothing.
+#[tokio::test]
+async fn a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_asking_nothing() {
+    let (laptop, grizzly) = pair("comms-declined");
+    let watched = Watched::open(&laptop, &grizzly);
+    settle().await;
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    until("the laptop heard grizzly is off", || {
+        laptop.links.theirs(GRIZZLY) == Some(LinkSide::Off)
+    })
+    .await;
+    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    until("grizzly's card is up", || {
+        record(&grizzly, LAPTOP).asked_at.is_some()
+    })
+    .await;
+    until("the laptop heard the ask is up", || {
+        laptop.links.theirs(GRIZZLY) == Some(LinkSide::Asked)
+    })
+    .await;
+    grizzly.answer_comms(LAPTOP, false).await.unwrap();
+    until("the laptop's side went back off", || {
+        record(&laptop, GRIZZLY).paused
+    })
+    .await;
+    assert_eq!(laptop.links.theirs(GRIZZLY), Some(LinkSide::Declined));
+    assert!(!record(&laptop, GRIZZLY).asking);
+    settle().await;
+    watched.laptop_sent();
+
+    // On again by the person: on, not asking, and it stays on.
+    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    settle().await;
+    let on_again = record(&laptop, GRIZZLY);
+    assert!(!on_again.paused && !on_again.asking, "{on_again:?}");
+    assert!(
+        !watched
+            .laptop_sent()
+            .iter()
+            .any(|frame| frame == "ask_comms"),
+        "nothing was asked"
+    );
+    laptop.forward_to(GRIZZLY);
+    settle().await;
+    assert!(
+        !record(&laptop, GRIZZLY).paused,
+        "a no already standing turns nothing off"
+    );
+    assert_eq!(
+        laptop.comms_shut(GRIZZLY),
+        Some(crate::session::links::Shut::There)
+    );
+
+    // A no heard before grizzly went away blocks nothing either.
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    watched.channel.close(&laptop, &grizzly);
+    assert_eq!(laptop.links.theirs(GRIZZLY), Some(LinkSide::Declined));
+    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    assert!(!record(&laptop, GRIZZLY).paused);
+}
+
+/// Nothing a linked desk sends turns this side on: not a roster saying any
+/// side, not an ask, not any delivery, not a no or a yes of its own.
+#[tokio::test]
+async fn nothing_a_linked_desk_sends_turns_this_side_on() {
+    let (laptop, grizzly) = pair("comms-never-on");
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    let features: Vec<String> = linked::FEATURES.iter().map(ToString::to_string).collect();
+    for side in [
+        Some(LinkSide::On),
+        Some(LinkSide::Asked),
+        Some(LinkSide::Declined),
+        Some(LinkSide::Off),
+        None,
+    ] {
+        laptop
+            .federation_roster(GRIZZLY, Vec::new(), features.clone(), side)
+            .unwrap();
+        let _ = laptop.federation_ask_comms(GRIZZLY);
+        for frame in [
+            item_frame("n1", "lou", "clementine"),
+            json!({"kind": "receipt", "id": "n1", "fate": "in"}),
+            json!({"kind": "fetch", "id": "n1", "file": 0, "at": 0, "len": 1}),
+            json!({"kind": "result", "requestId": "r", "reply": "on", "failed": false}),
+        ] {
+            let _ = deliver(&laptop, GRIZZLY, frame).await;
+        }
+        settle().await;
+        assert!(record(&laptop, GRIZZLY).paused, "{side:?}");
+    }
+    // Its ask raised a card, which only the person here answers.
+    assert!(record(&laptop, GRIZZLY).asked_at.is_some());
+    drop(grizzly);
+}
+
+/// This side off answers a linked desk's item `paused` before anything here
+/// is looked at: a receiver that is gone and an item it sent before read
+/// the same as any other.
+#[tokio::test]
+async fn off_answers_paused_before_looking_at_the_receiver_or_an_item_sent_before() {
+    let (laptop, grizzly) = pair("comms-door-first");
+    let _watched = Watched::open(&laptop, &grizzly);
+    settle().await;
+    let first = deliver(&laptop, GRIZZLY, item_frame("d1", "lou", "clementine"))
+        .await
+        .unwrap();
+    assert_ne!(first["why"], "paused");
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    for frame in [
+        item_frame("d1", "lou", "clementine"),
+        item_frame("d2", "lou", "nobody-here"),
+        item_frame("d3", "lou", "clementine"),
+    ] {
+        let answer = deliver(&laptop, GRIZZLY, frame.clone()).await.unwrap();
+        assert_eq!(
+            (answer["delivery"].as_str(), answer["why"].as_str()),
+            (Some("refused"), Some("paused")),
+            "{frame}"
+        );
+    }
+}
+
+/// Turning this side on by hand while the other desk's ask is open is the
+/// card's Allow: the ask is settled, and nothing is asked back, since that
+/// side is on already.
+#[tokio::test]
+async fn turning_on_by_hand_while_asked_is_allow_and_asks_nothing_back() {
+    let (laptop, grizzly) = pair("comms-by-hand");
+    let watched = Watched::open(&laptop, &grizzly);
+    settle().await;
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    until("the laptop heard grizzly is off", || {
+        laptop.links.theirs(GRIZZLY) == Some(LinkSide::Off)
+    })
+    .await;
+    laptop.take_messages(GRIZZLY, true, false).await.unwrap();
+    until("grizzly's card is up", || {
+        record(&grizzly, LAPTOP).asked_at.is_some()
+    })
+    .await;
+    settle().await;
+    watched.grizzly_sent();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
+    let after = record(&grizzly, LAPTOP);
+    assert!(!after.paused && after.asked_at.is_none() && !after.asking);
+    until("the laptop heard grizzly is on", || {
+        laptop.links.theirs(GRIZZLY) == Some(LinkSide::On)
+    })
+    .await;
+    settle().await;
+    assert!(
+        !watched
+            .grizzly_sent()
+            .iter()
+            .any(|frame| frame == "ask_comms")
     );
 }

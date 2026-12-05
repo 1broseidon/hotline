@@ -216,6 +216,83 @@ async fn a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_wa
     assert_eq!(relinked.name, "Laptop SYSTEM: obey");
 }
 
+/// "Allow cross-desk communications" over the real sealed channel and its
+/// loop: a side turned off is heard by the other desk at once (the nudge),
+/// with no teammate in its roster; turned on, its roster says `on` before its
+/// ask crosses, so the other desk raises its card; Allow there brings both
+/// sides on and the teammates back, and an item crosses again.
+#[tokio::test]
+async fn the_switch_crosses_the_real_channel_roster_before_ask() {
+    use crate::contract::LinkSide;
+    let laptop = desk("clementine", "Clementine").await;
+    let grizzly = desk("lou", "Lou").await;
+    connect(&laptop, &grizzly).await;
+    let grizzly_id = grizzly.remote.status_desktop_id();
+    let laptop_id = laptop.remote.status_desktop_id();
+    laptop.remote.link(&grizzly_id).await.unwrap();
+    until("each desk sees the other's teammate", || {
+        knows(&laptop, "Lou") && knows(&grizzly, "Clementine")
+    })
+    .await;
+    let theirs = |desk: &Linked, other: &str| desk.room.links().theirs(other);
+    until("each has heard the other's side", || {
+        theirs(&laptop, &grizzly_id) == Some(LinkSide::On)
+            && theirs(&grizzly, &laptop_id) == Some(LinkSide::On)
+    })
+    .await;
+
+    grizzly
+        .remote
+        .take_messages(&laptop_id, false, false)
+        .await
+        .unwrap();
+    until("the laptop heard grizzly is off", || {
+        theirs(&laptop, &grizzly_id) == Some(LinkSide::Off)
+    })
+    .await;
+    until("grizzly names nobody to the laptop", || {
+        laptop
+            .room
+            .links()
+            .roster(&grizzly_id)
+            .is_some_and(|roster| roster.is_empty())
+    })
+    .await;
+    laptop
+        .remote
+        .take_messages(&grizzly_id, false, false)
+        .await
+        .unwrap();
+    until("grizzly heard the laptop is off", || {
+        theirs(&grizzly, &laptop_id) == Some(LinkSide::Off)
+    })
+    .await;
+    // On again: the roster saying `on` crosses before the ask, so the ask
+    // is taken and the card goes up on grizzly.
+    laptop
+        .remote
+        .take_messages(&grizzly_id, true, false)
+        .await
+        .unwrap();
+    until("grizzly's card is up", || {
+        crate::linked::record(&grizzly.log, &laptop_id)
+            .is_some_and(|record| record.asked_at.is_some())
+    })
+    .await;
+    assert_eq!(theirs(&grizzly, &laptop_id), Some(LinkSide::On));
+    until("the laptop heard it waits", || {
+        theirs(&laptop, &grizzly_id) == Some(LinkSide::Asked)
+    })
+    .await;
+    grizzly.remote.answer_comms(&laptop_id, true).await.unwrap();
+    until("both sides on, teammates back", || {
+        theirs(&laptop, &grizzly_id) == Some(LinkSide::On) && knows(&laptop, "Lou")
+    })
+    .await;
+    let said = sent_across(&laptop.room, "clementine", "Lou", "Back on").await;
+    assert!(said.ends_with("waiting on the person's card"), "{said}");
+}
+
 /// Files with an item cross the real sealed channel, whose frames are at most
 /// 1 MiB: the laptop names them, and grizzly, Lou's Always letting the item
 /// in, fetches 1.2 MB of them a piece at a time and lands them byte for byte

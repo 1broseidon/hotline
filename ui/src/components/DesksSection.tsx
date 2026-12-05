@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { forgetDesk } from "../native";
-import { useDesks, type Desk } from "../desks";
-import { linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
+import { LOCAL_DESK, useDesks, type Desk } from "../desks";
+import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
-import { ComputerWord, computerWord, count } from "./settings/format";
+import { ComputerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
-import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
+import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 /**
  * The desks this window reaches (BRO-145): this computer's, and the servers
@@ -51,7 +51,8 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	// A link to a desk this window no longer shows is still a link, and still ends here.
 	const elsewhere = links.filter((link) => !desks.some((desk) => desk.id === link.deskId));
 	// A desk that needs the person (out of reach, unpaired) stands first.
-	const ordered = [...desks].sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)));
+	const asksHere = (desk: Desk) => linkOf(desk)?.asked === true && linkOf(desk)?.takesMessages === false;
+	const ordered = [...desks].sort((a, b) => Number(needsYou(b) || asksHere(b)) - Number(needsYou(a) || asksHere(a)));
 	const away = desks.filter((desk) => desk.kind === "remote" && desk.state === "unreachable").length;
 	const unpaired = desks.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
 	const problems = [away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
@@ -59,19 +60,36 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 
 	/* Each side of a link has its own switch, kept on its own desk. Where this window holds an
 	 * owner seat on the other desk too, the one switch here is both sides; elsewhere it is this
-	 * side, and turning it on asks the other desk's person with a card there. */
+	 * side, and turning it on asks the other desk's person with a card there. The other desk's
+	 * ask waits on the person here: its row answers it in place, Allow or Deny, as the card does,
+	 * since with no conversation open this row is the one place it shows. */
 	const messages = (link: DeskLink) => {
-		const comms = linkComms(link, owned[link.deskId], computerWord());
+		const comms = linkComms(link, owned[link.deskId], ComputerWord());
+		if (comms.asks)
+			return (
+				<div key={`${link.deskId}-messages`} className="set-row set-confirm" data-kid="">
+					<RowText title="Allow cross-desk communications" detail={comms.detail} tone="warn" />
+					<span className="set-end">
+						<TextKey disabled={linking === link.deskId} onClick={() => void act(link.deskId, () => answerComms(LOCAL_DESK, link.deskId, false))}>
+							Deny
+						</TextKey>
+						<PrimaryButton disabled={linking === link.deskId} onClick={() => void act(link.deskId, () => answerComms(LOCAL_DESK, link.deskId, true))}>
+							Allow
+						</PrimaryButton>
+					</span>
+				</div>
+			);
 		return (
 			<SwitchRow
 				key={`${link.deskId}-messages`}
 				kid
-				title="Allow cross desk communications"
+				title="Allow cross-desk communications"
 				detail={comms.detail}
-				tone={comms.needsYou ? "warn" : undefined}
-				label={`Allow cross desk communications with ${link.name}${comms.both ? ", both desks" : ""}`}
+				tone={comms.tone}
+				label={`Allow cross-desk communications with ${link.name}${comms.both ? ", both desks" : ""}`}
 				switchTip={comms.both ? "Sets both desks" : undefined}
 				checked={comms.checked}
+				pending={comms.pending}
 				onChange={(on) => void act(link.deskId, () => (comms.both ? setBothSides(link, on) : takeMessages(link.deskId, on)))}
 			/>
 		);

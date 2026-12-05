@@ -3,7 +3,7 @@ import type { DeskLink } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 /*
- * "Allow cross desk communications" (George, 2026-12-04): each desk keeps its
+ * "Allow cross-desk communications" (George, 2026-12-04): each desk keeps its
  * own side. Where this window holds an owner seat on the other desk too, the
  * one switch on the link's row is both sides, says in a few words when they
  * differ, and one press brings them level. Elsewhere it is this side, and
@@ -24,35 +24,42 @@ const link = (fields: Partial<Record<keyof DeskLink, unknown>> = {}): DeskLink =
 	...(fields as Partial<DeskLink>),
 });
 
-test("a link's row says where each side stands in at most five words", async () => {
+test("a link's row says where each side stands in at most five words, and draws the accent only when both are on", async () => {
 	const { linkComms } = await import("../src/deskLinks");
 	const words = (one: DeskLink, theirs?: boolean) => {
-		const comms = linkComms(one, theirs, "this Mac");
-		return [comms.checked, comms.detail ?? "", comms.needsYou, comms.both];
+		const comms = linkComms(one, theirs, "This Mac");
+		const look = !comms.checked ? "off" : comms.pending ? "pending" : "on";
+		return [look, comms.detail ?? "", comms.tone ?? "", comms.asks, comms.both];
 	};
-	// Both on.
-	expect(words(link())).toEqual([true, "", false, false]);
+	// Both on: the accent.
+	expect(words(link())).toEqual(["on", "", "", false, false]);
 	// This side off.
-	expect(words(link({ takesMessages: false }))).toEqual([false, "Nothing in or out", false, false]);
-	// The other side off, as it said.
-	expect(words(link({ theirSide: "off" }))).toEqual([true, "Off on grizzly", false, false]);
+	expect(words(link({ takesMessages: false }))).toEqual(["off", "Nothing in or out", "", false, false]);
+	// The other side off, as it said: on here, and not live, so the pending look.
+	expect(words(link({ theirSide: "off" }))).toEqual(["pending", "Off on grizzly", "", false, false]);
 	// Waiting on the other desk: this desk's ask unsent or unanswered, or its card up there.
-	expect(words(link({ asking: true, theirSide: undefined }))).toEqual([true, "Waiting on grizzly", false, false]);
-	expect(words(link({ theirSide: "asked" }))).toEqual([true, "Waiting on grizzly", false, false]);
-	// Declined there.
-	expect(words(link({ theirSide: "declined" }))).toEqual([true, "grizzly declined", false, false]);
-	// The other desk asks this one: the person is needed, amber.
-	expect(words(link({ takesMessages: false, asked: true, theirSide: "on" }))).toEqual([false, "grizzly is asking", true, false]);
+	expect(words(link({ asking: true, theirSide: undefined }))).toEqual(["pending", "Waiting on grizzly", "", false, false]);
+	expect(words(link({ theirSide: "asked" }))).toEqual(["pending", "Waiting on grizzly", "", false, false]);
+	// Declined there: this side was turned back off by it, said in the danger tone.
+	expect(words(link({ takesMessages: false, theirSide: "declined" }))).toEqual(["off", "grizzly declined", "danger", false, false]);
+	// Turned on again by the person while the no stands there: on, not live, the no said.
+	expect(words(link({ theirSide: "declined" }))).toEqual(["pending", "grizzly declined", "danger", false, false]);
+	// The other desk asks this one: amber, and the row answers it in place of the switch.
+	expect(words(link({ takesMessages: false, asked: true, theirSide: "on" }))).toEqual(["off", "grizzly is asking", "warn", true, false]);
 	// An older desk says no side: nothing is claimed for it.
-	expect(words(link({ theirSide: undefined }))).toEqual([true, "", false, false]);
-	// As owner of both: one switch, on only when both are; differing sides say which.
-	expect(words(link(), true)).toEqual([true, "", false, true]);
-	expect(words(link(), false)).toEqual([false, "Off on grizzly", false, true]);
-	expect(words(link({ takesMessages: false }), true)).toEqual([false, "Off on this Mac", false, true]);
-	expect(words(link({ takesMessages: false }), false)).toEqual([false, "Off on both desks", false, true]);
-	for (const one of [link({ name: "s223265.wholesaleinternet.net", takesMessages: false, asked: true })]) {
-		const detail = linkComms(one, undefined, "this Mac").detail ?? "";
-		expect(detail.split(" ").length).toBeLessThanOrEqual(5);
+	expect(words(link({ theirSide: undefined }))).toEqual(["on", "", "", false, false]);
+	// As owner of both: one switch, on only when both are; differing sides say which, and that a press sets both.
+	expect(words(link(), true)).toEqual(["on", "", "", false, true]);
+	expect(words(link(), false)).toEqual(["off", "grizzly off · sets both", "", false, true]);
+	expect(words(link({ takesMessages: false }), true)).toEqual(["off", "This Mac off · sets both", "", false, true]);
+	expect(words(link({ takesMessages: false }), false)).toEqual(["off", "Off on both desks", "", false, true]);
+	for (const [one, theirs] of [
+		[link({ name: "s223265", takesMessages: false, asked: true }), undefined],
+		[link({ name: "s223265" }), false],
+		[link({ name: "s223265", takesMessages: false }), true],
+	] as const) {
+		const detail = linkComms(one, theirs, "This Mac").detail ?? "";
+		expect(detail.split(" ").filter((word) => word !== "·").length).toBeLessThanOrEqual(5);
 	}
 });
 
@@ -112,10 +119,10 @@ const settle = async (act: (fn: () => Promise<void>) => Promise<void>) => act(as
 
 test("as owner of both desks, the one switch is both sides: differing, it says so and one press brings them level, asking nobody", async () => {
 	const { container, root, act } = await window(link(), false, true);
-	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross desk communications with grizzly, both desks"]');
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly, both desks"]');
 	expect(box()).not.toBeNull();
 	expect(box()?.checked).toBe(false);
-	expect(container.textContent).toContain("Off on grizzly");
+	expect(container.textContent).toContain("grizzly off · sets both");
 	asked = [];
 	await act(async () => box()!.click());
 	await settle(act);
@@ -126,13 +133,13 @@ test("as owner of both desks, the one switch is both sides: differing, it says s
 		{ desk: "local", cmd: "desks.take_messages", params: { deskId: "grizzly", on: true, quiet: true } },
 	]);
 	expect(box()?.checked).toBe(true);
-	expect(container.textContent).not.toContain("Off on");
+	expect(container.textContent).not.toContain("sets both");
 	await act(async () => root.unmount());
 });
 
 test("with only a companion's seat on the other desk, the switch is this side, and on asks the other desk", async () => {
 	const { container, root, act } = await window(link({ takesMessages: false }), false, false);
-	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross desk communications with grizzly"]');
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
 	expect(box()).not.toBeNull();
 	expect(container.textContent).toContain("Nothing in or out");
 	await act(async () => box()!.click());
@@ -143,10 +150,35 @@ test("with only a companion's seat on the other desk, the switch is this side, a
 	await act(async () => root.unmount());
 });
 
-test("the other desk's ask shows on its row in amber words, and the switch there is the yes", async () => {
+test("the other desk's ask shows on its row in amber words, answered there by Allow or Deny in place of the switch", async () => {
 	const { container, root, act } = await window(link({ takesMessages: false, asked: true }), false, false);
-	expect(container.textContent).toContain("grizzly is asking");
 	expect(container.querySelector('.set-row-detail[data-tone="warn"]')?.textContent).toBe("grizzly is asking");
+	expect(container.querySelector('input[aria-label="Allow cross-desk communications with grizzly"]')).toBeNull();
+	const key = (words: string) => [...container.querySelectorAll("button")].find((one) => one.textContent === words);
+	expect(key("Allow")).toBeDefined();
+	expect(key("Deny")).toBeDefined();
+	await act(async () => key("Deny")!.click());
+	await settle(act);
+	expect(asked.filter((one) => one.cmd === "desks.answer_comms")).toEqual([{ desk: "local", cmd: "desks.answer_comms", params: { deskId: "grizzly", allow: false } }]);
+	await act(async () => root.unmount());
+});
+
+test("on here with the other side off is drawn on, in the pending look, and says it is not live", async () => {
+	const { container, root, act } = await window(link({ theirSide: "off" }), false, false);
+	const box = container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
+	expect(box?.checked).toBe(true);
+	expect(box?.getAttribute("aria-checked")).toBe("true");
+	expect(box?.dataset["pending"]).toBe("true");
+	expect(box?.getAttribute("aria-description")).toBe("Not live yet");
+	await act(async () => root.unmount());
+});
+
+test("declined, the row says so in the danger tone with the switch off", async () => {
+	const { container, root, act } = await window(link({ takesMessages: false, theirSide: "declined" }), false, false);
+	expect(container.querySelector('.set-row-detail[data-tone="danger"]')?.textContent).toBe("grizzly declined");
+	const box = container.querySelector<HTMLInputElement>('input[aria-label="Allow cross-desk communications with grizzly"]');
+	expect(box?.checked).toBe(false);
+	expect(box?.dataset["pending"]).toBeUndefined();
 	await act(async () => root.unmount());
 });
 
@@ -188,7 +220,8 @@ test("the card names the asking desk and nothing it wrote, and Allow or Deny ans
 	] as const) {
 		const ask = { deskId: LOCAL_DESK, from: "grizzly", name: "grizzly", ts: allow ? 1 : 2, key: `local\u0000link-ask:grizzly:${allow ? 1 : 2}` };
 		await act(async () => root.render(<LinkAskCard key={ask.key} ask={ask} />));
-		expect(container.textContent).toContain("grizzly wants cross desk communications");
+		expect(container.textContent).toContain("grizzly wants cross-desk communications");
+		expect(container.querySelector(".ask-why")?.textContent).toBe("Teammates can message across desks");
 		const button = [...container.querySelectorAll("button")].find((one) => one.textContent === key);
 		await act(async () => button!.click());
 		await settle(act);
@@ -233,4 +266,51 @@ test("a desk's ask reaches the window by its room's push and goes when it is ans
 	expect(seen).toEqual([]);
 	expect(asked).toEqual([]);
 	await act(async () => root.unmount());
+});
+
+test("off as owner of both turns this side off first, and the other desk out of reach leaves it off", async () => {
+	const { wireFor, replaceDesks, setActiveDesk, LOCAL_DESK } = await import("../src/desks");
+	replaceDesks([
+		{ id: LOCAL_DESK, name: "This computer", kind: "local", origin: "http://127.0.0.1:1", token: "t" },
+		{ id: "grizzly", name: "grizzly", kind: "remote", origin: "http://127.0.0.1:1", token: "t2", state: "open" },
+	]);
+	setActiveDesk(LOCAL_DESK);
+	const sent: string[] = [];
+	const own = wireFor(LOCAL_DESK);
+	const local = spyOn(own, "command").mockImplementation((async (cmd: string, params: { on?: boolean }) => {
+		sent.push(`local ${cmd}${cmd === "desks.take_messages" ? ` ${params.on}` : ""}`);
+		return cmd === "desks.links" ? [] : null;
+	}) as typeof own.command);
+	const server = wireFor("grizzly");
+	const remote = spyOn(server, "command").mockImplementation((async (cmd: string) => {
+		sent.push(`grizzly ${cmd}`);
+		throw new Error("The desk disconnected.");
+	}) as typeof server.command);
+	restores.push(() => local.mockRestore(), () => remote.mockRestore());
+	const { setBothSides } = await import("../src/deskLinks");
+	let thrown = "";
+	try {
+		await setBothSides(link(), false);
+	} catch (error) {
+		thrown = String(error);
+	}
+	expect(thrown).toContain("The desk disconnected.");
+	expect(sent.indexOf("local desks.take_messages false")).toBeGreaterThanOrEqual(0);
+	expect(sent.indexOf("local desks.take_messages false")).toBeLessThan(sent.indexOf("grizzly desks.take_messages"));
+	// On keeps the other order: the other desk first, this side still off if it fails.
+	sent.length = 0;
+	await setBothSides(link({ takesMessages: false }), true).catch(() => {});
+	expect(sent.filter((one) => one.includes("take_messages"))).toEqual(["grizzly desks.take_messages"]);
+});
+
+test("two links sharing a first label are named on the card as on their rows: each by its whole name", async () => {
+	const { linkAsksOf } = await import("../src/room");
+	const room = new Map<string, Record<string, unknown>>([
+		["desk_link:a", { kind: "desk_link", id: "desk_link:a", deskId: "a", name: "hotline.a.example", askedAt: 1 }],
+		["desk_link:b", { kind: "desk_link", id: "desk_link:b", deskId: "b", name: "HOTLINE.b.example", askedAt: 2 }],
+		["desk_link:c", { kind: "desk_link", id: "desk_link:c", deskId: "c", name: "grizzly.example.net", askedAt: 3 }],
+		["desk_link:d", { kind: "desk_link", id: "desk_link:d", deskId: "d", name: "attic.example.net", called: "Grizzly" }],
+		["desk_link:e", { kind: "desk_link", id: "desk_link:e", deskId: "e", name: "10.0.0.12", askedAt: 4 }],
+	]);
+	expect(linkAsksOf("local", room).map((ask) => ask.name)).toEqual(["hotline.a.example", "HOTLINE.b.example", "grizzly.example.net", "10.0.0.12"]);
 });

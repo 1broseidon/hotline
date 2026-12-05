@@ -86,7 +86,7 @@ pub trait RoomHandle: Send + Sync + 'static {
     fn federation_roster_entries(&self, _desk_id: &str) -> Vec<hotline_contract::LinkedTeammate> {
         Vec::new()
     }
-    /// This desk's side of "Allow cross desk communications" with `desk_id`,
+    /// This desk's side of "Allow cross-desk communications" with `desk_id`,
     /// as its roster says it there; none while it says nothing of it.
     fn link_side(&self, _desk_id: &str) -> Option<hotline_contract::LinkSide> {
         None
@@ -120,7 +120,7 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn unlinked(&self, _desk_id: &str) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
-    /// This desk's side of a link's "Allow cross desk communications".
+    /// This desk's side of a link's "Allow cross-desk communications".
     async fn take_messages(&self, _desk_id: &str, _on: bool, _quiet: bool) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }

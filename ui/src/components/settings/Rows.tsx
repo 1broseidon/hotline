@@ -170,12 +170,18 @@ export function Switch({
 	checked,
 	label,
 	disabled = false,
+	pending = false,
 	tip,
 	onChange,
 }: {
 	checked: boolean;
 	label: string;
 	disabled?: boolean;
+	/**
+	 * On here, and not live yet: what it turns on waits on something else (the
+	 * other desk's side). Drawn on, on a neutral track: the accent is for ok.
+	 */
+	pending?: boolean;
 	tip?: string | undefined;
 	onChange(on: boolean): void;
 }) {
@@ -186,6 +192,8 @@ export function Switch({
 			className="switch set-switch"
 			aria-label={label}
 			aria-checked={checked}
+			aria-description={pending && checked ? "Not live yet" : undefined}
+			data-pending={(pending && checked) || undefined}
 			title={tip}
 			checked={checked}
 			disabled={disabled}
@@ -208,6 +216,7 @@ export function SwitchRow({
 	checked,
 	label,
 	disabled = false,
+	pending = false,
 	switchTip,
 	onChange,
 }: RowWords & {
@@ -215,6 +224,8 @@ export function SwitchRow({
 	/** The switch's name, when the title alone does not say it. */
 	label?: string | undefined;
 	disabled?: boolean;
+	/** On, and not live yet ([`Switch`]'s `pending`). */
+	pending?: boolean;
 	switchTip?: string | undefined;
 	onChange(on: boolean): void;
 }) {
@@ -224,7 +235,7 @@ export function SwitchRow({
 			{glyph}
 			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
 			<span className="set-end">
-				<Switch checked={checked} label={label ?? (typeof title === "string" ? title : "")} disabled={disabled} tip={switchTip} onChange={onChange} />
+				<Switch checked={checked} label={label ?? (typeof title === "string" ? title : "")} disabled={disabled} pending={pending} tip={switchTip} onChange={onChange} />
 			</span>
 		</label>
 	);

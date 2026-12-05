@@ -2618,7 +2618,7 @@ it lets a colleague use another's tools.
   refuses it before anything runs; its files are `LinkedItemFile`s, name,
   size and hash and nothing else); its sender is `<the proven desk>/<persona id>`,
   on the roster that desk last published over the open channel; it is
-  refused while the person's "Allow cross desk communications" switch for that desk is off,
+  refused while the person's "Allow cross-desk communications" switch for that desk is off,
   past 48 items from that desk held or unread here, past five held for one
   receiver from that desk whatever senders it names (a desk mints its own
   sender ids, so a cap per sender alone would be none), at the pair's brake,
@@ -2654,7 +2654,7 @@ it lets a colleague use another's tools.
   (`an_unlink_forgets_the_grants_before_the_record_goes_with_the_door_held`). Every item in flight with that desk closes on this desk: kept
   here waiting for it, held for its cards, unread, later or taken.
   `desks.take_messages` off is the brake short of unlinking, in both
-  directions ([Allow cross desk communications](#allow-cross-desk-communications-051)):
+  directions ([Allow cross-desk communications](#allow-cross-desk-communications-051)):
   nothing goes to that desk and everything from it is refused at the door,
   its cards come down and are not raised again, and what is held and every
   Always stay until it is on again.
@@ -2692,7 +2692,7 @@ it lets a colleague use another's tools.
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too.
 
-## Allow cross desk communications (0.51)
+## Allow cross-desk communications (0.51)
 
 Each desk's own side of each link's switch (George, 2026-12-04: "it should
 block in/out if it's off. It essentially disables external comms on the desk
@@ -2708,9 +2708,11 @@ switch.
   desk itself or an owner seat (`Seat::permits`); a companion phone and a
   linked desk are refused before anything runs. Each desk's side is set
   only on that desk: a window that sets both sides does so over the owner
-  seat it already holds on the other desk, under that desk's own check, and
-  a linked desk can never set this desk's side; it can only ask, and the
-  person here answers.
+  seat it already holds on the other desk, under that desk's own check. A
+  linked desk can never turn this desk's side on: it can only ask, and the
+  person here answers (`nothing_a_linked_desk_sends_turns_this_side_on`).
+  It can make this side go off, one way only: its person's no to this
+  desk's own open ask turns this side back off (below, A no).
 - **What off guarantees, out:** every delivery this desk sends over a link
   passes `Room::deliver_over` (`session/links/comms.rs`), which returns
   `CallError::Off` without sending while either side is off. The roster it
@@ -2741,10 +2743,16 @@ switch.
   the words this desk knows) and its side alone: no teammate of it is kept,
   no name written down, and `list_teammates` lists the names it last had,
   `off`, offered to nobody
-  (`off_refuses_every_delivery_and_reads_no_teammate_from_the_roster`). The
-  one exception at the item's door, kept on purpose: an item that desk sent
-  again whose answer was lost is answered as it stands, so the two desks
-  never disagree about whether it arrived; it changes nothing here.
+  (`off_refuses_every_delivery_and_reads_no_teammate_from_the_roster`). An
+  item is answered `paused` before anything here is looked at, under the
+  door's lock: a receiver that is gone and an item that desk sent before
+  read the same, so an off side says nothing of which teammate ids exist
+  here or where an earlier item stands
+  (`off_answers_paused_before_looking_at_the_receiver_or_an_item_sent_before`).
+  The cost: an item whose first answer was lost and that is sent again while
+  this side is off is refused there, so the sending desk closes its copy
+  while this desk may hold it; only an older desk, or one that has not yet
+  heard this side go off, sends one.
 - **The deliberate hole, and its bounds:** a side that is off still takes
   `federation.ask_comms`, or no desk could ever ask for the switch to be
   turned on, and George's "the other desk shows a card to allow" could not
@@ -2771,7 +2779,7 @@ switch.
     second), and costs the asked desk one read of the room stream each.
 - **Threat cases (for Shield).** A hostile linked desk, with its own key and
   an existing link, and this desk's side off:
-  - *can* make this desk's person see one card, "<name> wants cross desk
+  - *can* make this desk's person see one card, "<name> wants cross-desk
     communications", once; again only after Deny plus a day, or after the
     person here turned the side on and off again themselves;
   - *cannot* put words, a link, a file or a teammate's name on that card;
@@ -2789,8 +2797,26 @@ switch.
   - A companion phone cannot set a side or answer an ask on any desk; an
     owner seat can, on the desk it is seated on, which is the person's own
     authority there.
+- **A no:** when the asked desk answers this desk's ask `declined`, or its
+  side moves from `asked` to `declined`, the asking desk turns its own side
+  back off (`declined_there`), so neither switch claims a link that carries
+  nothing. That is the one way a linked desk's word moves this side, and
+  only off. The person can always turn it on again: within that desk's day
+  it is on and not live, and nothing is asked; a `declined` already
+  standing, or heard before that desk went away, never turns it off again
+  (`a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_asking_nothing`).
+  Turning a side on by hand while an ask is open is the card's Allow and
+  asks nothing back (`turning_on_by_hand_while_asked_is_allow_and_asks_nothing_back`).
+- **Phones:** no phone shows the ask or a switch for it, and an ask sends
+  no push (`push::Push::notify` is called only for teammates' cards, never
+  from `session/links/comms.rs`). The wire still lets an owner seat set a
+  side or answer: the desk cannot tell an owner phone from a desktop window
+  holding an owner seat (both pair with the same invitation, claim with
+  only a secret and a name, and connect to `/v2` with an empty binding), so
+  the gate is the desk and an owner seat, and a companion phone is refused.
 - **In flight:** turning a side off closes what this desk had not yet
-  delivered there, saying why, so nothing goes unexpectedly when it is on
+  heard arrive there, saying why without claiming it never arrived (one
+  whose delivery was in flight may have; its late answer moves nothing), so nothing goes unexpectedly when it is on
   again; an answer or result so closed leaves what it answers owing
   `closed`. What already crossed stays: held items keep their place and
   their cards come down until on again (`a_held_item_is_kept_through_off_and_its_card_comes_back_on`);
@@ -2821,20 +2847,25 @@ switch.
 - **Revocation:** the switch is itself the revocation: off takes effect on
   the next frame either way, and on again restores what was kept. Unlink
   ends the link and every ask with it.
-- **Tests:** `session/links/tests/comms.rs`, `wire/tests/linked.rs`
+- **Tests:** `session/links/tests/comms.rs`, `remote/tests/link.rs`
+  `the_switch_crosses_the_real_channel_roster_before_ask` (the real sealed
+  channel and its loop), `wire/tests/linked.rs`
   (`only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers`,
   `a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler`),
   `session/links/tests/files.rs`
   `the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on`,
   `hotline-contract` `an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask`,
-  and the window's `ui/tests/link-comms.test.tsx`.
+  and the window's `ui/tests/link-comms.test.tsx` (among them off as owner of both turning this side off first, and two links sharing a first label named apart on the card).
 - **Residual risk:** one card per link per day after a no is still a card a
   hostile linked desk can raise, and its name is whatever the link record
   holds (the person can rename it). A receipt an older desk sends while
   this side is off is lost there, so the copy here waits for its backstop.
   The ask's state on the asking desk (`asking`) is kept on its record, so a
-  desk that restarts asks again once; the asked desk coalesces it. The
-  phone app does not show the card yet; the desk and an owner window do.
+  desk that restarts asks again once; the asked desk coalesces it. An
+  owner phone could set a side or answer the ask over the wire, though no
+  phone app offers it: refusing a phone needs a device kind the desk
+  records at pairing from the person's own choice, not a client's word
+  (see Phones above).
 
 ## Files between teammates (epic-28, task-325)
 
@@ -2933,7 +2964,7 @@ of 0.51.
   `deliver_over`; `session/inbox/held.rs`
   `consent_decided`; `session/inbox.rs` `change_item` (letting files go) and
   `recover_inbox`.
-- **Revocation:** "Allow cross desk communications" off on the receiving desk stops a fetch and lets go of what was
+- **Revocation:** "Allow cross-desk communications" off on the receiving desk stops a fetch and lets go of what was
   fetched (the item stays let in, and starts over when on again; a piece is
   written only onto what its fetch counted); off on the sending desk serves
   no piece (`linked::COMMS_OFF`), which pauses the fetch, keeping what came,

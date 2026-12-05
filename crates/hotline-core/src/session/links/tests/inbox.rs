@@ -706,7 +706,7 @@ async fn items_for_a_sleeping_desk_wait_across_a_restart_and_go_once_in_order_on
 }
 
 /// 11. The answer to a delivery is lost and the item sent again: one item
-/// on the far desk, answered as it stands.
+/// on the far desk, answered as it stands while that side is on.
 #[tokio::test]
 async fn an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_desk() {
     let (laptop, grizzly) = pair("lost-answer");
@@ -717,11 +717,12 @@ async fn an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_des
     assert_eq!(landed(&first), "held");
     assert_eq!(again, first);
     assert_eq!(lous(&grizzly).len(), 1);
-    // Sent again once the person has turned messages off: still the item
-    // that is here, never a refusal the sending desk would close it on.
+    // Sent again once the person has turned cross-desk communications off:
+    // `paused`, as for any item, so an off side tells that desk nothing of
+    // where an item stands (Shield, F3). The item here stays as it was.
     grizzly.take_messages(LAPTOP, false, false).await.unwrap();
     let paused = deliver(&grizzly, LAPTOP, frame).await.unwrap();
-    assert_eq!(paused, first);
+    assert_eq!(paused["why"], "paused");
     assert_eq!(lous(&grizzly).len(), 1);
 }
 
@@ -1632,7 +1633,7 @@ async fn a_long_result_of_linked_work_is_cut_to_cross_and_closes_the_work_there(
 }
 
 /// A result of linked work the asking desk will not take (here, the person
-/// there turned cross desk communications off) is never sent: it closes on
+/// there turned cross-desk communications off) is never sent: it closes on
 /// the working desk, saying why, and the work there is owed `closed`, which
 /// goes once both sides are on again and closes it, so it is not left open
 /// for ever with no result and no word. Nothing crosses while it is off.
@@ -1673,7 +1674,9 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
     let result = kept::of(&grizzly.log, CLEM_THERE).remove(0);
     assert_eq!(
         result.reason.as_deref(),
-        Some("laptop turned cross desk communications with this desk off before it was delivered.")
+        Some(
+            "laptop turned cross-desk communications with this desk off before it said it arrived."
+        )
     );
     assert_eq!(result.crossing, Some(InboxCrossing::Waiting), "never sent");
     assert_eq!(lous(&grizzly)[0].outcome, Some(InboxOutcome::Done));

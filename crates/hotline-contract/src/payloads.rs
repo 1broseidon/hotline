@@ -525,7 +525,7 @@ pub enum DeskLinkState {
     Offline,
 }
 
-/// One desk's side of a link's "Allow cross desk communications" switch, as
+/// One desk's side of a link's "Allow cross-desk communications" switch, as
 /// that desk says it in the roster that opens every channel. A desk older
 /// than the switch says nothing, and is read as not saying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -578,7 +578,7 @@ pub struct DeskLink {
     /// The other desk's teammates, live while connected and as last heard
     /// of while not.
     pub teammates: Vec<LinkedTeammate>,
-    /// This desk's side of "Allow cross desk communications": on unless the
+    /// This desk's side of "Allow cross-desk communications": on unless the
     /// person turned it off. Off sends that desk nothing and takes nothing
     /// from it, refuses each item at the door and keeps every Always.
     pub takes_messages: bool,

@@ -78,27 +78,39 @@ function type(field: HTMLInputElement, text: string) {
 }
 
 function row(name: string): HTMLElement {
-	return [...container.querySelectorAll<HTMLElement>(".group-row")].find((one) => one.querySelector(".group-row-title")?.textContent === name)!;
+	return [...container.querySelectorAll<HTMLElement>(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === name)!;
 }
 
 const button = (within: Element, label: string) => [...within.querySelectorAll("button")].find((one) => one.textContent === label);
-const searxngSwitch = () => row("SearXNG").querySelector<HTMLInputElement>('input[role="switch"]')!;
+const searxngSwitch = () => row("SearXNG").querySelector<HTMLInputElement>('input[role="switch"]');
+/** A provider's words open its page, where its key and instance are. */
+const open = (name: string) => act(async () => row(name).querySelector<HTMLButtonElement>(".set-split-open")!.click());
 
-test("SearXNG is listed off with no instance, and its switch waits for a URL", async () => {
+test("SearXNG is listed with no instance and offers Set up in place of a switch", async () => {
 	await show();
-	expect(row("SearXNG").querySelector(".group-row-detail")?.textContent).toBe("No instance set");
-	expect(searxngSwitch().checked).toBe(false);
-	expect(searxngSwitch().disabled).toBe(true);
-	expect(searxngSwitch().title).toBe("Set URL first");
-	expect(button(row("SearXNG"), "Set up")).toBeDefined();
-	// The hosted rows keep their key action and have no URL.
-	expect(button(row("Exa"), "Add key")).toBeDefined();
-	expect(row("Exa").querySelector(".group-row-detail")?.textContent).toBe("Keyless");
+	expect(row("SearXNG").querySelector(".set-row-detail")?.textContent).toBe("Needs its URL");
+	expect(searxngSwitch()).toBeNull();
+	// Not set up, its page is the one thing to do: "Set up" is the row's value, then ›.
+	expect(row("SearXNG").querySelector(".set-value")?.textContent).toBe("Set up");
+	expect(row("SearXNG").querySelectorAll("button:not(.set-split-open), input").length).toBe(0);
+	// A hosted row is its switch and ›; its key is on its page, which has no URL.
+	expect(row("Exa").querySelector(".set-row-detail")?.textContent).toBe("Works without a key");
+	expect(row("Exa").querySelector(".set-end > svg.set-slot")).not.toBeNull();
+	expect(row("Exa").querySelectorAll("button:not(.set-split-open), input").length).toBe(1);
+	await open("Exa");
+	expect(container.querySelector("#exa-key")).not.toBeNull();
+	expect(container.querySelector("#exa-url")).toBeNull();
+	// On its own page, SearXNG's switch waits for a URL.
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
+	await open("SearXNG");
+	const pageSwitch = container.querySelector<HTMLInputElement>('input[role="switch"]')!;
+	expect(pageSwitch.disabled).toBe(true);
+	expect(container.textContent).toContain("Set its URL first");
 });
 
 test("Set up saves the URL and an optional key, the key never drawn back, then the switch turns it on", async () => {
 	await show();
-	await act(async () => button(row("SearXNG"), "Set up")!.click());
+	await open("SearXNG");
 	const url = container.querySelector<HTMLInputElement>("#searxng-url")!;
 	const key = container.querySelector<HTMLInputElement>("#searxng-key")!;
 	expect(key.type).toBe("password");
@@ -111,20 +123,21 @@ test("Set up saves the URL and an optional key, the key never drawn back, then t
 		{ cmd: "websearch.set_url", params: { provider: "searxng", url: "http://localhost:8888" } },
 		{ cmd: "websearch.set_key", params: { provider: "searxng", key: KEY } },
 	]);
+	// Saved, the page goes back to the list.
 	expect(container.querySelector("#searxng-url")).toBeNull();
 	expect(container.innerHTML).not.toContain(KEY);
-	expect(row("SearXNG").querySelector(".group-row-detail")?.textContent).toBe("http://localhost:8888");
-	expect(searxngSwitch().disabled).toBe(false);
+	expect(row("SearXNG").querySelector(".set-row-detail")?.textContent).toBe("localhost:8888");
+	expect(searxngSwitch()!.disabled).toBe(false);
 
-	await act(async () => searxngSwitch().click());
+	await act(async () => searxngSwitch()!.click());
 	expect(sent.at(-1)).toEqual({ cmd: "websearch.set_enabled", params: { provider: "searxng", enabled: true } });
-	expect(searxngSwitch().checked).toBe(true);
+	expect(searxngSwitch()!.checked).toBe(true);
 });
 
 test("a refused URL keeps the form open with the desk's reason, and a blank one takes the instance away", async () => {
 	providers[2] = { ...providers[2]!, url: "http://localhost:8888", enabled: true };
 	await show();
-	await act(async () => button(row("SearXNG"), "Edit")!.click());
+	await open("SearXNG");
 	const url = container.querySelector<HTMLInputElement>("#searxng-url")!;
 	expect(url.value).toBe("http://localhost:8888");
 	await act(async () => type(url, "localhost:9999"));
@@ -137,6 +150,7 @@ test("a refused URL keeps the form open with the desk's reason, and a blank one 
 	await act(async () => button(container, "Save")!.click());
 	await settle();
 	expect(sent.at(-1)).toEqual({ cmd: "websearch.set_url", params: { provider: "searxng" } });
-	expect(searxngSwitch().checked).toBe(false);
-	expect(searxngSwitch().disabled).toBe(true);
+	expect(searxngSwitch()).toBeNull();
+	expect(row("SearXNG").querySelector(".set-value")?.textContent).toBe("Set up");
 });
+

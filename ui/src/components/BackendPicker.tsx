@@ -31,7 +31,10 @@ export function BackendPicker({
 	labelledBy,
 	onSelect,
 	onProviders,
+	oneLine = false,
 }: {
+	/** On a settings page every detail is one line, cut, its whole words its tooltip. */
+	oneLine?: boolean;
 	backends: BackendChoice[];
 	selected: string;
 	name: string;
@@ -79,7 +82,8 @@ export function BackendPicker({
 		<Choice
 			key={backend.id}
 			backend={backend}
-			detail={backend.id === HOTLINE_AGENT ? <HotlineAgentDetail connected={connected} onProviders={onProviders} /> : (backend.unavailable ?? backend.description)}
+			detail={backend.id === HOTLINE_AGENT ? <HotlineAgentDetail connected={connected} onProviders={onProviders} oneLine={oneLine} /> : (backend.unavailable ?? backend.description)}
+			oneLine={oneLine}
 			off={backend.unavailable !== undefined}
 			name={name}
 			selected={selected}
@@ -159,10 +163,10 @@ function useConnectedProviders(): string[] | null {
 	return names;
 }
 
-function HotlineAgentDetail({ connected, onProviders }: { connected: string[] | null; onProviders: (() => void) | undefined }) {
+function HotlineAgentDetail({ connected, onProviders, oneLine }: { connected: string[] | null; onProviders: (() => void) | undefined; oneLine: boolean }) {
 	return (
 		<>
-			<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+			<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }}>
 				Any model from{" "}
 				{onProviders === undefined ? (
 					"Providers"
@@ -197,9 +201,11 @@ function Choice({
 	selected,
 	tabIndex,
 	onSelect,
+	oneLine,
 }: {
 	backend: BackendChoice;
 	detail: ReactNode;
+	oneLine: boolean;
 	off: boolean;
 	name: string;
 	selected: string;
@@ -226,7 +232,7 @@ function Choice({
 			<span className="group-row-text">
 				<span className="group-row-title">{backend.name}</span>
 				{typeof detail === "string" ? (
-					<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+					<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }} title={oneLine ? detail : undefined}>
 						{detail}
 					</span>
 				) : (

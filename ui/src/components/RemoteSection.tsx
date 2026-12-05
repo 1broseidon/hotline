@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceRole, PairedRelay, RemoteStatus, SealedPairing } from "../generated/contract";
 import { allDesks, useDesks, wireFor, type Desk } from "../desks";
 import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipboard } from "../native";
-import { Fold } from "../ui/Fold";
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
-import { FlatGroup, type Scope } from "./settings/Group";
-import { DocsKey, ListRow, RowKey, RowText } from "./settings/Rows";
+import { ComputerWord, count, hostOf, shortDate } from "./settings/format";
+import { Group, type Scope } from "./settings/Group";
+import { type Back, SettingsPage } from "./settings/Page";
+import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
 
 /** A relay device may only stand in on this desk's relay (ADR 0006). */
 const ROLE_LABELS: Record<DeviceRole, string> = { owner: "Owner", companion: "Companion", relay: "Relay only" };
@@ -20,27 +21,38 @@ function cancelPairing(id: string) {
  * Optional, and quiet until someone has one: the https address a tunnel, a
  * reverse proxy or a forwarded port gives this desk. Phones learn it and try
  * it after this computer's own addresses, so pairing still happens on the
- * network the phone is standing in.
+ * network the phone is standing in. A page under Network.
  */
-function PublicAddress({ status, busy, onSave }: { status: RemoteStatus; busy: boolean; onSave: (url: string | null) => Promise<void> }) {
+function PublicAddressPage({ status, busy, back, where, error, onSave }: { status: RemoteStatus; busy: boolean; back: Back; where: string | undefined; error: string | null; onSave: (url: string | null) => Promise<void> }) {
 	const saved = status.publicUrl ?? "";
 	const [text, setText] = useState(saved);
-	const [open, setOpen] = useState(false);
 	// A tunnel runs on this computer, so it reaches a listener on all host IPs
 	// through localhost, and one bound to a single address only through it.
 	const target = status.endpoint && (status.host === "all" ? `https://localhost:${new URL(status.endpoint).port}` : status.endpoint);
 	const changed = text.trim() !== saved;
 	return (
-		<Fold title="Public address" value={saved || "None"} chevron open={open} onToggle={() => setOpen((was) => !was)}>
-			<form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void onSave(text.trim() || null).then(() => setOpen(false)); }}>
-				<input className="field min-w-0 flex-1" type="url" inputMode="url" spellCheck={false} placeholder="https://desk.example.com" aria-label="Public address" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
-				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !changed}>Save</button>
-				{saved && <button type="button" className="control btn-quiet shrink-0 text-danger" disabled={busy} onClick={() => void onSave(null).then(() => setOpen(false))}>Remove</button>}
+		<SettingsPage title="Public address" back={back} meta={saved === "" ? "None" : hostOf(saved)} scope={where}>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					void onSave(text.trim() || null).then(back.onBack);
+				}}
+			>
+				<Group title="Address" action={saved ? <TextKey danger disabled={busy} onClick={() => void onSave(null).then(back.onBack)}>Remove</TextKey> : undefined}>
+					<FormRow wide label="URL" htmlFor="public-address">
+						<input id="public-address" className="field font-mono text-sm" type="url" inputMode="url" spellCheck={false} placeholder="https://desk.example.com" aria-label="Public address" value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
+						<span className="set-hint">{target ? <>Tunnel to <span className="set-mono">{hostOf(target)}</span> · self-signed</> : "Turn on Remote access first"}</span>
+					</FormRow>
+				</Group>
+				<FormFoot>
+					<TextKey onClick={back.onBack}>Cancel</TextKey>
+					<PrimaryButton type="submit" disabled={busy || !changed}>
+						Save
+					</PrimaryButton>
+				</FormFoot>
 			</form>
-			<p className="hint">
-				{target ? <>Tunnel to <code>{target}</code> · self-signed</> : "Turn on Remote access first"}
-			</p>
-		</Fold>
+			{error && <Refusal message={error} />}
+		</SettingsPage>
 	);
 }
 
@@ -90,29 +102,77 @@ export async function keepPairedRelay(deskId: string): Promise<{ relays: PairedR
 }
 
 /**
- * The servers this desktop is paired with only as a relay, and pairing
- * another from the link `hotline pair --relay --link` prints there.
+ * What kind of address this is, when its range says so: the private ranges
+ * are this computer's local network, 100.64.0.0/10 the shared range a
+ * Tailscale or VPN address is drawn from. Nothing for any other.
  */
-function RelayServers({ relays, busy, onAdd, onForget }: { relays: PairedRelay[]; busy: boolean; onAdd(link: string): Promise<boolean>; onForget(deskId: string): void }) {
-	const [open, setOpen] = useState(false);
-	const [link, setLink] = useState("");
-	const ready = link.trim().startsWith("hotline://pair");
+export function addressKind(address: string): string | undefined {
+	const host = address.replace(/^\[|\](:\d+)?$/g, "").replace(/:\d+$/, "");
+	const parts = host.split(".").map(Number);
+	if (parts.length === 4 && parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)) {
+		const [a = 0, b = 0] = parts;
+		if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "Local network";
+		if (a === 100 && b >= 64 && b <= 127) return "Tailscale or VPN";
+		if (a === 127) return `${ComputerWord()} only`;
+		return undefined;
+	}
+	if (/^f[cd][0-9a-f]{2}:/i.test(host)) return "Local network";
+	if (/^fe80:/i.test(host)) return "This link only";
+	return undefined;
+}
+
+/** An address phones reach this desk at: its kind, and Copy, which says Copied for a moment. */
+function AddressRow({ address }: { address: string }) {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = window.setTimeout(() => setCopied(false), 1500);
+		return () => window.clearTimeout(timer);
+	}, [copied]);
 	return (
-		<Fold title="Relay servers" value={relays.length > 0 ? `${relays.length} paired` : "None"} chevron open={open} onToggle={() => setOpen((was) => !was)}>
-			{relays.length > 0 && <ul className="space-y-1">{relays.map((relay) => <li key={relay.deskId} className="flex items-center gap-2">
-				<span className="min-w-0 flex-1 truncate text-sm">{relay.name}</span>
-				<RowKey danger disabled={busy} onClick={() => onForget(relay.deskId)}>Forget</RowKey>
-			</li>)}</ul>}
-			<p className="hint">From <code>hotline pair --relay --link</code></p>
-			<form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void onAdd(link.trim()).then((added) => { if (added) setLink(""); }); }}>
-				<input className="field min-w-0 flex-1 font-mono text-sm" spellCheck={false} placeholder="hotline://pair?p=…" aria-label="Relay link" value={link} disabled={busy} onChange={(e) => setLink(e.target.value)} />
-				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !ready}>Pair</button>
-			</form>
-		</Fold>
+		<Row title={<span className="selectable">{address}</span>} mono detail={addressKind(address)}>
+			<TextKey label={`Copy ${address}`} onClick={() => void writeClipboard(address).then(() => setCopied(true), () => {})}>
+				{copied ? "Copied" : "Copy"}
+			</TextKey>
+		</Row>
 	);
 }
 
-export function RemoteSection({ scope }: { scope?: Scope } = {}) {
+/** Pairing another relay from the link `hotline pair --relay --link` prints there: a page under Network. */
+function PairRelayPage({ busy, back, where, error, onAdd }: { busy: boolean; back: Back; where: string | undefined; error: string | null; onAdd(link: string): Promise<boolean> }) {
+	const [link, setLink] = useState("");
+	const ready = link.trim().startsWith("hotline://pair");
+	return (
+		<SettingsPage title="Pair a relay" back={back} scope={where}>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					void onAdd(link.trim()).then((added) => {
+						if (added) back.onBack();
+					});
+				}}
+			>
+				<Group title="Relay">
+					<FormRow wide label="Link" htmlFor="relay-link">
+						<input id="relay-link" className="field font-mono text-sm" spellCheck={false} placeholder="hotline://pair?p=…" aria-label="Relay link" value={link} disabled={busy} onChange={(e) => setLink(e.target.value)} />
+						<span className="set-hint">
+							From <span className="set-mono">hotline pair --relay --link</span>
+						</span>
+					</FormRow>
+				</Group>
+				<FormFoot>
+					<TextKey onClick={back.onBack}>Cancel</TextKey>
+					<PrimaryButton type="submit" disabled={busy || !ready}>
+						Pair
+					</PrimaryButton>
+				</FormFoot>
+			</form>
+			{error && <Refusal message={error} />}
+		</SettingsPage>
+	);
+}
+
+export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() => void) | undefined } = {}) {
 	const [status, setStatus] = useState<RemoteStatus | null>(null);
 	const [pairing, setPairing] = useState<SealedPairing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -120,7 +180,8 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 	const [clock, setClock] = useState(Date.now());
 	const [copied, setCopied] = useState(false);
 	const [linked, setLinked] = useState(false);
-	const [showAddresses, setShowAddresses] = useState(false);
+	const [page, setPage] = useState<"network" | "public" | "relay" | null>(null);
+	const [asking, setAsking] = useState<{ kind: "revoke" | "forget"; id: string } | null>(null);
 	const [relays, setRelays] = useState<PairedRelay[]>([]);
 	const revision = useRef(0);
 	const pending = useRef(false);
@@ -246,97 +307,187 @@ export function RemoteSection({ scope }: { scope?: Scope } = {}) {
 	// Remote is drawn only for this computer's own desk (a server's says where
 	// it pairs instead), so everything here is kept on this computer.
 	const where = scope?.computer;
-	return <>
-		<section aria-label="Remote access">
-			<FlatGroup title="Connection" where={where}>
-				<label className="group-row group-row-choice">
-					<span className="group-row-text">
-						<span className="group-row-title">Remote access</span>
-						{/* On is the setting; whether phones can reach the desk is the address it listens on, said apart. */}
-						<span className={hostGone ? "group-row-detail text-warn-ink" : "group-row-detail"}>
-							{!status?.enabled ? "Off" : hostGone ? `On · ${host} is unavailable` : "On"}
-						</span>
-					</span>
-					<input type="checkbox" role="switch" className="switch" aria-label="Remote access" checked={status?.enabled ?? false} disabled={busy || !status} onChange={(e) => void configure(e.target.checked)} />
-				</label>
-				<div className="group-row">
-					<RowText title="Listen on" detail="Which network phones use" />
-					<Picker
-						value={host}
-						choices={[
-							{ id: "all", name: "All host IPs" },
-							...(host !== "all" && !status?.addresses.includes(host) ? [{ id: host, name: `${host} (unavailable)` }] : []),
-							...(status?.addresses ?? []).map((address) => ({ id: address, name: address })),
-						]}
-						placeholder="All host IPs"
-						label="Listen on"
+	const toRemote: Back = { label: "Remote", onBack: () => setPage(null) };
+	const toNetwork: Back = { label: "Network", onBack: () => setPage("network") };
+	const problem = error || status?.error || "";
+	const refusal = problem ? <Refusal message={problem} /> : null;
+	const hostWords = host === "all" ? "All host IPs" : hostGone ? `${host} (unavailable)` : host;
+
+	if (page === "public" && status) {
+		return <PublicAddressPage key={status.publicUrl ?? ""} status={status} busy={busy} back={toNetwork} where={where} error={problem || null} onSave={(url) => run(async () => { setStatus(await wire.command("remote.public_url", url ? { url } : {})); })} />;
+	}
+	if (page === "relay") {
+		return <PairRelayPage busy={busy} back={toNetwork} where={where} error={problem || null} onAdd={addRelay} />;
+	}
+	if (page === "network") {
+		return (
+			<SettingsPage title="Network" back={toRemote} meta={status?.enabled ? `Listening on ${host === "all" ? "all IPs" : host}` : "Remote access off"} scope={where}>
+				<Group title="Listening">
+					<Row glyph={hostGone ? <Glyph state="warn" /> : undefined} title="Listen on" detail={hostGone ? `${host} is unavailable` : "The network phones use"} tone={hostGone ? "warn" : undefined}>
+						<Picker
+							updown
+							value={host}
+							choices={[
+								{ id: "all", name: "All host IPs" },
+								...(host !== "all" && !status?.addresses.includes(host) ? [{ id: host, name: `${host} (unavailable)` }] : []),
+								...(status?.addresses ?? []).map((address) => ({ id: address, name: address })),
+							]}
+							placeholder="All host IPs"
+							label="Listen on"
+							disabled={busy || !status}
+							onChange={(id) => void configure(status?.enabled ?? false, id)}
+						/>
+					</Row>
+					{status && <OpenRow title="Public address" detail="For a tunnel or proxy" value={status.publicUrl ? hostOf(status.publicUrl) : "None"} onOpen={() => setPage("public")} />}
+				</Group>
+				{status?.enabled && status.endpoints.length > 0 && (
+					<Group title="Addresses" count={status.endpoints.length}>
+						{status.endpoints.map((endpoint) => (
+							<AddressRow key={endpoint} address={hostOf(endpoint)} />
+						))}
+					</Group>
+				)}
+				<Group title="Relay servers" count={relayOnly.length > 0 ? `${relayOnly.length} paired` : undefined}>
+					{(desks.length > 0 || relayOnly.length > 0 || relay) && (
+						<Row title="Relay through" detail={relay?.url ? `Also through ${relay.name}` : "A paired server"}>
+							<Picker
+								updown
+								value={relay?.deskId ?? ""}
+								choices={[
+									{ id: "", name: "None" },
+									...(relay && !desks.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
+									...desks.map((desk) => ({ id: desk.id, name: desk.name })),
+									// Labelled by this desktop's grant there, which pairing fixed;
+									// what the server runs can change after it and is not kept.
+									...relayOnly.map((one) => ({ id: one.deskId, name: one.name, detail: "Relay" })),
+								]}
+								placeholder="None"
+								label="Relay"
+								disabled={busy || !status}
+								onChange={(id) => void relayThrough(id || null)}
+							/>
+						</Row>
+					)}
+					{relayOnly.map((one) =>
+						asking?.kind === "forget" && asking.id === one.deskId ? (
+							<ConfirmRow key={one.deskId} question={`Forget ${one.name}?`} act="Forget" busy={busy} holdCancel={false} onCancel={() => setAsking(null)} onAct={() => { setAsking(null); void forget(one.deskId); }} />
+						) : (
+							<Row key={one.deskId} title={one.name} detail="Relay only">
+								<TextKey danger disabled={busy} onClick={() => setAsking({ kind: "forget", id: one.deskId })}>
+									Forget
+								</TextKey>
+							</Row>
+						),
+					)}
+					<AddRow label="Pair a relay" disabled={busy} onAdd={() => setPage("relay")} />
+					{relay?.error && status?.enabled && <Footnote tone="danger">{`${relay.name}: ${relay.error}`}</Footnote>}
+				</Group>
+				{refusal}
+			</SettingsPage>
+		);
+	}
+
+	const devices = [...(status?.devices ?? [])].sort((a, b) => Number(!b.publicKey) - Number(!a.publicKey));
+	const meta = status === null ? undefined : status.enabled ? `On · ${count(status.devices.length, "phone")}` : "Off";
+	// Remote is drawn only for this computer's own desk (a server's says where
+	// it pairs instead), so everything here is kept on this computer.
+	return (
+		<SettingsPage title="Remote" meta={meta} scope={where} docs="phone/away/" onBack={onBack}>
+			<section aria-label="Remote access">
+				<Group title="Connection">
+					{offered && relayDesk && (
+						<fieldset className="set-callout m-0 min-w-0 border-0" aria-label="Relay only">
+							<Row glyph={<Glyph state="warn" />} title={`Use ${relayDesk.name} as relay?`} detail="Its desk access ends">
+								<TextKey disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>
+									Keep as desk
+								</TextKey>
+								<PrimaryButton disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>
+									Use as relay
+								</PrimaryButton>
+							</Row>
+						</fieldset>
+					)}
+					<SwitchRow
+						glyph={hostGone ? <Glyph state="warn" /> : undefined}
+						title="Remote access"
+						detail={!status?.enabled ? "Phones can't reach this desk" : hostGone ? `${host} is unavailable` : "Off disconnects every phone"}
+						tone={hostGone ? "warn" : undefined}
+						checked={status?.enabled ?? false}
 						disabled={busy || !status}
-						onChange={(id) => void configure(status?.enabled ?? false, id)}
+						onChange={(on) => void configure(on)}
 					/>
-				</div>
-				{(desks.length > 0 || relayOnly.length > 0 || relay) && <div className="group-row">
-					<RowText title="Relay" detail={relay?.url ? `Also through ${relay.name}` : "Through a paired server"} />
-					<Picker
-						value={relay?.deskId ?? ""}
-						choices={[
-							{ id: "", name: "None" },
-							...(relay && !desks.some((desk) => desk.id === relay.deskId) && !relayOnly.some((one) => one.deskId === relay.deskId) ? [{ id: relay.deskId, name: relay.name }] : []),
-							...desks.map((desk) => ({ id: desk.id, name: desk.name })),
-							// Labelled by this desktop's grant there, which pairing fixed;
-							// what the server runs can change after it and is not kept.
-							...relayOnly.map((one) => ({ id: one.deskId, name: one.name, detail: "Relay" })),
-						]}
-						placeholder="None"
-						label="Relay"
-						disabled={busy || !status}
-						onChange={(id) => void relayThrough(id || null)}
+					<OpenRow
+						title="Network"
+						detail={[hostWords, relay ? `relay ${relay.name}` : undefined, status?.publicUrl ? hostOf(status.publicUrl) : undefined].filter(Boolean).join(" · ")}
+						disabled={!status}
+						onOpen={() => setPage("network")}
 					/>
-				</div>}
-				<RelayServers relays={relayOnly} busy={busy} onAdd={addRelay} onForget={(deskId) => void forget(deskId)} />
-				{status && <PublicAddress key={status.publicUrl ?? ""} status={status} busy={busy} onSave={(url) => run(async () => {
-					setStatus(await wire.command("remote.public_url", url ? { url } : {}));
-				})} />}
-				{status?.enabled && <Fold title="Addresses" value={String(status.endpoints.length)} chevron open={showAddresses} onToggle={() => setShowAddresses((was) => !was)}>
-					<ul className="space-y-1 font-mono text-sm text-ink-2">{status.endpoints.map((endpoint) => <li key={endpoint} className="selectable break-all">{endpoint}</li>)}</ul>
-				</Fold>}
-				{relay?.error && status?.enabled && <p className="group-hint">{relay.name}: {relay.error}</p>}
-				{offered && relayDesk && <fieldset className="group-row flat-list-row m-0 min-w-0 border-0" aria-label="Relay only">
-					<RowText title={`Use ${relayDesk.name} only as relay?`} detail="Its desk access ends" />
-					<span className="flat-keys">
-						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void moveToRelay(relayDesk.id)}>Use only as relay</button>
-						<button type="button" className="control btn" disabled={busy} onClick={() => void run(() => declineRelay(relayDesk.id))}>Keep as desk</button>
-					</span>
-				</fieldset>}
-				<p className="group-hint">Off disconnects every phone</p>
-				<DocsKey path="phone/away/" />
-			</FlatGroup>
-		</section>
-		{status?.enabled && <section aria-label="Mobile pairing">
-			<FlatGroup title="Link a phone" where={where}>
-				<div className="group-row flat-list-row">
-					<RowText title="Scan with the phone app" />
-					<span className="flat-keys">
-						<button type="button" className="control btn-primary" disabled={busy} onClick={() => void beginPairing()}>Link a phone</button>
-						{pairing && !expired && !linked && <button type="button" className="control btn" disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>{copied ? "Copied" : "Copy link"}</button>}
-					</span>
-				</div>
-				{pairing && !expired && !linked && <div className="flex flex-col items-center gap-3 py-3">
-					<img className="h-72 w-72 max-w-full rounded-lg bg-white" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Pairing QR code" />
-					<p className="text-sm text-ink-3">Expires in {Math.max(0, Math.ceil((expiresAt - clock) / 1000))} seconds.</p>
-				</div>}
-				{linked && <p role="status" className="group-hint text-accent-ink">Phone linked.</p>}
-				{expired && !linked && <p role="status" className="group-hint">QR expired</p>}
-			</FlatGroup>
-		</section>}
-		{status && status.devices.length > 0 && <section aria-label="Paired phones">
-			<FlatGroup title="Paired phones" where={where}>
-				{status.devices.map((device) => (
-					<ListRow key={device.id} title={device.name} detail={`${ROLE_LABELS[device.role]} · ${device.publicKey ? `Paired ${new Date(Number(device.pairedAt)).toLocaleDateString()}` : "Needs re-pair"}`}>
-						<RowKey danger disabled={busy} onClick={() => void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); })}>Revoke</RowKey>
-					</ListRow>
-				))}
-			</FlatGroup>
-		</section>}
-		{(error || status?.error) && <Refusal message={error || status?.error || ""} />}
-	</>;
+				</Group>
+			</section>
+			{status && (status.enabled || status.devices.length > 0) && (
+				<section aria-label="Mobile pairing">
+					<Group
+						title="Phones"
+						count={status.devices.length}
+						action={
+							status.enabled ? (
+								<TextKey disabled={busy} onClick={() => void beginPairing()}>
+									Link a phone
+								</TextKey>
+							) : undefined
+						}
+					>
+						{status.enabled && pairing && !expired && !linked && (
+							<section className="set-callout set-pairing" aria-label="Pairing code">
+								<img className="set-qr" src={`data:image/svg+xml,${encodeURIComponent(pairing.qrSvg)}`} alt="Pairing QR code" />
+								<div className="set-pairing-words">
+									<p className="set-row-title">Scan with the phone app</p>
+									<p className="set-row-detail">
+										Expires in <span className="set-mono">{Math.max(0, Math.ceil((expiresAt - clock) / 1000))}s</span>
+									</p>
+									<TextKey disabled={busy} onClick={() => void run(async () => { await writeClipboard(pairing.link); setCopied(true); })}>
+										{copied ? "Copied" : "Copy link"}
+									</TextKey>
+								</div>
+							</section>
+						)}
+						{linked && <Footnote tone="accent">Phone linked</Footnote>}
+						{expired && !linked && <Footnote>Code expired</Footnote>}
+						{devices.length === 0 && !pairing && <EmptyRow>No phones yet</EmptyRow>}
+						{devices.map((device) =>
+							asking?.kind === "revoke" && asking.id === device.id ? (
+								<ConfirmRow
+									key={device.id}
+									question={`Revoke ${device.name}?`}
+									detail="It can't reach this desk"
+									act="Revoke"
+									busy={busy}
+									holdCancel={false}
+									onCancel={() => setAsking(null)}
+									onAct={() => {
+										setAsking(null);
+										void run(async () => { setStatus(await wire.command("remote.revoke", { deviceId: device.id })); setPairing(null); });
+									}}
+								/>
+							) : (
+								<Row
+									key={device.id}
+									glyph={<Glyph state={device.publicKey ? "on" : "warn"} label={device.publicKey ? "Paired" : "Needs re-pair"} />}
+									title={device.name}
+									tag={ROLE_LABELS[device.role].toLowerCase()}
+									detail={device.publicKey ? <>Paired <span className="set-mono">{shortDate(Number(device.pairedAt))}</span></> : "Needs re-pair · link it again"}
+									tone={device.publicKey ? undefined : "warn"}
+								>
+									<TextKey danger disabled={busy} onClick={() => setAsking({ kind: "revoke", id: device.id })}>
+										Revoke
+									</TextKey>
+								</Row>
+							),
+						)}
+					</Group>
+				</section>
+			)}
+			{refusal}
+		</SettingsPage>
+	);
 }

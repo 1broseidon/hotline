@@ -1,112 +1,237 @@
-import type { ReactNode } from "react";
-import { ChevronRightIcon, PlusIcon } from "../../icons";
-import { openLink } from "../../native";
+import { type ReactNode, useState } from "react";
+import { ChevronRightIcon, MoreIcon, PlusIcon } from "../../icons";
+import { MenuButton, type MenuEntry } from "../../ui/Menu";
 
 /*
- * The flat settings page's rows, one idiom per pattern, so every page draws
- * the same thing the same way (owner 2026-12-04: "get rid of the old card
- * system in favor of modern app UI"). They stand in a `FlatGroup` (Group.tsx)
- * on a `FlatPage` (Page.tsx); the look is the `.settings-flat` block in
- * index.css.
+ * Settings' one row and its one family of controls (settings.css). Every
+ * page draws with these, so every page has the same anatomy:
+ *
+ *   [gutter: state glyph] title · mono tag         value / one control [slot]
+ *                         detail, one line, never wrapped
+ *
+ * Exactly two right edges: words (a value, a text key) end 22px short of
+ * the column, leaving a 16px slot for ›, ↕ or ↗; a boxed control (a switch,
+ * a segmented control, a button, a keycap, a field) ends on the column. A
+ * row holds at most one control at rest; what else it can do is on its
+ * page, or behind a real "…" menu of those same actions.
  */
 
-/** RowText: a row's title over its quiet second line; a label for the field it names when `htmlFor` is given. */
+/** A state, as the pane's marks draw it: on (the accent), off (a ring), warn (amber), broken (a red cross). */
+export type GlyphState = "on" | "off" | "warn" | "broken";
+
+const GLYPH_WORDS: Record<GlyphState, string> = { on: "On", off: "Off", warn: "Needs attention", broken: "Broken" };
+
+/** A state glyph, hung in the gutter left of a row's words. */
+export function Glyph({ state, label }: { state: GlyphState; label?: string | undefined }) {
+	return <span className="set-glyph" data-state={state} role="img" aria-label={label ?? GLYPH_WORDS[state]} />;
+}
+
+/** A detail line's words for its tooltip, when they are words. */
+function tipOf(detail: ReactNode): string | undefined {
+	return typeof detail === "string" ? detail : undefined;
+}
+
+/** A row's words: the title (with a mono tag after it), and one line of detail under it that never wraps. */
 export function RowText({
 	title,
+	tag,
 	detail,
-	htmlFor,
-	danger = false,
+	tip,
+	tone,
 	mono = false,
+	htmlFor,
+	id,
 }: {
 	title: ReactNode;
+	/** A word or two in mono after the title: a kind, a scope that differs. */
+	tag?: ReactNode;
 	detail?: ReactNode;
-	htmlFor?: string;
-	/** The second line says what is wrong. */
-	danger?: boolean;
-	/** The title is a name in the instrument face (a secret's, a variable's). */
-	mono?: boolean;
+	/** The detail's whole words, when it is cut. Defaults to the detail itself. */
+	tip?: string | undefined;
+	/** The detail says what is wrong (danger) or waits on the person (warn). */
+	tone?: "danger" | "warn" | undefined;
+	/** The title is a name in the instrument face (a secret's, a skill's). */
+	mono?: boolean | undefined;
+	/** The row labels this field. */
+	htmlFor?: string | undefined;
+	id?: string | undefined;
 }) {
+	const has = detail !== undefined && detail !== null && detail !== "" && detail !== false;
 	const inner = (
 		<>
-			<span className={mono ? "group-row-title font-mono text-sm" : "group-row-title"}>{title}</span>
-			{detail !== undefined && detail !== null && detail !== "" && (
-				<span className={danger ? "group-row-detail text-danger" : "group-row-detail"}>{detail}</span>
+			<span className="set-row-title" data-mono={mono || undefined} id={id}>
+				<span className="set-row-name">{title}</span>
+				{tag !== undefined && tag !== null && tag !== "" && <span className="set-tag">{tag}</span>}
+			</span>
+			{has && (
+				<span className="set-row-detail" data-tone={tone} title={tip ?? tipOf(detail)}>
+					{detail}
+				</span>
 			)}
 		</>
 	);
 	return htmlFor === undefined ? (
-		<span className="group-row-text">{inner}</span>
+		<span className="set-row-text">{inner}</span>
 	) : (
-		<label className="group-row-text" htmlFor={htmlFor}>
+		<label className="set-row-text" htmlFor={htmlFor}>
 			{inner}
 		</label>
 	);
 }
 
-/** OpenRow: a row that opens what it names (a page, a teammate): title, quiet line, quiet value, chevron; the whole row is the key. */
-export function OpenRow({
-	title,
-	detail,
-	value,
-	icon,
-	danger = false,
-	label,
-	tip,
-	disabled = false,
-	onOpen,
-}: {
+type RowWords = {
+	/** A state glyph in the gutter. */
+	glyph?: ReactNode;
 	title: ReactNode;
+	tag?: ReactNode;
 	detail?: ReactNode;
-	/** Said quietly before the chevron (a count, a state). */
-	value?: ReactNode;
-	/** Before the title: a face, a dot. */
-	icon?: ReactNode;
-	danger?: boolean;
-	/** The key's name for a screen reader, when the title alone does not say it. */
-	label?: string;
-	tip?: string;
-	disabled?: boolean;
-	onOpen(): void;
-}) {
-	return (
-		<button type="button" className="group-row flat-open" aria-label={label} title={tip} disabled={disabled} onClick={onOpen}>
-			{icon}
-			<RowText title={title} detail={detail} danger={danger} />
-			{value !== undefined && value !== null && value !== "" && <span className="flat-value">{value}</span>}
-			<ChevronRightIcon className="flat-chevron" />
-		</button>
-	);
-}
+	tip?: string | undefined;
+	tone?: "danger" | "warn" | undefined;
+	mono?: boolean | undefined;
+	/** A row that belongs to the one above it (a linked desk's messages): set in, on a tree line. */
+	kid?: boolean | undefined;
+	/** Off or gone: its words a step quieter. */
+	dim?: boolean;
+};
 
-/** ListRow: one thing in a list (a desk, a secret, a source): its title and quiet line, its own keys and switch at the right. */
-export function ListRow({
-	title,
-	detail,
-	danger = false,
-	mono = false,
-	icon,
-	children,
-}: {
-	title: ReactNode;
-	detail?: ReactNode;
-	danger?: boolean;
-	mono?: boolean;
-	/** Before the title: a state dot, a face. */
-	icon?: ReactNode;
-	/** The row's keys (`RowKey`), a switch, a value. */
-	children?: ReactNode;
-}) {
+/** A row: its words, and its one control or value at the right. */
+export function Row({ glyph, title, tag, detail, tip, tone, mono, kid = false, dim = false, htmlFor, children }: RowWords & { htmlFor?: string | undefined; children?: ReactNode }) {
 	return (
-		<div className="group-row flat-list-row">
-			{icon}
-			<RowText title={title} detail={detail} danger={danger} mono={mono} />
-			{children !== undefined && <span className="flat-keys">{children}</span>}
+		<div className="set-row" data-kid={kid || undefined} data-dim={dim || undefined}>
+			{glyph}
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} htmlFor={htmlFor} />
+			{children !== undefined && children !== null && children !== false && <span className="set-end">{children}</span>}
 		</div>
 	);
 }
 
-/** RowKey: a quiet text key at a row's right end; `danger` for one that takes something away. */
-export function RowKey({
+/** A quiet value at a row's right, ending on the words' edge; numbers, ids, sizes and times in mono. */
+export function Value({ children, mono = false, tone }: { children: ReactNode; mono?: boolean; tone?: "quiet" | "warn" | "danger" | undefined }) {
+	return (
+		<span className="set-value" data-mono={mono || undefined} data-tone={tone}>
+			{children}
+		</span>
+	);
+}
+
+/**
+ * A row that goes somewhere (a page under this one, a teammate): its words,
+ * a quiet value, and ›; the whole row is the key. `external` draws ↗ for
+ * a page outside Hotline.
+ */
+export function OpenRow({
+	glyph,
+	title,
+	tag,
+	detail,
+	tip,
+	tone,
+	mono,
+	dim = false,
+	value,
+	valueMono = false,
+	external = false,
+	label,
+	disabled = false,
+	onOpen,
+}: RowWords & {
+	value?: ReactNode;
+	valueMono?: boolean;
+	external?: boolean;
+	/** The key's name for a screen reader, when the title alone does not say it. */
+	label?: string | undefined;
+	disabled?: boolean;
+	onOpen(): void;
+}) {
+	return (
+		<button type="button" className="set-row set-open" data-dim={dim || undefined} aria-label={label} disabled={disabled} onClick={onOpen}>
+			{glyph}
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
+			<span className="set-end">
+				{value !== undefined && value !== null && value !== "" && (
+					<span className="set-value set-value-slotted" data-mono={valueMono || undefined}>
+						{value}
+					</span>
+				)}
+				{external ? (
+					<span className="set-slot set-slot-text" aria-hidden="true">
+						↗
+					</span>
+				) : (
+					<ChevronRightIcon className="set-slot" />
+				)}
+			</span>
+		</button>
+	);
+}
+
+/** A switch, drawn as the window's, its knob white in both states. */
+export function Switch({
+	checked,
+	label,
+	disabled = false,
+	tip,
+	onChange,
+}: {
+	checked: boolean;
+	label: string;
+	disabled?: boolean;
+	tip?: string | undefined;
+	onChange(on: boolean): void;
+}) {
+	return (
+		<input
+			type="checkbox"
+			role="switch"
+			className="switch set-switch"
+			aria-label={label}
+			aria-checked={checked}
+			title={tip}
+			checked={checked}
+			disabled={disabled}
+			onChange={(event) => onChange(event.target.checked)}
+		/>
+	);
+}
+
+/** A row that is one switch: the whole row turns it. */
+export function SwitchRow({
+	glyph,
+	title,
+	tag,
+	detail,
+	tip,
+	tone,
+	mono,
+	kid,
+	dim = false,
+	checked,
+	label,
+	disabled = false,
+	switchTip,
+	onChange,
+}: RowWords & {
+	checked: boolean;
+	/** The switch's name, when the title alone does not say it. */
+	label?: string | undefined;
+	disabled?: boolean;
+	switchTip?: string | undefined;
+	onChange(on: boolean): void;
+}) {
+	return (
+		// biome-ignore lint/a11y/noLabelWithoutControl: the switch inside it (Switch) is its control.
+		<label className="set-row set-choice" data-kid={kid || undefined} data-dim={dim || undefined} data-disabled={disabled || undefined}>
+			{glyph}
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
+			<span className="set-end">
+				<Switch checked={checked} label={label ?? (typeof title === "string" ? title : "")} disabled={disabled} tip={switchTip} onChange={onChange} />
+			</span>
+		</label>
+	);
+}
+
+/** A quiet text key: one plain verb, ending on the words' edge. `danger` takes something away: quiet at rest, red under the pointer. */
+export function TextKey({
 	children,
 	onClick,
 	disabled = false,
@@ -120,15 +245,15 @@ export function RowKey({
 	onClick?: () => void;
 	disabled?: boolean;
 	danger?: boolean;
-	label?: string;
-	tip?: string;
-	expanded?: boolean;
+	label?: string | undefined;
+	tip?: string | undefined;
+	expanded?: boolean | undefined;
 	type?: "button" | "submit";
 }) {
 	return (
 		<button
 			type={type}
-			className={danger ? "flat-key flat-key-danger" : "flat-key"}
+			className={danger ? "set-key set-key-danger" : "set-key"}
 			aria-label={label}
 			aria-expanded={expanded}
 			title={tip}
@@ -140,87 +265,288 @@ export function RowKey({
 	);
 }
 
-/** AddRow: the one way to add to a list, a quiet "+ Add …" row at the end of its group. */
-export function AddRow({ label, disabled = false, onAdd }: { label: string; disabled?: boolean; onAdd(): void }) {
+/** The page's one primary button, at the column's right edge. Disabled, it greys rather than dims the accent. */
+export function PrimaryButton({
+	children,
+	onClick,
+	disabled = false,
+	type = "button",
+	label,
+}: {
+	children: ReactNode;
+	onClick?: () => void;
+	disabled?: boolean;
+	type?: "button" | "submit";
+	label?: string | undefined;
+}) {
 	return (
-		<button type="button" className="group-row flat-add" disabled={disabled} onClick={onAdd}>
-			<PlusIcon />
-			{label}
+		<button type={type} className="control btn-primary set-primary" aria-label={label} disabled={disabled} onClick={onClick}>
+			{children}
+		</button>
+	);
+}
+
+/** The danger button: the one that does a taking-away, after it was asked in place. */
+export function DangerButton({ children, onClick, disabled = false }: { children: ReactNode; onClick(): void; disabled?: boolean }) {
+	return (
+		<button type="button" className="control set-danger" disabled={disabled} onClick={onClick}>
+			{children}
 		</button>
 	);
 }
 
 /**
- * DocsKey: the one quiet way from a page to the docs page that explains it
- * (owner 2026-12-04: anything more than a few words belongs in the docs).
- * `path` is the docs-site slug, as `setup/computer` or `server/link/#link`.
+ * A row's "…": a real menu of what else the row can do, the same actions
+ * its page or its old keys offered, so the row keeps one control at rest.
  */
-export function DocsKey({ path }: { path: string }) {
+export function MoreKey({ label, entries }: { label: string; entries: MenuEntry[] }) {
 	return (
-		<p className="group-hint">
-			<button type="button" className="link-quiet" onClick={() => void openLink(`https://hotline.dev/docs/${path}`).catch(() => {})}>
-				Docs ↗
-			</button>
-		</p>
+		<MenuButton entries={entries} className="set-more" label={label} title="More">
+			<MoreIcon />
+		</MenuButton>
 	);
 }
 
-/** EmptyRow: what a list says while it is empty, being read, or could not be read. */
-export function EmptyRow({ children }: { children: ReactNode }) {
-	return <p className="group-row flat-empty">{children}</p>;
-}
-
-/** FieldRow: a form's row, its label in the left column and a real, quiet field filling the rest. */
-export function FieldRow({ label, htmlFor, top = false, children }: { label: string; htmlFor?: string; top?: boolean; children: ReactNode }) {
+/**
+ * Taking something away, asked in place: the row becomes the question,
+ * then Cancel and the danger button. Cancel can wait while it is under way.
+ */
+export function ConfirmRow({
+	question,
+	detail,
+	act,
+	busy = false,
+	holdCancel = true,
+	onCancel,
+	onAct,
+}: {
+	question: string;
+	detail?: ReactNode;
+	act: string;
+	busy?: boolean;
+	holdCancel?: boolean;
+	onCancel(): void;
+	onAct(): void;
+}) {
 	return (
-		<div className={top ? "group-row flat-field-row items-start" : "group-row flat-field-row"}>
-			{htmlFor === undefined ? (
-				<span className="flat-field-label">{label}</span>
-			) : (
-				<label className="flat-field-label" htmlFor={htmlFor}>
-					{label}
-				</label>
-			)}
-			<div className="flat-field-control">{children}</div>
+		<div className="set-row set-confirm" data-confirm="">
+			<RowText title={question} detail={detail} />
+			<span className="set-end">
+				<button type="button" className="set-key set-key-inline" disabled={holdCancel && busy} onClick={onCancel}>
+					Cancel
+				</button>
+				<DangerButton disabled={busy} onClick={onAct}>
+					{act}
+				</DangerButton>
+			</span>
 		</div>
 	);
 }
 
-/** FormFoot: a form's last row, a quiet note on the left and its keys (Cancel, then the one that does it) on the right. */
+/** The one way to add to a list: + in the gutter, the words on the text edge, at the list's end. */
+export function AddRow({ label, disabled = false, onAdd }: { label: string; disabled?: boolean; onAdd(): void }) {
+	return (
+		<button type="button" className="set-row set-add" disabled={disabled} onClick={onAdd}>
+			<PlusIcon className="set-add-mark" />
+			<span className="set-row-text">
+				<span className="set-add-words">{label}</span>
+			</span>
+		</button>
+	);
+}
+
+/** What a list says while it is empty, being read, or could not be read. */
+export function EmptyRow({ children }: { children: ReactNode }) {
+	return <p className="set-row set-empty">{children}</p>;
+}
+
+/** A group's closing words: a few, no period. */
+export function Footnote({ children, tone }: { children: ReactNode; tone?: "danger" | "accent" | undefined }) {
+	return (
+		<p className="set-foot" data-tone={tone} role={tone === undefined ? undefined : "status"}>
+			{children}
+		</p>
+	);
+}
+
+/**
+ * A number in its row: a real field in a hairline box, mono and tabular,
+ * as wide as what is typed in it, and its unit (two words at most) after it.
+ */
+export function NumberField({
+	id,
+	value,
+	placeholder,
+	unit,
+	prefix,
+	label,
+	min,
+	max,
+	decimal = false,
+	width,
+	onChange,
+	onCommit,
+}: {
+	id?: string | undefined;
+	value: string;
+	placeholder?: string | undefined;
+	unit?: string | undefined;
+	/** A sign before the box ("$"). */
+	prefix?: string | undefined;
+	label?: string | undefined;
+	min?: number | undefined;
+	max?: number | undefined;
+	/** Money: typed as text, so "12.50" stays as typed. */
+	decimal?: boolean;
+	/** The box's width in characters, when the value's own is not the right one. */
+	width?: number | undefined;
+	onChange(raw: string): void;
+	/** Left, or Enter pressed. */
+	onCommit?: (() => void) | undefined;
+}) {
+	const shown = value === "" ? (placeholder ?? "") : value;
+	return (
+		<span className="set-number">
+			{prefix !== undefined && <span className="set-number-unit">{prefix}</span>}
+			<input
+				id={id}
+				type={decimal ? "text" : "number"}
+				inputMode={decimal ? "decimal" : "numeric"}
+				className="set-number-box"
+				style={{ width: `calc(${Math.max(width ?? 4, shown.length)}ch + 16px)` }}
+				aria-label={label}
+				min={min}
+				max={max}
+				step={decimal ? undefined : 1}
+				placeholder={placeholder}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				onBlur={onCommit}
+				onKeyDown={(event) => {
+					if (event.key === "Enter") event.currentTarget.blur();
+				}}
+			/>
+			{unit !== undefined && <span className="set-number-unit">{unit}</span>}
+		</span>
+	);
+}
+
+/** Keys as a keycap: mono in a hairline box. Unset reads Off in the same cap. */
+export function Keycap({ children, off = false }: { children: ReactNode; off?: boolean }) {
+	return (
+		<kbd className="set-keycap" data-off={off || undefined}>
+			{children}
+		</kbd>
+	);
+}
+
+/**
+ * A form's row on a sub-page, in the rows' own grammar: its label as a row
+ * title at the left, its control on the right edges; a long field under its
+ * label across the column.
+ */
+export function FormRow({
+	label,
+	htmlFor,
+	wide = false,
+	children,
+}: {
+	label: string;
+	htmlFor?: string | undefined;
+	/** A long field (a URL, a value, a list): it takes the column's width under its label. */
+	wide?: boolean;
+	/** Kept for callers; a wide row's label is always over its field. */
+	top?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<div className="set-row set-form-row" data-wide={wide || undefined}>
+			{htmlFor === undefined ? (
+				<span className="set-form-label">{label}</span>
+			) : (
+				<label className="set-form-label" htmlFor={htmlFor}>
+					{label}
+				</label>
+			)}
+			<div className="set-form-control">{children}</div>
+		</div>
+	);
+}
+
+/** A form's foot: a few words on the left, its keys (Cancel, then the one primary) at the right. */
 export function FormFoot({ note, children }: { note?: ReactNode; children: ReactNode }) {
 	return (
-		<div className="group-row flat-form-foot">
-			<span className="flat-form-note">{note}</span>
+		<div className="set-form-foot">
+			<span className="set-form-note">{note}</span>
 			{children}
 		</div>
 	);
 }
 
-/** Confirm: a step that takes something away, asked again in place: the key that keeps it, then the one that does it, in danger ink. */
-export function Confirm({
-	keep = "Keep",
-	act,
+/**
+ * The way out at a page's foot (remove a server, sign out of an account):
+ * a quiet destructive key and a few words on what it does. Pressed, it
+ * becomes the question in place, then Cancel and the danger button.
+ */
+export function RemoveFoot({
+	label,
+	question,
+	detail,
+	note,
 	busy = false,
-	holdKeep = false,
-	onKeep,
-	onAct,
+	onRemove,
 }: {
-	keep?: string;
-	act: string;
+	label: string;
+	question: string;
+	detail?: ReactNode;
+	note?: ReactNode;
 	busy?: boolean;
-	/** The keep key waits too while the act is under way. */
-	holdKeep?: boolean;
-	onKeep(): void;
-	onAct(): void;
+	onRemove(): void;
 }) {
+	const [asking, setAsking] = useState(false);
 	return (
-		<span className="flat-keys">
-			<RowKey disabled={holdKeep && busy} onClick={onKeep}>
-				{keep}
-			</RowKey>
-			<button type="button" className="control btn btn-sm text-danger" disabled={busy} onClick={onAct}>
-				{act}
-			</button>
-		</span>
+		<div className="set-page-foot">
+			{asking ? (
+				<ConfirmRow question={question} detail={detail} act={label} busy={busy} onCancel={() => setAsking(false)} onAct={onRemove} />
+			) : (
+				<div className="set-page-foot-row">
+					<TextKey danger disabled={busy} onClick={() => setAsking(true)}>
+						{label}
+					</TextKey>
+					{note !== undefined && <span className="set-foot">{note}</span>}
+				</div>
+			)}
+		</div>
+	);
+}
+
+/**
+ * A row that opens its page and also has one control of its own (a search
+ * provider's switch, an inbound source's): the control, then › in the slot.
+ * Pressing anywhere on the row but the control opens the page.
+ */
+export function SplitRow({
+	glyph,
+	title,
+	tag,
+	detail,
+	tip,
+	tone,
+	mono,
+	dim = false,
+	label,
+	onOpen,
+	children,
+}: RowWords & { label?: string | undefined; onOpen(): void; children?: ReactNode }) {
+	return (
+		<div className="set-row set-split" data-dim={dim || undefined}>
+			<button type="button" className="set-split-open" aria-label={label ?? (typeof title === "string" ? title : undefined)} onClick={onOpen} />
+			{glyph}
+			<RowText title={title} tag={tag} detail={detail} tip={tip} tone={tone} mono={mono} />
+			<span className="set-end">
+				{children}
+				<ChevronRightIcon className="set-slot" />
+			</span>
+		</div>
 	);
 }

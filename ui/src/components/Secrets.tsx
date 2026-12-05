@@ -1,15 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { GrantPlace, Persona, SecretGrant, SecretService, SecretUse, SharedSecret, SharedSecretKind, UsedWith, VariableUse } from "../generated/contract";
-import { CloseIcon } from "../icons";
-import { Chips } from "../ui/Chips";
-import { Fold } from "../ui/Fold";
+import { Picker } from "../ui/Menu";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { Segmented } from "../ui/Segmented";
 import { wire } from "../wire";
 import { CookieSourcesGroup, CookiesInUse } from "./settings/CookieSettings";
-import { FlatGroup, type Scope } from "./settings/Group";
-import { FlatPage } from "./settings/Page";
-import { AddRow, Confirm, DocsKey, EmptyRow, FieldRow, FormFoot, ListRow, RowKey } from "./settings/Rows";
+import { count, hostOf, shortDate } from "./settings/format";
+import { Group, type Scope } from "./settings/Group";
+import { type Back, SettingsPage } from "./settings/Page";
+import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, OpenRow, PrimaryButton, RemoveFoot, Row, TextKey, Value } from "./settings/Rows";
 
 /** What the desk asks of a value, said here before the desk has to. */
 const MIN_VALUE_CHARS = 8;
@@ -118,6 +117,20 @@ function describe(secret: SharedSecret, services: readonly SecretService[]): str
 	}
 }
 
+/** What a secret is, in four words or fewer, as its row says it: "Login · linear.app", "Key · GitHub". */
+function kindLine(secret: SharedSecret, services: readonly SecretService[]): string {
+	switch (secret.kind) {
+		case "login": {
+			const sites = (secret.sites ?? []).map(hostOf);
+			return `Login · ${sites[0] ?? "?"}${sites.length > 1 ? ` +${sites.length - 1}` : ""}`;
+		}
+		case "passkey":
+			return `Passkey · ${secret.rpId ?? "?"}`;
+		default:
+			return secret.usedWith !== undefined ? `Key · ${usedWithName(secret.usedWith, services)}` : "Variable";
+	}
+}
+
 /** The same, short, beside a tick. */
 function describeShort(secret: SharedSecret, services: readonly SecretService[], capital = false): string {
 	const said = (() => {
@@ -157,18 +170,22 @@ function UsedWithRow({
 }) {
 	return (
 		<>
-			<FieldRow label="Used with" top>
-					<Chips
+			<FormRow label="Used with">
+				<span className="set-form-inline">
+					<Picker
+						updown
 						label="Used with"
 						value={choice}
+						placeholder="None"
 						choices={[{ id: "none", name: "None" }, ...services.map((service) => ({ id: service.id, name: service.name }))]}
 						disabled={busy}
 						onChange={onChoice}
 					/>
-					{suggested && choice !== "none" && <p className="hint">Guessed from the key</p>}
-			</FieldRow>
+					{suggested && choice !== "none" && <span className="set-hint">Guessed from the key</span>}
+				</span>
+			</FormRow>
 			{choice === "other" && (
-				<FieldRow label="Host" htmlFor="secret-host">
+				<FormRow label="Host" htmlFor="secret-host">
 					<input
 						id="secret-host"
 						className="field font-mono text-sm"
@@ -178,7 +195,7 @@ function UsedWithRow({
 						value={host}
 						onChange={(event) => onHost(event.target.value)}
 					/>
-				</FieldRow>
+				</FormRow>
 			)}
 		</>
 	);
@@ -221,9 +238,10 @@ export function SecretsSection({
 	const [adding, setAdding] = useState<SharedSecretKind | null>(null);
 	// The name being replaced, if one is.
 	const [editing, setEditing] = useState<string | null>(null);
-	const [removing, setRemoving] = useState<string | null>(null);
 	// The key whose "Used with" is being changed, if one is.
 	const [using, setUsing] = useState<string | null>(null);
+	// The secret whose page is open.
+	const [open, setOpen] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const services = useServices();
 
@@ -241,7 +259,6 @@ export function SecretsSection({
 	const close = () => {
 		setAdding(null);
 		setEditing(null);
-		setRemoving(null);
 		setUsing(null);
 	};
 
@@ -315,118 +332,19 @@ export function SecretsSection({
 	};
 
 
-	// The keychain and the cookies are the desk's (`secrets.*`, `computer.cookies.*` on the active desk).
 	const where = scope?.desk;
-	return (
-		<FlatPage title="Secrets" onBack={onBack}>
-			<FlatGroup title="Stored" where={where}>
-				{stored === null ? (
-					<EmptyRow>Reading the keychain…</EmptyRow>
-				) : stored.length === 0 ? (
-					<EmptyRow>Nothing stored yet.</EmptyRow>
-				) : (
-					stored.map((secret) => (
-						<Fragment key={secret.name}>
-							<ListRow
-								mono
-								title={secret.name}
-								detail={
-									<>
-										{describe(secret, services)} · stored {new Date(secret.updatedAt).toLocaleDateString()}
-										{readableWherever(secret) && <span className="block">{READABLE}</span>}
-									</>
-								}
-							>
-								{secret.kind !== "variable" && (
-									<Segmented
-										label={`Use ${secret.name}`}
-										value={secret.use ?? "auto"}
-										disabled={busy}
-										choices={[
-											{ id: "auto", name: "Automatic" },
-											{ id: "ask", name: "Ask me" },
-										]}
-										onChange={(use) => void changeUse(secret.name, use as SecretUse)}
-									/>
-								)}
-								{secret.kind === "variable" && (
-									<RowKey
-										disabled={busy}
-										onClick={() => {
-											close();
-											setUsing(secret.name);
-										}}
-									>
-										Used with
-									</RowKey>
-								)}
-								{secret.kind !== "passkey" && (
-									<RowKey
-										disabled={busy}
-										onClick={() => {
-											close();
-											setEditing(secret.name);
-										}}
-									>
-										Replace
-									</RowKey>
-								)}
-								<button
-									type="button"
-									className="control btn-icon flat-icon-key"
-									aria-label={`Remove ${secret.name}`}
-									title="Remove"
-									disabled={busy}
-									onClick={() => {
-										close();
-										setRemoving(secret.name);
-									}}
-								>
-									<CloseIcon />
-								</button>
-							</ListRow>
-							{editing === secret.name && secret.kind === "variable" && (
-								<div className="flat-subform">
-									<VariableForm name={secret.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
-								</div>
-							)}
-							{using === secret.name && (
-								<div className="flat-subform">
-									<UsedWithForm secret={secret} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(secret.name, usedWith)} onCancel={close} />
-								</div>
-							)}
-							{editing === secret.name && secret.kind === "login" && (
-								<div className="flat-subform">
-									<LoginForm name={secret.name} usage={secret.use} sites={secret.sites ?? []} username={secret.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
-								</div>
-							)}
-							{removing === secret.name && (
-								<ListRow
-									title={`Remove ${secret.name}?`}
-									detail={secret.kind === "passkey" ? "Also delete it on the site" : "Gone from every teammate"}
-								>
-									<Confirm keep="Cancel" act="Remove" busy={busy} holdKeep onKeep={close} onAct={() => void remove(secret.name)} />
-								</ListRow>
-							)}
-						</Fragment>
-					))
-				)}
-				{adding === null && (
-					<AddRow
-						label="Add a secret"
-						disabled={busy}
-						onAdd={() => {
-							close();
-							setAdding("variable");
-						}}
-					/>
-				)}
-				<p className="group-hint">Allowed per teammate</p>
-				<DocsKey path="setup/sign-ins/#logins-and-passkeys" />
-			</FlatGroup>
-			{adding !== null && (
-				<FlatGroup title="Add a secret" where={where}>
-					<FieldRow label="Kind">
+	const toList = () => {
+		close();
+		setOpen(null);
+	};
+	const back: Back = { label: "Secrets", onBack: toList };
+	const opened = stored?.find((one) => one.name === open);
+
+	if (adding !== null) {
+		return (
+			<SettingsPage title="Add a secret" back={back} scope={where}>
+				<Group title="Secret">
+					<FormRow label="Kind">
 						<Segmented
 							value={adding === "login" ? "login" : "variable"}
 							choices={[
@@ -437,31 +355,187 @@ export function SecretsSection({
 							disabled={busy}
 							onChange={(kind) => setAdding(kind as SharedSecretKind)}
 						/>
-					</FieldRow>
+					</FormRow>
 					{adding === "login" ? (
 						<LoginForm key="login" busy={busy} onStore={storeLogin} onCancel={close} />
 					) : (
 						<VariableForm key="variable" services={services} busy={busy} onStore={storeVariable} onCancel={close} />
 					)}
-				</FlatGroup>
-			)}
-			<CookieSourcesGroup where={where} />
-			<CookiesInUse team={team} onOpenTeammate={onOpenTeammate} where={where} />
+				</Group>
+				{refusal !== null && <Refusal {...refusal} />}
+			</SettingsPage>
+		);
+	}
+
+	if (opened !== undefined) {
+		const toSecret: Back = { label: opened.name, onBack: () => close() };
+		if (editing === opened.name && opened.kind !== "passkey") {
+			return (
+				<SettingsPage title="Replace" back={toSecret} scope={where}>
+					<Group title={opened.kind === "login" ? "Login" : "Value"}>
+						{opened.kind === "login" ? (
+							<LoginForm name={opened.name} usage={opened.use} sites={opened.sites ?? []} username={opened.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
+						) : (
+							<VariableForm name={opened.name} services={services} busy={busy} onStore={storeVariable} onCancel={close} />
+						)}
+					</Group>
+					{refusal !== null && <Refusal {...refusal} />}
+				</SettingsPage>
+			);
+		}
+		if (using === opened.name) {
+			return (
+				<SettingsPage title="Used with" back={toSecret} scope={where}>
+					<Group title="Service">
+						<UsedWithForm secret={opened} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(opened.name, usedWith)} onCancel={close} />
+					</Group>
+					{refusal !== null && <Refusal {...refusal} />}
+				</SettingsPage>
+			);
+		}
+		return (
+			<SettingsPage title={opened.name} back={back} meta={`${kindLine(opened, services)} · ${shortDate(opened.updatedAt)}`} scope={where}>
+				<Group title="Use">
+					{readableWherever(opened) && <Row title="Readable by its programs" detail="Wherever it is granted" />}
+					{opened.kind === "variable" && (
+						<OpenRow title="Used with" value={opened.usedWith === undefined ? "None" : usedWithName(opened.usedWith, services)} onOpen={() => setUsing(opened.name)} />
+					)}
+					{opened.kind !== "variable" && (
+						<Row title="When used" detail={opened.use === "ask" ? "Asks you each time" : "Typed when needed"}>
+							<Picker
+								updown
+								label={`Use ${opened.name}`}
+								value={opened.use ?? "auto"}
+								placeholder="Automatic"
+								disabled={busy}
+								choices={[
+									{ id: "auto", name: "Automatic" },
+									{ id: "ask", name: "Ask me" },
+								]}
+								onChange={(use) => void changeUse(opened.name, use as SecretUse)}
+							/>
+						</Row>
+					)}
+				</Group>
+				{opened.kind !== "variable" && (
+					// Facts of the login or passkey: each its name at the left and its value on the right, as every detail page says them.
+					<Group title={opened.kind === "login" ? "Login" : "Passkey"}>
+						{opened.kind === "login" && (
+							<Row title={(opened.sites ?? []).length === 1 ? "Site" : "Sites"}>
+								<Value mono>{(opened.sites ?? []).map(hostOf).join(", ")}</Value>
+							</Row>
+						)}
+						{opened.kind === "passkey" && opened.rpId !== undefined && (
+							<Row title="Site">
+								<Value mono>{opened.rpId}</Value>
+							</Row>
+						)}
+						{opened.kind === "login" && opened.username !== undefined && (
+							<Row title="Username">
+								<Value>{opened.username}</Value>
+							</Row>
+						)}
+						{opened.kind === "passkey" && opened.userName !== undefined && (
+							<Row title="Account">
+								<Value>{opened.userName}</Value>
+							</Row>
+						)}
+						{opened.kind === "login" && opened.totp === true && (
+							<Row title="One-time code">
+								<Value>Saved</Value>
+							</Row>
+						)}
+					</Group>
+				)}
+				<Group title="Value">
+					<Row title="Stored" detail="Never shown again">
+						<Value mono>{shortDate(opened.updatedAt)}</Value>
+						{opened.kind !== "passkey" && (
+							<TextKey disabled={busy} onClick={() => setEditing(opened.name)}>
+								Replace
+							</TextKey>
+						)}
+					</Row>
+				</Group>
+				{refusal !== null && <Refusal {...refusal} />}
+				<RemoveFoot
+					label="Remove"
+					question={`Remove ${opened.name}?`}
+					detail={opened.kind === "passkey" ? "Also delete it on the site" : "Gone from every teammate"}
+					note="Gone from every teammate"
+					busy={busy}
+					onRemove={() => void remove(opened.name).then(() => setOpen(null))}
+				/>
+			</SettingsPage>
+		);
+	}
+
+	// The keychain and the cookies are the desk's (`secrets.*`, `computer.cookies.*` on the active desk).
+	return (
+		<SettingsPage
+			title="Secrets"
+			meta={stored === null ? undefined : `${count(stored.length, "secret")} stored`}
+			scope={where}
+			docs="setup/sign-ins/#logins-and-passkeys"
+			onBack={onBack}
+		>
+			<Group title="Stored" count={stored?.length}>
+				{stored === null ? (
+					<EmptyRow>Reading the keychain…</EmptyRow>
+				) : stored.length === 0 ? (
+					<EmptyRow>Nothing stored yet</EmptyRow>
+				) : (
+					stored.map((secret) => {
+						const words = {
+							mono: true,
+							title: secret.name,
+							detail: (
+								<>
+									{kindLine(secret, services)} · <span className="set-mono">{shortDate(secret.updatedAt)}</span>
+									{readableWherever(secret) && " · readable"}
+								</>
+							),
+							tip: `${describe(secret, services)} · stored ${shortDate(secret.updatedAt)}${readableWherever(secret) ? ` · ${READABLE}` : ""}`,
+						};
+						// One shape for every secret: its words, how it is used when that is a choice, and ›.
+						return (
+							<OpenRow
+								key={secret.name}
+								{...words}
+								value={secret.kind === "variable" ? undefined : secret.use === "ask" ? "Ask me" : "Automatic"}
+								label={`${secret.name} details`}
+								onOpen={() => setOpen(secret.name)}
+							/>
+						);
+					})
+				)}
+				<AddRow
+					label="Add a secret"
+					disabled={busy}
+					onAdd={() => {
+						close();
+						setAdding("variable");
+					}}
+				/>
+				<Footnote>Allowed per teammate</Footnote>
+			</Group>
+			<CookieSourcesGroup />
+			<CookiesInUse team={team} onOpenTeammate={onOpenTeammate} />
 			{refusal !== null && <Refusal {...refusal} />}
-		</FlatPage>
+		</SettingsPage>
 	);
 }
 
-/** The form's foot: a few words about where the value goes, then its keys. */
+/** The form's foot: a few words about where the value goes, then Cancel and the one that stores it. */
 function SecretFoot({ note, busy, ready, label, onCancel, onSubmit }: { note: string; busy: boolean; ready: boolean; label: string; onCancel(): void; onSubmit(): void }) {
 	return (
 		<FormFoot note={note}>
-			<RowKey disabled={busy} onClick={onCancel}>
+			<TextKey disabled={busy} onClick={onCancel}>
 				Cancel
-			</RowKey>
-			<button type="button" className="control btn-primary" disabled={busy || !ready} onClick={onSubmit}>
+			</TextKey>
+			<PrimaryButton disabled={busy || !ready} onClick={onSubmit}>
 				{busy ? "Storing…" : label}
-			</button>
+			</PrimaryButton>
 		</FormFoot>
 	);
 }
@@ -500,11 +574,11 @@ function VariableForm({
 	return (
 		<>
 			{fixed === undefined && (
-				<FieldRow label="Name" htmlFor="secret-name">
+				<FormRow label="Name" htmlFor="secret-name">
 					<input
 						id="secret-name"
 						className="field font-mono text-sm"
-						placeholder="GITHUB_TOKEN"
+						placeholder="MY_SERVICE_KEY"
 						autoComplete="off"
 						// biome-ignore lint/a11y/noAutofocus: the form opens on a press of Add a secret, and the name comes first.
 						autoFocus
@@ -512,9 +586,9 @@ function VariableForm({
 						value={name}
 						onChange={(event) => setName(event.target.value.toUpperCase())}
 					/>
-				</FieldRow>
+				</FormRow>
 			)}
-			<FieldRow label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
+			<FormRow wide label={fixed === undefined ? "Value" : `New value`} htmlFor="secret-value">
 				<input
 					id="secret-value"
 					type="password"
@@ -532,7 +606,7 @@ function VariableForm({
 						submit();
 					}}
 				/>
-			</FieldRow>
+			</FormRow>
 			{fixed === undefined && (
 				<UsedWithRow
 					services={services}
@@ -547,7 +621,7 @@ function VariableForm({
 					onHost={setHost}
 				/>
 			)}
-			<SecretFoot note="Not shown again." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
+			<SecretFoot note="Not shown again" busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);
 }
@@ -613,7 +687,6 @@ function LoginForm({
 	const [username, setUsername] = useState(knownUsername ?? "");
 	const [password, setPassword] = useState("");
 	const [totp, setTotp] = useState("");
-	const [codes, setCodes] = useState(false);
 	const [use, setUse] = useState<SecretUse>(usage);
 	const siteList = sites
 		.split(/\s+/)
@@ -628,11 +701,11 @@ function LoginForm({
 	return (
 		<>
 			{fixed === undefined && (
-				<FieldRow label="Name" htmlFor="login-name">
+				<FormRow label="Name" htmlFor="login-name">
 					<input
 						id="login-name"
 						className="field font-mono text-sm"
-						placeholder="GITHUB_LOGIN"
+						placeholder="MY_SITE_LOGIN"
 						autoComplete="off"
 						// biome-ignore lint/a11y/noAutofocus: the form opens when Login is picked under Add a secret, and the name comes first.
 						autoFocus
@@ -640,9 +713,9 @@ function LoginForm({
 						value={name}
 						onChange={(event) => setName(event.target.value.toUpperCase())}
 					/>
-				</FieldRow>
+				</FormRow>
 			)}
-			<FieldRow label="Sites" htmlFor="login-sites" top>
+			<FormRow wide label="Sites" htmlFor="login-sites">
 				<textarea
 					id="login-sites"
 					className="field min-h-16 w-full font-mono text-sm"
@@ -652,8 +725,8 @@ function LoginForm({
 					value={sites}
 					onChange={(event) => setSites(event.target.value)}
 				/>
-			</FieldRow>
-			<FieldRow label="Username" htmlFor="login-username">
+			</FormRow>
+			<FormRow label="Username" htmlFor="login-username">
 				<input
 					id="login-username"
 					className="field text-sm"
@@ -662,8 +735,8 @@ function LoginForm({
 					value={username}
 					onChange={(event) => setUsername(event.target.value)}
 				/>
-			</FieldRow>
-			<FieldRow label="Password" htmlFor="login-password">
+			</FormRow>
+			<FormRow label="Password" htmlFor="login-password">
 				<input
 					id="login-password"
 					type="password"
@@ -673,8 +746,8 @@ function LoginForm({
 					value={password}
 					onChange={(event) => setPassword(event.target.value)}
 				/>
-			</FieldRow>
-			<Fold label title="2-step code" value={totp.trim() === "" ? "None" : "Set"} chevron open={codes} onToggle={() => setCodes((was) => !was)}>
+			</FormRow>
+			<FormRow label="2-step code" htmlFor="login-totp">
 				<input
 					id="login-totp"
 					type="password"
@@ -682,7 +755,7 @@ function LoginForm({
 					className="field font-mono text-sm"
 					autoComplete="off"
 					spellCheck={false}
-					placeholder="Secret from the QR code"
+					placeholder="Optional · from the QR code"
 					value={totp}
 					onChange={(event) => setTotp(event.target.value)}
 					onKeyDown={(event) => {
@@ -691,11 +764,11 @@ function LoginForm({
 						submit();
 					}}
 				/>
-			</Fold>
-			<FieldRow label="Use">
+			</FormRow>
+			<FormRow label="When used">
 				<Segmented label="Login use" value={use} choices={[{ id: "auto", name: "Automatic" }, { id: "ask", name: "Ask me" }]} disabled={busy} onChange={(value) => setUse(value as SecretUse)} />
-			</FieldRow>
-			<SecretFoot note="Typed only on these sites." busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
+			</FormRow>
+			<SecretFoot note="Typed only on these sites" busy={busy} ready={ready} label={fixed === undefined ? "Store" : "Replace"} onCancel={onCancel} onSubmit={submit} />
 		</>
 	);
 }

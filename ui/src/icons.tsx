@@ -166,6 +166,14 @@ export const SaveIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
+/* Backup: a box with its lid on, the whole desk kept in one. */
+export const BackupIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="2.25" y="2.75" width="11.5" height="3.5" rx="1" />
+		<path d="M3.25 6.25v5.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-5.5M6.5 9h3" />
+	</Icon>
+);
+
 /* A sign-in: what goes to the vault. */
 export const LockIcon = ({ className }: IconProps) => (
 	<Icon className={className}>
@@ -421,5 +429,64 @@ export const HangUpIcon = ({ className }: IconProps) => (
 export const LeadIcon = ({ className }: IconProps) => (
 	<Icon className={className} strokeWidth={1}>
 		<path fill="currentColor" d="M8 1.75l1.84 3.73 4.11.6-2.97 2.9.7 4.09L8 11.13l-3.68 1.94.7-4.09-2.97-2.9 4.11-.6z" />
+	</Icon>
+);
+
+/*
+ * Settings' rail glyphs that had no glyph of their own: the same 16px grid
+ * and 1.5 stroke as the rest, round caps and joins.
+ */
+
+/* Desks: two machines stacked, as a rack draws them. */
+export const DesksIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="2.5" y="2.75" width="11" height="4.25" rx="1.25" />
+		<rect x="2.5" y="9" width="11" height="4.25" rx="1.25" />
+		<path d="M5 4.9h.01M5 11.15h.01" />
+	</Icon>
+);
+
+/* Tools: a wrench. */
+export const ToolsIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M9.9 2.6a3.25 3.25 0 0 0-3.55 4.4L2.9 10.45a1.35 1.35 0 0 0 1.9 1.9L8.25 8.9a3.25 3.25 0 0 0 4.4-3.55l-1.85 1.85-1.75-.25-.25-1.75z" />
+	</Icon>
+);
+
+/* Skills: an open book. */
+export const SkillsIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M8 4.25c-1.25-.9-2.9-1.25-5.25-1.25v9c2.35 0 4 .35 5.25 1.25 1.25-.9 2.9-1.25 5.25-1.25V3c-2.35 0-4 .35-5.25 1.25z" />
+		<path d="M8 4.25v9" />
+	</Icon>
+);
+
+/* Updates: an arrow coming round to where it started. */
+export const UpdatesIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M13 8a5 5 0 1 1-1.46-3.54" />
+		<path d="M13 2.75v2.5h-2.5" />
+	</Icon>
+);
+
+/* Remote: a phone, the thing that reaches the desk from away. */
+export const DeviceIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<rect x="4.5" y="1.75" width="7" height="12.5" rx="1.5" />
+		<path d="M7.25 11.75h1.5" />
+	</Icon>
+);
+
+/* A choice made in place: a pull-down's chevrons, one up and one down. */
+export const UpDownIcon = ({ className }: IconProps) => (
+	<Icon className={className}>
+		<path d="M5.5 6.25 8 3.75l2.5 2.5M5.5 9.75 8 12.25l2.5-2.5" />
+	</Icon>
+);
+
+/* More: what else a row can do, three dots. */
+export const MoreIcon = ({ className }: IconProps) => (
+	<Icon className={className} strokeWidth={2}>
+		<path d="M3.75 8h.01M8 8h.01M12.25 8h.01" />
 	</Icon>
 );

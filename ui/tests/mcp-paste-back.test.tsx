@@ -139,7 +139,7 @@ describe("MCP sign-in on this computer's own desk", () => {
 	test("is as it was: the provider's redirect arrives on this machine, so there is nothing to paste", async () => {
 		await mount("local");
 		expect(text()).toContain("Signing in…");
-		expect(text()).toContain("Waiting for your browser…");
+		expect(text()).toContain("Finish in your browser");
 		expect(field()).toBeNull();
 		expect(text()).not.toContain("Approve, then paste");
 		expect(callbacks()).toEqual([]);

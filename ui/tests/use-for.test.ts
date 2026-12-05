@@ -145,7 +145,8 @@ describe("the Transcription row", () => {
 	test("tags a model on the desk's machine with the name the desk gives it, Mac or not", () => {
 		expect(whereTag(stt, "this Mac")).toBe("on this Mac");
 		expect(whereTag(stt, "this computer")).toBe("on this computer");
-		expect(whereTag(stt, undefined)).toBe("on the desk");
+		// A desk too old to name its machine says no place rather than "the desk".
+		expect(whereTag(stt, undefined)).toBeUndefined();
 		expect(whereTag({ ...stt, selected: { providerId: "groq", providerName: "Groq" } }, "this Mac")).toBeUndefined();
 	});
 });

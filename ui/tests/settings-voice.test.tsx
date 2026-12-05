@@ -93,85 +93,96 @@ async function draw(node: React.ReactNode) {
 }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const heading = () => container.querySelector("h2")?.textContent;
-const groupTitles = () => [...container.querySelectorAll(".flat-group > h3 .spine-rule-title")].map((node) => node.textContent);
-/** Each row's title without the tag beside it, and each fold's title. */
-const rows = () => [...container.querySelectorAll(".group-row-title, .nt-fold-title")].map((node) => node.firstChild?.textContent);
+const groupTitles = () => [...container.querySelectorAll(".set-group > h3 .spine-rule-title")].map((node) => node.textContent);
+/** Each row's title, without the mono tag beside it. */
+const rows = () => [...container.querySelectorAll(".set-row-name")].map((node) => node.textContent);
 const button = (name: string) =>
 	[...container.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.getAttribute("aria-label") === name || (node.textContent ?? "").startsWith(name));
+/** A row's "…" opens a menu of its actions over the whole document. */
+const menuItem = async (more: string, item: string) => {
+	await act(async () => button(more)!.click());
+	return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent?.startsWith(item))!;
+};
+const allModels = () => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("All models"))!;
 
 test("the rail lists Voice directly after Providers", async () => {
 	await draw(<SettingsRail section="voice" onSection={() => {}} onBack={() => {}} />);
-	const names = [...container.querySelectorAll(".rail-row")].map((node) => node.textContent);
+	const names = [...container.querySelectorAll(".set-rail-item")].map((node) => node.textContent);
 	expect(names.slice(names.indexOf("Providers"), names.indexOf("Providers") + 2)).toEqual(["Providers", "Voice"]);
-	expect(container.querySelector('.rail-row[aria-current="true"]')?.textContent).toBe("Voice");
+	expect(container.querySelector('.set-rail-item[aria-current="true"]')?.textContent).toBe("Voice");
 });
 
-test("Voice holds every call setting in today's order as one group, then one Voice models row", async () => {
+test("Voice holds every call setting in today's order as one group, then the desk's models as a group", async () => {
 	await draw(<Settings section="voice" />);
 	expect(heading()).toBe("Voice");
-	expect(groupTitles()).toEqual(["Calls"]);
-	expect(rows()).toEqual(["Model", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks", "Words to listen for", "Voice models"]);
-	// No cards: the calls are one ruled group, and the models row opens its page with a chevron.
+	expect(groupTitles()).toEqual(["Calls", "Voice models"]);
+	expect(rows()).toEqual(["Model", "Transcription", "Speech", "Call assistant", "Fill the pause", "Words to listen for", "Parakeet", "Phonon", "All models"]);
+	// No cards: each installed model is a row that opens the models page, and the group counts them.
 	expect(container.querySelectorAll(".grouped").length).toBe(0);
-	const row = button("Voice models")!;
-	expect(row.classList.contains("flat-open")).toBe(true);
-	expect(row.querySelector(".flat-chevron")).not.toBeNull();
-	expect(row.textContent).toBe("Voice models2 installed · 736 MB");
+	expect(allModels().querySelector(".set-slot")).not.toBeNull();
+	const group = [...container.querySelectorAll(".set-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Voice models")!;
+	expect(group.querySelector(".spine-rule-count")?.textContent).toBe("2");
 	expect(container.textContent).not.toContain("Models on the desk");
 });
 
 test("the models page lists the desk's voice under Speech and Parakeet under Transcription, and goes back to Voice", async () => {
 	await draw(<Settings section="voice" />);
-	await act(async () => button("Voice models")!.click());
+	await act(async () => allModels().click());
 	expect(heading()).toBe("Voice models");
-	expect(groupTitles()).toEqual(["Installed", "Recommended"]);
-	expect(container.textContent).toContain("736 MB used");
+	expect(groupTitles()).toEqual(["Installed", "Available"]);
+	expect(container.querySelector(".set-meta")?.textContent).toBe("2 installed · 736 MB");
 	const tagOf = (name: string) =>
-		[...container.querySelectorAll(".group-row-title")].find((node) => node.firstChild?.textContent === name)?.querySelector(".model-kind")?.textContent;
-	expect(tagOf("Phonon")).toBe("Speech");
-	expect(tagOf("Parakeet")).toBe("Transcription");
-	expect(tagOf("Whisper")).toBe("Transcription");
-	const details = [...container.querySelectorAll(".group-row-detail")].map((node) => node.textContent);
-	expect(details).toEqual(["670 MB · 25 European languages · Used for calls", "66 MB · Speaks English · Used for calls", "99 languages, slower"]);
-	// Credits wait behind a button on each installed model.
-	expect(container.textContent).not.toContain("NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0");
-	await act(async () => button("Credits for Parakeet")!.click());
-	expect(container.textContent).toContain("NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0");
-	await act(async () => button("Back to the team")!.click());
+		[...container.querySelectorAll(".set-row-title")].find((node) => node.querySelector(".set-row-name")?.textContent === name)?.querySelector(".set-tag")?.textContent;
+	expect(tagOf("Phonon")).toBe("speech");
+	expect(tagOf("Parakeet")).toBe("transcription");
+	expect(tagOf("Whisper")).toBe("transcription");
+	const details = [...container.querySelectorAll(".set-row-detail")].map((node) => node.textContent);
+	expect(details).toEqual(["25 European languages · Used for calls", "Speaks English · Used for calls", "99 languages, slower"]);
+	// Credits wait behind each installed model's "…", with its licence.
+	expect(document.body.textContent).not.toContain("NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0");
+	const licence = await menuItem("More for Parakeet", "Licence");
+	expect(licence.textContent).toContain("NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0");
+	await act(async () => document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
 	expect(heading()).toBe("Voice");
 });
 
 test("download, cancel and remove work from the models page, and the row follows", async () => {
 	await draw(<Settings section="voice" />);
-	await act(async () => button("Voice models")!.click());
-	await act(async () => button("Download 1.0 GB")!.click());
+	await act(async () => allModels().click());
+	await act(async () => button("Download Whisper, 1.0 GB")!.click());
 	await settle();
 	expect(asked.at(-1)).toEqual({ cmd: "voice.model_install", params: { modelId: "whisper-large-v3-turbo" } });
 	expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Downloading Whisper");
-	expect(container.textContent).toContain("99 languages, slower · Downloading 1 MB of 1.0 GB");
+	expect(container.textContent).toContain("Downloading 1 MB of 1.0 GB");
 	await act(async () => button("Stop downloading Whisper")!.click());
 	await settle();
 	expect(asked.at(-1)).toEqual({ cmd: "voice.model_cancel", params: { modelId: "whisper-large-v3-turbo" } });
 	expect(container.querySelector('[role="progressbar"]')).toBeNull();
 	const before = asked.filter((one) => one.cmd === "capabilities.options").length;
-	await act(async () => button("Remove Phonon")!.click());
+	// Remove is asked again in place before it goes.
+	const remove = await menuItem("More for Phonon", "Remove");
+	await act(async () => remove.click());
+	expect(asked.some((one) => one.cmd === "voice.model_remove")).toBe(false);
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
 	await settle();
 	expect(asked.filter((one) => one.cmd.startsWith("voice.model_")).at(-1)).toEqual({ cmd: "voice.model_remove", params: { modelId: "phonon-31m-en" } });
 	// What is installed changed, so what can speak is asked again; the removed voice is offered again, still as Speech.
 	expect(asked.filter((one) => one.cmd === "capabilities.options").length).toBe(before + 1);
-	const recommended = [...container.querySelectorAll("section.flat-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Recommended")!;
-	expect(recommended.textContent).toContain("PhononSpeech");
-	await act(async () => button("Back to the team")!.click());
-	expect(button("Voice models")!.textContent).toBe("Voice models1 installed · 670 MB");
+	const available = [...container.querySelectorAll("section.set-group")].find((node) => node.querySelector(".spine-rule-title")?.textContent === "Available")!;
+	expect(available.textContent).toContain("Phononspeech");
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
+	expect(rows()).toContain("Parakeet");
+	expect(rows()).not.toContain("Phonon");
 });
 
 test("Providers keeps its accounts, Images and Budgets, and nothing about calls or the desk's models", async () => {
 	await draw(<Settings section="providers" />);
 	expect(heading()).toBe("Providers");
-	expect(groupTitles()).toContain("Use for");
+	expect(groupTitles()).toContain("Use and spending");
 	expect(rows()).toContain("OpenAI");
-	expect(rows()).toContain("Images");
-	for (const gone of ["Calls", "Transcription", "Speech", "Call assistant", "Acknowledge while the teammate thinks", "Words to listen for", "Models on the desk", "Voice models"]) {
+	expect(rows()).toContain("Image model");
+	for (const gone of ["Calls", "Transcription", "Speech", "Call assistant", "Fill the pause", "Words to listen for", "Models on the desk", "Voice models"]) {
 		expect(container.textContent).not.toContain(gone);
 	}
 	expect(asked.some((one) => one.cmd === "voice.models")).toBe(false);

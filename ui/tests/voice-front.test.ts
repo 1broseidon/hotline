@@ -77,6 +77,6 @@ describe("the Calls model picker", () => {
 		expect(callRows("turn-by-turn")).toEqual(["Model", "Transcription", "Speech", "Call assistant", "Acknowledge", "Interrupt"]);
 		expect(callRows("off")).toEqual(["Model"]);
 		expect(CALL_WORDS.live).toEqual({ detail: "One realtime model" });
-		expect(CALL_WORDS["turn-by-turn"]).toEqual({ detail: "Your models, turn by turn" });
+		expect(CALL_WORDS["turn-by-turn"]).toEqual({ detail: "Listens, answers, then speaks" });
 	});
 });

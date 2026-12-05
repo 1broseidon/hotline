@@ -1,20 +1,19 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AlwaysGrant, McpPolicy, Persona, WebSearchProviderStatus } from "../../generated/contract";
 import { openLink } from "../../native";
 import { envToLines, linesToEnv } from "../../envLines";
-import { mcpServerDetail, type McpHttpAuth, type McpServer } from "../../mcp";
+import type { McpHttpAuth, McpServer } from "../../mcp";
 import type { McpOAuthStatus } from "../../wire";
-import { Chips } from "../../ui/Chips";
-import { Fold } from "../../ui/Fold";
 import { Refusal } from "../../ui/Refusal";
 import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
 import { McpPasteBack } from "../McpPasteBack";
 import { namesSaid } from "../teammate/Always";
 import { onServer } from "../../serverFiles";
-import { FlatGroup, type Scope } from "./Group";
-import { FlatPage } from "./Page";
-import { AddRow, DocsKey, EmptyRow, FieldRow, FormFoot, ListRow, OpenRow, RowKey } from "./Rows";
+import { count, hostOf } from "./format";
+import { Group, type Scope } from "./Group";
+import { type Back, SettingsPage } from "./Page";
+import { AddRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SplitRow, Switch, SwitchRow, TextKey } from "./Rows";
 
 type AuthMode = "none" | "oauth" | "bearer" | "header";
 
@@ -66,11 +65,63 @@ export function newServerLine(team: readonly TeamMember[]): string | null {
 	return `Also reached unasked via ${namesSaid(reached.map((one) => one.name))}`;
 }
 
+/** A server's line: where it runs and how it signs in, never its command line or its URL. */
+function serverLine(server: McpServer): string {
+	if (server.type === "stdio") return `Command · ${server.command.split("/").pop() ?? server.command}`;
+	if (server.urlNeedsRepair) return "Re-enter its URL";
+	return hostOf(server.url);
+}
+
 /**
- * Tools: the MCP servers the room has, drawn the way Providers is. An add
- * row over the list opens the form in place; a row opens the server's own
- * page, where it is edited and, at the foot, removed. Which teammate may
- * use a server is a different question, answered on that teammate.
+ * Where each signing-in server's sign-in stands, read once as the list
+ * opens (`mcp.auth_status`, as its page reads it): the list's glyphs say
+ * only what the desk said. A server that signs in with nothing has none.
+ */
+function useSignIns(servers: McpServer[]): Record<string, McpOAuthStatus["status"]> {
+	const [states, setStates] = useState<Record<string, McpOAuthStatus["status"]>>({});
+	const ids = servers
+		.filter((one) => one.type === "http" && one.auth.mode !== "none" && !one.urlNeedsRepair)
+		.map((one) => one.id)
+		.join("\n");
+	useEffect(() => {
+		let gone = false;
+		for (const id of ids === "" ? [] : ids.split("\n")) {
+			void wire
+				.command("mcp.auth_status", { serverId: id })
+				.then((status) => !gone && status?.status !== undefined && setStates((was) => ({ ...was, [id]: status.status })))
+				.catch(() => {});
+		}
+		return () => {
+			gone = true;
+		};
+	}, [ids]);
+	return states;
+}
+
+function signInGlyph(state: McpOAuthStatus["status"] | undefined, server: McpServer) {
+	if (state === undefined) return undefined;
+	const words = signInWords(state, server);
+	return <Glyph state={state === "signed_in" ? "on" : state === "failed" ? "broken" : state === "pending" ? "warn" : "off"} label={words} />;
+}
+
+function signInWords(state: McpOAuthStatus["status"] | undefined, server: McpServer): string | undefined {
+	if (state === undefined) return undefined;
+	// A token server's "signed in" is the vault holding its token.
+	if (server.type === "http" && holdsToken(server.auth)) return state === "signed_in" ? "token saved" : "no token";
+	return state === "signed_in" ? "signed in" : state === "pending" ? "signing in" : state === "failed" ? "sign-in failed" : "signed out";
+}
+
+/** A server the person has to see to: its URL needs entering again. */
+function needsYou(server: McpServer): boolean {
+	return server.type === "http" && server.urlNeedsRepair === true;
+}
+
+/**
+ * Tools: the MCP servers the room has, drawn the way Providers is: a row
+ * per server opens its page, where it is edited and, at the foot, removed;
+ * adding is a page of its own. Then web search, a switch per provider, and
+ * a page per provider for its key. Which teammate may use a server is a
+ * different question, answered on that teammate.
  */
 export function ToolsSection({
 	servers,
@@ -88,7 +139,11 @@ export function ToolsSection({
 	// Said once a server is added, under the list.
 	const [added, setAdded] = useState<string | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
+	const [search, setSearch] = useState<string | null>(null);
 	const [writing, setWriting] = useState(false);
+	const where = scope?.desk;
+	const web = useWebSearch();
+	const signIns = useSignIns(servers);
 
 	const persist = async (next: McpServer[]): Promise<boolean> => {
 		setWriting(true);
@@ -103,6 +158,12 @@ export function ToolsSection({
 			setWriting(false);
 		}
 	};
+	const back: Back = { label: "Tools", onBack: () => {
+		setOpen(null);
+		setAdding(false);
+		setSearch(null);
+		setRefusal(null);
+	} };
 
 	const opened = servers.find((one) => one.id === open);
 	if (opened !== undefined) {
@@ -110,46 +171,20 @@ export function ToolsSection({
 			<ServerPage
 				server={opened}
 				writing={writing}
-				onBack={() => setOpen(null)}
+				back={back}
 				onSave={(next) => void persist(servers.map((one) => (one.id === opened.id ? next : one))).then((ok) => ok && setOpen(null))}
 				onRemove={() => void persist(servers.filter((one) => one.id !== opened.id)).then((ok) => ok && setOpen(null))}
 				refusal={refusal}
-				where={scope?.desk}
+				where={where}
 			/>
 		);
 	}
-
-	// The servers are the room's (`settings.update` on the active desk), and
-	// web search is the desk's (`websearch.*`).
-	return (
-		<FlatPage title="Tools" onBack={onBack}>
-			<FlatGroup title="MCP servers" where={scope?.desk}>
-				{servers.length === 0 ? (
-					<EmptyRow>No servers yet.</EmptyRow>
-				) : (
-					servers.map((server) => (
-						<OpenRow
-							key={server.id}
-							title={server.name}
-							detail={
-								<>
-									{server.type === "stdio" ? "Command" : "HTTP"} · <span className="font-mono">{mcpServerDetail(server)}</span>
-								</>
-							}
-							onOpen={() => setOpen(server.id)}
-						/>
-					))
-				)}
-				{!adding && <AddRow label="Add server" onAdd={() => setAdding(true)} />}
-				<p className="group-hint">Allowed per teammate</p>
-				{added !== null && <p className="group-hint">{added}</p>}
-			</FlatGroup>
-			{adding && (
+	if (adding) {
+		return (
+			<SettingsPage title="Add server" back={back} scope={where}>
 				<ServerForm
-					title="Add a server"
 					submit="Add server"
 					writing={writing}
-					where={scope?.desk}
 					onSubmit={(next) =>
 						void persist([...servers, next]).then((ok) => {
 							if (!ok) return;
@@ -159,27 +194,64 @@ export function ToolsSection({
 					}
 					onCancel={() => setAdding(false)}
 				/>
-			)}
-			<WebSearchGroup where={scope?.desk} />
+				{refusal !== null && <Refusal message={refusal} />}
+			</SettingsPage>
+		);
+	}
+	const searching = web.providers?.find((one) => one.provider === search);
+	if (searching !== undefined) {
+		return <WebSearchPage provider={searching} web={web} back={back} where={where} />;
+	}
+
+	const ordered = [...servers].sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)));
+	const searchesOn = web.providers?.filter((one) => one.enabled).length;
+	// The servers are the room's (`settings.update` on the active desk), and
+	// web search is the desk's (`websearch.*`).
+	return (
+		<SettingsPage
+			title="Tools"
+			meta={`${count(servers.length, "server")}${searchesOn === undefined ? "" : ` · ${count(searchesOn, "search", "searches")} on`}`}
+			scope={where}
+			docs="setup/tools/#web-search"
+			onBack={onBack}
+		>
+			<Group title="MCP servers" count={servers.length}>
+				{servers.length === 0 ? (
+					<EmptyRow>No servers yet</EmptyRow>
+				) : (
+					ordered.map((server) => (
+						<OpenRow
+							key={server.id}
+							glyph={needsYou(server) ? <Glyph state="warn" label="Needs its URL" /> : signInGlyph(signIns[server.id], server)}
+							title={server.name}
+							detail={[serverLine(server), signInWords(signIns[server.id], server)].filter(Boolean).join(" · ")}
+							tone={needsYou(server) ? "warn" : undefined}
+							onOpen={() => setOpen(server.id)}
+						/>
+					))
+				)}
+				<AddRow label="Add server" onAdd={() => setAdding(true)} />
+				<Footnote>Allowed per teammate</Footnote>
+				{added !== null && <Footnote tone="accent">{added}</Footnote>}
+			</Group>
+			<WebSearchGroup web={web} onOpen={setSearch} />
 			{refusal !== null && <Refusal message={refusal} />}
-		</FlatPage>
+		</SettingsPage>
 	);
 }
 
-/**
- * Web search: every teammate has it, keyless. A row per provider, tried in
- * this order: the switch is the desk's (off stays off for every teammate).
- * A key is optional, so it is one quiet action on the row; the field opens
- * only to add or change one, and the key goes to the keychain, never shown
- * again. A provider with a key is tried first. SearXNG is the person's own
- * instance: its row opens its URL and an optional key, and its switch stays
- * off until the desk holds a URL.
- */
-function WebSearchGroup({ where }: { where?: string | undefined }) {
+type WebSearch = {
+	providers: WebSearchProviderStatus[] | null;
+	busy: boolean;
+	refusal: string | null;
+	apply(run: () => Promise<{ providers: WebSearchProviderStatus[] }>): Promise<boolean>;
+};
+
+/** The desk's web search providers, read once, and the way to change one. */
+function useWebSearch(): WebSearch {
 	const [providers, setProviders] = useState<WebSearchProviderStatus[] | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
-	const [editing, setEditing] = useState<string | null>(null);
 
 	useEffect(() => {
 		void wire
@@ -201,204 +273,153 @@ function WebSearchGroup({ where }: { where?: string | undefined }) {
 			setBusy(false);
 		}
 	};
+	return { providers, busy, refusal, apply };
+}
 
+/**
+ * Web search: every teammate has it, keyless. A row per provider, tried in
+ * this order, its switch the desk's (off stays off for every teammate). A
+ * key is optional and changed on the provider's page, which the row's words
+ * open; the key goes to the keychain, never shown again. A provider with a
+ * key is tried first. SearXNG is the person's own instance: until the desk
+ * holds its URL its row offers Set up, not a switch.
+ */
+function WebSearchGroup({ web, onOpen }: { web: WebSearch; onOpen(provider: string): void }) {
+	const { providers, busy, refusal, apply } = web;
 	return (
-		<FlatGroup title="Web search" where={where}>
-				{providers === null ? (
-					<EmptyRow>{refusal === null ? "…" : "Not available."}</EmptyRow>
-				) : (
-					providers.map((one) => (
-						<Fragment key={one.provider}>
-							<ListRow title={one.name} detail={one.url === undefined ? providerDetail(one) : <span className="font-mono">{providerDetail(one)}</span>}>
-								<RowKey
-									expanded={editing === one.provider}
-									disabled={busy}
-									onClick={() => setEditing((was) => (was === one.provider ? null : one.provider))}
-								>
-									{editing === one.provider
-										? "Cancel"
-										: one.takesUrl
-											? one.url === undefined
-												? "Set up"
-												: "Edit"
-											: one.hasKey
-												? "Change key"
-												: "Add key"}
-								</RowKey>
-								<input
-									type="checkbox"
-									role="switch"
-									className="switch"
-									aria-label={`Search with ${one.name}`}
-									title={one.takesUrl && one.url === undefined ? "Set URL first" : undefined}
+		<Group title="Web search" count={providers === null ? undefined : `${providers.filter((one) => one.enabled).length} on`}>
+			{providers === null ? (
+				<EmptyRow>{refusal === null ? "Reading…" : "Not available"}</EmptyRow>
+			) : (
+				providers.map((one) => {
+					const unset = one.takesUrl === true && one.url === undefined;
+					return (
+						<SplitRow
+							key={one.provider}
+							title={one.name}
+							detail={providerDetail(one)}
+							label={`${one.name} settings`}
+							onOpen={() => onOpen(one.provider)}
+						>
+							{unset ? (
+								// Not set up: its page is the one thing to do, said as the row's value.
+								<span className="set-value set-value-slotted">Set up</span>
+							) : (
+								<Switch
+									label={`Search with ${one.name}`}
 									checked={one.enabled}
-									disabled={busy || (one.takesUrl === true && one.url === undefined)}
-									onChange={(event) => void apply(() => wire.command("websearch.set_enabled", { provider: one.provider, enabled: event.target.checked }))}
-								/>
-							</ListRow>
-							{editing === one.provider && one.takesUrl && (
-								<WebSearchInstance
-									provider={one}
-									busy={busy}
-									onSave={async (url, key) => {
-										const saved =
-											(url === (one.url ?? "") || (await apply(() => wire.command("websearch.set_url", url === "" ? { provider: one.provider } : { provider: one.provider, url })))) &&
-											(key === "" || (await apply(() => wire.command("websearch.set_key", { provider: one.provider, key }))));
-										if (saved) setEditing(null);
-									}}
-									onForgetKey={() => void apply(() => wire.command("websearch.set_key", { provider: one.provider }))}
+									disabled={busy}
+									onChange={(on) => void apply(() => wire.command("websearch.set_enabled", { provider: one.provider, enabled: on }))}
 								/>
 							)}
-							{editing === one.provider && !one.takesUrl && (
-								<WebSearchKey
-									provider={one}
-									busy={busy}
-									onSave={(key) =>
-										apply(() => wire.command("websearch.set_key", key === null ? { provider: one.provider } : { provider: one.provider, key })).then((saved) => {
-											if (saved) setEditing(null);
-											return saved;
-										})
-									}
-								/>
-							)}
-						</Fragment>
-					))
-				)}
-			<p className="group-hint">Switches apply to every teammate</p>
-			<DocsKey path="setup/tools/#web-search" />
+						</SplitRow>
+					);
+				})
+			)}
+			<Footnote>Switches apply to every teammate</Footnote>
 			{refusal !== null && <Refusal message={refusal} />}
-		</FlatGroup>
+		</Group>
 	);
 }
 
 /** What a provider's row says under its name: the instance it searches, or whose key it uses. */
 function providerDetail(provider: WebSearchProviderStatus): string {
-	if (!provider.takesUrl) return provider.hasKey ? "Your key" : "Keyless";
-	if (provider.url === undefined) return "No instance set";
-	return provider.url;
+	if (!provider.takesUrl) return provider.hasKey ? "Your key" : "Works without a key";
+	if (provider.url === undefined) return "Needs its URL";
+	return hostOf(provider.url);
 }
 
 /**
- * A self-hosted provider's instance, opened from its row: the URL it is
- * reached at and an optional key, which the keychain keeps and nobody sees
- * again. A blank URL takes the instance away and switches it off.
+ * One search provider's page: its switch, and its key; SearXNG's instance
+ * URL too. A key is saved once and never shown again; a blank URL takes the
+ * instance away and switches it off.
  */
-function WebSearchInstance({
-	provider,
-	busy,
-	onSave,
-	onForgetKey,
-}: {
-	provider: WebSearchProviderStatus;
-	busy: boolean;
-	onSave(url: string, key: string): Promise<void>;
-	onForgetKey(): void;
-}) {
+function WebSearchPage({ provider, web, back, where }: { provider: WebSearchProviderStatus; web: WebSearch; back: Back; where: string | undefined }) {
+	const { busy, refusal, apply } = web;
 	const [url, setUrl] = useState(provider.url ?? "");
 	const [key, setKey] = useState("");
-	const changed = url.trim() !== (provider.url ?? "") || key.trim() !== "";
-
+	const takesUrl = provider.takesUrl === true;
+	const changed = (takesUrl && url.trim() !== (provider.url ?? "")) || key.trim() !== "";
+	const save = async () => {
+		const nextUrl = url.trim();
+		const nextKey = key.trim();
+		const saved =
+			(!takesUrl || nextUrl === (provider.url ?? "") || (await apply(() => wire.command("websearch.set_url", nextUrl === "" ? { provider: provider.provider } : { provider: provider.provider, url: nextUrl })))) &&
+			(nextKey === "" || (await apply(() => wire.command("websearch.set_key", { provider: provider.provider, key: nextKey }))));
+		if (saved) {
+			setKey("");
+			back.onBack();
+		}
+	};
 	return (
-		<form
-			className="flat-subform"
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (changed) void onSave(url.trim(), key.trim());
-			}}
+		<SettingsPage
+			title={provider.name}
+			back={back}
+			meta={[provider.enabled ? "On" : "Off", provider.hasKey ? "your key" : "no key"].join(" · ")}
+			scope={where}
 		>
-			<FieldRow label="URL" htmlFor={`${provider.provider}-url`}>
-				<input
-					id={`${provider.provider}-url`}
-					className="field w-full font-mono text-sm"
-					placeholder="http://localhost:8888"
-					// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Set up or Edit, which wants the address typed next.
-					autoFocus
-					spellCheck={false}
-					value={url}
-					disabled={busy}
-					onChange={(event) => setUrl(event.target.value)}
+			<Group title="Search">
+				<SwitchRow
+					title={`Search with ${provider.name}`}
+					detail={takesUrl && provider.url === undefined ? "Set its URL first" : "For every teammate"}
+					checked={provider.enabled}
+					disabled={busy || (takesUrl && provider.url === undefined)}
+					onChange={(on) => void apply(() => wire.command("websearch.set_enabled", { provider: provider.provider, enabled: on }))}
 				/>
-			</FieldRow>
-			<FieldRow label="Key" htmlFor={`${provider.provider}-key`}>
-				<input
-					id={`${provider.provider}-key`}
-					type="password"
-					className="field w-full font-mono text-sm"
-					placeholder={provider.hasKey ? "Saved · paste to replace" : "Optional"}
-					autoComplete="new-password"
-					spellCheck={false}
-					value={key}
-					disabled={busy}
-					onChange={(event) => setKey(event.target.value)}
-				/>
-			</FieldRow>
-			<FormFoot>
-				{provider.hasKey && (
-					<RowKey danger disabled={busy} onClick={onForgetKey}>
-						Remove key
-					</RowKey>
-				)}
-				<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || !changed}>
-					Save
-				</button>
-			</FormFoot>
-		</form>
+			</Group>
+			<form
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (changed) void save();
+				}}
+			>
+				<Group title={takesUrl ? "Instance" : "Key"} action={provider.hasKey ? <TextKey danger disabled={busy} onClick={() => void apply(() => wire.command("websearch.set_key", { provider: provider.provider }))}>Remove key</TextKey> : undefined}>
+					{takesUrl && (
+						<FormRow wide label="URL" htmlFor={`${provider.provider}-url`}>
+							<input
+								id={`${provider.provider}-url`}
+								className="field font-mono text-sm"
+								placeholder="http://localhost:8888"
+								spellCheck={false}
+								value={url}
+								disabled={busy}
+								onChange={(event) => setUrl(event.target.value)}
+							/>
+						</FormRow>
+					)}
+					<FormRow label="API key" htmlFor={`${provider.provider}-key`}>
+						<input
+							id={`${provider.provider}-key`}
+							type="password"
+							className="field font-mono text-sm"
+							aria-label={`${provider.name} API key`}
+							placeholder={provider.hasKey ? "Saved · paste to replace" : "Optional"}
+							autoComplete="new-password"
+							spellCheck={false}
+							value={key}
+							disabled={busy}
+							onChange={(event) => setKey(event.target.value)}
+						/>
+					</FormRow>
+				</Group>
+				<FormFoot note="Kept in the keychain">
+					<PrimaryButton type="submit" disabled={busy || !changed}>
+						Save
+					</PrimaryButton>
+				</FormFoot>
+			</form>
+			{refusal !== null && <Refusal message={refusal} />}
+		</SettingsPage>
 	);
 }
 
-/** One provider's key, opened from its row: saved with Save or Enter, then never shown again. */
-function WebSearchKey({
-	provider,
-	busy,
-	onSave,
-}: {
-	provider: WebSearchProviderStatus;
-	busy: boolean;
-	onSave(key: string | null): Promise<boolean>;
-}) {
-	const [draft, setDraft] = useState("");
-	const key = draft.trim();
-
-	return (
-		<form
-			className="group-row flat-subform"
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (key !== "") void onSave(key);
-			}}
-		>
-			<input
-				type="password"
-				className="field min-w-0 flex-1 font-mono text-sm"
-				aria-label={`${provider.name} API key`}
-				placeholder={provider.hasKey ? "Paste a new key" : `${provider.name} API key`}
-				autoComplete="new-password"
-				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Add key or Change key, which wants a key typed next.
-				autoFocus
-				spellCheck={false}
-				value={draft}
-				disabled={busy}
-				onChange={(event) => setDraft(event.target.value)}
-			/>
-			<button type="submit" className="control btn btn-primary shrink-0" disabled={busy || key === ""}>
-				Save
-			</button>
-			{provider.hasKey && (
-				<RowKey danger disabled={busy} onClick={() => void onSave(null)}>
-					Remove
-				</RowKey>
-			)}
-		</form>
-	);
-}
-
-/** One server's page: its fields, and the way out at the foot. */
+/** One server's page: its fields, how it signs in, and the way out at the foot. */
 function ServerPage({
 	server,
 	writing,
 	refusal,
 	where,
-	onBack,
+	back,
 	onSave,
 	onRemove,
 }: {
@@ -406,28 +427,22 @@ function ServerPage({
 	writing: boolean;
 	refusal: string | null;
 	where: string | undefined;
-	onBack(): void;
+	back: Back;
 	onSave(next: McpServer): void;
 	onRemove(): void;
 }) {
 	return (
-		<FlatPage title={server.name} onBack={onBack}>
-			<ServerForm title="Server" submit="Save" server={server} writing={writing} where={where} onSubmit={onSave} />
-			{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} where={where} />}
-			{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} where={where} />}
-			<FlatGroup title="Remove" where={where}>
-				<ListRow title="Remove server" detail="Gone at next start">
-					<RowKey danger disabled={writing} onClick={onRemove}>
-						Remove
-					</RowKey>
-				</ListRow>
-			</FlatGroup>
+		<SettingsPage title={server.name} back={back} meta={serverLine(server)} scope={where}>
+			<ServerForm submit="Save" server={server} writing={writing} onSubmit={onSave} />
+			{server.type === "http" && server.auth.mode === "oauth" && <McpOAuthControls server={server} />}
+			{server.type === "http" && holdsToken(server.auth) && <McpTokenControls server={server} />}
 			{refusal !== null && <Refusal message={refusal} />}
-		</FlatPage>
+			<RemoveFoot label="Remove server" question={`Remove ${server.name}?`} detail="Teammates lose its tools" note="Gone at next start" busy={writing} onRemove={onRemove} />
+		</SettingsPage>
 	);
 }
 
-export function McpOAuthControls({ server, where }: { server: Extract<McpServer, { type: "http" }>; where?: string | undefined }) {
+export function McpOAuthControls({ server }: { server: Extract<McpServer, { type: "http" }> }) {
 	const [status, setStatus] = useState<McpOAuthStatus | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -475,40 +490,42 @@ export function McpOAuthControls({ server, where }: { server: Extract<McpServer,
 	};
 
 	const state = status?.status ?? "signed_out";
-	const detail =
-		state === "signed_in"
-			? "Signed in."
-			: state === "pending"
-				? "Waiting for your browser…"
-				: state === "failed"
-					? "Sign-in failed."
-					: "No saved sign-in.";
+	const title = state === "signed_in" ? "Signed in" : state === "pending" ? "Signing in…" : state === "failed" ? "Sign-in failed" : "Signed out";
+	// One line, never the title again: what to do, or nothing.
+	const detail = state === "pending" ? "Finish in your browser" : state === "failed" ? "Sign in again" : state === "signed_out" ? "No saved sign-in" : undefined;
 
 	return (
-		<FlatGroup title="OAuth sign-in" where={where}>
-				<ListRow
-					title={state === "signed_in" ? "Signed in" : state === "pending" ? "Signing in…" : state === "failed" ? "Sign-in needs attention" : "Signed out"}
-					detail={detail}
-				>
-					<button type="button" className="control btn-primary" disabled={busy || state === "pending"} onClick={() => void signIn()}>
-						{state === "signed_in" ? "Reconnect" : "Sign in"}
-					</button>
-					<RowKey danger disabled={busy} onClick={() => void signOut()}>
-						Sign out
-					</RowKey>
-				</ListRow>
+		<Group title="Account">
+			<Row
+				glyph={<Glyph state={state === "signed_in" ? "on" : state === "failed" ? "broken" : state === "pending" ? "warn" : "off"} label={title} />}
+				title={title}
+				detail={detail}
+				tone={state === "failed" ? "danger" : undefined}
+			>
+				{state === "signed_out" ? (
+					<TextKey disabled={busy} onClick={() => void signIn()}>
+						Sign in
+					</TextKey>
+				) : (
+					<MoreKey
+						label="Sign-in"
+						entries={[
+							{ kind: "item", id: "sign-in", text: state === "signed_in" ? "Reconnect" : "Sign in again", disabled: busy || state === "pending", onSelect: () => void signIn() },
+							{ kind: "item", id: "sign-out", text: "Sign out", danger: true, disabled: busy, onSelect: () => void signOut() },
+						]}
+					/>
+				)}
+			</Row>
 			{/* On a server's desk the provider's redirect lands on the wrong computer's loopback (BRO-154). */}
-			{onServer() && state === "pending" && status?.loginId !== undefined && (
-				<McpPasteBack loginId={status.loginId} onStatus={setStatus} />
-			)}
-			{state === "failed" && status?.error !== undefined && <Refusal message="Sign-in failed." detail={status.error} />}
+			{onServer() && state === "pending" && status?.loginId !== undefined && <McpPasteBack loginId={status.loginId} onStatus={setStatus} />}
+			{state === "failed" && status?.error !== undefined && <Refusal message="Sign-in failed" detail={status.error} />}
 			{refusal !== null && <Refusal message={refusal} />}
-		</FlatGroup>
+		</Group>
 	);
 }
 
 /** Whether the vault holds a token for this server, and the way to forget it. */
-function McpTokenControls({ server, where }: { server: Extract<McpServer, { type: "http" }>; where: string | undefined }) {
+function McpTokenControls({ server }: { server: Extract<McpServer, { type: "http" }> }) {
 	const [saved, setSaved] = useState<boolean | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
@@ -543,35 +560,32 @@ function McpTokenControls({ server, where }: { server: Extract<McpServer, { type
 	};
 
 	return (
-		<FlatGroup title="Token" where={where}>
-			<ListRow
-				title={saved === true ? "Token saved" : saved === false ? "No token saved" : "…"}
+		<Group title="Token">
+			<Row
+				glyph={saved === null ? undefined : <Glyph state={saved ? "on" : "off"} />}
+				title={saved === true ? "Token saved" : saved === false ? "No token saved" : "Reading…"}
 				detail={saved === true ? "Sent on every request" : "Not connected"}
 			>
-				<RowKey danger disabled={busy || saved !== true} onClick={() => void forget()}>
-					Forget token
-				</RowKey>
-			</ListRow>
+				<TextKey danger disabled={busy || saved !== true} onClick={() => void forget()}>
+					Forget
+				</TextKey>
+			</Row>
 			{refusal !== null && <Refusal message={refusal} />}
-		</FlatGroup>
+		</Group>
 	);
 }
 
 /** The server's fields: one form for adding and for the page. */
 function ServerForm({
-	title,
 	submit,
 	server,
 	writing,
-	where,
 	onSubmit,
 	onCancel,
 }: {
-	title: string;
 	submit: string;
 	server?: McpServer;
 	writing: boolean;
-	where: string | undefined;
 	onSubmit(next: McpServer): void;
 	onCancel?: () => void;
 }) {
@@ -594,7 +608,6 @@ function ServerForm({
 	const savedLaunch = server?.type === "stdio" && (!!server.credentialRef || !!server.launchValuesPending);
 	const [replaceLaunch, setReplaceLaunch] = useState(false);
 	const [environment, setEnvironment] = useState(() => (server?.type === "stdio" ? envToLines(server.env) : ""));
-	const [showEnvironment, setShowEnvironment] = useState(false);
 	const keepLaunch = savedLaunch && !replaceLaunch;
 	const nameField = useRef<HTMLInputElement>(null);
 	useEffect(() => {
@@ -616,7 +629,6 @@ function ServerForm({
 			const parsed = linesToEnv(environment);
 			if ("error" in parsed) {
 				setRefusal(parsed.error);
-				setShowEnvironment(true);
 				return;
 			}
 			const { credentialRef: _savedReference, launchValuesPending: _pendingValues, ...launch } = next;
@@ -637,6 +649,10 @@ function ServerForm({
 		onSubmit(next);
 	};
 
+	// An edit saves only what changed: Save shows once the form differs from the server.
+	const [first] = useState(() => JSON.stringify([draft, environment]));
+	const dirty = server === undefined || replaceLaunch || JSON.stringify([draft, environment]) !== first;
+
 	return (
 		<form
 			onSubmit={(event) => {
@@ -645,8 +661,8 @@ function ServerForm({
 				void submitDraft();
 			}}
 		>
-			<FlatGroup title={title} where={where}>
-				<FieldRow label="Runs">
+			<Group title="Server">
+				<FormRow label="Runs">
 					<Segmented
 						value={draft.kind}
 						choices={[
@@ -656,64 +672,53 @@ function ServerForm({
 						label="Where the server runs"
 						onChange={(kind) => setDraft({ ...draft, kind })}
 					/>
-				</FieldRow>
-				<FieldRow label="Name" htmlFor="tool-name">
-					<input
-						id="tool-name"
-						ref={nameField}
-						className="field w-full"
-						value={draft.name}
-						onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-					/>
-				</FieldRow>
+				</FormRow>
+				<FormRow label="Name" htmlFor="tool-name">
+					<input id="tool-name" ref={nameField} className="field" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+				</FormRow>
 				{draft.kind === "stdio" ? (
-					<FieldRow label="Command" htmlFor="tool-command">
+					<FormRow wide label="Command" htmlFor="tool-command">
 						<input
 							id="tool-command"
 							readOnly={keepLaunch}
-							className="field w-full font-mono text-sm"
+							className="field font-mono text-sm"
 							spellCheck={false}
 							placeholder="npx -y @modelcontextprotocol/server-filesystem /some/path"
 							value={draft.command}
 							onChange={(event) => setDraft({ ...draft, command: event.target.value })}
 						/>
-					</FieldRow>
+					</FormRow>
 				) : (
-					<FieldRow label="URL" htmlFor="tool-url">
+					<FormRow wide label="URL" htmlFor="tool-url">
 						<input
 							id="tool-url"
-							className="field w-full font-mono text-sm"
+							className="field font-mono text-sm"
 							spellCheck={false}
 							placeholder="https://example.com/mcp"
 							value={draft.url}
 							onChange={(event) => setDraft({ ...draft, url: event.target.value })}
 						/>
-					</FieldRow>
+						{server?.type === "http" && server.urlNeedsRepair && <span className="set-hint">Re-enter a plain URL</span>}
+					</FormRow>
 				)}
 				{draft.kind === "stdio" && savedLaunch && (
-					<ListRow
-						title={server?.type === "stdio" && server.launchValuesPending ? "Launch values need credential migration" : "Launch values stored securely"}
-						detail={keepLaunch ? server?.type === "stdio" && server.launchValuesPending ? "Unlock the credential store, retry" : "Kept on rename" : "Enter full command and environment"}
+					<Row
+						glyph={<Glyph state={server?.type === "stdio" && server.launchValuesPending ? "warn" : "on"} />}
+						title={server?.type === "stdio" && server.launchValuesPending ? "Launch values need moving" : "Launch values kept safe"}
+						detail={keepLaunch ? (server?.type === "stdio" && server.launchValuesPending ? "Unlock the keychain, retry" : "Kept on rename") : "Enter command and environment"}
 					>
-						<RowKey onClick={() => {
-							setReplaceLaunch(!replaceLaunch);
-							if (replaceLaunch && server?.type === "stdio") setDraft({ ...draft, command: server.command });
-						}}>{keepLaunch ? "Replace launch values" : "Keep saved values"}</RowKey>
-					</ListRow>
+						<TextKey
+							onClick={() => {
+								setReplaceLaunch(!replaceLaunch);
+								if (replaceLaunch && server?.type === "stdio") setDraft({ ...draft, command: server.command });
+							}}
+						>
+							{keepLaunch ? "Replace" : "Keep saved"}
+						</TextKey>
+					</Row>
 				)}
 				{draft.kind === "stdio" && !keepLaunch && (
-					<Fold
-						label
-						title="Environment"
-						value={(() => {
-							const parsed = linesToEnv(environment);
-							const names = "env" in parsed ? Object.keys(parsed.env) : [];
-							return names.length === 0 ? "None" : names.join(", ");
-						})()}
-						chevron
-						open={showEnvironment}
-						onToggle={() => setShowEnvironment((was) => !was)}
-					>
+					<FormRow wide label="Environment" htmlFor="tool-environment">
 						<textarea
 							id="tool-environment"
 							aria-label="Environment variables"
@@ -724,64 +729,65 @@ function ServerForm({
 							value={environment}
 							onChange={(event) => setEnvironment(event.target.value)}
 						/>
-						<p className="hint">One NAME=value per line</p>
-					</Fold>
-				)}
-				{draft.kind === "http" && server?.type === "http" && server.urlNeedsRepair && (
-					<p className="group-hint">Re-enter a plain URL</p>
+						<span className="set-hint">One NAME=value per line</span>
+					</FormRow>
 				)}
 				{draft.kind === "http" && (
-					<FieldRow label="Signs in">
-						<Chips
+					<FormRow label="Signs in">
+						<Segmented
 							value={draft.authMode}
 							choices={[
-								{ id: "none", name: "No sign-in", title: "Connect without credentials" },
-								{ id: "oauth", name: "With an account", title: "OAuth sign-in" },
+								{ id: "none", name: "None", title: "Connect without credentials" },
+								{ id: "oauth", name: "Account", title: "OAuth sign-in" },
 								{ id: "bearer", name: "Token", title: "Bearer token" },
 								{ id: "header", name: "Header", title: "Token in a header" },
 							]}
 							label="How the server signs in"
 							onChange={(authMode) => setDraft({ ...draft, authMode })}
 						/>
-					</FieldRow>
+					</FormRow>
 				)}
 				{draft.kind === "http" && draft.authMode === "header" && (
-					<FieldRow label="Header" htmlFor="tool-header">
+					<FormRow label="Header" htmlFor="tool-header">
 						<input
 							id="tool-header"
-							className="field w-full font-mono text-sm"
+							className="field font-mono text-sm"
 							spellCheck={false}
 							placeholder="X-API-Key"
 							value={draft.headerName}
 							onChange={(event) => setDraft({ ...draft, headerName: event.target.value })}
 						/>
-					</FieldRow>
+					</FormRow>
 				)}
 				{takesToken && (
-					<FieldRow label="Token" htmlFor="tool-token">
+					<FormRow label="Token" htmlFor="tool-token">
 						<input
 							id="tool-token"
 							type="password"
-							className="field w-full font-mono text-sm"
+							className="field font-mono text-sm"
 							autoComplete="off"
 							placeholder={server === undefined ? "Paste the token" : "Saved · paste to replace"}
 							value={draft.secret}
 							onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
 						/>
-					</FieldRow>
+					</FormRow>
 				)}
+			</Group>
+			{(dirty || onCancel !== undefined) && (
 				<FormFoot>
 					{onCancel !== undefined && (
-						<RowKey disabled={writing} onClick={onCancel}>
+						<TextKey disabled={writing} onClick={onCancel}>
 							Cancel
-						</RowKey>
+						</TextKey>
 					)}
-					<button type="submit" className="control btn-primary" disabled={writing || !ready}>
-						{writing ? "Saving…" : submit}
-					</button>
+					{dirty && (
+						<PrimaryButton type="submit" disabled={writing || !ready}>
+							{writing ? "Saving…" : submit}
+						</PrimaryButton>
+					)}
 				</FormFoot>
-				{refusal !== null && <Refusal message={refusal} />}
-			</FlatGroup>
+			)}
+			{refusal !== null && <Refusal message={refusal} />}
 		</form>
 	);
 }

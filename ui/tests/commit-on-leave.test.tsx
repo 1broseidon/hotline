@@ -86,7 +86,9 @@ test("closed messages are kept 30 days by default, and a whole number of days ty
 	await mount("Ada");
 	const field = container.querySelector<HTMLInputElement>("#setting-keep-days")!;
 	expect(field.value).toBe("30");
-	expect(container.querySelector("label[for=setting-keep-days]")?.textContent).toBe("Keep closed messages for");
+	expect(container.querySelector("label[for=setting-keep-days] .set-row-name")?.textContent).toBe("Keep closed messages");
+	// The unit is the row's quiet line; the box stands on the right edge alone.
+	expect(container.querySelector("label[for=setting-keep-days] .set-row-detail")?.textContent).toBe("Days after they close");
 	await act(async () => type(field, "0"));
 	await act(async () => type(field, "7.5"));
 	expect(kept).toEqual([]);
@@ -98,8 +100,8 @@ test("a teammate is paused once it works 20 times an hour without you by default
 	await mount("Ada");
 	const field = container.querySelector<HTMLInputElement>("#setting-quiet-turns")!;
 	expect(field.value).toBe("20");
-	expect(container.querySelector("label[for=setting-quiet-turns]")?.textContent).toBe("Pause a teammate after");
-	expect(field.parentElement?.textContent).toBe("turns an hour without you");
+	expect(container.querySelector("label[for=setting-quiet-turns] .set-row-name")?.textContent).toBe("Pause a teammate after");
+	expect(container.querySelector("label[for=setting-quiet-turns] .set-row-detail")?.textContent).toBe("Turns an hour without you");
 	await act(async () => type(field, "0"));
 	await act(async () => type(field, "2.5"));
 	expect(limits).toEqual([]);

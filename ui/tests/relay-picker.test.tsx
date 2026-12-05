@@ -122,6 +122,8 @@ async function openMenu(label: string) {
 	return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
 }
 function offer() { return container.querySelector('[aria-label="Relay only"]'); }
+/** The relay and the relay servers are on Remote's Network page. */
+async function network() { await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((node) => node.textContent?.startsWith("Network"))!.click()); }
 
 /** The server's bridge opens: its hello says what it runs, the window's hello is taken, and the roster answers. */
 async function serverSays(serves: string[] | undefined, roster: unknown[]) {
@@ -142,6 +144,7 @@ describe("the Relay picker", () => {
 		replaceDesks([local, remoteDesk("grizzly")]);
 		relays = [muskox];
 		await mount();
+		await network();
 		const items = await openMenu("Relay");
 		expect(items.map((item) => item.textContent)).toEqual(["None", "Grizzly", "MuskoxRelay"]);
 		await settle(() => items[2]!.click());
@@ -160,8 +163,10 @@ describe("the Relay picker", () => {
 	test("Add a relay pairs from the relay link and stands in on it", async () => {
 		replaceDesks([local]);
 		await mount();
+		await network();
 		expect(container.querySelector('[aria-label="Relay"]')).toBeNull();
-		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Relay servers"))!.click());
+		// Pairing one is a page under Network; done, it comes back to Network.
+		await settle(() => [...container.querySelectorAll<HTMLButtonElement>(".set-add")].find((node) => node.textContent?.includes("Pair a relay"))!.click());
 		expect(text()).toContain("hotline pair --relay --link");
 		const input = container.querySelector('[aria-label="Relay link"]') as HTMLInputElement;
 		await settle(() => {
@@ -179,8 +184,10 @@ describe("the Relay picker", () => {
 		relays = [muskox];
 		chosen = "muskox";
 		await mount();
-		await settle(() => [...container.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Relay servers"))!.click());
+		await network();
+		// Forget is asked again in place before it goes.
 		await click("Forget");
+		await settle(() => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
 		const relayCall = calls.findIndex((call) => call.cmd === "remote.relay");
 		expect(calls[relayCall]).toEqual({ cmd: "remote.relay", params: {} });
 		expect(shell).toEqual([{ cmd: "relay_forget", params: { deskId: "muskox" } }]);
@@ -196,10 +203,11 @@ describe("the offer to keep a server only as a relay", () => {
 		await mount();
 		expect(offer()).toBeNull();
 		await serverSays(["agents", "relay"], []);
-		expect(offer()?.textContent).toContain("Use Grizzly only as relay?Its desk access ends");
-		await click("Use only as relay");
+		expect(offer()?.textContent).toContain("Use Grizzly as relay?Its desk access ends");
+		await click("Use as relay");
 		expect(shell).toEqual([{ cmd: "desk_move_to_relay", params: { deskId: "grizzly" } }]);
 		expect(offer()).toBeNull();
+		await network();
 		const items = await openMenu("Relay");
 		// Grizzly still runs agents, so it is labelled by this desktop's grant, not as a relay only.
 		expect(items.map((item) => item.textContent)).toEqual(["None", "GrizzlyRelay"]);

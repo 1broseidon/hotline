@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useCommitOnLeave } from "../../commitOnLeave";
 import type { BackendChoice, ConfigChoice } from "../../generated/contract";
 import { DEFAULT_IDLE_HOURS, DEFAULT_KEEP_DAYS, DEFAULT_QUIET_TURNS, useModelsRevision } from "../../room";
-import { Fold, toggled } from "../../ui/Fold";
 import { Picker } from "../../ui/Menu";
 import { type Accent, ACCENTS, accentOf } from "../../accent";
 import { setTheme, THEMES, useTheme } from "../../theme";
@@ -11,8 +10,9 @@ import { Swatches } from "../../ui/Swatches";
 import { wire } from "../../wire";
 import { BackendPicker } from "../BackendPicker";
 import { HotkeysSection } from "../HotkeysSection";
-import { FlatGroup, type Scope } from "./Group";
-import { RowText } from "./Rows";
+import { Group, type Scope } from "./Group";
+import { SettingsPage } from "./Page";
+import { EmptyRow, NumberField, OpenRow, Row, SwitchRow } from "./Rows";
 
 const MIN_IDLE_HOURS = 1;
 const MAX_IDLE_HOURS = 336;
@@ -22,48 +22,6 @@ const MAX_KEEP_DAYS = 3650;
 /** The quiet turns a teammate may begin in an hour before it is paused: the desk takes 1 to 1000 (`quietTurnsPerHour`). */
 const MIN_QUIET_TURNS = 1;
 const MAX_QUIET_TURNS = 1000;
-
-/**
- * A number that finishes a sentence ("after 8 quiet hours"): a real field,
- * drawn as the number underlined in the instrument face rather than a box,
- * as wide as what is typed in it.
- */
-function NumberWords({
-	id,
-	value,
-	min,
-	max,
-	fallback,
-	words,
-	onChange,
-}: {
-	id: string;
-	value: string;
-	min: number;
-	max: number;
-	fallback: number;
-	words: string;
-	onChange(raw: string): void;
-}) {
-	const shown = value === "" ? String(fallback) : value;
-	return (
-		<span className="flat-sentence">
-			<input
-				id={id}
-				type="number"
-				className="flat-number"
-				style={{ width: `${Math.max(shown.length, 1) + 1}ch` }}
-				min={min}
-				max={max}
-				step={1}
-				placeholder={String(fallback)}
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-			/>
-			{words}
-		</span>
-	);
-}
 
 export function GeneralSection({
 	personName,
@@ -84,6 +42,8 @@ export function GeneralSection({
 	onDefaultModel,
 	onProviders,
 	scope,
+	onBack,
+	refusal,
 }: {
 	personName: string;
 	onPersonName(name: string): void;
@@ -104,6 +64,9 @@ export function GeneralSection({
 	onProviders: (() => void) | undefined;
 	/** Where each group is kept, said only with more than one desk in the window. */
 	scope?: Scope;
+	onBack?: (() => void) | undefined;
+	/** What the desk refused of the last change, under the page. */
+	refusal?: ReactNode;
 }) {
 	const theme = useTheme();
 	const [name, setName] = useState(personName);
@@ -166,49 +129,17 @@ export function GeneralSection({
 		if (next !== idleHours) onIdleHours(next);
 	};
 
-	const [open, setOpen] = useState<"agent" | "model" | null>(null);
+	// The agent is a list of its own, with what each needs, so it is a page under General.
+	const [choosing, setChoosing] = useState(false);
 	const agentName = backends.find((one) => one.id === defaultBackendId)?.name ?? "Hotline Agent";
-	const modelName = defaultModelId === null ? "Last used" : (models.find((one) => one.id === defaultModelId)?.name ?? defaultModelId);
 
-	// Checked in the code, not assumed (owner 2026-12-04): your name, the
-	// accent, new teammates and conversations are the desk's room settings
-	// (`settings.update` on the active desk); the theme and the shortcuts are
-	// this window's, in this computer's localStorage (theme.ts, hotkeys.ts,
-	// voice/dictation.ts). So the accent is under You, beside your name, and
-	// the theme has Appearance to itself: a group's rule says one place.
-	return (
-		<>
-			<FlatGroup title="You" where={scope?.desk}>
-				<div className="group-row">
-					<RowText title="Your name" htmlFor="setting-person-name" />
-					<input
-						id="setting-person-name"
-						className="field flat-field"
-						autoComplete="given-name"
-						maxLength={100}
-						placeholder="Your name"
-						value={name}
-						onChange={(event) => setName(event.target.value)}
-						onBlur={commitName}
-						onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-					/>
-				</div>
-				<div className="group-row">
-					<RowText title="Accent" />
-					<Swatches value={accentOf(accent)} choices={ACCENTS} label="Accent" attribute="data-accent" onChange={onAccent} />
-				</div>
-			</FlatGroup>
-			<FlatGroup title="Appearance" where={scope?.computer}>
-				<div className="group-row">
-					<RowText title="Theme" />
-					<Segmented value={theme} choices={THEMES} label="Theme" onChange={setTheme} />
-				</div>
-			</FlatGroup>
-			<HotkeysSection where={scope?.computer} />
-			<FlatGroup title="New teammates" where={scope?.desk}>
-				<Fold title="Agent" value={agentName} chevron open={open === "agent"} onToggle={() => setOpen((was) => toggled(was, "agent"))}>
+	if (choosing) {
+		return (
+			<SettingsPage title="Agent" back={{ label: "General", onBack: () => setChoosing(false) }} meta={agentName} scope={scope?.desk}>
+				<Group title="Built in" label="Agent for new teammates">
 					{backends.length > 0 ? (
 						<BackendPicker
+							oneLine
 							backends={backends}
 							selected={defaultBackendId}
 							name="setting-backend"
@@ -217,43 +148,78 @@ export function GeneralSection({
 							onProviders={onProviders}
 						/>
 					) : (
-						<p className="text-sm text-ink-3">Reading agents…</p>
+						<EmptyRow>Reading agents…</EmptyRow>
 					)}
-				</Fold>
+				</Group>
+			</SettingsPage>
+		);
+	}
+
+	// Checked in the code, not assumed (owner 2026-12-04): your name, the
+	// accent, new teammates and conversations are the desk's room settings
+	// (`settings.update` on the active desk); the theme and the shortcuts are
+	// this window's, in this computer's localStorage (theme.ts, hotkeys.ts,
+	// voice/dictation.ts). So the page says the desk once, and Appearance and
+	// Shortcuts say this Mac on their rules.
+	return (
+		<SettingsPage title="General" scope={scope?.desk} onBack={onBack}>
+			<Group title="You" where={scope?.desk}>
+				<Row title="Your name" htmlFor="setting-person-name">
+					<input
+						id="setting-person-name"
+						className="field set-inline-field"
+						autoComplete="given-name"
+						maxLength={100}
+						placeholder="Your name"
+						value={name}
+						onChange={(event) => setName(event.target.value)}
+						onBlur={commitName}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") event.currentTarget.blur();
+						}}
+					/>
+				</Row>
+				<Row title="Accent">
+					<Swatches value={accentOf(accent)} choices={ACCENTS} label="Accent" attribute="data-accent" onChange={onAccent} />
+				</Row>
+			</Group>
+			<Group title="Appearance" where={scope?.computer}>
+				<Row title="Theme">
+					<Segmented value={theme} choices={THEMES} label="Theme" onChange={setTheme} />
+				</Row>
+			</Group>
+			<HotkeysSection where={scope?.computer} />
+			<Group title="New teammates" where={scope?.desk}>
+				<OpenRow title="Agent" value={agentName} label={`Agent: ${agentName}`} onOpen={() => setChoosing(true)} />
 				{(defaultBackendId === "hotline" || defaultBackendId === "") && (
-					<Fold title="Model" value={modelName} chevron open={open === "model"} onToggle={() => setOpen((was) => toggled(was, "model"))}>
+					<Row title="Model">
 						<Picker
-							field
+							updown
 							value={defaultModelId ?? ""}
 							choices={[{ id: "", name: "Last used" }, ...models]}
 							placeholder="Last used"
 							label="Default model"
 							onChange={(id) => onDefaultModel(id === "" ? null : id)}
 						/>
-					</Fold>
+					</Row>
 				)}
-			</FlatGroup>
-			<FlatGroup title="Conversations" where={scope?.desk}>
-				<div className="group-row">
-					<RowText title="Start a new chapter after" htmlFor="setting-idle" />
-					<NumberWords id="setting-idle" value={hours} min={MIN_IDLE_HOURS} max={MAX_IDLE_HOURS} fallback={DEFAULT_IDLE_HOURS} words="quiet hours" onChange={commitHours} />
-				</div>
+			</Group>
+			<Group title="Conversations" where={scope?.desk}>
+				<Row title="New chapter after" detail="Hours of quiet" htmlFor="setting-idle">
+					<NumberField id="setting-idle" value={hours} min={MIN_IDLE_HOURS} max={MAX_IDLE_HOURS} placeholder={String(DEFAULT_IDLE_HOURS)} onChange={commitHours} />
+				</Row>
 				{/* A message between teammates that has closed is removed this many days after it closed. */}
-				<div className="group-row">
-					<RowText title="Keep closed messages for" htmlFor="setting-keep-days" />
-					<NumberWords id="setting-keep-days" value={days} min={MIN_KEEP_DAYS} max={MAX_KEEP_DAYS} fallback={DEFAULT_KEEP_DAYS} words="days" onChange={commitDays} />
-				</div>
+				<Row title="Keep closed messages" detail="Days after they close" htmlFor="setting-keep-days">
+					<NumberField id="setting-keep-days" value={days} min={MIN_KEEP_DAYS} max={MAX_KEEP_DAYS} placeholder={String(DEFAULT_KEEP_DAYS)} onChange={commitDays} />
+				</Row>
 				{/* A teammate that begins this many quiet turns in an hour is paused with a card: to the person, times it works without them. */}
-				<div className="group-row">
-					<RowText title="Pause a teammate after" htmlFor="setting-quiet-turns" />
-					<NumberWords id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} fallback={DEFAULT_QUIET_TURNS} words="turns an hour without you" onChange={commitTurns} />
-				</div>
+				<Row title="Pause a teammate after" detail="Turns an hour without you" htmlFor="setting-quiet-turns">
+					<NumberField id="setting-quiet-turns" value={turns} min={MIN_QUIET_TURNS} max={MAX_QUIET_TURNS} placeholder={String(DEFAULT_QUIET_TURNS)} onChange={commitTurns} />
+				</Row>
 				{/* Off, the desk contacts no site an agent linked to: no card, picture or icon. */}
-				<label className="group-row group-row-choice" title="Cards, pictures, icons">
-					<RowText title="Link previews" />
-					<input type="checkbox" role="switch" className="switch" aria-label="Link previews" aria-checked={linkPreviews} checked={linkPreviews} onChange={(event) => onLinkPreviews(event.target.checked)} />
-				</label>
-			</FlatGroup>
-		</>
+				<SwitchRow title="Link previews" checked={linkPreviews} switchTip="Cards, pictures, icons" onChange={onLinkPreviews} />
+			</Group>
+			{refusal}
+		</SettingsPage>
 	);
 }

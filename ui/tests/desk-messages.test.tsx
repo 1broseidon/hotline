@@ -57,7 +57,7 @@ test("a link's switch turns its teammates' messages away and back on", async () 
 	await act(async () => new Promise((done) => setTimeout(done, 10)));
 	expect(asked.some((one) => one.cmd === "desks.take_messages" && (one.params as { on: boolean }).on === false)).toBe(true);
 	expect(box()?.checked).toBe(false);
-	expect(container.textContent).toContain("Turned away · waiting ones kept");
+	expect(container.textContent).toContain("Turned away · waiting kept");
 	await act(async () => box()!.click());
 	await act(async () => new Promise((done) => setTimeout(done, 10)));
 	expect(box()?.checked).toBe(true);

@@ -152,7 +152,7 @@ test("Settings › General has a Link previews switch, on by default, that turns
 	await draw(<Settings section="general" />);
 	const toggle = () => container.querySelector<HTMLInputElement>('input[role="switch"][aria-label="Link previews"]')!;
 	expect(toggle().checked).toBe(true);
-	expect(toggle().closest("label")?.getAttribute("title")).toBe("Cards, pictures, icons");
+	expect(toggle().getAttribute("title")).toBe("Cards, pictures, icons");
 	expect(toggle().closest("label")?.textContent).toBe("Link previews");
 	await act(async () => toggle().click());
 	expect(asked.filter((one) => one.cmd === "settings.update").map((one) => one.params)).toEqual([{ patch: { linkPreviews: false } }]);

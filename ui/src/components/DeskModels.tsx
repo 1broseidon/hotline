@@ -1,12 +1,12 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CapabilityOptions, SpeechModel } from "../generated/contract";
 import { openLink } from "../native";
 import { Refusal } from "../ui/Refusal";
 import { noteDeskModels } from "../voice/desk";
-import { busy, installedChanged, languageHint, megabytes, modelKind, modelLine, progress, usedBytes, usedForCalls } from "../voice/deskModels";
+import { busy, installedChanged, languageHint, megabytes, modelKind, modelLine, progress, usedForCalls } from "../voice/deskModels";
 import { wire } from "../wire";
-import { FlatGroup } from "./settings/Group";
-import { EmptyRow, RowKey } from "./settings/Rows";
+import { Group } from "./settings/Group";
+import { ConfirmRow, EmptyRow, Glyph, MoreKey, Row, TextKey } from "./settings/Rows";
 
 /** How often a download under way is asked after. */
 const POLL_MS = 500;
@@ -74,25 +74,23 @@ export function useDeskModels(onInstalledChanged: () => void): DeskModelsState {
 /**
  * The desk's own speech models, the page under Settings › Voice: what is
  * installed and what it takes, then what Hotline offers to download, each
- * tagged with the job it does. Nothing is downloaded until the person
- * presses Download, whose label says how big it is; the desk checks what
- * arrives against the hash it pins (voice.md, Hearing on the desk).
+ * with the job it does as a mono tag. Nothing is downloaded until the
+ * person presses Download; the desk checks what arrives against the hash it
+ * pins (voice.md, Hearing on the desk). A model's credit and licence, and
+ * its removal, are in its row's "…".
  */
 export function DeskModels({
 	desk,
 	options,
 	voice,
-	where,
 }: {
 	desk: DeskModelsState;
-	/** Where the models are kept, at the end of each group's rule. */
-	where?: string | undefined;
 	/** What the jobs run on now, for each model's tag and whether calls use it; null from a desk too old to say. */
 	options: CapabilityOptions | null;
 	/** `settings.voice` as written, for whether calls run Turn by turn. */
 	voice: unknown;
 }) {
-	const [credits, setCredits] = useState<string | null>(null);
+	const [removing, setRemoving] = useState<string | null>(null);
 	const { models, refusal, act } = desk;
 	if (models === null) return refusal === null ? null : <Refusal message={refusal} />;
 	const language = typeof navigator === "undefined" ? "en" : navigator.language;
@@ -101,115 +99,96 @@ export function DeskModels({
 
 	const installedLine = (model: SpeechModel) =>
 		model.error ??
-		[
-			modelLine(model),
-			model.detail,
-			options !== null && usedForCalls(model, options, voice) ? "Used for calls" : "",
-			languageHint(model, models, language) ?? "",
-		]
+		[model.detail, options !== null && usedForCalls(model, options, voice) ? "Used for calls" : "", languageHint(model, models, language) ?? ""]
 			.filter((part) => part !== "")
 			.join(" · ");
-	const offeredLine = (model: SpeechModel) =>
-		model.error ?? [model.detail, modelLine(model)].filter((part) => part !== "").join(" · ");
 
 	return (
 		<>
-			<FlatGroup title="Installed" where={where}>
-					{installed.length === 0 ? (
-						<EmptyRow>Nothing installed yet.</EmptyRow>
-					) : (
-						installed.map((model) => (
-							<Fragment key={model.id}>
-								<div className="group-row">
-									<ModelText model={model} kind={modelKind(model, options)} line={installedLine(model)} />
-									<span className="flat-keys">
-										{model.credit !== "" && (
-											<RowKey
-												expanded={credits === model.id}
-												label={`Credits for ${model.name}`}
-												onClick={() => setCredits((was) => (was === model.id ? null : model.id))}
-											>
-												Credits
-											</RowKey>
-										)}
-										<RowKey label={`Remove ${model.name}`} onClick={() => act("voice.model_remove", model.id)}>
-											Remove
-										</RowKey>
-									</span>
-								</div>
-								{credits === model.id && (
-									<div className="group-row use-for-nested group-row-detail" style={{ whiteSpace: "normal" }}>
-										<span>
-											{model.credit} (
-											<a
-												href={model.licenceUrl}
-												onClick={(event) => {
-													event.preventDefault();
-													void openLink(model.licenceUrl);
-												}}
-											>
-												licence
-											</a>
-											).
-										</span>
-									</div>
-								)}
-							</Fragment>
-						))
-					)}
-					<p className="group-hint">{megabytes(usedBytes(models))} used</p>
-			</FlatGroup>
+			<Group title="Installed" count={installed.length}>
+				{installed.length === 0 ? (
+					<EmptyRow>Nothing installed yet</EmptyRow>
+				) : (
+					installed.map((model) =>
+						removing === model.id ? (
+							<ConfirmRow
+								key={model.id}
+								question={`Remove ${model.name}?`}
+								detail={`Frees ${megabytes(model.diskBytes)}`}
+								act="Remove"
+								holdCancel={false}
+								onCancel={() => setRemoving(null)}
+								onAct={() => {
+									setRemoving(null);
+									act("voice.model_remove", model.id);
+								}}
+							/>
+						) : (
+							<Row
+								key={model.id}
+								glyph={<Glyph state={model.error === undefined ? "on" : "broken"} label={model.error === undefined ? "Installed" : "Broken"} />}
+								title={model.name}
+								tag={modelKind(model, options).toLowerCase()}
+								detail={installedLine(model)}
+								tone={model.error === undefined ? undefined : "danger"}
+							>
+								{model.diskBytes > 0 && <span className="set-value set-value-slotted" data-mono="">{megabytes(model.diskBytes)}</span>}
+								<MoreKey
+									label={`More for ${model.name}`}
+									entries={[
+										...(model.credit !== ""
+											? [{ kind: "item" as const, id: "credits", text: "Licence ↗", detail: model.credit, onSelect: () => void openLink(model.licenceUrl) }]
+											: []),
+										{ kind: "item" as const, id: "remove", text: "Remove…", danger: true, onSelect: () => setRemoving(model.id) },
+									]}
+								/>
+							</Row>
+						),
+					)
+				)}
+			</Group>
 			{offered.length > 0 && (
-				<FlatGroup title="Recommended" where={where}>
-						{offered.map((model) => (
-							<div key={model.id} className="group-row flat-list-row">
-								<ModelText model={model} kind={modelKind(model, options)} line={offeredLine(model)}>
-									{model.state === "downloading" && (
-										<span
-											role="progressbar"
-											aria-label={`Downloading ${model.name}`}
-											aria-valuemin={0}
-											aria-valuemax={100}
-											aria-valuenow={Math.round(progress(model) * 100)}
-											className="mt-1 block h-1 w-40 overflow-hidden rounded-full bg-line"
-										>
-											<span className="block h-full bg-accent" style={{ width: `${progress(model) * 100}%` }} />
-										</span>
-									)}
-								</ModelText>
-								<span className="flat-keys">
-									{model.state === "available" && (
-										<RowKey onClick={() => act("voice.model_install", model.id)}>Download {megabytes(model.downloadBytes)}</RowKey>
-									)}
-									{(model.state === "downloading" || model.state === "unpacking") && (
-										<RowKey label={`Stop downloading ${model.name}`} onClick={() => act("voice.model_cancel", model.id)}>
-											Cancel
-										</RowKey>
-									)}
-								</span>
-							</div>
-						))}
-				</FlatGroup>
+				<Group title="Available" count={offered.length}>
+					{offered.map((model) => {
+						const moving = model.state === "downloading" || model.state === "unpacking";
+						return (
+							<Row
+								key={model.id}
+								glyph={moving ? <Glyph state="warn" label="Downloading" /> : undefined}
+								title={model.name}
+								tag={modelKind(model, options).toLowerCase()}
+								detail={model.error ?? (moving ? modelLine(model) : model.detail)}
+								tone={model.error === undefined ? undefined : "danger"}
+							>
+								{!moving && <span className="set-value set-value-slotted" data-mono="">{megabytes(model.downloadBytes)}</span>}
+								{model.state === "available" && (
+									<TextKey label={`Download ${model.name}, ${megabytes(model.downloadBytes)}`} onClick={() => act("voice.model_install", model.id)}>
+										Download
+									</TextKey>
+								)}
+								{moving && (
+									<TextKey label={`Stop downloading ${model.name}`} onClick={() => act("voice.model_cancel", model.id)}>
+										Cancel
+									</TextKey>
+								)}
+								{model.state === "downloading" && (
+									<span
+										role="progressbar"
+										aria-label={`Downloading ${model.name}`}
+										aria-valuemin={0}
+										aria-valuemax={100}
+										aria-valuenow={Math.round(progress(model) * 100)}
+										className="set-progress"
+									>
+										<span style={{ width: `${progress(model) * 100}%` }} />
+									</span>
+								)}
+							</Row>
+						);
+					})}
+				</Group>
 			)}
 			{refusal !== null && <Refusal message={refusal} />}
 		</>
-	);
-}
-
-/** A model's name and the job it does, then the line under it. */
-function ModelText({ model, kind, line, children }: { model: SpeechModel; kind: string; line: string; children?: React.ReactNode }) {
-	return (
-		<span className="group-row-text min-w-0">
-			<span className="group-row-title">
-				{model.name}
-				<span className="provider-chip model-kind">{kind}</span>
-			</span>
-			{line !== "" && (
-				<span className="group-row-detail" style={model.error === undefined ? undefined : { whiteSpace: "normal" }}>
-					{line}
-				</span>
-			)}
-			{children}
-		</span>
 	);
 }

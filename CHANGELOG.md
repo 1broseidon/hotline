@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-05
+
+The notes for the person using Hotline are in `docs/releases/0.51.0.md`,
+with the known limits of this release.
+
 ### Added
 
 - Settings › Backup, and `hotline backup` and `hotline restore` on a server:
@@ -17,11 +22,211 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   first, saves the desk as it was, keeps the desk's own secrets, devices and
   links, and brings a file this desk did not make back with no grants,
   schedules ended and programs left out (`docs/backup.md`).
+- A backup from another desk is restored as data, not authority: each
+  record is rebuilt from the fields its kind keeps, every teammate comes back
+  on Hotline Agent in its own default workspace under a fresh id, with no
+  secret, folder, skill grant, model or computer, and the person's lines
+  lose their attachments. The desk opens held (`backups/held.json`): nothing
+  the file brought starts a turn, a schedule, a linked-desk delivery or a
+  link preview until **Release** in Settings › Backup, or
+  `hotline restore --release` on a server. A restore cut short is finished
+  or put back at the next start, and a desk records the SHA-256 of the
+  backups it wrote (`backups/made-here.json`) to tell its own from another's.
+  On a desk on another computer, Settings › Backup gives the two commands to
+  run there.
+- Teammates message teammates on a linked desk through the inbox
+  (`docs/design/agent-inbox.md`, Across a link). An item passes one door on
+  the receiving desk (`Room::receive_linked_item`), carrying exactly its
+  allow-list (`LinkedItem`), and then the local `send`: its sender is a
+  participant with nothing granted, so its first item to each receiver
+  raises the first-contact card on the receiving desk. The sending desk
+  keeps the item while the other desk sleeps and sends it when it wakes;
+  each desk's own clock expires what it holds, receipts carry what became
+  of an item (in, held, declined, dropped, combined, closed, expired,
+  stopped) as codes each desk words itself, and a five-day backstop closes
+  a copy held on a desk that never comes back. Answers and results ride back
+  without a card only to an item that crossed. Caps per linked desk: 48 items
+  held or unread, five held per receiver, three cards up at once. Both desks
+  need 0.51: a desk whose roster does not name the `inbox` feature is
+  refused with a sentence saying its Hotline is older.
+- Files with a cross-desk inbox item. The item names its files by name, size
+  and SHA-256 and carries none of their bytes; the receiving desk fetches
+  them a piece at a time inside the link's 1 MiB frames only once its person
+  lets the item in, at most ten files and 25 MB an item, under names made
+  plain there, and checks each against its hash. Stop, Revoke, deleting the
+  receiver, the pair's brake and the link's switch all reach an item that is
+  fetching. The first-contact card and the held row say how many files an
+  item carries and what they come to; the inbox says Fetching files and
+  Sending files.
+- "Allow cross-desk communications", one switch per link in Settings ›
+  Desks, each desk's own side (`desks.take_messages`). Off sends that desk
+  nothing and takes nothing from it, in both directions: every delivery out
+  passes `Room::deliver_over`, which refuses while either side is off, the
+  roster published there names nobody, and every delivery in is refused at
+  the door with `COMMS_OFF` before anything is looked at. What is held and
+  every Always stay until it is on again. Turning a side on asks the other
+  desk (`federation.ask_comms`, empty params only), which raises one card,
+  "<desk> wants cross-desk communications", with Allow and Deny on that
+  desk; a Deny answers further asks `declined` for a day with no card, and
+  turns the asking side back off. A window that holds an owner seat on the
+  other desk (a server paired as owner) shows one switch that sets both
+  sides, neither asking the other. Only the desk and an owner seat may set a
+  side or answer an ask; a companion phone and a linked desk are refused
+  (`docs/security.md`, Allow cross-desk communications).
+- Settings › Desks renames a linked desk; a linked desk goes by a short name
+  or the one the person gives it, and no two go by one name. A desk this one
+  does not dial reads "Linked · asleep" while it is away.
+- An ask between teammates is answered from the Needs you line by the
+  message box of any conversation, on any desk the window shows ("Fig on
+  grizzly is asking Mabel: <title> and 2 more"). One card stands for a
+  direction and is written again whenever an ask joins or leaves it, in the
+  asker's words with each title, and its keys are held a moment when the
+  card under them changes. The conversation the card is on keeps one quiet
+  line.
+- Permissions › Collaboration in a teammate's Settings lists each Always
+  with the agents it covers and whether it is in force where the teammate
+  stands now, names a sender on a linked desk by its desk, and revokes one
+  (`collaboration.revoke`).
+- On a Hotline Voice call from the window, the desk ends the person's turns
+  (`endpoint` on `voice.call_start`, `voice.listen`, `voice.partial`):
+  Silero VAD v6.3, bundled, on the desk's audio or the client's own words and
+  meter, silence counted from the last voiced moment, a commit at 550 ms when
+  the words are plainly finished in English and 1200 ms otherwise, 20 s at
+  most. The desk's own local hearing model hears an audio turn a pause at a
+  time, so a commit after a pause takes its words without hearing the turn
+  again. An older desk ignores the field and the window ends turns as before
+  (`docs/voice-calls.md`, Where a turn ends).
+- One `[voice] marks` line per Turn by turn turn times every stage from the
+  person's last voiced frame, and `make voice-bench` plays recorded clips
+  into a call on a throwaway release desk and prints each mark's p50 and p90.
+- An experimental local front for Hotline Voice calls to a teammate:
+  `"localFront": {"model": …}` in `settings.voice`, off unless set and with
+  no switch in Settings, puts a small Ollama model on this machine in front
+  of the teammate to answer, look things up read-only and hand work over in
+  the person's own words, with pre-rendered acknowledgements and
+  speculation from the provisional mark (`docs/voice.md`, A local front on
+  Turn by turn).
+
+### Changed
+
+- Settings is one design system on every page and sub-page
+  (`ui/src/components/settings/Page.tsx`, `Group.tsx`, `Rows.tsx`): a head
+  with "← Parent", the title and a line of live state; groups as labels on a
+  rule that say where they are kept (this desk's room settings or this
+  window); rows with one control at rest, adding and editing on a sub-page,
+  a taking-away asked in place; facts as a name and a value. The rail groups
+  its pages (Teammates, Access, App) with a glyph each and lists Backup and
+  About, and its desk picker is one line that opens a menu of every desk with
+  its state and version. Every string on the Settings pages is three to five
+  words, with a Docs key where an explanation moved to the docs.
+- A teammate's Settings opens on who it is (face, name, colours, goal, voice,
+  team lead, permissions), and Folders, Computer, Secrets, Tools, Schedules
+  and Inbox are each a page of their own in the conversation's menu with
+  "← Title"; opening Settings reads nothing beyond the roster record and the
+  room's jobs.
+- The conversation's menu and its pages stand on one grid with one set of
+  rows, labels, fields, sliders and facts: rows quieter than the
+  conversation (13px titles, 12px second lines), no zero counts or full
+  stops, folds with a chevron, a keyboard focus ring inside a row's corners,
+  schedules and open loops as rows with Cancel and a Quiet switch, and an
+  account's model list without a mark every row shares.
+- An Always stands for each agent the receiver was on when the person said
+  yes (its footing: the agent, and Whole machine on or off for Hotline
+  Agent), one record for questions and work alike
+  (`collaboration_informed` with `footings`). Moving the receiver to another
+  agent suspends it and moving back puts it in force again; growing its
+  access on the same footing keeps it, and the person making that change is
+  told in one line who hands the teammate work unasked. Only Revoke,
+  deleting either teammate or unlinking the sender's desk takes an Always
+  away. A 0.50 grant is settled once as the room opens. `allowedSenders` is
+  no longer stored, is served as `[]` for the phone before 0.51, and a patch
+  naming it is refused.
+- An item held for the collaboration card waits for it up to three days
+  (was ten minutes, `HUMAN_DEADLINE`), at most five per direction, and a card taken down for any other reason is
+  raised again; a request that is no inbox item waits ten minutes. A held
+  item's card id carries the receiver's footing, so an answer to the card's
+  old words after it is raised again in new ones records nothing.
+- The call mode that was Turn by turn is named Hotline Voice in the app and
+  its docs, and the live models in the call picker are grouped as Realtime.
+- A teammate's reply said on a call leaves out lines that are not speech by
+  a fixed rule (a key and value as a program writes them, markup and a
+  model's control tokens, a link or code alone), never rewording, and says
+  the result is in the chat when nothing is left.
+- Every round of a Hotline Agent turn sends its conversation's prompt-cache
+  key, one per session for its life: on a ChatGPT sign-in as `session-id`
+  and `prompt_cache_key`, on OpenAI's API as `prompt_cache_key`, and nothing
+  where a provider routes without one. Before, Rig sent a fresh id per
+  request, so each round paid for the whole conversation again.
+- ChatGPT sign-in requests are shaped as the Codex CLI's
+  (`providers::chatgpt::codex_shape`): the preamble goes first in `input` as
+  a developer message instead of a top-level `instructions` field, and every
+  item without an id gets Codex's prefix for its type and a v5 UUID of its
+  place and content, so ids never change between requests. Measured live on
+  5 Dec: about 18% of input tokens cached before, 95% after, over 1.96M
+  tokens. `HOTLINE_CHATGPT_CODEX_SHAPE=0` (or `off`, `false`, `no`) sends
+  Rig's body untouched.
+- A Codex its own installer put in place is updated with `codex update`;
+  npm, Homebrew and winget installs stay theirs, and a CLI that is behind
+  with no way to update it from Hotline offers no Update and says to update
+  it outside Hotline. Update is offered only to an agent that is behind.
+- The line that says a paired desk cannot be reached stands on the message
+  box's top edge, as the cards do, and over the pane only where there is no
+  message box or a card holds that edge.
+- Under a turn the inbox woke, what it picked up stands on a row of its own
+  with the turn's line under it, so the title is cut only at the column's
+  width. A closed item the teammate sent names whom it went to, and
+  Hotline's notice is listed by what it is ("Hotline · No answer").
+- Settings no longer says "on this Mac", "Keys and sign-ins stay on this
+  computer" or "Kept on this machine" for a desk on a server; times have no
+  leading zero, dates read "Dec 4" and hosts are not URLs.
+- About says "A local-first room for your team of assistants."
+
+### Fixed
+
+- A Hotline Agent turn records the summed usage of every round that
+  finished, even when a round was cut by a line sent mid-turn, a stop or a
+  retried stream. Before, one cut round left the whole turn with no token
+  counts. A turn that fails outright still records none.
+- A session remembered just before a chapter closed could be written after
+  the close cleared it, so the next chapter reopened the closed one.
+- A conversation on a paired desk stopped updating after the desk
+  reconnected. The window asks for each subscription once, the bridge keeps
+  one whose duplicate was refused and one asked for while the desk was away,
+  and a watch the desk refuses says the conversation is not updating and is
+  asked for again when the connection opens.
+- A turn's steps page said a time while the turn ran ("1ms" over a step
+  four seconds in); it says none until the turn ends.
+- A stop said on a call with nothing running is answered "There's nothing
+  running on this call to stop." instead of a stop that never happened.
+- A shared site with no icon under a teammate's Cookies lost the icon
+  column, so its name stood off the text edge of the list.
 
 ### Removed
 
 - Settings › Import, its `room.import` wire command and the `hotline-import`
   binary, which copied the previous edition's data directory.
+
+### Security
+
+- A file name, teammate name, desk name or title from a linked desk keeps
+  no direction override, Hangul filler, blank braille cell or other
+  character a reader never sees, so a name can neither read as another kind
+  of file nor be blank to the eye. The window's title cleaner lists the
+  characters it drops as code point ranges, as the desk's does.
+- An unlink forgets the linked desk's Always grants after its ended epochs
+  are invalidated and before its record goes, with the door held, so a link
+  made again never meets an old grant; a send made while an unlink waits is
+  closed by it. Turning a link's switch off or unlinking waits for an item
+  at the door, so none checked before lands after.
+- An Always taken away while a send's files are staged stops that item: the
+  grant is read again as it is delivered.
+- Restoring a backup refuses, before anything is moved in, a file with a
+  link, device or non-plain entry, a name outside the carried parts of a
+  room or one a system cannot hold, the same name twice in any case, a size
+  or hash that differs from its manifest, an archive that unpacks to more
+  than 200 times its size, or any byte after its end. Backups follow no link
+  at any step, and an inbox item's id and files are only plain names
+  wherever they are held, read or served.
 
 ## [0.50.3] - 2026-12-03
 

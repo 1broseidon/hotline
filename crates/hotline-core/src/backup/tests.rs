@@ -177,17 +177,40 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         for entry in entries.flatten() {
             let path = entry.path();
             let kind = entry.file_type().unwrap();
+            // The room's lock, which Windows lets no other handle read
+            // while a test holds it.
+            if path == root.join(crate::room_lock::LOCK_FILE) {
+                continue;
+            }
             if kind.is_dir() {
                 walk(&path, root, out);
             } else if kind.is_file() {
-                let name = path.strip_prefix(root).unwrap().display().to_string();
-                out.insert(name, fs::read(&path).unwrap());
+                out.insert(
+                    slashed(path.strip_prefix(root).unwrap()),
+                    fs::read(&path).unwrap(),
+                );
             }
         }
     }
     let mut out = BTreeMap::new();
     walk(root, root, &mut out);
     out
+}
+
+/// A relative path's names joined by `/`, as the tests spell one on every
+/// system.
+fn slashed(path: &Path) -> String {
+    below_root(path).join("/")
+}
+
+/// The folder names of `path`, without its drive or its root.
+fn below_root(path: &Path) -> Vec<String> {
+    path.components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn backup_of(log: &Log, dir: &Path) -> PathBuf {
@@ -439,6 +462,8 @@ fn a_backup_carries_no_secret_pairing_or_identity() {
     );
     let made = status(log.root()).last_backup.unwrap();
     assert_eq!(Path::new(&made.path), archive);
+    // `populated` plants the link only where a test can make one unasked.
+    #[cfg(unix)]
     assert!(made.left_out.iter().any(|one| one.contains("vault-link")));
 }
 
@@ -748,6 +773,24 @@ fn a_hostile_archive_is_refused_and_changes_nothing() {
             "outside its data",
             Forged::new().header().file(b"/tmp/escape", ok).manifest(&[]).save(dir, "absolute"),
         ),
+        // What Windows reads as a separator or a drive is no part of a name
+        // on any system: a file made anywhere restores the same everywhere.
+        (
+            "a character a disk refuses",
+            Forged::new()
+                .header()
+                .file(b"data/workspaces/ada\\..\\..\\..\\escape", ok)
+                .manifest(&[("workspaces/ada\\..\\..\\..\\escape", ok)])
+                .save(dir, "backslash"),
+        ),
+        (
+            "outside its data",
+            Forged::new().header().file(b"data\\room.jsonl", ok).manifest(&[("room.jsonl", ok)]).save(dir, "backslash-data"),
+        ),
+        (
+            "a character a disk refuses",
+            Forged::new().header().file(b"data/files/C:/escape", ok).manifest(&[]).save(dir, "drive"),
+        ),
         (
             "not a part",
             Forged::new().header().file(b"data/vault/secrets.json", ok).manifest(&[]).save(dir, "vault"),
@@ -919,6 +962,35 @@ fn a_hostile_archive_is_refused_and_changes_nothing() {
         assert!(!room_dir.path().join(restore::WORK).exists());
         assert!(!room_dir.path().join(BACKUPS_DIR).exists());
     }
+}
+
+/// Every system the desk ships on reads how much room its disk has left:
+/// where it cannot, a restore the disk cannot hold is not refused up front.
+#[test]
+#[cfg(any(unix, windows))]
+fn the_room_a_restore_needs_is_read_on_this_system() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(archive::free_bytes(dir.path()).is_some_and(|free| free > 0));
+}
+
+/// A hold written over an earlier one, from a fresh handle each time, is read
+/// back whole: the flush goes through the handle that wrote it.
+#[test]
+fn a_hold_is_written_whole_over_an_earlier_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    hold(root, "first.hotlinebackup").unwrap();
+    hold(root, "second.hotlinebackup").unwrap();
+    let written: Value =
+        serde_json::from_slice(&fs::read(root.join(BACKUPS_DIR).join(HOLD)).unwrap()).unwrap();
+    assert_eq!(written["file"], "second.hotlinebackup");
+    assert!(held(root) && status(root).held_since.is_some());
+    assert!(
+        !root
+            .join(BACKUPS_DIR)
+            .join(format!("{HOLD}.partial"))
+            .exists()
+    );
 }
 
 #[test]
@@ -1480,15 +1552,23 @@ fn backups_made_before_restoring_are_kept_three_deep_and_stale_copies_cleared() 
 fn a_relative_data_directory_still_moves_teammates_folders() {
     fn relative(path: &Path) -> PathBuf {
         let here = std::env::current_dir().unwrap();
-        let up = here.components().count() - 1;
         let mut relative = PathBuf::new();
-        for _ in 0..up {
+        for _ in below_root(&here) {
             relative.push("..");
         }
-        relative.join(path.strip_prefix("/").unwrap())
+        relative.join(below_root(path).iter().collect::<PathBuf>())
     }
-    let (from_dir, _) = scratch();
-    let from_root = std::fs::canonicalize(from_dir.path()).unwrap();
+    /// A folder a relative path can name: on Windows, one on the current
+    /// folder's drive, which the temporary folder may not be.
+    fn reachable() -> TempDir {
+        if cfg!(windows) {
+            tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap()
+        } else {
+            tempfile::tempdir().unwrap()
+        }
+    }
+    let from_dir = reachable();
+    let from_root = dunce::canonicalize(from_dir.path()).unwrap();
     let from = Log::open(relative(&from_root));
     assert!(from.root().is_relative());
     from.append(&StreamId::Room, &persona(&from_root, "ada", "Ada"))
@@ -1499,8 +1579,8 @@ fn a_relative_data_directory_still_moves_teammates_folders() {
 
     // The person's own desk moved to another folder: the file counts as made
     // there, so its teammates' folders are moved, not set aside.
-    let (to_dir, _) = scratch();
-    let to_root = std::fs::canonicalize(to_dir.path()).unwrap();
+    let to_dir = reachable();
+    let to_root = dunce::canonicalize(to_dir.path()).unwrap();
     remember_made(&to_root, &made.summary.digest);
     let to = Log::open(relative(&to_root));
     restore_into(&to, &archive).unwrap();
@@ -1617,7 +1697,7 @@ fn a_foreign_teammates_folder_cannot_climb_out_with_dot_dot() {
     let climb = "../".repeat(fs::canonicalize(&root).unwrap().components().count());
     let far = at(&format!(
         "workspaces/{climb}{}",
-        outside_dir.strip_prefix("/").unwrap().display()
+        below_root(&outside_dir).join("/")
     ));
     let forged = probe_forged_team(
         out.path(),

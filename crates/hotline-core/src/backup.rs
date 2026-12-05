@@ -243,12 +243,17 @@ pub(crate) fn hold(root: &Path, file: &str) -> std::io::Result<()> {
     fs::create_dir_all(&dir)?;
     let staged = dir.join(format!("{HOLD}.partial"));
     let since = chrono::Utc::now().timestamp_millis();
-    fs::write(
-        &staged,
-        serde_json::json!({ "since": since, "file": file }).to_string(),
+    // Flushed through the handle that wrote it: Windows refuses to flush one
+    // opened only to read, and a hold that cannot be written is no restore.
+    let mut written = fs::File::create(&staged)?;
+    std::io::Write::write_all(
+        &mut written,
+        serde_json::json!({ "since": since, "file": file })
+            .to_string()
+            .as_bytes(),
     )?;
-    let file = fs::File::open(&staged)?;
-    file.sync_all()?;
+    written.sync_all()?;
+    drop(written);
     fs::rename(&staged, dir.join(HOLD))
 }
 

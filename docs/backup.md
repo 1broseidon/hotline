@@ -446,7 +446,9 @@ shows the two commands to run there instead of buttons.
   `a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it_up_first`
   restores it again and gets the room back; `what_a_restore_would_lose_is_named_before_it`.
 - **A restore that fills the disk.** Refused up front when the disk cannot
-  hold it twice, and never unpacked past the header's size. A desk with
+  hold it twice (`statvfs` on Linux and macOS, `GetDiskFreeSpaceExW` on
+  Windows; `the_room_a_restore_needs_is_read_on_this_system`), and never
+  unpacked past the header's size. A desk with
   hundreds of thousands of files still fits one list
   (`a_manifest_of_three_hundred_thousand_files_is_read`).
 - **Another seat triggers either.** `wire/tests/backups.rs`.
@@ -461,8 +463,6 @@ shows the two commands to run there instead of buttons.
   holds none.
 - **Signed backups.** A key of the person's own, so a desk could trust its
   person's backups made elsewhere, as it trusts its own today.
-- **A free-space check on Windows.** The check reads `statvfs`; on Windows a
-  full disk fails the unpack instead, which removes what it unpacked.
 - **Backups of a desk on another computer through the window.** That needs
   the file streamed over the wire to an owner's device, and a restore that
   restarts a server; on a server the two commands do it.

@@ -650,7 +650,7 @@ fn check_room_for(into: &Path, size: u64) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn free_bytes(path: &Path) -> Option<u64> {
+pub(super) fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is a plain C struct of integers, for which all zeros is
@@ -668,8 +668,34 @@ fn free_bytes(path: &Path) -> Option<u64> {
     Some(u64::from(stat.f_bavail).saturating_mul(u64::from(stat.f_frsize)))
 }
 
-#[cfg(not(unix))]
-fn free_bytes(_path: &Path) -> Option<u64> {
+/// The space this user may still write on the disk holding `path`, a folder,
+/// quotas counted, as Windows reports it.
+#[cfg(windows)]
+pub(super) fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut available = 0u64;
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call,
+    // `available` is a local the call fills, and the totals it may skip are
+    // passed as null.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &raw mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 

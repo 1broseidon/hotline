@@ -349,6 +349,30 @@ describe("adding and editing open a page, never a form mid-page", () => {
 	});
 });
 
+describe("a detail page says its facts one way: the name at the left, the value on the right", () => {
+	test("a login's page: its site, its username and whether a one-time code is kept, as values", async () => {
+		replaceDesks([LOCAL]);
+		await draw(<Settings section="secrets" />);
+		await press(".set-open", "LINEAR_LOGIN");
+		const fact = (title: string) =>
+			[...container.querySelectorAll(".set-row")].find((row) => row.querySelector(".set-row-name")?.textContent === title)?.querySelector(":scope > .set-end > .set-value");
+		expect(fact("Site")?.textContent).toBe("linear.app");
+		expect(fact("Site")?.hasAttribute("data-mono")).toBe(true);
+		expect(fact("Username")?.textContent).toBe("ada@example.com");
+		expect(fact("Stored")?.hasAttribute("data-mono")).toBe(true);
+		// Only a login that keeps a code says so.
+		expect(fact("One-time code")).toBeUndefined();
+	});
+
+	test("Remote's addresses each say what they are and can be copied", async () => {
+		replaceDesks([LOCAL]);
+		await draw(<Settings section="remote" />);
+		await press(".set-open", "Network");
+		const row = [...container.querySelectorAll(".set-row")].find((one) => one.querySelector(".set-row-name")?.textContent === "192.0.2.1:9451")!;
+		expect(row.querySelector('button[aria-label="Copy 192.0.2.1:9451"]')?.textContent).toBe("Copy");
+	});
+});
+
 describe("state that needs the person stands first, on the warn glyph", () => {
 	test("a phone that needs re-pairing leads its list", async () => {
 		replaceDesks([LOCAL]);

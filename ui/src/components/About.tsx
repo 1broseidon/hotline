@@ -63,7 +63,10 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 						</Row>
 					)}
 					{dir !== "" && (
-						<Row title="Data folder" detail={<span className="set-mono selectable">{homeShort(dir)}</span>} tip={dir}>
+						<Row title="Data folder">
+							<span className="set-value selectable" data-mono="" title={dir}>
+								{homeShort(dir)}
+							</span>
 							<TextKey tip="Show in Finder" onClick={() => void revealPath(dir)}>
 								Reveal
 							</TextKey>

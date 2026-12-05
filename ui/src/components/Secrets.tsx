@@ -371,7 +371,7 @@ export function SecretsSection({
 		const toSecret: Back = { label: opened.name, onBack: () => close() };
 		if (editing === opened.name && opened.kind !== "passkey") {
 			return (
-				<SettingsPage title="Replace" back={toSecret} meta={opened.name} scope={where}>
+				<SettingsPage title="Replace" back={toSecret} scope={where}>
 					<Group title={opened.kind === "login" ? "Login" : "Value"}>
 						{opened.kind === "login" ? (
 							<LoginForm name={opened.name} usage={opened.use} sites={opened.sites ?? []} username={opened.username ?? ""} busy={busy} onStore={storeLogin} onCancel={close} />
@@ -385,7 +385,7 @@ export function SecretsSection({
 		}
 		if (using === opened.name) {
 			return (
-				<SettingsPage title="Used with" back={toSecret} meta={opened.name} scope={where}>
+				<SettingsPage title="Used with" back={toSecret} scope={where}>
 					<Group title="Service">
 						<UsedWithForm secret={opened} services={services} busy={busy} onSave={(usedWith) => void changeUsedWith(opened.name, usedWith)} onCancel={close} />
 					</Group>
@@ -416,14 +416,37 @@ export function SecretsSection({
 							/>
 						</Row>
 					)}
-					{opened.kind === "login" && (
-						<Row title="Sites" detail={(opened.sites ?? []).map(hostOf).join(", ")}>
-							{opened.totp === true && <Value tone="quiet">With a code</Value>}
-						</Row>
-					)}
-					{opened.kind === "login" && opened.username !== undefined && <Row title="Username" detail={opened.username} />}
-					{opened.kind === "passkey" && <Row title="Site" detail={[opened.rpId, opened.userName].filter(Boolean).join(" · ")} />}
 				</Group>
+				{opened.kind !== "variable" && (
+					// Facts of the login or passkey: each its name at the left and its value on the right, as every detail page says them.
+					<Group title={opened.kind === "login" ? "Login" : "Passkey"}>
+						{opened.kind === "login" && (
+							<Row title={(opened.sites ?? []).length === 1 ? "Site" : "Sites"}>
+								<Value mono>{(opened.sites ?? []).map(hostOf).join(", ")}</Value>
+							</Row>
+						)}
+						{opened.kind === "passkey" && opened.rpId !== undefined && (
+							<Row title="Site">
+								<Value mono>{opened.rpId}</Value>
+							</Row>
+						)}
+						{opened.kind === "login" && opened.username !== undefined && (
+							<Row title="Username">
+								<Value>{opened.username}</Value>
+							</Row>
+						)}
+						{opened.kind === "passkey" && opened.userName !== undefined && (
+							<Row title="Account">
+								<Value>{opened.userName}</Value>
+							</Row>
+						)}
+						{opened.kind === "login" && opened.totp === true && (
+							<Row title="One-time code">
+								<Value>Saved</Value>
+							</Row>
+						)}
+					</Group>
+				)}
 				<Group title="Value">
 					<Row title="Stored" detail="Never shown again">
 						<Value mono>{shortDate(opened.updatedAt)}</Value>

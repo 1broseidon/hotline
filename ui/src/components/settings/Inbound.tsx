@@ -11,7 +11,7 @@ import { EmptyRow, Footnote, Glyph, RemoveFoot, Row, SplitRow, Switch, SwitchRow
 const LEVEL_WORDS: Record<AsideLevel, string> = { note: "notes", nudge: "nudges", person: "to you" };
 
 /** The same, as its page says it. */
-const LOUD_WORDS: Record<AsideLevel, string> = { note: "Notes only", nudge: "Nudges", person: "To you" };
+const LOUD_WORDS: Record<AsideLevel, string> = { note: "Notes", nudge: "Nudges", person: "To you" };
 
 const UNREAD = "Couldn't read sources";
 const UNSAVED = "Couldn't change source";
@@ -93,7 +93,7 @@ export function InboundSection({ team, scope, onBack }: { team: readonly Teammat
 					<Row title="Reaches">
 						<Value>{whom(opened.teammates, team)}</Value>
 					</Row>
-					<Row title="How loud" detail="The most it may ask">
+					<Row title="Delivery">
 						<Value>{LOUD_WORDS[opened.maxLevel]}</Value>
 					</Row>
 					<Row title="At most">

@@ -5,7 +5,7 @@ import { declineRelay, forgetRelay, moveDeskToRelay, pairDeskByLink, writeClipbo
 import { Picker } from "../ui/Menu";
 import { Refusal } from "../ui/Refusal";
 import { wire, type RosterEntry } from "../wire";
-import { count, hostOf, shortDate } from "./settings/format";
+import { ComputerWord, count, hostOf, shortDate } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { type Back, SettingsPage } from "./settings/Page";
 import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
@@ -99,6 +99,43 @@ export async function keepPairedRelay(deskId: string): Promise<{ relays: PairedR
 	if (relay === undefined) return { relays, relay, status: null };
 	const status = await core.command("remote.status", {});
 	return { relays, relay, status: status.relay ? status : await core.command("remote.relay", { deskId }) };
+}
+
+/**
+ * What kind of address this is, when its range says so: the private ranges
+ * are this computer's local network, 100.64.0.0/10 the shared range a
+ * Tailscale or VPN address is drawn from. Nothing for any other.
+ */
+export function addressKind(address: string): string | undefined {
+	const host = address.replace(/^\[|\](:\d+)?$/g, "").replace(/:\d+$/, "");
+	const parts = host.split(".").map(Number);
+	if (parts.length === 4 && parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)) {
+		const [a = 0, b = 0] = parts;
+		if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "Local network";
+		if (a === 100 && b >= 64 && b <= 127) return "Tailscale or VPN";
+		if (a === 127) return `${ComputerWord()} only`;
+		return undefined;
+	}
+	if (/^f[cd][0-9a-f]{2}:/i.test(host)) return "Local network";
+	if (/^fe80:/i.test(host)) return "This link only";
+	return undefined;
+}
+
+/** An address phones reach this desk at: its kind, and Copy, which says Copied for a moment. */
+function AddressRow({ address }: { address: string }) {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = window.setTimeout(() => setCopied(false), 1500);
+		return () => window.clearTimeout(timer);
+	}, [copied]);
+	return (
+		<Row title={<span className="selectable">{address}</span>} mono detail={addressKind(address)}>
+			<TextKey label={`Copy ${address}`} onClick={() => void writeClipboard(address).then(() => setCopied(true), () => {})}>
+				{copied ? "Copied" : "Copy"}
+			</TextKey>
+		</Row>
+	);
 }
 
 /** Pairing another relay from the link `hotline pair --relay --link` prints there: a page under Network. */
@@ -285,7 +322,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 	if (page === "network") {
 		return (
 			<SettingsPage title="Network" back={toRemote} meta={status?.enabled ? `Listening on ${host === "all" ? "all IPs" : host}` : "Remote access off"} scope={where}>
-				<Group title="Reach">
+				<Group title="Listening">
 					<Row glyph={hostGone ? <Glyph state="warn" /> : undefined} title="Listen on" detail={hostGone ? `${host} is unavailable` : "The network phones use"} tone={hostGone ? "warn" : undefined}>
 						<Picker
 							updown
@@ -306,7 +343,7 @@ export function RemoteSection({ scope, onBack }: { scope?: Scope; onBack?: (() =
 				{status?.enabled && status.endpoints.length > 0 && (
 					<Group title="Addresses" count={status.endpoints.length}>
 						{status.endpoints.map((endpoint) => (
-							<Row key={endpoint} title={<span className="set-mono selectable">{hostOf(endpoint)}</span>} />
+							<AddressRow key={endpoint} address={hostOf(endpoint)} />
 						))}
 					</Group>
 				)}

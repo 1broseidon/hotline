@@ -70,7 +70,12 @@ export function UseFor({
 	const { write, refusal } = useWrite(onChanged);
 	return (
 		<>
-			<JobRow title="Image model" detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)} job={options.images}>
+			<JobRow
+				title="Image model"
+				detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)}
+				shown={options.images.selected?.providerId === OFF ? undefined : inUseShown(options.images)}
+				job={options.images}
+			>
 				<Picker
 					updown
 					value={currentId(options.images)}
@@ -330,6 +335,17 @@ function InterruptBySpeaking() {
 	);
 }
 
+/** The same, with the model's id in mono: "OpenAI · gpt-image-2". */
+function inUseShown(job: CapabilityJob): React.ReactNode {
+	const pick = job.selected ?? job.automatic;
+	if (pick === undefined || pick.modelId === undefined) return undefined;
+	return (
+		<>
+			{pick.providerName} · <span className="set-mono">{shortModel(pick.modelId)}</span>
+		</>
+	);
+}
+
 /** What a job runs on now, as its row's second line. */
 function inUse(job: CapabilityJob): string {
 	const pick = job.selected ?? job.automatic;
@@ -366,7 +382,7 @@ export function ListenForPage({ voice, back, where, onChanged }: { voice: unknow
 					back.onBack();
 				}}
 			>
-				<Group title="Words">
+				<Group title="Listen for">
 					<FormRow wide label="Words" htmlFor="listen-for">
 						<input id="listen-for" className="field" spellCheck={false} placeholder="Ophelia, Groq, Kubernetes" aria-label="Words to listen for" value={text} onChange={(event) => setText(event.target.value)} />
 						<span className="set-hint">Names and product words</span>
@@ -391,12 +407,15 @@ export function ListenForPage({ voice, back, where, onChanged }: { voice: unknow
 function JobRow({
 	title,
 	detail,
+	shown,
 	job,
 	ownChoice = false,
 	children,
 }: {
 	title: string;
 	detail: string;
+	/** The line as drawn, when it is more than its words (an id in mono); `detail` stays its words. */
+	shown?: React.ReactNode;
 	job: CapabilityJob;
 	/** The picker offers a choice of its own besides the job's providers (this Mac's recognizer). */
 	ownChoice?: boolean;
@@ -405,7 +424,7 @@ function JobRow({
 	const nothing = job.options.length === 0 && !ownChoice;
 	const line = nothing ? (job.unavailable ?? detail) : detail;
 	return (
-		<Row title={title} detail={line} tone={nothing ? "warn" : undefined}>
+		<Row title={title} detail={nothing || shown === undefined ? line : shown} tip={line} tone={nothing ? "warn" : undefined}>
 			{!nothing && children}
 		</Row>
 	);

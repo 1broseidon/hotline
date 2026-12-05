@@ -302,7 +302,8 @@ function WebSearchGroup({ web, onOpen }: { web: WebSearch; onOpen(provider: stri
 							onOpen={() => onOpen(one.provider)}
 						>
 							{unset ? (
-								<TextKey onClick={() => onOpen(one.provider)}>Set up</TextKey>
+								// Not set up: its page is the one thing to do, said as the row's value.
+								<span className="set-value set-value-slotted">Set up</span>
 							) : (
 								<Switch
 									label={`Search with ${one.name}`}

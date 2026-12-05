@@ -96,8 +96,8 @@ export function BudgetPage({
 					<Value mono>{usd(budget.spentMonthUsd)}</Value>
 				</Row>
 				{budget.lines.map((line) => (
-					<Row key={line.kind} title={LINES[line.kind]} detail={<span className="set-mono">{usd(line.monthUsd)} this month</span>}>
-						<Value mono>{usd(line.dayUsd)} today</Value>
+					<Row key={line.kind} title={LINES[line.kind]}>
+						<Value mono>{`${usd(line.dayUsd)} today · ${usd(line.monthUsd)} month`}</Value>
 					</Row>
 				))}
 			</Group>

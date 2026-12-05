@@ -94,7 +94,7 @@ export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefi
 				<OpenRow
 					title={installed.length === 0 ? "Download a model" : "All models"}
 					detail={desk.models === null ? undefined : "Free to download"}
-					value={desk.models === null ? undefined : count(desk.models.length, "model")}
+					value={desk.models === null ? undefined : `${desk.models.length} available`}
 					onOpen={() => setOpen("models")}
 				/>
 			</Group>

@@ -90,7 +90,9 @@ test("SearXNG is listed with no instance and offers Set up in place of a switch"
 	await show();
 	expect(row("SearXNG").querySelector(".set-row-detail")?.textContent).toBe("Needs its URL");
 	expect(searxngSwitch()).toBeNull();
-	expect(button(row("SearXNG"), "Set up")).toBeDefined();
+	// Not set up, its page is the one thing to do: "Set up" is the row's value, then ›.
+	expect(row("SearXNG").querySelector(".set-value")?.textContent).toBe("Set up");
+	expect(row("SearXNG").querySelectorAll("button:not(.set-split-open), input").length).toBe(0);
 	// A hosted row is its switch and ›; its key is on its page, which has no URL.
 	expect(row("Exa").querySelector(".set-row-detail")?.textContent).toBe("Works without a key");
 	expect(row("Exa").querySelector(".set-end > svg.set-slot")).not.toBeNull();
@@ -100,7 +102,7 @@ test("SearXNG is listed with no instance and offers Set up in place of a switch"
 	expect(container.querySelector("#exa-url")).toBeNull();
 	// On its own page, SearXNG's switch waits for a URL.
 	await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
-	await act(async () => button(row("SearXNG"), "Set up")!.click());
+	await open("SearXNG");
 	const pageSwitch = container.querySelector<HTMLInputElement>('input[role="switch"]')!;
 	expect(pageSwitch.disabled).toBe(true);
 	expect(container.textContent).toContain("Set its URL first");
@@ -108,7 +110,7 @@ test("SearXNG is listed with no instance and offers Set up in place of a switch"
 
 test("Set up saves the URL and an optional key, the key never drawn back, then the switch turns it on", async () => {
 	await show();
-	await act(async () => button(row("SearXNG"), "Set up")!.click());
+	await open("SearXNG");
 	const url = container.querySelector<HTMLInputElement>("#searxng-url")!;
 	const key = container.querySelector<HTMLInputElement>("#searxng-key")!;
 	expect(key.type).toBe("password");
@@ -149,6 +151,6 @@ test("a refused URL keeps the form open with the desk's reason, and a blank one 
 	await settle();
 	expect(sent.at(-1)).toEqual({ cmd: "websearch.set_url", params: { provider: "searxng" } });
 	expect(searxngSwitch()).toBeNull();
-	expect(button(row("SearXNG"), "Set up")).toBeDefined();
+	expect(row("SearXNG").querySelector(".set-value")?.textContent).toBe("Set up");
 });
 

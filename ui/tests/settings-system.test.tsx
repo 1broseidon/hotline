@@ -306,6 +306,18 @@ describe("an update's notes", () => {
 	});
 });
 
+describe("an address phones reach", () => {
+	test("says what kind it is only when its range says so", async () => {
+		const { addressKind } = await import("../src/components/RemoteSection");
+		expect(addressKind("192.168.1.20:9451")).toBe("Local network");
+		expect(addressKind("10.0.0.4")).toBe("Local network");
+		expect(addressKind("172.20.1.1:9451")).toBe("Local network");
+		expect(addressKind("100.64.0.3:9451")).toBe("Tailscale or VPN");
+		expect(addressKind("[fd7a:115c::1]:9451")).toBe("Local network");
+		expect(addressKind("203.0.113.9:9451")).toBeUndefined();
+	});
+});
+
 describe("one way to write a date, a time, a size and a host", () => {
 	test("Dec 4, 6:01 PM, 29.9 MB, linear.app", () => {
 		const now = new Date(2026, 11, 4, 18, 1).getTime();

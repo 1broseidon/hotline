@@ -274,7 +274,10 @@ function SkillPage({
 				</div>
 			</Group>
 			<Group title="Where">
-				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"} detail={<span className="set-mono selectable">{entry.path}</span>} tip={entry.path}>
+				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"}>
+					<span className="set-value selectable" data-mono="" title={entry.path}>
+						{entry.path}
+					</span>
 					{onDisk && <TextKey onClick={() => showPath(entry.path)}>Reveal</TextKey>}
 				</Row>
 			</Group>

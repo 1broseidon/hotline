@@ -93,7 +93,7 @@ test("the switch mutes and unmutes; the source's page says it all and asks once 
 
 	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="hotline repo details"]')!.click());
 	expect(container.querySelector("h2")?.textContent).toBe("hotline repo");
-	expect(container.textContent).toContain("Notes only");
+	expect(container.textContent).toContain("DeliveryNotes");
 	await act(async () => container.querySelector<HTMLButtonElement>(".set-page-foot .set-key")!.click());
 	expect(sent.some((one) => one.cmd === "inbound.remove")).toBe(false);
 	expect(container.querySelector(".set-confirm")?.textContent).toContain("Remove hotline repo?");

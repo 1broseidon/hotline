@@ -15,7 +15,7 @@ import { tagsFor } from "../../useFor";
 import { count, hostOf } from "./format";
 import { Group, type Scope } from "./Group";
 import { type Back, SettingsPage } from "./Page";
-import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey } from "./Rows";
+import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey, Value } from "./Rows";
 
 function byName(a: { name: string }, b: { name: string }) {
 	return a.name.localeCompare(b.name);
@@ -566,11 +566,10 @@ function ProviderPage({
 		>
 			<Group title="Account">
 				<Row
-					glyph={<Glyph state={credential.revoked ? (oauth || custom ? "warn" : "off") : "on"} />}
+					glyph={<Glyph state={credential.revoked ? "off" : "on"} />}
 					title="Connection"
-					detail={state}
-					tone={credential.revoked ? "warn" : undefined}
 				>
+					<Value tone={credential.revoked ? "quiet" : undefined}>{state}</Value>
 					{credential.revoked && (oauth || custom) ? (
 						<PrimaryButton disabled={busy} onClick={onSignIn}>
 							{custom ? "Add again" : "Sign in again"}
@@ -594,8 +593,8 @@ function ProviderPage({
 			{!credential.revoked && (
 				<Group title="Models" count={shownCount} action={tools.length > 0 ? <MoreKey label="Model list" entries={tools} /> : undefined}>
 					<Row
-						title={catalog === null ? (refusal ? "Model list unavailable" : "Reading…") : catalog.length === 0 && providerId === "ollama" ? "No models yet" : "In the picker"}
-						detail={some ? "Only the ones switched on" : "Every model it offers"}
+						title={catalog === null ? (refusal ? "Model list unavailable" : "Reading…") : catalog.length === 0 && providerId === "ollama" ? "No models yet" : "Model picker"}
+						detail={some ? "Only models switched on below" : "Every model it offers"}
 					>
 						<Segmented
 							value={some ? "some" : "all"}

@@ -190,6 +190,10 @@ pub(super) struct RequestSettings {
     pub(super) max_tokens: Option<u64>,
     pub(super) additional_params: Option<Value>,
     pub(super) cache: Option<CacheRetention>,
+    /// The conversation's id, on every round of a turn: the key a provider
+    /// routes its prompt cache by. ChatGPT sends it as `session-id`, and
+    /// without one Rig sends a fresh id per request, which finds no cache.
+    pub(super) cache_key: Option<String>,
 }
 
 impl RequestSettings {
@@ -198,8 +202,15 @@ impl RequestSettings {
             .max_tokens(self.max_tokens)
             .additional_params(self.additional_params.clone())
             .accept_unknown_finish_reasons(true);
-        match self.cache {
+        let request = match self.cache {
             Some(cache) => request.cache(cache),
+            None => request,
+        };
+        match &self.cache_key {
+            Some(key) => {
+                let options = request.options.clone().cache_key(key);
+                request.options(options)
+            }
             None => request,
         }
     }
@@ -417,6 +428,7 @@ pub(super) fn request_settings(
         max_tokens: ceiling,
         additional_params: params,
         cache,
+        cache_key: None,
     })
 }
 

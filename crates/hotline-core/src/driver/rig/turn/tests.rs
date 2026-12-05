@@ -110,6 +110,7 @@ fn fixture() -> (Turn, Template) {
         folders: Vec::new(),
         reach: Reach::Machine,
         history: Arc::new(AsyncMutex::new(vec![Message::user("first request")])),
+        cache_key: String::new(),
         stop: Arc::new(Stop::default()),
         steering: Arc::new(Steering::default()),
         output_dir: std::env::temp_dir(),

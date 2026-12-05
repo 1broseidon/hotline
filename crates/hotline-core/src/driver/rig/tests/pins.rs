@@ -9,7 +9,7 @@ use super::super::build::{RequestSettings, anthropic_model};
 use super::*;
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::IntoResponse;
 use rig::DynModel;
 use rig::operation::Completion;
@@ -64,6 +64,8 @@ fn refusal(status: u16, retry_after: Option<&'static str>, body: &str) -> Answer
 struct Stub {
     url: String,
     requests: mpsc::UnboundedReceiver<(String, Value)>,
+    /// Each request's `session-id` header, in order; empty where none came.
+    sessions: Arc<Mutex<Vec<String>>>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -71,10 +73,15 @@ impl Stub {
     async fn serve(answers: Vec<Answer>) -> Self {
         let (seen, requests) = mpsc::unbounded_channel();
         let answers = Arc::new(Mutex::new(VecDeque::from(answers)));
-        let app = Router::new().fallback(move |uri: Uri, body: Bytes| {
+        let sessions = Arc::new(Mutex::new(Vec::new()));
+        let heard = sessions.clone();
+        let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let seen = seen.clone();
             let answers = answers.clone();
+            let heard = heard.clone();
             async move {
+                let session = headers.get("session-id").and_then(|id| id.to_str().ok());
+                lock(&heard).push(session.unwrap_or_default().to_owned());
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 seen.send((uri.path().to_string(), body)).unwrap();
                 let answer = lock(&answers)
@@ -102,6 +109,7 @@ impl Stub {
         Self {
             url,
             requests,
+            sessions,
             server,
         }
     }
@@ -144,6 +152,7 @@ fn turn_on(
         folders: Vec::new(),
         reach: Reach::Machine,
         history: Arc::new(AsyncMutex::new(history)),
+        cache_key: "conversation-pin".into(),
         stop: Arc::new(Stop::default()),
         steering: Arc::new(turn::Steering::default()),
         output_dir: scratch.join("outputs"),
@@ -178,15 +187,7 @@ async fn run_on(model: &DynModel<Completion>, turn: &Turn) -> (Result<(), Failur
     tools.add_dynamic_tool(note_tool());
     let template = turn::Template {
         tools: tools.tool_definitions(),
-        settings: request_settings(
-            &turn.keys,
-            &turn.model,
-            turn.effort.as_deref(),
-            turn.tier.as_deref(),
-            None,
-            Reuse::Rounds,
-        )
-        .unwrap(),
+        settings: turn.settings(None).unwrap(),
     };
     let (sender, mut receiver) = mpsc::channel(1024);
     let result = turn::run(model, template, &tools, turn, &sender, None).await;
@@ -532,8 +533,8 @@ async fn rig_pin_claude_thinking_goes_back_signed_with_its_call() {
 
 /// OpenAI's reasoning goes back to OpenAI as the item it came as, its id and
 /// encrypted state whole, and the call's id is the one its result answers.
-#[tokio::test]
-async fn rig_pin_openai_reasoning_goes_back_whole_with_its_call() {
+/// A Responses turn of two rounds: reasoning and a `note` call, then a reply.
+fn responses_two_rounds() -> Vec<Answer> {
     let reasoning = json!({"type": "reasoning", "id": "rs_pin",
         "summary": [{"type": "summary_text", "text": "Noting it."}],
         "encrypted_content": "encrypted-state"});
@@ -560,7 +561,42 @@ async fn rig_pin_openai_reasoning_goes_back_whole_with_its_call() {
         );
         events(true, &all)
     };
-    let mut stub = Stub::serve(vec![round(vec![reasoning, call]), round(vec![message])]).await;
+    vec![round(vec![reasoning, call]), round(vec![message])]
+}
+
+/// Every round of a turn carries its conversation's cache key, the same
+/// one: ChatGPT routes its prompt cache by the `session-id` header, and Rig
+/// sends a fresh id per request when the request names no key, so each
+/// round paid for the whole conversation again. OpenAI's own API takes the
+/// key as the body's `prompt_cache_key`.
+#[tokio::test]
+async fn rig_pin_every_round_of_a_turn_carries_the_conversations_cache_key() {
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    let model = openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
+        .with_base_url(&stub.url)
+        .client()
+        .completion("gpt-test")
+        .erase();
+    let body = second_round(&model, "openai-codex", "openai-codex/gpt-test", &mut stub).await;
+    assert_eq!(
+        *lock(&stub.sessions),
+        ["conversation-pin", "conversation-pin"]
+    );
+    assert_eq!(body["prompt_cache_key"], "conversation-pin", "{body}");
+
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    let model = openai::OpenAIConfig::new("test-only-key")
+        .with_base_url(&stub.url)
+        .client()
+        .completion("gpt-test")
+        .erase();
+    let body = second_round(&model, "openai", "openai/gpt-test", &mut stub).await;
+    assert_eq!(body["prompt_cache_key"], "conversation-pin", "{body}");
+}
+
+#[tokio::test]
+async fn rig_pin_openai_reasoning_goes_back_whole_with_its_call() {
+    let mut stub = Stub::serve(responses_two_rounds()).await;
     let model = openai::OpenAIConfig::new("test-only-key")
         .with_base_url(&stub.url)
         .client()

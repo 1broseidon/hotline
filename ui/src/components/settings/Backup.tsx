@@ -276,7 +276,7 @@ function RestoreConfirm({
 				<ListedRow glyph={<Glyph state="warn" label="Starts programs" />} title="Programs it starts" items={summary.programs} more />
 			)}
 			{!summary.madeHere && (
-				<Row glyph={<Glyph state="warn" label="Not made here" />} title="Not made on this desk" detail="Teammates held, without grants" />
+				<Row glyph={<Glyph state="warn" label="Not made here" />} title="Not made on this desk" detail="Held · no secrets or folders" />
 			)}
 			{summary.lostHere.length > 0 && (
 				<ListedRow glyph={<Glyph state="warn" label="Lost" />} title="Lost by restoring" items={summary.lostHere} />

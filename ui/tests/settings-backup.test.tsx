@@ -303,7 +303,7 @@ describe("Settings › Backup", () => {
 		await settle();
 		const warning = row("Not made on this desk")!;
 		expect(warning.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
-		expect(warning.querySelector(".set-row-detail")?.textContent).toBe("Teammates held, without grants");
+		expect(warning.querySelector(".set-row-detail")?.textContent).toBe("Held · no secrets or folders");
 		expect(row("Programs it starts")).toBeUndefined();
 		// The yes is still the person's.
 		await act(async () => button("Restore and restart").click());

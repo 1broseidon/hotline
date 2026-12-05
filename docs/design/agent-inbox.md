@@ -745,7 +745,7 @@ in a stage after text).
   there, and a taken item never expires. A desk that is restarting answers
   `later`, keeps nothing, and the item waits to go again.
 - **The receiving desk** (`Room::receive_linked_item`): the desk the channel
-  proved; refused while "Take messages" is off, for a sender not on the
+  proved; refused while "Allow cross desk communications" is off, for a sender not on the
   roster that desk last published, for a receiver not here, past 48 items
   from that desk held or unread, past five held for one receiver from that
   desk (whatever senders it names), at the pair's brake, or over the local
@@ -876,7 +876,7 @@ in a stage after text).
     gives none. A channel that closes, or a sending desk that does not answer
     a piece within the link's 30 seconds, leaves what was fetched; the fetch
     goes on from there when the channel is back, after a restart too (a
-    let-in item is not carded again). Turning "Take messages" off stops it
+    let-in item is not carded again). Turning "Allow cross desk communications" off stops it
     and lets go of what was fetched, the item staying let in; on again, the
     fetch starts over (a piece is written only onto what its fetch counted,
     so off and on inside one piece starts over too). The person's Stop of

@@ -60,9 +60,9 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 		<SwitchRow
 			key={`${link.deskId}-messages`}
 			kid
-			title="Take messages"
+			title="Allow cross desk communications"
 			detail={link.takesMessages ? undefined : "Turned away · waiting kept"}
-			label={`Take messages from ${link.name}`}
+			label={`Allow cross desk communications with ${link.name}`}
 			checked={link.takesMessages}
 			onChange={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))}
 		/>

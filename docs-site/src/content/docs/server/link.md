@@ -34,10 +34,10 @@ desk is still asked about on the other.
 
 The two teammates' thread is kept on both desks.
 
-## Take messages
+## Allow cross desk communications
 
-Under a linked desk's row in **Settings → Desks**, **Take messages from**
-that desk lets its teammates' messages in. Off, they are turned away; ones
+Under a linked desk's row in **Settings → Desks**, **Allow cross desk communications**
+lets that desk's teammates' messages in. Off, they are turned away; ones
 already waiting stay, and so does every Always.
 
 ## See and end links

@@ -2618,7 +2618,7 @@ it lets a colleague use another's tools.
   refuses it before anything runs; its files are `LinkedItemFile`s, name,
   size and hash and nothing else); its sender is `<the proven desk>/<persona id>`,
   on the roster that desk last published over the open channel; it is
-  refused while the person's "Take messages" switch for that desk is off,
+  refused while the person's "Allow cross desk communications" switch for that desk is off,
   past 48 items from that desk held or unread here, past five held for one
   receiver from that desk whatever senders it names (a desk mints its own
   sender ids, so a cap per sender alone would be none), at the pair's brake,
@@ -2786,7 +2786,7 @@ of 0.51.
   `receive_linked_item` and `take_messages`; `session/inbox/held.rs`
   `consent_decided`; `session/inbox.rs` `change_item` (letting files go) and
   `recover_inbox`.
-- **Revocation:** "Take messages" off stops a fetch and lets go of what was
+- **Revocation:** "Allow cross desk communications" off stops a fetch and lets go of what was
   fetched (the item stays let in, and starts over when on again; a piece is
   written only onto what its fetch counted); the person's Stop of the pair
   drops it, and at the pair's brake nothing more is asked; Revoke of the

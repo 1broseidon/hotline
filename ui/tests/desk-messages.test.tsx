@@ -3,7 +3,7 @@ import type { InboxItem } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 /*
- * Settings › Desks has one switch per link, "Take messages from grizzly",
+ * Settings › Desks has one switch per link, "Allow cross desk communications with grizzly",
  * the brake short of unlinking: off, the desk turns that desk's teammates'
  * messages away and keeps what already waits. And the inbox names a
  * teammate on a linked desk by its desk, and says an item still on its way
@@ -50,7 +50,7 @@ test("a link's switch turns its teammates' messages away and back on", async () 
 	const root = createRoot(container);
 	await act(async () => root.render(<DesksSection onAddDesk={() => {}} />));
 	await act(async () => new Promise((done) => setTimeout(done, 10)));
-	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Take messages from grizzly"]');
+	const box = () => container.querySelector<HTMLInputElement>('input[aria-label="Allow cross desk communications with grizzly"]');
 	expect(box()?.checked).toBe(true);
 	expect(container.textContent).not.toContain("Turned away");
 	await act(async () => box()!.click());

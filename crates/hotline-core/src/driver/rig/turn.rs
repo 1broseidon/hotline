@@ -260,8 +260,8 @@ pub(super) async fn run(
         }
     }
     match result {
-        Ok((reason, tokens, complete)) => {
-            finish(sender, reason, tokens, complete).await;
+        Ok((reason, tokens)) => {
+            finish(sender, reason, tokens).await;
             Ok(())
         }
         Err(error) => Err(error),
@@ -277,7 +277,7 @@ async fn run_inner(
     turn: &Turn,
     sender: &mpsc::Sender<Update>,
     jobs: &mut Jobs,
-) -> Result<(&'static str, Tokens, bool), Failure> {
+) -> Result<(&'static str, Tokens), Failure> {
     let history = turn.history.lock().await.clone();
     // shortcut: guard the opening exchange only, until we can detect cuts in growing histories.
     let check_ollama_prompt = turn
@@ -296,7 +296,6 @@ async fn run_inner(
         check_ollama_prompt,
         job_results: Vec::new(),
         usage: Tokens::default(),
-        usage_complete: true,
         open: None,
         stopped: false,
         answered_calls: false,
@@ -448,7 +447,7 @@ async fn run_inner(
                     },
                 }
             } else if turn.steering.finish_if_empty() {
-                return Ok(("end_turn", activity.usage, activity.usage_complete));
+                return Ok(("end_turn", activity.usage));
             }
         }
     }
@@ -456,7 +455,7 @@ async fn run_inner(
     activity.history.append(&mut activity.job_results);
     *turn.history.lock().await = activity.history;
     if activity.stopped {
-        Ok(("aborted", activity.usage, activity.usage_complete))
+        Ok(("aborted", activity.usage))
     } else {
         Err("This activity reached its model-request limit.".into())
     }
@@ -474,8 +473,10 @@ struct Activity<'a> {
     check_ollama_prompt: bool,
     /// Job results published since history last took them.
     job_results: Vec<Message>,
+    /// What every round that finished reported, summed. A round cut short
+    /// (by a line sent into the turn, a stop, or a broken stream tried
+    /// again) adds nothing: its usage never arrived.
     usage: Tokens,
-    usage_complete: bool,
     open: Option<OpenMessage>,
     stopped: bool,
     /// Whether this activity has already run a tool: a reply that is only a
@@ -559,7 +560,6 @@ impl Activity<'_> {
         let mut stream = match model.stream(round_request(preamble, template, history)) {
             Ok(stream) => stream,
             Err(error) => {
-                self.usage_complete = false;
                 let failure = Failure::provider(error, "request").after_tools(self.answered_calls);
                 return self.retry(failure, revision).await;
             }
@@ -613,7 +613,6 @@ impl Activity<'_> {
             let item = match item {
                 Ok(item) => item,
                 Err(error) => {
-                    self.usage_complete = false;
                     flush(self.sender, &mut self.open).await;
                     let phase = if started { "stream" } else { "request" };
                     let failure = Failure::provider(error, phase).after_tools(self.answered_calls);
@@ -657,7 +656,6 @@ impl Activity<'_> {
             // Dropping the stream cancels the request. What usage arrived of
             // it is not the round's, which the provider never finished
             // reporting, but it says how full the context already is.
-            self.usage_complete = false;
             let arrived = Tokens::of(&stream.partial().usage);
             if arrived.reported {
                 self.context_tokens = arrived.context();
@@ -674,7 +672,6 @@ impl Activity<'_> {
         let response = match stream.finish().await {
             Ok(response) => response,
             Err(error) => {
-                self.usage_complete = false;
                 flush(self.sender, &mut self.open).await;
                 let failure = Failure::provider(error, "stream").after_tools(self.answered_calls);
                 keep_spoken(&mut self.history, &mut spoken, self.turn).await;
@@ -687,7 +684,6 @@ impl Activity<'_> {
         {
             meter.settle(reservation, &reported);
         }
-        self.usage_complete &= reported.reported;
         self.context_tokens = reported.context();
         self.usage += reported;
         if let Some(estimate) = ollama_estimate
@@ -1193,12 +1189,14 @@ async fn model_output(
     }
 }
 
-async fn finish(sender: &mpsc::Sender<Update>, reason: &str, tokens: Tokens, usage_complete: bool) {
+/// The turn's record: what its finished rounds reported, or nothing when
+/// none of them reported anything.
+async fn finish(sender: &mpsc::Sender<Update>, reason: &str, tokens: Tokens) {
     send(
         sender,
         Update::Turn {
             stop_reason: reason.into(),
-            usage: usage_complete.then(|| tokens.token_usage()),
+            usage: tokens.reported.then(|| tokens.token_usage()),
         },
     )
     .await;

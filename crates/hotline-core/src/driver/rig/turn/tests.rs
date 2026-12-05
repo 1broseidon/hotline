@@ -344,7 +344,10 @@ async fn input_interrupts_a_request_before_the_first_stream_exists() {
     while let Some(update) = receiver.recv().await {
         if let Update::Turn { stop_reason, usage } = update {
             assert_eq!(stop_reason, "end_turn");
-            assert!(usage.is_none(), "cancelled request usage is unknown");
+            assert!(
+                usage.is_none(),
+                "the cancelled request counts nothing and the finished one reported nothing"
+            );
             ends += 1;
         }
     }
@@ -633,6 +636,151 @@ fn notices(updates: &[Update]) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// How the middle round of [`usage_across_a_cut_round`] is cut short.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// The person says something while it streams.
+    Steer,
+    /// The stream breaks, and the round is tried again.
+    Break,
+    /// The person stops the turn while it streams.
+    Stop,
+}
+
+/// A turn whose first round runs a tool and reports its usage, whose second
+/// round is cut short mid-stream by `cut`, and, unless it was stopped, whose
+/// third round answers and reports its own. Returns how the turn ended and
+/// the usage its record carried.
+async fn usage_across_a_cut_round(cut: Cut) -> (String, Option<TokenUsage>) {
+    let (turn, request) = fixture();
+    let steering = turn.steering.clone();
+    let stop = turn.stop.clone();
+    let (seen, mut requests) = mpsc::unbounded_channel();
+    let (first, a) = mpsc::channel(8);
+    let (second, b) = mpsc::channel(8);
+    let (third, c) = mpsc::channel(8);
+    let model = scripted(seen, [Some(a), Some(b), Some(c)]);
+    let mut tools = ToolSet::default();
+    tools.add_tool(Nod);
+    let (updates, receiver) = mpsc::channel(256);
+    let task =
+        tokio::spawn(async move { run(&model, request, &tools, &turn, &updates, None).await });
+    receive(&mut requests).await;
+    first
+        .send(Ok(MockStreamEvent::tool_call(
+            "done-once",
+            "react",
+            serde_json::json!({"emoji":"👍"}),
+        )))
+        .await
+        .unwrap();
+    first
+        .send(Ok(MockStreamEvent::FinalResponse(mock_final(
+            Usage::new()
+                .input_tokens(1_000)
+                .output_tokens(50)
+                .total_tokens(1_050)
+                .cached_input_tokens(800),
+        ))))
+        .await
+        .unwrap();
+    drop(first);
+    receive(&mut requests).await;
+    second
+        .send(Ok(MockStreamEvent::Text("still working".into())))
+        .await
+        .unwrap();
+    match cut {
+        Cut::Steer => assert!(steering.admit(Message::user("you can stop now"))),
+        Cut::Break => second
+            .send(Err(ProviderError::ProviderResponse(
+                rig::ProviderResponseError::new(http::StatusCode::SERVICE_UNAVAILABLE, "busy"),
+            )))
+            .await
+            .unwrap(),
+        Cut::Stop => stop.raise(),
+    }
+    if !matches!(cut, Cut::Stop) {
+        receive(&mut requests).await;
+        third
+            .send(Ok(MockStreamEvent::Text("stopped".into())))
+            .await
+            .unwrap();
+        third
+            .send(Ok(MockStreamEvent::FinalResponse(mock_final(
+                Usage::new()
+                    .input_tokens(1_200)
+                    .output_tokens(20)
+                    .total_tokens(1_220)
+                    .cached_input_tokens(1_024),
+            ))))
+            .await
+            .unwrap();
+        drop(third);
+    }
+    task.await.unwrap().unwrap();
+    drop(second);
+    updates_of(receiver)
+        .await
+        .into_iter()
+        .find_map(|update| match update {
+            Update::Turn { stop_reason, usage } => Some((stop_reason, usage)),
+            _ => None,
+        })
+        .expect("the turn ends with its record")
+}
+
+/// The 22-minute turn that recorded no usage: a line the person sent while a
+/// round streamed cut that round, and the turn's record dropped what every
+/// finished round had reported. The cut round counts nothing; the rest add up.
+#[tokio::test]
+async fn a_line_sent_mid_round_keeps_the_usage_of_every_finished_round() {
+    let (reason, usage) = usage_across_a_cut_round(Cut::Steer).await;
+    assert_eq!(reason, "end_turn");
+    assert_eq!(
+        usage,
+        Some(TokenUsage {
+            input_tokens: Some(2_200),
+            output_tokens: Some(70),
+            total_tokens: Some(2_270),
+            cache_read_tokens: Some(1_824),
+            cache_write_tokens: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_round_tried_again_keeps_the_usage_of_every_finished_round() {
+    let (reason, usage) = usage_across_a_cut_round(Cut::Break).await;
+    assert_eq!(reason, "end_turn");
+    assert_eq!(
+        usage,
+        Some(TokenUsage {
+            input_tokens: Some(2_200),
+            output_tokens: Some(70),
+            total_tokens: Some(2_270),
+            cache_read_tokens: Some(1_824),
+            cache_write_tokens: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_turn_keeps_the_usage_of_every_finished_round() {
+    let (reason, usage) = usage_across_a_cut_round(Cut::Stop).await;
+    assert_eq!(reason, "aborted");
+    assert_eq!(
+        usage,
+        Some(TokenUsage {
+            input_tokens: Some(1_000),
+            output_tokens: Some(50),
+            total_tokens: Some(1_050),
+            cache_read_tokens: Some(800),
+            cache_write_tokens: None,
+        })
+    );
 }
 
 /// A reply that is only a reaction: the model calls the tool, hears the

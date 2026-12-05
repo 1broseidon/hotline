@@ -471,7 +471,7 @@ function useScope(): Scope {
  */
 function ServerRemoteNote({ scope, onBack }: { scope: Scope; onBack?: (() => void) | undefined }) {
 	return (
-		<SettingsPage title="Remote" meta="Paired on the server" scope={scope?.desk} docs="server/pair/" onBack={onBack}>
+		<SettingsPage title="Remote" scope={scope?.desk} docs="server/pair/" onBack={onBack}>
 			<Group title="On the server">
 				<Row mono title="hotline pair" detail="Pair a phone" />
 				<Row mono title="hotline devices" detail="List paired devices" />

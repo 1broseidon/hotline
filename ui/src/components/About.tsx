@@ -42,7 +42,7 @@ export function AboutSection({ onBack }: { onBack?: (() => void) | undefined } =
 	const version = appVersion();
 	const dir = dataDirectory();
 	return (
-		<SettingsPage title="About Hotline" meta={version === "" ? undefined : version} onBack={onBack}>
+		<SettingsPage title="About Hotline" onBack={onBack}>
 			<div className="set-block set-about">
 				<HotlineMark className="set-about-mark" width={40} plain />
 				<div className="min-w-0">

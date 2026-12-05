@@ -177,7 +177,7 @@ async function eachScreen(check: (name: string) => void) {
 		await draw(null);
 		await draw(<Settings section={section as (typeof PAGES)[number]} />);
 		// A server's Remote is the note of where it pairs: no page under it.
-		if (container.textContent?.includes("Paired on the server")) continue;
+		if (container.textContent?.includes("hotline pair")) continue;
 		await press(selector, text);
 		check(`${section} › ${sub}`);
 	}

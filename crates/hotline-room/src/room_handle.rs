@@ -80,18 +80,29 @@ pub trait RoomHandle: Send + Sync + 'static {
         Err("This room cannot make images.".into())
     }
 
-    /// This desk's teammates as a linked desk is shown them: the rows
-    /// `list_teammates` gives a local colleague, and nothing more.
-    fn federation_roster_entries(&self) -> Vec<hotline_contract::LinkedTeammate> {
+    /// This desk's teammates as the linked desk `desk_id` is shown them: the
+    /// rows `list_teammates` gives a local colleague, and nothing more; none
+    /// while either side of that link's switch is off.
+    fn federation_roster_entries(&self, _desk_id: &str) -> Vec<hotline_contract::LinkedTeammate> {
         Vec::new()
     }
-    /// A linked desk published its teammates, and what it takes.
+    /// This desk's side of "Allow cross desk communications" with `desk_id`,
+    /// as its roster says it there; none while it says nothing of it.
+    fn link_side(&self, _desk_id: &str) -> Option<hotline_contract::LinkSide> {
+        None
+    }
+    /// A linked desk published its teammates, what it takes and its side.
     fn federation_roster(
         &self,
         _desk_id: &str,
         _teammates: Vec<hotline_contract::LinkedTeammate>,
         _features: Vec<String>,
+        _comms: Option<hotline_contract::LinkSide>,
     ) -> Result<(), String> {
+        Err(NOT_LINKED.into())
+    }
+    /// A linked desk asks for this side of its link's switch to be turned on.
+    fn federation_ask_comms(&self, _desk_id: &str) -> Result<Value, String> {
         Err(NOT_LINKED.into())
     }
     /// A linked desk sent a message for one of this desk's teammates, or the
@@ -109,8 +120,12 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn unlinked(&self, _desk_id: &str) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
-    /// The person's switch for taking items from a linked desk's teammates.
-    async fn take_messages(&self, _desk_id: &str, _on: bool) -> Result<(), String> {
+    /// This desk's side of a link's "Allow cross desk communications".
+    async fn take_messages(&self, _desk_id: &str, _on: bool, _quiet: bool) -> Result<(), String> {
+        Err(NOT_LINKED.into())
+    }
+    /// The person's answer to a linked desk's ask to turn this side on.
+    async fn answer_comms(&self, _desk_id: &str, _allow: bool) -> Result<(), String> {
         Err(NOT_LINKED.into())
     }
 

@@ -4,25 +4,32 @@ import { type DeskAsk, isTeammateAsk, useDeskAsks, useFullSeats, waitingSources 
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { activeDeskId, useDesks } from "../desks";
 import type { TranscriptEvent } from "../generated/contract";
+import { type LinkAsk, useLinkAsks } from "../room";
 import { dmOf } from "../tape";
 import type { RosterEntry } from "../wire";
 import { type Ask, AskCard, askLine, nextLapse, openAsks } from "./transcript/AskCard";
 import { type AskFace, TeammateAskCard } from "./transcript/Asks";
 import { InboxRows, type InboxRowsContext } from "./transcript/InboxLines";
+import { LinkAskCard } from "./LinkAskCard";
 
 /**
  * One thing waiting on the person in the Needs you line: a card of the
- * open conversation, or a teammate's ask from any conversation on any desk
- * the window shows.
+ * open conversation, a teammate's ask from any conversation on any desk
+ * the window shows, or a linked desk's ask of one of those desks.
  */
-type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk });
+type Waiting = { key: string; ts: number } & ({ kind: "card"; ask: Ask } | { kind: "teammate"; ask: DeskAsk } | { kind: "desk"; ask: LinkAsk });
+
+/** A linked desk's ask, as the collapsed line says it. */
+function linkAskLine(ask: LinkAsk): string {
+	return `${ask.name} wants cross desk communications`;
+}
 
 /** How long the keys stay dead under a card that slid into an answered one's place, or that changed under them. */
 export const SLIDE_MS = 600;
 
 /** What a card under the keys says, so a change to it is seen: a teammate's ask gains an ask, or loses one. */
 function contentOf(waiting: Waiting): string {
-	if (waiting.kind === "card") return waiting.key;
+	if (waiting.kind !== "teammate") return waiting.key;
 	const ask = waiting.ask.event.teammateAsk;
 	return `${waiting.ask.event.title}\u0000${ask?.asks ?? 1}\u0000${(ask?.titles ?? []).join("\u0000")}`;
 }
@@ -92,13 +99,17 @@ export function useNeedsYou({
 		[rosters, fullSeats, openDesk, personaId],
 	);
 	const teammates = useDeskAsks(sources);
+	/* A linked desk's ask is a desk's own card, read from each full seat's room as it moves. */
+	const fullDesks = useMemo(() => [...fullSeats], [fullSeats]);
+	const linkAsks = useLinkAsks(fullDesks);
 	const waiting = useMemo<Waiting[]>(
 		() =>
 			[
 				...own.map((ask): Waiting => ({ kind: "card", key: ask.id, ts: ask.ts, ask })),
 				...teammates.map((ask): Waiting => ({ kind: "teammate", key: ask.key, ts: ask.event.ts, ask })),
+				...linkAsks.map((ask): Waiting => ({ kind: "desk", key: ask.key, ts: ask.ts, ask })),
 			].sort((a, b) => a.ts - b.ts),
-		[own, teammates],
+		[own, teammates, linkAsks],
 	);
 
 	/* Which is open is the card, not its place in the list. With nothing left waiting it closes, and does not open by itself for the next one. */
@@ -183,7 +194,9 @@ export function useNeedsYou({
 				{/* Every key under a card that just slid in is dead for a moment, whatever kind of card it
 				    is: disabled as the fieldset makes them, and a press caught before it reaches one. */}
 				<fieldset className="ask-hold" disabled={held} onClickCapture={held ? swallow : undefined}>
-					{shown.kind === "teammate" ? (
+					{shown.kind === "desk" ? (
+						<LinkAskCard key={shown.key} ask={shown.ask} desk={deskTag(shown.ask.deskId)} />
+					) : shown.kind === "teammate" ? (
 						<TeammateAskCard
 							key={shown.key}
 							deskId={shown.ask.deskId}
@@ -217,7 +230,7 @@ export function useNeedsYou({
 								? `${waiting.length} things need you`
 								: shown !== null
 									? "Needs you"
-									: `Needs you · ${first.kind === "teammate" ? askLine(first.ask.event, ownerName) : askLine(first.ask, ownerName)}`,
+									: `Needs you · ${first.kind === "desk" ? linkAskLine(first.ask) : first.kind === "teammate" ? askLine(first.ask.event, ownerName) : askLine(first.ask, ownerName)}`,
 					},
 					sleeping: false as const,
 					open: shown !== null,

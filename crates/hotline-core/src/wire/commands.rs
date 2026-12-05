@@ -259,8 +259,12 @@ pub(crate) async fn run(
             remote(parts)?.unlink(&desk_id).await?;
             Ok(Value::Null)
         }
-        Command::DesksTakeMessages { desk_id, on } => {
-            remote(parts)?.take_messages(&desk_id, on).await?;
+        Command::DesksTakeMessages { desk_id, on, quiet } => {
+            remote(parts)?.take_messages(&desk_id, on, quiet).await?;
+            Ok(Value::Null)
+        }
+        Command::DesksAnswerComms { desk_id, allow } => {
+            remote(parts)?.answer_comms(&desk_id, allow).await?;
             Ok(Value::Null)
         }
         Command::DesksRename { desk_id, name } => {
@@ -268,7 +272,8 @@ pub(crate) async fn run(
         }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
-        | Command::FederationUnlink {} => Err("Only a linked desk sends that.".into()),
+        | Command::FederationUnlink {}
+        | Command::FederationAskComms {} => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.
         Command::AgentAuthStart { .. }
         | Command::AgentAuthPoll { .. }

@@ -1,6 +1,7 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Calendar, CalendarDay, ScheduledJob } from "./generated/contract";
 import { mcpServersFrom, type McpServer } from "./mcp";
+import { shortDeskName } from "./deskLinks";
 import { activeDeskId, wireFor } from "./desks";
 
 /**
@@ -42,6 +43,11 @@ type RoomItem = {
 	endedAt?: number;
 	awaiting?: unknown;
 	fromItem?: unknown;
+	/** On a `desk_link`: the linked desk, its own name, the person's name for it, and when its ask came. */
+	deskId?: string;
+	name?: string;
+	called?: string;
+	askedAt?: number;
 };
 
 /**
@@ -61,11 +67,13 @@ type RoomState = {
 	cookiesRevision: number;
 	/** Identity of the room-wide read cache; unobserved rooms must reload. */
 	readEpoch: { ready: boolean };
+	/** The desk's links (`desk_link`), by id: an ask from one waits on the person where it has `askedAt`. */
+	links: Map<string, RoomItem>;
 };
 
 /** One desk's room, folded. Each desk in the window has its own. */
 function roomOf(connection: ReturnType<typeof wireFor>) {
-	let state: RoomState = { settings: new Map(), jobs: [], modelsRevision: 0, cookiesRevision: 0, readEpoch: { ready: false } };
+	let state: RoomState = { settings: new Map(), jobs: [], modelsRevision: 0, cookiesRevision: 0, readEpoch: { ready: false }, links: new Map() };
 	const listeners = new Set<() => void>();
 	let readers = 0;
 	let unsub: (() => void) | null = null;
@@ -82,7 +90,7 @@ function roomOf(connection: ReturnType<typeof wireFor>) {
 		const unsubscribe = connection.subscribe<RoomItem>("room", {
 			snapshot: (items) => set({
 				settings: takeKind(items, "setting"), jobs: takeJobs(items),
-				readEpoch: { ready: true },
+				readEpoch: { ready: true }, links: takeKind(items, "desk_link"),
 			}),
 			event: (item) => {
 				const next: Partial<RoomState> = {};
@@ -102,6 +110,11 @@ function roomOf(connection: ReturnType<typeof wireFor>) {
 					next.readEpoch = { ready: true };
 				}
 				if (changesModels(item)) next.modelsRevision = state.modelsRevision + 1;
+				if (item.kind === "desk_link" && typeof item.id === "string") {
+					const links = new Map(state.links);
+					links.set(item.id, item);
+					next.links = links;
+				}
 				if (item.kind === "cookie_lend" || item.kind === "cookie_sources" || item.kind === "cookie-imports") {
 					next.cookiesRevision = state.cookiesRevision + 1;
 				}
@@ -282,6 +295,49 @@ function changesModels(item: RoomItem): boolean {
  */
 export function useRoomJobs(): ScheduledJob[] {
 	return useRoom(pickJobs);
+}
+
+/** A linked desk's ask to turn a desk's side of "Allow cross desk communications" on: the desk whose card it is, the asking desk, its name there, and when it asked. */
+export type LinkAsk = { deskId: string; from: string; name: string; ts: number; key: string };
+
+/** The asks a desk's links hold, oldest first: each is that desk's own card, never a teammate's. */
+export function linkAsksOf(deskId: string, links: ReadonlyMap<string, RoomItem>): LinkAsk[] {
+	const asks: LinkAsk[] = [];
+	for (const link of links.values()) {
+		if (link.deleted || typeof link.askedAt !== "number" || typeof link.deskId !== "string") continue;
+		const name = typeof link.called === "string" && link.called !== "" ? link.called : shortDeskName(link.name ?? link.deskId);
+		asks.push({ deskId, from: link.deskId, name, ts: link.askedAt, key: `${deskId}\u0000link-ask:${link.deskId}:${link.askedAt}` });
+	}
+	return asks.sort((a, b) => a.ts - b.ts);
+}
+
+const NO_ASKS: LinkAsk[] = [];
+
+/**
+ * The asks from linked desks waiting on the person, on each of `deskIds`
+ * (the desks this window holds a desk or owner seat on), kept as each
+ * desk's room moves: a push, never a poll.
+ */
+export function useLinkAsks(deskIds: readonly string[]): LinkAsk[] {
+	const wanted = [...new Set(deskIds)].sort().join("\n");
+	const [asks, setAsks] = useState<LinkAsk[]>(NO_ASKS);
+	useEffect(() => {
+		if (wanted === "") {
+			setAsks(NO_ASKS);
+			return;
+		}
+		const rooms = wanted.split("\n").map((deskId) => ({ deskId, room: roomFor(deskId) }));
+		const read = () => {
+			const next = rooms.flatMap(({ deskId, room }) => linkAsksOf(deskId, room.snapshot().links)).sort((a, b) => a.ts - b.ts);
+			setAsks((known) => (known.length === next.length && known.every((one, at) => one.key === next[at]?.key && one.name === next[at]?.name) ? known : next.length === 0 ? NO_ASKS : next));
+		};
+		const stops = rooms.map(({ room }) => room.subscribe(read));
+		read();
+		return () => {
+			for (const stop of stops) stop();
+		};
+	}, [wanted]);
+	return asks;
 }
 
 /** How far away a fire is, in the smallest unit that still reads. */

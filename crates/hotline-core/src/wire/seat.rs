@@ -369,6 +369,7 @@ fn federation_command(command: &Command) -> bool {
         Command::FederationRoster { .. }
             | Command::FederationDeliver { .. }
             | Command::FederationUnlink {}
+            | Command::FederationAskComms {}
     )
 }
 

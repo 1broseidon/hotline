@@ -150,12 +150,15 @@ type Results = {
 	"desks.link_accept": { deskId: string; name: string };
 	"desks.unlink": null;
 	"desks.take_messages": null;
+	/** The person's answer to a linked desk's ask to turn this desk's side on. */
+	"desks.answer_comms": null;
 	/** The link renamed here, as `desks.links` lists it. */
 	"desks.rename": DeskLink;
 	/** Only a linked desk's channel sends these; the window never does. */
 	"federation.roster": null;
 	"federation.deliver": null;
 	"federation.unlink": null;
+	"federation.ask_comms": null;
     "agent.auth.start": { id: string };
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;

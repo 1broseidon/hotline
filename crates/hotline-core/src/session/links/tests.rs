@@ -64,6 +64,9 @@ fn desk_with(
             paused: false,
             called: None,
             whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
         },
     )
     .unwrap();
@@ -109,27 +112,79 @@ fn pump_saying(
     to_id: &str,
     features: &[&str],
 ) -> (u64, tokio::task::JoinHandle<()>) {
+    pump_recorded(from, to, from_id, to_id, features, Crossed::default())
+}
+
+/// What crossed one direction of a channel, frame by frame, as words:
+/// `roster <teammates> <side>`, `deliver <kind>`, `ask_comms`, `unlink`.
+type Crossed = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// [`pump_saying`], each frame `from` sent written down in `crossed`.
+fn pump_recorded(
+    from: &Arc<Room>,
+    to: &Arc<Room>,
+    from_id: &str,
+    to_id: &str,
+    features: &[&str],
+    crossed: Crossed,
+) -> (u64, tokio::task::JoinHandle<()>) {
     let features: Vec<String> = features.iter().map(ToString::to_string).collect();
-    let mut published = from.federation_roster_entries();
-    to.federation_roster(from_id, published.clone(), features.clone())
+    // What `from` publishes to `to_id`'s desk: its teammates and its side of
+    // the switch, said only by a desk that speaks it.
+    let speaks = features.iter().any(|said| said == linked::COMMS);
+    let hello = move |from: &Room, to_id: &str| {
+        (
+            from.federation_roster_entries(to_id),
+            from.link_side(to_id).filter(|_| speaks),
+        )
+    };
+    let mut published = hello(from, to_id);
+    let said = |crossed: &Crossed,
+                now: &(Vec<LinkedTeammate>, Option<crate::contract::LinkSide>)| {
+        crossed
+            .lock()
+            .unwrap()
+            .push(format!("roster {} {:?}", now.0.len(), now.1));
+    };
+    said(&crossed, &published);
+    to.federation_roster(from_id, published.0.clone(), features.clone(), published.1)
         .unwrap();
     let (calls, mut waiting) = mpsc::channel::<linked::Call>(32);
     let generation = from.links.opened(to_id, calls);
+    let nudge = from.links.nudger(to_id);
     let to = to.clone();
     let sender = Arc::downgrade(from);
     let from_id = from_id.to_string();
+    let to_id = to_id.to_string();
     let task = tokio::spawn(async move {
-        while let Some(call) = waiting.recv().await {
+        loop {
             // As the real channel does (`remote/link.rs`): the roster goes
-            // again ahead of a call when it has changed.
+            // again ahead of a call when it has changed, and at once when
+            // this side's switch moved.
+            let call = tokio::select! {
+                call = waiting.recv() => call,
+                () = nudge.notified() => None,
+            };
             if let Some(now) = sender
                 .upgrade()
-                .map(|from| from.federation_roster_entries())
+                .map(|from| hello(&from, &to_id))
                 .filter(|now| *now != published)
             {
-                let _ = to.federation_roster(&from_id, now.clone(), features.clone());
+                said(&crossed, &now);
+                let _ = to.federation_roster(&from_id, now.0.clone(), features.clone(), now.1);
                 published = now;
             }
+            let Some(call) = call else {
+                if waiting.is_closed() && waiting.is_empty() {
+                    return;
+                }
+                continue;
+            };
+            let kind = call.params["delivery"]["kind"].as_str().unwrap_or_default();
+            crossed.lock().unwrap().push(match call.cmd {
+                "federation.deliver" => format!("deliver {kind}"),
+                other => other.trim_start_matches("federation.").to_string(),
+            });
             let answer = match call.cmd {
                 "federation.deliver" => {
                     // What the real handler does: a frame it cannot read is
@@ -140,6 +195,7 @@ fn pump_saying(
                     }
                 }
                 "federation.unlink" => to.unlinked(&from_id).await.map(|()| Value::Null),
+                "federation.ask_comms" => to.federation_ask_comms(&from_id),
                 other => panic!("nothing sends {other} here"),
             };
             let _ = call.answer.send(answer.map_err(linked::CallError::Refused));
@@ -306,7 +362,7 @@ async fn a_linked_desk_is_sent_roster_rows_and_nothing_else() {
         server_ids: Vec::new(),
     };
     crate::room::append_persona(&grizzly.log, &lou).unwrap();
-    let published = serde_json::to_value(grizzly.federation_roster_entries()).unwrap();
+    let published = serde_json::to_value(grizzly.federation_roster_entries(LAPTOP)).unwrap();
     for row in published.as_array().unwrap() {
         let mut fields: Vec<&str> = row
             .as_object()
@@ -391,7 +447,7 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
     let room = Room::with_agents(log, Arc::new(DeskKeys), Fake::new(answers()));
     let stream = StreamId::Tape("lou".into());
     let working_on = |room: &Room| {
-        room.federation_roster_entries()
+        room.federation_roster_entries(GRIZZLY)
             .into_iter()
             .find(|row| row.persona_id == "lou")
             .unwrap()
@@ -446,5 +502,6 @@ async fn the_roster_of_a_working_teammate_reads_its_growing_tape_whole_at_most_o
     );
 }
 
+mod comms;
 mod files;
 mod inbox;

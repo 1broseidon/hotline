@@ -56,8 +56,9 @@ fn pump_watching(
     laptop
         .federation_roster(
             GRIZZLY,
-            grizzly.federation_roster_entries(),
+            grizzly.federation_roster_entries(LAPTOP),
             linked::FEATURES.iter().map(ToString::to_string).collect(),
+            Some(crate::contract::LinkSide::On),
         )
         .unwrap();
     let (calls, mut waiting) = mpsc::channel::<linked::Call>(32);
@@ -679,7 +680,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     let id = only_item(&grizzly).id;
     assert_eq!(held_under(&grizzly, &id), Some(vec!["0".into()]));
 
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
     assert_eq!(
         held_under(&grizzly, &id),
         None,
@@ -698,7 +699,7 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     assert_eq!(received(&grizzly, "lou"), []);
 
     gate.add_permits(10);
-    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
     until("Lou has it", || !only_item(&grizzly).held).await;
     assert_eq!(fetches.asked()[2].at, 0, "on again, it starts over");
     assert_eq!(
@@ -722,6 +723,55 @@ async fn pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched() {
     assert_eq!(item.outcome, Some(InboxOutcome::Dropped));
     assert_eq!(held_under(&grizzly, &id), None);
     assert_eq!(received(&grizzly, "lou"), []);
+}
+
+/// The desk serving the files turns its side of "Allow cross desk
+/// communications" off mid-fetch: the piece in flight is refused there as
+/// off, which pauses the fetch rather than failing it; what was fetched is
+/// kept, nothing more is asked while that side is off, and on again the
+/// fetch goes on from where it was and lands the item.
+#[tokio::test]
+async fn the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on() {
+    let (laptop, grizzly) = pair("files-serving-off");
+    grizzly.allow_sender("lou", CLEM_THERE).unwrap();
+    let fetches = Arc::new(Fetches::default());
+    let _channel = open_watching(&laptop, &grizzly, &fetches);
+    let gate = fetches.gate(1);
+    let logs = big();
+    let files = [a_file("serving-off", &logs)];
+    send_files(&laptop, "Logs", &files).await;
+    until("the second piece is asked", || fetches.asked().len() == 2).await;
+    let id = only_item(&grizzly).id;
+
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    until("grizzly heard the laptop is off", || {
+        grizzly.links.theirs(LAPTOP) == Some(crate::contract::LinkSide::Off)
+    })
+    .await;
+    gate.add_permits(10);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    grizzly.forward_to(LAPTOP);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(fetches.asked().len(), 2, "nothing more is asked while off");
+    let item = only_item(&grizzly);
+    assert!(item.fetching && item.held && item.state != InboxState::Closed);
+    assert_eq!(
+        held_under(&grizzly, &id),
+        Some(vec!["0".into()]),
+        "what was fetched is kept"
+    );
+
+    laptop.take_messages(GRIZZLY, true, true).await.unwrap();
+    until("Lou has it", || !only_item(&grizzly).held).await;
+    assert_eq!(
+        fetches.asked()[2].at,
+        u64::from(CHUNK_BYTES),
+        "it goes on from where it was"
+    );
+    assert_eq!(
+        received(&grizzly, "lou"),
+        [(Path::new("clementine@laptop-desk").join(&files[0]), logs)]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1166,8 +1216,8 @@ async fn off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item() 
     send_files(&laptop, "Logs", &files).await;
     until("the second piece is asked", || fetches.asked().len() == 2).await;
 
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
-    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
     gate.add_permits(10);
     until("it ends one way or the other", || {
         let item = only_item(&grizzly);
@@ -1471,11 +1521,11 @@ async fn the_door_the_switch_and_the_unlink_never_wait_on_a_fetch_in_flight() {
             .expect("the door is free while a piece is in flight")
             .unwrap();
     assert_eq!(answered["delivery"], "in");
-    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, false))
+    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, false, false))
         .await
         .expect("off waits on no fetch")
         .unwrap();
-    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, true))
+    tokio::time::timeout(PROMPTLY, grizzly.take_messages(LAPTOP, true, false))
         .await
         .expect("on waits on no fetch")
         .unwrap();
@@ -1515,6 +1565,9 @@ async fn a_fetch_in_flight_at_an_unlink_lands_nothing_even_after_a_relink() {
             paused: false,
             called: None,
             whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
         },
     )
     .unwrap();
@@ -1561,8 +1614,9 @@ async fn an_answer_with_files_naming_an_item_still_waiting_here_meets_the_card_a
     laptop
         .federation_roster(
             GRIZZLY,
-            grizzly.federation_roster_entries(),
+            grizzly.federation_roster_entries(LAPTOP),
             linked::FEATURES.iter().map(ToString::to_string).collect(),
+            Some(crate::contract::LinkSide::On),
         )
         .unwrap();
     let frame = json!({"kind": "item", "id": "m3-answer", "fromPersonaId": "lou",
@@ -1680,8 +1734,9 @@ async fn a_send_made_while_an_unlink_waits_for_the_policy_lock_is_closed_by_the_
     grizzly
         .federation_roster(
             LAPTOP,
-            laptop.federation_roster_entries(),
+            laptop.federation_roster_entries(GRIZZLY),
             linked::FEATURES.iter().map(ToString::to_string).collect(),
+            Some(crate::contract::LinkSide::On),
         )
         .unwrap();
     let policy = grizzly.policy_update_lock();

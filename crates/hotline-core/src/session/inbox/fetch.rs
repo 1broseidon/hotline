@@ -296,10 +296,7 @@ impl Room {
                     at: have,
                     len,
                 });
-                let answer = self
-                    .links
-                    .call(desk_id, "federation.deliver", json!({ "delivery": asked }))
-                    .await;
+                let answer = self.deliver_over(desk_id, &asked).await;
                 let piece = match answer {
                     Ok(answer) => serde_json::from_value::<LinkedChunk>(answer)
                         .ok()
@@ -308,6 +305,12 @@ impl Room {
                             "the other desk sent a piece this desk could not read.",
                         ))?,
                     Err(CallError::Offline) => return Err(Stopped::Offline),
+                    // Either side's switch is off: what was fetched is kept,
+                    // and the fetch goes on from it once both are on.
+                    Err(CallError::Off) => return Err(Stopped::NotNow),
+                    Err(CallError::Refused(why)) if why == linked::COMMS_OFF => {
+                        return Err(Stopped::NotNow);
+                    }
                     Err(CallError::Refused(why)) => {
                         eprintln!("[link] {desk_id} refused a piece of item {far_id}: {why}");
                         return Err(Stopped::Failed("the other desk no longer gives them."));

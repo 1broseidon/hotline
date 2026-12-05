@@ -1560,8 +1560,24 @@ after it arrived there it expires, and its receipt closes the copy here; this
 desk closes it only after five days with no word. The relay and any server
 hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
 later receipts), which this desk words itself. Each link has a switch on each
-desk, "Allow cross desk communications": off refuses items from that desk at the door, takes
-its cards down and keeps what is held and every Always. An item's files are
+desk, "Allow cross desk communications" (George, 2026-12-04: "It essentially
+disables external comms on the desk it's off on"). Off on a desk, that desk
+sends the other nothing over the link (no item, answer, receipt, request
+result, piece of a file, or roster of its teammates) and takes nothing from
+it: every delivery is refused at the door, its teammates are listed `off`
+and offered to nobody, its cards come down, and what is held and every
+Always stay. What this desk had not yet delivered there closes, saying so,
+so nothing goes unexpectedly when the switch is on again; what already
+crossed waits, and receipts and fetches go once both sides are on. Each
+desk says its side in the roster that opens every channel, so the other
+desk sends it nothing while it is off either. The one thing an off side
+takes is the other desk's ask: turning a side on asks the other desk, whose
+person answers a card there (Allow turns that side on; Deny keeps it off,
+and that desk is not asked again for a day). A window that holds an owner
+seat on both desks sets both sides from one switch and asks nobody. A desk
+held after a restore says no side and keeps its own holds, whatever the
+switch says ([agent-inbox.md](design/agent-inbox.md#across-a-link-051), The
+switch). An item's files are
 named, never carried: the desk it went to fetches them from the sending desk
 a piece at a time once its person lets the item in, holds them to its own
 caps and their hashes, and receives them under names it makes plain itself

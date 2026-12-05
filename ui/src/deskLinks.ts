@@ -73,6 +73,56 @@ async function readDeskLinks(): Promise<void> {
 	} catch {
 		// Reconnecting, or a core from before links: nothing new to say.
 	}
+	if (sideListeners.size > 0) await readOtherSides();
+}
+
+/*
+ * The other side of each link to a desk this window also holds an owner seat
+ * on (a server paired as owner, "Connected, as owner"): that desk's own
+ * switch for this computer's desk, as that desk says it, by its desk id.
+ * Asked for only while Settings › Desks shows the links.
+ */
+let sides: Readonly<Record<string, boolean>> = {};
+const sideListeners = new Set<() => void>();
+
+/** Whether this window may set a linked desk's side itself: it holds an owner seat there, open now. */
+export function ownsDesk(deskId: string): boolean {
+	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(FULL_SEAT);
+}
+
+/** What only a desk or owner seat is granted in its hello (`wire/seat.rs`): a companion's seat lacks it. */
+const FULL_SEAT = "agentSwitch";
+
+async function readOtherSides(): Promise<void> {
+	const next: Record<string, boolean> = {};
+	for (const link of links) {
+		if (!ownsDesk(link.deskId)) continue;
+		try {
+			const theirs = await wireFor(link.deskId).command("desks.links", {});
+			const row = theirs.find((one) => one.deskId === link.thisDeskId);
+			if (row !== undefined) next[link.deskId] = row.takesMessages;
+		} catch {
+			// Out of reach this moment: the row says only this side.
+		}
+	}
+	if (JSON.stringify(next) === JSON.stringify(sides)) return;
+	sides = next;
+	for (const listener of sideListeners) listener();
+}
+
+/**
+ * Each owned linked desk's own side of its link with this computer's desk,
+ * by desk id: present only where this window can set both sides.
+ */
+export function useOwnedSides(): Readonly<Record<string, boolean>> {
+	return useSyncExternalStore(
+		(listener) => {
+			sideListeners.add(listener);
+			void readOtherSides();
+			return () => sideListeners.delete(listener);
+		},
+		() => sides,
+	);
 }
 
 function subscribe(listener: () => void) {
@@ -118,15 +168,67 @@ export async function unlinkDesk(deskId: string): Promise<void> {
 }
 
 /**
- * The person's switch for a link: whether this computer's desk takes the
- * other desk's teammates' messages. Off turns each one away and keeps what
- * waits; on again, it applies.
+ * This computer's desk's side of a link's "Allow cross desk communications".
+ * Off sends that desk nothing and takes nothing from it, and keeps what is
+ * held; on again, it applies, and the desk asks the other to turn its side
+ * on too.
  */
 export async function takeMessages(deskId: string, on: boolean): Promise<void> {
 	const wire = local();
 	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
 	await wire.command("desks.take_messages", { deskId, on });
 	await readDeskLinks();
+}
+
+/**
+ * Both sides of a link at once, from a window that holds an owner seat on
+ * the other desk too: that desk's side over the owner seat there, under its
+ * own check, then this one; neither asks the other, since the person set
+ * both.
+ */
+export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	await wireFor(link.deskId).command("desks.take_messages", { deskId: link.thisDeskId, on, quiet: true });
+	await wire.command("desks.take_messages", { deskId: link.deskId, on, quiet: true });
+	await readDeskLinks();
+	await readOtherSides();
+}
+
+/** The person's answer to a linked desk's ask, on the desk whose card it is: Allow turns its side on. */
+export async function answerComms(onDesk: string, deskId: string, allow: boolean): Promise<void> {
+	await wireFor(onDesk).command("desks.answer_comms", { deskId, allow });
+	if (onDesk === LOCAL_DESK) await readDeskLinks();
+}
+
+/** What a link's switch row says and does. */
+export type LinkComms = {
+	/** The switch means both sides: this window can set the other's too. */
+	both: boolean;
+	checked: boolean;
+	/** Where it stands, in at most five words, when that is not plain on. */
+	detail?: string;
+	/** The other desk's ask waits on the person here. */
+	needsYou: boolean;
+};
+
+/**
+ * A link's switch, from this desk's side, the other desk's as it said it,
+ * and, where this window holds an owner seat there, that desk's own side
+ * (`theirs`). `here` names this computer.
+ */
+export function linkComms(link: DeskLink, theirs: boolean | undefined, here: string): LinkComms {
+	const mine = link.takesMessages;
+	if (theirs !== undefined) {
+		const detail = mine && theirs ? undefined : !mine && !theirs ? "Off on both desks" : mine ? `Off on ${link.name}` : `Off on ${here}`;
+		return { both: true, checked: mine && theirs, needsYou: false, ...(detail === undefined ? {} : { detail }) };
+	}
+	const said = (detail: string | undefined, needsYou = false): LinkComms => ({ both: false, checked: mine, needsYou, ...(detail === undefined ? {} : { detail }) });
+	if (!mine) return link.asked ? said(`${link.name} is asking`, true) : said("Nothing in or out");
+	if (link.asking || link.theirSide === "asked") return said(`Waiting on ${link.name}`);
+	if (link.theirSide === "declined") return said(`${link.name} declined`);
+	if (link.theirSide === "off") return said(`Off on ${link.name}`);
+	return said(undefined);
 }
 
 /**

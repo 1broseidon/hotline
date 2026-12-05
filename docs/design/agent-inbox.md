@@ -876,10 +876,14 @@ in a stage after text).
     gives none. A channel that closes, or a sending desk that does not answer
     a piece within the link's 30 seconds, leaves what was fetched; the fetch
     goes on from there when the channel is back, after a restart too (a
-    let-in item is not carded again). Turning "Allow cross desk communications" off stops it
+    let-in item is not carded again). Turning "Allow cross desk communications" off here stops it
     and lets go of what was fetched, the item staying let in; on again, the
     fetch starts over (a piece is written only onto what its fetch counted,
-    so off and on inside one piece starts over too). The person's Stop of
+    so off and on inside one piece starts over too). The sending desk
+    turning its side off pauses it instead: its refusal of a piece says off
+    (`linked::COMMS_OFF`), which is no failure, so what was fetched is kept,
+    nothing more is asked while that side is off, and on again the fetch
+    goes on from where it was. The person's Stop of
     the two teammates drops it in the person's words, as it drops one held
     for the card, and at the pair's brake a fetch asks nothing more until
     they say to keep going. An item an Always let in (not the card's yes)
@@ -923,9 +927,89 @@ in a stage after text).
     word: no released desk speaks `inbox` without files, and a stage 1
     build refuses an item that names files whole (`files` is beyond its
     allow-list), which the sender hears as that desk refusing it.
+- **The switch: Allow cross desk communications** (`links/comms.rs`;
+  George, 2026-12-04: "it should block in/out if it's off. It essentially
+  disables external comms on the desk it's off on"). Each desk keeps its
+  own side of each link (`paused` on the link's record), and says it in
+  the roster that opens every channel and whenever it moves (`comms`: `on`,
+  `off`, `asked`, `declined`; under the `comms` feature word).
+  - *Off sends nothing.* Every delivery this desk sends goes through one
+    door, `Room::deliver_over`, which sends none while either side is off:
+    an item (a `send`, an answer, the result of work), a receipt, a piece
+    of a file asked for, the result of a request from before the inbox.
+    The roster it publishes there names nobody. A teammate's `send` to a
+    teammate there is refused before anything is kept, in words a teammate
+    and a person both read: "Lou is on grizzly. Cross desk communications
+    with grizzly are off on this desk. Nothing was sent." (or, the other
+    side off, "grizzly has cross desk communications with this desk turned
+    off."). `list_teammates` lists that desk's teammates by the names they
+    last had, `state: off`, with that sentence as their activity: listed,
+    as a desk out of reach lists its teammates, and offered to nobody. The
+    window's rail is unchanged: it lists a server's teammates over the
+    person's own owner seat there, which the switch does not touch.
+  - *Off takes nothing.* Every delivery from that desk is refused at the
+    door with `linked::COMMS_OFF`; an item with its `paused` code, which an
+    older desk reads (one it sent again whose answer was lost is still
+    answered as it stands, so the two desks never disagree about whether it
+    arrived). Its roster is read for its side and its feature words alone:
+    no teammate of it is kept, and no name written down.
+  - *In flight.* Turning a side off closes each item this desk had not yet
+    delivered there ("Cross desk communications with grizzly were turned
+    off on this desk before it was delivered.", or "grizzly turned cross
+    desk communications with this desk off before it was delivered." when
+    this desk hears the other side went off), as an unlink closes them, and
+    an answer or result so closed leaves what it answers owing `closed`
+    there; so nothing goes unexpectedly when the switch is on again. What
+    already crossed stays where it is: an item held for the person's card
+    here keeps its place and its card comes down until on again; one held or
+    in on the other desk waits there. Receipts owed either way wait, kept,
+    and go once both sides are on (a receipt refused as off by a switch that
+    moved before this desk heard is still owed). A fetch here stops and
+    lets go of what it fetched (above); one from a desk whose side went off
+    pauses and keeps it. A result owed to a request from before the inbox
+    waits as for a link down. Every clock still runs: an item's three days,
+    and the five-day backstop, close what waits too long, as ever.
+  - *The ask.* Turning this side on (from off, by the person) asks the
+    other desk to turn its side on too, unless that side is on already or
+    the window sets both (`quiet`): `asking` on the record until the other
+    desk answers, sent on the link's own task as soon as the channel is up
+    and that desk says it speaks `comms`. `federation.ask_comms` carries
+    nothing: the asker is the desk the channel proved. On the asked desk it
+    raises the person's card ("grizzly wants cross desk communications",
+    Allow / Deny) only when its side is off, the asker's own roster said
+    its side is on, no ask from that desk is open, and its person has not
+    said no in the last day; any other ask is answered with its side as it
+    stands and changes nothing. The card is the desk's own notice, kept as
+    `askedAt` on the link's record (the room stream the window already
+    reads): no teammate hears of it, no turn starts, no model sees it.
+    Allow turns that side on (`desks.answer_comms`); Deny keeps it off and
+    keeps `declinedAt`, and that desk's asks are answered `declined` for a
+    day. Turning a side on by its switch is a yes too, and takes the card
+    down. Turning a side off asks nobody. The asking desk shows "Waiting on
+    grizzly", then "grizzly declined", or both sides on.
+  - *Both sides from one window.* A window that holds an owner seat on the
+    other desk (a server paired as owner) shows one switch for both sides:
+    on only when both are, "Off on grizzly" or "Off on this Mac" when they
+    differ, and one press brings them level, setting that desk's side over
+    the owner seat there (under that desk's own seat check) and then this
+    one, neither asking the other. `DeskLink.thisDeskId` is how the window
+    finds this desk's link in the other desk's list.
+  - *Older desks.* A desk without `comms` says no side and is never asked:
+    this desk's side off still sends it nothing and refuses what it sends
+    (its items meet the `paused` code it reads; a receipt it sends is
+    refused, it counts it told, and the copy here closes at the backstop).
+    It cannot read `federation.ask_comms` and refuses it before anything
+    runs, and leaves `comms` out of a roster. Its own switch, which turns
+    only items in away, holds at its own door.
+  - *Held wins.* A desk held after a restore says no side (so the other
+    desk keeps sending it items, which it answers `later`, as before),
+    answers an ask "not now" with no card (the asking desk asks again at
+    its next pass), and refuses the rest as held, whatever its switch says.
+    Let go, its switch applies.
 - **Not yet.** "Always, for anyone on this desk"; seen and taken receipts;
   mid-turn notices for linked items; mail held by a server desk for two
-  laptops.
+  laptops; the phone answering a linked desk's ask (the wire takes the
+  owner phone's answer; its app does not show the card yet).
 
 ## Not in 0.50
 - **Inbound sources** stay on their aside path (`inbound.rs`, `inbound_aside`),

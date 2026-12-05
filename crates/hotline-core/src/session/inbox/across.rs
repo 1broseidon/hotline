@@ -39,11 +39,12 @@
 
 use super::{Origin, Room, Sending, kept, lock, moved, now_ms, title_of};
 use crate::contract::{
-    InboxCrossing, InboxItem, InboxNotice, InboxOutcome, InboxState, InboxWants, LinkedAnswer,
-    LinkedDelivery, LinkedFate, LinkedItem, LinkedLanded, LinkedReceipt, LinkedRefusal, Persona,
-    ThreadId,
+    InboxCrossing, InboxItem, InboxNotice, InboxOutcome, InboxState, InboxWants, LinkSide,
+    LinkedAnswer, LinkedDelivery, LinkedFate, LinkedItem, LinkedLanded, LinkedReceipt,
+    LinkedRefusal, Persona, ThreadId,
 };
-use crate::linked::{self, CallError};
+use crate::linked::{self, CallError, Record};
+use crate::session::links::{Shut, comms_off_words};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -145,15 +146,24 @@ impl Room {
     // -----------------------------------------------------------------
 
     /// Whether a teammate here may send `target`, a teammate on a linked
-    /// desk, an item: its desk is still linked, and has not said it does
-    /// not take them. While the channel is down nobody knows; the item
-    /// waits, and is closed with why if that desk turns out not to.
+    /// desk, an item: its desk is still linked, neither side has "Allow
+    /// cross desk communications" off, and it has not said it does not take
+    /// them. While the channel is down nobody knows; the item waits, and is
+    /// closed with why if that desk turns out not to.
     pub(super) fn reaches_linked(&self, target: &Persona) -> Result<(), String> {
         let (desk_id, _) =
             linked::split(&target.id).ok_or("That teammate is not on a linked desk.")?;
         let record = linked::record(&self.log, desk_id).ok_or(
             "That teammate's desk is not linked with this one any more. Nothing was sent.",
         )?;
+        if let Some(shut) = self.shut_by(&record) {
+            return Err(format!(
+                "{} is on {}. {} Nothing was sent.",
+                target.name,
+                record.shown(),
+                comms_off_words(shut, &record.shown())
+            ));
+        }
         if self.links.takes(desk_id, linked::INBOX) == Some(false) {
             return Err(format!(
                 "{} is on {}, whose Hotline is older and takes no items from teammates on other desks. Nothing was sent.",
@@ -174,6 +184,10 @@ impl Room {
                 self.name_of(&item.to)
             ));
         }
+        // Kept even while either side's switch is off: a `send` was refused
+        // before this (`reaches_linked`), and an answer or a result made
+        // here meanwhile is closed by the next pass (`close_unsent`), which
+        // leaves what it answers owing `closed` there.
         item.crossing = Some(InboxCrossing::Waiting);
         Ok(())
     }
@@ -238,6 +252,10 @@ impl Room {
     /// takes nothing: the outbox and the items fetching are the file's
     /// (`session/restored.rs`). The inbox clock forwards every open link at
     /// its first look once the person lets go.
+    /// While either side of "Allow cross desk communications" is off it
+    /// sends nothing but this desk's ask for the other side to be turned on
+    /// (`links/comms.rs`): what was waiting to go closes, and receipts and
+    /// fetches wait, kept, until both sides are on.
     async fn forward_pass(self: &Arc<Self>, desk_id: &str) {
         if self.closing() || self.held_after_restore() {
             return;
@@ -245,9 +263,22 @@ impl Room {
         let Some(record) = linked::record(&self.log, desk_id) else {
             return;
         };
+        if record.paused {
+            self.close_unsent(&record, Shut::Here);
+            return;
+        }
         let Some(takes) = self.links.takes(desk_id, linked::INBOX) else {
             return;
         };
+        if !self.ask_if_owed(&record).await {
+            return;
+        }
+        if let Some(shut) = self.comms_shut(desk_id) {
+            if let Some(record) = linked::record(&self.log, desk_id) {
+                self.close_unsent(&record, shut);
+            }
+            return;
+        }
         let waiting = self.outbox(desk_id).into_iter().filter(|item| {
             item.crossing == Some(InboxCrossing::Waiting) && item.state != InboxState::Closed
         });
@@ -272,15 +303,7 @@ impl Room {
                 continue;
             }
             let delivery = LinkedDelivery::Item(self.wire_item(&item));
-            match self
-                .links
-                .call(
-                    desk_id,
-                    "federation.deliver",
-                    json!({ "delivery": delivery }),
-                )
-                .await
-            {
+            match self.deliver_over(desk_id, &delivery).await {
                 Ok(said) => {
                     let said =
                         serde_json::from_value::<LinkedAnswer>(said).unwrap_or(LinkedAnswer {
@@ -292,7 +315,8 @@ impl Room {
                     }
                     self.crossed(&item, &said, &record.shown());
                 }
-                Err(CallError::Offline) => return,
+                // Either side's switch went off meanwhile: the next pass closes it.
+                Err(CallError::Offline | CallError::Off) => return,
                 Err(CallError::Refused(why)) => {
                     eprintln!("[link] {desk_id} refused item {}: {why}", item.id);
                     let refused = LinkedAnswer {
@@ -323,26 +347,45 @@ impl Room {
                     id: item.far_id.clone().unwrap_or_default(),
                     fate,
                 });
-                match self
-                    .links
-                    .call(
-                        desk_id,
-                        "federation.deliver",
-                        json!({ "delivery": receipt }),
-                    )
-                    .await
-                {
+                match self.deliver_over(desk_id, &receipt).await {
+                    // Turned away by a switch that went off before this desk
+                    // heard: still owed, and sent once both sides are on.
+                    Err(CallError::Refused(why)) if why == linked::COMMS_OFF => return false,
                     Ok(_) | Err(CallError::Refused(_)) => {
                         self.change_item(&persona, &item.id, |kept| {
                             kept.far_told = Some(fate);
                             true
                         });
                     }
-                    Err(CallError::Offline) => return false,
+                    Err(CallError::Offline | CallError::Off) => return false,
                 }
             }
         }
         true
+    }
+
+    /// Either side's "Allow cross desk communications" is off: each item this
+    /// desk's teammates sent `record`'s desk that has not been delivered
+    /// there closes, saying so, as a link's end closes them, so nothing goes
+    /// unexpectedly once the switch is on again. What was delivered already
+    /// waits on that desk, and what it answers is told when both are on.
+    pub(in crate::session) fn close_unsent(&self, record: &Record, shut: Shut) {
+        let desk = record.shown();
+        let why = match shut {
+            Shut::Here => format!(
+                "Cross desk communications with {desk} were turned off on this desk before it was delivered."
+            ),
+            Shut::There => format!(
+                "{desk} turned cross desk communications with this desk off before it was delivered."
+            ),
+        };
+        for item in self.outbox(&record.desk_id) {
+            if item.crossing != Some(InboxCrossing::Waiting) || item.state == InboxState::Closed {
+                continue;
+            }
+            self.close_item(&item.to, &item.id, InboxOutcome::Dropped, Some(why.clone()));
+            self.answer_refused(&item);
+        }
     }
 
     /// An item kept here as it crosses: its allow-list and nothing else.
@@ -1015,31 +1058,54 @@ impl Room {
     // The person's switch, and the link's end
     // -----------------------------------------------------------------
 
-    /// Turns taking items from `desk_id`'s teammates off or on. Off takes
-    /// their cards down; what is held stays held, and every Always stays. On
-    /// wakes what is held, so its cards are back at once, and starts again
-    /// each fetch of an item let in here. Off also stops those fetches and
-    /// lets go of what was fetched. An item at the door is settled before
-    /// the switch moves, so none checked before it lands after it; the door
-    /// is held only while the record is written, never while anything is
-    /// fetched or let go of.
-    pub(crate) async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
+    /// Turns this desk's side of "Allow cross desk communications" with
+    /// `desk_id` off or on. Off takes that desk's teammates' cards down;
+    /// what is held stays held, and every Always stays; it stops each fetch
+    /// of an item let in here and lets go of what was fetched; and what this
+    /// desk had not yet delivered there closes. On wakes what is held, so
+    /// its cards are back at once, starts each fetch again, and, unless
+    /// `quiet` or that side is on already, asks that desk to turn its side
+    /// on too (`links/comms.rs`). On also settles an ask from that desk:
+    /// the person said yes by turning it on. An item at the door is settled
+    /// before the switch moves, so none checked before it lands after it;
+    /// the door is held only while the record is written, never while
+    /// anything is fetched or let go of.
+    pub(crate) async fn take_messages(
+        &self,
+        desk_id: &str,
+        on: bool,
+        quiet: bool,
+    ) -> Result<(), String> {
+        let theirs_on = self.links.theirs(desk_id) == Some(LinkSide::On);
         {
             let _door = self.linked_door.lock().await;
             linked::update(&self.log, desk_id, |record| {
-                let changed = record.paused == on;
+                let before = record.clone();
+                if on && record.paused {
+                    record.asking = !quiet && !theirs_on;
+                }
+                if on {
+                    record.asked_at = None;
+                    record.declined_at = None;
+                } else {
+                    record.asking = false;
+                }
                 record.paused = !on;
-                changed
+                *record != before
             })?;
         }
+        self.links.nudge(desk_id);
         if on {
             self.linked_wake.notify_waiters();
-            if let Some(room) = self.this() {
-                room.forward_to(desk_id);
-            }
         } else {
             self.settle_desk_collaboration(desk_id);
             self.stop_fetches(desk_id);
+            if let Some(record) = linked::record(&self.log, desk_id) {
+                self.close_unsent(&record, Shut::Here);
+            }
+        }
+        if let Some(room) = self.this() {
+            room.forward_to(desk_id);
         }
         Ok(())
     }

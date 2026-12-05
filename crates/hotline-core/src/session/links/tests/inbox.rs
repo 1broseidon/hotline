@@ -108,7 +108,7 @@ async fn an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_a
     let (laptop, grizzly) = pair("door");
     let channel = Channel::open(&laptop, &grizzly);
 
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
     let answer = deliver(&grizzly, LAPTOP, wire("p1", "clementine", "Paused"))
         .await
         .unwrap();
@@ -116,7 +116,7 @@ async fn an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_a
         (landed(&answer), answer["why"].as_str()),
         ("refused", Some("paused"))
     );
-    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
 
     let answer = deliver(&grizzly, LAPTOP, wire("u1", "mallory", "Who"))
         .await
@@ -163,6 +163,9 @@ async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_
             paused: false,
             called: None,
             whole: false,
+            asked_at: None,
+            declined_at: None,
+            asking: false,
         },
     )
     .unwrap();
@@ -178,6 +181,7 @@ async fn an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_
                 ..Default::default()
             }],
             vec!["inbox".into()],
+            None,
         )
         .unwrap();
     let _channel = Channel::open(&laptop, &grizzly);
@@ -532,8 +536,8 @@ async fn always_holds_through_an_agent_switch_and_a_pause_and_unlink_leaves_none
     assert_eq!(cards(&grizzly, "lou").len(), 0);
 
     let granted = footing(&grizzly);
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
-    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
     assert_eq!(
         footing(&grizzly),
         granted,
@@ -715,7 +719,7 @@ async fn an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_des
     assert_eq!(lous(&grizzly).len(), 1);
     // Sent again once the person has turned messages off: still the item
     // that is here, never a refusal the sending desk would close it on.
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
     let paused = deliver(&grizzly, LAPTOP, frame).await.unwrap();
     assert_eq!(paused, first);
     assert_eq!(lous(&grizzly).len(), 1);
@@ -768,7 +772,7 @@ async fn turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raise
         .await
         .unwrap();
     until("the card", || cards(&grizzly, "lou").len() == 1).await;
-    grizzly.take_messages(LAPTOP, false).await.unwrap();
+    grizzly.take_messages(LAPTOP, false, false).await.unwrap();
     assert_eq!(cards(&grizzly, "lou").len(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(
@@ -779,7 +783,7 @@ async fn turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raise
     let held = lous(&grizzly).remove(0);
     assert!(held.held && held.state != InboxState::Closed);
     assert!(grizzly.paused_link(LAPTOP));
-    grizzly.take_messages(LAPTOP, true).await.unwrap();
+    grizzly.take_messages(LAPTOP, true, false).await.unwrap();
     until("the card again", || cards(&grizzly, "lou").len() == 1).await;
 }
 
@@ -1627,9 +1631,11 @@ async fn a_long_result_of_linked_work_is_cut_to_cross_and_closes_the_work_there(
     );
 }
 
-/// A result of linked work the asking desk's door refuses (here, the person
-/// there has turned messages off) closes the work there by a receipt, so it
-/// is not left open for ever with no result and no word.
+/// A result of linked work the asking desk will not take (here, the person
+/// there turned cross desk communications off) is never sent: it closes on
+/// the working desk, saying why, and the work there is owed `closed`, which
+/// goes once both sides are on again and closes it, so it is not left open
+/// for ever with no result and no word. Nothing crosses while it is off.
 #[tokio::test]
 async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there() {
     let (laptop, grizzly) = pair("refused-result");
@@ -1644,7 +1650,11 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
     .await
     .unwrap();
     until("in", || lous(&grizzly).len() == 1).await;
-    laptop.take_messages(GRIZZLY, false).await.unwrap();
+    laptop.take_messages(GRIZZLY, false, false).await.unwrap();
+    until("grizzly heard the laptop's side is off", || {
+        grizzly.links.theirs(LAPTOP) == Some(crate::contract::LinkSide::Off)
+    })
+    .await;
     let taken = lous(&grizzly).remove(0);
     tool(
         &grizzly,
@@ -1654,13 +1664,25 @@ async fn a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_ther
     )
     .await
     .unwrap();
-    until("the result was refused", || {
+    until("the result was closed unsent", || {
         kept::of(&grizzly.log, CLEM_THERE)
             .iter()
             .any(|reply| reply.state == InboxState::Closed)
     })
     .await;
+    let result = kept::of(&grizzly.log, CLEM_THERE).remove(0);
+    assert_eq!(
+        result.reason.as_deref(),
+        Some("laptop turned cross desk communications with this desk off before it was delivered.")
+    );
+    assert_eq!(result.crossing, Some(InboxCrossing::Waiting), "never sent");
     assert_eq!(lous(&grizzly)[0].outcome, Some(InboxOutcome::Done));
+    // The laptop hears nothing while its side is off: its copy stays open.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_ne!(sent_there(&laptop)[0].state, InboxState::Closed);
+    assert_eq!(lous(&grizzly)[0].far_told, Some(LinkedFate::In));
+
+    laptop.take_messages(GRIZZLY, true, true).await.unwrap();
     until("the laptop's item is closed", || {
         sent_there(&laptop)[0].state == InboxState::Closed
     })
@@ -2000,13 +2022,13 @@ async fn a_held_desk_shows_no_teammate_and_takes_nothing_from_a_linked_desk_unti
     until("it is held on grizzly", || lous(&grizzly).len() == 1).await;
     let sent = sent_there(&laptop).remove(0);
     assert!(
-        !laptop.federation_roster_entries().is_empty(),
+        !laptop.federation_roster_entries(GRIZZLY).is_empty(),
         "its teammates are shown"
     );
 
     crate::backup::hold(laptop.log.root(), "theirs.hotlinebackup").unwrap();
     assert!(
-        laptop.federation_roster_entries().is_empty(),
+        laptop.federation_roster_entries(GRIZZLY).is_empty(),
         "nobody shown"
     );
     let to_clem = |id: &str, title: &str| {
@@ -2032,7 +2054,7 @@ async fn a_held_desk_shows_no_teammate_and_takes_nothing_from_a_linked_desk_unti
 
     laptop.let_them_work().await.unwrap();
     assert!(
-        !laptop.federation_roster_entries().is_empty(),
+        !laptop.federation_roster_entries(GRIZZLY).is_empty(),
         "its teammates are shown"
     );
     let answer = deliver(&laptop, GRIZZLY, to_clem("h2", "After"))

@@ -236,7 +236,8 @@ fn what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out() {
         roster,
         Command::FederationRoster {
             teammates: Vec::new(),
-            features: Vec::new()
+            features: Vec::new(),
+            comms: None,
         }
     );
     assert_eq!(
@@ -299,6 +300,61 @@ mod desk_0502 {
 
     /// The words 0.50.2 keeps of a roster's `features`.
     pub const FEATURES: &[&str] = &["asides"];
+
+    /// The commands 0.50.2 reads from a linked desk, as it reads them.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "cmd", content = "params", rename_all_fields = "camelCase")]
+    pub enum Command {
+        #[serde(rename = "federation.roster")]
+        Roster {
+            teammates: Vec<serde_json::Value>,
+            #[serde(default)]
+            features: Vec<String>,
+        },
+        #[serde(rename = "federation.unlink")]
+        Unlink {},
+    }
+}
+
+/// "Allow cross desk communications" (0.51) and a 0.50.2 desk: the side this
+/// build says in its roster is a field that desk leaves out, its roster
+/// reads here as saying no side, and the ask is a command that desk cannot
+/// read, so its handler refuses the frame before anything runs (this build
+/// never sends it one: it asks only a desk whose roster says `comms`).
+#[test]
+fn an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask() {
+    let roster = serde_json::to_value(Command::FederationRoster {
+        teammates: Vec::new(),
+        features: vec!["asides".into(), "inbox".into(), "comms".into()],
+        comms: Some(LinkSide::Off),
+    })
+    .unwrap();
+    assert_eq!(roster["params"]["comms"], "off");
+    let read: desk_0502::Command = serde_json::from_value(roster).unwrap();
+    assert!(matches!(
+        read,
+        desk_0502::Command::Roster { teammates, features } if teammates.is_empty() && features.len() == 3
+    ));
+    let goodbye: desk_0502::Command =
+        serde_json::from_value(serde_json::to_value(Command::FederationUnlink {}).unwrap())
+            .unwrap();
+    assert!(matches!(goodbye, desk_0502::Command::Unlink {}));
+    let ask = serde_json::to_value(Command::FederationAskComms {}).unwrap();
+    assert_eq!(ask, json!({"cmd": "federation.ask_comms", "params": {}}));
+    let error = serde_json::from_value::<desk_0502::Command>(ask).unwrap_err();
+    assert!(error.to_string().contains("unknown variant"), "{error}");
+
+    let theirs: Command = serde_json::from_value(
+        json!({"cmd": "federation.roster", "params": {"teammates": [], "features": ["asides"]}}),
+    )
+    .unwrap();
+    assert!(matches!(
+        theirs,
+        Command::FederationRoster { comms: None, .. }
+    ));
+    let answer: CommsAnswer = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(answer.side, None, "an empty answer is not now");
+    assert!(serde_json::from_value::<CommsAnswer>(json!({"side": "on", "note": "x"})).is_err());
 }
 
 /// A 0.50.2 desk linked with this build cannot read an item or a receipt,

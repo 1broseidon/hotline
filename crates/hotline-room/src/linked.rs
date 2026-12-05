@@ -14,7 +14,7 @@
 //! and gone when the link is, plus the last names it had, kept on the record
 //! so a message can be addressed and queued while the other desk is away.
 
-use hotline_contract::{Capabilities, LinkedTeammate, Profile, WorkingOn};
+use hotline_contract::{Capabilities, LinkSide, LinkedTeammate, Profile, WorkingOn};
 pub use hotline_contract::{DeskLink, DeskLinkState};
 use hotline_store::log::{Log, StreamId};
 // The grammar of a node-qualified id is pure strings, so it lives in `paths`
@@ -35,9 +35,19 @@ const TEAMMATES_MAX: usize = 200;
 
 /// What of the link's traffic this desk takes beyond requests and their
 /// answers, said in the roster that opens every channel: `asides`, the
-/// `aside` delivery, and `inbox`, the `item` and `receipt` deliveries. A
-/// desk older than a word says nothing of it, and is sent none of it.
-pub const FEATURES: &[&str] = &["asides", INBOX];
+/// `aside` delivery; `inbox`, the `item` and `receipt` deliveries; and
+/// `comms`, its side of "Allow cross desk communications" in every roster and
+/// the `federation.ask_comms` ask. A desk older than a word says nothing of
+/// it, and is sent none of it.
+pub const FEATURES: &[&str] = &["asides", INBOX, COMMS];
+
+/// The feature a desk speaks "Allow cross desk communications" under (0.51).
+pub const COMMS: &str = "comms";
+
+/// What a desk whose side of "Allow cross desk communications" is off
+/// answers every frame it does not take, word for word, so the desk that
+/// sent it knows the refusal for a pause and not a failure.
+pub const COMMS_OFF: &str = "Cross desk communications with this desk are off.";
 
 /// The one feature asides cross a link under.
 pub const ASIDES: &str = "asides";
@@ -79,9 +89,44 @@ pub struct Record {
     /// another link here goes by too ([`records`] works it out; never kept).
     #[serde(skip)]
     pub whole: bool,
+    /// When the other desk asked for this side to be turned on, while its
+    /// card waits on the person here: one open ask per link, however often
+    /// it asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
+    /// When the person here last said no to the other desk's ask: it is not
+    /// asked again for [`ASK_AGAIN_AFTER_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declined_at: Option<i64>,
+    /// The person here turned this side on, and the ask for the other side
+    /// is still to be sent or answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asking: bool,
 }
 
+/// How long a desk whose person said no to a linked desk's ask answers that
+/// desk's asks with the no, raising no card: a day.
+pub const ASK_AGAIN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
+
 impl Record {
+    /// This desk's side of the link's switch, as it tells the other desk:
+    /// on, or off with whether an ask from that desk waits here or was
+    /// declined within the day (`now`).
+    pub fn side(&self, now: i64) -> LinkSide {
+        if !self.paused {
+            LinkSide::On
+        } else if self.asked_at.is_some() {
+            LinkSide::Asked
+        } else if self
+            .declined_at
+            .is_some_and(|at| now - at < ASK_AGAIN_AFTER_MS)
+        {
+            LinkSide::Declined
+        } else {
+            LinkSide::Off
+        }
+    }
+
     /// What this desk calls the other one wherever it names it: the
     /// person's name for it, else its own name, a host name cut to its
     /// first label ("s223265" for "s223265.example.net") unless another
@@ -389,6 +434,9 @@ pub enum CallError {
     Offline,
     /// The other desk answered, and said no.
     Refused(String),
+    /// Nothing was sent: "Allow cross desk communications" is off on this
+    /// side, or the other desk said its side is.
+    Off,
 }
 
 /// One command for the other desk, and where its answer goes.
@@ -420,6 +468,12 @@ struct Peer {
     /// What the other desk said it takes, in the roster that opened the
     /// channel that is open now.
     features: Vec<String>,
+    /// The other desk's side of "Allow cross desk communications", as it
+    /// last said it; kept while the channel is down, never across a restart.
+    comms: Option<LinkSide>,
+    /// Wakes this link's open channel to publish this desk's roster now,
+    /// when this side's switch moved.
+    nudge: std::sync::Arc<tokio::sync::Notify>,
     error: Option<String>,
     /// When its teammates' names were last written to the link's record.
     names_saved: Option<std::time::Instant>,
@@ -595,11 +649,52 @@ impl Links {
             .spend(std::time::Instant::now())
     }
 
-    pub fn set_roster(&self, desk_id: &str, roster: Vec<LinkedTeammate>, features: Vec<String>) {
+    /// What the other desk published: its teammates, what it takes, and its
+    /// side of the switch when it says one. Answers whether its side moved.
+    pub fn set_roster(
+        &self,
+        desk_id: &str,
+        roster: Vec<LinkedTeammate>,
+        features: Vec<String>,
+        comms: Option<LinkSide>,
+    ) -> bool {
         let mut peers = self.peers();
         let peer = peers.entry(desk_id.to_string()).or_default();
         peer.roster = Some(roster);
         peer.features = features;
+        let moved = peer.comms != comms;
+        peer.comms = comms;
+        moved
+    }
+
+    /// The other desk's side of the switch, as it last said it.
+    pub fn theirs(&self, desk_id: &str) -> Option<LinkSide> {
+        self.peers().get(desk_id)?.comms
+    }
+
+    /// Takes the other desk's side as an answer to this desk's ask said it,
+    /// until its next roster says it again.
+    pub fn heard_side(&self, desk_id: &str, side: LinkSide) {
+        if let Some(peer) = self.peers().get_mut(desk_id) {
+            peer.comms = Some(side);
+        }
+    }
+
+    /// What wakes this link's channel to publish this desk's roster now.
+    pub fn nudger(&self, desk_id: &str) -> std::sync::Arc<tokio::sync::Notify> {
+        self.peers()
+            .entry(desk_id.to_string())
+            .or_default()
+            .nudge
+            .clone()
+    }
+
+    /// This side's switch moved: the open channel publishes now rather than
+    /// at its next look.
+    pub fn nudge(&self, desk_id: &str) {
+        if let Some(peer) = self.peers().get(desk_id) {
+            peer.nudge.notify_one();
+        }
     }
 
     /// Whether the other desk takes `feature`, as the roster that opened
@@ -736,6 +831,9 @@ mod tests {
                 paused: false,
                 called: None,
                 whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
             },
         )
         .unwrap();
@@ -780,6 +878,9 @@ mod tests {
                 paused: false,
                 called: None,
                 whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
             },
         )
         .unwrap();
@@ -863,6 +964,9 @@ mod tests {
                 paused: false,
                 called: None,
                 whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
             },
         )
         .unwrap();

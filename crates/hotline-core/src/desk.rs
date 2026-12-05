@@ -475,8 +475,12 @@ impl RoomHandle for Desk {
         .await)
     }
 
-    fn federation_roster_entries(&self) -> Vec<crate::contract::LinkedTeammate> {
-        self.room.federation_roster_entries()
+    fn federation_roster_entries(&self, desk_id: &str) -> Vec<crate::contract::LinkedTeammate> {
+        self.room.federation_roster_entries(desk_id)
+    }
+
+    fn link_side(&self, desk_id: &str) -> Option<crate::contract::LinkSide> {
+        self.room.link_side(desk_id)
     }
 
     fn federation_roster(
@@ -484,8 +488,14 @@ impl RoomHandle for Desk {
         desk_id: &str,
         teammates: Vec<crate::contract::LinkedTeammate>,
         features: Vec<String>,
+        comms: Option<crate::contract::LinkSide>,
     ) -> Result<(), String> {
-        self.room.federation_roster(desk_id, teammates, features)
+        self.room
+            .federation_roster(desk_id, teammates, features, comms)
+    }
+
+    fn federation_ask_comms(&self, desk_id: &str) -> Result<serde_json::Value, String> {
+        self.room.federation_ask_comms(desk_id)
     }
 
     async fn federation_deliver(
@@ -500,8 +510,12 @@ impl RoomHandle for Desk {
         self.room.unlinked(desk_id).await
     }
 
-    async fn take_messages(&self, desk_id: &str, on: bool) -> Result<(), String> {
-        self.room.take_messages(desk_id, on).await
+    async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
+        self.room.take_messages(desk_id, on, quiet).await
+    }
+
+    async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
+        self.room.answer_comms(desk_id, allow).await
     }
 
     async fn agent_auth_start(

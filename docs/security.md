@@ -2605,8 +2605,8 @@ it lets a colleague use another's tools.
   Noise payload, and under the existing admission limits; any other key gets
   the authenticated refusal. Every frame on the channel is answered by
   `wire::federation` under `Seat::Link`, through `Seat::permits`: a ping and
-  `federation.roster`, `federation.deliver` and `federation.unlink`, for the
-  desk the channel proved; every other command and every subscription is
+  `federation.roster`, `federation.deliver`, `federation.unlink` and
+  `federation.ask_comms`, for the desk the channel proved; every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
   command. A published roster is cut to `LinkedTeammate`'s fields
   (`linked::plausible`), and its `features` to the words this desk knows. A
@@ -2653,9 +2653,11 @@ it lets a colleague use another's tools.
   made again meanwhile can never meet an old grant
   (`an_unlink_forgets_the_grants_before_the_record_goes_with_the_door_held`). Every item in flight with that desk closes on this desk: kept
   here waiting for it, held for its cards, unread, later or taken.
-  `desks.take_messages` off is the brake short of unlinking: items from that
-  desk are refused at the door, its cards come down and are not raised
-  again, and what is held and every Always stay until it is on again.
+  `desks.take_messages` off is the brake short of unlinking, in both
+  directions ([Allow cross desk communications](#allow-cross-desk-communications-051)):
+  nothing goes to that desk and everything from it is refused at the door,
+  its cards come down and are not raised again, and what is held and every
+  Always stay until it is on again.
 - **Tests:** `wire/tests.rs`
   `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`;
   `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`,
@@ -2689,6 +2691,150 @@ it lets a colleague use another's tools.
   item expires at its three days. Ending the link stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too.
+
+## Allow cross desk communications (0.51)
+
+Each desk's own side of each link's switch (George, 2026-12-04: "it should
+block in/out if it's off. It essentially disables external comms on the desk
+it's off on"). Design: `docs/design/agent-inbox.md`, Across a link, The
+switch.
+
+- **Default and old records:** on. A link record from before the switch has
+  no `paused` and is on; one with `paused` from the incoming-only switch
+  (0.50.x) is now off both ways. `askedAt`, `declinedAt` and `asking` are
+  absent on every older record, and an older build reading a newer record
+  leaves them out.
+- **Grant source:** `desks.take_messages` and `desks.answer_comms`, from the
+  desk itself or an owner seat (`Seat::permits`); a companion phone and a
+  linked desk are refused before anything runs. Each desk's side is set
+  only on that desk: a window that sets both sides does so over the owner
+  seat it already holds on the other desk, under that desk's own check, and
+  a linked desk can never set this desk's side; it can only ask, and the
+  person here answers.
+- **What off guarantees, out:** every delivery this desk sends over a link
+  passes `Room::deliver_over` (`session/links/comms.rs`), which returns
+  `CallError::Off` without sending while either side is off. The roster it
+  publishes there (`Room::federation_roster_entries`) names nobody. A
+  teammate's `send` there is refused in `reaches_linked` before anything is
+  kept. What the off side still sends over the channel: its roster frame
+  with no teammate in it, its `features` and its side (one word); answers
+  to the other desk's frames, which are refusals with a code and no content
+  of this desk's; a ping; the link's end; and, from a side that is on, the
+  ask. The audit, path by path:
+
+| What would cross | Where it is sent | Off here | Off there (as it said) | Test |
+| --- | --- | --- | --- | --- |
+| A new item (`send`) | `session/inbox/across.rs` `forward_pass` via `deliver_over` | refused before it is kept; one waiting closes | refused before it is kept; one waiting closes as this desk hears | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `an_item_waiting_to_go_closes_when_either_side_turns_off_and_never_goes_after`, `their_side_off_refuses_a_send_in_words_that_say_whose_switch_it_is` |
+| An answer or the result of work, as an item | `session/inbox/across.rs` `forward_pass` via `deliver_over` | kept, then closed unsent; what it answers owes `closed` | the same | `session/links/tests/inbox.rs` `a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there` |
+| A receipt | `session/inbox/across.rs` `send_receipts` via `deliver_over` | kept owed; sent once both are on | kept owed; one refused as off stays owed | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed` |
+| The result of a request from before the inbox | `session/links.rs` `return_linked` via `deliver_over` | waits, saved, as for a link down | the same | `session/links/tests/comms.rs` `a_result_owed_waits_while_off_as_for_a_link_down` |
+| A piece of a file (asking for one) | `session/inbox/fetch.rs` `fetch_one` via `deliver_over` | stopped, what came let go of | paused, what came kept | `session/links/tests/files.rs` `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`, `the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on` |
+| A piece of a file (serving one) | `session/inbox/fetch.rs` `serve_chunk`, behind `federation_deliver` | refused, `COMMS_OFF` | not asked | `wire/tests/linked.rs` `a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler` |
+| The roster of its teammates | `remote/link.rs` `session` via `federation_roster_entries` | names nobody | names nobody | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `their_side_off_refuses_a_send_in_words_that_say_whose_switch_it_is` |
+| Every kind at the one door out | `session/links/comms.rs` `deliver_over` | `CallError::Off` for item, receipt, fetch, result | the same | `session/links/tests/comms.rs` `the_one_door_out_sends_no_kind_of_delivery_while_either_side_is_off` |
+| Re-sends after a reconnect, a pass, the clock | `session/inbox/across.rs` `forward_pass`, `session/inbox/clock.rs` | nothing but the empty roster | nothing but the empty roster and the ask | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `turning_on_asks_the_other_desk_and_allow_there_brings_both_sides_on` |
+
+- **What off guarantees, in:** `Room::federation_deliver` refuses every
+  delivery from that desk with `linked::COMMS_OFF` while this side is off,
+  and an item meets its `paused` code at the item's door (which an older
+  desk reads). A roster from that desk is read for its `features` (cut to
+  the words this desk knows) and its side alone: no teammate of it is kept,
+  no name written down, and `list_teammates` lists the names it last had,
+  `off`, offered to nobody
+  (`off_refuses_every_delivery_and_reads_no_teammate_from_the_roster`). The
+  one exception at the item's door, kept on purpose: an item that desk sent
+  again whose answer was lost is answered as it stands, so the two desks
+  never disagree about whether it arrived; it changes nothing here.
+- **The deliberate hole, and its bounds:** a side that is off still takes
+  `federation.ask_comms`, or no desk could ever ask for the switch to be
+  turned on, and George's "the other desk shows a card to allow" could not
+  be built. It is bounded so it carries nothing and costs nothing:
+  - it is a command of the link seat only, from the desk the channel's
+    Noise key proved, under an existing link record; a stranger is refused
+    (`a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler`);
+  - its `params` must be absent or exactly `{}`: a note, a name, a file or
+    any other field refuses the frame, and the card names the asking desk
+    only as this desk already names it (the person's name for it, else its
+    own name from the link record), never anything the frame says;
+  - it raises at most one card per link at a time: an ask while one is open
+    writes nothing and answers `asked`; after Deny, asks are answered
+    `declined` for a day with no card and no write; an ask from a desk whose
+    own last roster did not say `on` raises none; an ask while this side is
+    on answers `on` and changes nothing
+    (`one_open_ask_per_link_a_no_holds_for_a_day_and_only_an_on_side_may_ask`);
+  - the card is the desk's own notice: `askedAt` on the link's record in the
+    room stream, which the window and an owner seat read. No teammate's tape
+    holds it, no turn starts, no model reads it, and it is answered only by
+    `desks.answer_comms` from the desk or an owner seat
+    (`only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers`);
+  - it rides the link's frame budget like every frame (200 at once, 20 a
+    second), and costs the asked desk one read of the room stream each.
+- **Threat cases (for Shield).** A hostile linked desk, with its own key and
+  an existing link, and this desk's side off:
+  - *can* make this desk's person see one card, "<name> wants cross desk
+    communications", once; again only after Deny plus a day, or after the
+    person here turned the side on and off again themselves;
+  - *cannot* put words, a link, a file or a teammate's name on that card;
+    cannot raise a second card while one is open, or any card while this
+    side is on; cannot answer or pre-answer the card (no federation command
+    does), nor set this desk's side; cannot wake a teammate or reach a
+    model through it; cannot get anything delivered, a receipt read, a piece
+    served, or its roster's teammates read while the side is off; cannot
+    learn more than this desk's side (one of four words), which this desk
+    tells it so it stops sending;
+  - *can* lie about its own side: saying `on` when it is not only lets it
+    ask (bounded above) and makes this desk send it what it would send a
+    desk whose side is on, which its own door then decides on, exactly as
+    before the switch; saying `off` only stops this desk sending to it.
+  - A companion phone cannot set a side or answer an ask on any desk; an
+    owner seat can, on the desk it is seated on, which is the person's own
+    authority there.
+- **In flight:** turning a side off closes what this desk had not yet
+  delivered there, saying why, so nothing goes unexpectedly when it is on
+  again; an answer or result so closed leaves what it answers owing
+  `closed`. What already crossed stays: held items keep their place and
+  their cards come down until on again (`a_held_item_is_kept_through_off_and_its_card_comes_back_on`);
+  receipts owed either way wait and go once both are on; a fetch here stops
+  and lets go, one from a desk turned off pauses and keeps what came. Every
+  clock still runs.
+- **Held wins:** a desk held after a restore says no side, answers an item
+  `later` and an ask "not now" with no card, refuses the rest as held, and
+  publishes nobody, whatever its switch says; let go, the switch applies
+  (`held_after_a_restore_wins_over_the_switch_and_the_switch_applies_once_let_go`).
+- **Older desks (0.50.x):** a desk that does not say `comms` says no side,
+  which shuts nothing by its silence, and is never asked. This desk's side
+  off still sends it nothing and refuses what it sends: its items meet the
+  `paused` code it reads; a receipt it sends is refused and counted told
+  there, and the copy here closes at its backstop. It cannot read
+  `federation.ask_comms` (a parse failure, refused before anything runs) and
+  leaves `comms` out of a roster it reads
+  (`hotline-contract` `an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask`;
+  `an_older_desk_is_never_asked_and_off_still_holds_on_this_side`). Its own
+  switch turns only items in away, at its own door.
+- **Enforcement points:** `session/links/comms.rs` (`shut_by`,
+  `deliver_over`, `federation_ask_comms`, `answer_comms`, `ask_if_owed`);
+  `session/links.rs` (`federation_roster_entries`, `federation_roster`,
+  `federation_deliver`, `linked_teammates`); `session/inbox/across.rs`
+  (`reaches_linked`, `forward_pass`, `send_receipts`, `close_unsent`,
+  `take_messages`); `session/inbox/fetch.rs` `fetch_one`; `wire/socket.rs`
+  `federation` (the empty ask); `wire/seat.rs` (`Seat::permits`).
+- **Revocation:** the switch is itself the revocation: off takes effect on
+  the next frame either way, and on again restores what was kept. Unlink
+  ends the link and every ask with it.
+- **Tests:** `session/links/tests/comms.rs`, `wire/tests/linked.rs`
+  (`only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers`,
+  `a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler`),
+  `session/links/tests/files.rs`
+  `the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on`,
+  `hotline-contract` `an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask`,
+  and the window's `ui/tests/link-comms.test.tsx`.
+- **Residual risk:** one card per link per day after a no is still a card a
+  hostile linked desk can raise, and its name is whatever the link record
+  holds (the person can rename it). A receipt an older desk sends while
+  this side is off is lost there, so the copy here waits for its backstop.
+  The ask's state on the asking desk (`asking`) is kept on its record, so a
+  desk that restarts asks again once; the asked desk coalesces it. The
+  phone app does not show the card yet; the desk and an owner window do.
 
 ## Files between teammates (epic-28, task-325)
 
@@ -2783,12 +2929,16 @@ of 0.51.
 - **Enforcement points:** `session/inbox/fetch.rs` (`declared`,
   `landing_name`, `serve_chunk`, `fetch_pass`, `fetch_one`, `land_fetched`,
   `fetch_failed`, `stop_fetches`); `session/inbox/across.rs`
-  `receive_linked_item` and `take_messages`; `session/inbox/held.rs`
+  `receive_linked_item` and `take_messages`; `session/links/comms.rs`
+  `deliver_over`; `session/inbox/held.rs`
   `consent_decided`; `session/inbox.rs` `change_item` (letting files go) and
   `recover_inbox`.
-- **Revocation:** "Allow cross desk communications" off stops a fetch and lets go of what was
+- **Revocation:** "Allow cross desk communications" off on the receiving desk stops a fetch and lets go of what was
   fetched (the item stays let in, and starts over when on again; a piece is
-  written only onto what its fetch counted); the person's Stop of the pair
+  written only onto what its fetch counted); off on the sending desk serves
+  no piece (`linked::COMMS_OFF`), which pauses the fetch, keeping what came,
+  until it is on again
+  (`the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on`); the person's Stop of the pair
   drops it, and at the pair's brake nothing more is asked; Revoke of the
   Always that let it in (or the receiver moving footing,
   `a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card`)

@@ -36,9 +36,34 @@ The two teammates' thread is kept on both desks.
 
 ## Allow cross desk communications
 
-Under a linked desk's row in **Settings → Desks**, **Allow cross desk communications**
-lets that desk's teammates' messages in. Off, they are turned away; ones
-already waiting stay, and so does every Always.
+Under a linked desk's row in **Settings → Desks**, **Allow cross desk
+communications** is the link's switch. Each desk has its own side of it, and
+a side that is off stops the link's traffic on that desk both ways: it sends
+the other desk nothing (no messages, answers or files, and not even the names
+of its teammates) and turns away everything that desk sends. The link itself
+stays; **Unlink…** is what ends it.
+
+When you turn a side off, a message that had not reached the other desk yet
+is closed, saying so, so nothing goes out by surprise when you turn it on
+again. Messages that already arrived stay where they are, and so does every
+Always: a message waiting for you to allow it keeps its place, and its card
+comes back when the switch is on.
+
+**If this window is also the server's owner** (the server's row says
+**Connected, as owner**), the one switch sets both sides. If the two sides
+differ, the row says which side is off, such as **Off on grizzly**, and one
+press turns both on.
+
+**Otherwise**, turning your side on asks the other desk. Its person sees
+**grizzly wants cross desk communications** in **Needs you**, with **Allow**
+and **Deny**, and the request also shows on the link's row there. Your row
+says **Waiting on grizzly** until they answer, then either nothing (both
+sides on) or **grizzly declined**. After a Deny, that desk is not asked
+again for a day. Turning a side off never asks anyone.
+
+A desk running a Hotline from before this switch is never asked. Your side
+off still stops everything to and from it; its own switch only turns
+messages away.
 
 ## See and end links
 

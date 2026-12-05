@@ -525,6 +525,36 @@ pub enum DeskLinkState {
     Offline,
 }
 
+/// One desk's side of a link's "Allow cross desk communications" switch, as
+/// that desk says it in the roster that opens every channel. A desk older
+/// than the switch says nothing, and is read as not saying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkSide {
+    /// On: this desk takes from the other and sends to it.
+    On,
+    /// Off: nothing goes in or out over the link from this side.
+    Off,
+    /// Off, and the other desk's ask to turn it on waits on this desk's
+    /// person, as a card.
+    Asked,
+    /// Off, and this desk's person said no to the other desk's last ask.
+    Declined,
+}
+
+/// The answer to `federation.ask_comms`: the asked desk's side now, or none
+/// when it cannot take the ask now (held after a restore, restarting), and
+/// the asking desk asks again later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct CommsAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub side: Option<LinkSide>,
+}
+
 /// One linked desk, for `desks.links`.
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -548,10 +578,26 @@ pub struct DeskLink {
     /// The other desk's teammates, live while connected and as last heard
     /// of while not.
     pub teammates: Vec<LinkedTeammate>,
-    /// Whether this desk takes items from the other's teammates: the
-    /// person's switch, on unless they turned it off. Off refuses each one
-    /// at the door and keeps every Always.
+    /// This desk's side of "Allow cross desk communications": on unless the
+    /// person turned it off. Off sends that desk nothing and takes nothing
+    /// from it, refuses each item at the door and keeps every Always.
     pub takes_messages: bool,
+    /// This desk's own id, which the other desk files the link under: a
+    /// window that holds an owner seat on both finds the other side's row
+    /// there by it.
+    pub this_desk_id: String,
+    /// The other desk's side, as it last said it while connected; absent
+    /// for a desk older than the switch, or one not heard from since this
+    /// desk started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub their_side: Option<LinkSide>,
+    /// This desk's person turned its side on and this desk's ask to turn
+    /// the other's on has not been answered yet.
+    pub asking: bool,
+    /// The other desk asked to turn this side on, and its card waits on
+    /// this desk's person.
+    pub asked: bool,
 }
 
 // ---------------------------------------------------------------------------

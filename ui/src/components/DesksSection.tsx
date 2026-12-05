@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { forgetDesk } from "../native";
 import { useDesks, type Desk } from "../desks";
-import { linkDesk, linkWords, renameDesk, shortDeskName, takeMessages, unlinkDesk, useDeskLinks } from "../deskLinks";
+import { linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import type { MenuEntry } from "../ui/Menu";
-import { ComputerWord, count } from "./settings/format";
+import { ComputerWord, computerWord, count } from "./settings/format";
 import { Group, type Scope } from "./settings/Group";
 import { SettingsPage } from "./settings/Page";
 import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, SwitchRow, TextKey, Value } from "./settings/Rows";
@@ -27,6 +27,7 @@ import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row
 export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
 	const links = useDeskLinks();
+	const owned = useOwnedSides();
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<{ deskId: string; action: "forget" | "unlink" } | null>(null);
 	const [linking, setLinking] = useState<string | null>(null);
@@ -56,17 +57,25 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	const problems = [away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
 	const meta = problems.length === 2 ? problems.join(" · ") : [count(desks.length, "desk"), ...problems].join(" · ");
 
-	const messages = (link: DeskLink) => (
-		<SwitchRow
-			key={`${link.deskId}-messages`}
-			kid
-			title="Allow cross desk communications"
-			detail={link.takesMessages ? undefined : "Turned away · waiting kept"}
-			label={`Allow cross desk communications with ${link.name}`}
-			checked={link.takesMessages}
-			onChange={(on) => void act(link.deskId, () => takeMessages(link.deskId, on))}
-		/>
-	);
+	/* Each side of a link has its own switch, kept on its own desk. Where this window holds an
+	 * owner seat on the other desk too, the one switch here is both sides; elsewhere it is this
+	 * side, and turning it on asks the other desk's person with a card there. */
+	const messages = (link: DeskLink) => {
+		const comms = linkComms(link, owned[link.deskId], computerWord());
+		return (
+			<SwitchRow
+				key={`${link.deskId}-messages`}
+				kid
+				title="Allow cross desk communications"
+				detail={comms.detail}
+				tone={comms.needsYou ? "warn" : undefined}
+				label={`Allow cross desk communications with ${link.name}${comms.both ? ", both desks" : ""}`}
+				switchTip={comms.both ? "Sets both desks" : undefined}
+				checked={comms.checked}
+				onChange={(on) => void act(link.deskId, () => (comms.both ? setBothSides(link, on) : takeMessages(link.deskId, on)))}
+			/>
+		);
+	};
 
 	// The desks this window keeps, and the links this computer's own desk keeps: both on this computer.
 	return (

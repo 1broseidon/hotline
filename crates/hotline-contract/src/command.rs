@@ -250,11 +250,27 @@ pub enum Command {
     /// it hears. Messages waiting for it fail with a sentence.
     #[serde(rename = "desks.unlink")]
     DesksUnlink { desk_id: String },
-    /// Turns taking items from a linked desk's teammates off or on again.
-    /// Off refuses each one at the door, takes their cards down and keeps
-    /// what is held for them, and every Always; on again, they apply.
+    /// Turns this desk's side of "Allow cross desk communications" with a
+    /// linked desk off or on again. Off sends that desk nothing and takes
+    /// nothing from it: each item is refused at the door, their cards come
+    /// down, what is held for them and every Always is kept, and what this
+    /// desk had not yet delivered there closes. On again, they apply, and
+    /// this desk asks the other to turn its side on too, unless `quiet`:
+    /// the window that sets both sides itself asks nobody.
     #[serde(rename = "desks.take_messages")]
-    DesksTakeMessages { desk_id: String, on: bool },
+    DesksTakeMessages {
+        desk_id: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        quiet: bool,
+    },
+    /// The person's answer to a linked desk's ask to turn this side of
+    /// "Allow cross desk communications" on: Allow turns it on, Deny keeps
+    /// it off and that desk is not asked again for a day. Owner or local
+    /// desk seat only.
+    #[serde(rename = "desks.answer_comms")]
+    DesksAnswerComms { desk_id: String, allow: bool },
     /// Names a linked desk here: the rail, the cards and every sentence on
     /// this desk say `name` for it from then on. An empty name gives it back
     /// its own, cut to a short form. Answers the link as `desks.links`
@@ -266,12 +282,18 @@ pub enum Command {
     /// all it may send. The first one on a channel is its hello: `features`
     /// says what of the link's traffic the sending desk takes (`asides`),
     /// and a desk older than features sends none.
+    /// `comms` is the sending desk's side of "Allow cross desk
+    /// communications" (`features` has `comms`); a desk older than the switch
+    /// sends none, and an older desk reading it leaves it out.
     #[serde(rename = "federation.roster")]
     FederationRoster {
         teammates: Vec<LinkedTeammate>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<String>>", optional)]
         features: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        comms: Option<LinkSide>,
     },
     /// Federation: a message for one of this desk's teammates, or the answer
     /// to one of theirs, for the exchange queue.
@@ -280,6 +302,13 @@ pub enum Command {
     /// Federation: the other desk ended the link.
     #[serde(rename = "federation.unlink")]
     FederationUnlink {},
+    /// Federation: the other desk's person turned its side of "Allow cross
+    /// desk communications" on and asks this desk's to be turned on too. It
+    /// carries nothing: the asker is the desk the channel proved. The one
+    /// frame a desk whose side is off still takes (`docs/security.md`,
+    /// Allow cross desk communications). Answered with a `CommsAnswer`.
+    #[serde(rename = "federation.ask_comms")]
+    FederationAskComms {},
     /// A paired phone supplies a stable operation id; retries never run twice.
     /// `replyTo` is the id of the message this one answers, as on
     /// `session.prompt`. `thread` says it in one of the teammate's work

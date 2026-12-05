@@ -12,13 +12,18 @@
 //! `federation.deliver` kinds. A request or an aside a linked desk sends
 //! here is refused at the door, so nothing from a linked desk waits on a
 //! card but an inbox item. What else crosses is the roster, and the answer
-//! to a request an older version forwarded before the inbox.
+//! to a request an older version forwarded before the inbox. Each side's
+//! "Allow cross desk communications" switch shuts all of it in both
+//! directions while either is off (`links/comms.rs`).
 
-use super::{Room, lock};
+use super::{Room, lock, now_ms};
 use crate::contract::Persona;
-use crate::contract::{LinkedDelivery, LinkedTeammate, Profile};
+use crate::contract::{LinkSide, LinkedDelivery, LinkedTeammate, Profile};
 use crate::linked::{self, CallError, Known, Record};
+
+mod comms;
 use crate::room;
+pub(super) use comms::Shut;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -75,6 +80,15 @@ fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
     .expect("a linked teammate is a persona with nothing granted")
 }
 
+/// Why a teammate on a linked desk cannot be sent anything now, in words a
+/// teammate and a person both read.
+pub(super) fn comms_off_words(shut: Shut, desk: &str) -> String {
+    match shut {
+        Shut::Here => format!("Cross desk communications with {desk} are off on this desk."),
+        Shut::There => format!("{desk} has cross desk communications with this desk turned off."),
+    }
+}
+
 /// What a linked desk is told while this desk is held after a restore.
 const HELD_HERE: &str = "That desk has just restored a backup and is waiting for its person to look before anything moves.";
 
@@ -84,22 +98,33 @@ impl Room {
     }
 
     /// Every teammate on every linked desk, live where the link is open and
-    /// as last heard of where it is not, each with its desk's record.
+    /// as last heard of where it is not, each with its desk's record. Where
+    /// either side has "Allow cross desk communications" off, each is the
+    /// name it last had, `off`, with why as its activity: listed, as a desk
+    /// out of reach lists its teammates, and offered to nobody.
     fn linked_teammates(&self) -> Vec<(Record, LinkedTeammate)> {
         let mut teammates = Vec::new();
         for record in linked::records(&self.log) {
-            let rows = self.links.roster(&record.desk_id).unwrap_or_else(|| {
+            let last_heard = |state: &str, activity: Option<String>| {
                 record
                     .teammates
                     .iter()
                     .map(|known| LinkedTeammate {
                         persona_id: known.persona_id.clone(),
                         name: known.name.clone(),
-                        state: "offline".into(),
+                        state: state.into(),
+                        activity: activity.clone(),
                         ..Default::default()
                     })
-                    .collect()
-            });
+                    .collect::<Vec<_>>()
+            };
+            let rows = match self.shut_by(&record) {
+                Some(shut) => last_heard("off", Some(comms_off_words(shut, &record.shown()))),
+                None => self
+                    .links
+                    .roster(&record.desk_id)
+                    .unwrap_or_else(|| last_heard("offline", None)),
+            };
             teammates.extend(rows.into_iter().map(|row| (record.clone(), row)));
         }
         teammates
@@ -127,9 +152,12 @@ impl Room {
     ///
     /// Held after a restore of a file this desk did not make, it publishes
     /// nobody: the restored teammates' names and goals are the file's words,
-    /// and they go to linked desks only once the person lets them work.
-    pub(crate) fn federation_roster_entries(&self) -> Vec<LinkedTeammate> {
-        if self.held_after_restore() {
+    /// and they go to linked desks only once the person lets them work. To
+    /// `desk_id` it publishes nobody either while either side of "Allow cross
+    /// desk communications" is off: nothing of this desk goes to that desk
+    /// then, and nothing of it would be read there.
+    pub(crate) fn federation_roster_entries(&self, desk_id: &str) -> Vec<LinkedTeammate> {
+        if self.held_after_restore() || self.comms_shut(desk_id).is_some() {
             return Vec::new();
         }
         let roster = room::roster(&self.log);
@@ -167,21 +195,34 @@ impl Room {
     }
 
     /// A linked desk published its teammates, and with them what it takes
-    /// (`features`), kept only as far as this desk knows the words. Their ids
-    /// and names are kept on the link's record when they change, so a
-    /// message can still be addressed to one while that desk is away. The
-    /// record is written only while the link exists: a roster that lands as
-    /// the link ends must not bring it back.
+    /// (`features`), kept only as far as this desk knows the words, and its
+    /// side of the switch (`comms`). Their ids and names are kept on the
+    /// link's record when they change, so a message can still be addressed
+    /// to one while that desk is away. The record is written only while the
+    /// link exists: a roster that lands as the link ends must not bring it
+    /// back. While this side of "Allow cross desk communications" is off its
+    /// teammates are not read at all, only what it takes and its side.
     pub(crate) fn federation_roster(
         &self,
         desk_id: &str,
         teammates: Vec<LinkedTeammate>,
         features: Vec<String>,
+        comms: Option<LinkSide>,
     ) -> Result<(), String> {
-        let features = features
+        let record =
+            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let features: Vec<String> = features
             .into_iter()
             .filter(|said| linked::FEATURES.contains(&said.as_str()))
             .collect();
+        // A side is said only under the word that says this desk reads it.
+        let comms = comms.filter(|_| features.iter().any(|said| said == linked::COMMS));
+        let opened = self.links.roster(desk_id).is_none();
+        if record.paused {
+            let moved = self.links.set_roster(desk_id, Vec::new(), features, comms);
+            self.roster_heard(desk_id, opened || moved, moved);
+            return Ok(());
+        }
         let teammates = linked::plausible(teammates);
         let known: Vec<Known> = teammates
             .iter()
@@ -190,8 +231,6 @@ impl Room {
                 name: teammate.name.clone(),
             })
             .collect();
-        // The first roster on a channel opens it for what waits to cross.
-        let opened = self.links.roster(desk_id).is_none();
         if self.links.names_to_write(desk_id, &known) {
             linked::update(&self.log, desk_id, |record| {
                 let moved = record.teammates != known;
@@ -200,11 +239,22 @@ impl Room {
             })?;
             self.links.names_written(desk_id, known);
         }
-        self.links.set_roster(desk_id, teammates, features);
-        if opened && let Some(room) = self.this() {
+        let moved = self.links.set_roster(desk_id, teammates, features, comms);
+        self.roster_heard(desk_id, opened || moved, moved);
+        Ok(())
+    }
+
+    /// After a linked desk's roster: the first on a channel, or one whose
+    /// side moved, starts what waits to cross (or closes it, or asks); a
+    /// side that moved changes what this desk publishes there, so it goes
+    /// now.
+    fn roster_heard(&self, desk_id: &str, forward: bool, side_moved: bool) {
+        if side_moved {
+            self.links.nudge(desk_id);
+        }
+        if forward && let Some(room) = self.this() {
             room.forward_to(desk_id);
         }
-        Ok(())
     }
 
     /// One side of an exchange: a teammate of this room, or one on a linked
@@ -319,6 +369,11 @@ impl Room {
         if self.held_after_restore() && !matches!(delivery, LinkedDelivery::Item(_)) {
             return Err(HELD_HERE.to_string());
         }
+        // This side's switch off takes nothing from that desk: an item meets
+        // its `paused` code at the item's door, which an older desk reads.
+        if self.paused_link(desk_id) && !matches!(delivery, LinkedDelivery::Item(_)) {
+            return Err(linked::COMMS_OFF.to_string());
+        }
         match delivery {
             LinkedDelivery::Request { .. } | LinkedDelivery::Aside { .. } => {
                 Err(INBOX_ONLY.to_string())
@@ -367,17 +422,11 @@ impl Room {
             failed,
             stopped_by_person,
         };
-        match self
-            .links
-            .call(
-                desk_id,
-                "federation.deliver",
-                json!({ "delivery": delivery }),
-            )
-            .await
-        {
+        match self.deliver_over(desk_id, &delivery).await {
             Ok(_) => true,
-            Err(CallError::Offline) => false,
+            // Either side's switch off: it waits, saved, as for a link down.
+            Err(CallError::Offline | CallError::Off) => false,
+            Err(CallError::Refused(error)) if error == linked::COMMS_OFF => false,
             // The other desk has nothing waiting for it any more: the
             // person there stopped it, or the link was made again since.
             Err(CallError::Refused(error)) => {

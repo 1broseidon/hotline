@@ -197,7 +197,7 @@ describe("Settings › Backup", () => {
 		expect(first.querySelector(".set-row-detail")?.textContent).toBe("old.hotlinebackup");
 		expect(first.querySelector(".set-value")?.textContent).toBe("Dec 1 · 2.5 MB · 0.50.3");
 		const counts = [...confirm.querySelectorAll(".set-counts .set-count")].map((one) => `${one.querySelector("dd")?.textContent} ${one.querySelector("dt")?.textContent}`);
-		expect(counts).toEqual(["3 teammates", "3 conversations", "1 thread", "2 schedules", "0 skills", "1 tool source", "0 inbound sources", "12 files"]);
+		expect(counts).toEqual(["3 teammates", "3 conversations", "1 thread", "2 schedules", "1 tool source", "12 files"]);
 		expect(confirm.querySelector("[data-confirm] .set-row-name")?.textContent).toBe("Replace this desk's data?");
 		expect(calls).toEqual(["pick"]);
 
@@ -254,7 +254,7 @@ describe("Settings › Backup", () => {
 				lastRestore: { at: Date.UTC(2026, 11, 4, 10, 0), file: "old.hotlinebackup", summary: SUMMARY, safetyBackup: "/room/backups/Hotline-before-restore.hotlinebackup", madeHere: true },
 			}) satisfies BackupStatus;
 		await mount();
-		expect(row("Restored from beastie")?.querySelector(".set-row-detail")?.textContent).toBe("With its grants");
+		expect(row("Restored from beastie")?.querySelector(".set-row-detail")?.textContent).toBe("From this desk");
 		expect(container.querySelector(".set-meta")?.textContent).toBe("Restored Dec 4");
 		const before = row("Desk before restoring")!;
 		expect(before.querySelector(".set-row-detail")?.textContent).toBe("Hotline-before-restore.hotlinebackup");
@@ -266,6 +266,7 @@ describe("Settings › Backup", () => {
 		await mount(true);
 		const commands = [...container.querySelectorAll("[data-testid='backup-elsewhere'], .set-row")].map((one) => one.querySelector(".set-row-name")?.textContent).filter(Boolean);
 		expect(commands).toEqual(["hotline backup <file>", "hotline restore <file>"]);
+		expect(container.querySelector(".spine-rule-title")?.textContent).toBe("Run on s223265");
 		expect(container.querySelector(".set-meta")?.textContent).toBe("Made on s223265");
 		expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Docs ↗", "Copy", "Copy"]);
 		expect(container.querySelector('button[aria-label="Copy hotline backup <file>"]')).not.toBeNull();
@@ -291,7 +292,7 @@ describe("Settings › Backup", () => {
 
 	test("the page says a backup is not encrypted and holds no saved keys, nothing longer", async () => {
 		await mount();
-		expect(row("Back up this desk")?.querySelector(".set-row-detail")?.textContent).toBe("Not encrypted · no saved keys");
+		expect(row("New backup")?.querySelector(".set-row-detail")?.textContent).toBe("Not encrypted · no saved keys");
 		expect(container.textContent).not.toMatch(/no secrets|safe to keep|cloud folder/i);
 	});
 
@@ -302,7 +303,7 @@ describe("Settings › Backup", () => {
 		await settle();
 		const warning = row("Not made on this desk")!;
 		expect(warning.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
-		expect(warning.querySelector(".set-row-detail")?.textContent).toBe("Restores as data only");
+		expect(warning.querySelector(".set-row-detail")?.textContent).toBe("Teammates held, without grants");
 		expect(row("Programs it starts")).toBeUndefined();
 		// The yes is still the person's.
 		await act(async () => button("Restore and restart").click());
@@ -319,6 +320,18 @@ describe("Settings › Backup", () => {
 		const programs = row("Programs it starts")!;
 		expect(programs.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
 		expect(programs.querySelector(".set-row-detail")?.textContent).toBe("github-mcp");
+		await act(async () => button("Cancel").click());
+		answers["backup.inspect"] = () => ({ ...SUMMARY, files: 1284, programs: ["github-mcp", "npx @modelcontextprotocol/server-filesystem", "uvx mcp-sqlite"] });
+		await act(async () => button("Choose").click());
+		await settle();
+		expect(row("Programs it starts")?.querySelector(".set-row-detail")?.textContent).toBe("github-mcp +2 more");
+		expect(row("Programs it starts")?.querySelector(".set-value")?.textContent).toBe("3");
+		// Thousands parted; each column's numbers as wide as its widest.
+		const files = [...container.querySelectorAll<HTMLElement>(".set-count")].find((one) => one.querySelector("dt")?.textContent === "files")!;
+		expect(files.querySelector("dd")?.textContent).toBe("1,284");
+		expect(files.style.getPropertyValue("--count-width")).toBe("5ch");
+		const teammates = [...container.querySelectorAll<HTMLElement>(".set-count")].find((one) => one.querySelector("dt")?.textContent === "teammates")!;
+		expect(teammates.style.getPropertyValue("--count-width")).toBe("1ch");
 	});
 
 	test("what this desk would lose by restoring is named before the yes", async () => {
@@ -335,30 +348,33 @@ describe("Settings › Backup", () => {
 				lastRestore: { at: Date.UTC(2026, 11, 4, 10, 0), file: "old.hotlinebackup", summary: SUMMARY, safetyBackup: "/room/backups/x.hotlinebackup", madeHere: false },
 			}) satisfies BackupStatus;
 		await mount();
-		expect(row("Restored from beastie")?.querySelector(".set-row-detail")?.textContent).toBe("As data only");
+		expect(row("Restored from beastie")?.querySelector(".set-row-detail")?.textContent).toBe("From another desk");
 	});
 
-	test("a restore found waiting and not made stands first, on the red cross, its reason under Why", async () => {
+	test("a restore that failed stands first in the one inset unit, on the red cross, the head saying so in red, its reason under Why", async () => {
 		answers["backup.status"] = () =>
 			({ lastBackup: MADE, restoreProblem: { at: Date.UTC(2026, 11, 4, 10, 0), message: "A restore found waiting was not made: it has no room stream to restore." } }) satisfies BackupStatus;
 		await mount();
-		const first = container.querySelector(".set-group .set-row")!;
-		expect(first.querySelector(".set-row-name")?.textContent).toBe("Restore not made");
+		expect(container.querySelector(".set-meta [data-tone='danger']")?.textContent).toBe("Restore failed Dec 4");
+		const first = container.querySelector(".set-group .set-callout .set-row")!;
+		expect(first.querySelector(".set-row-name")?.textContent).toBe("Restore failed");
 		expect(first.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("broken");
 		expect(container.textContent).not.toContain("no room stream");
 		await act(async () => button("Why").click());
 		expect(container.querySelector(".set-why")?.textContent).toContain("no room stream");
 	});
 
-	test("a desk held after a restore says so first, on the amber glyph, and Release releases it", async () => {
+	test("a desk held after a restore says so first in the one inset unit, on the amber glyph, and Release releases it", async () => {
 		answers["backup.status"] = () => ({ lastBackup: MADE, heldSince: Date.UTC(2026, 11, 4, 10, 0) }) satisfies BackupStatus;
 		answers["backup.release"] = () => ({ lastBackup: MADE }) satisfies BackupStatus;
 		await mount();
-		expect(container.querySelector(".set-meta [data-tone='warn']")?.textContent).toBe("Teammates held");
-		const first = container.querySelector(".set-group .set-row")!;
+		expect(container.querySelector(".set-meta [data-tone='warn']")?.textContent).toBe("Restored Dec 4 · held");
+		const first = container.querySelector(".set-group .set-callout .set-row")!;
 		expect(first.querySelector(".set-row-name")?.textContent).toBe("Restored teammates held");
 		expect(first.querySelector(".set-glyph")?.getAttribute("data-state")).toBe("warn");
 		expect([...first.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Release"]);
+		// The one thing the person must do: the system's primary, not a quiet key.
+		expect(first.querySelector("button.set-primary")?.textContent).toBe("Release");
 		await act(async () => button("Release").click());
 		await settle();
 		expect(sent.some((one) => one.cmd === "backup.release")).toBe(true);
@@ -377,6 +393,20 @@ describe("Settings › Backup", () => {
 		await settle();
 		expect(container.querySelectorAll(".set-callout").length).toBe(1);
 		expect(container.querySelector(".set-danger")?.textContent).toBe("Restore and restart");
+	});
+
+	test("held and a failure share the one inset unit, held first, and the head speaks for the hold", async () => {
+		answers["backup.status"] = () =>
+			({
+				lastBackup: MADE,
+				heldSince: Date.UTC(2026, 11, 4, 10, 0),
+				restoreProblem: { at: Date.UTC(2026, 11, 4, 11, 0), message: "A restore found waiting was not made." },
+			}) satisfies BackupStatus;
+		await mount();
+		const units = container.querySelectorAll(".set-group .set-callout");
+		expect(units.length).toBe(1);
+		expect([...units[0]!.querySelectorAll(".set-row-name")].map((one) => one.textContent)).toEqual(["Restored teammates held", "Restore failed"]);
+		expect(container.querySelector(".set-meta [data-tone='warn']")).not.toBeNull();
 	});
 
 	test("in every state, the system's rules hold: one control at rest a row, short words, no period, glyphs only amber or a red cross", async () => {

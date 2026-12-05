@@ -1,13 +1,13 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { chooseBackupDestination, pickBackupFile, restoreBackup } from "../../backup";
 import type { BackupMade, BackupStatus, BackupSummary } from "../../generated/contract";
 import { isDesktop, revealPath, writeClipboard } from "../../native";
 import { Refusal } from "../../ui/Refusal";
 import { wire } from "../../wire";
-import { clockTime, shortDate, size } from "./format";
+import { clockTime, number, shortDate, size } from "./format";
 import { Group, type Scope } from "./Group";
 import { SettingsPage } from "./Page";
-import { DangerButton, Glyph, Row, RowText, TextKey, Value } from "./Rows";
+import { DangerButton, Glyph, PrimaryButton, Row, RowText, TextKey, Value } from "./Rows";
 
 /** What the page needs from the shell, handed in so a test can stand in for it. */
 export type BackupShell = {
@@ -146,9 +146,13 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 	const lastRestore = status.lastRestore ?? null;
 	const held = status.heldSince;
 	const failed = restoring === null ? status.restoreProblem : undefined;
+	// The head says where the desk stands, never what the row under it says: a
+	// hold in amber, a failure in red, then the latest of a restore or a backup.
 	const meta =
 		held !== undefined ? (
-			<span data-tone="warn">Teammates held</span>
+			<span data-tone="warn">{`Restored ${shortDate(lastRestore?.at ?? held)} · held`}</span>
+		) : failed !== undefined ? (
+			<span data-tone="danger">{`Restore failed ${shortDate(failed.at)}`}</span>
 		) : restoring?.step === "restoring" ? (
 			"Restoring…"
 		) : lastRestore !== null && (last === null || lastRestore.at > last.summary.createdAt) ? (
@@ -163,31 +167,32 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 		<SettingsPage title="Backup" meta={meta} scope={scope?.desk} docs={DOCS} onBack={onBack}>
 			{(held !== undefined || failed !== undefined) && (
 				<Group label="Needs you">
-					{held !== undefined && (
-						<Row glyph={<Glyph state="warn" label="Held" />} title="Restored teammates held" detail="Nothing starts by itself">
-							<Value mono>{since(held)}</Value>
-							<TextKey disabled={releasing} tip="Let them work" onClick={() => void release()}>
-								Release
-							</TextKey>
-						</Row>
-					)}
-					{failed !== undefined && (
-						<Row glyph={<Glyph state="broken" label="Failed" />} title="Restore not made" detail="Desk opened as it was">
-							<Value mono>{when(failed.at)}</Value>
-							<TextKey label="Why the restore was not made" expanded={why} onClick={() => setWhy(!why)}>
-								Why
-							</TextKey>
-						</Row>
-					)}
-					{failed !== undefined && why && (
-						<div className="set-block set-why">
-							<pre className="refusal-detail selectable">{failed.message}</pre>
-						</div>
-					)}
+					{/* What needs the person now, framed as one unit: the hold first, the failure after it. */}
+					<section className="set-callout set-needs" aria-label={held !== undefined ? "Restored teammates held" : "Restore failed"}>
+						{held !== undefined && (
+							<Row glyph={<Glyph state="warn" label="Held" />} title="Restored teammates held" detail="Nothing starts by itself">
+								<PrimaryButton disabled={releasing} onClick={() => void release()}>
+									Release
+								</PrimaryButton>
+							</Row>
+						)}
+						{failed !== undefined && (
+							<Row glyph={<Glyph state="broken" label="Failed" />} title="Restore failed" detail="Desk opened as it was">
+								<TextKey label="Why the restore failed" expanded={why} onClick={() => setWhy(!why)}>
+									Why
+								</TextKey>
+							</Row>
+						)}
+						{failed !== undefined && why && (
+							<div className="set-block set-why">
+								<pre className="refusal-detail selectable">{failed.message}</pre>
+							</div>
+						)}
+					</section>
 				</Group>
 			)}
 			<Group title="Back up">
-				<Row title="Back up this desk" detail="Not encrypted · no saved keys">
+				<Row title="New backup" detail="Not encrypted · no saved keys">
 					<TextKey disabled={backingUp || restoring !== null} tip="Choose where" onClick={() => void backUp()}>
 						{backingUp ? "Backing up…" : "Back up"}
 					</TextKey>
@@ -228,7 +233,7 @@ function HerePage({ scope, onBack, shell }: { scope?: Scope; onBack?: (() => voi
 				)}
 				{problem?.at === "restore" && <Refusal message={problem.message} />}
 				{lastRestore !== null && restoring === null && (
-					<Row title={`Restored from ${lastRestore.summary.deskName}`} detail={lastRestore.madeHere ? "With its grants" : "As data only"} tip={lastRestore.file}>
+					<Row title={`Restored from ${lastRestore.summary.deskName}`} detail={lastRestore.madeHere ? "From this desk" : "From another desk"} tip={lastRestore.file}>
 						<Value mono>{when(lastRestore.at)}</Value>
 					</Row>
 				)}
@@ -266,19 +271,12 @@ function RestoreConfirm({
 			<Row title={`Backup from ${summary.deskName}`} detail={<span className="set-mono selectable">{middle(fileName(path))}</span>} tip={path}>
 				<Value mono>{`${shortDate(summary.createdAt)} · ${size(summary.bytes)} · ${summary.appVersion}`}</Value>
 			</Row>
-			<dl className="set-counts" aria-label="What it holds">
-				{counts(summary).map(([n, one, many]) => (
-					<div key={one} className="set-count" data-none={n === 0 || undefined}>
-						<dt>{n === 1 ? one : many}</dt>
-						<dd>{n}</dd>
-					</div>
-				))}
-			</dl>
+			<CountGrid summary={summary} />
 			{summary.madeHere && summary.programs.length > 0 && (
-				<ListedRow glyph={<Glyph state="warn" label="Starts programs" />} title="Programs it starts" items={summary.programs} />
+				<ListedRow glyph={<Glyph state="warn" label="Starts programs" />} title="Programs it starts" items={summary.programs} more />
 			)}
 			{!summary.madeHere && (
-				<Row glyph={<Glyph state="warn" label="Not made here" />} title="Not made on this desk" detail="Restores as data only" />
+				<Row glyph={<Glyph state="warn" label="Not made here" />} title="Not made on this desk" detail="Teammates held, without grants" />
 			)}
 			{summary.lostHere.length > 0 && (
 				<ListedRow glyph={<Glyph state="warn" label="Lost" />} title="Lost by restoring" items={summary.lostHere} />
@@ -299,16 +297,40 @@ function RestoreConfirm({
 }
 
 /**
+ * What a backup holds: two columns of counts in the instrument face, each its
+ * number and its noun, what it holds none of left out. The numbers stand
+ * right-aligned in the width of their column's widest, so each column starts
+ * on its edge: the first on the text edge.
+ */
+function CountGrid({ summary }: { summary: BackupSummary }) {
+	const shown = counts(summary).filter(([n]) => n > 0);
+	if (shown.length === 0) return null;
+	// Each column as wide as its own widest number, so both start on an edge.
+	const width = (column: number) => Math.max(...shown.filter((_, at) => at % 2 === column).map(([n]) => number(n).length));
+	return (
+		<dl className="set-counts" aria-label="What it holds">
+			{shown.map(([n, one, many], at) => (
+				<div key={one} className="set-count" style={{ "--count-width": `${width(at % 2)}ch` } as CSSProperties}>
+					<dt>{n === 1 ? one : many}</dt>
+					<dd>{number(n)}</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+/**
  * A list a row names (what was left out, the programs a file starts): its
  * first in mono on the second line and how many at the right; Show opens
  * the rest under it.
  */
-function ListedRow({ glyph, title, items }: { glyph?: ReactNode; title: string; items: string[] }) {
+function ListedRow({ glyph, title, items, more = false }: { glyph?: ReactNode; title: string; items: string[]; more?: boolean }) {
 	const [open, setOpen] = useState(false);
+	const first = more && items.length > 1 ? `${items[0]} +${items.length - 1} more` : items[0];
 	return (
 		<>
-			<Row glyph={glyph} title={title} detail={open ? undefined : <span className="set-mono">{items[0]}</span>} tip={items.join("\n")}>
-				<Value mono>{items.length}</Value>
+			<Row glyph={glyph} title={title} detail={open ? undefined : <span className="set-mono">{first}</span>} tip={items.join("\n")}>
+				<Value mono>{number(items.length)}</Value>
 				{items.length > 1 && (
 					<TextKey label={`${open ? "Hide" : "Show"} ${title.toLowerCase()}`} expanded={open} onClick={() => setOpen(!open)}>
 						{open ? "Hide" : "Show"}
@@ -334,7 +356,7 @@ function ElsewherePage({ deskName, scope, onBack }: { deskName: string; scope?: 
 	const where = scope !== undefined || deskName === "" ? "that computer" : deskName;
 	return (
 		<SettingsPage title="Backup" meta={`Made on ${where}`} scope={scope?.desk} docs={DOCS} onBack={onBack}>
-			<Group title="Run there">
+			<Group title={`Run on ${deskName === "" ? "that computer" : deskName}`}>
 				<CommandRow command="hotline backup <file>" what="Back up the desk" />
 				<CommandRow command="hotline restore <file>" what="Restore a backup" />
 			</Group>
@@ -376,11 +398,6 @@ export function counts(summary: BackupSummary): [number, string, string][] {
 /** "Dec 4 · 6:01 PM": a day and its time, the system's way. */
 function when(ms: number): string {
 	return `${shortDate(ms)} · ${clockTime(ms)}`;
-}
-
-/** "Since Dec 4". */
-function since(ms: number): string {
-	return `Since ${shortDate(ms)}`;
 }
 
 /** A file's name from its path. */

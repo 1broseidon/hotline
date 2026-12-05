@@ -34,6 +34,11 @@ export function hostOf(url: string): string {
 	}
 }
 
+/** "1,284": a count with its thousands parted, the system's way. */
+export function number(n: number): string {
+	return n.toLocaleString("en-US");
+}
+
 /** "1 server", "3 servers". */
 export function count(n: number, one: string, many = `${one}s`): string {
 	return `${n} ${n === 1 ? one : many}`;

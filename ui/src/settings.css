@@ -140,6 +140,9 @@
 	.set-meta [data-tone="warn"] {
 		color: var(--warn-ink);
 	}
+	.set-meta [data-tone="danger"] {
+		color: var(--danger);
+	}
 
 	/* ---------------------------------------------------------- the groups */
 	.set-group + .set-group,
@@ -1317,7 +1320,7 @@
 	/* The number reads first, as "3 teammates"; a list's term stays first for a screen reader. */
 	.set-count > dd {
 		order: -1;
-		min-width: 5ch;
+		min-width: var(--count-width, 1ch);
 		margin: 0;
 		text-align: right;
 		color: var(--ink);
@@ -1328,9 +1331,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--ink-3);
-	}
-	.set-count[data-none] > :is(dt, dd) {
-		color: var(--ink-4);
 	}
 	.set-counts + .set-row::before,
 	.set-list + .set-row::before {

@@ -94,7 +94,7 @@ fn sender_folder(from: &str) -> PathBuf {
 /// A name a file may be written under: one plain component, which a linked
 /// desk must keep to as well. On Windows no name has a `:`, which would
 /// name a drive (`C:x`) or a stream.
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 255
         && name != "."

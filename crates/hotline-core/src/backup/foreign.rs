@@ -371,7 +371,18 @@ fn renamed_id(text: &str, ids: &HashMap<String, String>) -> Option<String> {
 /// A sign-in card's `keptUntil` is when the desk lets go of a secret it saved
 /// for that card (`cookie_asks::forget_unsaved_logins`): from a file not made
 /// here it would name one of this desk's secrets to delete, so it goes.
+///
+/// A line the person wrote loses its attachments: each is a whole path the
+/// file chose, and the person's Retry on a failed turn hands them to the
+/// driver again (`prompt::retry`), which opens them with this desk's reach.
+/// None is kept, not even one that names a file inside the room: a path is
+/// the file's word wherever it points.
 fn inert_card(value: &mut Value) {
+    if value["kind"] == "user"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("attachments");
+    }
     if value["kind"] == "cookie_offer"
         && matches!(value["status"].as_str(), Some("lent" | "unconfirmed"))
     {
@@ -396,13 +407,8 @@ fn usable_item(value: &Value) -> bool {
         .is_some_and(crate::paths::valid_persona_id);
     let names_ok = value["files"].as_array().is_none_or(|files| {
         files.iter().all(|file| {
-            file.as_str().is_some_and(|name| {
-                !name.is_empty()
-                    && name != "."
-                    && name != ".."
-                    && !name.contains(['/', '\\'])
-                    && !name.chars().any(char::is_control)
-            })
+            file.as_str()
+                .is_some_and(crate::session::files_between::plain_name)
         })
     });
     id_ok && names_ok

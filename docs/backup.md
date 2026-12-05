@@ -170,7 +170,10 @@ imports (which a restore of a file not made here also leaves out). A cookie
 card the file says was answered Use reads as expired, so it counts as no
 share of the person's browser, and a sign-in card loses its `keptUntil`,
 which would name one of this desk's saved logins for the sweep to delete
-(`cookie_asks::forget_unsaved_logins`). A desk's own older backup keeps its ids, and
+(`cookie_asks::forget_unsaved_logins`). A line the person wrote loses its
+attachments: each is a whole path the file chose, which Retry on a failed
+turn would hand the agent to open with this desk's reach. None is kept,
+not even one that points inside the room. A desk's own older backup keeps its ids, and
 with them what this desk keeps for them, by design.
 
 **The desk opens held.** `backups/held.json` (beside `made-here.json`, so no
@@ -325,6 +328,7 @@ calls it.
 | Schedules (`schedule::due`) | The clock | Yes | Held (`schedule.rs`), and a foreign file's schedules come back ended |
 | An expired card's answer (`expire_stale_asks`) | The sweep, every 60 s | Yes | Held (`asking.rs`) |
 | A stale chapter's closing note (`sweep` → `sweep_chapters`) | The sweep | Yes (a model call, no tools) | Held (`lifecycle.rs`); its model is picked from the model settings, which a foreign file leaves at their defaults |
+| A path on a restored line of the person's, opened at the person's Retry (`prompt::retry`, the driver reads an image with this desk's reach) | The person pressing Retry on a restored failed turn | Yes: `attachments[].path` | A foreign file's lines of the person's come back with no attachments (`foreign::inert_card`) |
 | A saved login let go when a sign-in card's hour is up (`forget_unsaved_logins`) | The sweep | Yes: a card's `keptUntil`, `storedAs`, `origin` | Held (`cookie_asks.rs`), and a foreign file's cards lose `keptUntil` |
 | A quiet turn for what was set aside (`arm_pick_up` → `pick_up`) | The end of any DM turn, the person's included | Yes | Held (`inbox/pick_up.rs`) |
 | What follows a turn besides the pick-up: the gather at its end, a nudge aside left unheard (`rewake`), a driver's own wakes (a background process ending) | A turn the person started | Yes, once that turn runs | Follows the person's turn: none runs without one |
@@ -385,7 +389,9 @@ shows the two commands to run there instead of buttons.
   `a_held_desk_lands_no_fetching_item_until_let_go`,
   `a_held_desk_shows_no_card_or_icon`). What it names is not this desk's
   to change: no secret to forget
-  (`a_foreign_sign_in_card_names_no_secret_to_forget`), no fetching turned
+  (`a_foreign_sign_in_card_names_no_secret_to_forget`), no path for Retry to
+  open (`retry_on_a_restored_turn_hands_the_driver_no_path_the_file_chose`),
+  no fetching turned
   on and no model picked (`a_foreign_file_turns_no_fetching_on_and_picks_no_model`),
   no share brought back by an id that spells a card's status or under an
   upper-case extension (`an_id_that_spells_a_card_status_brings_back_no_share`,

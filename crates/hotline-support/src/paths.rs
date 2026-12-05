@@ -89,13 +89,21 @@ fn is_reserved_device_name(value: &str) -> bool {
 
 /// New managed names use the portable component. A path-safe raw predecessor
 /// still wins when it already exists, so files written before this encoding
-/// continue in place rather than splitting their history.
+/// continue in place rather than splitting their history. Only a name that
+/// is one plain part of a path may be a predecessor: `.` and `..` (with no
+/// suffix, the folder itself or the one above it, which always exist) and,
+/// on Windows, a name with a `:` never are.
 fn managed_path(directory: &Path, logical: &str, suffix: &str) -> PathBuf {
     let encoded = directory.join(format!("{}{suffix}", encode_file_component(logical)));
     if encoded == directory.join(format!("{logical}{suffix}")) {
         return encoded;
     }
-    if !logical.contains(['/', '\\']) {
+    let plain = !logical.is_empty()
+        && logical != "."
+        && logical != ".."
+        && !logical.contains(['/', '\\'])
+        && !(cfg!(windows) && logical.contains(':'));
+    if plain {
         let legacy = directory.join(format!("{logical}{suffix}"));
         if legacy.exists() && !encoded.exists() {
             return legacy;
@@ -720,5 +728,39 @@ mod tests {
         assert_eq!(encode_file_component("CON"), "%43ON");
         assert_eq!(encode_file_component("com1.txt"), "%63om1.txt");
         assert_eq!(encode_file_component("console"), "console");
+    }
+
+    /// Shield's fifth pass, V2: a raw name that is already on disk is kept
+    /// for a name made before the encoding, but `.` and `..` always are, so
+    /// they never name the folder itself or the data root above it.
+    #[test]
+    fn dot_names_never_take_the_legacy_raw_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(workspaces_dir(root)).unwrap();
+        std::fs::create_dir_all(avatars_dir(root)).unwrap();
+        std::fs::create_dir_all(transcripts_dir(root)).unwrap();
+        std::fs::create_dir_all(sent_files_dir(root)).unwrap();
+        for id in [".", ".."] {
+            let encoded = encode_file_component(id);
+            assert_eq!(
+                default_workspace(root, id),
+                workspaces_dir(root).join(&encoded)
+            );
+            assert_eq!(avatar_dir(root, id), avatars_dir(root).join(&encoded));
+            assert_eq!(
+                transcript_segments_dir(root, id),
+                transcripts_dir(root).join(&encoded)
+            );
+            if let Some(sent) = sent_file_dir(root, id, "e1") {
+                assert_eq!(sent, sent_files_dir(root).join(&encoded).join("e1"));
+            }
+        }
+        // A plain legacy name on disk still wins.
+        std::fs::create_dir_all(workspaces_dir(root).join("100%")).unwrap();
+        assert_eq!(
+            default_workspace(root, "100%"),
+            workspaces_dir(root).join("100%")
+        );
     }
 }

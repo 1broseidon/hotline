@@ -95,6 +95,15 @@ included, so a new kind that names something of one desk's own belongs in
   fragment, where a source from before keys were kept out of URLs had one.
 - A link, a device or a socket under a carried folder, and a name another
   system cannot hold, are left out and listed in `leftOut`.
+- What is there but cannot be read: a folder that cannot be listed (one a
+  container made, owned by another user or `chmod 000`), an entry or its
+  details that cannot be read. Unlike something absent it is never passed
+  over in silence: it is named first in `leftOut` as `<path> (cannot be
+  read: <error>)`, and in `lostHere` before a restore. A backup the person
+  asks for is still made, since a backup of the rest is better than none and
+  they are told what it misses; the backup a restore makes first is refused
+  instead (step 3 of the restore). A file listed but then refused when it is
+  opened fails the whole backup, as before.
 
 ## Which files a desk made
 
@@ -263,7 +272,16 @@ secrets, pairings, links and identity as they are. In order:
    back whole; if that fails, nothing is restored. Only the newest three are
    kept. What it cannot hold (a link in a workspace, such as
    `node_modules/.bin`, or a name with `:`) is named before the yes
-   (`lostHere`), since the restore removes it.
+   (`lostHere`), since the restore removes it. What it cannot read (above)
+   is named there too, and then the restore is refused, with what could not
+   be read and where, before anything is replaced: this backup is the only
+   way back, the restore removes every carried part it replaces, and a
+   folder the backup could not read would go with nothing holding it. A
+   link or an odd name is a known, named kind of thing the person can judge
+   from the list; a folder that could not be read is unknown, may be most of
+   a teammate's work, and usually comes from a permission the person can fix
+   (or a folder they can move out of the data directory) before trying
+   again.
 4. **Wait for the next opening.** `.restore/plan.json` is written last. In
    the app the restore runs only while no teammate is working, holding new
    work off (the update restart's lease) until Hotline restarts; on a server
@@ -278,23 +296,55 @@ secrets, pairings, links and identity as they are. In order:
    id they share this desk's wins; each carried part of the room, the search
    index and `pending.json` are moved to `.restore/outgoing`, and
    `.restore/moved-out` is written; the incoming parts are moved in; the
-   outcome is noted in `backups/state.json`; and `.restore` is removed. Each
+   outcome is noted in `backups/state.json`; and `.restore` is removed, its
+   plan first, so a start that finds no plan only clears what is left. Each
    step is a rename that can be repeated, the plan stays until the last one,
-   and from `moved-out` on a part in the room is one that came in, so a desk
-   killed halfway finishes at its next start without taking a restored part
-   for an old one. A rename that fails moves what came in back to
-   `incoming/` and what went out back into the room, and the restore is
-   thrown away; a plan thrown away before the swap puts back whatever a run
-   cut short had already moved out, and when it cannot, removes nothing and
-   says where it is. Neither a plan thrown away nor a swap put back stops the
-   desk from starting: it opens as it was, and Settings › Backup says what
-   happened (`restoreProblem`); a hold this run set for a file not made here
-   is taken back with it, while one an earlier restore set stays. A plan that
-   cannot be read once the move-out began no longer stops the start: the
-   renames need no plan, so the swap is finished and the desk opens held, as
-   for a file not made here. Only a swap that fails and cannot be put back
-   stops the start, with where its parts are. The search index is rebuilt
-   from the restored conversations as the room opens.
+   no rename lands on a name already taken (Windows refuses that anyway;
+   elsewhere it would replace a file without a word), so until `moved-out`
+   every part in the room is its own and from `moved-out` on every one came
+   in, and a desk killed halfway finishes at its next start without taking a
+   restored part for an old one.
+
+   **Putting the room back.** A rename that fails, or a plan thrown away
+   after a run cut short had moved something out, puts the room back, and
+   that is a swap of its own, repeatable from any step:
+   - `.restore/undoing` is written first, with why. From then on every start
+     finishes putting the room back and none goes forward, whatever else it
+     finds there.
+   - Only after `moved-out` and before `.restore/taken-back`, when every part
+     of the room's own is in `outgoing`, are the parts in the room moved back
+     to `incoming/`; then `taken-back` is written.
+   - Then, and from then on, each part in `outgoing` is moved back to a name
+     the room does not have.
+
+   So no part of the room's own is ever taken for one that came in: the
+   parts a backup does not have (`pending.json`, the search index, a stream
+   folder the file has none of) come back with the rest. The folder is
+   removed only once nothing of the room is left in it; something left in
+   `outgoing` then had a namesake in the room and came from outside the
+   restore, and the whole folder is moved aside to `.restore-kept-<time>`
+   beside the room, never removed, and the note says where. When putting
+   back fails, nothing is removed, the start says where it is, and the next
+   start goes on putting it back. A desk killed after the first rename failed
+   but before `undoing` was written finishes the restore instead, which is
+   just as whole. The tests stop and fail a restore at every one of its
+   steps, and again at every step of putting it back
+   (`a_swap_that_fails_at_any_step_keeps_every_part_of_the_room`,
+   `a_restore_killed_at_any_step_finishes_at_the_next_start`,
+   `putting_the_room_back_cut_short_at_any_step_finishes_whole`).
+
+   Neither a plan thrown away nor a swap put back stops the desk from
+   starting: it opens as it was, and Settings › Backup says what happened
+   (`restoreProblem`); a hold this run set for a file not made here is taken
+   back with it, while one an earlier restore set stays. `undoing` records
+   which, so a start that finishes putting the room back after a kill takes
+   it back too; one whose `undoing` was cut short as it was written leaves
+   the desk held, the safe side. A plan that cannot be read once the move-out began no
+   longer stops the start: the renames need no plan, so the swap is finished
+   and the desk opens held, as for a file not made here. Only a swap that
+   fails and cannot be put back stops the start, with where its parts are.
+   The search index is rebuilt from the restored conversations as the room
+   opens.
 
 After a restore of this desk's own file, teammates work as before: their
 keys, sign-ins and secrets are still in its vault. From a file made
@@ -437,14 +487,22 @@ shows the two commands to run there instead of buttons.
   a file, or a folder above it, swapped for a link meanwhile:
   `a_file_swapped_for_a_link_after_the_walk_is_not_followed`,
   `a_folder_swapped_for_a_link_after_the_walk_is_not_followed`.
-- **A restore that dies halfway, or fails.** `a_restore_cut_short_finishes_at_the_next_start`,
+- **A restore that dies halfway, or fails, or dies while it is put back.**
+  `a_restore_cut_short_finishes_at_the_next_start`,
   `a_resumed_restore_keeps_a_part_the_room_did_not_have`,
   `a_swap_that_fails_puts_the_room_back_and_opens_it`,
-  `a_restore_thrown_away_midway_puts_back_what_it_moved_out`.
+  `a_restore_thrown_away_midway_puts_back_what_it_moved_out`, and at every
+  step: `a_swap_that_fails_at_any_step_keeps_every_part_of_the_room`,
+  `a_restore_killed_at_any_step_finishes_at_the_next_start`,
+  `putting_the_room_back_cut_short_at_any_step_finishes_whole`.
 - **A restore that cannot be undone.** The safety backup is written and read
   back before anything is replaced, and what it cannot hold is named first;
   `a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it_up_first`
   restores it again and gets the room back; `what_a_restore_would_lose_is_named_before_it`.
+  A part it could not read refuses the restore
+  (`a_restore_over_a_folder_that_cannot_be_read_is_refused`), and a backup
+  the person makes names it (`a_folder_that_cannot_be_read_is_named_in_what_a_backup_left_out`,
+  `an_entry_whose_details_cannot_be_read_is_named`).
 - **A restore that fills the disk.** Refused up front when the disk cannot
   hold it twice (`statvfs` on Linux and macOS, `GetDiskFreeSpaceExW` on
   Windows; `the_room_a_restore_needs_is_read_on_this_system`), and never

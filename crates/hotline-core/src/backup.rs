@@ -116,7 +116,7 @@ pub fn create(log: &Log, path: &Path) -> Result<BackupMade, String> {
     if path.is_dir() {
         return Err(format!("{} is a folder.", path.display()));
     }
-    let made = write_backup(log, path)?;
+    let made = write_backup(log, path, false)?;
     let mut state = read_state(log.root());
     state.last_backup = Some(made.clone());
     write_state(log.root(), &state);
@@ -151,8 +151,25 @@ pub fn file_name() -> String {
     )
 }
 
-fn write_backup(log: &Log, path: &Path) -> Result<BackupMade, String> {
+/// Writes a backup of the room to `path`. `whole` asks for all of it: the
+/// backup a restore makes of the desk before replacing it is refused when
+/// anything in the room could not be read, since the restore would then
+/// remove what it does not hold. One the person asks for is made, and what it
+/// could not read is named first in what it left out.
+fn write_backup(log: &Log, path: &Path, whole: bool) -> Result<BackupMade, String> {
     let snapshot = snapshot::take(log)?;
+    if whole && !snapshot.unreadable.is_empty() {
+        const NAMED: usize = 5;
+        let count = snapshot.unreadable.len();
+        let mut named = snapshot.unreadable[..count.min(NAMED)].join(", ");
+        if count > NAMED {
+            named = format!("{named} and {} more", count - NAMED);
+        }
+        return Err(format!(
+            "Hotline could not read all of the desk ({named}), so its backup would miss what restoring removes. Let Hotline read them, or move them out of {}, then restore again.",
+            log.root().display()
+        ));
+    }
     let header = archive::Header {
         format: archive::FORMAT.into(),
         format_version: archive::FORMAT_VERSION,

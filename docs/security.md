@@ -42,7 +42,7 @@ it.
 | --- | --- | --- | --- |
 | Reach | `reach` | `workspace` | Hotline Agent's workspace tools and shell. `workspace`: the working directory is a wall; the shell runs confined (bubblewrap on Linux, Seatbelt on macOS, not offered on Windows) with selected host toolchains read-only, a private `HOME` and scratch, no host environment, and the host network. `machine`: the same tools with no wall. |
 | MCP gateway | `mcpPolicy` | `none` | Each selected server's own capabilities, wherever it reaches. Hotline connects it as the client; it is not inside the shell sandbox. `all` includes servers added later. An imported or invalid policy grants nothing. |
-| Collaboration | `allowedSenders` on the recipient, and both teammates' reach | empty | Asking another teammate to use its workspace and tools. Between equals in reach, or down, nothing is asked. A `workspace` caller asking a `machine` recipient needs the person's card each time: Allow for that request, or Always, a standing grant recorded by the sender's stable id until the recipient's access grows. So does any caller without the whole machine asking a recipient on another agent (an ACP harness), whose access Hotline cannot see; that Always also ends when the recipient moves to another agent. Discovery gives any caller a colleague's public profile, never its paths, policies or servers' addresses ([What a colleague sees](#what-a-colleague-sees)). A teammate on a linked desk is never implicit, whatever its reach there: it is granted by its qualified id or decided on the recipient's desk ([Linked desks](#linked-desks-bro-177-adr-0003)). |
+| Collaboration | the `collaboration_informed` record for the direction, with its footings, and both teammates' reach | none | Asking another teammate to use its workspace and tools. Between equals in reach, or down, nothing is asked. A `workspace` caller asking a `machine` recipient needs the person's card: Allow for that request, or Always, a standing grant recorded by the sender's stable id for the footing the recipient stands on (its agent, and for Hotline Agent whether Whole machine is on). So does any caller without the whole machine asking a recipient on another agent (an ACP harness), whose access Hotline cannot see. A recipient that moves to another footing has the Always suspended until it moves back, and the next request there asks once; access grown on the same footing keeps it, and the person making the change is told who hands the teammate work unasked. Only Revoke (`collaboration.revoke`), deleting either teammate or unlinking the sender's desk takes it away. Discovery gives any caller a colleague's public profile, never its paths, policies or servers' addresses ([What a colleague sees](#what-a-colleague-sees)). A teammate on a linked desk is never implicit, whatever its reach there: it is granted by its qualified id or decided on the recipient's desk ([Linked desks](#linked-desks-bro-177-adr-0003)). |
 | Background work | `backgroundWork` | `false`, including on older records | Creating its own schedules and loops. Jobs the person creates over the desk wire carry `operatorCreated` and run without it; an agent tool cannot set that flag. |
 | Computer | `computer.enabled` | off | A containerized desktop, `--cap-drop=ALL`, `no-new-privileges`, with the workspace and the teammate's declared mounts bound in. It is a per-teammate capability, not a gateway server, and does not widen reach. Its threads share it through an exclusive lease, below. |
 | Secrets | `secrets` | none | Named values from the operator's store (see below), granted to the teammate and used by whichever shell and browser it has: in the environment of every job its computer runs, and, for a grant that names its desk shell, of its desk shell's commands, a protected key there as a stand-in its key proxy swaps for the value on the way to the key's service. The computer redacts each value from what its tools answer and nothing returns one. A record from before secrets were the teammate's own keeps the names its computer was granted, read as the teammate's; a name nobody ticked grants nothing. |
@@ -283,7 +283,7 @@ decision for George, not a bug fix.
   runs its own shell (an ACP harness, whatever its saved reach), can read and
   write the desk's own files under the data directory, so nothing Hotline
   records there binds it: it can read another teammate's inbox and threads on
-  disk, add itself to a colleague's `allowedSenders`, add or widen an inbound
+  disk, write itself an Always for a colleague, add or widen an inbound
   source, and on a served desk read the local door's token. The collaboration,
   inbound and folder grants, the first-contact card and the brake hold for
   what it asks through Hotline's tools, not for what it does to the files.
@@ -2083,6 +2083,7 @@ extend; when a change adds a boundary, it adds a row.
 | ChatGPT and Copilot sign-ins migrate to the vault without signing out; failed writes preserve plaintext; deletion removes chunks; concurrent refresh spends a token once; missing sign-ins never start device flow | `providers/rig_login/tests.rs` `rig_login_a_0_42_copilot_dir_migrates_to_copilot_json_and_stays_signed_in`, `rig_login_a_failed_copilot_write_keeps_the_0_42_files`, `rig_login_a_0_42_chatgpt_auth_json_keeps_its_tokens`, `rig_login_two_clients_refreshing_at_once_spend_the_refresh_token_once`; `providers/rig_login/tests/vault.rs` `rig_vault_plaintext_auth_becomes_a_reference_on_first_read`, `rig_vault_keychain_failure_keeps_plaintext_and_asks_to_unlock`, `rig_vault_delete_removes_every_chunk`, `rig_vault_abandon_removes_copilot_chunks_and_reference`, `rig_vault_0_42_copilot_migrates_straight_into_the_keychain`, `rig_vault_s1_plaintext_copilot_migrates_into_the_keychain`, `rig_vault_failed_legacy_copilot_migration_keeps_both_files`; `tests/rig_upgrade.rs` `rig_upgrade_a_042_profile_keeps_both_signins_and_leaves_no_plaintext_tokens`; `tests/desk/logins.rs` `rig_vault_deleting_a_login_over_the_wire_removes_its_chunks`; `vault.rs` `a_copilot_login_begins_with_no_record`; `driver/rig/tests.rs` `a_chatgpt_turn_without_a_login_refuses_instead_of_starting_one`, `a_copilot_turn_without_a_login_refuses_instead_of_starting_one` | file-permission failure: Unix; native macOS keychain: manual before release |
 | Workspace reach keeps another project's `.env` out of the read tool and the shell, over the wire, and the ledger says what is offered | `tests/desk/workspace.rs` `workspace_reach_keeps_another_projects_env_out_of_the_tools` | Linux with bubblewrap |
 | Extra folders: granted and checked over the real wire, every refusal leaving the record as it was; in a real Hotline Agent turn a read-only folder is read and not changed, a writable one is changed, a path outside every grant and a link out of a folder are refused, and the confined shell is held the same way; narrowing or removing them over the wire is in force at the next tool call; a teammate without the field reaches none; a folder swapped for a link after it was granted opens nothing; a revoked handle refuses its folders; Seatbelt and bubblewrap grant each folder with its mode; Hotline's ACP callbacks honour the grants and a harness that takes `additionalDirectories` is handed them; a computer mounts them `:ro` unless writable, cannot have them covered by a declared mount, and is made again when the set changes; the preamble names them and who enforces them | `tests/folders.rs` `granted_folders_hold_the_real_tools_and_a_change_takes_them_back`, `a_folder_that_cannot_be_granted_is_refused_and_changes_nothing`; `hotline-tools/src/workspace/tests.rs` `a_granted_folder_is_read_by_absolute_path_and_changed_only_when_writable`, `a_path_outside_every_grant_or_out_through_a_link_is_refused`, `a_folder_swapped_for_a_link_or_never_granted_opens_nothing`, `a_revoked_handle_refuses_its_folders_too`, `whole_machine_reach_keeps_no_folder_wall`; `hotline-tools/src/shell/macos.rs` `granted_folders_are_in_the_profile_with_their_modes`, `granted_folders_are_open_to_the_shell_as_granted`; `hotline-tools/src/shell/linux.rs` `granted_folders_are_bound_with_their_modes_before_the_workspace`, `granted_folders_are_open_to_the_shell_as_granted`; `driver/acp/tests/session_new.rs` `acp_callbacks_honour_granted_folders`, `session_new_hands_the_granted_folders_to_a_harness_that_takes_them`; `computer/tests.rs` `granted_folders_are_mounted_read_only_unless_writable_and_cannot_be_covered`, `a_computer_made_with_other_folders_is_made_again`; `session/tests/preamble.rs` `the_preamble_names_the_granted_folders_and_who_enforces_them` | the shell rows: a Mac, or Linux with bubblewrap |
+| A backup carries no secret, pairing, link or identity, and a restore keeps this desk's; a file this desk did not make comes back rebuilt from what each kind keeps, on Hotline Agent, in each teammate's own folder, under fresh ids, with nothing kept by an id inherited, and the desk held so nothing of it starts a turn, deletes a saved login, crosses a link or fetches a preview until the person lets it; no item id or file name from any record holds, reads, removes or serves a file outside the folder files are held in, and a linked desk can name neither; a hostile archive is refused before the room is touched; anything planted in `.restore/` is thrown away, puts back what it moved, and the desk opens; a backup made while turns write is one moment and follows no link at any step; a restore cut short finishes at the next start without losing a part, a failed swap puts the room back, and a restore is undone by its own safety backup; only the desk's own seat makes, reads or releases a backup | `backup/tests.rs` `a_backup_carries_no_secret_pairing_or_identity`, `a_file_not_made_here_comes_back_as_data_not_authority`, `a_foreign_teammate_keeps_only_what_its_kind_keeps`, `a_foreign_teammates_folder_cannot_climb_out_with_dot_dot`, `a_foreign_record_gets_no_folder_but_its_own`, `a_foreign_schedule_with_a_null_end_comes_back_ended`, `a_foreign_file_sets_no_search_server_or_limits`, `a_foreign_teammate_inherits_nothing_kept_by_its_id`, `a_teammate_named_like_a_field_takes_back_nothing_kept_set`, `a_cookie_card_with_odd_space_around_it_is_inert_too`, `a_restore_that_was_put_back_takes_back_its_hold`, `a_put_back_restore_leaves_an_earlier_hold_in_place`, `an_unreadable_plan_after_the_move_out_finishes_held`, `a_backup_is_recorded_by_the_bytes_written`, `an_id_that_spells_a_card_status_brings_back_no_share`, `an_id_that_spells_a_kind_keeps_the_team_and_one_that_spells_a_value_fails_closed`, `a_tape_under_an_upper_case_extension_brings_back_no_share`, `a_side_thread_under_an_upper_case_extension_is_rewritten`, `a_foreign_sign_in_card_names_no_secret_to_forget`, `a_foreign_file_turns_no_fetching_on_and_picks_no_model`, `a_foreign_inbox_item_whose_id_or_file_is_a_path_is_left_out`, `a_file_made_here_keeps_its_grants_and_the_record_survives_a_restore`, `a_forged_archive_cannot_bring_links_or_credentials`, `a_hostile_archive_is_refused_and_changes_nothing`, `a_planted_plan_alone_is_thrown_away_and_the_desk_opens`, `a_planted_plan_and_an_empty_folder_empty_nothing`, `a_planted_plan_without_its_backup_of_the_desk_is_thrown_away`, `a_planted_incoming_room_brings_no_link_or_credential`, `a_restore_thrown_away_midway_puts_back_what_it_moved_out`, `a_backup_made_while_turns_write_is_one_moment`, `a_file_swapped_for_a_link_after_the_walk_is_not_followed`, `a_folder_swapped_for_a_link_after_the_walk_is_not_followed`, `a_restore_cut_short_finishes_at_the_next_start`, `a_resumed_restore_keeps_a_part_the_room_did_not_have`, `a_swap_that_fails_puts_the_room_back_and_opens_it`, `a_restore_over_another_room_keeps_its_secrets_links_and_identity_and_backs_it_up_first`; `session/inbox/tests/newer.rs` `a_foreign_backups_inbox_item_wakes_nobody_until_the_person_lets_go`, `a_foreign_items_id_removes_no_folder_outside_the_room`, `an_items_id_in_the_desks_own_stream_removes_no_folder_outside_the_room`, `a_foreign_items_id_hands_no_teammate_files_from_outside_the_room`; `session/files_between.rs` `no_id_or_name_holds_a_file_outside_the_folder_files_are_held_in`; `session/links/tests/files.rs` `no_piece_is_given_of_a_file_named_by_a_path`; `link_preview.rs` `a_held_desk_shows_no_card_or_icon`; `wire/tests/cookie_asks/desk_browser.rs` `a_held_desk_forgets_no_login_until_let_go`; `session/peers/tests.rs` `a_held_desk_hands_on_no_restored_delivery_until_the_person_lets_go`; `session/links/tests/inbox.rs` `a_held_desk_sends_nothing_to_a_linked_desk_until_let_go`, `a_held_desk_shows_no_teammate_and_takes_nothing_from_a_linked_desk_until_let_go`, `a_held_desk_lands_no_fetching_item_until_let_go`, `a_linked_desk_names_no_folder_by_an_items_id_or_its_file_names`; `session/inbox/tests/pick_up.rs` `a_held_desk_takes_no_pick_up_after_the_persons_turn_until_let_go`; `session/exchanges/tests.rs` `a_held_desk_drives_no_restored_exchange_until_let_go`; `session/tests/cards.rs` `retry_on_a_restored_turn_hands_the_driver_no_path_the_file_chose`; `session/tests/restored.rs` `a_held_desk_fires_no_schedule_until_let_go`, `a_held_desk_sends_no_restored_chapter_for_its_note_until_let_go`; `wire/tests/asks.rs` `a_held_desk_hands_no_expired_card_to_its_teammate_until_let_go`; `wire/tests/backups.rs` `backups_are_the_desks_own_seat_alone`, `backups_through_the_real_handler_answer_the_desk_and_refuse_every_other_seat` | — |
 | Workspace tools refuse parent paths and a path outside the wall; machine reach resolves them; the overflow directory is the one read outside | `hotline-tools/src/workspace/tests.rs` `parent_paths_are_rejected`, `reaching_the_machine_resolves_absolute_paths_and_parents`, `workspace_reach_can_read_the_teammates_overflow_directory`, `machine_reach_ignores_the_overflow_root` | — |
 | A teammate draws only its own face: `make_face` writes its picture through the policy lock, refuses an unknown style, part, variant or slot and any colour but a `#rrggbb`, refuses over a picture the person chose, and is offered to neither a subagent run nor a voice front, on both drivers | `tests/mcp/faces.rs` `hotline_agent_makes_and_changes_its_own_face`, `an_acp_child_makes_and_changes_its_own_face`; `session/avatar/tests.rs` `only_the_teammates_own_threads_make_its_face`, `make_face_refuses_unknown_names_bad_colours_and_the_persons_choice` | — |
 | A revoked workspace handle refuses reads and writes | `hotline-tools/src/workspace/tests.rs` `a_revoked_workspace_handle_refuses_reads_and_writes` | — |
@@ -2114,23 +2115,25 @@ extend; when a change adds a boundary, it adds a row.
 | A change that takes something from a teammate's computer stops its container before it is answered: turned off from the pane or the phone it is stopped, not removed, and on again it is the same container with its bearer; removing the teammate removes it; a folder or a secret taken from a computer that stays on stops it, the teammate running or not, and the next start makes it again with what it has now; the sweep stops a turned-off computer while its teammate's session runs, and one an older build left running; a stop that fails is said in the answer and on the conversation, the container is not used until a later try stops it, and a second change to the computer meanwhile answers the same error; a stop past the answer's wait is answered as saved, goes on, and a late failure is said; on a real computer, a loop holding a granted file open with a secret in its environment is gone after off and on, the runtime reports the container stopped at the answer, a secret ungranted is in no new job, and a folder taken is not mounted after the remake; a start already making the computer is stopped after it, and a caller that read the teammate before the change starts nothing | `wire/tests/computer_off.rs` `turning_a_computer_off_stops_it_before_the_answer_and_on_brings_the_same_one_back`, `the_phones_switch_and_removing_the_teammate_take_the_container_before_the_answer`, `a_folder_taken_from_a_computer_that_stays_on_stops_it_before_the_answer`, `a_secret_taken_from_a_computer_that_stays_on_stops_it_before_the_answer`, `the_sweep_stops_a_turned_off_computer_even_while_its_teammate_runs`, `a_stop_that_fails_is_told_and_tried_again_before_use_and_at_the_sweep`, `a_stop_past_the_answers_wait_goes_on_and_a_late_failure_is_told`, `a_second_change_while_a_stop_has_failed_answers_the_same_error`, `nothing_racing_a_change_brings_the_old_container_back`; on a real Apple `container` computer, `session/tests/real_computer/off.rs` `turning_a_real_computer_off_stops_it_before_the_answer_and_on_brings_the_same_one_back` | the scripted runtime: Unix; the real one: a Mac, ignored, run by hand |
 | A lasting lease outlives a session replacement and not a stop or a policy update; a request outlives either teammate's chapter turning over, and Stop exchange, a stop, a policy change or a room-wide invalidation still end it | `hotline-tools/src/capability.rs` `a_lasting_lease_outlives_a_session_replacement_but_not_a_stop_or_a_policy_update`, `replacing_a_session_during_quarantine_does_not_reopen_it`; `session/exchanges/tests/lasting.rs` `a_handoff_outlives_either_teammates_chapter_turning_over`, `each_explicit_end_still_ends_a_request_a_chapter_left_standing` | — |
 | A computer joining once downloaded, a computer made again between turns and an MCP sign-in completing rebuild the running main session the way a chapter's swap does (`Room::rebuild`), ending none of the teammate's threads or requests, so a handoff at work goes on to its result; the sign-in's rebuild waits for the turn in flight; a job's stale agent is rebuilt for its next line | `session/exchanges/tests/lasting.rs` `a_request_outlives_its_recipients_session_rebuilt_for_a_computer_or_a_sign_in`, `an_mcp_sign_in_rebuilds_a_main_conversation_only_once_its_turn_is_over`; `session/tests/scheduled.rs` `a_stale_job_agent_is_rebuilt_for_the_next_line_whatever_waits_behind_it` | the computer's own runtime path: Unix (`session/tests/computer.rs`) |
-| Standing collaboration consent is cleared only by the recipient's access growing or its moving to another agent, each widening named and nothing else (goal, model, narrowing) counting; clearing takes the caller off `allowedSenders` too, counts at once and after compaction, and the next request that needs the card asks again; it survives reattaches, a room-wide reattach and a restart with the room stream compacted | `session/consent/tests.rs` `each_widening_of_the_recipients_access_is_named`, `nothing_that_leaves_the_recipient_reaching_as_far_clears_consent`, `a_cleared_consent_counts_at_once_and_after_compaction`, `always_asks_no_more_until_the_receivers_access_grows_and_then_asks_again`, `an_always_grant_survives_reattaches_a_sign_out_and_a_restart`; `wire/tests/consent.rs` `a_persona_update_clears_always_only_when_the_recipients_access_grows`, `a_server_added_to_the_desk_clears_always_for_a_teammate_granted_all`; `wire/tests/models.rs` `session_set_backend_takes_away_always_for_the_agent_it_left`; `session/peers/tests.rs` `always_for_a_teammate_on_another_agent_holds_until_it_moves_to_another` | — |
-| The inbox (`docs/design/agent-inbox.md`): `send`, `read_inbox` and `update_inbox` are a teammate's only way to reach a colleague, and `message_teammate` and `aside` are offered to no thread; an item lands in a colleague's inbox at once when the colleague has no more access than its sender, and up in access only by the person's Always (`allowedSenders`, and the informed record for an item that wants work) or their Allow on the card that item raised, and one the card has yet to allow is held where its receiver cannot read it and is dropped unseen on a no; the receiver is told titles, never bodies, fenced as data, each title and reason one plain line quoted with its quotes escaped, so none can end its quote or fence or speak as Hotline, and reads and sorts them itself, told that a colleague's word for the person is the colleague's claim; taking work starts the receiver's own work thread, never the sender's send, and an item is taken into one work thread only, however many takes race; every item and reply counts on the pair's brake, and nothing is sent at it; a pause waits for its card whatever else the person says, and after the person's Stop nothing is sent, answered or taken into work between the two until the person writes to one of them, in its main conversation, a work thread, a call or a chat reply that goes to a work thread, while a line in a work thread leaves a pause to its card; a linked teammate is refused, and a linked desk's message or aside is refused at the door | `session/inbox/tests.rs` `agents_reach_a_colleague_only_by_send`, `first_contact_holds_an_item_until_the_card_and_a_no_drops_it_unseen`, `items_that_land_together_wake_an_idle_receiver_once_with_titles_never_bodies`, `taking_work_opens_a_work_thread_seeded_with_what_was_combined_into_it_and_its_result_comes_back`, `the_brake_counts_items_and_answers_and_holds_at_the_cap`, `a_linked_teammate_is_refused_and_a_teammate_cannot_send_itself`; `session/inbox/tests/taken.rs` `a_second_take_of_an_item_in_a_work_thread_is_refused_with_the_thread_that_has_it`, `of_two_takes_at_once_only_one_opens_a_work_thread`; `session/inbox/tests/brake.rs` `after_stop_nothing_passes_between_the_two_until_the_person_writes_to_one_of_them`, `a_pause_waits_for_its_card_and_an_unrelated_person_line_does_not_release_it`, `after_stop_a_line_in_a_work_thread_of_either_starts_the_pair_again`, `after_stop_a_work_thread_the_person_opens_with_a_task_starts_the_pair_again`, `after_stop_the_persons_line_on_a_call_starts_the_pair_again`, `after_stop_a_chat_reply_that_goes_to_a_work_thread_starts_the_pair_again`, `while_paused_a_line_in_a_work_thread_leaves_the_card_to_answer`; `session/exchanges/tests/pause.rs` `a_persons_line_leaves_a_pause_and_keep_going_settles_legacy_cards_without_touching_another_pair`; `session/inbox/tests/titles.rs` `a_forged_title_is_kept_as_one_plain_line_and_heard_only_as_fenced_quoted_text`, `a_busy_receiver_hears_a_forged_title_only_inside_the_notice_fence`, `a_reason_is_one_short_line_and_its_sender_reads_it_quoted`, `a_work_threads_wake_post_reaches_the_main_conversation_as_a_fenced_report_from_its_source`, `a_teammate_is_told_a_colleagues_word_for_the_person_is_the_colleagues_claim`; `hotline-support/src/fence.rs` `a_short_line_keeps_no_break_control_or_unseen_character`, `a_quoted_line_cannot_end_its_quote`; `session/exchanges/tests.rs` `a_legacy_grant_requires_informed_approval_for_work_but_still_lets_a_question_through`; `session/links/tests.rs` `the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_desk` | — |
+| Standing collaboration consent is one record per direction, keyed by the receiver's footing (its agent, and Whole machine for Hotline Agent, never a leftover `reach` on another agent): a move to another footing suspends it and a move back puts it in force again, an Always on a second footing covers both, growing access on the same footing (workspace, folder, writable folder, computer, mount, login, tool server, a desk-wide server) keeps it with no tombstone and tells the person who hands the teammate work unasked, and goal, model, mode, effort and narrowing count for nothing; Revoke is its own command for the person's seats and takes every footing, deleting either teammate or unlinking the sender's desk leaves no live record, and no client writes the old `allowedSenders` list, which every client is served as `[]`, never a list, for the phone before 0.51; a question and work pass the same check; it survives reattaches, a room-wide reattach and a restart with the room stream compacted; a 0.50 desk's records are settled once as the room opens, safe to run twice; a checkpoint write waits for the policy lock, so a narrowing and a grant made meanwhile survive, and a session remembered before a chapter close and written after its clear is dropped, so the next chapter never reopens the closed one | `session/consent/tests.rs` `each_growth_of_the_recipients_access_on_its_footing_is_named`, `a_new_agent_or_whole_machine_is_a_new_footing_not_a_growth`, `a_leftover_reach_machine_on_another_agent_changes_no_footing`, `nothing_that_leaves_the_recipient_reaching_as_far_is_told`, `growing_access_keeps_an_always_in_force_and_tells_who_hands_it_work`, `an_always_given_on_hotline_does_not_cover_hotline_with_the_whole_machine`, `revoke_removes_every_footing_at_once_and_after_compaction`, `deleting_either_teammate_or_unlinking_the_senders_desk_leaves_no_live_record`, `an_always_is_suspended_on_another_agent_and_back_in_force_on_return`, `an_always_on_a_second_agent_covers_both_from_then_on`, `an_always_with_whole_machine_holds_through_off_and_on_again`, `a_question_and_a_work_item_pass_and_fail_the_same_check`, `an_always_grant_survives_reattaches_a_sign_out_and_a_restart`; `session/consent/tests/upgrade.rs` `each_step_of_the_upgrade_from_050_and_the_pass_run_twice`, `a_050_desk_opens_with_its_live_grants_in_force_where_each_receiver_stands`, `an_older_build_reads_this_builds_always_as_no_standing_grant`; `wire/tests/consent.rs` `a_persona_update_keeps_always_and_tells_who_hands_it_work_when_access_grows`, `a_persona_update_to_a_new_footing_suspends_always_and_keeps_its_record`, `a_server_added_to_the_desk_keeps_always_for_a_teammate_granted_all`, `a_patch_carrying_allowed_senders_is_refused`, `every_teammate_a_client_is_served_carries_an_empty_allowed_senders`, `revoke_takes_one_direction_away_by_command`, `a_revoke_with_nothing_to_take_away_restarts_nobody`, `deleting_either_teammate_leaves_no_live_always`, `only_the_persons_seats_revoke`; `wire/tests/models.rs` `session_set_backend_suspends_always_and_a_return_puts_it_back_in_force`; `session/peers/tests.rs` `always_for_a_teammate_on_another_agent_is_suspended_when_it_moves_to_another`; `session/tests/cards.rs` `a_checkpoint_waits_for_the_policy_lock_so_a_narrowing_and_a_grant_made_meanwhile_survive`, `a_remember_queued_before_a_chapter_close_does_not_land_after_its_clear` | a teammate that runs its own shell can write the room stream itself (see above) |
+| The inbox (`docs/design/agent-inbox.md`): `send`, `read_inbox` and `update_inbox` are a teammate's only way to reach a colleague, and `message_teammate` and `aside` are offered to no thread; an item lands in a colleague's inbox at once when the colleague has no more access than its sender, and up in access only by the person's Always in force for the direction where the receiver stands, read again as the item is delivered after its files are staged, or their Allow on the card that item raised, and one the card has yet to allow is held where its receiver cannot read it and is dropped unseen on a no, by the person's Stop of the pair, a teammate deleted, the sender's desk unlinked or three days unanswered; a held item waits for the card past any deadline and across a restart with its files staged, while a request that is no inbox item (a handoff or a question from before the inbox; a linked desk's is refused at the door) waits ten minutes and is then refused with its card expired, a card taken down for anything else (a lease that ended, the receiver moving) is raised again in its place, in new words on a new card when the receiver moved, and an answer given on a card whose receiver moved records nothing, before the card is raised again or after; one card per direction, which a second item joins and whose answer is each one's; at most five held per direction, the sixth refused with nothing staged; the receiver is told titles, never bodies, fenced as data, each title and reason one plain line quoted with its quotes escaped, so none can end its quote or fence or speak as Hotline, and reads and sorts them itself, told that a colleague's word for the person is the colleague's claim; taking work starts the receiver's own work thread, never the sender's send, and an item is taken into one work thread only, however many takes race; every item and reply counts on the pair's brake, and nothing is sent at it; a pause waits for its card whatever else the person says, and after the person's Stop nothing is sent, answered or taken into work between the two until the person writes to one of them, in its main conversation, a work thread, a call or a chat reply that goes to a work thread, while a line in a work thread leaves a pause to its card; a linked desk's request or aside is refused at the door | `session/inbox/tests.rs` `agents_reach_a_colleague_only_by_send`, `first_contact_holds_an_item_until_the_card_and_a_no_drops_it_unseen`, `items_that_land_together_wake_an_idle_receiver_once_with_titles_never_bodies`, `taking_work_opens_a_work_thread_seeded_with_what_was_combined_into_it_and_its_result_comes_back`, `the_brake_counts_items_and_answers_and_holds_at_the_cap`, `a_teammate_cannot_send_itself_nobody_or_nothing`; `session/inbox/tests/taken.rs` `a_second_take_of_an_item_in_a_work_thread_is_refused_with_the_thread_that_has_it`, `of_two_takes_at_once_only_one_opens_a_work_thread`; `session/inbox/tests/brake.rs` `after_stop_nothing_passes_between_the_two_until_the_person_writes_to_one_of_them`, `a_pause_waits_for_its_card_and_an_unrelated_person_line_does_not_release_it`, `after_stop_a_line_in_a_work_thread_of_either_starts_the_pair_again`, `after_stop_a_work_thread_the_person_opens_with_a_task_starts_the_pair_again`, `after_stop_the_persons_line_on_a_call_starts_the_pair_again`, `after_stop_a_chat_reply_that_goes_to_a_work_thread_starts_the_pair_again`, `while_paused_a_line_in_a_work_thread_leaves_the_card_to_answer`; `session/exchanges/tests/pause.rs` `a_persons_line_leaves_a_pause_and_keep_going_settles_legacy_cards_without_touching_another_pair`; `session/inbox/tests/titles.rs` `a_forged_title_is_kept_as_one_plain_line_and_heard_only_as_fenced_quoted_text`, `a_busy_receiver_hears_a_forged_title_only_inside_the_notice_fence`, `a_reason_is_one_short_line_and_its_sender_reads_it_quoted`, `a_work_threads_wake_post_reaches_the_main_conversation_as_a_fenced_report_from_its_source`, `a_teammate_is_told_a_colleagues_word_for_the_person_is_the_colleagues_claim`; `hotline-support/src/fence.rs` `a_short_line_keeps_no_break_control_or_unseen_character`, `a_quoted_line_cannot_end_its_quote`; `session/inbox/tests/held.rs` `a_held_item_waits_on_its_card_past_ten_minutes`, `a_lease_that_ends_raises_the_card_again_and_keeps_the_item`, `a_second_item_joins_the_card_and_its_answer_is_both_ones`, `the_sixth_held_item_is_refused_and_nothing_is_staged_for_it`, `the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_answer_records_nothing`, `an_answer_on_the_old_words_after_the_card_is_raised_again_records_nothing`, `a_revoke_while_the_files_are_staged_holds_the_item_for_the_card`, `a_held_item_expires_at_three_days_with_exactly_one_notice`; `session/exchanges/tests/files.rs` `a_held_item_and_its_files_wait_for_the_card_past_ten_minutes_and_a_restart`; `session/peers/tests.rs` `a_request_that_is_no_inbox_item_waits_ten_minutes_for_the_card`; `session/links/tests.rs` `a_linked_desks_request_or_aside_is_refused_at_the_door_and_nothing_waits` | — |
 | Asides: only an inbound source the person added leaves a teammate an aside now; an aside is kept on the recipient's stream, heard once at the next turn as fenced data and never written to the person's chat; a nudge wakes an idle teammate once for many, and one that lands mid-turn wakes it when the turn ends; a `person` aside raises the person's card | `session/asides/tests.rs` `a_note_is_kept_on_its_teammates_stream_and_opens_the_next_turn_once_never_the_chat`, `nudges_wake_an_idle_teammate_once_and_a_busy_one_when_its_turn_ends`, `a_person_aside_raises_a_card_on_the_teammates_conversation_and_is_heard_too`, `the_block_says_who_where_and_fences_their_words_as_data`; `wire/tests/asides.rs` `aside_list_reads_a_teammates_asides_newest_first_and_the_row_counts_the_unheard` | — |
 | The inbox's pick-up: the items a teammate left for later, or was shown and left unsorted, in its main conversation are offered to it once, in a quiet turn, the gather delay after a turn ends, titles and reasons fenced as data, and a turn's end offers each item once however many turns the person starts; the turn a pick-up started arms no other, whatever it leaves open; a turn the person stopped arms none and their Stop disarms one waiting; nothing open or a line that starts a turn first offers nothing; a desk that opens offers each teammate what it set aside once, starting it, and nothing more until its next turn, while a never-offered item still wakes by its own wake | `session/inbox/tests/pick_up.rs` `a_pick_up_is_armed_only_by_a_turn_that_may_and_goes_stale_once_another_turn_begins`, `an_item_set_aside_while_busy_is_offered_once_quietly_when_idle_and_can_be_taken`, `a_pick_up_turn_is_followed_by_no_other_however_much_it_leaves_open`, `ten_turns_of_the_persons_bring_one_pick_up_of_an_item_set_aside`, `a_teammate_with_nothing_open_gets_no_pick_up`, `the_persons_line_in_the_gather_delay_wins_and_the_pick_up_follows_its_turn_instead`, `a_stopped_turn_is_followed_by_no_pick_up`, `a_desk_that_opens_offers_what_was_set_aside_once_quietly_and_nothing_more`, `at_start_an_item_never_offered_wakes_by_its_own_wake_and_the_pick_up_follows_that_turn`; `tests/threads/together.rs` `a_desk_that_opens_offers_what_was_left_for_later_once`, `an_item_left_for_later_is_offered_once_when_idle_and_a_teammate_that_defers_again_settles`, `the_persons_line_in_the_gather_delay_wins_over_the_pick_up`, `a_turn_the_person_stopped_is_followed_by_no_pick_up` | — |
 | The inbox's clock: what stays set aside is offered again, quietly, an hour after its first pick-up and then daily, by the items' own times alone, only while the conversation is idle (a busy one is offered it at the clock's next look once idle, never by a turn's end); an item open three days closes as `expired` with its receipt, its sender alone gets one notice marked as Hotline's (a reply that wants nothing, with the receiver's last reason) that wakes it quietly, a notice that expires sends none, and a `taken` item never expires; no teammate can set `expired`, forge the mark through `send` or `update_inbox`, or answer a notice; a desk that opens with overdue items makes one expiry and one offer, not a burst | `session/inbox/tests/clock.rs` `a_set_aside_item_is_offered_again_an_hour_after_its_first_pick_up_then_daily`, `items_due_together_are_offered_in_one_turn_and_one_not_due_waits`, `a_timed_offer_that_finds_the_conversation_busy_is_made_by_the_clocks_next_look_once`, `an_item_open_three_days_expires_and_its_sender_alone_gets_one_marked_notice`, `an_expired_notice_sends_no_notice_of_its_own`, `a_taken_item_never_expires`, `a_teammate_can_neither_set_expired_nor_forge_hotlines_notice`, `a_desk_that_opens_with_overdue_items_makes_one_expiry_and_one_offer_not_a_burst`; `session/inbox/clock.rs` `a_notice_says_a_span_in_the_largest_whole_unit`; `tests/threads/together.rs` `a_desk_that_opens_with_overdue_items_expires_one_once_and_offers_the_other_once`, `a_teammate_cannot_set_expired_or_forge_hotlines_notice`; `ui/tests/inbox.test.tsx` | — |
 | The hourly limit on quiet turns: a teammate whose main conversation has begun the room's `quietTurnsPerHour` quiet turns (20 by default, 1 to 1000) in the last hour is paused before the next with the pair's card for one teammate, and begins no quiet turn while it waits; Keep going counts afresh and wakes it for what waited, Stop holds it until the person next writes to it, a card answered is answered, and each pause is a line in `brakes.jsonl` | `session/inbox/tests/limit.rs` `a_teammate_past_its_hourly_limit_is_paused_with_the_card_and_keep_going_counts_afresh`, `stop_holds_a_teammate_at_its_limit_until_the_person_writes_to_it`; `session/inbox/limit.rs` `the_limit_counts_the_last_hours_quiet_turns`; `hotline-room/src/room.rs` `quiet_turns_an_hour_are_a_setting_with_a_default`; `ui/tests/quiet-limit.test.tsx`, `ui/tests/commit-on-leave.test.tsx` | — |
 | What the inbox keeps: a closed item is removed once it has been kept the room's `inboxKeepDays` (30 unless the person changes it, a whole number of days from 1 to 3650), counted from when it closed, and an open, taken or held one never is; the desk's opening writes each inbox again with each item's latest line, lets go of finished work whose items are gone and of the leases finished work held, and of empty folders, keeping every file; `read_inbox` lists the newest 50 open items and the window the newest 200 closed and sent; nothing a newer Hotline wrote is rewritten, removed or swept, a line it wrote kept byte for byte, a field inside a thread an item names kept while the item names it, and an item it saved listed in the pane as one that cannot be changed here | `session/inbox/tests/retention.rs` `a_closed_item_is_removed_once_kept_as_long_as_the_desk_keeps_it`, `the_desk_opening_writes_each_inbox_again_with_each_items_latest_line`, `finished_work_leaves_the_record_once_its_item_is_gone`, `the_desk_opening_lets_go_of_empty_folders_and_keeps_every_file`, `read_inbox_lists_the_newest_fifty_open_items`; `session/inbox/tests/newer.rs` `the_notice_the_failed_take_and_the_persons_stop_keep_the_fields_a_newer_build_wrote`; `hotline-store/src/log.rs` `a_tidy_keeps_each_ids_latest_line_as_written_and_leaves_out_what_it_is_told_to`; `hotline-store/src/inbox.rs` `a_field_inside_a_thread_an_item_names_is_kept_while_it_names_that_thread`, `the_view_caps_what_is_closed_and_sent_and_lists_what_a_newer_build_saved`; `hotline-room/src/room.rs` `the_days_closed_messages_are_kept_are_a_setting_with_a_default`; `ui/tests/inbox.test.tsx` | — |
 | Loop in… and End thread: the person may loop any colleague on this desk into an open work thread, which puts an item from the thread in the colleague's inbox with no card, its answer heard back in the thread; never the thread's own teammate or an ended thread; the phone may loop in on a work thread only, and mark asides seen; the person's End thread on a taken item's thread releases and stops its handoff with no result and no failure, and closes the item as dropped once, never a wake | `session/inbox/tests.rs` `loop_in_puts_an_item_in_the_colleagues_inbox_whose_answer_is_heard_in_the_thread`; `session/exchanges/tests/loop_in.rs` `loop_in_is_refused_for_the_threads_own_teammate_and_an_ended_thread`, `the_persons_end_thread_releases_the_handoff_and_drops_its_item_once`; `wire/tests/asides.rs` `aside_seen_marks_the_persons_reading_and_the_row_counts_the_new` | — |
-| Stop and Interrupt: the person's Stop on a taken item's turn, on its line it drops, or on what an Interrupt left a thread carrying ends that handoff for good, released and stopped with its leases revoked, never handed over or run again, and closes its item as dropped with the cut turn's words and the person's sentence, told to the sender once and never a wake; Interrupt only cuts the turn and the person's next line there carries the work to its result; the main conversation's Interrupt leaves a first-contact card up and the Stop expires it; `session.cancel` and `thread.cancel` are the Stop without `interrupt`, as the phone and an older window send them, and the Interrupt with it | `session/exchanges/tests/stops.rs` `the_persons_stop_on_a_handoffs_turn_ends_it_for_good_and_tells_its_sender_once`, `the_persons_stop_while_a_handoffs_agent_starts_ends_it_and_it_never_runs`, `the_persons_stop_that_drops_a_cards_answer_ends_the_handoff_waiting_on_it`, `the_persons_interrupt_only_cuts_a_handoffs_turn_and_their_next_line_carries_it_on`, `the_persons_stop_after_an_interrupt_ends_the_handoff_the_thread_carried`, `send_it_again_is_never_said_after_the_persons_word`; `session/peers/tests.rs` `an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up`; `hotline-contract/src/tests.rs` `a_cancel_is_a_stop_unless_it_says_it_interrupts` | — |
-| Files and links: a file is sent only from where the sender's read tools reach, from a job's thread only within the job's narrowing, at most 25 MB together, each refused with why, lands only once its item is let in, under `received/<recipient>/<sender>/` on the desk, outside the recipient's working directory, never over a file, a name or id that would climb out of it refused or made one plain name; nothing of the inbox crosses a link, and the link still carries rosters | `hotline-contract/src/tests.rs` `a_thread_names_its_desk_only_when_it_is_on_a_linked_one`, `what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out`; `session/exchanges/tests/files.rs` `an_item_carries_files_into_the_recipients_inbox_once_it_is_let_in`, `an_allowed_items_files_land_at_once_and_never_over_another`, `files_outside_the_senders_reach_or_over_the_cap_are_refused_with_a_reason`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`, `a_name_or_a_sender_that_would_leave_the_received_folder_is_refused_or_kept_inside`; `session/tests/sent_files.rs` `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `hotline-tools/src/workspace/tests.rs` `a_received_file_lands_under_its_handle_and_overwrites_nothing`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_item`; `ui/tests/asides.test.ts` | — |
+| Stop and Interrupt: the person's Stop on a taken item's turn, on its line it drops, or on what an Interrupt left a thread carrying ends that handoff for good, released and stopped with its leases revoked, never handed over or run again, and closes its item as dropped with the cut turn's words and the person's sentence, told to the sender once and never a wake; Interrupt only cuts the turn and the person's next line there carries the work to its result; the main conversation's Interrupt leaves a first-contact card up, and its Stop takes the card down and raises it again in its place; `session.cancel` and `thread.cancel` are the Stop without `interrupt`, as the phone and an older window send them, and the Interrupt with it | `session/exchanges/tests/stops.rs` `the_persons_stop_on_a_handoffs_turn_ends_it_for_good_and_tells_its_sender_once`, `the_persons_stop_while_a_handoffs_agent_starts_ends_it_and_it_never_runs`, `the_persons_stop_that_drops_a_cards_answer_ends_the_handoff_waiting_on_it`, `the_persons_interrupt_only_cuts_a_handoffs_turn_and_their_next_line_carries_it_on`, `the_persons_stop_after_an_interrupt_ends_the_handoff_the_thread_carried`, `send_it_again_is_never_said_after_the_persons_word`; `session/peers/tests.rs` `an_interrupt_of_either_main_conversation_leaves_a_first_contact_card_up`; `hotline-contract/src/tests.rs` `a_cancel_is_a_stop_unless_it_says_it_interrupts` | — |
+| The inbox across a link (0.51): an item from a linked desk enters by one door and then the local `send`, for the desk the channel proved and a sender on the roster it published, refused while the person's switch for that desk is off, after unlink, and to a desk whose roster names no `inbox`; its frame is its allow-list and nothing else; its id there is never a key here; `replyTo` resolves only to an item this desk sent that teammate; its first item to any receiver, whatever its access, is held for the card on the receiver's desk, the sending desk told so; Always holds across the receiver's agent moving and back and across a pause, and unlink leaves none; an answer to an open question crosses once without a card; an answer or result refused at the asking desk's door, or expired unsent while that desk slept, closes the item it answered there by a `closed` receipt; the sending desk holds what waits while the other sleeps, across a restart, sends it once and in order, closes it at three days unsent with one notice and never sends it in its last minutes, leaves one held there to that desk's clock and its `expired` receipt with a five-day backstop counted from `held` whose notice says only that no word came, and a lost answer or two deliveries at once keep one item; unlink ends what is waiting, held, unread and taken on both desks; a receipt moves only an item this desk sent there, once, and a stop there sets no brake here; an `expired` receipt, or a `closed` one for an item that wanted something, sends its sender one notice in Hotline's own words from the code alone, however often it comes, and a `combined` one closes the copy as combined and tells nobody; 48 open from one desk, five held for one receiver whatever senders it names, three cards up; the brake counts both directions on both desks and the hourly limit a linked wake; the receiver hears the teammate and its desk in the fence as one plain line, never steered into a turn in flight; a 0.50 desk refuses this build's item and receipt and this build reads its frames; an item crosses a relay and the relay keeps nothing | `session/links/tests/inbox.rs` `an_item_is_refused_paused_from_an_unpublished_sender_by_an_older_desk_and_after_unlink`, `an_item_is_delivered_as_the_proven_desks_or_refused_never_as_a_desk_it_names`, `an_item_beyond_its_allow_list_or_caps_is_refused_and_nothing_is_stored`, `a_far_item_id_equal_to_a_local_items_leaves_the_local_item_untouched`, `a_reply_to_an_item_this_desk_did_not_send_that_teammate_is_a_new_item_held_for_the_card`, `the_first_item_from_a_linked_sender_is_held_and_carded_on_the_receivers_desk_for_every_receiver`, `always_holds_through_an_agent_switch_and_a_pause_and_unlink_leaves_none`, `an_answer_to_an_open_question_crosses_without_a_card_once`, `a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there`, `a_result_of_linked_work_that_expires_unsent_closes_the_work_there`, `items_for_a_sleeping_desk_wait_across_a_restart_and_go_once_in_order_on_reconnect`, `an_item_sent_again_after_its_answer_was_lost_is_one_item_on_the_far_desk`, `the_same_item_delivered_twice_at_once_is_kept_once`, `an_undelivered_item_expires_at_three_days_with_one_notice_and_is_never_delivered_after`, `an_item_within_minutes_of_its_expiry_is_never_sent`, `an_item_delivered_late_stays_open_on_the_sender_while_its_card_stands_there`, `a_held_item_closes_on_the_sender_by_the_receiving_desks_expiry`, `an_item_held_on_a_desk_that_never_returns_closes_here_at_the_backstop_with_no_word`, `unlinking_ends_items_waiting_held_unread_and_taken_on_both_desks`, `a_receipt_for_an_item_never_sent_there_or_a_second_one_changes_nothing`, `an_item_expired_or_closed_on_the_other_desk_tells_its_sender_once_in_hotlines_words`, `an_item_combined_on_the_other_desk_closes_here_as_combined_and_tells_nobody`, `the_49th_item_from_one_desk_held_or_unread_here_is_refused`, `a_fourth_card_waits_for_one_of_three_and_a_desk_holds_five_for_one_receiver`, `the_pair_brake_counts_both_directions_on_both_desks_and_the_hourly_limit_a_linked_wake`, `a_linked_item_names_teammate_and_desk_inside_the_fence_as_one_plain_line`, `a_linked_item_is_not_steered_into_a_turn_in_flight`, `a_stop_by_the_person_there_closes_its_own_item_and_sets_no_brake_here`, `turning_messages_off_takes_cards_down_and_keeps_held_items_and_on_raises_them_again`, `the_persons_no_there_comes_back_as_a_receipt_and_closes_the_item_here`, `the_result_of_taken_work_comes_back_without_a_card_and_closes_the_item`; `hotline-contract/src/tests.rs` `an_older_desk_refuses_an_item_or_a_receipt_and_this_build_reads_its_frames`, `an_item_crosses_as_its_allow_list_and_a_field_beyond_it_refuses_the_frame`; `hotline-support/src/paths.rs` `a_linked_teammates_inbox_is_one_file_no_local_teammate_can_share`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways`, `a_desk_reachable_only_through_its_relay_is_linked_through_it`; `wire/tests/linked.rs` `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`; `ui/tests/desk-messages.test.tsx` | — |
+| Files across a link (0.51): an item names its files by name, size and hash and carries no byte of them; the receiving desk takes at most ten coming to 25 MB, each name made plain there and never a path, and fetches nothing while the item is held for its card, declined or expired, only once its person or an Always lets it in, a piece at a time inside the link's frame; a piece of another length than asked, a file of another size or hash, or a refusal closes the item as dropped and removes every piece and file fetched for it; a fetch goes on from where it was after a restart, and pausing or unlinking mid-fetch lets go of what was fetched; the sending desk gives a piece only to the desk it sent the item to, while open there and not yet in, the same ask answered the same, and lets its files go once the item is in there or closed; an answer with files meets the card and is fetched by the same rules | `session/links/tests/files.rs` `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`, `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`, `a_held_item_declined_or_expired_never_fetches_and_the_sender_lets_its_files_go`, `an_item_naming_more_files_or_bytes_than_the_caps_is_refused_whole`, `a_piece_longer_or_shorter_than_asked_ends_the_fetch_and_removes_what_came`, `a_file_of_the_wrong_hash_or_size_is_refused_and_what_was_fetched_is_removed`, `a_fetch_goes_on_from_where_it_was_after_the_receiving_desk_restarts`, `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`, `a_file_name_from_the_sender_never_becomes_a_path`, `a_piece_is_given_only_to_the_desk_the_item_went_to_while_it_is_open`, `an_answer_with_files_meets_the_card_and_is_fetched_once_let_in`, `the_persons_stop_of_the_pair_mid_fetch_drops_the_item_and_lands_nothing`, `a_fetch_asks_nothing_while_the_pair_is_paused_at_its_brake_and_goes_on_after`, `a_revoked_always_mid_fetch_sends_the_item_it_let_in_back_to_the_card`, `a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card`, `a_receiver_deleted_mid_fetch_drops_the_item_lets_its_pieces_go_and_tells_the_sender`, `deleting_a_teammate_closes_what_linked_desks_sent_it_and_tells_them`, `a_landing_name_keeps_no_bidi_or_invisible_character`, `a_declined_answer_with_files_closes_the_question_then_and_tells_the_asker`, `off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item`, `the_card_says_how_many_files_an_item_carries_and_what_they_come_to`, `a_fetching_item_that_expires_says_it_expired_before_its_files_had_all_arrived`, `shield_s4_a_later_file_that_cannot_land_takes_the_earlier_ones_back`; `session/inbox/tests/held.rs` `a_held_answer_with_files_answers_the_question_only_once_it_lands`; `remote/tests/link.rs` `an_items_files_cross_a_real_link_a_piece_at_a_time_inside_its_frames`; `hotline-contract/src/tests.rs` `an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list`; `ui/tests/desk-messages.test.tsx` | — |
+| Files and links: a file is sent only from where the sender's read tools reach, from a job's thread only within the job's narrowing, at most 25 MB together, each refused with why, lands only once its item is let in, under `received/<recipient>/<sender>/` on the desk, outside the recipient's working directory, never over a file, a name or id that would climb out of it refused or made one plain name; no file crosses a link yet | `hotline-contract/src/tests.rs` `a_thread_names_its_desk_only_when_it_is_on_a_linked_one`, `what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out`; `session/exchanges/tests/files.rs` `an_item_carries_files_into_the_recipients_inbox_once_it_is_let_in`, `an_allowed_items_files_land_at_once_and_never_over_another`, `files_outside_the_senders_reach_or_over_the_cap_are_refused_with_a_reason`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`, `a_name_or_a_sender_that_would_leave_the_received_folder_is_refused_or_kept_inside`; `session/tests/sent_files.rs` `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `hotline-tools/src/workspace/tests.rs` `a_received_file_lands_under_its_handle_and_overwrites_nothing`; `remote/tests/link.rs` `a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways`; `ui/tests/asides.test.ts` | — |
 | Received files (task-467): a teammate's sessions and its `send`/`send_file` reads are given its received folder read-only, the record unchanged; in a real Hotline Agent turn under workspace reach a received file is read, a write or edit there is refused, the confined shell copies it into the workspace but deletes, moves and writes nothing there, and another teammate's received folder is not reached; whole-machine reach reads it; Hotline's ACP callbacks read it and refuse a write over, beside or under it and another's folder; a job made `without` folders sends nothing from it while the home conversation forwards it; the preamble and the computer get the person's folders alone; a file an older build put in the working directory stays | `tests/folders.rs` `received_files_are_read_only_to_the_real_tools_and_another_teammates_are_hidden`; `session/exchanges/tests/files.rs` `a_receiver_reads_what_it_was_sent_and_changes_nothing_there`, `a_narrowed_job_sends_no_file_from_beyond_its_narrowing`; `driver/acp/tests/session_new.rs` `acp_callbacks_read_the_received_folder_and_change_nothing_in_it`; `session/files_between.rs` `a_senders_files_land_in_a_folder_of_its_own_that_no_id_can_leave` | — |
 | The thread index: a turn is told only its own teammate's threads, fenced and labelled as Hotline's note with each title, last line and aside quoted as data; a job's firing and a run are told only their parent thread and the asides about them; work handed to a colleague is quoted to its sender in the colleague's words, never the person's | `session/index/tests.rs` `the_main_conversation_opens_each_turn_with_the_index_of_its_threads`, `a_jobs_firing_hears_only_its_parent_thread_and_the_asides_about_it`, `a_run_hears_only_its_parent_thread`, `handed_over_work_is_listed_for_its_sender_in_the_colleagues_words_only` | — |
 | Inbound sources: nothing outside Hotline reaches a teammate but through a source the person added; a muted or removed source delivers nothing, a teammate it does not name is refused, the level is lowered to the source's highest, its hourly rate holds, files are refused unless allowed and then meet a colleague's cap and path rules, taken only from the source's own staging folder and landing in the teammate's received folder under `inbound-<source>/`, its words are one line with no control characters or tokens, fenced as untrusted data from outside Hotline and never among a colleague's, and found by search under the source's name; a nudge's wake counts on its brake, which mutes it at the cap; a teammate adds none but by the person's yes on its card, which names no secret and which only the desk answers, a paired phone's answer refused with where to give it; through `inbound.*` only the owner adds, widens or removes one, a phone only lists and mutes, and a secret is held by the name of a stored one, never its value | `session/inbound/tests.rs` `a_muted_or_missing_source_delivers_nothing`, `a_teammate_the_source_does_not_name_is_refused`, `the_level_is_lowered_to_the_sources_highest`, `the_rate_limit_holds_for_the_hour`, `files_are_refused_unless_the_source_allows_them_and_then_meet_the_file_rules`, `inbound_words_are_fenced_as_untrusted_data_from_outside_and_searchable`, `a_sources_nudges_wake_an_idle_teammate_and_its_brake_mutes_it_at_the_cap`, `a_teammate_adds_no_source_without_the_persons_yes`; `wire/tests/inbound.rs` `only_the_owner_adds_widens_and_removes_a_source_and_a_phone_only_mutes_it`, `a_source_names_a_stored_secret_and_never_holds_a_value`, `the_phone_seat_reads_and_mutes_sources_and_nothing_more`; `wire/tests/asks.rs` `a_source_proposal_is_seen_on_the_phone_and_approved_at_the_desk_only`; `hotline-room/src/inbound.rs` `untrusted_text_is_one_line_with_no_control_characters_or_keys` | — |
-| Collaboration: only a request up in access, or one to a teammate on another agent from a sender without the whole machine, raises a card, in the approved words with Allow, Always and Deny, and Deny drops the item unseen; between equals or down nothing asks; reach is re-read after discovery; Allow lets one request through and the next asks again; a standing grant survives restart and uses the stable id; removing it revokes queued work; a dropped wait cannot be answered later | `session/peers/tests.rs` `a_request_up_in_access_asks_the_person_and_deny_drops_it_unseen`, `explicit_whole_machine_hotline_agent_can_collaborate_without_a_card`, `between_equals_or_down_in_access_nothing_asks`, `collaboration_rechecks_reach_after_discovery`, `allow_lets_one_request_through_and_the_next_asks_again`, `permanent_consent_survives_peer_restart_and_uses_stable_sender_id`, `removing_a_permanent_grant_revokes_cached_work_and_requires_consent_again`, `a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later`, `asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_has_the_whole_machine` | — |
+| Collaboration: only a request up in access, or one to a teammate on another agent from a sender without the whole machine, raises a card, in the approved words with Allow, Always and Deny, and Deny drops the item unseen; between equals or down nothing asks; reach is re-read after discovery; Allow lets one request through and the next asks again; a standing grant survives restart and uses the stable id, and is suspended, saying why, when the receiver moves to another agent; removing it revokes queued work; a dropped wait cannot be answered later | `session/peers/tests.rs` `a_request_up_in_access_asks_the_person_and_deny_drops_it_unseen`, `explicit_whole_machine_hotline_agent_can_collaborate_without_a_card`, `between_equals_or_down_in_access_nothing_asks`, `collaboration_rechecks_reach_after_discovery`, `allow_lets_one_request_through_and_the_next_asks_again`, `permanent_consent_survives_peer_restart_and_uses_stable_sender_id`, `removing_a_permanent_grant_revokes_cached_work_and_requires_consent_again`, `a_dropped_collaboration_wait_is_expired_and_cannot_be_answered_later`, `asking_a_teammate_on_another_agent_asks_the_person_unless_the_sender_has_the_whole_machine`, `always_for_a_teammate_on_another_agent_is_suspended_when_it_moves_to_another` | — |
 | The collaboration card is answered over the real wire before the peer starts; the phone seat can answer for the person — a permission card, a `request_human` card, a passkey card — but a companion can never grant a standing one | `wire/tests/door.rs` `the_wire_answers_a_core_owned_collaboration_card_before_peer_start`; `wire/tests/seats.rs` `the_phone_seat_answers_for_the_person_but_never_grants_a_standing_one`; `wire/tests/capture.rs` `a_companion_cannot_grant_a_saved_key` | — |
 | A linked desk's channel runs a ping and the `federation.*` commands for the desk its key proved, and every other command and subscription is forbidden before it runs; the desk and owner seats cannot speak for a linked desk; only the linked desk's own key opens `/v2/link`, not a stranger's, not the owner device's, not under another desk's id; its frames are at most 1 MiB and read no faster than its budget; a frame racing the link's end never writes its record back | `wire/tests/linked.rs` `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`; `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`, `a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_its_budget`; `hotline-room/src/linked.rs` `a_record_written_back_as_its_link_ends_stays_ended` | — |
-| A linked sender reaches nobody here: a message or an aside from a linked desk is refused at the door and runs nothing; only roster-row fields cross | `session/links/tests.rs` `the_inbox_reaches_no_linked_teammate_and_takes_nothing_from_a_linked_desk`, `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
+| A linked sender reaches a teammate here only by an inbox item (the row above): a request or an aside from a linked desk is refused at the door, runs nothing and waits on no card; only roster-row fields cross of its teammates | `session/links/tests.rs` `a_linked_desks_request_or_aside_is_refused_at_the_door_and_nothing_waits`, `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A colleague sees a teammate's roster state, goal, agent, model and effort, and capabilities as switches, words and granted MCP servers' names; never its workspace path, `mcpPolicy`, a server's address, login header or environment, an ungranted server, `node` or `backendId`; no computer reads `none`; a linked desk's row is cut to the same fields and words | `mcp/server.rs` `a_colleague_sees_a_teammates_goal_agent_model_and_capabilities_and_no_more`, `a_teammate_without_a_computer_or_grants_shows_none_of_them`, `list_teammates_never_carries_a_colleagues_message_text`; `hotline-room/src/linked.rs` `a_published_roster_is_cut_down_to_what_a_roster_row_holds`; `session/links/tests.rs` `a_linked_desk_is_sent_roster_rows_and_nothing_else` | — |
 | A teammate withdraws only its own `request_human` card: another teammate's id is refused, a withdrawn card stops reading as waiting for the desk and phone seats and delivers nothing, and an answer to it is refused; a card expires at its lifetime, two hours unless `wait_hours` asks for up to a day, and tells the teammate once; a handoff's waiting result is never released by a withdrawal | `wire/tests/asks.rs` `a_withdrawn_card_is_gone_for_the_desk_and_the_phone`, `a_card_past_its_lifetime_expires_and_tells_the_teammate_once`, `a_longer_wait_is_honoured_up_to_a_day`; `session/exchanges/tests.rs` `a_withdrawn_card_lets_a_running_handoff_finish_and_a_waiting_one_keeps_its_card` | — |
 | A permission card nobody answers within the driver's wait (ten minutes) is closed to answers first, then settled as expired on its thread in the turn that raised it, and stops that thread reading as waiting; the agent is told once that nobody answered; an answer that comes after is refused with the reason, over `thread.answer` and `session.answer_permission`, and is applied to no other request, each having its own id; a card answered in time does not expire afterwards; a card the tape shows settled is refused before the driver is asked | `driver/acp/tests/turns.rs` `a_card_nobody_answers_in_time_expires_in_its_turn_and_takes_no_late_answer`, `a_card_answered_in_time_does_not_expire_afterwards`; `session/tests/cards.rs` `a_card_nobody_answered_in_time_expires_while_its_turn_runs_and_refuses_a_late_answer`, `a_card_the_tape_has_settled_is_not_answered_whatever_the_driver_holds`; `session/sides/tests.rs` `a_permission_card_in_a_thread_that_nobody_answers_expires_there_and_stops_waiting`; `tests/permission_cards.rs` `a_card_nobody_answers_expires_where_it_stands_and_a_late_answer_is_refused` | work an agent takes up by itself can end (a new message, five quiet minutes) and expire its cards on the tape while the driver still holds the request, until its turn ends or its ten minutes run out: the agent waits that long on a card nobody can answer, and an answer naming it is refused at the room |
@@ -2216,8 +2219,13 @@ handoff) and a colleague's `aside`; neither is offered to any thread.
   or to a receiver on another agent from a sender without the whole machine,
   the directional card, answered by the person over `permission.answer`:
   Allow for this request only, Always a standing grant by the sender's stable
-  id and an informed-consent record, cleared only when the receiver's access
-  grows or it moves to another agent, Deny dropping the item unseen. It is checked when the item is sent: as an ask
+  id on the receiver's footing, one record for questions and work alike,
+  suspended while the receiver stands elsewhere and taken away only by
+  Revoke, deleting either teammate or unlinking the sender's desk, Deny
+  dropping the item unseen. A held item waits for the card as long as it
+  takes, up to three days, at most five per direction, and a card taken down
+  for any other reason is raised again. A request that is no inbox item
+  waits ten minutes, then is refused and its card expired. It is checked when the item is sent: as an ask
   was for an item that wants an answer or nothing, as a handoff was (informed
   consent) for one that wants work. The receiver may take an item that
   wanted an answer into work too, and the card that let it in stands for
@@ -2578,21 +2586,55 @@ it lets a colleague use another's tools.
   seat the person already holds there. Both are owner or local desk commands.
   The grant is the other desk's own Noise key, kept on the dialled desk's
   record; it is not a device grant and an owner pairing does not open it.
-  A linked sender may ask nothing of a teammate here: the inbox does not
-  cross a link (The inbox, above), so the link carries rosters, and the
-  answer to a request an older version forwarded.
+  A linked teammate reaches a teammate here only by an inbox item (0.51),
+  and only as a participant with nothing granted: its first item to each
+  receiver raises the person's first-contact card **on this desk**, whatever
+  the receiver's access, since a sender with no access here is below every
+  receiver here; an Always for it is given only by that card, keyed as part
+  A keys one (sender, receiver, the receiver's footing). Nothing a linked
+  desk sends answers, raises or pre-answers a card here, and no field on an
+  item says the person asked, approved or stopped anything on this desk.
+  The link carries rosters, items, receipts and pieces of an item's files,
+  and the answer to a request an older version forwarded; a request or an
+  aside is refused, so nothing from a linked desk waits on a card but an
+  item, which waits at most three days. An item names its files, never
+  carries them: no byte of one moves before the item is let in on the desk
+  it was sent to ([Files across a link](#files-across-a-link-051)).
 - **Enforcement points:** `remote/link.rs` `answer` admits `/v2/link` only for
   a key a link record names, under the desk id bound in the authenticated
   Noise payload, and under the existing admission limits; any other key gets
   the authenticated refusal. Every frame on the channel is answered by
   `wire::federation` under `Seat::Link`, through `Seat::permits`: a ping and
-  `federation.roster`, `federation.deliver` and `federation.unlink`, for the
-  desk the channel proved; every other command and every subscription is
+  `federation.roster`, `federation.deliver`, `federation.unlink` and
+  `federation.ask_comms`, for the desk the channel proved; every other command and every subscription is
   `forbidden`, and the desk and owner seats may not send a federation
   command. A published roster is cut to `LinkedTeammate`'s fields
   (`linked::plausible`), and its `features` to the words this desk knows. A
   delivered request or aside is refused at `Room::federation_deliver`
-  (`session/links.rs`) and nothing is queued or kept. The channel reads and sends frames of
+  (`session/links.rs`) and nothing is queued or kept. An item passes one
+  door, `Room::receive_linked_item` (`session/inbox/across.rs`): its frame
+  is exactly `LinkedItem`'s allow-list (`deny_unknown_fields`, so `notice`,
+  `held`, `state`, `about`, `fromThread`, a file's bytes or any other field
+  refuses it before anything runs; its files are `LinkedItemFile`s, name,
+  size and hash and nothing else); its sender is `<the proven desk>/<persona id>`,
+  on the roster that desk last published over the open channel; it is
+  refused while the person's "Allow cross-desk communications" switch for that desk is off,
+  past 48 items from that desk held or unread here, past five held for one
+  receiver from that desk whatever senders it names (a desk mints its own
+  sender ids, so a cap per sender alone would be none), at the pair's brake,
+  or over the local title and body caps, or naming more than ten files or
+  25 MB; the same id from the same desk is
+  the same item, checked and kept under `linked_door` so two at once keep
+  one; this desk mints the item's id and keeps the far one beside it
+  (`farId`), never as a key; `replyTo` resolves only to an item this desk
+  sent that teammate. Then it is `Room::send_core`, the local `send`, from a
+  participant with nothing granted: the card, Always, the held items' rules,
+  the brake and the hourly limit are the local code. At most three cards
+  from one linked desk are up at once (`Peers::wait`). A linked item is
+  never steered into a turn in flight. A receipt moves only an item this
+  desk sent that desk, forward, once; `stopped` closes the one item as that
+  desk's report and touches no brake here. What another desk answers is a
+  code this desk words itself; its free text is never shown as Hotline's. The channel reads and sends frames of
   at most 1 MiB, as a phone's wire does, and reads a linked desk's frames no
   faster than its budget (`linked::Links::frame_wait`). A link's record is
   read and written back (`linked::update`) under the lock its removal takes,
@@ -2603,36 +2645,247 @@ it lets a colleague use another's tools.
   fail with a sentence, every capability epoch of that desk's teammates is
   invalidated — which withdraws their pending cards and stops their
   requests — and they leave `list_teammates`.
-  The standing grants the person gave them here end too: their qualified ids
-  leave every `allowedSenders` and their informed consent is withdrawn, so a
-  link made again starts from nothing.
+  The standing grants the person gave them here end too: every Always naming
+  their qualified ids is taken away, so a link made again starts from
+  nothing. They are taken away after the ended epochs are invalidated (so
+  an Always answered on an old card, racing the unlink, is refused) and
+  before the link's record is removed, with the door still held, so a link
+  made again meanwhile can never meet an old grant
+  (`an_unlink_forgets_the_grants_before_the_record_goes_with_the_door_held`). Every item in flight with that desk closes on this desk: kept
+  here waiting for it, held for its cards, unread, later or taken.
+  `desks.take_messages` off is the brake short of unlinking, in both
+  directions ([Allow cross-desk communications](#allow-cross-desk-communications-051)):
+  nothing goes to that desk and everything from it is refused at the door,
+  its cards come down and are not raised again, and what is held and every
+  Always stay until it is on again.
 - **Tests:** `wire/tests.rs`
   `a_linked_desk_may_only_publish_its_teammates_and_deliver_messages_through_the_real_handler`;
   `remote/tests/link.rs` `only_the_linked_desks_own_key_opens_its_link`,
-  `a_link_made_over_the_owner_seat_carries_rosters_both_ways_and_no_inbox_item`,
+  `a_link_made_over_the_owner_seat_carries_rosters_and_inbox_items_both_ways`,
   `a_link_outlasts_either_desk_going_away_and_ends_on_both_from_either_side`,
   `a_desk_reachable_only_through_its_relay_is_linked_through_it`,
   `a_linked_desks_frames_are_at_most_a_mebibyte_and_read_no_faster_than_its_budget`;
-  `session/links/tests.rs` (a linked desk's message and aside refused at the
-  door, `send` refusing a linked teammate, ambiguous names, and the roster
-  carrying no field but a roster row's); the tests of `linked.rs` in
+  `session/links/tests.rs` (a linked desk's request and aside refused at the
+  door, ambiguous names, and the roster carrying no field but a roster
+  row's) and `session/links/tests/inbox.rs` (every test the spec names, by
+  its number); the tests of `linked.rs` in
   `hotline-room`, among them `a_record_written_back_as_its_link_ends_stays_ended` and
   `a_linked_desk_may_send_a_burst_and_then_only_so_many_frames_a_second`.
 - **Residual risk:** a compromised linked desk can publish any roster, at
   most 200 teammates, whose names and roster text are made plain lines first
   (`linked::plain`); this desk writes its names down at most twice a minute
-  whatever it sends, and refuses every message it sends. Each of its frames is at most 1 MiB; it may send 200 at once and
+  whatever it sends. A compromised linked desk can send under any of its
+  published teammates' names, so its grants here collapse to whatever any of
+  its teammates was allowed (ADR 0003's stated consequence); its items stay
+  words in an inbox, at most 48 open here at once, five held per receiver,
+  three cards up. Each of its frames is at most 1 MiB; it may send 200 at once and
   20 a second after that, and past that it is read more slowly rather than
   refused, the budget kept per link so dialing again does not refill it. A
-  roster whose names have not moved reads nothing from disk. Ending the link
-  stops all of it. Ending a link from the
+  roster whose names have not moved reads nothing from disk. Files it names
+  land only once the person here lets their item in (or an Always does),
+  at most ten and 25 MB an item, checked against the hashes it named, under
+  names this desk makes; with Always grants for several of its senders it
+  can fill receivers' received folders as a local colleague with the same
+  grants could, bounded by the same brake and caps. A desk that stalls a
+  fetch holds up only that link's own task, 30 seconds a piece, and the
+  item expires at its three days. Ending the link stops all of it. Ending a link from the
   dialing desk while the other cannot be reached leaves the other holding a
   link that never dials again, shown offline, until it is ended there too.
 
+## Allow cross-desk communications (0.51)
+
+Each desk's own side of each link's switch (George, 2026-12-04: "it should
+block in/out if it's off. It essentially disables external comms on the desk
+it's off on"). Design: `docs/design/agent-inbox.md`, Across a link, The
+switch.
+
+- **Default and old records:** on. A link record from before the switch has
+  no `paused` and is on; one with `paused` from the incoming-only switch
+  (0.50.x) is now off both ways. `askedAt`, `declinedAt` and `asking` are
+  absent on every older record, and an older build reading a newer record
+  leaves them out.
+- **Grant source:** `desks.take_messages` and `desks.answer_comms`, from the
+  desk itself or an owner seat (`Seat::permits`); a companion phone and a
+  linked desk are refused before anything runs. Each desk's side is set
+  only on that desk: a window that sets both sides does so over the owner
+  seat it already holds on the other desk, under that desk's own check. A
+  linked desk can never turn this desk's side on: it can only ask, and the
+  person here answers (`nothing_a_linked_desk_sends_turns_this_side_on`).
+  **A linked desk can make this side go off at any time, and never on.**
+  Its honest way is its person's no to this desk's own open ask (below, A
+  no); a hostile desk can do as much by saying `asked` then `declined`
+  whenever this desk has an ask open there, and again each time the person
+  here turns this side on and asks again, and it can always stop the link
+  outright with its own switch. Going off costs this desk only that link's
+  traffic: what waits to go there closes, a fetch from it stops and lets go
+  of what came. A desk this one has not asked cannot move this side by what
+  it says (`a_desk_never_asked_cannot_turn_this_side_off_by_saying_asked_then_declined`).
+- **What off guarantees, out:** every delivery this desk sends over a link
+  passes `Room::deliver_over` (`session/links/comms.rs`), which returns
+  `CallError::Off` without sending while either side is off. The roster it
+  publishes there (`Room::federation_roster_entries`) names nobody. A
+  teammate's `send` there is refused in `reaches_linked` before anything is
+  kept. What the off side still sends over the channel: its roster frame
+  with no teammate in it, its `features` and its side (one word); answers
+  to the other desk's frames, which are refusals with a code and no content
+  of this desk's; a ping; the link's end; and, from a side that is on, the
+  ask. The audit, path by path:
+
+| What would cross | Where it is sent | Off here | Off there (as it said) | Test |
+| --- | --- | --- | --- | --- |
+| A new item (`send`) | `session/inbox/across.rs` `forward_pass` via `deliver_over` | refused before it is kept; one waiting closes | refused before it is kept; one waiting closes as this desk hears | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `an_item_waiting_to_go_closes_when_either_side_turns_off_and_never_goes_after`, `their_side_off_refuses_a_send_in_words_that_say_whose_switch_it_is` |
+| An answer or the result of work, as an item | `session/inbox/across.rs` `forward_pass` via `deliver_over` | kept, then closed unsent; what it answers owes `closed` | the same | `session/links/tests/inbox.rs` `a_result_of_linked_work_refused_at_the_asking_desk_closes_the_work_there` |
+| A receipt | `session/inbox/across.rs` `send_receipts` via `deliver_over` | kept owed; sent once both are on | kept owed; one refused as off stays owed | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed` |
+| The result of a request from before the inbox | `session/links.rs` `return_linked` via `deliver_over` | waits, saved, as for a link down | the same | `session/links/tests/comms.rs` `a_result_owed_waits_while_off_as_for_a_link_down` |
+| A piece of a file (asking for one) | `session/inbox/fetch.rs` `fetch_one` via `deliver_over` | stopped, what came let go of | paused, what came kept | `session/links/tests/files.rs` `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`, `the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on` |
+| A piece of a file (serving one) | `session/inbox/fetch.rs` `serve_chunk`, behind `federation_deliver` | refused, `COMMS_OFF` | not asked | `wire/tests/linked.rs` `a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler` |
+| The roster of its teammates | `remote/link.rs` `session` via `federation_roster_entries` | names nobody | names nobody | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `their_side_off_refuses_a_send_in_words_that_say_whose_switch_it_is` |
+| Every kind at the one door out | `session/links/comms.rs` `deliver_over` | `CallError::Off` for item, receipt, fetch, result | the same | `session/links/tests/comms.rs` `the_one_door_out_sends_no_kind_of_delivery_while_either_side_is_off` |
+| Re-sends after a reconnect, a pass, the clock | `session/inbox/across.rs` `forward_pass`, `session/inbox/clock.rs` | nothing but the empty roster | nothing but the empty roster and the ask | `session/links/tests/comms.rs` `off_sends_nothing_over_any_path_and_on_again_sends_only_what_was_owed`, `turning_on_asks_the_other_desk_and_allow_there_brings_both_sides_on` |
+
+- **What off guarantees, in:** `Room::federation_deliver` refuses every
+  delivery from that desk with `linked::COMMS_OFF` while this side is off,
+  and an item meets its `paused` code at the item's door (which an older
+  desk reads). A roster from that desk is read for its `features` (cut to
+  the words this desk knows) and its side alone: no teammate of it is kept,
+  no name written down, and `list_teammates` lists the names it last had,
+  `off`, offered to nobody
+  (`off_refuses_every_delivery_and_reads_no_teammate_from_the_roster`). An
+  item is answered `paused` before anything here is looked at, under the
+  door's lock: a receiver that is gone and an item that desk sent before
+  read the same, so an off side says nothing of which teammate ids exist
+  here or where an earlier item stands
+  (`off_answers_paused_before_looking_at_the_receiver_or_an_item_sent_before`).
+  The cost: an item whose first answer was lost and that is sent again while
+  this side is off is refused there, so the sending desk closes its copy
+  while this desk may hold it; only an older desk, or one that has not yet
+  heard this side go off, sends one.
+- **The deliberate hole, and its bounds:** a side that is off still takes
+  `federation.ask_comms`, or no desk could ever ask for the switch to be
+  turned on, and George's "the other desk shows a card to allow" could not
+  be built. It is bounded so it carries nothing and costs nothing:
+  - it is a command of the link seat only, from the desk the channel's
+    Noise key proved, under an existing link record; a stranger is refused
+    (`a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler`);
+  - its `params` must be absent or exactly `{}`: a note, a name, a file or
+    any other field refuses the frame, and the card names the asking desk
+    only as this desk already names it (the person's name for it, else its
+    own name from the link record), never anything the frame says;
+  - it raises at most one card per link at a time: an ask while one is open
+    writes nothing and answers `asked`; after Deny, asks are answered
+    `declined` for a day with no card and no write; an ask from a desk whose
+    own last roster did not say `on` raises none; an ask while this side is
+    on answers `on` and changes nothing
+    (`one_open_ask_per_link_a_no_holds_for_a_day_and_only_an_on_side_may_ask`);
+  - the card is the desk's own notice: `askedAt` on the link's record in the
+    room stream, which the window and an owner seat read. No teammate's tape
+    holds it, no turn starts, no model reads it, and it is answered only by
+    `desks.answer_comms` from the desk or an owner seat
+    (`only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers`);
+  - it rides the link's frame budget like every frame (200 at once, 20 a
+    second), and costs the asked desk one read of the room stream each.
+- **Threat cases (for Shield).** A hostile linked desk, with its own key and
+  an existing link, and this desk's side off:
+  - *can* make this desk's person see one card, "<name> wants cross-desk
+    communications", once; again only after Deny plus a day, or after the
+    person here turned the side on and off again themselves;
+  - *cannot* put words, a link, a file or a teammate's name on that card;
+    cannot raise a second card while one is open, or any card while this
+    side is on; cannot answer or pre-answer the card (no federation command
+    does), nor set this desk's side; cannot wake a teammate or reach a
+    model through it; cannot get anything delivered, a receipt read, a piece
+    served, or its roster's teammates read while the side is off; cannot
+    learn more than this desk's side (one of four words), which this desk
+    tells it so it stops sending;
+  - *can* make this side go off at any time while an ask of this desk's is
+    open there (`asked`, then `declined`), never on; it gains nothing by it
+    that its own switch does not already give it;
+  - *can* lie about its own side: saying `on` when it is not only lets it
+    ask (bounded above) and makes this desk send it what it would send a
+    desk whose side is on, which its own door then decides on, exactly as
+    before the switch; saying `off` only stops this desk sending to it.
+  - A companion phone cannot set a side or answer an ask on any desk; an
+    owner seat can, on the desk it is seated on, which is the person's own
+    authority there.
+- **A no:** when the asked desk's side moves to `declined` while this
+  desk's ask is open there (`ask_open`: that desk answered the ask `asked`,
+  and has said no other side since), the asking desk turns its own side
+  back off (`declined_there`), so neither switch claims a link that carries
+  nothing. That is the one way a linked desk's word moves this side, and
+  only off. The person can always turn it on again: while that desk says
+  `declined` (its day) it is on and not live, and the ask waits, kept and
+  unsent; a `declined` already standing, heard before that desk went away
+  or after this desk restarted, never turns it off again
+  (`a_no_turns_the_asking_side_off_and_the_person_may_turn_it_on_again_asking_nothing`,
+  `a_standing_no_holds_the_ask_until_its_day_ends_and_then_it_goes_by_itself`).
+  When the day is over that desk's side reads `off`, and the waiting ask
+  goes by itself, once.
+  Turning a side on by hand while an ask is open is the card's Allow and
+  asks nothing back (`turning_on_by_hand_while_asked_is_allow_and_asks_nothing_back`).
+- **Phones:** no phone shows the ask or a switch for it, and an ask sends
+  no push (`push::Push::notify` is called only for teammates' cards, never
+  from `session/links/comms.rs`). The wire still lets an owner seat set a
+  side or answer: the desk cannot tell an owner phone from a desktop window
+  holding an owner seat (both pair with the same invitation, claim with
+  only a secret and a name, and connect to `/v2` with an empty binding), so
+  the gate is the desk and an owner seat, and a companion phone is refused.
+- **In flight:** turning a side off closes what this desk had not yet
+  heard arrive there, saying why without claiming it never arrived (one
+  whose delivery was in flight may have; its late answer moves nothing), so nothing goes unexpectedly when it is on
+  again; an answer or result so closed leaves what it answers owing
+  `closed`. What already crossed stays: held items keep their place and
+  their cards come down until on again (`a_held_item_is_kept_through_off_and_its_card_comes_back_on`);
+  receipts owed either way wait and go once both are on; a fetch here stops
+  and lets go, one from a desk turned off pauses and keeps what came. Every
+  clock still runs.
+- **Held wins:** a desk held after a restore says no side, answers an item
+  `later` and an ask "not now" with no card, refuses the rest as held, and
+  publishes nobody, whatever its switch says; let go, the switch applies
+  (`held_after_a_restore_wins_over_the_switch_and_the_switch_applies_once_let_go`).
+- **Older desks (0.50.x):** a desk that does not say `comms` says no side,
+  which shuts nothing by its silence, and is never asked. This desk's side
+  off still sends it nothing and refuses what it sends: its items meet the
+  `paused` code it reads; a receipt it sends is refused and counted told
+  there, and the copy here closes at its backstop. It cannot read
+  `federation.ask_comms` (a parse failure, refused before anything runs) and
+  leaves `comms` out of a roster it reads
+  (`hotline-contract` `an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask`;
+  `an_older_desk_is_never_asked_and_off_still_holds_on_this_side`). Its own
+  switch turns only items in away, at its own door.
+- **Enforcement points:** `session/links/comms.rs` (`shut_by`,
+  `deliver_over`, `federation_ask_comms`, `answer_comms`, `ask_if_owed`);
+  `session/links.rs` (`federation_roster_entries`, `federation_roster`,
+  `federation_deliver`, `linked_teammates`); `session/inbox/across.rs`
+  (`reaches_linked`, `forward_pass`, `send_receipts`, `close_unsent`,
+  `take_messages`); `session/inbox/fetch.rs` `fetch_one`; `wire/socket.rs`
+  `federation` (the empty ask); `wire/seat.rs` (`Seat::permits`).
+- **Revocation:** the switch is itself the revocation: off takes effect on
+  the next frame either way, and on again restores what was kept. Unlink
+  ends the link and every ask with it.
+- **Tests:** `session/links/tests/comms.rs`, `remote/tests/link.rs`
+  `the_switch_crosses_the_real_channel_roster_before_ask` (the real sealed
+  channel and its loop), `wire/tests/linked.rs`
+  (`only_the_desk_and_an_owner_set_a_side_or_answer_an_ask_through_the_real_handlers`,
+  `a_side_that_is_off_takes_only_the_empty_ask_through_the_real_handler`),
+  `session/links/tests/files.rs`
+  `the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on`,
+  `hotline-contract` `an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask`,
+  and the window's `ui/tests/link-comms.test.tsx` (among them off as owner of both turning this side off first, and two links sharing a first label named apart on the card).
+- **Residual risk:** one card per link per day after a no is still a card a
+  hostile linked desk can raise, and its name is whatever the link record
+  holds (the person can rename it). A receipt an older desk sends while
+  this side is off is lost there, so the copy here waits for its backstop.
+  The ask's state on the asking desk (`asking`) is kept on its record, so a
+  desk that restarts asks again once; the asked desk coalesces it. An
+  owner phone could set a side or answer the ask over the wire, though no
+  phone app offers it: refusing a phone needs a device kind the desk
+  records at pairing from the person's own choice, not a client's word
+  (see Phones above).
+
 ## Files between teammates (epic-28, task-325)
 
-What an inbox item may carry (`docs/design/thread-awareness.md` §3). Nothing
-of the inbox crosses a link.
+What an inbox item may carry (`docs/design/thread-awareness.md` §3). Across a
+link, see [Files across a link](#files-across-a-link-051).
 
 - **Default and old records:** nothing is sent to an inbox folder unless a
   teammate names the file. A `ThreadId` without `desk` is a thread of this
@@ -2670,6 +2923,145 @@ of the inbox crosses a link.
   recipient may read it with every permission it has, as it would a file the
   sender pasted into a message; the person sees the item that names it, not
   the bytes.
+
+## Files across a link (0.51)
+
+What an inbox item for a teammate on a linked desk may carry, and how its
+files cross (`docs/design/agent-inbox.md`, Across a link, Files across a
+link). Spec: `cross-desk-inbox-0.51.md` §2, Files; George made files the goal
+of 0.51.
+
+- **Default and old records:** nothing crosses unless a teammate names a
+  file in `send`. A desk that predates this refuses an item naming files
+  whole (its `LinkedItem` has no `files`), and the sender hears that desk
+  refused it. No released desk spoke `inbox` without files, so there is no
+  feature word of its own.
+- **Grant source:** the item's, as on one desk, decided on the receiving
+  desk: its person's card or Always lets the item in, and only then are its
+  files fetched. An item with files never rides a question's grant. Nothing
+  the sending desk says lets an item in or starts a fetch.
+- **What may be sent:** as on one desk (the sender's own read tools, at
+  most 10 files coming to at most 25 MB), kept on the sending desk in
+  `files-between/inbox-<item id>/` beside its sent item; the item names
+  each by name, size and SHA-256 and carries none of its bytes.
+- **What the receiving desk takes:** at the door, at most 10 files coming to
+  at most 25 MB, each hash 64 lowercase hex digits, else the item is
+  refused whole (`invalid`). Each name is made plain here
+  (`inbox/fetch.rs` `landing_name`: one plain line, no `/`, `\`, `:` or
+  other character a filesystem reads as more than a name, no leading dot, a
+  Windows device name prefixed, at most 200 bytes, `file-<n>` if nothing is
+  left); the sender's name is never a path. Held for its card, nothing is
+  fetched or kept. Let in, the item stays held and unseen (`fetching`) and
+  this desk asks the sending desk for each file a piece at a time
+  (`federation.deliver` `fetch`, no new command), at most 512 KiB a piece
+  so a piece's answer fits in the link's 1 MiB frame. A piece must be
+  exactly as long as asked; this desk counts what it wrote itself and never
+  lets a file pass its stated size or the files pass 25 MB; pieces are
+  written under the item's key and their place in it, checked under
+  `fetch_files` against the item still being let in, the link still there
+  and its messages on. Whole, each file must have the stated size and hash.
+  Then, as on one desk, each is received through `Workspace::receive_file`
+  into `received/<receiver>/<personaId>@<deskId>/`, never over a file, under
+  the receiver's live lease, and only then is the item in its inbox. Any
+  piece of the wrong length, a refusal, a wrong size or hash, or a file it
+  cannot keep closes the item as dropped with why in this desk's words, and
+  removes every piece and every file already received for it.
+- **What the sending desk gives:** a piece only to the desk the item was
+  sent to (the desk the channel proved), only for an item open there and
+  not yet `in`, only inside a file the item named, at most 512 KiB; it
+  reads and changes nothing, so a replayed or repeated ask is answered the
+  same and gains nothing. Its files go once the other desk says `in`, or its
+  copy closes for any reason, and at the start's sweep after either.
+- **Enforcement points:** `session/inbox/fetch.rs` (`declared`,
+  `landing_name`, `serve_chunk`, `fetch_pass`, `fetch_one`, `land_fetched`,
+  `fetch_failed`, `stop_fetches`); `session/inbox/across.rs`
+  `receive_linked_item` and `take_messages`; `session/links/comms.rs`
+  `deliver_over`; `session/inbox/held.rs`
+  `consent_decided`; `session/inbox.rs` `change_item` (letting files go) and
+  `recover_inbox`.
+- **Revocation:** "Allow cross-desk communications" off on the receiving desk stops a fetch and lets go of what was
+  fetched (the item stays let in, and starts over when on again; a piece is
+  written only onto what its fetch counted); off on the sending desk serves
+  no piece (`linked::COMMS_OFF`), which pauses the fetch, keeping what came,
+  until it is on again
+  (`the_serving_side_turned_off_mid_fetch_pauses_it_and_on_again_it_goes_on`); the person's Stop of the pair
+  drops it, and at the pair's brake nothing more is asked; Revoke of the
+  Always that let it in (or the receiver moving footing,
+  `a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card`)
+  sends it back to held for the card, what was fetched let go of; deleting the receiver
+  closes it and every open item linked desks sent that teammate, and tells
+  them; unlinking closes the item and lets go of what was fetched; the
+  receiving desk's three days close it; the sending desk's copy closing
+  frees its files. An answer with files answers its question only once it
+  lands; one that never lands closes the question with Hotline's notice to
+  the asker. The card and the held row say how many files an item carries
+  and what they come to. Names from a linked desk keep no direction
+  override, zero-width character or character that draws nothing (the
+  Hangul fillers, the blank braille cell: `fence::unseen` in
+  `linked::plain`, `a_landing_name_keeps_no_character_that_draws_nothing`).
+  A teammate's card names who asks whom from this desk's records
+  (`teammateAsk`), never from the item's words. One card stands for a
+  direction and its answer is every request waiting on it, so the card is
+  written again whenever one joins or leaves, with how many and their
+  titles (`a_second_ask_joining_a_card_is_written_onto_it_so_allow_covers_no_ask_it_did_not_name`);
+  each title is one plain line cut to 120 characters, with no variation
+  selector (`peers::ask_title`,
+  `an_asks_title_keeps_no_variation_selector_or_format_control_and_reads_as_the_window_reads_it`),
+  and the window draws the titles as the asker's words ("Fig wrote"), as
+  text alone, no stronger than Hotline's own lines. The window answers the
+  card from the Needs you line of any conversation, on the card's own desk
+  and thread, through the same `thread.answer` and the same checks, keyed
+  by its desk and request id, and holds the keys a moment whenever the card
+  under them changes without the person moving to it (task-577). The
+  person's name for a linked desk (`desks.rename`, the desk and owner seats
+  only: `only_the_desk_and_an_owner_may_rename_a_linked_desk`) is plain
+  text, and is refused when another link or this desk goes by it
+  (`a_rename_another_desk_or_this_one_goes_by_or_with_on_in_it_is_refused`);
+  two links whose short names clash are both shown whole
+  (`two_links_whose_short_names_clash_are_both_shown_whole`). Residual: a
+  press already on its way when an ask joins is still taken for every
+  request waiting when it lands, the one that joined included; the window
+  holds its keys only once it has heard of the join.
+- **Tests:** `session/links/tests/files.rs`
+  `files_sent_to_a_linked_teammate_land_in_its_received_folder_once_let_in`,
+  `no_byte_of_a_file_is_fetched_before_its_item_is_let_in`,
+  `a_held_item_declined_or_expired_never_fetches_and_the_sender_lets_its_files_go`,
+  `an_item_naming_more_files_or_bytes_than_the_caps_is_refused_whole`,
+  `a_piece_longer_or_shorter_than_asked_ends_the_fetch_and_removes_what_came`,
+  `a_file_of_the_wrong_hash_or_size_is_refused_and_what_was_fetched_is_removed`,
+  `a_fetch_goes_on_from_where_it_was_after_the_receiving_desk_restarts`,
+  `pausing_or_unlinking_mid_fetch_lets_go_of_what_was_fetched`,
+  `a_file_name_from_the_sender_never_becomes_a_path`,
+  `a_piece_is_given_only_to_the_desk_the_item_went_to_while_it_is_open`,
+  `an_answer_with_files_meets_the_card_and_is_fetched_once_let_in`,
+  `the_persons_stop_of_the_pair_mid_fetch_drops_the_item_and_lands_nothing`,
+  `a_fetch_asks_nothing_while_the_pair_is_paused_at_its_brake_and_goes_on_after`,
+  `a_revoked_always_mid_fetch_sends_the_item_it_let_in_back_to_the_card`,
+  `a_receiver_that_moves_footing_mid_fetch_sends_the_item_back_to_the_card`,
+  `a_receiver_deleted_mid_fetch_drops_the_item_lets_its_pieces_go_and_tells_the_sender`,
+  `deleting_a_teammate_closes_what_linked_desks_sent_it_and_tells_them`,
+  `a_landing_name_keeps_no_bidi_or_invisible_character`,
+  `a_declined_answer_with_files_closes_the_question_then_and_tells_the_asker`,
+  `off_and_on_inside_one_piece_starts_the_fetch_over_and_lands_the_item`,
+  `the_card_says_how_many_files_an_item_carries_and_what_they_come_to`,
+  `a_fetching_item_that_expires_says_it_expired_before_its_files_had_all_arrived`,
+  `shield_s4_a_later_file_that_cannot_land_takes_the_earlier_ones_back`;
+  `session/inbox/tests/held.rs`
+  `a_held_answer_with_files_answers_the_question_only_once_it_lands`;
+  `remote/tests/link.rs`
+  `an_items_files_cross_a_real_link_a_piece_at_a_time_inside_its_frames`
+  (1.2 MB over the real sealed channel and its 1 MiB frames);
+  `hotline-contract/src/tests.rs`
+  `an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list`.
+- **Residual risk:** a compromised linked desk decides what bytes its files
+  are, as a colleague here decides what it sends; the hash binds the bytes
+  to what the item named, not to anything true. The sending desk serves a
+  piece of an item the other desk still holds for its card if that desk
+  asks: that desk is the one it was sent to, and its own rule is what keeps
+  the bytes out until the person lets the item in. The relay sees a link
+  moving larger frames while files cross, and how many, and nothing of what
+  they hold. Run over two desks' real listeners and sealed channel in one
+  process; not run between two machines.
 
 ## Received files (task-467)
 
@@ -3232,6 +3624,59 @@ seat reaches it, only the main window's own commands.
   budget, so a public address needs edge rate rules. The address itself is in
   every paired phone and is not a secret.
 
+
+## Backups and restore
+
+- **Default and grant source:** no new teammate capability. A backup is made
+  and a restore started only by the person: Settings › Backup on this
+  computer's desk, or `hotline backup` and `hotline restore` as the account
+  the desk runs as.
+- **Enforcement:** `backup.create`, `backup.inspect` and `backup.status` are
+  refused for every seat but the desk's own (`Seat::permits`), owners'
+  devices included, because each names a file on the desk's disk; there is
+  no restore command on the wire, only the main window's shell command and
+  the CLI. A backup is an allowlist of the room's parts and leaves out the
+  vault, the file store, Remote's identities and devices, the desk browser's
+  storage, `credential`, `desk_link` and cookie records, and tool sources'
+  launch values; a restore drops those records from an archive again and
+  keeps this desk's. Every archive is checked whole before the room is
+  touched (format and version, plain files only, names, duplicates, size and
+  ratio limits, every size and SHA-256 against its manifest). A file whose
+  digest this desk did not record when it wrote it is restored as data:
+  each record rebuilt from the fields its kind keeps (unknown fields and
+  kinds stay out), every teammate on Hotline Agent in its own default
+  workspace under a fresh id, with no secret grant, granted folder,
+  computer, mode or background work; schedules ended; stdio tool sources
+  left out; inbound muted; search, spending and model settings at their
+  defaults and this desk's own link-preview and models.dev settings kept;
+  this desk's cookie shares and imports left out, the file's cookie cards
+  expired and its sign-in cards without `keptUntil`; the person's lines
+  without attachments, whose paths Retry would open; inbox items whose id
+  or file names are paths left out. An item's held files are kept under its
+  id made one plain name, and only a plain file name is held, read or
+  served, whoever wrote the record. The desk then opens held
+  (`backups/held.json`): nothing restored starts a turn by itself (start-up
+  recovery, job deliveries, schedules, expired asks, the idle sweep and its
+  login clean-up, the pick-up after a turn, anything crossing a linked desk,
+  the roster, link previews) until the person
+  presses Release (`backup.release`, desk seat only) or runs
+  `hotline restore --release`; a message the person sends runs as ever.
+  The swap at start re-checks what it finds, never trusts `.restore/`, and
+  puts back what it moved before throwing a plan away.
+- **Tests:** the regression-matrix row above.
+- **Residual risk:** the file is not encrypted: it holds conversations and
+  files, including anything secret a person pasted into one, and a workspace
+  file a teammate saved a key in. A changed file not made here still brings
+  data a teammate reads once messaged: skills, workspace files (hook and MCP
+  files a harness reads once the person picks one again; an executable in
+  `.hotline-home/.local/bin` first on the confined shell's `PATH`, inside
+  the wall), conversations. A desk's own older backup restores grants and
+  ids taken away since, by design, and with its ids what this desk keeps
+  for them. `backups/made-here.json` and `held.json` are only as strong as
+  the data folder: a teammate with whole-machine reach, or any teammate on
+  an ACP harness, can write them, as it can already rewrite `room.jsonl`;
+  no file and no confined teammate can. [backup.md](backup.md) has the
+  format, the rules and the threats.
 
 ## Desktop clients and owner parity (BRO-145)
 

@@ -1,8 +1,9 @@
 import { type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RunningSubagent, ScheduleEntry, ThreadSummary } from "../generated/contract";
 import { asideTime, useAsides } from "../asides";
+import { excerptText } from "../excerpt";
 import { usePersonName } from "../room";
-import { ChevronDownIcon } from "../icons";
+import { ChevronDownIcon, ChevronRightIcon } from "../icons";
 import { type ListFilter, type ListItem, type Span, filterOf, filtered, grouped, listItems, markOf, rememberFilter, searched, spans, uncounted, watchFilters } from "../threadList";
 import { MenuButton, onTablistKey } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
@@ -173,7 +174,7 @@ export function ThreadList({
 								onClick={() => rememberFilter(entry.persona.id, chip.filter)}
 							>
 								{chip.word}
-								{count !== undefined && <span className="list-count">{count}</span>}
+								{count !== undefined && count > 0 && <span className="list-count">{count}</span>}
 							</button>
 						);
 					})}
@@ -204,9 +205,9 @@ export function ThreadList({
 			<Scroll>
 				<div ref={root} className="spine-body">
 					{!ready ? null : items.length === 0 ? (
-						<p className="spine-empty">No threads with {entry.persona.name} yet.</p>
+						<p className="spine-empty">No threads with {entry.persona.name} yet</p>
 					) : shown.length === 0 ? (
-						<p className="spine-empty">{searching ? "No matches." : "Nothing here."}</p>
+						<p className="spine-empty">{searching ? "No matches" : "Nothing here"}</p>
 					) : (
 						<>
 							<Group title="Needs you" count={groups.needs.length} />
@@ -220,8 +221,10 @@ export function ThreadList({
 							{active && groups.earlier.length > 0 ? (
 								<>
 									<button type="button" className="list-fold" aria-expanded={unfolded} onClick={() => setUnfolded((was) => !was)}>
-										<span>Earlier and routine · {groups.earlier.length}</span>
-										<span>{unfolded ? "Hide" : "Show"}</span>
+										<span className="min-w-0 flex-1">
+											Earlier and routine<span className="list-count"> · {groups.earlier.length}</span>
+										</span>
+										{unfolded ? <ChevronDownIcon /> : <ChevronRightIcon />}
 									</button>
 									{unfolded && groups.earlier.map(row)}
 								</>
@@ -240,14 +243,12 @@ export function ThreadList({
 }
 
 /**
- * A group's heading, when it has rows. Only Needs you and Live are counted:
- * how many wait and how many run are the numbers worth a glance.
+ * A group's heading, when it has rows. It carries no count: how many wait
+ * and how many run are on the chips above, and a number is said once.
  */
 function Group({ title, count, items }: { title: string; count?: number; items?: ListItem[] }) {
 	if ((count ?? items?.length ?? 0) === 0) return null;
-	return (
-		<SectionRule level={3} className="list-group" title={title} count={count} />
-	);
+	return <SectionRule level={3} className="list-group" title={title} />;
 }
 
 /** A row: the kind's mark, the title over its one line, and the time, with the beat while it runs. */
@@ -272,6 +273,7 @@ function Row({
 				{mark.glyph}
 			</span>
 			<span className="min-w-0 flex-1">
+				{/* The time on the title's line, so the line under it runs the row's width. */}
 				<span className="list-title">
 					<span className="list-title-text">{item.title}</span>
 					{item.notes > 0 && (
@@ -279,15 +281,15 @@ function Row({
 							✎ {item.notes}
 						</span>
 					)}
+					<span className="list-when">
+						{asideTime(item.at, now)}
+						{item.live && <span aria-hidden="true" className="dock-dot beat" data-state="running" />}
+					</span>
 				</span>
 				<span className="list-line">
-					{line}
+					{line === undefined ? line : preview(line)}
 					{item.kind === "note" && item.open !== undefined && " ›"}
 				</span>
-			</span>
-			<span className="list-when">
-				{asideTime(item.at, now)}
-				{item.live && <span aria-hidden="true" className="dock-dot beat" data-state="running" />}
 			</span>
 		</>
 	);
@@ -320,6 +322,12 @@ function Row({
 		</button>
 	);
 }
+
+/** A row's line as one sentence of plain words: its markdown resolved and list marks gone, even where they fell mid-line. */
+const preview = (line: string): string =>
+	excerptText(line)
+		.replace(/(^|[:.;!?])\s*(?:[-*+•]|\d+[.)])\s+/g, (_, before: string) => (before === "" ? "" : `${before} `))
+		.trim();
 
 /** The clock the list's times and countdowns read, ticking every `every` ms. */
 function useNow(every: number): number {

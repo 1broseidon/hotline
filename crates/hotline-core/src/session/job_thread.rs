@@ -1421,7 +1421,12 @@ impl Room {
     /// died with that process, so it is handed over again, once. A job that
     /// has ended since can hear nothing more, so what it was owed goes to its
     /// teammate's DM instead.
+    /// Held after a restore of a file this desk did not make
+    /// (`session/restored.rs`).
     pub(super) async fn resume_job_deliveries(self: &Arc<Self>) {
+        if self.held_after_restore() {
+            return;
+        }
         for job in room::all_jobs(&self.log) {
             let unread: Vec<(String, DeliveryCause, Option<DeliveryFrom>, String)> = self
                 .log
@@ -1547,6 +1552,7 @@ impl Room {
             live.say(
                 self,
                 &TranscriptEvent::Permission {
+                    teammate_ask: None,
                     from: None,
                     id,
                     ts: now_ms(),

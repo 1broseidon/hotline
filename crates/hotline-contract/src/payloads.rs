@@ -316,6 +316,190 @@ pub enum LinkedDelivery {
         #[ts(as = "Option<Vec<LinkedFile>>", optional)]
         files: Vec<LinkedFile>,
     },
+    /// An item for the inbox of one of the receiving desk's teammates, sent
+    /// only to a desk whose roster said it takes them (`features` has
+    /// `inbox`). A desk older than this cannot read it and refuses it.
+    Item(LinkedItem),
+    /// Where an item the receiving desk sent here stands now, once the
+    /// answer to its delivery has been given: let in after the person's
+    /// card, or closed here without an answer going back.
+    Receipt(LinkedReceipt),
+    /// One piece of a file an item the receiving desk sent here named, asked
+    /// for by the desk that let the item in: the receiving desk answers with
+    /// a [`LinkedChunk`] of exactly that piece, read from what it kept, or
+    /// refuses. Only ever asked for an item its person let in.
+    Fetch(LinkedFetch),
+}
+
+/// A file an inbox item names as it crosses a link: what the sending desk
+/// says of it, and nothing of its bytes. The bytes are fetched afterwards by
+/// the desk the item went to, once its person lets the item in
+/// ([`LinkedFetch`]), and checked there against this size and hash. The name
+/// is the sending desk's; the receiving desk makes its own plain one from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedItemFile {
+    pub name: String,
+    /// Its length in bytes.
+    #[ts(type = "number")]
+    pub size: u64,
+    /// The SHA-256 of its bytes, as 64 lowercase hexadecimal digits.
+    pub sha256: String,
+}
+
+/// A piece of one file an item names, asked for by the desk the item was
+/// sent to: by the sending desk's own id for the item, the file's place in
+/// the item's `files`, where the piece starts, and how long it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedFetch {
+    pub id: String,
+    pub file: u32,
+    #[ts(type = "number")]
+    pub at: u64,
+    pub len: u32,
+}
+
+/// The answer to a [`LinkedFetch`]: the piece asked for, as standard base64,
+/// exactly as long as asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedChunk {
+    pub data: String,
+}
+
+/// An inbox item as it crosses a link, and all of it: what this type names
+/// is everything that travels. Every other field an item has (its state,
+/// `held`, a notice, `about`, the thread it was sent from, its topic, its
+/// receipts) is set by the receiving desk or not at all, and a field this
+/// type does not name refuses the whole delivery. Its files are named, never
+/// carried: no byte of one crosses before the item is let in there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedItem {
+    /// The sending desk's id for it: the same id again from the same desk
+    /// is the same item. The receiving desk keeps it beside an id of its
+    /// own and never stores anything under it.
+    pub id: String,
+    /// The sender on its own desk, which has published it on its roster.
+    pub from_persona_id: String,
+    /// The receiver's id on the desk receiving this.
+    pub to: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub wants: crate::InboxWants,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub waiting: bool,
+    /// The receiving desk's own id for an item it sent this teammate, which
+    /// this one answers or follows up on. Any other id makes it a new item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reply_to: Option<String>,
+    /// The files it carries, by name, size and hash: at most ten, coming to
+    /// at most 25 MB, as on one desk. Their bytes wait on the sending desk
+    /// until the receiving desk fetches them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LinkedItemFile>>", optional)]
+    pub files: Vec<LinkedItemFile>,
+}
+
+/// Where an item the receiving desk sent stands now, by that desk's id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedReceipt {
+    pub id: String,
+    pub fate: LinkedFate,
+}
+
+/// What became of an item on the desk it was sent to, as a code the sending
+/// desk words itself: never that desk's own sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedFate {
+    /// In the receiver's inbox.
+    In,
+    /// Kept, waiting for the person's first-contact card on that desk.
+    Held,
+    /// Let in there, by the person's card or an Always, and its files are
+    /// being fetched from the sending desk: not in the receiver's inbox
+    /// until every one has arrived whole. Then `in`; else `dropped`, or
+    /// `expired` by that desk's clock.
+    Fetching,
+    /// The person there answered the card no.
+    Declined,
+    /// Closed unseen there without the person's no: the pair stopped, the
+    /// receiver deleted, or it could not be let in.
+    Dropped,
+    /// The receiver closed it without anything coming back.
+    Closed,
+    /// Nobody allowed or picked it up there in three days.
+    Expired,
+    /// The receiver folded it there into another item; what comes of that
+    /// one answers it.
+    Combined,
+    /// The person there stopped the work it was taken into. Their decision
+    /// on their desk, never a stop on the sending desk.
+    Stopped,
+}
+
+/// The answer to an item's `federation.deliver`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub struct LinkedAnswer {
+    pub delivery: LinkedLanded,
+    /// Why it was refused, as a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why: Option<LinkedRefusal>,
+}
+
+/// Where a delivered item landed: in, held for the card, or refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedLanded {
+    In,
+    Held,
+    /// Let in at once, by an Always, and its files are to be fetched before
+    /// it is in the receiver's inbox: as the `fetching` receipt.
+    Fetching,
+    Refused,
+    /// Not taken now, nothing kept: that desk is restarting. The sending
+    /// desk keeps it waiting and sends it again.
+    Later,
+}
+
+/// Why a desk refused an item, as a code: the sending desk says it in its
+/// own words. A code this build does not know reads as `refused`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkedRefusal {
+    /// The person there turned off taking messages from this desk.
+    Paused,
+    /// The sender is not on the roster this desk last published there.
+    Sender,
+    /// There is no such teammate there.
+    Receiver,
+    /// That desk holds as many items from this one as it takes at once, or
+    /// as many waiting on the person's card for this pair.
+    Full,
+    /// The two teammates are paused or stopped at their brake there.
+    Brake,
+    /// It is not an item that desk can take: too long, an id it cannot
+    /// read.
+    Invalid,
+    #[serde(other)]
+    Refused,
 }
 
 /// A file one teammate sent another across a link: its name and its bytes
@@ -341,13 +525,50 @@ pub enum DeskLinkState {
     Offline,
 }
 
+/// One desk's side of a link's "Allow cross-desk communications" switch, as
+/// that desk says it in the roster that opens every channel. A desk older
+/// than the switch says nothing, and is read as not saying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum LinkSide {
+    /// On: this desk takes from the other and sends to it.
+    On,
+    /// Off: nothing goes in or out over the link from this side.
+    Off,
+    /// Off, and the other desk's ask to turn it on waits on this desk's
+    /// person, as a card.
+    Asked,
+    /// Off, and this desk's person said no to the other desk's last ask.
+    Declined,
+}
+
+/// The answer to `federation.ask_comms`: the asked desk's side now, or none
+/// when it cannot take the ask now (held after a restore, restarting), and
+/// the asking desk asks again later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "contract.ts")]
+pub struct CommsAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub side: Option<LinkSide>,
+}
+
 /// One linked desk, for `desks.links`.
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "contract.ts")]
 pub struct DeskLink {
     pub desk_id: String,
+    /// What this desk calls it: the person's name for it, else its own name
+    /// cut short.
     pub name: String,
+    /// Its own name, whole, when `name` is not it: so the real name is
+    /// always somewhere to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub own_name: Option<String>,
     /// Whether this desk made the link and dials the other.
     pub dials: bool,
     pub state: DeskLinkState,
@@ -357,6 +578,26 @@ pub struct DeskLink {
     /// The other desk's teammates, live while connected and as last heard
     /// of while not.
     pub teammates: Vec<LinkedTeammate>,
+    /// This desk's side of "Allow cross-desk communications": on unless the
+    /// person turned it off. Off sends that desk nothing and takes nothing
+    /// from it, refuses each item at the door and keeps every Always.
+    pub takes_messages: bool,
+    /// This desk's own id, which the other desk files the link under: a
+    /// window that holds an owner seat on both finds the other side's row
+    /// there by it.
+    pub this_desk_id: String,
+    /// The other desk's side, as it last said it while connected; absent
+    /// for a desk older than the switch, or one not heard from since this
+    /// desk started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub their_side: Option<LinkSide>,
+    /// This desk's person turned its side on and this desk's ask to turn
+    /// the other's on has not been answered yet.
+    pub asking: bool,
+    /// The other desk asked to turn this side on, and its card waits on
+    /// this desk's person.
+    pub asked: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -848,6 +1089,25 @@ pub struct VoiceCall {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub front: Option<VoiceFront>,
+    /// The desk ends this call's turns, as `endpoint` asked: the client
+    /// sends `voice.listen` or `voice.partial`, and waits for `endpoint`
+    /// events. Absent, the client ends turns itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub endpoint: bool,
+}
+
+/// Where the desk's endpointer stands on the person's turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum VoiceEndpointKind {
+    /// The person is talking: a turn has begun.
+    Start,
+    /// The turn is over and the desk is taking it.
+    Commit,
+    /// The turn ended with nothing to take, a noise: the call listens on.
+    Dropped,
 }
 
 /// How a front call carries sound. Both directions are mono PCM16
@@ -998,6 +1258,14 @@ pub enum VoiceEvent {
     /// answer with `voice.front_barge`, the milliseconds actually played.
     #[serde(rename = "frontStop")]
     FrontStop {},
+    /// On a call the desk ends turns on: where turn `seq` stands.
+    /// `silenceMs`, on a commit, is how long the person had been quiet.
+    Endpoint {
+        seq: u32,
+        kind: VoiceEndpointKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silence_ms: Option<u32>,
+    },
     /// Older desks used this to switch the call to Turn by turn. Clients
     /// must stop instead.
     #[serde(rename = "frontEnded")]

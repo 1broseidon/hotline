@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import type { Person } from "../avatars";
 import type { CalendarDay, ScheduledJob, SkippedRun } from "../generated/contract";
 import { CloseIcon, PlusIcon } from "../icons";
@@ -7,6 +7,7 @@ import { inboxWork, itemsOf, senderWords, useInbox } from "../inbox";
 import { durationText, firstLine, nextText } from "../room";
 import { onTablistKey, Picker } from "../ui/Menu";
 import { type Commands, wire } from "../wire";
+import { RowText } from "./teammate/rows";
 import { InboxRows } from "./transcript/InboxLines";
 
 const MINUTE = 60_000;
@@ -48,26 +49,25 @@ const UNITS: { id: Unit; ms: number; name: string }[] = [
  * means the run's words go to the tape as thoughts, by event kind, not by
  * asking the model to stay quiet. The form to add one is closed until the
  * add row is pressed, because a teammate with nothing scheduled should
- * show a list with an add row, not a form.
+ * show a list with an add row, not a form. It is the first group of the
+ * teammate's Schedules page, which Settings opened straight onto its
+ * schedules lands on.
  */
 export function Schedules({
 	personaId,
 	jobs,
 	backgroundWork,
-	focus,
 	people,
 	onOpenInboxItem,
 }: {
 	personaId: string;
 	jobs: ScheduledJob[];
 	backgroundWork: boolean;
-	focus: boolean;
 	/** The team by id: whom a job waits on, and whose message one came from. */
 	people: ReadonlyMap<string, Person>;
 	/** Opens the message a job came from in the right-hand pane. */
 	onOpenInboxItem?: ((itemId: string) => void) | undefined;
 }) {
-	const heading = useRef<HTMLHeadingElement>(null);
 	const now = useNow();
 	const [adding, setAdding] = useState(false);
 	const paused = !backgroundWork && jobs.some((job) => !job.operatorCreated);
@@ -79,12 +79,6 @@ export function Schedules({
 	}, [inbox, onOpenInboxItem]);
 	const nameOf = (id: string) => people.get(id)?.name ?? id;
 
-	useEffect(() => {
-		if (!focus) return;
-		heading.current?.scrollIntoView({ block: "start" });
-		heading.current?.focus();
-	}, [focus]);
-
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what closes the form.
 	useEffect(() => {
 		setAdding(false);
@@ -92,9 +86,7 @@ export function Schedules({
 
 	return (
 		<section>
-			<h3 ref={heading} id="schedules" tabIndex={-1} className="label outline-none">
-				Schedules
-			</h3>
+			<h3 className="label">Schedules</h3>
 			{/* With nothing scheduled and the form open, the group has no rows,
 			 * and an empty card would draw as a stray line over the form. */}
 			{(jobs.length > 0 || !adding) && (
@@ -169,8 +161,11 @@ function JobRow({
 				? "Paused"
 				: nextText(job.nextAt, now);
 
+	// The job is a row of the page's grid, its title over when it runs, its Cancel at the right; Quiet is
+	// a setting of it, so it hangs under it as a child row with its switch on the right edge.
 	return (
-		<div className="group-row items-start gap-2 py-2">
+		<>
+		<div className="group-row">
 			<span className="group-row-text">
 				<span className="group-row-title" title={job.prompt}>
 					{firstLine(job.prompt)}
@@ -196,21 +191,11 @@ function JobRow({
 				</span>
 				{job.kind === "loop" && job.skipped !== undefined && <span className="group-row-detail">{skippedText(job.skipped)}</span>}
 				{job.fromItem !== undefined && <JobSource itemId={job.fromItem} people={people} />}
-				<label className="mt-1.5 flex items-center gap-2 text-sm text-ink-2">
-					<input
-						type="checkbox"
-						className="check"
-						checked={job.quiet === true}
-						disabled={busy}
-						onChange={(event) => void setQuiet(event.target.checked)}
-					/>
-					Quiet
-				</label>
 				{said !== null && <span className="mt-1 block text-sm text-danger">{said}</span>}
 			</span>
 			<button
 				type="button"
-				className="control btn-icon -mr-1.5 -mt-1"
+				className="control btn-icon -mr-1.5"
 				aria-label="Cancel this schedule"
 				title="Cancel"
 				disabled={busy}
@@ -219,6 +204,20 @@ function JobRow({
 				<CloseIcon />
 			</button>
 		</div>
+		<label className="group-row group-row-kid group-row-choice">
+			<RowText title="Quiet" />
+			<input
+				type="checkbox"
+				role="switch"
+				className="switch"
+				aria-label={`Quiet: ${firstLine(job.prompt)}`}
+				aria-checked={job.quiet === true}
+				checked={job.quiet === true}
+				disabled={busy}
+				onChange={(event) => void setQuiet(event.target.checked)}
+			/>
+		</label>
+		</>
 	);
 }
 
@@ -245,7 +244,7 @@ function JobSource({ itemId, people }: { itemId: string; people: ReadonlyMap<str
 }
 
 /** How often the row says the job runs: "Weekdays at 9:00 AM", "Every 2h", "Once". */
-function repeatsText(job: ScheduledJob): string {
+export function repeatsText(job: ScheduledJob): string {
 	if (job.kind !== "loop") return "Once";
 	if (job.calendar !== undefined) return capitalized(calendarWords(job.calendar));
 	return job.every !== undefined ? `Every ${durationText(job.every)}` : "Once";
@@ -296,7 +295,7 @@ function AddJob({ personaId, onDone }: { personaId: string; onDone(): void }) {
 	};
 
 	return (
-		<div className="mt-3 flex flex-col gap-3">
+		<div className="mt-3 flex flex-col gap-3 px-2">
 			<div className="segmented self-start" role="tablist" aria-label="When" onKeyDown={onTablistKey}>
 				{WHENS.map((choice) => (
 					<button

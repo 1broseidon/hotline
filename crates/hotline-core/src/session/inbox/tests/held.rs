@@ -193,9 +193,9 @@ async fn a_reply_to_that_asks_something_up_in_access_still_needs_first_contact()
     assert_eq!(kept::received(&room.log, "bob"), []);
 }
 
-/// A card taken down unanswered, here by the person's Stop of the two
-/// teammates' exchange, is not the person's no: the result says not sent
-/// and why, and never that they declined.
+/// The person's Stop of the two teammates' exchange takes their card down
+/// and drops what waited on it, which is not the person's no on the card:
+/// the result says not sent and why, and never that they declined.
 #[tokio::test]
 async fn a_card_taken_down_unanswered_is_not_told_as_the_persons_no() {
     let room = up("held-stopped");
@@ -207,7 +207,7 @@ async fn a_card_taken_down_unanswered_is_not_told_as_the_persons_no() {
     let note = note_of(&sent);
     assert!(
         note.contains(
-            "Nothing was sent to Bob: The card was taken down before the person answered it. The item was closed as dropped, unseen."
+            "Nothing was sent to Bob: The person stopped this exchange. The item was closed as dropped, unseen."
         ),
         "{note}"
     );
@@ -413,4 +413,357 @@ async fn a_group_send_with_one_held_recipient_says_each_ones_line() {
         "{note}"
     );
     assert_eq!(kept::received(&room.log, "bob"), [] as [InboxItem; 0]);
+}
+
+/// The items Ada sent Bob that still wait on the person's card.
+fn held_for_bob(room: &Room) -> Vec<InboxItem> {
+    crate::store::inbox::of(&room.log, "bob")
+        .into_iter()
+        .filter(|kept| kept.from == "ada" && kept.held && kept.state != InboxState::Closed)
+        .collect()
+}
+
+/// Every card on Ada's tape still waiting, by request id.
+fn open_cards(room: &Room) -> Vec<String> {
+    room.tape("ada")
+        .into_iter()
+        .filter(|event| event["kind"] == "permission" && event.get("decision").is_none())
+        .filter_map(|event| event["requestId"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Bob's lease ends for a reason of its own, his Stop: the card is taken
+/// down and raised again in its place, and the item still waits on it.
+#[tokio::test]
+async fn a_lease_that_ends_raises_the_card_again_and_keeps_the_item() {
+    let room = up("held-lease-ends");
+    let send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    room.stop("bob").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    until("the card stands again", || still_up(&room, &request)).await;
+    assert_eq!(held_for_bob(&room).len(), 1, "the item is kept");
+    room.answer_permission("ada", &request, "allow")
+        .await
+        .unwrap();
+    until("it lands", || held_for_bob(&room).is_empty()).await;
+    assert_eq!(send.await.unwrap().unwrap()["delivery"], "Bob: in inbox");
+}
+
+/// A held item waits on its card as long as it is held, not the ten
+/// minutes a request that is no inbox item waits: past them the item is
+/// still held, the card still up, and an Allow then lets it in.
+#[tokio::test(start_paused = true)]
+async fn a_held_item_waits_on_its_card_past_ten_minutes() {
+    let room = up("held-past-ten");
+    let send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    send.await.unwrap().unwrap();
+    tokio::time::advance(crate::session::HUMAN_DEADLINE + std::time::Duration::from_secs(60)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(held_for_bob(&room).len(), 1, "still held");
+    assert!(still_up(&room, &request), "the card is still up");
+    room.answer_permission("ada", &request, "allow")
+        .await
+        .unwrap();
+    until("it lands", || held_for_bob(&room).is_empty()).await;
+}
+
+/// Ada's Always for Bob is taken away while the files her send carries are
+/// being staged: the grant is read again as the item is delivered, so it
+/// waits on the person's card, held, rather than landing on the answer
+/// read before the Revoke.
+#[tokio::test(start_paused = true)]
+async fn a_revoke_while_the_files_are_staged_holds_the_item_for_the_card() {
+    let room = up("held-revoked-staging");
+    room.allow_sender("bob", "ada").unwrap();
+    let file = format!("held-revoked-staging-{}.txt", std::process::id());
+    std::fs::write(std::env::temp_dir().join(&file), "the notes").unwrap();
+    let (reached, release) = (
+        Arc::new(tokio::sync::Semaphore::new(0)),
+        Arc::new(tokio::sync::Semaphore::new(0)),
+    );
+    *crate::session::lock(&room.staged_hold) = Some((reached.clone(), release.clone()));
+    let send = sending(
+        &room,
+        json!({"to": ["bob"], "title": "Notes", "files": [file]}),
+    );
+    reached.acquire().await.unwrap().forget();
+    assert!(crate::session::consent::revoke(&room.log, "ada", "bob").unwrap());
+    release.add_permits(1);
+
+    let sent = send.await.unwrap().unwrap();
+    assert_ne!(sent["delivery"], "Bob: in inbox", "{sent}");
+    assert_eq!(held_for_bob(&room).len(), 1, "held for the card");
+    assert_eq!(
+        crate::store::inbox::received(&room.log, "bob"),
+        [] as [InboxItem; 0],
+        "nothing reached Bob"
+    );
+    card(&room).await;
+}
+
+/// A second item from Ada to Bob while the card is up joins it: one card,
+/// whose Allow lets both in, and whose Deny drops both.
+#[tokio::test]
+async fn a_second_item_joins_the_card_and_its_answer_is_both_ones() {
+    for (answer, lands) in [("allow", true), ("deny", false)] {
+        let room = up(&format!("held-joins-{answer}"));
+        let first = sending(&room, json!({"to": ["bob"], "title": "One"}));
+        let request = card(&room).await;
+        let second = sending(&room, json!({"to": ["bob"], "title": "Two"}));
+        until("both are held", || held_for_bob(&room).len() == 2).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            open_cards(&room),
+            std::slice::from_ref(&request),
+            "{answer}: one card"
+        );
+        let items: Vec<String> = held_for_bob(&room)
+            .into_iter()
+            .map(|kept| kept.id)
+            .collect();
+        room.answer_permission("ada", &request, answer)
+            .await
+            .unwrap();
+        for sent in [first, second] {
+            let sent = sent.await.unwrap().unwrap();
+            let expected = if lands {
+                "Bob: in inbox"
+            } else {
+                "Bob: not sent, the person declined"
+            };
+            assert_eq!(sent["delivery"], expected, "{answer}");
+        }
+        for id in items {
+            let kept = item(&room, "bob", &id);
+            assert_eq!(!kept.held, lands, "{answer}");
+            assert_eq!(kept.state == InboxState::Closed, !lands, "{answer}");
+        }
+    }
+}
+
+/// Five items from Ada wait on the person for Bob; a sixth is refused at
+/// once and nothing is kept or staged for it.
+#[tokio::test]
+async fn the_sixth_held_item_is_refused_and_nothing_is_staged_for_it() {
+    let room = up("held-five");
+    let mut sends = Vec::new();
+    for n in 0..5 {
+        sends.push(sending(
+            &room,
+            json!({"to": ["bob"], "title": format!("Item {n}")}),
+        ));
+        let held = n + 1;
+        until("it is held", || held_for_bob(&room).len() == held).await;
+    }
+    let file = format!("held-five-{}.txt", std::process::id());
+    std::fs::write(std::env::temp_dir().join(&file), "one too many").unwrap();
+    let staged =
+        || std::fs::read_dir(room.log.root().join("files-between")).map_or(0, Iterator::count);
+    let before = staged();
+    let refused = tool(
+        &room,
+        "ada",
+        "send",
+        json!({"to": ["bob"], "title": "Item 5", "files": [file]}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refused.contains("5 items to Bob already wait on the person's answer to a card")
+            && refused.contains("Do not send it again"),
+        "{refused}"
+    );
+    assert_eq!(held_for_bob(&room).len(), 5);
+    assert_eq!(crate::store::inbox::of(&room.log, "bob").len(), 5);
+    assert_eq!(staged(), before, "nothing is staged for it");
+    assert_eq!(open_cards(&room).len(), 1, "still one card");
+}
+
+/// Bob moves to another agent while the card is up: an answer given on the
+/// card as it stood records no Always and lets nothing in, and the card is
+/// raised again in the new words.
+#[tokio::test]
+async fn the_receiver_moving_while_the_card_is_up_raises_it_again_and_the_old_answer_records_nothing()
+ {
+    let room = up("held-moved");
+    let _send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    let mut bob = room.persona("bob").unwrap();
+    bob.backend_id = "claude-acp".into();
+    crate::room::append_persona(&room.log, &bob).unwrap();
+    let refused = room
+        .answer_permission("ada", &request, "allow_always")
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("Bob moved while this card was up"),
+        "{refused}"
+    );
+    let room_stream = room.log.load(&crate::log::StreamId::Room);
+    assert!(
+        crate::session::consent::always_for(&room_stream, &room.persona("bob").unwrap()).is_empty(),
+        "no footing recorded"
+    );
+    until("the card is raised again in the new words", || {
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
+    })
+    .await;
+    assert_eq!(held_for_bob(&room).len(), 1);
+
+    // Moved again the way the window moves a teammate, which restarts it:
+    // the card changes at once.
+    let policy = room.policy_update_lock();
+    {
+        let _held = policy.lock().await;
+        room.invalidate("bob").unwrap();
+        let mut bob = room.persona("bob").unwrap();
+        bob.backend_id = "codex-acp".into();
+        crate::room::append_persona(&room.log, &bob).unwrap();
+    }
+    room.reattach("bob").await.unwrap();
+    until("the card says Codex", || {
+        open_card_saying(&room, "Bob runs on Codex").is_some()
+    })
+    .await;
+}
+
+/// The card up on Ada's tape whose words say `words`, by request id.
+fn open_card_saying(room: &Room, words: &str) -> Option<String> {
+    room.tape("ada")
+        .into_iter()
+        .filter(|event| event["kind"] == "permission" && event.get("decision").is_none())
+        .find(|event| {
+            event["title"]
+                .as_str()
+                .is_some_and(|title| title.contains(words))
+        })
+        .and_then(|event| event["requestId"].as_str().map(str::to_string))
+}
+
+/// Raised again in new words, the card is a new card: an Always pressed on
+/// the old words after that moment records nothing, on either footing, and
+/// the new card still waits with the item behind it. A card that comes
+/// down and goes up on the same footing keeps its id
+/// (`a_lease_that_ends_raises_the_card_again_and_keeps_the_item`).
+#[tokio::test]
+async fn an_answer_on_the_old_words_after_the_card_is_raised_again_records_nothing() {
+    let room = up("held-late-answer");
+    let _send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    let policy = room.policy_update_lock();
+    {
+        let _held = policy.lock().await;
+        room.invalidate("bob").unwrap();
+        let mut bob = room.persona("bob").unwrap();
+        bob.backend_id = "claude-acp".into();
+        crate::room::append_persona(&room.log, &bob).unwrap();
+    }
+    room.reattach("bob").await.unwrap();
+    until("the card is raised again in the new words", || {
+        open_card_saying(&room, "Bob runs on Claude Code").is_some()
+    })
+    .await;
+    let raised = open_card_saying(&room, "Bob runs on Claude Code").unwrap();
+    assert_ne!(raised, request, "a new card for the new words");
+
+    let refused = room
+        .answer_permission("ada", &request, "allow_always")
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no longer waiting"), "{refused}");
+    let room_stream = room.log.load(&crate::log::StreamId::Room);
+    assert!(
+        crate::session::consent::always_for(&room_stream, &room.persona("bob").unwrap()).is_empty(),
+        "no footing recorded"
+    );
+    assert!(still_up(&room, &raised), "the new card still waits");
+    assert_eq!(held_for_bob(&room).len(), 1);
+}
+
+/// A held item expires three days after it was sent: closed as expired,
+/// its card taken down, and its sender told once by Hotline's notice.
+#[tokio::test]
+async fn a_held_item_expires_at_three_days_with_exactly_one_notice() {
+    let room = up("held-expires");
+    let _send = sending(&room, json!({"to": ["bob"], "title": "Psst"}));
+    let request = card(&room).await;
+    let id = held_for_bob(&room)[0].id.clone();
+    let sent_at = item(&room, "bob", &id).ts;
+    room.inbox_due(sent_at + crate::session::inbox::expire_after() - 1)
+        .await;
+    assert!(item(&room, "bob", &id).held, "not yet");
+    assert!(still_up(&room, &request));
+
+    let due = sent_at + crate::session::inbox::expire_after();
+    room.inbox_due(due).await;
+    room.inbox_due(due + 1).await;
+    let expired = item(&room, "bob", &id);
+    assert_eq!(expired.state, InboxState::Closed);
+    assert_eq!(expired.outcome, Some(InboxOutcome::Expired));
+    until("the card is taken down", || !still_up(&room, &request)).await;
+    let notices: Vec<InboxItem> = crate::store::inbox::of(&room.log, "ada")
+        .into_iter()
+        .filter(|kept| kept.notice == Some(crate::contract::InboxNotice::Expired))
+        .collect();
+    assert_eq!(notices.len(), 1, "exactly one notice");
+    assert!(
+        notices[0]
+            .body
+            .contains("waited 5 minutes for the person to allow it"),
+        "{}",
+        notices[0].body
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!still_up(&room, &request), "not raised again");
+}
+
+/// B5 (Shield's S7, at home). Bob asks Ada; Ada answers with a file, which
+/// does not ride the question's grant and waits on the person's card. Bob's
+/// question is not answered while it waits; the person's yes lands the
+/// answer and answers it; their no closes it as dropped, and Bob is told in
+/// Hotline's words that the answer never reached him.
+#[tokio::test]
+async fn a_held_answer_with_files_answers_the_question_only_once_it_lands() {
+    for (answer, lands) in [("allow", true), ("deny", false)] {
+        let room = up(&format!("held-answer-files-{answer}"));
+        let asked = send(&room, "bob", "ada", "Which runner?", json!({})).await;
+        let file = format!("held-answer-{answer}-{}.txt", std::process::id());
+        std::fs::write(std::env::temp_dir().join(&file), "runner 3").unwrap();
+        let replying = sending(
+            &room,
+            json!({"to": ["bob"], "message": "Runner 3, see the file.", "reply_to": asked, "files": [file]}),
+        );
+        let request = card(&room).await;
+        assert_ne!(
+            item(&room, "ada", &asked).state,
+            InboxState::Closed,
+            "{answer}: not answered while its answer waits"
+        );
+        room.answer_permission("ada", &request, answer)
+            .await
+            .unwrap();
+        replying.await.unwrap().unwrap();
+        let question = item(&room, "ada", &asked);
+        let notices: Vec<InboxItem> = crate::store::inbox::of(&room.log, "bob")
+            .into_iter()
+            .filter(|kept| {
+                kept.notice.is_some() && kept.reply_to.as_deref() == Some(asked.as_str())
+            })
+            .collect();
+        if lands {
+            assert_eq!(question.outcome, Some(InboxOutcome::Answered));
+            assert_eq!(notices, [] as [InboxItem; 0]);
+        } else {
+            assert_eq!(question.state, InboxState::Closed);
+            assert_eq!(question.outcome, Some(InboxOutcome::Dropped));
+            assert_eq!(notices.len(), 1, "{notices:?}");
+            assert!(
+                notices[0].body.contains("Ada answered your item \"Which runner?\" with files, but the answer never reached you: it waited for the person's card here and was not let in."),
+                "{}",
+                notices[0].body
+            );
+        }
+    }
 }

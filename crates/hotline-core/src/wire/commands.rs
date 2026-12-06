@@ -96,6 +96,8 @@ pub(crate) async fn run(
             input_mode,
             mode,
             input_rate,
+            endpoint,
+            locale,
         } => {
             let request = crate::voice::CallRequest {
                 target: persona_id,
@@ -104,12 +106,44 @@ pub(crate) async fn run(
                 input_mode: input_mode.unwrap_or_default(),
                 mode: mode.unwrap_or_default(),
                 mic_rate: input_rate,
+                endpoint: endpoint.unwrap_or_default(),
+                locale,
             };
             Ok(json!(voice(parts)?.start_call(
                 &call_id,
                 request,
                 room.clone()
             )?))
+        }
+        Command::VoiceListen {
+            call_id,
+            index,
+            data,
+        } => {
+            voice(parts)?.listen(&call_id, index, &data)?;
+            Ok(Value::Null)
+        }
+        Command::VoicePartial {
+            call_id,
+            seq,
+            text,
+            speaking,
+            at,
+            voice_at,
+            locale,
+        } => {
+            voice(parts)?.partial(
+                &call_id,
+                seq,
+                &text,
+                crate::voice::ClientMeter {
+                    speaking,
+                    at,
+                    voice_at,
+                },
+                locale.as_deref(),
+            )?;
+            Ok(Value::Null)
         }
         Command::VoiceFrontAudio { call_id, seq, data } => {
             voice(parts)?.front_audio(&call_id, seq, &data)?;
@@ -225,9 +259,21 @@ pub(crate) async fn run(
             remote(parts)?.unlink(&desk_id).await?;
             Ok(Value::Null)
         }
+        Command::DesksTakeMessages { desk_id, on, quiet } => {
+            remote(parts)?.take_messages(&desk_id, on, quiet).await?;
+            Ok(Value::Null)
+        }
+        Command::DesksAnswerComms { desk_id, allow } => {
+            remote(parts)?.answer_comms(&desk_id, allow).await?;
+            Ok(Value::Null)
+        }
+        Command::DesksRename { desk_id, name } => {
+            Ok(json!(remote(parts)?.rename_link(&desk_id, &name)?))
+        }
         Command::FederationRoster { .. }
         | Command::FederationDeliver { .. }
-        | Command::FederationUnlink {} => Err("Only a linked desk sends that.".into()),
+        | Command::FederationUnlink {}
+        | Command::FederationAskComms {} => Err("Only a linked desk sends that.".into()),
         // All authentication traffic needs socket ownership checked by the wire.
         Command::AgentAuthStart { .. }
         | Command::AgentAuthPoll { .. }
@@ -289,6 +335,31 @@ pub(crate) async fn run(
                 room.computer_taken_away(&id, true).await?;
             }
             Ok(Value::Null)
+        }
+        Command::CollaborationRevoke { from, to } => {
+            // Work the Always already let in stops with it: the receiver's
+            // authority is revoked before the record is, and started again
+            // after, as any change to what may reach it is. A direction with
+            // no live Always has nothing to take away, and its receiver's
+            // work is left alone.
+            let held = room.policy_update_lock().lock_owned().await;
+            if !crate::session::consent::standing(&log.load(&StreamId::Room), &from, &to) {
+                return Ok(Value::Null);
+            }
+            let receiver = room::roster(log)
+                .into_iter()
+                .any(|persona| persona.id == to);
+            if receiver {
+                room.invalidate(&to)?;
+            }
+            let revoked = crate::session::consent::revoke(log, &from, &to);
+            drop(held);
+            // The Revoke is written by now: a restart that cannot be placed
+            // is the receiver's to say on its session, not this answer's.
+            if receiver && let Err(error) = room.reattach_soon(&to).await {
+                eprintln!("{to} was not started again after a Revoke: {error}");
+            }
+            revoked.map(|_| Value::Null)
         }
         Command::PersonaPin { id, slot } => {
             let gate = room.policy_update_lock();
@@ -626,14 +697,28 @@ pub(crate) async fn run(
             let log = log.clone();
             off_the_reactor(move || Ok(json!(chapters::list(&log, &persona_id)))).await
         }
-        Command::RoomImport { from } => {
-            let room = room.clone();
+        // The desk's own seat alone (`Seat::permits`): each names a path on
+        // the desk's disk.
+        Command::BackupCreate { path } => {
+            let log = log.clone();
             off_the_reactor(move || {
-                room.import(&home_expanded(&from))
-                    .map(|report| json!(report))
+                crate::backup::create(&log, std::path::Path::new(&path)).map(|made| json!(made))
             })
             .await
         }
+        Command::BackupInspect { path } => {
+            let root = log.root().to_path_buf();
+            off_the_reactor(move || {
+                crate::backup::inspect(&root, std::path::Path::new(&path))
+                    .map(|summary| json!(summary))
+            })
+            .await
+        }
+        Command::BackupStatus {} => Ok(json!(crate::backup::status(log.root()))),
+        Command::BackupRelease {} => room
+            .let_them_work()
+            .await
+            .map(|()| json!(crate::backup::status(log.root()))),
         Command::ChapterStartFresh { persona_id } => room
             .start_fresh_chapter(&persona_id)
             .await
@@ -1077,39 +1162,4 @@ fn append(log: &Log, event: &Value) -> Result<(), String> {
     log.append(&StreamId::Room, event)
         .map(|_| ())
         .map_err(|error| format!("The room's stream could not be written: {error}."))
-}
-
-/// A path as a person types one: a leading `~/` is their home directory,
-/// because the window offers the previous edition's data directory spelled that
-/// way and does not know where home is.
-fn home_expanded(path: &str) -> std::path::PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => match std::env::var_os("HOME") {
-            Some(home) => std::path::PathBuf::from(home).join(rest),
-            None => std::path::PathBuf::from(path),
-        },
-        None => std::path::PathBuf::from(path),
-    }
-}
-
-#[cfg(test)]
-mod path_tests {
-    use super::home_expanded;
-
-    #[test]
-    fn a_tilde_is_the_home_directory_and_anything_else_is_itself() {
-        let home = std::env::var("HOME").unwrap();
-        assert_eq!(
-            home_expanded("~/.local/share/hotline"),
-            std::path::Path::new(&home).join(".local/share/hotline")
-        );
-        assert_eq!(
-            home_expanded("/var/hotline"),
-            std::path::PathBuf::from("/var/hotline")
-        );
-        assert_eq!(
-            home_expanded("~hotline"),
-            std::path::PathBuf::from("~hotline")
-        );
-    }
 }

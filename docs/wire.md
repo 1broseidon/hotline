@@ -137,8 +137,9 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `mobile.prompt` | `{operationId, personaId, text, attachmentIds?, replyTo?, thread?, aboutItem?}` | `{state: "accepted"\|"unknown"}`; the phone's `session.prompt`, which brings the teammate up first. `operationId` is the phone's own id for the message, so a retry is answered from its receipt and never runs twice. A retry while another call is still sending the operation waits up to 12 s for that call's answer and gives it, and past that is refused with "Your desktop is still sending this message.", which the phone keeps checking on. Once the receipt is written the send is the desk's to finish, so a phone wire that closes mid-send leaves it running to its answer; only the pairing ending (or Remote turned off) stops it. `unknown` means the desk lost track of whether it ran: it restarted mid-send, or could not record the result. A teammate that cannot be started for it is refused with the reason, which is also written on its tape as `session.start` writes it. `attachmentIds` name files this phone uploaded with `mobile.attachment`; `thread` says it in one of the teammate's work threads instead; `aboutItem` as on `session.prompt`, in the conversation only. A paired phone only |
 | `mobile.attachment` | `{upload: {id, name, mimeType?, size, offset, data}}` | `{offset, complete}`; one base64 chunk of at most 32 KiB, in order from offset zero, of a file of at most 10 MB, kept for this phone alone (256 MB in all) until a `mobile.prompt` names its `id`. A paired phone only |
 | `mobile.push_register` | `{token, platform}` | none; where to notify this phone: an Expo push token, for `ios` or `android` ([Pushes](#pushes)). A paired phone only |
-| `persona.update` | `{id, patch}` | the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped; a restart the patch asks for goes on after the answer (see the patch rules below) |
+| `persona.update` | `{id, patch}` | `PersonaSaved`: the teammate after the patch, once it is saved and, when it took something from the teammate's computer, its container stopped, with `told` `{senders, grew}` when the change grew what it reaches while senders' Always is in force for it; a restart the patch asks for goes on after the answer (see the patch rules below). A patch naming `allowedSenders` is refused |
 | `persona.delete` | `{id}` | none — the agent is stopped, its exchanges stopped, its tape kept, and a computer it had on removed before the answer |
+| `collaboration.revoke` | `{from, to}` | none — the person's Always for `from` to hand `to` work is taken away on every footing, and `to` is restarted so work it let in stops; a direction with no live Always takes nothing away and restarts nobody. Desk and owner seats only |
 | `persona.pin` | `{id, slot?}` | the desk's pinned ids, in order — pins the teammate at `slot` (0-based, shifting the rest along, past the end appends) or unpins it when `slot` is absent; a pinned teammate given a slot moves; a fourth pin is refused; owner or local desk only |
 | `persona.arrange` | `{ids}` | the desk's order of its team, as it now stands — the teammates in the order `ids` names, first to last (`teamOrder` below); an id that is no teammate on the desk, or a repeat, is dropped; an empty list leaves the desk unarranged; owner or local desk only |
 | `persona.lead` | `{id?}` | the desk's lead id, or `null` — makes the teammate lead, moving the role from whoever had it, or clears the lead when `id` is absent; clearing a desk of one teammate is refused (`teamLead` below); owner or local desk only |
@@ -199,7 +200,9 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `search.thread` | `{personaId, query, limit?}` | `{hits, truncated}` |
 | `search.all` | `{query, limit?}` | `{hits, truncated}` |
 | `chapter.list` | `{personaId}` | chapter summaries, newest first |
-| `room.import` | `{from}` | an import `Report` |
+| `backup.create` | `{path}` | `BackupMade`; the desk seat only ([backup.md](backup.md)) |
+| `backup.inspect` | `{path}` | `BackupSummary`; the desk seat only |
+| `backup.status` | `{}` | `BackupStatus`; the desk seat only |
 | `chapter.start_fresh` | `{personaId}` | the chapter that closed, with its note |
 | `chapter.resume` | `{personaId}` | the chapter that reopened, with the earlier note |
 | `teammate.tools` | `{personaId}` | a `TeammateToolLedger`, or JSON `null` |
@@ -402,16 +405,41 @@ The same command answers a room-owned `collab:<id>` card before any driver is
 asked. It is raised only for a request up in access, a caller with its own
 folders asking a recipient with the whole machine, or for a request to a
 recipient on another agent from a caller without the whole machine; between
-equals or down, there is none. Its title is the heading, `<caller> wants
-<recipient> to do work`, a blank line, and `<recipient> has more access than
-<caller>. If you allow this, <recipient> does the work with its own access:
-your whole Mac.`, or for a recipient on another agent `<recipient> runs on
-<agent>, which sets its own access. If you allow this, <recipient> does the
-work with that access.` Its options are `allow` ("Allow", this request
-only), `allow_always` ("Always") and `deny` ("Deny"). An always choice
-appends the caller's stable id to the recipient's `allowedSenders` list,
-until the recipient's access grows or it moves to another agent
-(`session.set_backend`). ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
+equals or down, there is none. Its title is the heading, `<caller> is asking
+<recipient> for work`, a blank line, and `<recipient> has more access than
+<caller> and works with its own access: your whole Mac.`, or for a recipient
+on another agent `<recipient> runs on <agent> and works with its own
+access.`; a caller on a linked desk has `From <desk>.` first, the desk by the
+name this desk shows it by. The card also carries `teammateAsk`: `fromId`,
+`fromName`, `toId`, `toName`, `desk` for a caller on a linked desk,
+`asks`, how many requests its answer is for, and `titles`, the inbox
+items' titles among them, oldest first, at most five, each one plain line
+of at most 120 characters with no variation selector (`peers::ask_title`),
+so a client says who asks whom from the desk's records and draws the
+senders' titles as text alone, never parsing the heading. There is one card
+per direction: a later request from the same caller to the same recipient
+joins the card up, and the card is written again under its id, its `ts`
+kept, each time one joins or leaves, so it never says less than its answer
+covers; the decision carries the same. Its options are `allow` ("Allow",
+every request waiting on the card), `allow_always` ("Always") and `deny`
+("Deny"). An always choice
+adds the recipient's footing (its agent, and for Hotline Agent whether
+Whole machine is on) to the direction's `collaboration_informed` room record,
+`{"kind": "collaboration_informed", "id": "collaboration:<from>:<to>",
+"from", "to", "footings": [..]}`; it is in force while the recipient stands
+on one of them, for a question or work alike, and is taken away only by
+`collaboration.revoke`, deleting either teammate or unlinking the sender's
+desk. The roster row lists each sender's as `always`. Every teammate a
+client is served (a roster row, and the answers to `persona.create`,
+`persona.update` and the `mobile.persona_*` commands) still carries
+`allowedSenders: []`, always empty and never a list, because the phone
+before 0.51 reads its length on every teammate; no stored record carries
+it. An answer given on a
+card whose recipient has moved since records nothing, and the card is raised
+again in the new words as a new card: a held item's card is
+`collab:<item>@<footing>`, the same across a Stop or a restart and new
+exactly when its words are, so an answer to the old words finds nothing
+waiting. A held inbox item's card waits for the person until the item expires at three days; a request that is no inbox item (a handoff or question, which a linked desk's teammate sends) waits ten minutes and is then refused, its card expired. ACP mode and Computer access do not imply Whole machine authority. `list_teammates` returns each other teammate's
 `personaId` and `name`, plus what the roster already knows about it: `state`
 (`idle`, `working`, `waiting` or `stopped`), the words beside its mark as
 `activity` (the roster row's, below), and `workingOn` (`title` — the open chapter's or the goal's,
@@ -464,11 +492,11 @@ uuid, name `"Untitled"` if blank, empty goal, `backendId` from the room's
 `defaultBackendId` or `"hotline"`, a workspace under the data directory,
 `mcpPolicy` `{mode: "none", serverIds: []}`, and no `reach` unless the
 draft asked for `"machine"`. Background work is off unless the draft turned
-it on, and `allowedSenders` defaults to an empty list. The whole teammate is written as one room
+it on. The whole teammate is written as one room
 event; a patch is folded over the record and the whole record is written
 again, because a stream folds by id and a partial line would leave half a
 teammate. A patch that names `cwd`, `reach`, `folders`, `goal`, `mcpPolicy`,
-`skillPolicy`, `backgroundWork`, `allowedSenders`, `backendId` or
+`skillPolicy`, `backgroundWork`, `backendId` or
 `harnessOverride`, turns `computer.enabled` on or off, or takes something
 from a computer that is on (a mount or a computer secret), invalidates
 current main and peer execution before writing the record, clears queued
@@ -959,18 +987,14 @@ version's peer turn, is gone.) A message's `receipt` is `sent` when it enters th
 `read` once the recipient's session has proved a turn on it; nothing ever
 un-reads a message.
 
-`room.import`'s `from` is a path to an existing Hotline data directory. The
-source is never written. `Report` is `{teammates, tapes, threads,
-schedules, settings, keys, skipped: [{item, reason}], notes: [{item,
-reason}]}`. `skipped` is left behind (a setting this Hotline does not have, a
-teammate already in the roster, a thread whose sides are both strangers, a
-job whose teammate is not here, a teammate that lives on another desk);
-`notes` is imported with a caveat (a backend this registry has no
-counterpart for, an MCP server this tree cannot read, a workspace that
-still lives under the old data directory) or a rebuildable piece that
-failed (the search index will catch up on the next start). A
-`store.sqlite` that exists but cannot be read is an error, not a report
-of zeros.
+`backup.create`, `backup.inspect` and `backup.status` answer only the desk's
+own seat: an owner's device, a companion and a linked desk are refused,
+because each names a file on the desk's disk. `backup.create`'s `path`
+ends in `.hotlinebackup` and is replaced if it exists; `backup.inspect`
+reads the whole file and checks it before it answers, writing nothing.
+There is no restore command: the app's window restores through its shell,
+which restarts the desk, and a server restores with `hotline restore`
+while the desk is stopped ([backup.md](backup.md)).
 
 `teammate.tools` is what tools this teammate was given the last time it
 started, where they came from, and — for anything absent — why. JSON `null`
@@ -1249,6 +1273,14 @@ when the teammate is deleted. Closed and sent are the newest 200 each, and
 desk cannot read, held for the teammate or sent by it, as `InboxNewerItem
 {id, ts, from, to, title, state}` with the state as written: a client lists
 each as a row it cannot open. `inbox.item` reads one item with its replies.
+From 0.51 both may carry `names`, absent when empty: what to call each
+teammate on a linked desk the items name, by its `deskId/personaId`, as
+"Lou on grizzly". An item sent to a teammate on a linked desk is among
+`sent`, its `to` that qualified id, with `crossing` while it is open:
+`waiting` (kept on this desk, that desk away or not answered yet), `held`
+(waiting for the person's card on that desk) or `in`. An item from a
+teammate on a linked desk has that qualified id as its `from`. A client that
+does not know `names` or `crossing` shows the id, and the item as sent.
 The roster row counts the unread (`inbox`). On a thread, an item sent is an
 `{kind: "inbox_sent", id, ts, item, to, title}` line on the thread it was
 sent from, whose live state is the receiver's; each `update_inbox` is an
@@ -1855,16 +1887,20 @@ traffic controls.
 
 ## Linked desks
 
-Two desks the person links (ADR 0003) let their teammates see each other.
-The inbox does not cross a link yet: `send` refuses a linked teammate, and a
-linked desk's messages and asides are refused at `federation.deliver`. Links are managed from an owner or local desk seat:
+Two desks the person links (ADR 0003) let their teammates see each other
+and, from 0.51, reach each other's inboxes (`docs/design/agent-inbox.md`,
+Across a link). A linked desk's requests and asides are still refused at
+`federation.deliver`. Links are managed from an owner or local desk seat:
 
 | cmd | params | result |
 | --- | --- | --- |
-| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name`, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, and its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not |
+| `desks.links` | `{}` | `DeskLink[]`: each linked desk's `deskId`, `name` (the person's name for it, else its own cut to a host name's first label, or whole when another link's would read the same), `ownName` when `name` is not its own, whether this desk `dials` it, its `state` (`connected` or `offline`), the `error` it last gave, its `teammates` as `LinkedTeammate` rows, live while connected and by name, `offline`, while not (`off` while either side of the switch is), `takesMessages`, this desk's side of "Allow cross-desk communications", `thisDeskId`, this desk's own id, which the other desk files the link under, `theirSide` (`on`, `off`, `asked`, `declined`) as the other desk last said it, absent for an older desk or one not heard from, `asking` while this desk's ask for the other side waits to go or be answered, and `asked` while the other desk's ask waits on the person here |
 | `desks.link` | `{deskId}` | `DeskLink`; links with a desk this computer is paired with as an owner (its `desks.json`), asking that desk's `desks.link_accept` over the owner seat, then dials it from then on. A desk already linked answers as it is |
 | `desks.link_accept` | `{deskId, name, key}` | `{deskId, name}` of this desk; records that `key`, the other desk's own Noise identity, may open `/v2/link` for that desk. Refused for this desk's own id, a key that is not 32 bytes, or a desk this one already dials |
 | `desks.unlink` | `{deskId}` | none; tells the other desk if it can, then ends the link here whatever it says |
+| `desks.take_messages` | `{deskId, on, quiet?}` | none; this desk's side of "Allow cross-desk communications". Off sends that desk nothing over the link and refuses everything from it at the door (an item with its `paused` code), takes its teammates' cards down here, keeps what is held and every Always, and closes what this desk had not yet delivered there; on again, they apply, and the desk asks the other to turn its side on, unless `quiet` or that side is on already. On, not `quiet`, is refused in words while the other desk says `declined` (its day after a no, which turned this side back off). Owner or local desk seat only, as the other `desks.*` commands; the phone seat and a linked desk are refused. A window with an owner seat on both desks sets each side on its own desk, `quiet` |
+| `desks.answer_comms` | `{deskId, allow}` | none; the person's answer to that desk's ask (`asked`): Allow turns this side on, Deny keeps it off and answers that desk's asks `declined` for a day. Refused when no ask is open. Owner or local desk seat only; the phone seat and a linked desk are refused. The open ask is `askedAt` on the link's `desk_link` record on the room stream, which the window reads for its Needs you line |
+| `desks.rename` | `{deskId, name}` | the `DeskLink`; the person's name for a linked desk here, plain and at most 40 characters, which the rail, the cards and every sentence on this desk say for it; an empty name gives it back its own, a host name cut to its first label. Refused with a sentence when another link goes by or is called that name, when it is this computer's desk name (whatever the case), and when it has the word "on" in it, which "Name on Desk" splits at. Owner or local desk seat only; the phone seat and a linked desk are refused |
 
 `desks.link` and `desks.unlink` wait on the other desk, so they are answered
 when they finish and hold up none of the socket's other commands.
@@ -1879,8 +1915,11 @@ the dialer takes as the link having ended. The channel then takes an
 authenticated admission seat named `link:<deskId>`.
 
 After the handshake the channel is symmetric. Its hello is the roster each
-side sends before anything else, whose `features` say what that desk takes;
-nothing is sent on them now. Either side
+side sends before anything else, whose `features` say what that desk takes:
+`inbox` (0.51) for items and receipts, and `comms` (0.51) for its side of
+"Allow cross-desk communications" in every roster and the `federation.ask_comms`
+ask. A desk sends items only to one that said `inbox`, and nothing but its
+roster (naming nobody) and the ask to one whose side is off. Either side
 sends `{id, cmd, params}` and answers the other's with `{id, ok, result?,
 error?, code?}`; a frame with `ok` is an answer. Each side's commands are
 answered under the link seat, for the desk the handshake proved:
@@ -1888,9 +1927,16 @@ answered under the link seat, for the desk the handshake proved:
 | cmd | params | result |
 | --- | --- | --- |
 | `ping` | `{}` | none; sent every 25 s, and a channel that has heard nothing for three is closed |
-| `federation.roster` | `{teammates: LinkedTeammate[], features?: string[]}` | none; the sender's teammates, sent first on every channel and then when they change (looked at every 2 s), with `features`, what of the link's traffic it takes beyond requests and their answers: `asides` for now. A desk older than features sends none and is sent no aside; words the receiver does not know are dropped. Each row is `{personaId, name, state, activity, workingOn: {title, lastTurnAt}, goal, agent, model, effort, capabilities}`, the `list_teammates` row, and nothing more; rows are cut to plausible ids, known states and capability words, and bounded text, and a row from a desk older than the profile reads as the narrowest one |
-| `federation.deliver` | `{delivery}` | none for a result; a request (`{kind:"request", …}`) or an aside (`{kind:"aside", …}`) is refused, "This desk's teammates are reached through their inbox, which does not cross a link yet: nothing was delivered.", since the inbox does not cross a link ([The inbox](#the-inbox)). `{kind:"result", requestId, reply, failed, stoppedByPerson?}` answers a request this desk forwarded before the inbox: `stoppedByPerson` on a handoff says the person on the other desk stopped it and `reply` is what its sender is told of that, which the receiver ends the request with as its own person's stop |
+| `federation.roster` | `{teammates: LinkedTeammate[], features?: string[], comms?: "on" \| "off" \| "asked" \| "declined"}` | none; `comms` is the sender's side of the link's switch, read only under the `comms` feature word, sent again at once when it moves, and absent while the sender is held after a restore; while either side is off the sender names no teammate, and while the receiver's side is off it reads none, only `features` and `comms`. The sender's teammates, sent first on every channel and then when they change (looked at every 2 s), with `features`, what of the link's traffic it takes beyond requests and their answers: `asides` for now. A desk older than features sends none and is sent no aside; words the receiver does not know are dropped. Each row is `{personaId, name, state, activity, workingOn: {title, lastTurnAt}, goal, agent, model, effort, capabilities}`, the `list_teammates` row, and nothing more; rows are cut to plausible ids, known states and capability words, and bounded text, and a row from a desk older than the profile reads as the narrowest one |
+| `federation.deliver` | `{delivery}` | By `delivery.kind`: `item` (0.51), `{kind:"item", id, fromPersonaId, to, title, body, wants, waiting?, replyTo?, files?}` and nothing else (a field beyond these refuses the frame; `files` is `[{name, size, sha256}]`, at most ten coming to 25 MB, never bytes), answered `LinkedAnswer` `{delivery: "in" \| "held" \| "fetching" \| "refused" \| "later", why?}` (`fetching`: let in by an Always, its files to be fetched before it is in) (`later`: that desk is restarting and kept nothing; the sender keeps it waiting and sends it again), `why` one of `paused`, `sender`, `receiver`, `full`, `brake`, `invalid`, `refused` (an unknown code reads as `refused`); the same `id` again from the same desk is the same item, answered as it stands. `receipt` (0.51), `{kind:"receipt", id, fate}`, `fate` one of `in`, `held`, `fetching`, `declined`, `dropped`, `closed`, `expired`, `combined`, `stopped`, for an item this desk sent there, by this desk's id: refused for any other id, and moving the item forward once. `fetch` (0.51), `{kind:"fetch", id, file, at, len}`, asks for `len` bytes (at most 512 KiB) from `at` of the `file`th file an item this desk sent there names, by this desk's id, and is answered `{data}`, exactly those bytes as standard base64; refused for an item not sent to that desk, closed or already `in` there, or a piece outside the file. Only the desk the item went to asks, and only once its person let it in (`docs/design/agent-inbox.md`, Files across a link). `result`, `{kind:"result", requestId, reply, failed, stoppedByPerson?}`, answers a request this desk forwarded before the inbox: `stoppedByPerson` on a handoff says the person on the other desk stopped it and `reply` is what its sender is told of that. A request (`{kind:"request", …}`) or an aside (`{kind:"aside", …}`) is refused, "This desk's teammates are reached through their inbox, by an item: nothing was delivered." A 0.50 desk cannot read `item` or `receipt` and refuses the frame, and is never sent one, as its roster names no `inbox` |
 | `federation.unlink` | `{}` | none; the sender ended the link |
+| `federation.ask_comms` | `{}` exactly: a frame whose `params` carry anything is refused | `CommsAnswer` `{side?}`: the receiver's side after the ask. The sender's person turned its side on and asks the receiver's to be on too; the one frame a desk whose side is off takes besides a roster's side and features, a ping and the link's end. It raises the receiver's person's card only when its side is off, the sender's last roster said `comms: on`, no ask from it is open, and its person has not said no within a day; otherwise it changes nothing. No `side` means not now (held after a restore): ask again later. A desk without `comms` cannot read it and refuses it, and is never sent one |
+
+While the receiving desk's side of the switch is off, every `federation.deliver`
+is refused with "Cross-desk communications with this desk are off." (an
+`item` with `why: "paused"`), word for word, so the sending desk knows a pause
+from a failure: a receipt so refused stays owed, and a piece of a file so
+refused pauses the fetch.
 
 Everything else, a subscription included, is answered `forbidden`. The desk
 and owner seats are refused the `federation.*` commands.
@@ -1934,6 +1980,8 @@ No extra speech credential is created.
 | `voice.utterance` | `{callId,seq,mimeType,data,durationMs,silenceMs?}` | void |
 | `voice.interrupt` | `{callId}` | void |
 | `voice.input_state` | `{callId, speaking}`; Turn by turn capture onset/drop, before a finalized utterance | void |
+| `voice.listen` | `{callId,index,data}` | void; a call the desk ends turns on (`endpoint`), hearing audio: the microphone while the call listens, PCM16 mono at 16 kHz |
+| `voice.partial` | `{callId,seq,text,speaking,at,voiceAt,locale?}` | void; a call the desk ends turns on, with the client's own recognizer: the draft so far and the meter; the final words follow a commit as `voice.text` |
 | `voice.front_audio` | `{callId,seq,data}` | void; front calls only, PCM16 mono at the negotiated `inputRate`; see [voice-calls.md](voice-calls.md) |
 | `voice.front_barge` | `{callId,playedMs}` | void; front calls only |
 | `voice.hold` | `{callId,hold}` | void |
@@ -2020,6 +2068,30 @@ indices increase within the call; an empty final chunk commits the turn.
 Partial recognition never dispatches work. Hold, interrupt, disconnect and
 revocation cancel unfinished microphone input. See [the call contract ledger](voice-calls.md).
 
+`endpoint: true` on a Turn by turn `voice.call_start` asks the desk to end
+the person's turns, and the answer's `endpoint: true` says it will; an older
+desk omits it and the client ends turns itself as above. On such a call the
+client never sends a finished turn. An audio call sends the microphone with
+`voice.listen` while the call listens (`index` rises by one per piece from
+0; a repeated index is ignored, a gap is lost audio); the desk runs Silero
+on it, keeps the audio from just before the onset, and gives the turn to its
+listener. A text call sends `voice.partial` whenever the draft or the meter
+changes: the whole draft of turn `seq` (the next after the last `heard`),
+whether the voice is on, and on one monotonic clock of the client's, in
+milliseconds, `at` (now) and `voiceAt` (when the voice began, if on, or was
+last heard, if not; never later than `at`, both under 2^53), with the
+recognizer's `locale`. The desk maps that clock onto its own; a report
+that seems to come more than a second sooner than any before is not used
+to move it. On a commit the client finishes its recognizer and sends its
+final words as `voice.text` with the committed `seq`; the desk takes the
+turn with them, or with the last draft after 1.5 s. A report for a turn
+already taken is ignored. `locale` on `voice.call_start` names the
+person's language for either kind of call. Either way the desk sends `endpoint`
+events: `start` when a turn begins, `commit` with `silenceMs` when it is
+taken (then `heard` follows as for any turn), and `dropped` when what began
+was only noise. When it commits and why is in the
+[call contract ledger](voice-calls.md#where-a-turn-ends).
+
 `silenceMs`, on `voice.text`, `voice.utterance` or the final `voice.audio`
 chunk, is the pause the client waited for after the person stopped speaking
 before it ended the turn. The desk only logs it, in the turn's timing line
@@ -2055,6 +2127,7 @@ The call subscription starts with a one-element `snapshot` containing its
 | `clip` | matching `id`, `index`, `final`, `mimeType`, base64 `data` |
 | `delivery` | `personaId`, `eventId`, narrated `text` |
 | `card` | `personaId`, `requestId`, `kind` |
+| `endpoint` | `seq`, `kind`: `start`, `commit` or `dropped`; `silenceMs` on a commit |
 
 An end reason is `client`, `goodbye`, `budget`, `replaced`, `error` or `idle`.
 Each clip is independently playable, limited to 2 MiB decoded audio. Progressive

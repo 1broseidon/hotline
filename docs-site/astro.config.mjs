@@ -90,7 +90,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Keyboard shortcuts', slug: 'reference/shortcuts' },
 						{ label: 'Data and privacy', slug: 'reference/data' },
-						{ label: 'Import a previous edition', slug: 'reference/import' },
+						{ label: 'Back up and restore', slug: 'reference/backup' },
 					],
 				},
 			],

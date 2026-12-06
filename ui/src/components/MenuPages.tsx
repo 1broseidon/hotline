@@ -7,7 +7,7 @@ import { withTurns } from "../dock";
 import { useInbox, useInboxWork } from "../inbox";
 import { type MenuPage, useFocusReturn } from "../menu";
 import { MENU_ID } from "./MenuPane";
-import { refreshRoomRead } from "../roomReads";
+import { refreshRoomRead, useRoomRead } from "../roomReads";
 import { type SharedFile, type SharedLink, sharedIn } from "../sharedFiles";
 import { sizeText } from "../sizes";
 import { dmOf, useThread } from "../tape";
@@ -23,11 +23,13 @@ import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
 import { ModelPage } from "./ModelPicker";
+import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
 import { Contents, DEBOUNCE_MS, eventOf, HitRow } from "./Search";
 import { openWayOf, SentOpened } from "./SentFile";
 import { SpineHead } from "./thread/Spine";
-import { Teammate } from "./Teammate";
+import { type SettingsReturn, Teammate } from "./Teammate";
+import { SECTION_TITLES, SettingsPage } from "./teammate/Pages";
 import { ThreadList } from "./ThreadList";
 import type { ThreadRef } from "./Transcript";
 import { WorkPage } from "./Work";
@@ -82,22 +84,46 @@ export function MenuPageView({
 	const people = usePeople(roster);
 	// Back lands on the menu's first row, the row a page opened from having gone with the menu's root.
 	useFocusReturn(() => document.getElementById(MENU_ID)?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])"));
+	// The page shown before this one, for Settings' first page to put the focus back on the row it came back from.
+	const shown = useRef<MenuPage | null>(null);
+	const cameFrom = useRef<MenuPage | null>(null);
+	if (shown.current !== page) {
+		cameFrom.current = shown.current;
+		shown.current = page;
+	}
 	switch (page.kind) {
 		case "model":
-			return <ModelPageFor entry={entry} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
+			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
+			// A page under Settings goes back to its first page, which puts the focus back on the row that opened it.
+			if (page.section !== undefined)
+				return (
+					<Frame key={page.section} title={SECTION_TITLES[page.section]} label={`${persona.name}'s ${SECTION_TITLES[page.section].toLowerCase()}`} to="Settings" settings onBack={onBack}>
+						<SettingsPage
+							key={`settings-${persona.id}`}
+							section={page.section}
+							persona={persona}
+							session={session}
+							jobs={jobs}
+							roster={roster}
+							onOpenInboxItem={(item) => onPage({ kind: "inbox", item, from: page })}
+							onAskLoop={onAskLoop}
+							onShowCollaboration={() => onPage({ kind: "settings", collaboration: true })}
+						/>
+					</Frame>
+				);
 			return (
-				<Frame title="Settings" label={`${persona.name}'s settings`} onBack={onBack}>
+				<Frame key="settings" title="Settings" label={`${persona.name}'s settings`} settings onBack={onBack}>
 					<Teammate
 						key={`settings-${persona.id}`}
 						persona={persona}
 						session={session}
 						jobs={jobs}
 						roster={roster}
-						focusSchedules={page.schedules === true}
-						onOpenInboxItem={(item) => onPage({ kind: "inbox", item, from: page })}
-						onOpenInbox={() => onPage({ kind: "inbox", from: page })}
-						onAskLoop={onAskLoop}
+						returnTo={settingsReturn(cameFrom.current)}
+						showCollaboration={page.collaboration === true}
+						onSection={(section) => onPage({ kind: "settings", section })}
+						onOpenInbox={() => onPage({ kind: "inbox", from: { kind: "settings" } })}
 						onDeleted={onDeleted}
 					/>
 				</Frame>
@@ -143,28 +169,85 @@ export function MenuPageView({
 	}
 }
 
-/** A page's header: Back to the menu with the page's title, then the page. The menu's key stands over its right end (MenuKey). */
-function Frame({ title, label, onBack, children }: { title: string; label: string; onBack(): void; children: ReactNode }) {
+/**
+ * A page's header: Back with the page's title, then the page. The menu's
+ * key stands over its right end (MenuKey). Back goes to the menu, or to the
+ * page this one is under (`to`). Settings and its pages are drawn in flat
+ * rows (`settings`, index.css `.settings-page`), and a page under it takes
+ * the focus on its Back as it opens, the row that opened it being gone.
+ */
+function Frame({ title, label, to, settings = false, onBack, children }: { title: string; label: string; to?: string; settings?: boolean; onBack(): void; children: ReactNode }) {
+	const frame = useRef<HTMLElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a page under another, as it opens.
+	useEffect(() => {
+		if (to === undefined) return;
+		if (document.activeElement === null || document.activeElement === document.body) frame.current?.querySelector<HTMLElement>(".menu-back")?.focus({ preventScroll: true });
+	}, []);
 	return (
-		<section className="menu-page" aria-label={label}>
+		<section ref={frame} className={settings ? "menu-page settings-page" : "menu-page"} aria-label={label}>
 			<Band>
-				<PageBack onBack={onBack} title={title} />
+				<PageBack onBack={onBack} title={title} {...(to !== undefined ? { to } : {})} />
 			</Band>
 			{children}
 		</section>
 	);
 }
 
+/** The row on Settings' first page that the page before it was opened from: one of its pages, or its inbox. */
+function settingsReturn(before: MenuPage | null): SettingsReturn | undefined {
+	if (before?.kind === "settings") return before.section;
+	if (before?.kind === "inbox" && before.from?.kind === "settings" && before.from.section === undefined) return "inbox";
+	return undefined;
+}
+
 /** The Model page: what the band's pill held, read fresh as it opens. */
-function ModelPageFor({ entry, models, onBack, onSaid, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onBack(): void; onSaid(said: string | null): void; onProviders(): void }) {
+function ModelPageFor({
+	entry,
+	roster,
+	models,
+	onBack,
+	onSaid,
+	onProviders,
+}: {
+	entry: RosterEntry;
+	roster: RosterEntry[];
+	models: ConfigChoice[];
+	onBack(): void;
+	onSaid(said: string | null): void;
+	onProviders(): void;
+}) {
 	const { choices, extra } = useModelChoices({ entry, models, onSaid, onAddAccount: onProviders });
 	const personaId = entry.persona.id;
+	// Moved to another agent here, the senders whose Always does not cover it
+	// are named once: they ask before handing it work there.
+	const [openedOn] = useState(() => footingOf(entry.persona));
+	const backends = useRoomRead("backends.list");
+	const footing = footingOf(entry.persona);
+	const nameOf = useSenderName(roster);
+	const agent = entry.persona.backendId === "hotline" ? "Hotline Agent" : (backends?.find((one) => one.id === footing)?.name ?? footing);
+	const asks =
+		footing === openedOn
+			? null
+			: asksOnceLine(
+					pausedSenders(entry.always).map(nameOf),
+					`On ${agent}`,
+					entry.persona.name,
+				);
 	// The agents' lists fill in later; the plan named beside the agent is read again when a few minutes old.
 	useEffect(() => {
 		refreshRoomRead("backends.list");
 		void wire.command("plan.refresh", { personaId }).catch(() => {});
 	}, [personaId]);
-	return <ModelPage {...choices} extra={extra} onBack={onBack} />;
+	return (
+		<ModelPage
+			{...choices}
+			extra={extra}
+			// Under the agent's head, where the page lands after Change agent: at the list's foot it was
+			// sixteen models below the fold.
+			notice={asks !== null && <p className="group-hint">{asks}</p>}
+			onBack={onBack}
+		/>
+	);
 }
 
 /** Every thread of the teammate, its filters and search: what the menu's tree leaves out. */
@@ -373,7 +456,7 @@ function SearchPage({
 								<Contents chapters={chapters} active={active} onHover={setActive} onPick={pick} />
 							</>
 						) : (
-							<p className="spine-empty">Searches the whole conversation.</p>
+							<p className="spine-empty">Searches the whole conversation</p>
 						)
 					) : refused !== null ? (
 						<p role="alert" className="spine-empty">
@@ -382,7 +465,7 @@ function SearchPage({
 					) : hits === null ? (
 						<p className="spine-empty">Searching…</p>
 					) : hits.length === 0 ? (
-						<p className="spine-empty">Nothing matches that yet.</p>
+						<p className="spine-empty">Nothing matches that yet</p>
 					) : (
 						hits.map((hit, at) => <HitRow key={`${hit.kind}:${eventOf(hit)}`} hit={hit} row={at} active={at === active} onHover={() => setActive(at)} onPick={() => pick(eventOf(hit))} />)
 					)}
@@ -433,7 +516,12 @@ function FilesPage({
 					<div className="segmented" role="tablist" aria-label="Show" onKeyDown={onTablistKey}>
 						{(["files", "links"] as const).map((one) => (
 							<button key={one} type="button" role="tab" className="segment" aria-selected={tab === one} onClick={() => onPage({ kind: "files", tab: one })}>
-								{one === "files" ? "Files" : "Links"}&nbsp;<span className="list-count">{shared[one].length}</span>
+								{one === "files" ? "Files" : "Links"}
+								{shared[one].length > 0 && (
+									<>
+										&nbsp;<span className="list-count">{shared[one].length}</span>
+									</>
+								)}
 							</button>
 						))}
 					</div>

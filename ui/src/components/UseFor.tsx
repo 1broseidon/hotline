@@ -3,9 +3,11 @@ import type { CapabilityJob, CapabilityOptions } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
 import { Picker } from "../ui/Menu";
 import { wire } from "../wire";
+import { Group } from "./settings/Group";
+import { type Back, SettingsPage } from "./settings/Page";
+import { FormFoot, FormRow, OpenRow, PrimaryButton, Row, SwitchRow, TextKey } from "./settings/Rows";
 import { deviceTranscription } from "../voice/transcription";
 import { setHearOnThisMac, setInterruptBySpeaking, useHearOnThisMac, useInterruptBySpeaking } from "../voice/hearing";
-import { Fold } from "../ui/Fold";
 import {
 	acknowledgeOf,
 	acknowledgePatch,
@@ -67,24 +69,27 @@ export function UseFor({
 }) {
 	const { write, refusal } = useWrite(onChanged);
 	return (
-		<section>
-			<h3 className="group-title">Use for</h3>
-			<div className="grouped use-for">
-				<JobRow title="Images" detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)} job={options.images}>
-					<Picker
-						value={currentId(options.images)}
-						choices={withOff(shortChoices(options.images))}
-						placeholder="Automatic"
-						label="Model for images"
-						onChange={(id) => {
-							const next = pickModel(id);
-							write({ images: next === null ? null : stored(next.provider, next.model) });
-						}}
-					/>
-				</JobRow>
-			</div>
+		<>
+			<JobRow
+				title="Image model"
+				detail={options.images.selected?.providerId === OFF ? "Teammates cannot make images" : inUse(options.images)}
+				shown={options.images.selected?.providerId === OFF ? undefined : inUseShown(options.images)}
+				job={options.images}
+			>
+				<Picker
+					updown
+					value={currentId(options.images)}
+					choices={withOff(shortChoices(options.images))}
+					placeholder="Automatic"
+					label="Model for images"
+					onChange={(id) => {
+						const next = pickModel(id);
+						write({ images: next === null ? null : stored(next.provider, next.model) });
+					}}
+				/>
+			</JobRow>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</>
 	);
 }
 
@@ -127,12 +132,15 @@ export function CallSettings({
 	options,
 	voice,
 	onChanged,
+	onWords,
 }: {
 	options: CapabilityOptions;
 	/** `settings.voice` as written, so a write to one job keeps the rest. */
 	voice: unknown;
 	/** The options are stale: ask for them again. */
 	onChanged(): void;
+	/** Opens the page of words the desk's models listen for. */
+	onWords?: (() => void) | undefined;
 }) {
 	const { write, refusal } = useWrite(onChanged);
 	const live = options.live ?? [];
@@ -142,107 +150,107 @@ export function CallSettings({
 	const chosen = chosenLive(live, front);
 	const setVoice = (job: "stt" | "tts" | "dispatcher", choice: Stored | null) => write({ voice: voicePatch(voice, job, choice) });
 	const words = CALL_WORDS[kind];
-	const detail = kind === "live" && chosen === undefined ? "Not connected. Connect its provider above, or choose another." : words.detail;
+	const detail = kind === "live" && chosen === undefined ? "Not connected" : words.detail;
 	const onDesk = options.stt.options.some((one) => one.providerId === ON_THE_DESK);
+	const saved = listenForOf(voice);
+	// The rule says no place: the desk keeps how calls run, but
+	// Transcription on this Mac and Interrupt by speaking are this window's,
+	// and their rows say so.
 	return (
-		<section>
-			<h3 className="group-title">Calls</h3>
-			<div className="grouped use-for">
-				<div className="group-row">
-					<span className="group-row-text">
-						<span className="group-row-title">Model</span>
-						<span className="group-row-detail" style={{ whiteSpace: "normal" }}>{detail}</span>
-					</span>
+		<Group title="Calls">
+			<Row title="Model" detail={detail} tone={kind === "live" && chosen === undefined ? "warn" : undefined}>
+				<Picker
+					updown
+					value={callModelId(live, front)}
+					choices={callModelChoices(live, front)}
+					placeholder="Hotline Voice"
+					label="Model for calls"
+					onChange={(id) => write({ voice: frontPatch(voice, callModelPick(id)) })}
+				/>
+			</Row>
+			{rows.includes("Voice") && chosen !== undefined && (
+				<Row title="Voice" detail={`${voiceLabel(front.voices[chosen.front] ?? chosen.voices[0] ?? "")} on ${chosen.providerName}`}>
 					<Picker
-						value={callModelId(live, front)}
-						choices={callModelChoices(live, front)}
-						placeholder="Turn by turn"
-						label="Model for calls"
-						onChange={(id) => write({ voice: frontPatch(voice, callModelPick(id)) })}
+						updown
+						value={front.voices[chosen.front] ?? chosen.voices[0] ?? ""}
+						choices={chosen.voices.map((id) => ({ id, name: voiceLabel(id) }))}
+						placeholder="Voice"
+						label={`Voice for ${chosen.name}`}
+						onChange={(id) => write({ voice: frontPatch(voice, { provider: chosen.front, credential: chosen.credential, voice: { provider: chosen.front, voice: id } }) })}
 					/>
-				</div>
-				{rows.includes("Voice") && chosen !== undefined && (
-					<div className="group-row">
-						<span className="group-row-text">
-							<span className="group-row-title">Voice</span>
-							<span className="group-row-detail">{`${voiceLabel(front.voices[chosen.front] ?? chosen.voices[0] ?? "")} on ${chosen.providerName}`}</span>
-						</span>
-						<Picker
-							value={front.voices[chosen.front] ?? chosen.voices[0] ?? ""}
-							choices={chosen.voices.map((id) => ({ id, name: voiceLabel(id) }))}
-							placeholder="Voice"
-							label={`Voice for ${chosen.name}`}
-							onChange={(id) => write({ voice: frontPatch(voice, { provider: chosen.front, credential: chosen.credential, voice: { provider: chosen.front, voice: id } }) })}
-						/>
-					</div>
-				)}
-				{rows.includes("Transcription") && <Transcription options={options} voice={voice} write={write} />}
-				{rows.includes("Speech") && (
-					<JobRow title="Speech" detail={speechLine(options.tts)} tag={whereTag(options.tts, options.deviceName)} job={options.tts}>
-						<Picker
-							value={currentVoiceId(options.tts)}
-							choices={speechChoices(options.tts)}
-							placeholder="Automatic"
-							label="Speech"
-							onChange={(id) => {
-								if (id === AUTOMATIC) return setVoice("tts", null);
-								const { providerId, modelId, voiceId } = splitVoiceId(id);
-								setVoice("tts", stored(providerId, modelId, voiceId));
-							}}
-						/>
-					</JobRow>
-				)}
-				{rows.includes("Call assistant") && (
-					<JobRow title="Call assistant" detail="Answers calls to the desk, and rewrites a teammate's reply for speech when needed." job={options.dispatcher} wrap>
-						<Picker
-							value={currentId(options.dispatcher)}
-							choices={shortChoices(options.dispatcher)}
-							placeholder="Automatic"
-							label="Model for the call assistant"
-							onChange={(id) => {
-								const next = pickModel(id);
-								setVoice("dispatcher", next === null ? null : stored(next.provider, next.model, undefined, carriedEffort(options.dispatcher, next.provider, next.model)));
-							}}
-						/>
-						{effortsOf(options.dispatcher).length > 0 && (
-							<Picker
-								value={options.dispatcher.selected?.effort ?? AUTOMATIC}
-								choices={effortChoices(options.dispatcher)}
-								placeholder="Default thinking"
-								label="Call assistant thinking"
-								onChange={(id) => {
-									const selected = options.dispatcher.selected;
-									if (selected === undefined) return;
-									setVoice("dispatcher", stored(selected.providerId, selected.modelId, undefined, id === AUTOMATIC ? undefined : id));
-								}}
-							/>
-						)}
-					</JobRow>
-				)}
-				{rows.includes("Acknowledge") && (
-					// The call assistant says a short line in the teammate's voice while its model starts (voice.md).
-					<label className="group-row group-row-choice" title="Covers the wait">
-						<span className="group-row-text">
-							<span className="group-row-title">Acknowledge while the teammate thinks</span>
-						</span>
-						<input
-							type="checkbox"
-							role="switch"
-							className="switch"
-							aria-label="Acknowledge while the teammate thinks"
-							aria-checked={acknowledgeOf(voice)}
-							checked={acknowledgeOf(voice)}
-							onChange={(event) => write({ voice: acknowledgePatch(voice, event.target.checked) })}
-						/>
-					</label>
-				)}
-				{rows.includes("Interrupt") && <InterruptBySpeaking />}
-				{rows.includes("Transcription") && onDesk && <ListenFor saved={listenForOf(voice)} onSave={(words) => write({ voice: listenForPatch(voice, words) })} />}
-			</div>
-			{words.hint !== undefined && <p className="group-hint">{words.hint}</p>}
+				</Row>
+			)}
+			{rows.includes("Transcription") && <Transcription options={options} voice={voice} write={write} />}
+			{rows.includes("Speech") && (
+				<JobRow title="Speech" detail={detailWithPlace(speechLine(options.tts), whereTag(options.tts, options.deviceName))} job={options.tts}>
+					<Picker
+						updown
+						value={currentVoiceId(options.tts)}
+						choices={speechChoices(options.tts)}
+						placeholder="Automatic"
+						label="Speech"
+						onChange={(id) => {
+							if (id === AUTOMATIC) return setVoice("tts", null);
+							const { providerId, modelId, voiceId } = splitVoiceId(id);
+							setVoice("tts", stored(providerId, modelId, voiceId));
+						}}
+					/>
+				</JobRow>
+			)}
+			{rows.includes("Call assistant") && (
+				<JobRow title="Call assistant" detail="Answers desk calls" job={options.dispatcher}>
+					<Picker
+						updown
+						value={currentId(options.dispatcher)}
+						choices={shortChoices(options.dispatcher)}
+						placeholder="Automatic"
+						label="Model for the call assistant"
+						onChange={(id) => {
+							const next = pickModel(id);
+							setVoice("dispatcher", next === null ? null : stored(next.provider, next.model, undefined, carriedEffort(options.dispatcher, next.provider, next.model)));
+						}}
+					/>
+				</JobRow>
+			)}
+			{rows.includes("Call assistant") && effortsOf(options.dispatcher).length > 0 && (
+				<Row title="Assistant thinking">
+					<Picker
+						updown
+						value={options.dispatcher.selected?.effort ?? AUTOMATIC}
+						choices={effortChoices(options.dispatcher)}
+						placeholder="Default thinking"
+						label="Call assistant thinking"
+						onChange={(id) => {
+							const selected = options.dispatcher.selected;
+							if (selected === undefined) return;
+							setVoice("dispatcher", stored(selected.providerId, selected.modelId, undefined, id === AUTOMATIC ? undefined : id));
+						}}
+					/>
+				</Row>
+			)}
+			{rows.includes("Acknowledge") && (
+				// The call assistant says a short line in the teammate's voice while its model starts (voice.md).
+				<SwitchRow
+					title="Fill the pause"
+					detail="A short line while it thinks"
+					label="Acknowledge while the teammate thinks"
+					switchTip="Covers the wait"
+					checked={acknowledgeOf(voice)}
+					onChange={(on) => write({ voice: acknowledgePatch(voice, on) })}
+				/>
+			)}
+			{rows.includes("Interrupt") && <InterruptBySpeaking />}
+			{rows.includes("Transcription") && onDesk && onWords !== undefined && (
+				<OpenRow title="Words to listen for" value={saved.length === 0 ? "None" : saved.join(", ")} label="Words to listen for" onOpen={onWords} />
+			)}
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</Group>
 	);
+}
+
+/** A job's line and where it runs, in one line: "Parakeet · free · on this Mac". */
+function detailWithPlace(line: string, place: string | undefined): string {
+	return [line, place].filter((part) => part !== undefined && part !== "").join(" · ");
 }
 
 /**
@@ -268,12 +276,12 @@ function Transcription({
 	return (
 		<JobRow
 			title="Transcription"
-			detail={hearHere ? "Apple speech recognition · free" : transcriptionLine(job)}
-			tag={hearHere ? "on this Mac" : whereTag(job, options.deviceName)}
+			detail={hearHere ? "Apple speech · free" : detailWithPlace(transcriptionLine(job), whereTag(job, options.deviceName))}
 			job={job}
 			ownChoice={hearsHere}
 		>
 			<Picker
+				updown
 				value={hearHere ? ON_THIS_MAC : currentId(job)}
 				choices={choices}
 				placeholder="Automatic"
@@ -317,20 +325,24 @@ function InterruptBySpeaking() {
 	const on = useInterruptBySpeaking();
 	if (!useHearOnThisMac() || engine !== "apple-analyzer") return null;
 	return (
-		<label className="group-row group-row-choice" title="Best with headphones">
-			<span className="group-row-text">
-				<span className="group-row-title">Interrupt by speaking</span>
-			</span>
-			<input
-				type="checkbox"
-				role="switch"
-				className="switch"
-				aria-label="Interrupt by speaking"
-				aria-checked={on}
-				checked={on}
-				onChange={(event) => setInterruptBySpeaking(event.target.checked)}
-			/>
-		</label>
+		<SwitchRow
+			title="Interrupt by speaking"
+			tag="this Mac"
+			detail="Best with headphones"
+			checked={on}
+			onChange={setInterruptBySpeaking}
+		/>
+	);
+}
+
+/** The same, with the model's id in mono: "OpenAI · gpt-image-2". */
+function inUseShown(job: CapabilityJob): React.ReactNode {
+	const pick = job.selected ?? job.automatic;
+	if (pick === undefined || pick.modelId === undefined) return undefined;
+	return (
+		<>
+			{pick.providerName} · <span className="set-mono">{shortModel(pick.modelId)}</span>
+		</>
 	);
 }
 
@@ -354,38 +366,37 @@ function withOff(choices: PickerChoice[]): PickerChoice[] {
 /**
  * The words the desk's own models listen for besides teammates' names:
  * names and product words a small model would otherwise spell as the
- * nearest common word (voice.md, Hearing on the desk).
+ * nearest common word (voice.md, Hearing on the desk). A page under Voice.
  */
-function ListenFor({ saved, onSave }: { saved: string[]; onSave(words: string[]): void }) {
-	const [open, setOpen] = useState(false);
+export function ListenForPage({ voice, back, where, onChanged }: { voice: unknown; back: Back; where: string | undefined; onChanged(): void }) {
+	const { write, refusal } = useWrite(onChanged);
+	const saved = listenForOf(voice);
 	const [text, setText] = useState(saved.join(", "));
 	const changed = parseWords(text).join("\n") !== saved.join("\n");
 	return (
-		<Fold
-			title="Words to listen for"
-			value={saved.length === 0 ? "None" : saved.join(", ")}
-			action={saved.length === 0 ? "Add" : "Change"}
-			open={open}
-			onToggle={() => {
-				setText(saved.join(", "));
-				setOpen((was) => !was);
-			}}
-		>
+		<SettingsPage title="Words to listen for" back={back} meta={saved.length === 0 ? "None yet" : `${saved.length} words`} scope={where}>
 			<form
-				className="flex items-center gap-2"
 				onSubmit={(event) => {
 					event.preventDefault();
-					onSave(parseWords(text));
-					setOpen(false);
+					write({ voice: listenForPatch(voice, parseWords(text)) });
+					back.onBack();
 				}}
 			>
-				<input className="field min-w-0 flex-1" spellCheck={false} placeholder="Ophelia, Groq, Kubernetes" aria-label="Words to listen for" value={text} onChange={(event) => setText(event.target.value)} />
-				<button type="submit" className="control btn btn-primary shrink-0" disabled={!changed}>
-					Save
-				</button>
+				<Group title="Listen for">
+					<FormRow wide label="Words" htmlFor="listen-for">
+						<input id="listen-for" className="field" spellCheck={false} placeholder="Ophelia, Groq, Kubernetes" aria-label="Words to listen for" value={text} onChange={(event) => setText(event.target.value)} />
+						<span className="set-hint">Names and product words</span>
+					</FormRow>
+				</Group>
+				<FormFoot>
+					<TextKey onClick={back.onBack}>Cancel</TextKey>
+					<PrimaryButton type="submit" disabled={!changed}>
+						Save
+					</PrimaryButton>
+				</FormFoot>
 			</form>
-			<p className="hint">Parakeet listens for these, separated by commas, and for your teammates' names.</p>
-		</Fold>
+			{refusal !== null && <Refusal message={refusal} />}
+		</SettingsPage>
 	);
 }
 
@@ -396,38 +407,25 @@ function ListenFor({ saved, onSave }: { saved: string[]; onSave(words: string[])
 function JobRow({
 	title,
 	detail,
-	tag,
+	shown,
 	job,
 	ownChoice = false,
-	wrap = false,
 	children,
 }: {
 	title: string;
 	detail: string;
-	/** A word or two beside the title: where the model runs ("on this Mac"). */
-	tag?: string | undefined;
+	/** The line as drawn, when it is more than its words (an id in mono); `detail` stays its words. */
+	shown?: React.ReactNode;
 	job: CapabilityJob;
 	/** The picker offers a choice of its own besides the job's providers (this Mac's recognizer). */
 	ownChoice?: boolean;
-	/** The detail is a sentence to read whole, not a value to clip. */
-	wrap?: boolean;
 	children: React.ReactNode;
 }) {
 	const nothing = job.options.length === 0 && !ownChoice;
+	const line = nothing ? (job.unavailable ?? detail) : detail;
 	return (
-		<div className="group-row">
-			<span className="group-row-text">
-				<span className="group-row-title">
-					{title}
-					{tag !== undefined && !nothing && <span className="use-for-tag">{tag}</span>}
-				</span>
-				{(nothing ? (job.unavailable ?? detail) : detail) !== "" && (
-					<span className="group-row-detail" style={nothing || wrap ? { whiteSpace: "normal" } : undefined}>
-						{nothing ? (job.unavailable ?? detail) : detail}
-					</span>
-				)}
-			</span>
-			{!nothing && <span className="flex shrink-0 items-center gap-1">{children}</span>}
-		</div>
+		<Row title={title} detail={nothing || shown === undefined ? line : shown} tip={line} tone={nothing ? "warn" : undefined}>
+			{!nothing && children}
+		</Row>
 	);
 }

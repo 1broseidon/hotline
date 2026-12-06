@@ -17,7 +17,7 @@ const { toBlocks } = await import("../src/transcriptFolds");
 const pork: Persona = {
 	id: "pork", name: "Pork Chop", goal: "", backendId: "hotline", cwd: "/work/pork",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 };
 const session: SessionInfo = {
 	personaId: "pork", state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],

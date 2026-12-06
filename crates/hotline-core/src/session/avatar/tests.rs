@@ -45,7 +45,6 @@ fn room() -> (tempfile::TempDir, Arc<Room>, TeammateTools) {
         },
         skill_policy: SkillPolicy::default(),
         background_work: false,
-        allowed_senders: Vec::new(),
         web_search_policy: None,
         folders: None,
         computer: None,

@@ -65,9 +65,14 @@ async fn a_phone_sees_the_real_roster_and_tape_but_cannot_administer_the_desk() 
     }
     send(&mut phone, json!({"id":2,"sub":{"view":"roster"}})).await;
     assert_eq!(read(&mut phone).await["ok"], true);
+    let roster = read(&mut phone).await;
+    assert_eq!(roster["snapshot"][0]["persona"]["name"], "Ada");
+    // The phone before 0.51 reads `allowedSenders.length` on every row,
+    // unguarded: always there, always empty.
     assert_eq!(
-        read(&mut phone).await["snapshot"][0]["persona"]["name"],
-        "Ada"
+        roster["snapshot"][0]["persona"]["allowedSenders"],
+        json!([]),
+        "{roster}"
     );
     send(&mut phone, json!({"id":3,"sub":{"tape":persona}})).await;
     assert_eq!(read(&mut phone).await["ok"], true);
@@ -270,6 +275,7 @@ async fn a_phone_creates_a_confined_teammate_but_not_through_persona_create() {
     assert!(created.get("reach").is_none(), "{created}");
     assert!(created.get("computer").is_none(), "{created}");
     assert_eq!(created["backgroundWork"], false);
+    assert_eq!(created["allowedSenders"], json!([]), "{created}");
 
     let mut retry = create;
     retry["id"] = json!(4);

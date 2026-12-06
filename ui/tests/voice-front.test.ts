@@ -53,9 +53,9 @@ describe("the Calls model picker", () => {
 	test("groups the desk's live models, then Turn by turn, then Off", () => {
 		const choices = callModelChoices(connected, frontOf(undefined));
 		expect(choices.map((one) => [one.group, one.name, one.detail])).toEqual([
-			["Live", "Grok Voice", "Grok subscription"],
-			["Live", "GPT Realtime", "OpenAI"],
-			["Turn by turn", "Turn by turn", "teammate's own model"],
+			["Realtime", "Grok Voice", "Grok subscription"],
+			["Realtime", "GPT Realtime", "OpenAI"],
+			["Hotline", "Hotline Voice", "your models"],
 			["No calls", "Off", "No calls"],
 		]);
 		expect(callModelPick(choices[0]!.id)).toEqual({ provider: "grok", credential: "xai-subscription" });
@@ -63,20 +63,20 @@ describe("the Calls model picker", () => {
 	});
 
 	test("lists no live model when no provider that runs one is connected", () => {
-		expect(callModelChoices([], frontOf({ front: { provider: TURN_BY_TURN } })).map((one) => one.group)).toEqual(["Turn by turn", "No calls"]);
+		expect(callModelChoices([], frontOf({ front: { provider: TURN_BY_TURN } })).map((one) => one.group)).toEqual(["Hotline", "No calls"]);
 	});
 
 	test("keeps a chosen live model whose provider went away, said to be not connected", () => {
 		const front = frontOf({ front: { provider: "gpt-live", credential: "openai-codex" } });
 		const gone = callModelChoices(connected, front).find((one) => one.id === callModelId(connected, front));
-		expect(gone).toEqual({ id: "gpt-live|openai-codex", name: "GPT-Live", detail: "Not connected", group: "Live" });
+		expect(gone).toEqual({ id: "gpt-live|openai-codex", name: "GPT-Live", detail: "Not connected", group: "Realtime" });
 	});
 
 	test("shows only the rows each choice has, with its own words", () => {
 		expect(callRows("live")).toEqual(["Model", "Voice", "Call assistant"]);
 		expect(callRows("turn-by-turn")).toEqual(["Model", "Transcription", "Speech", "Call assistant", "Acknowledge", "Interrupt"]);
 		expect(callRows("off")).toEqual(["Model"]);
-		expect(CALL_WORDS.live).toEqual({ detail: "Hears, talks and uses tools in one stream", hint: "Talk over it to interrupt." });
-		expect(CALL_WORDS["turn-by-turn"]).toEqual({ detail: "The teammate answers; the desk transcribes and speaks", hint: "Tap to interrupt." });
+		expect(CALL_WORDS.live).toEqual({ detail: "One realtime model" });
+		expect(CALL_WORDS["turn-by-turn"]).toEqual({ detail: "Listens, answers, then speaks" });
 	});
 });

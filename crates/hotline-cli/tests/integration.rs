@@ -17,3 +17,5 @@ mod serve;
 mod serve_browser;
 #[path = "update.rs"]
 mod update;
+#[path = "voice_bench.rs"]
+mod voice_bench;

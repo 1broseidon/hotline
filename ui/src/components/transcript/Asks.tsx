@@ -1,15 +1,17 @@
 import { useState } from "react";
-import { askKey, useAnswer } from "../../answering";
+import { askKey, deskAskKey, useAnswer } from "../../answering";
 import type {
 	ExchangePauseStatus,
 	HumanActionStatus,
 	HumanAnswer,
 	PasskeyAskStatus,
+	TeammateAsk,
 	ThreadId,
 	TranscriptEvent,
 } from "../../generated/contract";
+import type { AvatarRead } from "../../avatars";
 import { Avatar } from "../../ui/Avatar";
-import { answerCard } from "../../tape";
+import { answerCard, dmOf } from "../../tape";
 import { wire } from "../../wire";
 import { askedFor } from "../PasskeyArm";
 
@@ -59,35 +61,9 @@ export function Permission({
 		send(() => answerCard(thread, { kind: "permission", requestId: event.requestId, optionId }));
 	};
 
-	const asking = collaborationAsk(event);
-	if (asking !== undefined) {
-		if (chosen !== undefined) return <SettledAsk state={chosen} what={asking.heading} who={who.name} />;
-		return (
-			<div className="ask-card" data-kind="collaboration">
-				<p className="ask-head">
-					<Avatar id={who.id} name={who.name} size={18} hash={who.hash} />
-					<span className="line-label">
-						{asking.from !== undefined && asking.to !== undefined ? (
-							<>
-								<b>{asking.from}</b> wants <b>{asking.to}</b> to do work
-							</>
-						) : (
-							asking.heading
-						)}
-					</span>
-				</p>
-				<p className="selectable">{asking.body}</p>
-				<div className="card-actions">
-					{event.options.map((option) => (
-						<button key={option.optionId} type="button" disabled={answering} className="control btn" onClick={() => answer(option.optionId)}>
-							{option.name}
-						</button>
-					))}
-				</div>
-				{failure !== null && <p role="alert" className="mt-2 text-sm text-danger">{failure}</p>}
-			</div>
-		);
-	}
+	// One teammate's ask of another is answered from the Needs you line by
+	// the message box, from any conversation; here it is one quiet line.
+	if (collaborationAsk(event) !== undefined) return <SettledAsk state={teammateAskState(event)} what={teammateAskLine(event, who.id)} />;
 	if (chosen !== undefined) return <SettledAsk state={chosen} what={commandOf(event.title)} command who={who.name} />;
 	return (
 		<div className="ask-card">
@@ -116,16 +92,212 @@ export function Permission({
 }
 
 /**
- * A card a teammate's request to one with more access raised (the desk's
- * `collab:` cards): its heading, "Goldie wants Huck to do work", the reason
- * under it, and, when the heading names them, the two teammates. Undefined
- * for any other permission.
+ * A card a teammate's ask of another raised (the desk's `collab:` cards):
+ * its heading, "Fig is asking Goldie for work", the reason under it, "From
+ * powerhouse. Goldie runs on Claude Code and works with its own access.",
+ * and who asks whom for what, as the desk's records name them (`ask`),
+ * absent on a card raised before the desk said so. Undefined for any other
+ * permission.
  */
-export function collaborationAsk(event: Extract<TranscriptEvent, { kind: "permission" }>): { heading: string; body: string; from?: string; to?: string } | undefined {
+export function collaborationAsk(event: Extract<TranscriptEvent, { kind: "permission" }>): { heading: string; body: string; ask?: TeammateAsk } | undefined {
 	if (!event.requestId.startsWith("collab:")) return undefined;
 	const [heading = "", ...rest] = event.title.split("\n\n");
-	const names = /^(.+?) wants (.+) to do work$/.exec(heading);
-	return { heading, body: rest.join("\n\n"), ...(names !== null ? { from: names[1]!, to: names[2]! } : {}) };
+	return { heading, body: rest.join("\n\n"), ...(event.teammateAsk !== undefined ? { ask: event.teammateAsk } : {}) };
+}
+
+/** The code points a reader never sees though a model reads them, first and last of each run, as the desk's `fence::unseen` lists them. */
+const UNSEEN: readonly (readonly [number, number])[] = [
+	[0x00ad, 0x00ad],
+	[0x034f, 0x034f],
+	[0x061c, 0x061c],
+	[0x115f, 0x1160],
+	[0x17b4, 0x17b5],
+	[0x180e, 0x180e],
+	[0x200b, 0x200f],
+	[0x202a, 0x202e],
+	[0x2060, 0x206f],
+	[0x2800, 0x2800],
+	[0x3164, 0x3164],
+	[0xffa0, 0xffa0],
+	[0xfeff, 0xfeff],
+	[0xfff9, 0xfffb],
+	[0x1bca0, 0x1bca3],
+	[0x1d173, 0x1d17a],
+	[0xe0000, 0xe007f],
+];
+
+/** The variation selectors, as the desk's `fence::variation_selector` lists them: a title drops them. */
+const VARIATION_SELECTORS: readonly (readonly [number, number])[] = [
+	[0x180b, 0x180d],
+	[0x180f, 0x180f],
+	[0xfe00, 0xfe0f],
+	[0xe0100, 0xe01ef],
+];
+
+/** Whether a title keeps this character: none a reader never sees, and no variation selector. */
+function kept(character: string): boolean {
+	const code = character.codePointAt(0) ?? 0;
+	const within = ([first, last]: readonly [number, number]) => code >= first && code <= last;
+	return !UNSEEN.some(within) && !VARIATION_SELECTORS.some(within);
+}
+
+/** How much of an ask's title the person is shown. */
+const TITLE_MOST = 120;
+
+/**
+ * A teammate's own short line (an ask's title) as plain words: no variation
+ * selector, nothing a reader never sees, no control character or line
+ * break, each run of space one, at most `most` characters with an
+ * ellipsis. The desk keeps it so already (`peers::ask_title`, which gives
+ * the same line for the same text); a window says it so whatever desk it
+ * came from.
+ */
+export function plainTitle(text: string, most: number = TITLE_MOST): string {
+	const line = [...text]
+		.filter(kept)
+		.join("")
+		.replace(/\p{Cc}/gu, " ")
+		.split(/\s+/u)
+		.filter((word) => word !== "")
+		.join(" ");
+	const characters = [...line];
+	if (characters.length <= most) return line;
+	return `${characters.slice(0, most - 1).join("").trimEnd()}…`;
+}
+
+/** The asks a card's answer is for, and the titles it carries, cleaned; a card from before the desk counted them is one ask. */
+function asksOf(ask: TeammateAsk): { titles: string[]; count: number } {
+	const titles = (ask.titles ?? []).map((title) => plainTitle(title)).filter((title) => title !== "");
+	return { titles, count: Math.max(ask.asks ?? 1, titles.length, 1) };
+}
+
+/** Who asks, as the card names them: "Fig", or "Fig on powerhouse" for a teammate on a linked desk. */
+export function askerOf(ask: TeammateAsk): string {
+	return ask.desk !== undefined ? `${ask.fromName} on ${ask.desk}` : ask.fromName;
+}
+
+/** What a card is for in a few words: its first ask's title, and how many more its answer covers. */
+export function asksSaid(ask: TeammateAsk): string {
+	const { titles, count } = asksOf(ask);
+	const first = titles[0];
+	if (first === undefined) return count > 1 ? `${count} asks` : "";
+	return count > 1 ? `${first} and ${count - 1} more` : first;
+}
+
+/**
+ * A teammate's ask as one line of the conversation whose card it is: the
+ * asked teammate's reads "Fig on powerhouse asked for work: Summarise the
+ * notes", the asker's "Asked Goldie for work: Summarise the notes", each
+ * with "and 2 more" when the card's answer is for more asks.
+ */
+export function teammateAskLine(event: Extract<TranscriptEvent, { kind: "permission" }>, ownerId: string): string {
+	const asking = collaborationAsk(event);
+	const ask = asking?.ask;
+	if (ask === undefined) return asking?.heading ?? event.title;
+	const said = asksSaid(ask);
+	const what = said !== "" ? `: ${said}` : "";
+	if (ownerId === ask.fromId) return `Asked ${ask.toName} for work${what}`;
+	return `${askerOf(ask)} asked for work${what}`;
+}
+
+const TEAMMATE_ASK_OUTCOME: Record<string, string> = { allow: "Allowed", allow_always: "Always allowed", deny: "Denied", expired: "Expired" };
+
+/** Where a teammate's ask stands, for its line: waiting on the person, or how it ended. */
+function teammateAskState(event: Extract<TranscriptEvent, { kind: "permission" }>): string {
+	if (event.decision === undefined) return "waiting on you";
+	return TEAMMATE_ASK_OUTCOME[event.decision] ?? chosenOption(event) ?? event.decision;
+}
+
+/** How many titles a card lists before it says how many more. */
+const TITLES_SHOWN = 3;
+
+/** A face on a teammate's card: its picture's hash, and where to read it when that is not the desk on screen. */
+export type AskFace = { hash?: string | undefined; read?: AvatarRead | undefined };
+
+/**
+ * A teammate's ask, opened in the Needs you line by the message box to be
+ * answered there, from any conversation:
+ * - who asks whom, in Hotline's words, the asker with its desk when it is
+ *   on a linked one, the asked teammate with the desk the card is on
+ *   (`desk`, the rail's tag, when the window shows more than one), and how
+ *   many asks when there are several;
+ * - the asks' own titles, the asker's words and said to be ("Fig wrote"),
+ *   each plain on a line of its own under a rule, never drawn stronger
+ *   than Hotline's own lines: three, then how many more;
+ * - where it is from and what a yes grants, and, for several, that Allow
+ *   lets in every one;
+ * - the card's own answers. An answer goes to the card's desk and
+ *   conversation by its request id, through the command the card in its
+ *   conversation would send, and the keys stay dead while one is out, so
+ *   a second press cannot race the first.
+ */
+export function TeammateAskCard({
+	deskId,
+	personaId,
+	event,
+	desk,
+	faces,
+}: {
+	deskId: string;
+	personaId: string;
+	event: Extract<TranscriptEvent, { kind: "permission" }>;
+	desk?: string | undefined;
+	faces?: { from?: AskFace | undefined; to?: AskFace | undefined } | undefined;
+}) {
+	const { answering, failure, answer: send } = useAnswer(deskAskKey(deskId, event), event.decision !== undefined);
+	const asking = collaborationAsk(event);
+	const ask = asking?.ask;
+	const { titles, count } = ask === undefined ? { titles: [], count: 1 } : asksOf(ask);
+	const shown = titles.slice(0, TITLES_SHOWN);
+	const more = count - shown.length;
+	const answer = (optionId: string) => {
+		send(() => answerCard(dmOf(personaId), { kind: "permission", requestId: event.requestId, optionId }, deskId));
+	};
+	const why = [asking?.body ?? "", count > 1 ? `Allow lets in all ${count}.` : ""].filter((said) => said !== "").join(" ");
+	return (
+		<div className="ask-card" data-kind="teammate-ask">
+			<p className="ask-head">
+				{ask !== undefined ? (
+					<>
+						<span className="ask-faces" aria-hidden="true">
+							<Avatar id={ask.fromId} name={ask.fromName} size={18} hash={faces?.from?.hash} read={faces?.from?.read} />
+							<span className="ask-faces-to">→</span>
+							<Avatar id={ask.toId} name={ask.toName} size={18} hash={faces?.to?.hash} read={faces?.to?.read} />
+						</span>
+						<span className="line-label">
+							<b>{ask.fromName}</b>
+							{ask.desk !== undefined && ` on ${ask.desk}`} is asking <b>{ask.toName}</b>
+							{desk !== undefined && <span className="rail-desk">{desk}</span>} for work
+							{count > 1 && ` · ${count} asks`}
+						</span>
+					</>
+				) : (
+					<span className="line-label">{asking?.heading ?? event.title}</span>
+				)}
+			</p>
+			{ask !== undefined && shown.length > 0 && (
+				<>
+					<p className="ask-wrote">{ask.fromName} wrote</p>
+					{shown.map((title, at) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: two asks may share a title; their order is the card's.
+						<p key={at} className="ask-title" dir="auto" title={title}>
+							{title}
+						</p>
+					))}
+				</>
+			)}
+			{more > 0 && shown.length > 0 && <p className="ask-more">and {more} more</p>}
+			{why !== "" && <p className="ask-why">{why}</p>}
+			<div className="card-actions">
+				{event.options.map((option) => (
+					<button key={option.optionId} type="button" disabled={answering} className="control btn" onClick={() => answer(option.optionId)}>
+						{option.name}
+					</button>
+				))}
+			</div>
+			{failure !== null && <p role="alert" className="mt-2 text-sm text-danger">{failure}</p>}
+		</div>
+	);
 }
 
 function chosenOption(event: Extract<TranscriptEvent, { kind: "permission" }>): string | undefined {

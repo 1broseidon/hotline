@@ -144,7 +144,13 @@ impl Room {
     /// The main conversation is idle after a turn: when that turn armed a
     /// pick-up and something is set aside, it is offered once the gather
     /// delay is up.
-    pub(super) fn arm_pick_up(self: &Arc<Self>, persona_id: &str) {
+    /// Held after a restore of a file this desk did not make, a teammate takes
+    /// no quiet turn by itself after the person's (`session/restored.rs`); the
+    /// person's letting go offers what was set aside.
+    pub(in crate::session) fn arm_pick_up(self: &Arc<Self>, persona_id: &str) {
+        if self.held_after_restore() {
+            return;
+        }
         let Ok(session) = self.session(persona_id) else {
             return;
         };

@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useEffect, useState } from "react";
 import type { InboxItem, InboxNewerItem, InboxView } from "../generated/contract";
 import { asideTime } from "../asides";
 import type { Person } from "../avatars";
-import { type InboxSent, itemsOf, newerIn, sortedFacts, stateWord, TOPIC_GROUPS, type Topic, topicLine, topicMark, topicMatches, topicsOf, toWords, type TurnInboxRow, useInbox } from "../inbox";
+import { type InboxSent, itemsOf, linkedName, newerIn, sortedFacts, stateWord, type Topic, TOPIC_GROUPS, topicLine, topicMark, topicMatches, topicsOf, toWords, type TurnInboxRow, useInbox } from "../inbox";
 import { onTablistKey } from "../ui/Menu";
 import { Band } from "../ui/Band";
 import { PageBack } from "../ui/PaneClose";
@@ -62,7 +62,7 @@ export function InboxList({
 }) {
 	// Times of day and days, never a running count: a minute is fine enough.
 	const now = useNow(60_000);
-	const nameOf = (id: string) => people.get(id)?.name;
+	const nameOf = (id: string) => people.get(id)?.name ?? linkedName(id);
 	const topics = view === undefined ? [] : topicsOf(view, working);
 	const row = (one: Topic) => <TopicRow key={one.key} topic={one} now={now} nameOf={nameOf} onOpen={() => onOpenItem(one.root.id)} />;
 	const newerRows = (closed: boolean) => (view === undefined ? [] : newerIn(view, closed)).map((item) => <NewerRow key={item.id} item={item} owner={view!.personaId} now={now} nameOf={nameOf} />);
@@ -74,7 +74,7 @@ export function InboxList({
 		const closed = found.filter((one) => one.place === "closed");
 		body =
 			found.length === 0 ? (
-				<p className="spine-empty">Nothing matches.</p>
+				<p className="spine-empty">Nothing matches</p>
 			) : (
 				<>
 					<Group title="Open" count={open.length} />
@@ -88,7 +88,7 @@ export function InboxList({
 		const open = topics.filter((one) => one.place !== "closed");
 		body =
 			open.length === 0 && newer.length === 0 ? (
-				<p className="spine-empty">Nothing open.</p>
+				<p className="spine-empty">Nothing open</p>
 			) : (
 				<>
 					{TOPIC_GROUPS.map((group) => {
@@ -110,7 +110,7 @@ export function InboxList({
 		const closed = topics.filter((one) => one.place === "closed");
 		body =
 			closed.length === 0 && newer.length === 0 ? (
-				<p className="spine-empty">Nothing closed.</p>
+				<p className="spine-empty">Nothing closed</p>
 			) : (
 				<>
 					{closed.map(row)}
@@ -267,7 +267,7 @@ export function TurnInbox({
 	onOpenItem(itemId: string): void;
 }) {
 	const items = itemsOf(useInbox(personaId));
-	const nameOf = (id: string) => people?.get(id)?.name;
+	const nameOf = (id: string) => people?.get(id)?.name ?? linkedName(id);
 	return (
 		<section aria-label="Teammates">
 			<SectionRule title="Teammates" count={rows.length} />

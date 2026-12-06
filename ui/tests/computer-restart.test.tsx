@@ -45,13 +45,11 @@ afterEach(async () => {
 	await teardown();
 });
 
+/** The Computer page, whose size shows without a press: the Desktop fold it was under is the page now. */
 async function openDesktop() {
 	await act(async () => {
 		root.render(<ComputerRows personaId="ada" computer={{ enabled: true, memory: "2048m" }} disabled={false} onChange={() => {}} />);
 	});
-	const fold = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes("Desktop"));
-	if (!fold) throw new Error("No Desktop fold");
-	await act(async () => fold.click());
 }
 
 const restart = () => [...container.querySelectorAll("button")].find((node) => node.textContent === "Restart to apply");

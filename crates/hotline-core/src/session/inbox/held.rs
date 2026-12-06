@@ -3,9 +3,19 @@
 //! own waits on the card and lets it in or drops it, and the `send` itself
 //! waits a little while for that answer, so the teammate's one message about
 //! it is true: in their inbox, declined, or not sent yet.
+//!
+//! The card waits for the person, one per direction: a second item from the
+//! same sender to the same receiver joins the card up already, and its
+//! answer is each one's. A card taken down by anything but the person's
+//! answer (a lease that ended, a restart, the receiver moving) is raised
+//! again while the item is still held and both teammates exist. A held item
+//! is dropped only by the person's Deny, their Stop of the pair, either
+//! teammate deleted, the sender's desk unlinked, or its expiry three days
+//! after it was sent (`inbox/clock.rs`). At most [`HELD_MOST`] wait on the
+//! person per direction.
 
 use super::{IN_INBOX, Room, SAY_WHAT_YOU_ASKED, lock, moved, topics};
-use crate::contract::{InboxItem, InboxOutcome, InboxState, InboxWants, Persona};
+use crate::contract::{InboxItem, InboxOutcome, InboxState, Persona};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -20,6 +30,29 @@ use std::sync::Arc;
 /// with no bound. Under 60 with room for the answer to land is 45.
 const HELD_SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
+/// The most items from one teammate to another that wait on the person's
+/// card at once: past it a `send` is refused at once, nothing staged.
+pub(super) const HELD_MOST: usize = 5;
+
+/// How long a held item's task waits before raising its card again after
+/// it was taken down, so a teammate whose authority is being replaced has
+/// it back first.
+const RAISE_AGAIN_AFTER: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(20)
+} else {
+    std::time::Duration::from_secs(1)
+};
+
+/// How long a held item from a linked desk waits without a card, messages
+/// from that desk being off or its cards all up, before it asks again by
+/// itself. The switch turned on, or one of that desk's items answered,
+/// wakes it sooner; this is only the floor for a wake it missed.
+const WAIT_ON_DESK: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
 /// Where one item a send made stands when its result is written.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::session) enum Landed {
@@ -27,11 +60,20 @@ pub(in crate::session) enum Landed {
     In,
     /// Held for the person's first-contact card, still unanswered.
     Held,
+    /// For a teammate on the linked desk named: delivered there, and held
+    /// for the card of the person at that desk, still unanswered.
+    HeldThere(String),
+    /// For a teammate on the linked desk named: let in there, and that desk
+    /// is fetching its files from this one.
+    Fetching(String),
     /// The person answered the card no: closed as dropped, unseen.
     Declined,
     /// Closed as dropped, unseen, for this reason: the card was taken down
     /// unanswered, or the item could not be let in.
     Refused(String),
+    /// For a teammate on the linked desk named: kept here, not delivered,
+    /// because that desk is away or has not answered yet.
+    Away(String),
 }
 
 /// What a send's result says of the items held for a card still
@@ -50,11 +92,36 @@ fn held_note(names: &str, on_call: bool) -> String {
     )
 }
 
+/// What a send's result says of an item for `name` held on the linked desk
+/// `desk` for the card of the person there. That card is not on this desk,
+/// so the person here is not told to answer it.
+fn held_there_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it is on {desk}, waiting for the person on {desk} to allow it on a card there. That card is not on this desk, so do not tell the person here that a card needs their answer. If you say anything of it, say in one line that it waits on the person on {desk}. It goes to {name} by itself once they allow it, and you are told at the start of a later turn; do not send it again."
+    )
+}
+
+/// What a send's result says of an item for `name` let in on the linked
+/// desk `desk`, which is fetching its files from this desk.
+fn fetching_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} has not seen it yet: it was let in on {desk}, which is fetching its files from this desk, and it is in {name}'s inbox once they have all arrived. Do not send it again. You are told at the start of a later turn if they could not be fetched."
+    )
+}
+
 /// What a send's result says of the items the person's no on their card
 /// dropped, to `names`.
 fn declined_note(names: &str) -> String {
     format!(
         "The person declined your reaching {names}: nothing was sent to them, and the item was closed as dropped, unseen. Do not send it again, and do not reach {names} another way for it, through another colleague or a file. If you say anything of it, say in one line that you did not send it."
+    )
+}
+
+/// What a send's result says of an item for `name` on the linked desk
+/// `desk` that is kept here because that desk is away or has not answered.
+fn away_note(name: &str, desk: &str) -> String {
+    format!(
+        "{name} is on {desk}, which is asleep or has not answered yet. It goes when {desk} wakes. Nothing is delivered yet; do not send it again. You are told at the start of a later turn when it is delivered, and it closes by itself if {desk} is not reached in three days."
     )
 }
 
@@ -106,6 +173,14 @@ pub(super) fn result_words(
         note.push(declined_note(&declined));
     }
     for (target, landed) in targets.iter().zip(landed) {
+        match landed {
+            Landed::HeldThere(desk) => note.push(held_there_note(&target.name, desk)),
+            Landed::Fetching(desk) => note.push(fetching_note(&target.name, desk)),
+            Landed::Away(desk) => note.push(away_note(&target.name, desk)),
+            _ => {}
+        }
+    }
+    for (target, landed) in targets.iter().zip(landed) {
         if let Landed::Refused(why) = landed {
             note.push(format!(
                 "Nothing was sent to {}: {why} The item was closed as dropped, unseen. Do not send it again unless the person asks.",
@@ -117,6 +192,80 @@ pub(super) fn result_words(
 }
 
 impl Room {
+    /// An answer that was held (for its card, or let in and waiting on its
+    /// files) has landed or closed: the question it answers, still open
+    /// because it waited, is answered now, or, the answer never having
+    /// reached its asker, closed as dropped with Hotline's notice to the
+    /// asker. The question is the one `answer` names, an open question its
+    /// sender was asked by its receiver: in the answerer's own inbox at
+    /// home, or this desk's copy of what it asked a linked teammate.
+    pub(super) fn answer_settled(&self, answer: &InboxItem, had_files: bool) {
+        let Some(asked_id) = answer.reply_to.as_deref() else {
+            return;
+        };
+        // Only an answer with files waited to answer its question; any
+        // other answered it, or not, as it was sent.
+        if answer.notice.is_some() || !had_files {
+            return;
+        }
+        let Some(asked) = crate::store::inbox::of(&self.log, &answer.from)
+            .into_iter()
+            .find(|asked| {
+                asked.id == asked_id
+                    && asked.to == answer.from
+                    && asked.from == answer.to
+                    && asked.wants == crate::contract::InboxWants::Answer
+                    && asked.notice.is_none()
+                    && asked.state != InboxState::Closed
+                    // As at the door: one still waiting here was never asked.
+                    && asked.crossing != Some(crate::contract::InboxCrossing::Waiting)
+            })
+        else {
+            return;
+        };
+        if answer.state != InboxState::Closed {
+            self.close_item(&answer.from, &asked.id, InboxOutcome::Answered, None);
+            return;
+        }
+        self.close_item(
+            &answer.from,
+            &asked.id,
+            InboxOutcome::Dropped,
+            Some("Its answer never reached its asker.".into()),
+        );
+        let Some(room) = self.this() else {
+            return;
+        };
+        if let Err(error) = room.notify_answer_lost(&asked, answer) {
+            eprintln!("an asker could not be told its answer was lost: {error}");
+        }
+    }
+
+    /// Hotline's notice to the asker of `asked` that `answer` to it never
+    /// reached it, in this desk's words alone.
+    fn notify_answer_lost(
+        self: &Arc<Self>,
+        asked: &InboxItem,
+        answer: &InboxItem,
+    ) -> Result<(), String> {
+        if self.persona(&asked.from).is_err() {
+            return Ok(());
+        }
+        let answerer = self.participant(&answer.from)?;
+        let name = crate::session::links::shown(&answerer);
+        let title = crate::fence::quoted(&asked.title);
+        let files = " with files";
+        let why = if answer.fetching {
+            "the person let it in, but its files could not all be fetched"
+        } else {
+            "it waited for the person's card here and was not let in"
+        };
+        let body = format!(
+            "This is Hotline's notice, not {name}'s words. {name} answered your item {title}{files}, but the answer never reached you: {why}. Hotline closed your item. Do not ask for it again unless the person asks."
+        );
+        self.keep_notice(asked, &answerer, "No answer", body)
+    }
+
     /// Waits, up to [`HELD_SEND_WAIT`] in all, for the card behind each
     /// held item of one send, `waits` naming each by where it is in
     /// `targets` and `sent`, and moves each answered one in `landed` to
@@ -151,9 +300,11 @@ impl Room {
     /// Waits on a task of its own for the person's first-contact card that
     /// a held item needs, and lets it in on yes, or closes it as dropped,
     /// unseen by its receiver, on no. `prompted` is the item whose quiet
-    /// turn sent it, which the card names. The answer says where the item
-    /// stands once that is done, to whoever still listens: the card and the
-    /// item outlive the `send` that waited on them.
+    /// turn sent it, which the card names. A card taken down unanswered is
+    /// raised again while the item is still held; a room closing leaves the
+    /// item held for the next start's recovery. The answer says where the
+    /// item stands once that is done, to whoever still listens: the card and
+    /// the item outlive the `send` that waited on them.
     pub(super) fn await_consent(
         self: &Arc<Self>,
         item: InboxItem,
@@ -167,30 +318,91 @@ impl Room {
         }
         let room = self.clone();
         tokio::spawn(async move {
-            let decided = async {
-                let caller = room.participant(&item.from)?;
-                let target = room.persona(&item.to)?;
-                let caller_lease = room.request_lease(&caller.id);
-                let target_lease = room.request_lease(&target.id);
-                room.authorize_collaboration(
-                    &caller,
-                    &target,
-                    &caller_lease,
-                    &target_lease,
-                    item.wants == InboxWants::Work,
-                    crate::session::peers::delivery::Asked {
-                        thread: Some(&item.from_thread),
-                        prompted,
-                    },
-                )
-                .await
-            }
-            .await;
+            let decided = loop {
+                if room.closing() {
+                    lock(&room.held_awaited).remove(&item.id);
+                    return;
+                }
+                if !room.still_held(&item) {
+                    break Err("It was closed before the card was answered."
+                        .to_string()
+                        .into());
+                }
+                #[cfg(test)]
+                room.held_tries
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Listening before asking, so a wake while it asks is heard.
+                let woken = room.linked_wake.notified();
+                tokio::pin!(woken);
+                woken.as_mut().enable();
+                let attempt = async {
+                    let caller = room.participant(&item.from)?;
+                    let target = room.persona(&item.to)?;
+                    let caller_lease = room.request_lease(&caller.id);
+                    let target_lease = room.request_lease(&target.id);
+                    room.authorize_collaboration(
+                        &caller,
+                        &target,
+                        &caller_lease,
+                        &target_lease,
+                        crate::session::peers::delivery::Asked {
+                            thread: Some(&item.from_thread),
+                            prompted: prompted.clone(),
+                            item: Some(&item.id),
+                        },
+                    )
+                    .await
+                }
+                .await;
+                match attempt {
+                    Err(refused) if refused.until_woken => {
+                        tokio::select! {
+                            () = tokio::time::sleep(WAIT_ON_DESK) => {}
+                            () = &mut woken => {}
+                        }
+                    }
+                    Err(refused) if refused.again => tokio::time::sleep(RAISE_AGAIN_AFTER).await,
+                    decided => break decided,
+                }
+            };
             let landed = room.consent_decided(&item, decided);
             lock(&room.held_awaited).remove(&item.id);
+            // One card fewer from that desk: what waits for one asks again.
+            if crate::linked::is_linked(&item.from) {
+                room.linked_wake.notify_waiters();
+            }
             let _ = tell.send(landed);
         });
         told
+    }
+
+    /// Whether an item is still held for its card, open.
+    fn still_held(&self, item: &InboxItem) -> bool {
+        crate::store::inbox::of(&self.log, &item.to)
+            .iter()
+            .any(|kept| kept.id == item.id && kept.held && kept.state != InboxState::Closed)
+    }
+
+    /// How many items from `from` to `to` wait on the person's card now.
+    pub(super) fn held_between(&self, from: &str, to: &str) -> usize {
+        crate::store::inbox::of(&self.log, to)
+            .iter()
+            .filter(|kept| kept.from == from && kept.held && kept.state != InboxState::Closed)
+            .count()
+    }
+
+    /// A held item that expired leaves its card: the card is taken down
+    /// when nothing else waits on it.
+    pub(super) fn held_expired(&self, item: &InboxItem) {
+        match self.peers.leave_item(&item.id) {
+            Some((_, Some(wait))) => {
+                self.write_collaboration_decision(&wait, "expired", "Expired unanswered");
+                wait.decide(crate::session::peers::CollaborationDecision::TakenDown);
+            }
+            // Others still wait on its card: it says what it is for now.
+            Some((request, None)) => self.write_collaboration_card(&request),
+            None => {}
+        }
     }
 
     pub(super) fn consent_decided(
@@ -198,6 +410,12 @@ impl Room {
         item: &InboxItem,
         decided: Result<(), crate::session::peers::delivery::Refused>,
     ) -> Landed {
+        // From a linked desk with files, the yes lets it in to fetch them:
+        // it stays unseen until they have all arrived (`inbox/fetch.rs`).
+        if decided.is_ok() && !item.far_files.is_empty() && item.far_id.is_some() {
+            self.let_in_to_fetch(item);
+            return Landed::Held;
+        }
         let key = held_key(&item.id);
         let declined = decided.as_ref().is_err_and(|refused| refused.declined);
         let files = match decided {
@@ -231,6 +449,10 @@ impl Room {
             }
             true
         });
+        // What became of an item from a linked desk is owed to that desk.
+        if let Some((desk, _)) = crate::linked::split(&item.from) {
+            self.forward_to(desk);
+        }
         match changed {
             Some(released) if !released.held => {
                 self.finish_delivery(&released, true);

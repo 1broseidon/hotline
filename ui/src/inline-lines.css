@@ -741,6 +741,68 @@
 		color: var(--ink-4);
 		user-select: none;
 	}
+	/* A teammate's ask: the two faces and Hotline's line naming them, then
+	 * whose words follow ("Fig wrote") and the asks' own titles, the asker's
+	 * words: plain text set off by a rule, at most two lines each, drawn no
+	 * stronger than Hotline's own reason line, so a title never reads as
+	 * Hotline's sentence or as a key; then where it is from and what a yes
+	 * grants. */
+	.ask-faces {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 3px;
+	}
+	.ask-faces-to {
+		font-size: var(--text-xs);
+		color: var(--ink-4);
+	}
+	.ask-wrote {
+		margin: 0 0 2px;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		color: var(--ink-4);
+	}
+	.ask-title {
+		display: -webkit-box;
+		margin: 0 0 2px;
+		padding-left: 10px;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		box-shadow: inset 2px 0 0 var(--line-strong);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.ask-more {
+		margin: 0 0 2px;
+		padding-left: 12px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-4);
+	}
+	/* A linked desk's ask is the desk's own: its headline is the fact, in the primary ink, the desk's name bold. */
+	/* Its keys end it: no more room under them than beside them. */
+	.ask-card[data-kind="link-ask"] {
+		padding-bottom: 10px;
+	}
+	.ask-card[data-kind="link-ask"] .ask-headline {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink);
+	}
+	.ask-card[data-kind="link-ask"] .ask-headline b {
+		font-weight: 600;
+	}
+	.ask-why {
+		margin: 6px 0 10px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
 	/* Needs you keeps its amber and its label, with the face of who asks. */
 	.eyebrow.needs-you-head {
 		display: flex;
@@ -911,27 +973,27 @@
 	.link-row:is([data-kind="chapter-origin"], [data-kind="turn-origin"]) .link-row-outcome {
 		flex-shrink: 0;
 	}
-	/* The line under a turn the inbox woke: what it picked up, then the
-	 * turn's line on the same row, a dot between, each its own press. The
-	 * title gives way first; the time and the chevron are never cut. */
+	/* The same line, said under the chapter while its first turn runs, is
+	 * cut where the turn's own will be once it ends: at the column's width,
+	 * not at a bubble's 86%. */
+	.link-row[data-kind="chapter-origin"] {
+		max-width: calc(100% + 6px);
+	}
+	/* Under a turn the inbox woke: what it picked up on a row of its own,
+	 * then the turn's line under it, each its own press. Side by side the
+	 * title was cut to a few letters and what the turn left behind wrapped
+	 * in a narrow column beside it. The title is cut only at the column's
+	 * width. */
 	.steps-line {
 		display: flex;
+		flex-direction: column;
 		max-width: 100%;
 		align-items: flex-start;
 	}
 	.steps-line > .link-row {
 		min-width: 0;
-		max-width: none;
+		max-width: calc(100% + 6px);
 		margin: 0 0 0 -6px;
-		padding-inline-end: 2px;
-	}
-	.steps-line > .steps-caption {
-		margin-inline-start: 0;
-		padding-inline-start: 2px;
-	}
-	.steps-line > .steps-caption::before {
-		content: "·\00a0";
-		color: var(--ink-4);
 	}
 	/* What a turn sent, as a row of its path: quiet, the title in plain
 	 * weight and the tray in grey. */

@@ -7,6 +7,8 @@
 @import "./browserBar.css";
 /* The right-hand pane's one skeleton (components/thread/Spine.tsx). */
 @import "./pane-spine.css";
+/* Settings' pages, rows and controls (components/settings/). */
+@import "./settings.css";
 
 /* ---------------------------------------------------------------------------
  * The window: a well, and panes standing in it.
@@ -65,7 +67,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -757,6 +759,12 @@
 		min-height: 48px;
 		padding: 10px 16px;
 	}
+	/* What a fold opens is set in from its row (rows.tsx, NESTED), in a
+	 * pane column's card as anywhere else. A teammate's Settings hangs it off
+	 * the row by a tree line instead (`.settings-page .group-row-kid`). */
+	.group-row.group-row-kid {
+		padding-left: 28px;
+	}
 	.pane-column .group-title {
 		margin: 0 0 8px 16px;
 	}
@@ -888,7 +896,8 @@
 	 * with only the first here, Standard, Fast and Ultrafast showed none of
 	 * them in use (owner 2026-12-02). */
 	.segment[aria-selected="true"],
-	.segment[aria-checked="true"] {
+	.segment[aria-checked="true"],
+	.segment[aria-pressed="true"] {
 		background: var(--pop);
 		color: var(--ink);
 		box-shadow:
@@ -2540,10 +2549,18 @@
 		padding: 6px 4px 8px;
 		border-bottom: var(--hairline) solid var(--line);
 	}
-	.composer-ask > :not(.composer-ask-head) {
+	.composer-ask > :not(.composer-ask-head, .ask-hold),
+	.composer-ask > .ask-hold > * {
 		max-width: none;
 		width: 100%;
 		margin-top: 0;
+	}
+	/* What holds the keys of a card that just slid in: no box of its own. */
+	.ask-hold {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
 	.composer-ask-head {
 		display: flex;
@@ -4212,182 +4229,6 @@
 		position: relative;
 		z-index: 2;
 	}
-	/* The thread's verbs, under the menu's tree while the menu is open: one quiet row each. */
-	.menu-verbs {
-		display: flex;
-		flex-direction: column;
-		margin-top: 4px;
-	}
-	.menu-verbs > .control {
-		width: 100%;
-		height: 40px;
-		justify-content: flex-start;
-		font-size: var(--text-read);
-		font-weight: 500;
-		color: var(--ink);
-	}
-	.menu-verbs > .control:hover {
-		background: var(--fill-hover);
-	}
-	.menu-verbs > .control[data-danger] {
-		color: var(--danger);
-	}
-	/* The Model page (ModelPicker.tsx): the agent and its account, the effort
-	 * as a slider, fast mode and sizes, then the models one row each. */
-	.model-page-body {
-		display: flex;
-		flex-direction: column;
-		padding: 4px 8px 16px;
-	}
-	/* The Model page's head, effort and switches, fixed over the models that scroll under them. */
-	.model-page-fixed {
-		flex-shrink: 0;
-		padding-bottom: 0;
-	}
-	.model-page-fixed + .menu-scroll .model-page-body {
-		padding-top: 0;
-	}
-	/* The agent's mark in the rows' icon column, its name on their words' edge. */
-	.model-page-body > .model-head {
-		padding: 6px 8px 4px;
-	}
-	.model-page-body > .model-head .mark {
-		margin-left: 1px;
-		margin-right: 7px;
-	}
-	.model-page-row {
-		display: flex;
-		width: 100%;
-		min-width: 0;
-		min-height: 36px;
-		align-items: center;
-		gap: 12px;
-		margin: 0;
-		padding: 0 8px;
-		border: 0;
-		border-radius: var(--radius-control);
-		text-align: left;
-		font-size: var(--text-read);
-		color: var(--ink);
-		transition: background-color var(--dur-press) var(--ease-out);
-	}
-	button.model-page-row:hover {
-		background: var(--fill-hover);
-	}
-	.model-page-row[role="radio"][aria-checked="true"] {
-		background: var(--fill-selected);
-	}
-	.model-page-row[aria-disabled="true"] {
-		color: var(--ink-3);
-	}
-	.model-page-check {
-		display: flex;
-		width: 16px;
-		flex: none;
-		justify-content: center;
-		color: var(--accent-ink);
-	}
-	.model-change .model-page-check,
-	.model-add .model-page-check {
-		color: var(--ink-2);
-	}
-	/* Change agent pinned at the Model page's foot: its words are never cut,
-	 * and the marks of the agents it leads to stand before its chevron. */
-	.model-foot {
-		padding: 8px 8px 12px;
-	}
-	.model-change .model-page-name {
-		flex: 1 0 auto;
-		overflow: visible;
-	}
-	.model-change-marks {
-		display: flex;
-		flex: none;
-		align-items: center;
-		gap: 8px;
-		color: var(--ink-2);
-	}
-	.model-page-name {
-		min-width: 0;
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.model-page-hint {
-		min-width: 0;
-		max-width: 50%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-md);
-		color: var(--ink-3);
-	}
-	.model-page-signin {
-		font-size: var(--text-md);
-		color: var(--accent-ink);
-	}
-	.model-page-chevron {
-		flex: none;
-		color: var(--ink-3);
-	}
-	.model-sizes .segmented {
-		flex: none;
-	}
-	.effort-slider {
-		padding: 0 8px 10px;
-	}
-	.effort-slider .menu-label {
-		padding: 10px 0 8px;
-	}
-	.effort-slider[data-busy] {
-		opacity: 0.55;
-	}
-	.effort-range {
-		width: 100%;
-		height: 18px;
-		margin: 0;
-		appearance: none;
-		background: transparent;
-		cursor: pointer;
-	}
-	.effort-range::-webkit-slider-runnable-track {
-		height: 4px;
-		border-radius: 2px;
-		background: linear-gradient(to right, var(--ink-2) var(--at), var(--fill-active) var(--at));
-	}
-	.effort-range::-webkit-slider-thumb {
-		width: 16px;
-		height: 16px;
-		margin-top: -6px;
-		appearance: none;
-		border-radius: 50%;
-		background: var(--knob);
-		box-shadow: var(--knob-shadow);
-	}
-	.effort-range:focus-visible {
-		outline: none;
-	}
-	.effort-range:focus-visible::-webkit-slider-thumb {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-	.effort-stops {
-		display: flex;
-		justify-content: space-between;
-		margin-top: 6px;
-	}
-	.effort-stops button {
-		font-size: var(--text-md);
-		color: var(--ink-3);
-	}
-	.effort-stops button:hover {
-		color: var(--ink);
-	}
-	.effort-stops button[data-on] {
-		font-weight: 600;
-		color: var(--ink);
-	}
 	/* --------------------------------------------------- the header's keys
 	 * The conversation's header keys float over what scrolls under them, in
 	 * the phone's shape (owner, 2026-11-29: "a pill to match, so cross OS
@@ -4641,7 +4482,67 @@
 	.float-head > * {
 		pointer-events: auto;
 	}
-	/* A page of the menu: a screen's header with Back and the page's title, then the page. */
+	/* ======================================================= the menu's grid
+	 * The conversation's menu and every page of it (MenuPane.tsx,
+	 * MenuPages.tsx, Teammate.tsx, teammate/*.tsx, ModelPicker.tsx, Work.tsx)
+	 * stand on one grid, measured from the pane's inner left edge at every
+	 * width:
+	 *   8   the fill edge (--over): a row's hover fill, a field's well, a
+	 *       segmented box, the first chip;
+	 *   16  the content edge (--px): the icons' 16px column (16 to 32),
+	 *       section labels, helper text, empty states, sliders, the words of
+	 *       a row with no icon;
+	 *   44  the text edge (--px + --gutter): the words of a row with an
+	 *       icon, a mark or a tick, a page's title after its back arrow.
+	 * On the right, values, switches, chevrons and the glyphs of keys end 16
+	 * from the edge, a well 8 from it. A one-line row is 36 tall, a two-line
+	 * row 48. Pages hold their parts in one of two columns: a fill column
+	 * (`.menu-body`, `.settings-body`, `.model-page-body`, the search's
+	 * results) set in 8, or the spine's content column set in 16 whose rows
+	 * reach back 8. Each part below is said once, for every page. */
+	/* The rows' type, said once for the pane: one step quieter than the
+	 * conversation's reading size, as an instrument beside it is. A row's
+	 * title is 500 where it opens something or names one, 400 for a plain
+	 * setting; its second line is the small size. 600 is the page title's
+	 * and the Settings name's alone. */
+	.menu-pane {
+		--row-title-size: var(--text-md);
+		--row-title-line: 18px;
+		--row-title-weight: 500;
+		--row-name-weight: 400;
+		--row-under-size: var(--text-sm);
+		--row-under-line: 16px;
+	}
+	.menu-pane .model-page-row .model-page-name {
+		font-weight: var(--row-title-weight);
+	}
+	.menu-body,
+	.settings-body,
+	.model-page-body {
+		display: flex;
+		flex-direction: column;
+		padding: 8px var(--over) 16px;
+	}
+	/* At least as tall as the scrollport, so on a short page the scroller's
+	 * bottom fade stands at the pane's foot and not across the light under
+	 * the last row. */
+	.settings-body {
+		min-height: 100%;
+	}
+	.menu-scroll {
+		min-height: 0;
+		flex: 1;
+	}
+	/* The light falls through the menu's top: what scrolls fades only above the plan. */
+	.menu-scroll .scroller::before {
+		display: none;
+	}
+
+	/* ------------------------------------------------------------- page head
+	 * A page of the menu: the window's 40px top line with Back and the
+	 * page's title, then the page. Back's arrow stands centred in the icon
+	 * column, the title on the text edge (pane-spine.css sets the row on the
+	 * fill edge); the page's own keys stand at its right, then the menu's key. */
 	.menu-page {
 		display: flex;
 		min-height: 0;
@@ -4651,17 +4552,14 @@
 	.menu-page > .dock-page {
 		flex: 1;
 	}
-	/* Back stands on the menu's own edges: its shape on the rows' 8px, its
-	 * arrow in their 16px icon column, its title on their words' edge. As
-	 * tall as the top line's other keys. */
 	.menu-back {
-		height: 28px;
+		height: var(--key);
 		gap: 12px;
 		padding: 0 10px 0 8px;
 		color: var(--ink-2);
 	}
 	.menu-page > .band .band-row {
-		padding-left: 8px;
+		padding-left: var(--over);
 	}
 	.menu-back:hover {
 		background: var(--fill-hover);
@@ -4672,86 +4570,122 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
-	.menu-scroll {
-		min-height: 0;
-		flex: 1;
-	}
-	/* The menu's Search: the team search's lines, on the page's edge. */
-	.team-results-list.menu-search-results {
-		overflow: visible;
-		padding: 0 calc(var(--px) - 8px) 24px calc(var(--px) + var(--gutter) - 8px);
-	}
-	.menu-search-results > .spine-empty {
-		padding-left: 8px;
-	}
-	/* Files and links reads only what the window holds; this reads further back. */
-	.list-row.list-more {
-		justify-content: center;
-		font-size: var(--text-sm);
+
+	/* --------------------------------------------------------- section label
+	 * One head for a section on every page: mono small caps on the content
+	 * edge, 20px under what is above it and 6px over what it heads, 8px under
+	 * the page's head when it comes first. A count, where it has one, stands
+	 * at the right content edge. No rule runs beside it: the menu's hairlines
+	 * are only its own two (after the threads, before the verbs). One with
+	 * the page's status mark in the icon column has its words on the text
+	 * edge, as a row with an icon does. */
+	.menu-pane :is(.menu-label, h3.label, h4.label, .team-results-head, .spine-rule) {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 8px;
+		margin: 20px 0 6px;
+		padding: 0;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
 		color: var(--ink-3);
 	}
-	/* The light falls through the menu's top: what scrolls fades only above the plan. */
-	.menu-scroll .scroller::before {
+	.menu-pane :is(.menu-body, .settings-body, .model-page-body, .menu-search-results) :is(.menu-label, h3.label, h4.label, .team-results-head) {
+		padding: 0 8px;
+	}
+	/* First under the head, a label's line is the first thing, 8 under it (its column carries the 8). */
+	.menu-pane .spine-body > .list-group:first-child {
+		margin-top: 20px;
+	}
+	/* After a card's answers, the next group's label keeps its 20. */
+	.menu-pane .list-needs:has(> .list-keys) + .list-group {
+		margin-top: 8px;
+	}
+	:is(.menu-body, .settings-body, .model-page-body) > :is(.menu-label, .label):first-child,
+	.settings-body > section:first-child > .label:first-child,
+	.menu-search-results > .team-results-head:first-child {
+		margin-top: 0;
+	}
+	.menu-pane .spine-rule:has(> .spine-rule-mark) {
+		padding-left: var(--gutter);
+	}
+	.menu-pane .spine-rule-line {
 		display: none;
 	}
-	.menu-body {
-		display: flex;
-		flex-direction: column;
-		padding: 0 8px 16px;
+	.menu-pane .spine-rule-title {
+		margin-right: auto;
 	}
-	/* One section head in the menu and on all its pages: the mono small caps
-	 * its Threads label has, whether the head is a menu label, a settings
-	 * page's group, a list's rule or a search's group. Words on a row that
-	 * say where something stands are not heads and keep their own voice. */
-	.menu-pane :is(h3.label, h4.label, .team-results-head, .spine-rule) {
-		font-family: var(--font-mono);
-		font-size: 11px;
-		font-weight: 500;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--ink-3);
+	.menu-pane .spine-rule-count {
+		letter-spacing: 0.04em;
 	}
-	/* A settings page's group head stands over its card's words, as the desk's Settings do. */
-	.menu-pane :is(h3, h4).label {
-		margin-bottom: 8px;
-		padding-left: 12px;
-	}
-	.menu-label {
-		padding: 10px 8px 6px;
-		font-family: var(--font-mono);
-		font-size: 11px;
-		font-weight: 500;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--ink-3);
-	}
-	.menu-row {
+
+	/* ------------------------------------------------------------------- row
+	 * One row: the icon column (optional), the title over its quiet second
+	 * line, and the right slot, which holds one thing: a value, a picker, a
+	 * switch, a chevron, up to three icon keys or a text key, each ending on
+	 * the right content edge. A row's fill reaches the fill edges; rows in a
+	 * group touch. A title is the reading size: 500 for a row that opens
+	 * something or names one, 400 for a plain setting. */
+	.menu-pane :is(.menu-row, .group-row, .model-page-row) {
 		position: relative;
 		display: flex;
 		width: 100%;
-		min-height: 40px;
+		min-width: 0;
+		min-height: 36px;
 		align-items: center;
 		gap: 12px;
-		padding: 6px 8px;
+		margin: 0;
+		padding: 4px 8px;
+		border: 0;
 		border-radius: var(--radius-control);
 		text-align: left;
 		color: var(--ink);
 		transition: background-color var(--dur-press) var(--ease-out);
 	}
-	button.menu-row:hover {
+	.menu-pane :is(.menu-row:has(.menu-row-under), .group-row:has(.group-row-title):has(.group-row-detail)) {
+		min-height: 48px;
+	}
+	.menu-pane .group-row + .group-row {
+		border-top: 0;
+	}
+	.menu-pane :is(button.menu-row, button.model-page-row, .group-row-choice):hover:not(:disabled, [aria-disabled="true"]) {
 		background: var(--fill-hover);
 	}
-	button.menu-row:active {
+	.menu-pane :is(button.menu-row, button.model-page-row):active:not(:disabled) {
 		background: var(--fill-active);
 	}
+	/* The thread on screen is filled; a picked model is its tick alone. */
 	.menu-row[aria-current="page"] {
 		background: var(--fill-selected);
 	}
-	.menu-row-icon {
+	.menu-pane .group-row-choice:focus-visible {
+		background: var(--fill-hover);
+	}
+	/* Reached by the keyboard, a row says so with a ring inside its fill's
+	 * corners, so it never reads as the page on screen, which is filled too.
+	 * Only once the keys are in use (main.tsx): a row the window focuses
+	 * after a click shows nothing. */
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row, .model-page-row, .group-row-choice, .list-row, .list-fold, .hit, .menu-verbs > .control):focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.menu-row-icon,
+	.model-page-check {
 		display: flex;
 		width: 16px;
 		flex: none;
 		justify-content: center;
+		color: var(--ink-2);
+	}
+	.model-page-check {
+		color: var(--accent-ink);
+	}
+	.model-change .model-page-check,
+	.model-add .model-page-check {
 		color: var(--ink-2);
 	}
 	.menu-row-words {
@@ -4761,47 +4695,156 @@
 		flex-direction: column;
 	}
 	.menu-row-title,
-	.menu-row-under {
+	.menu-row-under,
+	.model-page-name {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.menu-row-title {
-		font-size: var(--text-read);
-		line-height: 20px;
-		font-weight: 600;
+	.menu-pane :is(.menu-row-title, .group-row-title, .model-page-name, .menu-verbs > .control) {
+		font-size: var(--row-title-size);
+		line-height: var(--row-title-line);
+		font-weight: var(--row-name-weight);
 	}
-	.menu-row-under {
-		font-size: var(--text-md);
-		line-height: 18px;
+	.menu-pane :is(.menu-row-title, .menu-verbs > .control) {
+		font-weight: var(--row-title-weight);
+	}
+	.menu-pane .menu-row[data-kid] .menu-row-title {
+		font-weight: 500;
+	}
+	.model-page-name {
+		flex: 1;
+	}
+	.menu-pane .menu-row-under {
+		font-size: var(--row-under-size);
+		line-height: var(--row-under-line);
+		color: var(--ink-3);
+	}
+	.menu-pane .group-row-detail {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
 	.menu-row-under[data-tone="needs"] {
-		font-weight: 600;
+		font-weight: 500;
 		color: var(--warn-ink);
 	}
 	.menu-row-under[data-tone="lit"] {
 		color: var(--accent-ink);
 	}
-	/* A thread hangs off the conversation by a line that turns into its row:
-	 * a step quieter than the rows around it, with no icon of its own. */
-	.menu-row[data-kid] {
-		padding-left: 36px;
+	.model-page-row[aria-disabled="true"] {
+		color: var(--ink-3);
 	}
-	.menu-row[data-kid]::before {
+	/* The right slot: a value, a value with its picker's chevron, a chevron. */
+	.menu-pane :is(.model-page-hint, .model-page-signin) {
+		min-width: 0;
+		max-width: 50%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-sm);
+		color: var(--ink-2);
+	}
+	.model-page-signin {
+		color: var(--accent-ink);
+	}
+	.model-page-chevron {
+		flex: none;
+		color: var(--ink-3);
+	}
+	/* A picker's chevron and a text key's words end on the right content edge: their padding hangs into the row's. */
+	.menu-pane .group-row > .picker:last-child {
+		margin-right: -6px;
+		font-size: var(--text-sm);
+	}
+	.menu-pane :is(.group-row, .group-hint) > .btn-sm:last-child {
+		margin-right: -8px;
+		font-size: var(--text-sm);
+		color: var(--ink-2);
+	}
+	/* A fact: a value read, not chosen, at the right in the quiet ink; a picker differs by its chevron. */
+	.group-row-fact {
+		flex: none;
+		max-width: 50%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* Icon keys at the right (24px) stand on the right icon column: the last one's glyph centred 24 from the right. */
+	.menu-pane .group-row > :is(.btn-icon, span:has(> .btn-icon)):last-child {
+		margin-right: -4px;
+	}
+	/* An info glyph stands 8 left of the control it explains. */
+	.menu-pane .group-row > span:has(> .btn-icon):has(+ :is(.switch, .field)) {
+		margin-right: -8px;
+	}
+	/* A field in the right slot is a box: it ends on the fill edge, its words on the right content edge. */
+	.menu-pane .group-row > .field:last-child {
+		margin-right: -8px;
+	}
+	/* A tick or a checkbox stands centred in the icon column. */
+	.menu-pane .group-row > .check:first-child {
+		margin: 0 1px;
+	}
+	/* A thread hangs off the conversation by a line that turns into its row,
+	 * the line in the icon column, its words on the text edge. A fold's
+	 * children hang off their row the same way. One level only. */
+	.menu-pane :is(.menu-row[data-kid], .group-row-kid) {
+		padding-left: calc(var(--gutter) + 8px);
+	}
+	.menu-pane :is(.menu-row[data-kid], .group-row-kid)::before {
 		content: "";
 		position: absolute;
-		top: -10px;
+		top: -8px;
 		left: 15px;
 		width: 12px;
-		height: 30px;
+		height: 26px;
 		border-left: 1.5px solid var(--line-strong);
 		border-bottom: 1.5px solid var(--line-strong);
 		border-bottom-left-radius: 7px;
 		pointer-events: none;
 	}
-	.menu-row[data-kid] .menu-row-title {
-		font-weight: 500;
+	.menu-pane .menu-row[data-kid]:has(.menu-row-under)::before {
+		height: 24px;
+	}
+	/* An Always under Collaboration (teammate/Always.tsx): its sender and
+	 * what it covers are facts, so at the narrowest they wrap under
+	 * themselves rather than lose their end ("paused on G…", "no longer on
+	 * gri…"); the row grows past 48 only then. */
+	/* A shared site's icon in the icon column, its width kept when the site
+	 * has none, so every site in the list stands on the text edge. */
+	.cookie-site-mark {
+		display: flex;
+		width: 16px;
+		flex-shrink: 0;
+		justify-content: center;
+	}
+	.menu-pane .always-row {
+		padding-top: 6px;
+		padding-bottom: 6px;
+	}
+	.menu-pane .always-row :is(.group-row-title, .group-row-detail) {
+		overflow: visible;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+	/* A child reached by the keyboard: its branch comes down from above its
+	 * box and would cross the ring's top edge, so the ring is drawn over the
+	 * branch, on a layer of its own, in place of the row's outline. */
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row[data-kid], .group-row-kid):focus-visible {
+		outline: none;
+	}
+	:root:not([data-input="pointer"]) .menu-pane :is(.menu-row[data-kid], .group-row-kid):focus-visible::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 2px var(--accent);
+		pointer-events: none;
 	}
 	.menu-row[data-quiet] .menu-row-title {
 		color: var(--ink-2);
@@ -4810,32 +4853,455 @@
 		width: 7px;
 		height: 7px;
 		flex: none;
-		margin-right: 4px;
 		border-radius: 50%;
 		background: var(--accent);
 	}
+	/* The thread's verbs under the menu's tree, and Settings' own: rows with no
+	 * icon, the thread's on the text edge as they belong to it (index.css,
+	 * out of the layers, sets their edge over the band's utilities). */
+	.menu-verbs {
+		display: flex;
+		flex-direction: column;
+	}
+	.menu-verbs:empty {
+		display: none;
+	}
+	.menu-tree + .menu-verbs:not(:empty) {
+		margin-top: 12px;
+	}
+	.menu-verbs > .control {
+		width: 100%;
+		height: 36px;
+		justify-content: flex-start;
+		color: var(--ink);
+	}
+	.menu-tree + .menu-verbs > .control:not([data-danger]) {
+		color: var(--ink-2);
+	}
+	.menu-verbs > .control:hover:not(:disabled) {
+		background: var(--fill-hover);
+	}
+	.menu-verbs > .control[data-danger] {
+		color: var(--danger);
+	}
+	/* The menu's two hairlines, between the content edges. */
 	.menu-rule {
 		margin: 8px;
 		border: 0;
 		border-top: var(--hairline) solid var(--line);
 	}
-	.menu-verbs:empty {
-		display: none;
+
+	/* -------------------------------------------- checked list row, add row
+	 * A model, a login, a skill: its tick or checkbox in the icon column, its
+	 * name on the text edge, a status as its quiet second line. Adding is a
+	 * quiet row: the plus in the icon column, the words on the text edge. */
+	.menu-pane :is(.group-row-add, .model-add) {
+		gap: 12px;
+		font-weight: 400;
+		color: var(--ink-2);
 	}
+	.menu-pane .group-row-add > svg {
+		color: var(--ink-3);
+	}
+	.menu-pane .check-row-status {
+		color: var(--danger);
+	}
+
+	/* ----------------------------------------------------------------- field
+	 * A well from the fill edge to 8 from the right, 28 tall for a line, its
+	 * words inset 8 so they stand on the content edge. A list's search and
+	 * its tabs or chips (All threads, Search, Inbox, Files) are its head:
+	 * set on the fill edge, a segmented box 8px under the field. A field with
+	 * a label (Computer's image) has the label on the content edge over it. */
+	.menu-pane .spine-head-list {
+		margin: 0 var(--over);
+		padding: 8px 0 0;
+	}
+	.menu-pane .spine-head-list > :is(.list-search, .list-chips, .list-span) {
+		margin: 8px 0 0;
+	}
+	.menu-pane .spine-head-list > :first-child {
+		margin-top: 0;
+	}
+	/* A labelled field is one part with fixed insides: its 28px label line (a
+	 * slider row's), 4, the 28px well, 8 below, so Image, Memory and CPU step
+	 * down at one rhythm. */
+	.menu-field {
+		display: grid;
+		grid-template-rows: 28px 28px;
+		row-gap: 4px;
+		align-items: center;
+		padding: 0 0 8px;
+	}
+	/* What the well holds until something is typed is words, not a value. */
+	.menu-field > .field::placeholder {
+		font-family: var(--font-sans);
+		color: var(--ink-4);
+	}
+	.menu-field > label {
+		display: flex;
+		align-self: stretch;
+		align-items: center;
+		padding: 0 8px;
+		font-size: var(--row-title-size);
+		line-height: var(--row-title-line);
+	}
+
+	/* ------------------------------------------------- helper text, empty
+	 * Quiet words on the content edge that wrap and are never cut; one with
+	 * a key has the key at the right content edge. An empty list says so in
+	 * one line 12px under what is above it, with any second thought on a
+	 * second quiet line. */
+	.menu-pane :is(.group-hint, .spine-empty, .menu-empty) {
+		margin: 0;
+		padding: 4px 0 0;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.menu-pane :is(.spine-empty, .menu-empty) {
+		padding-top: 12px;
+	}
+	.menu-pane :is(.menu-body, .settings-body, .model-page-body, .menu-search-results) :is(.group-hint, .spine-empty, .menu-empty) {
+		padding-inline: 8px;
+	}
+	/* Under a label, an empty list is that group's one line, 6 under it as rows are. */
+	.menu-pane .label + :is(.menu-empty, .spine-empty),
+	.menu-pane .label + .grouped > .menu-empty:first-child {
+		padding-top: 0;
+	}
+	.menu-pane .group-hint + :not(.label, section, .group-hint) {
+		margin-top: 8px;
+	}
+	.menu-empty > .menu-empty-more {
+		display: block;
+	}
+	/* A label's info glyph stands in the right icon column, the label's line kept to its 14px. */
+	.menu-pane :is(h3, h4).label > .btn-icon {
+		margin: -5px -4px -5px auto;
+	}
+	.menu-pane .group-hint:has(> .control) {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.menu-pane .group-hint:has(> .control) > span {
+		min-width: 0;
+		flex: 1;
+	}
+	.settings-refusal {
+		padding: 8px 8px 0;
+	}
+
+	/* ---------------------------------------------------------------- slider
+	 * A slider row: its name on the content edge with its value at the right
+	 * content edge on the same line, the track under it between the two.
+	 * Effort's name is its section label, its levels named under the track,
+	 * the first and last flush with its ends. */
+	.slider-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: 28px 20px;
+		align-items: center;
+		column-gap: 12px;
+		padding: 0 8px;
+	}
+	.slider-row > label {
+		font-size: var(--row-title-size);
+		line-height: var(--row-title-line);
+	}
+	.slider-row > .slider-value {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-2);
+	}
+	.slider-row > .menu-slider {
+		grid-column: 1 / -1;
+	}
+	.effort-slider {
+		display: flex;
+		flex-direction: column;
+	}
+	.effort-slider > .menu-slider,
+	.effort-stops {
+		margin: 0 8px;
+	}
+	.effort-slider[data-busy] {
+		opacity: 0.55;
+	}
+	.menu-slider {
+		width: auto;
+		height: 18px;
+		margin: 0;
+		appearance: none;
+		background: transparent;
+		cursor: pointer;
+	}
+	.menu-slider::-webkit-slider-runnable-track {
+		height: 4px;
+		border-radius: 2px;
+		background: linear-gradient(to right, var(--ink-2) var(--at), var(--fill-active) var(--at));
+	}
+	.menu-slider::-webkit-slider-thumb {
+		width: 16px;
+		height: 16px;
+		margin-top: -6px;
+		appearance: none;
+		border-radius: 50%;
+		background: var(--knob);
+		box-shadow: var(--knob-shadow);
+	}
+	.menu-slider:disabled {
+		cursor: default;
+		opacity: 0.5;
+	}
+	.menu-slider:focus-visible {
+		outline: none;
+	}
+	.menu-slider:focus-visible::-webkit-slider-thumb {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.effort-stops {
+		display: flex;
+		justify-content: space-between;
+		margin-top: 4px;
+	}
+	.effort-stops button {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.effort-stops button:hover {
+		color: var(--ink);
+	}
+	.effort-stops button[data-on] {
+		font-weight: 600;
+		color: var(--ink);
+	}
+
+	/* ------------------------------------------------------------------ foot
+	 * The plan's meters between the content edges, the Model row under them
+	 * on the rows' edges. */
 	.menu-foot {
 		flex-shrink: 0;
-		padding: 8px 10px 12px;
+		padding: 8px var(--over) 12px;
 	}
 	.menu-foot:empty {
 		display: none;
 	}
-	/* The Model row, last in the foot, stands on the list's rows' edges, a little clear of the meters over it. */
-	.menu-foot > .menu-row {
-		margin: 0 -2px;
-		width: calc(100% + 4px);
-	}
 	.menu-foot > .plan-foot + .menu-row {
 		margin-top: 8px;
+	}
+
+	/* ------------------------------------------------------------- the pages
+	 * The Model page: the agent a row of its own, its mark in the icon
+	 * column, its plan the quiet value at the right; the effort, then the
+	 * models, which scroll under them; Change agent pinned at its foot. */
+	.model-page-fixed {
+		flex-shrink: 0;
+		padding-bottom: 0;
+	}
+	.model-page-fixed + .menu-scroll .model-page-body {
+		padding-top: 0;
+	}
+	.menu-pane .model-page-body > .model-head {
+		min-height: 36px;
+		align-items: center;
+		gap: 12px;
+		padding: 0 8px;
+	}
+	.menu-pane .model-head .mark {
+		margin: 0 1px;
+	}
+	.menu-pane .model-head-name {
+		max-width: none;
+		min-width: 0;
+		flex: 1;
+		font-size: var(--row-title-size);
+		line-height: var(--row-title-line);
+		font-weight: var(--row-title-weight);
+	}
+	.menu-pane .model-head-kind {
+		flex: none;
+		max-width: 50%;
+		color: var(--ink-2);
+	}
+	.menu-pane .model-head-kind::before {
+		content: none;
+	}
+	.model-change .model-page-name {
+		flex: 1 0 auto;
+		overflow: visible;
+	}
+	.model-change-marks {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		color: var(--ink-2);
+	}
+	.model-sizes .segmented {
+		flex: none;
+	}
+	/* Search: its results are rows on the fill edges, the words on the content edge and the time on the right content edge. */
+	.team-results-list.menu-search-results {
+		overflow: visible;
+		padding: 0 var(--over) 24px;
+	}
+	.menu-pane .hit.hit-line {
+		display: flex;
+		width: 100%;
+		min-height: 36px;
+		align-items: center;
+		gap: 12px;
+		padding: 0 8px;
+		border-radius: var(--radius-control);
+		font-size: var(--text-sm);
+	}
+	/* Files and links reads only what the window holds; this reads further back. */
+	.list-row.list-more {
+		justify-content: center;
+		font-size: var(--text-sm);
+		color: var(--ink-3);
+	}
+	/* A list's rows (All threads, Files and links, the inbox): the mark in the
+	 * icon column on the title's line, the title over its one line on the text
+	 * edge, the time on the right content edge. */
+	.menu-pane .list-row {
+		min-height: 36px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+	}
+	.menu-pane .list-mark {
+		top: 6px;
+		line-height: 20px;
+	}
+	.menu-pane .list-title {
+		line-height: 20px;
+	}
+	.menu-pane .list-line {
+		margin-top: 0;
+	}
+	.menu-pane .list-when {
+		padding-top: 3px;
+	}
+	.menu-pane .list-title > .list-when {
+		padding-top: 0;
+	}
+	/* A fold that opens in place: its words on the text edge, its count in mono, its chevron in the right icon column. */
+	.menu-pane .list-fold {
+		min-height: 36px;
+		align-items: center;
+		text-align: left;
+		gap: 12px;
+		padding-top: 0;
+		padding-bottom: 0;
+		font-family: var(--font-sans);
+		font-size: var(--text-sm);
+		letter-spacing: 0;
+		color: var(--ink-3);
+	}
+	.menu-pane .list-fold > svg {
+		flex: none;
+		color: var(--ink-3);
+	}
+	/* A card's answers: 8 under its row, 12 over the next. */
+	.menu-pane .list-keys {
+		padding-top: 2px;
+		padding-bottom: 12px;
+	}
+	/* A chip's fill on the fill edge, its word on the content edge. */
+	.menu-pane .spine-head-list > .list-chips {
+		margin-left: 0;
+	}
+	/* A turn's steps: the head's words on the text edge with the steps' words
+	 * under them, one column; the steps one row each. */
+	.menu-pane .work-spine-head {
+		padding-top: 8px;
+	}
+	.menu-pane .trail-head {
+		min-height: 36px;
+		padding-top: 8px;
+		padding-bottom: 8px;
+	}
+	.menu-pane .work-sections:not(:has(> section:not([aria-label="Steps"]))) .steps-heading,
+	.menu-pane .shape-ticks {
+		display: none;
+	}
+	.menu-pane .work-latest {
+		height: var(--key);
+		padding: 0 10px;
+		font-size: var(--text-sm);
+	}
+
+	/* Settings: who the teammate is, centred (the face, the name under it in
+	 * a larger size, the bubble's colours), then the goal in its well, then
+	 * the rows. Scoped to the page, so the desk's own Settings and New
+	 * teammate keep their cards. */
+	/* Its six pages: one pitch, each 48. */
+	.settings-page .menu-rows .menu-row {
+		min-height: 48px;
+	}
+	.settings-page .grouped {
+		overflow: visible;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.settings-head {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		padding: 0 8px 16px;
+	}
+	.settings-head > :first-child {
+		margin-bottom: 4px;
+	}
+	.settings-head .swatches {
+		justify-content: center;
+		margin-right: 0;
+	}
+	.settings-page .settings-name {
+		width: 100%;
+		margin: 0;
+		padding: 1px 8px;
+		font-size: 17px;
+		line-height: 22px;
+		text-align: center;
+	}
+	/* Where the field can be as wide as the name, its fill under the pointer is the name's. */
+	@supports (field-sizing: content) {
+		.settings-page .settings-name {
+			field-sizing: content;
+			width: auto;
+			min-width: 4ch;
+			max-width: 100%;
+		}
+	}
+	.settings-page .settings-goal {
+		width: auto;
+		margin: 0 0 8px;
+		padding: 5px 8px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		max-height: calc(var(--text-md--line-height) * 4 + 10px);
+	}
+	.settings-goal[data-clipped] {
+		mask-image: linear-gradient(to bottom, black calc(100% - 1.25em), transparent);
+	}
+	.settings-goal:focus {
+		overflow-y: auto;
+		mask-image: none;
+	}
+	/* The ledger's tools under the name of what supplies them (ToolLedger). */
+	.tool-origin {
+		padding: 6px 8px 2px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
 	}
 	/* The plan at the menu's foot (PlanGauge): small meters side by side,
 	 * two to a row, each a name with its share and a thin bar under them.
@@ -4843,7 +5309,7 @@
 	.plan-meters {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px 14px;
+		gap: 10px 16px;
 		padding: 0 8px;
 	}
 	/* One meter alone runs the foot's width. */
@@ -4875,6 +5341,9 @@
 	}
 	.plan-meter-share {
 		flex: none;
+		font-family: var(--font-mono);
+		/* The figure shares its name's line: the same 12px, in the instrument face. */
+		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
 		color: var(--ink-2);
 	}
@@ -6304,11 +6773,15 @@
  * moves a column shorter than its scroller: a long one fills it either way,
  * and following the latest line is the scroller's, not the column's. Out of
  * the layers, as the utilities it overrides are in one. */
-/* A thread's verbs under the menu's tree start on its rows' text edge. Out
- * of the layers, as the band's padding utilities they override are in one. */
+/* A thread's verbs under the menu's tree stand on the tree's text edge. Out
+ * of the layers, as the band's padding and size utilities they override are in one. */
 .menu-verbs > .control {
-	padding: 0 8px 0 36px;
-	font-size: var(--text-read);
+	padding: 0 8px 0 calc(var(--gutter) + 8px);
+	font-size: var(--row-title-size);
+}
+/* On a teammate's Settings the verbs have no icons in their group, so they stand on the content edge. */
+.settings-page .menu-verbs > .control {
+	padding: 0 8px;
 }
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */
@@ -7342,6 +7815,55 @@
 	/* Settings' dock: the team's dock in the same place and material, its
 	 * three keys in equal thirds: back at the start, the version in the
 	 * middle between two hairlines, the shortcuts at the end. */
+	/* Whose settings, at the head of the settings rail: one quiet line, the
+	 * desk's state dot, its short name and a chevron; it opens the desks. */
+	.desk-switch {
+		display: flex;
+		width: 100%;
+		height: 30px;
+		align-items: center;
+		gap: 8px;
+		margin-bottom: 4px;
+		padding: 0 8px 0 10px;
+		border-radius: var(--radius-control);
+		font-size: var(--text-md);
+		color: var(--ink);
+		text-align: left;
+	}
+	.desk-switch:hover,
+	.desk-switch[aria-expanded="true"] {
+		background: var(--fill-hover);
+	}
+	.desk-switch-name {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 600;
+	}
+	.desk-switch-chevron {
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
+	/* A desk's state: the accent open, amber connecting or out of reach, red
+	 * when it no longer recognises this computer. */
+	.desk-dot {
+		width: 7px;
+		height: 7px;
+		flex-shrink: 0;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.desk-dot:is([data-state="connecting"], [data-state="unreachable"]) {
+		background: var(--warn);
+	}
+	.desk-dot[data-state="revoked"] {
+		background: var(--danger);
+	}
+	.menu-item[data-active="true"] .desk-dot[data-state="open"] {
+		background: currentColor;
+	}
 	.settings-dock > button {
 		position: relative;
 		display: flex;

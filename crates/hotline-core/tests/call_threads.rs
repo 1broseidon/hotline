@@ -3,9 +3,11 @@ mod call_threads {
     mod closing;
     mod files;
     mod live_work;
+    mod local_front;
     mod new_teammate;
     mod person_name;
     mod reader;
+    mod speculation;
     mod turn_by_turn_feedback;
 }
 use crate::common::{Client, acp_fixture};
@@ -152,6 +154,15 @@ async fn open() -> Desk {
 }
 
 async fn open_with_front(realtime: Option<Arc<dyn hotline_voice::realtime::Realtime>>) -> Desk {
+    open_with(realtime, None).await
+}
+
+/// A desk as [`open`] makes it, hearing and speaking with `speech` when
+/// given instead of the fake that hears "Harbour plan".
+async fn open_with(
+    realtime: Option<Arc<dyn hotline_voice::realtime::Realtime>>,
+    speech: Option<hotline_voice::speech::SpeechSet>,
+) -> Desk {
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let captured = requests.clone();
     let app = axum::Router::new().route(
@@ -190,16 +201,17 @@ async fn open_with_front(realtime: Option<Arc<dyn hotline_voice::realtime::Realt
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let spoken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let speech = Arc::new(FakeSpeech(spoken.clone()));
+    let fake = Arc::new(FakeSpeech(spoken.clone()));
+    let speech = speech.unwrap_or(hotline_voice::speech::SpeechSet {
+        stt: fake.clone(),
+        tts: fake,
+        fallback_tts: None,
+    });
     let desk = hotline_core::desk::Desk::open_with_voice_services(
         root.path(),
         crate::common::store(),
         Some(hotline_core::voice::Services {
-            speech: hotline_voice::speech::SpeechSet {
-                stt: speech.clone(),
-                tts: speech,
-                fallback_tts: None,
-            },
+            speech,
             dispatcher: None,
             realtime,
         }),

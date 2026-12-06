@@ -103,9 +103,15 @@ provider can list its own models, **Refresh** reads them again, so a newly
 released model is usable before Hotline ships an update. **A model by ID**
 adds one the list is missing.
 
-For Ollama Local, Hotline lists whatever the server has installed. For an
+For Ollama Local, start Ollama first: Hotline lists whatever the server has
+installed, and cloud models your Ollama sign-in offers work too. With none
+installed, pull one with Ollama, then press **Refresh**. For an
 OpenAI-compatible endpoint you supply the model IDs, and Hotline lists them
 from the server when it can.
+
+**Sign out** of GitHub Copilot removes the login from Hotline but leaves
+Hotline's access on your GitHub account; **Revoke at GitHub** opens GitHub's
+applications page to end that too.
 
 GitHub Copilot lists the models your account is offered, and sends each
 model to the endpoint Copilot names for it. A sign-in that has no record of

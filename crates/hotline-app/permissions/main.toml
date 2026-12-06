@@ -41,4 +41,6 @@ permissions = [
   "allow-browser-bar-take",
   "allow-browser-bar-go",
   "allow-browser-bar-trust",
+  "allow-backup-save-dialog",
+  "allow-restore-backup",
 ]

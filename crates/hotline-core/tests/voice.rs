@@ -349,6 +349,7 @@ mod voice {
     mod acknowledge;
     mod after_call;
     mod direct;
+    mod endpoint;
     mod front;
     mod front_state;
     mod front_tools;

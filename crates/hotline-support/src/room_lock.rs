@@ -2,7 +2,7 @@
 //!
 //! Two desks on one data directory would both fire its schedules, both answer
 //! its phones and both write its streams. Every process that writes a room —
-//! the desktop app, `hotline serve`, `hotline-import` — takes this lock before
+//! the desktop app, `hotline serve`, `hotline restore` — takes this lock before
 //! it opens anything, and holds it for the life of the process. The lock is an
 //! exclusive lock on `desk.lock` in the data directory: the system lets go of
 //! it however the process ends, so a crash never leaves it behind, and the

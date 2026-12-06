@@ -99,45 +99,63 @@ describe("Ask or hand off", () => {
 		id: "perm:collab:1",
 		ts: 3,
 		requestId: "collab:1",
-		title: "Goldie wants Huck to do work\n\nHuck has more access than Goldie. If you allow this, Huck does the work with its own access: your whole Mac.",
+		title: "Goldie is asking Huck for work\n\nHuck has more access than Goldie and works with its own access: your whole Mac.",
 		options: [
 			{ optionId: "allow", name: "Allow", kind: "allow_once" },
 			{ optionId: "allow_always", name: "Always", kind: "allow_always" },
 			{ optionId: "deny", name: "Deny" },
 		],
+		teammateAsk: { fromId: "goldie", fromName: "Goldie", toId: "huck", toName: "Huck", titles: ["Check the harbour"], asks: 1 },
 	};
+	/** Fig on the linked desk powerhouse asks Goldie: the card is on Goldie's tape. */
+	const fromPowerhouse: Extract<TranscriptEvent, { kind: "permission" }> = {
+		...upInAccess,
+		id: "perm:collab:2",
+		requestId: "collab:2",
+		title: "Fig is asking Goldie for work\n\nFrom powerhouse. Goldie runs on Claude Code and works with its own access.",
+		teammateAsk: { fromId: "powerhouse/fig", fromName: "Fig", toId: "goldie", toName: "Goldie", desk: "powerhouse", titles: ["Summarise yesterday's QA notes"], asks: 1 },
+	};
+	const drawn = (personaId: string, events: TranscriptEvent[]) =>
+		renderToStaticMarkup(<Transcript personaId={personaId} name={personaId} events={events} streaming={[]} live={false} focus={null} />);
 
-	test("task-470 a request up in access is a card with its heading, why, and Allow, Always and Deny", () => {
-		const html = renderToStaticMarkup(<Transcript personaId="goldie" name="Goldie" events={[upInAccess]} streaming={[]} live={false} focus={null} />);
-		expect(html).toContain('data-kind="collaboration"');
-		expect(html).toContain("<b>Goldie</b> wants <b>Huck</b> to do work");
-		expect(html).toContain(">Huck has more access than Goldie. If you allow this, Huck does the work with its own access: your whole Mac.<");
-		expect([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])).toEqual(["Allow", "Always", "Deny"]);
-		expect(html).not.toContain("wants to run");
-		expect(html).not.toMatch(/up in reach/i);
-		const settled = renderToStaticMarkup(
-			<Transcript personaId="goldie" name="Goldie" events={[{ ...upInAccess, decision: "allow_always", decidedOptionName: "Always" }]} streaming={[]} live={false} focus={null} />,
-		);
-		expect(settled).toContain("Goldie wants Huck to do work");
-		expect(settled).toContain(">Always<");
-		expect(settled).not.toContain("<button");
+	test("task-577 a teammate's ask in the asked teammate's conversation is one quiet line, not a card, until and after it is answered", () => {
+		const waiting = drawn("goldie", [fromPowerhouse]);
+		expect(waiting).not.toContain("ask-card");
+		expect(waiting).not.toContain("<button");
+		expect(waiting).toContain('class="ask-settled"');
+		expect(waiting).toContain(">Fig on powerhouse asked for work: Summarise yesterday&#x27;s QA notes<");
+		expect(waiting).toContain('class="ask-chip">waiting on you<');
+		for (const [decision, decidedOptionName, said] of [
+			["allow", "Allow", "Allowed"],
+			["allow_always", "Always", "Always allowed"],
+			["deny", "Deny", "Denied"],
+			["expired", "Expired unanswered", "Expired"],
+		] as const) {
+			const settled = drawn("goldie", [{ ...fromPowerhouse, decision, decidedOptionName }]);
+			expect(settled).toContain(`class="ask-chip">${said}<`);
+			expect(settled).toContain(">Fig on powerhouse asked for work: Summarise yesterday&#x27;s QA notes<");
+			expect(settled).not.toContain("<button");
+		}
 	});
 
-	test("a request to a teammate on another agent says which agent sets its access, with Allow, Always and Deny", async () => {
-		const onAgent = { ...upInAccess, title: "Goldie wants Huck to do work\n\nHuck runs on Codex, which sets its own access. If you allow this, Huck does the work with that access." };
-		const html = renderToStaticMarkup(<Transcript personaId="goldie" name="Goldie" events={[onAgent]} streaming={[]} live={false} focus={null} />);
-		expect(html).toContain('data-kind="collaboration"');
-		expect(html).toContain("<b>Goldie</b> wants <b>Huck</b> to do work");
-		expect(html).toContain(">Huck runs on Codex, which sets its own access. If you allow this, Huck does the work with that access.<");
-		expect([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])).toEqual(["Allow", "Always", "Deny"]);
-		const { askLine, openAsks } = await import("../src/components/transcript/AskCard");
-		expect(askLine(openAsks([onAgent])[0]!, "Goldie")).toBe("Allow Huck to do work for Goldie?");
+	test("task-577 the asker's own conversation says whom it asked, and the line has no third name", () => {
+		const html = drawn("goldie", [upInAccess]);
+		expect(html).toContain(">Asked Huck for work: Check the harbour<");
+		expect(html).not.toContain("ask-settled-who");
+		expect(html).not.toContain("wants");
 	});
 
-	test("task-470 in Needs you a request up in access is one short question", async () => {
+	test("task-577 in Needs you a teammate's ask is who asks whom, asker first with its desk, and the ask's title", async () => {
 		const { askLine, openAsks } = await import("../src/components/transcript/AskCard");
-		expect(askLine(openAsks([upInAccess])[0]!, "Goldie")).toBe("Allow Huck to do work for Goldie?");
+		expect(askLine(openAsks([fromPowerhouse])[0]!, "Goldie")).toBe("Fig on powerhouse is asking Goldie: Summarise yesterday's QA notes");
+		expect(askLine(openAsks([upInAccess])[0]!, "Goldie")).toBe("Goldie is asking Huck: Check the harbour");
 		expect(openAsks([{ ...upInAccess, decision: "deny", decidedOptionName: "Deny" }])).toEqual([]);
+	});
+
+	test("task-577 a teammate's card raised before the desk named who asks whom still reads as its heading", async () => {
+		const { teammateAskLine } = await import("../src/components/transcript/Asks");
+		const { teammateAsk: _, ...older } = { ...upInAccess, title: "Goldie wants Huck to do work\n\nHuck has more access than Goldie." };
+		expect(teammateAskLine(older, "goldie")).toBe("Goldie wants Huck to do work");
 	});
 
 	test("Answering names the sender only until the person speaks or the turn finishes", () => {

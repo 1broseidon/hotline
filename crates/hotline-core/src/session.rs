@@ -93,6 +93,7 @@ mod cookie_asks;
 mod cookie_lends;
 mod cookie_offers;
 mod prompt;
+mod restored;
 pub(crate) mod runner;
 pub(crate) mod schedule;
 mod secret_uses;
@@ -116,6 +117,9 @@ use prompt::{NextChapter, PendingTool, stamped};
 use secrets::PasskeyArming;
 pub use stopping::Stopped;
 pub(crate) use workspace_root::{bound_identity, moved_folder, moved_workspace, root_opener};
+// What a session start does with a workspace, for the restore's tests.
+#[cfg(test)]
+pub(crate) use workspace_root::bind_root;
 
 pub use peers::TEAMMATE_MESSAGE_MAX;
 pub(crate) use schedule::{Brief, Ends, Report, Trigger};
@@ -186,7 +190,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// While a turn is running at the idle mark, look again after this long.
 const BUSY_RECHECK_MS: i64 = 10 * 60_000;
 
-/// How long a collaboration card waits for the person before it expires.
+/// How long a desk browser card waits for the person before it expires,
+/// and a collaboration request that is no inbox item. A held inbox item's
+/// card waits as long as the item is held.
 pub const HUMAN_DEADLINE: Duration = Duration::from_mins(10);
 
 /// How long a `request_human` card that delivers stays up unanswered before
@@ -433,7 +439,7 @@ impl Agents for DeskAgents {
                 self.keys.clone(),
                 preamble,
                 said,
-                self.root.join("tool-output").join(&persona.id),
+                crate::paths::tool_output_dir(&self.root, &persona.id),
                 tools,
             )
             .with_mcp(grant.servers, grant.missing);
@@ -773,6 +779,12 @@ pub struct Room {
     /// swap: a permit on the first says it got there, one on the second lets it on.
     #[cfg(test)]
     owed_swap_hold: Mutex<Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>>,
+    /// Where a test holds a `send` after its files are staged and before
+    /// its items are delivered: a permit on the first says it got there,
+    /// one on the second lets it on (`session/inbox.rs`).
+    #[cfg(test)]
+    pub(crate) staged_hold:
+        Mutex<Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>>,
     /// Where a test points web search: mock servers on localhost.
     #[cfg(test)]
     web_search_endpoints: Mutex<Option<crate::websearch::Endpoints>>,
@@ -870,6 +882,30 @@ pub struct Room {
     /// start's recovery waits on each held item it finds, and a second wait
     /// on one would find the first card up and drop the item.
     held_awaited: Mutex<std::collections::HashSet<String>>,
+    /// Held while a linked desk's item is checked at the door and kept, so
+    /// the same item delivered twice at once is kept once and a desk's caps
+    /// are counted against what is kept (`inbox/across.rs`). Also taken by
+    /// the person's switch for a desk and by the link's end, so an item
+    /// checked at the door is settled before either; taken before every
+    /// lock the `send` it runs takes, and the end's own:
+    /// `linked_door -> inbox_lock`, `linked_door -> exchange_lock`, and
+    /// `linked_door -> policy_updates` (the end forgets that desk's grants
+    /// with the door held). Nothing takes the door under the policy lock.
+    linked_door: TokioMutex<()>,
+    /// Wakes the held items from linked desks that wait without a card,
+    /// messages from their desk being off or its three cards up: the switch
+    /// turned on, or one of them answered (`inbox/held.rs`).
+    linked_wake: tokio::sync::Notify,
+    /// The linked desks whose waiting items and owed receipts a task is
+    /// sending now, each with whether it is to look again when it is done
+    /// (`inbox/across.rs`). Held only to read and change the map.
+    forwarding: Mutex<HashMap<String, bool>>,
+    /// Held while a piece of a file fetched from a linked desk is checked
+    /// against its item and written, and while what was fetched for an item
+    /// is let go of, so a pause, an unlink or a close never leaves a piece
+    /// written after it (`inbox/fetch.rs`). Taken last: `inbox_lock ->
+    /// fetch_files`, and nothing is taken while it is held.
+    fetch_files: Mutex<()>,
     /// Serializes reads and appends to a teammate's open-loop stream (`session/loops.rs`).
     loops_lock: Mutex<()>,
     /// The threads waiting out the inbox's gather delay, by teammate and
@@ -888,10 +924,18 @@ pub struct Room {
     /// test can act inside the wait (`session/inbox/pick_up.rs`).
     #[cfg(test)]
     pick_up_delay: Mutex<Option<std::time::Duration>>,
+    /// How many times a held item's task has asked for its card, so a test
+    /// can tell waiting from polling (`session/inbox/held.rs`).
+    #[cfg(test)]
+    held_tries: std::sync::atomic::AtomicUsize,
     /// Whether the inbox's start has run (`session/inbox/clock.rs`): what
     /// expired while the desk was closed, what was set aside offered once,
     /// and the clock started. Once per room.
     inbox_started: std::sync::atomic::AtomicBool,
+    /// When the inbox's clock last looked, and since when it has looked
+    /// without a gap: the desk started or woke then (`inbox/clock.rs`).
+    inbox_looked: std::sync::atomic::AtomicI64,
+    inbox_listening: std::sync::atomic::AtomicI64,
     exchange_workers: Mutex<std::collections::HashSet<String>>,
     exchange_leases: Mutex<HashMap<String, (CapabilityLease, CapabilityLease)>>,
     /// Requests being taken up on a task of their own, by id: each may wait
@@ -935,6 +979,14 @@ pub struct Room {
     /// Serializes policy changes across sockets, including the interval from
     /// capability invalidation through the durable append and reattach.
     policy_updates: Arc<TokioMutex<()>>,
+    /// A teammate's agent session ids to remember or forget, written in
+    /// order, each under the policy lock ([`Room::checkpoint`]).
+    checkpoints: tokio::sync::mpsc::UnboundedSender<CheckpointWrite>,
+    /// How many times each teammate's checkpoint has been set by its
+    /// chapters, a close's clear or a resume's pointing back, each under the
+    /// policy lock. A "remember" queued before one of those is dropped
+    /// ([`write_checkpoints`]): it is the closed chapter's session.
+    checkpoint_epochs: Mutex<HashMap<String, u64>>,
     /// Work holds a read lease; an installer can pause an idle room atomically.
     activity: Arc<tokio::sync::RwLock<()>>,
     /// Set once the desk is stopping for a restart: new work is refused while
@@ -1074,12 +1126,15 @@ impl Room {
             }
         };
         let plans = plan::Plans::load(log.root());
+        let (checkpoints, checkpoint_writes) = tokio::sync::mpsc::unbounded_channel();
         let room = Arc::new(Self {
             spending: crate::spending::SpendLedger::new(log.root().to_path_buf()),
             #[cfg(test)]
             image_generators: Mutex::new(None),
             #[cfg(test)]
             owed_swap_hold: Mutex::new(None),
+            #[cfg(test)]
+            staged_hold: Mutex::new(None),
             #[cfg(test)]
             web_search_endpoints: Mutex::new(None),
             web_search_state: Arc::default(),
@@ -1116,13 +1171,21 @@ impl Room {
             asides_lock: Mutex::new(()),
             inbox_lock: Mutex::new(()),
             held_awaited: Mutex::default(),
+            linked_door: TokioMutex::new(()),
+            linked_wake: tokio::sync::Notify::new(),
+            forwarding: Mutex::default(),
+            fetch_files: Mutex::new(()),
             loops_lock: Mutex::new(()),
             inbox_gathers: Mutex::default(),
             quiet_turns: Mutex::default(),
             person_lines: Mutex::default(),
             #[cfg(test)]
             pick_up_delay: Mutex::new(None),
+            #[cfg(test)]
+            held_tries: std::sync::atomic::AtomicUsize::new(0),
             inbox_started: std::sync::atomic::AtomicBool::new(false),
+            inbox_looked: std::sync::atomic::AtomicI64::new(0),
+            inbox_listening: std::sync::atomic::AtomicI64::new(0),
             exchange_workers: Mutex::new(HashSet::default()),
             exchange_leases: Mutex::new(HashMap::default()),
             exchange_admitting: Mutex::new(HashSet::default()),
@@ -1145,6 +1208,8 @@ impl Room {
             cookie_lending: cookie_lends::Lending::default(),
             captures: Mutex::new(HashMap::new()),
             policy_updates: Arc::new(TokioMutex::new(())),
+            checkpoints,
+            checkpoint_epochs: Mutex::default(),
             activity: Arc::new(tokio::sync::RwLock::new(())),
             closing: std::sync::atomic::AtomicBool::new(false),
             plans,
@@ -1157,6 +1222,23 @@ impl Room {
             browser_passkey_asks: Mutex::default(),
         });
         *lock(&room.me) = Arc::downgrade(&room);
+        write_checkpoints(Arc::downgrade(&room), checkpoint_writes);
+        // A desk from before footings has its Always records settled before
+        // anything reads them. Nothing else runs yet, so the lock is free.
+        match room.policy_updates.try_lock() {
+            Ok(_held) => {
+                if let Err(error) = consent::upgrade(&room.log) {
+                    eprintln!("The Always records were not settled: {error}");
+                }
+            }
+            // Cannot happen while nothing else runs; if it ever does, the
+            // old lists stay in the raw records and the next start settles
+            // them, and meanwhile a record without footings is in force
+            // nowhere, so each sender asks once.
+            Err(_) => eprintln!(
+                "The Always records were not settled at this start: the policy lock was held. The next start settles them."
+            ),
+        }
         room.settle_secret_grants();
         room.settle();
         secret_uses::watch(Arc::downgrade(&room));
@@ -1524,6 +1606,12 @@ impl Room {
     /// agents issue an id they cannot reopen until a prompt has committed —
     /// and a checkpoint that fails to load is a teammate that starts cold
     /// believing it did not have to.
+    ///
+    /// The write is the teammate's whole record, so it is queued for the
+    /// policy lock that every other write of it holds: a record read before
+    /// a Revoke, a narrowing or a grant and appended after would put back
+    /// what that change took away. The lifecycle lock is held here, which
+    /// must never wait on the policy lock.
     fn checkpoint(&self, session: &Session) {
         let _lifecycle = lock(&self.lifecycle);
         if !session.capability.is_current() {
@@ -1532,22 +1620,57 @@ impl Room {
         let Some(session_id) = lock(&session.pending_checkpoint).take() else {
             return;
         };
-        if let Err(error) = room::checkpoint_session(
-            &self.log,
+        self.write_checkpoint(self.checkpoint_write(
             &session.persona_id,
             &session.backend_id,
-            &session_id,
-        ) {
-            eprintln!(
-                "the session for {} was not remembered: {error}",
-                session.persona_id
-            );
-        }
+            Some(session_id.clone()),
+        ));
         // The marker keeps the id, which is what makes reopening this
         // chapter possible later. The persona record is what the next
         // start will find; the marker is what a resume points that record
         // back at.
         self.stamp_chapter_session(&session.persona_id, &session_id);
+    }
+
+    /// A checkpoint write for the teammate's checkpoint as its chapters
+    /// have set it now: a "remember" made here is dropped if a chapter
+    /// sets it again before the write.
+    pub(super) fn checkpoint_write(
+        &self,
+        persona_id: &str,
+        backend_id: &str,
+        remember: Option<String>,
+    ) -> CheckpointWrite {
+        CheckpointWrite {
+            persona_id: persona_id.to_string(),
+            backend_id: backend_id.to_string(),
+            remember,
+            epoch: self.checkpoint_epoch(persona_id),
+        }
+    }
+
+    fn checkpoint_epoch(&self, persona_id: &str) -> u64 {
+        lock(&self.checkpoint_epochs)
+            .get(persona_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// A chapter sets the teammate's checkpoint, by a close's clear or a
+    /// resume's pointing back; the caller holds the policy lock and writes
+    /// it next. Every "remember" queued before this is the session of the
+    /// chapter that ended, and is dropped.
+    pub(super) fn chapter_sets_checkpoint(&self, persona_id: &str) {
+        let mut epochs = lock(&self.checkpoint_epochs);
+        let epoch = epochs.entry(persona_id.to_string()).or_default();
+        *epoch = epoch.wrapping_add(1);
+    }
+
+    /// Queues a checkpoint write for [`write_checkpoints`].
+    pub(super) fn write_checkpoint(&self, write: CheckpointWrite) {
+        if self.checkpoints.send(write).is_err() {
+            eprintln!("a checkpoint was not written: the room is closing");
+        }
     }
 
     /// Writes the agent's session id onto the open chapter marker, so a
@@ -2084,4 +2207,57 @@ impl Drop for Drawing<'_> {
             .info_changes
             .send(self.room.info(&self.persona_id));
     }
+}
+
+/// One change to a teammate's remembered agent sessions: the id to
+/// remember, or none to forget the backend's, and the teammate's checkpoint
+/// epoch when it was queued ([`Room::checkpoint_write`]).
+pub(super) struct CheckpointWrite {
+    pub(super) persona_id: String,
+    pub(super) backend_id: String,
+    pub(super) remember: Option<String>,
+    pub(super) epoch: u64,
+}
+
+/// Writes the queued checkpoints in the order they came, each under the
+/// policy lock, so none rewrites a teammate's record between another
+/// writer's read of it and its append. A "remember" queued before a chapter
+/// set the checkpoint since ([`Room::chapter_sets_checkpoint`]) is dropped:
+/// written after a close's clear, it would put the closed chapter's session
+/// back for the next chapter to reopen.
+fn write_checkpoints(
+    room: Weak<Room>,
+    mut writes: tokio::sync::mpsc::UnboundedReceiver<CheckpointWrite>,
+) {
+    tokio::spawn(async move {
+        while let Some(write) = writes.recv().await {
+            let Some(room) = room.upgrade() else {
+                return;
+            };
+            let policy = room.policy_update_lock();
+            let _held = policy.lock().await;
+            if write.remember.is_some() && write.epoch != room.checkpoint_epoch(&write.persona_id) {
+                eprintln!(
+                    "a session for {} was not remembered: its chapter has ended since",
+                    write.persona_id
+                );
+                continue;
+            }
+            let written = match &write.remember {
+                Some(session_id) => room::checkpoint_session(
+                    &room.log,
+                    &write.persona_id,
+                    &write.backend_id,
+                    session_id,
+                ),
+                None => room::clear_checkpoint(&room.log, &write.persona_id, &write.backend_id),
+            };
+            if let Err(error) = written {
+                eprintln!(
+                    "the session for {} was not remembered: {error}",
+                    write.persona_id
+                );
+            }
+        }
+    });
 }

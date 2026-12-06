@@ -539,6 +539,24 @@ there is one, and never in the row.
 
 ## Log
 
+- 2026-12-04 Settings v2 (feat/settings-v2): every Settings page is one
+  anatomy in the right pane's vocabulary, replacing the cards and fold rows
+  above for Settings (the teammate's page, New teammate and the welcome keep
+  theirs). A head with a "← Parent" back line, the title at 20/26, a mono
+  state line under it, and the page's scope and Docs on the title's
+  baseline, the scope said once per page and a group's only where it
+  differs; groups as a mono label on a rule; rows of a 14/20 medium title
+  over one 13/18 line in ink-3 that never wraps, 44 or 56 tall, hairlines
+  between; state glyphs hung in a 24px gutter; mono for every number.
+  Two right edges: words end 22px short of the column, boxed controls on
+  it. One control at rest per row, plus › when the row opens a page;
+  nothing shows only under the pointer; an action key has a quiet surface
+  at rest; a form's label is a row title with its control on the right
+  edges; glyphs mean one thing (accent on or ready, ring off, amber needs
+  you for now, red × broken or for good); adding and editing open a sub-page; a taking-away is asked in place
+  on the one inset surface, which also frames an update ready. Tokens:
+  settings.css, made only of tokens.css.
+
 - 2026-11-27 The teammate's light comes to the desk's conversation from the
   phone, by George's word: dark theme only, fainter than the phone's. It
   amends the "no gradient other than a scroll fade" rule above and

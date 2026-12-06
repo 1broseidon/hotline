@@ -461,3 +461,30 @@ async fn at_start_an_item_never_offered_wakes_by_its_own_wake_and_the_pick_up_fo
     tokio::time::sleep(heard::gather_delay() * 4).await;
     assert_eq!(agents.told().len(), 2, "{:?}", agents.told());
 }
+
+/// Shield's third pass, T6: on a desk held after restoring a file it did not
+/// make, the person's turn is followed by no quiet turn for what the teammate
+/// set aside; letting the teammates work offers it, once.
+#[tokio::test]
+async fn a_held_desk_takes_no_pick_up_after_the_persons_turn_until_let_go() {
+    let (room, agents, gate, session) = gated("pick-up-held").await;
+    persons_turn(&room, &agents, "turn 0").await;
+    let id = send(&room, "ada", "bob", "Keyboards", json!({})).await;
+    sort(
+        &room,
+        json!([{"id": id, "state": "later", "reason": "after the research"}]),
+    )
+    .await;
+    crate::backup::hold(room.log.root(), "theirs.hotlinebackup").unwrap();
+    gate.add_permits(A_TURN);
+    idle(&session).await;
+    tokio::time::sleep(heard::gather_delay() * 3).await;
+    assert!(picked_up(&agents).is_empty(), "held: {:?}", agents.told());
+
+    room.let_them_work().await.unwrap();
+    gate.add_permits(A_TURN);
+    until("the pick-up once the person lets go", || {
+        picked_up(&agents).len() == 1
+    })
+    .await;
+}

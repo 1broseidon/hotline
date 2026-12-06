@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import type { Persona, RosterEntry, SessionInfo, SessionProcess, ThreadSummary } from "../src/generated/contract";
+import { useState } from "react";
+import type { Persona, RosterEntry, ScheduledJob, SessionInfo, SessionProcess, ThreadSummary } from "../src/generated/contract";
+import type { MenuPage } from "../src/menu";
 import type { Wire } from "../src/wire";
 import { installDom } from "./dom";
 
@@ -20,7 +22,7 @@ const NOW = new Date(2026, 10, 29, 15, 0).getTime();
 const persona = (id: string, name: string): Persona => ({
 	id, name, goal: "", backendId: "hotline", cwd: `/work/${id}`,
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 });
 const session = (personaId: string, processes: SessionProcess[] = []): SessionInfo => ({
 	personaId, state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],
@@ -390,24 +392,154 @@ describe("the key and the pane", () => {
 		slot.remove();
 	});
 
-	test("the Settings page holds the teammate's Inbox and New chapter, as the band's teammate menu did", async () => {
+	/** Settings as the window holds it: the page in its state, Back as `pageBack` says, every page asked for kept. */
+	async function openSettings(row: RosterEntry, jobs: ScheduledJob[] = []) {
 		const { MenuPageView } = await import("../src/components/MenuPages");
-		const row = entry();
-		const pages: unknown[] = [];
-		await act(async () =>
-			root.render(
-				<MenuPageView page={{ kind: "settings" }} entry={row} roster={[row]} jobs={[]} models={[]} onPage={(page) => pages.push(page)} onBack={() => {}} onSaid={() => {}} onProviders={() => {}}
-					onOpenThread={() => {}} onOpenTeammateThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} onAskLoop={() => {}} onDeleted={() => {}} />,
-			),
-		);
+		const { pageBack } = await import("../src/menu");
+		const asked: MenuPage[] = [];
+		function Pane() {
+			const [page, setPage] = useState<MenuPage | null>({ kind: "settings" });
+			if (page === null) return <p className="menu-root">Menu</p>;
+			return (
+				<MenuPageView page={page} entry={row} roster={[row]} jobs={jobs} models={[]} onBack={() => setPage(pageBack(page))} onSaid={() => {}} onProviders={() => {}}
+					onPage={(next) => {
+						asked.push(next);
+						if (next.kind === "settings") setPage(next);
+					}}
+					onOpenThread={() => {}} onOpenTeammateThread={() => {}} onFollowUp={() => {}} onGoToCard={() => {}} onAskLoop={() => {}} onDeleted={() => {}} />
+			);
+		}
+		await act(async () => root.render(<Pane />));
 		await settle();
-		expect(container.querySelector(".menu-page")?.getAttribute("aria-label")).toBe("Goldie's settings");
+		return asked;
+	}
+	const pageName = () => container.querySelector(".menu-page")?.getAttribute("aria-label");
+	const sectionRow = (title: string) => [...container.querySelectorAll<HTMLButtonElement>(".menu-page button.menu-row")].find((one) => one.querySelector(".menu-row-title")?.textContent === title)!;
+	const pressBack = async () => {
+		await act(async () => container.querySelector<HTMLButtonElement>(".band .menu-back")!.click());
+		await settle();
+	};
+
+	test("the Settings page holds the teammate's Inbox and New chapter, as the band's teammate menu did", async () => {
+		const asked = await openSettings(entry());
+		expect(pageName()).toBe("Goldie's settings");
+		expect(container.querySelector(".menu-page")?.classList.contains("settings-page")).toBe(true);
 		expect(container.querySelector(".band .menu-back")?.textContent).toBe("Settings");
-		const rowNamed = (name: string) => [...container.querySelectorAll<HTMLButtonElement>("button.group-row")].find((one) => one.textContent === name)!;
-		await act(async () => rowNamed("Inbox").click());
-		expect(pages).toEqual([{ kind: "inbox", from: { kind: "settings" } }]);
-		await act(async () => rowNamed("New chapter").click());
+		// The inbox is a row that opens its page, as the menu's rows do, and coming back from it is Settings.
+		await act(async () => sectionRow("Inbox").click());
+		expect(asked).toEqual([{ kind: "inbox", from: { kind: "settings" } }]);
+		// The verbs close the page, as the menu has a thread's.
+		const verb = (words: string) => [...container.querySelectorAll<HTMLButtonElement>(".menu-verbs > button")].find((one) => one.textContent === words)!;
+		await act(async () => verb("New chapter").click());
 		expect(sentCommands).toContain("chapter.start_fresh");
-		expect(container.textContent).toContain("Remove teammate…");
+		expect(verb("Remove teammate…").hasAttribute("data-danger")).toBe(true);
+		expect(verb("Pin to top")).toBeDefined();
+	});
+
+	test("Settings' first page opens on the teammate's face, name, colours and goal, and keeps its permissions on the page", async () => {
+		await openSettings(entry());
+		const head = container.querySelector(".settings-head")!;
+		expect(head.querySelector(".avatar")).not.toBeNull();
+		expect(head.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe("Goldie");
+		expect(head.querySelector('fieldset.swatches[aria-label="Bubble"]')).not.toBeNull();
+		expect(container.querySelector('textarea[aria-label="Goal"]')).not.toBeNull();
+		expect(container.querySelector(".profile-card, .grouped .profile")).toBeNull();
+		const permissions = [...container.querySelectorAll("section")].find((one) => one.querySelector("h3")?.textContent === "Permissions")!;
+		expect(permissions.textContent).toContain("Managed by");
+		expect(permissions.textContent).toContain("Background work");
+		expect(permissions.textContent).toContain("Collaboration · None");
+		// The rows with a list behind them open pages, in the menu's order, each with its chevron.
+		const rows = [...container.querySelectorAll(".menu-page button.menu-row")];
+		expect(rows.map((one) => one.querySelector(".menu-row-title")?.textContent)).toEqual(["Folders", "Computer", "Secrets", "Tools", "Schedules", "Inbox"]);
+		for (const one of rows) expect(one.querySelector(".model-page-chevron")).not.toBeNull();
+	});
+
+	test("each row opens its page in the menu's place with its title, and Back comes to Settings' first page with the focus on that row", async () => {
+		await openSettings(entry());
+		for (const [title, named] of [["Folders", "folders"], ["Computer", "computer"], ["Secrets", "secrets"], ["Tools", "tools"], ["Schedules", "schedules"]] as const) {
+			await act(async () => sectionRow(title).click());
+			await settle();
+			expect(pageName()).toBe(`Goldie's ${named}`);
+			expect(container.querySelector(".band .menu-back")?.textContent).toBe(title);
+			expect(container.querySelector(".band .menu-back")?.getAttribute("aria-label")).toBe("Back to Settings");
+			expect(container.querySelector(".menu-page")?.classList.contains("settings-page")).toBe(true);
+			await pressBack();
+			expect(pageName()).toBe("Goldie's settings");
+			expect(document.activeElement).toBe(sectionRow(title));
+		}
+		// Back on the first page is the menu.
+		await pressBack();
+		expect(container.querySelector(".menu-root")).not.toBeNull();
+	});
+
+	test("each page holds what its fold held: the folders' keys, the computer's switch, the secrets at once, the grants and the ledger, the schedules", async () => {
+		await openSettings(entry());
+		const open = async (title: string) => {
+			if (pageName() !== "Goldie's settings") await pressBack();
+			await act(async () => sectionRow(title).click());
+			await settle();
+		};
+		const buttonNamed = (name: string) => container.querySelector(`button[aria-label="${name}"]`);
+		const heads = () => [...container.querySelectorAll(".menu-page :is(h3, h4).label")].map((one) => one.textContent);
+
+		await open("Folders");
+		expect(heads()).toEqual(["Workspace", "Also reads"]);
+		expect(container.textContent).toContain("Main workspace");
+		for (const name of ["Show the full path", "Choose another folder"]) expect(buttonNamed(name)).not.toBeNull();
+		expect(container.textContent).toContain("Add a folder");
+
+		await open("Computer");
+		expect([...container.querySelectorAll("label.group-row")].some((one) => one.textContent?.startsWith("A computer of its own"))).toBe(true);
+
+		await open("Secrets");
+		// The keychain is read as the page opens: no fold to press first.
+		expect(heads()).toContain("Logins and passkeys");
+		expect(sentCommands).toContain("secrets.list");
+		expect([...container.querySelectorAll("button[aria-expanded]")].some((one) => one.textContent?.startsWith("Logins"))).toBe(false);
+
+		await open("Tools");
+		expect(heads()).toEqual(["MCP servers", "Skills", "At its last start"]);
+		// With no servers in the room there is nothing for MCP's picker to choose among: its list says so, and Skills keeps its picker.
+		expect(container.textContent).toContain("No servers yetAdd one in Settings");
+		expect(container.querySelectorAll(".group-row .picker, .group-row [aria-haspopup]").length).toBeGreaterThanOrEqual(1);
+		expect(sentCommands).toContain("skills.list");
+
+		await open("Schedules");
+		expect(heads()).toEqual(["Schedules"]);
+		expect([...container.querySelectorAll("button.group-row-add")].map((one) => one.textContent)).toEqual(["Add a schedule"]);
+	});
+
+	test("the rows' lines say what is set from what the window holds, and opening Settings asks the desk for none of it", async () => {
+		const row = entry();
+		const set: RosterEntry = {
+			...row,
+			persona: {
+				...row.persona,
+				folders: [{ path: "/Users/ada/House", writable: false }],
+				computer: { enabled: true },
+				secretGrants: [{ name: "GITHUB_LOGIN" }, { name: "NPM_TOKEN" }],
+				mcpPolicy: { mode: "all", serverIds: [] },
+				skillPolicy: { mode: "none", names: [] },
+			},
+		};
+		const digest: ScheduledJob = { id: "j1", personaId: "goldie-menu", kind: "loop", prompt: "Digest", every: 7_200_000, nextAt: NOW + 3_600_000, operatorCreated: true, createdAt: 1 };
+		const once: ScheduledJob = { id: "j2", personaId: "goldie-menu", kind: "schedule", prompt: "Once", nextAt: NOW + 3_600_000, operatorCreated: true, createdAt: 1 };
+		await openSettings(set, [digest, once]);
+		const under = (title: string) => sectionRow(title).querySelector(".menu-row-under")?.textContent;
+		expect(under("Folders")).toBe("Main workspace · 1 more");
+		expect(under("Computer")).toBe("On");
+		expect(under("Secrets")).toBe("2 given");
+		expect(under("Tools")).toBe("MCP all · Skills none");
+		expect(under("Schedules")).toBe("Every 2h · 1 more");
+		expect(sectionRow("Inbox").querySelector(".menu-row-under")).toBeNull();
+		for (const read of ["computer.status", "computer.cookies.lends", "secrets.list", "teammate.tools", "skills.list"]) expect(sentCommands, read).not.toContain(read);
+
+		// With nothing set, each says so plainly.
+		await act(async () => root.render(null));
+		await openSettings(entry());
+		expect(under("Computer")).toBe("Off");
+		expect(under("Secrets")).toBe("None given");
+		expect(under("Schedules")).toBe("Nothing scheduled");
+		expect(under("Folders")).toBe("Main workspace");
 	});
 });

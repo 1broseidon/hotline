@@ -59,7 +59,7 @@ async fn the_wire_answers_a_core_owned_collaboration_card_before_peer_start() {
         card["event"]["title"]
             .as_str()
             .unwrap()
-            .starts_with("Ada wants Bob to do work\n\nBob has more access than Ada. If you allow this, Bob does the work with its own access: "),
+            .starts_with("Ada is asking Bob for work\n\nBob has more access than Ada and works with its own access: "),
         "{card}"
     );
 

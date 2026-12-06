@@ -36,7 +36,6 @@ const entry = (id: string, createdAt: number, lead = false) => ({
 		mcpPolicy: { mode: "all", serverIds: [] },
 		skillPolicy: { mode: "all", names: [] },
 		backgroundWork: false,
-		allowedSenders: [],
 		sessionCheckpoints: [],
 		createdAt,
 		updatedAt: createdAt,

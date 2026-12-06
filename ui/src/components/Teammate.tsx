@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { usePeople } from "../avatars";
 import { useCommitOnLeave } from "../commitOnLeave";
 import type { FolderGrant, Persona, ScheduledJob, SessionInfo } from "../generated/contract";
-import { ChevronRightIcon, CloseIcon, FolderIcon, PlusIcon, RevealIcon, TrashIcon } from "../icons";
+import { ClockIcon, CloseIcon, ComputerIcon, FolderIcon, InboxIcon, LockIcon, PlugIcon, PlusIcon, TrashIcon } from "../icons";
+import type { SettingsSection } from "../menu";
 import { confirmRemove, confirmRemovePicture } from "../native";
-import { chooseFolder, revealLabel, showPath } from "../serverFiles";
+import { chooseFolder } from "../serverFiles";
 import { useRoomRead } from "../roomReads";
 import { useRoomSettings } from "../room";
 import { bubbleChoices, bubbleOf, ownBubble } from "../bubbles";
@@ -16,45 +16,44 @@ import { Picker } from "../ui/Menu";
 import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
 import type { RosterEntry } from "../wire";
-import { OpenLoops } from "./OpenLoops";
-import { Schedules } from "./Schedules";
+import { MenuRow } from "./MenuPane";
 import { LocalAddresses } from "./teammate/LocalAddresses";
-import { ComputerRows } from "./teammate/ComputerRows";
-import { McpRows, SkillRows } from "./teammate/GrantRows";
-import { SecretRows } from "./teammate/SecretRows";
-import { BACKGROUND_ABOUT, FoldRow, InfoKey, MACHINE_ABOUT, NESTED, RowText, SwitchRow } from "./teammate/rows";
-import { ToolLedger } from "./teammate/ToolLedger";
+import { asksOnceLine, CollaborationRows, pausedSenders, useSenderName } from "./teammate/Always";
+import { BACKGROUND_ABOUT, MACHINE_ABOUT, RowText, SwitchRow } from "./teammate/rows";
+import { useTeammateSave } from "./teammate/save";
+import { computerSummary, foldersSummary, schedulesSummary, secretsSummary, toolsSummary } from "./teammate/summaries";
 
 // The pane's rows live in ./teammate by concern; what other components take from here is re-exported.
 export { BACKGROUND_ABOUT, COMPUTER_ABOUT, MACHINE_ABOUT, SwitchRow } from "./teammate/rows";
 
+/** Where Back or the inbox returned to Settings' first page from: its row takes the focus again. */
+export type SettingsReturn = SettingsSection | "inbox";
+
 /**
- * One teammate's settings, a page of the conversation's menu (owner's
- * answer 7, 2026-11-29), at the menu's width.
- *
- * The name is the band's heading and edits in place; the goal is the one
- * field. The working directory is a row — the folder's name and three
- * quiet keys: the full path, choose, reveal — picked rather than typed.
- * Under it, the folders it may also read, each with its own "Can edit".
- * Everything the teammate is allowed is one Access list, one row per
- * grant: a title, a value where there is one, and a switch or a chevron.
- * It runs from authority to equipment to outcome: the grants that widen
- * what it may do without you — reach, background work, who may hand it
- * work — each with an info key for the risk; then what it is given, a
- * computer, the secrets it may use and MCP servers; last, what actually attached at the last
- * start, with the failures always out. A row's second line is a value or
- * nothing; anything with more to it opens in place, indented under its
- * row. Schedules and threads follow the same shape. Removing is
- * the footer, and asks through the system dialog like the rail does.
+ * One teammate's Settings, a page of the conversation's menu (owner's
+ * answer 7, 2026-11-29), at the menu's width. Its first page opens on who
+ * the teammate is, the way a contact opens on the phone: the face, the name
+ * under it, the bubble's colours, then the goal, each edited where it
+ * stands, and no card round any of it. Under them what is changed often
+ * stays a control on the page: the voice it answers a call in, the team's
+ * lead, and the permissions that widen what it may do without you (its
+ * reach or the harness's mode, background work, who may hand it work, the
+ * local addresses its browser may open), each grant with an info key for
+ * the risk. What has a list behind it is a row with what is set on its one
+ * line, opening its own page in the menu's place as Search does from the
+ * menu: Folders, Computer, Secrets, Tools, Schedules (./teammate/Pages),
+ * and the inbox. The verbs close it, as under the menu's tree: a fresh
+ * chapter, the pin, and removing, which asks through the system dialog
+ * like the rail does.
  */
 export function Teammate({
 	persona,
 	session,
 	jobs,
 	roster,
-	focusSchedules,
-	onOpenInboxItem,
-	onAskLoop,
+	returnTo,
+	showCollaboration = false,
+	onSection,
 	onOpenInbox,
 	onDeleted,
 }: {
@@ -62,36 +61,53 @@ export function Teammate({
 	session: SessionInfo;
 	jobs: ScheduledJob[];
 	roster: RosterEntry[];
-	focusSchedules: boolean;
-	/** Opens an inbox item in the right-hand pane: the message a job came from. */
-	onOpenInboxItem?: ((itemId: string) => void) | undefined;
-	/** Prefills the conversation composer to ask about an open loop. */
-	onAskLoop?: ((text: string) => void) | undefined;
+	/** The row Back came back to the page from, to take the focus again. */
+	returnTo?: SettingsReturn | undefined;
+	/** Opened from the line under a change on one of its pages: Permissions › Collaboration open, in sight, with the focus. */
+	showCollaboration?: boolean | undefined;
+	/** Opens one of its pages in the menu's place. */
+	onSection(section: SettingsSection): void;
 	/** Opens the teammate's inbox, a page of the menu. */
 	onOpenInbox(): void;
 	onDeleted(): void;
 }) {
 	const servers = useRoomSettings().mcpServers;
-	const people = usePeople(roster);
 	const [name, setName] = useState(persona.name);
 	const [goal, setGoal] = useState(persona.goal);
-	const [pathShown, setPathShown] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const { busy, setBusy, refusal, setRefusal, save } = useTeammateSave(persona);
 	const goalField = useRef<HTMLTextAreaElement>(null);
+	const sections = useRef<HTMLUListElement>(null);
+	const always = roster.find((entry) => entry.persona.id === persona.id)?.always ?? [];
+	// A sender on a linked desk is named by its desk, as its card named it.
+	const nameOf = useSenderName(roster);
+	// Permissions › Collaboration, which the line under a change on one of its pages points to.
+	const [collaborationOpen, setCollaborationOpen] = useState(showCollaboration);
+	const collaboration = useRef<HTMLButtonElement>(null);
+	// Whole machine moved here: who will ask once on the new footing.
+	const [machineMoved, setMachineMoved] = useState(false);
 	const hotline = persona.backendId === "hotline";
-	// Only a session that is up has said what it takes.
-	const running = session.state === "ready" || session.state === "thinking";
-	const folders = persona.folders ?? [];
 
 	useEffect(() => {
 		setName(persona.name);
 		setGoal(persona.goal);
 	}, [persona.name, persona.goal]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what hides the path again.
+	// Back from one of its pages puts the focus on the row that opened it, scrolled into sight; the
+	// line under a change there puts it on Collaboration instead.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: where it came back from is read once, as the page opens.
 	useEffect(() => {
-		setPathShown(false);
+		if (showCollaboration && collaboration.current !== null) {
+			collaboration.current.focus({ preventScroll: true });
+			collaboration.current.scrollIntoView?.({ block: "nearest" });
+			return;
+		}
+		if (returnTo === undefined) return;
+		sections.current?.querySelector<HTMLElement>(`[data-section="${returnTo}"] > button`)?.focus();
+	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new teammate is what forgets the last one's move.
+	useEffect(() => {
+		setMachineMoved(false);
 	}, [persona.id]);
 
 	// Opened on a harness teammate, the core looks at its agent when due and
@@ -103,7 +119,7 @@ export function Teammate({
 	}, [hotline, persona.id]);
 
 	// The goal is as tall as its text, never a well with room to spare, up to
-	// the card's four lines; past them it fades out.
+	// four lines; past them it fades out.
 	const [goalClipped, setGoalClipped] = useState(false);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the goal's text is what changes its height.
 	useEffect(() => {
@@ -114,18 +130,12 @@ export function Teammate({
 		setGoalClipped(field.scrollHeight > field.clientHeight + 1);
 	}, [goal]);
 
-	const backends = useRoomRead("backends.list", "", !hotline && !session.agentName);
+	// The agents are named for the harness's row, and for what each Always covers.
+	const backends = useRoomRead("backends.list", "", (!hotline && !session.agentName) || always.length > 0);
 	const harnessName = session.agentName || backends?.find((one) => one.id === persona.backendId)?.name || null;
-
-	const save = (patch: Partial<Persona>) => {
-		if (busy) return;
-		setBusy(true);
-		setRefusal(null);
-		void wire
-			.command("persona.update", { id: persona.id, patch })
-			.catch((error: Error) => setRefusal(error.message))
-			.finally(() => setBusy(false));
-	};
+	const machineLine = machineMoved
+		? asksOnceLine(pausedSenders(always).map(nameOf), persona.reach === "machine" ? "With Whole machine on" : "With Whole machine off", persona.name)
+		: null;
 
 	const saveName = () => {
 		const trimmed = name.trim();
@@ -143,16 +153,9 @@ export function Teammate({
 	const saveGoal = () => {
 		if (goal !== persona.goal) save({ goal });
 	};
+	// Leaving for one of its pages, or the menu, keeps what was typed.
 	useCommitOnLeave(saveName);
 	useCommitOnLeave(saveGoal);
-
-	const chooseCwd = async () => {
-		const dir = await chooseFolder(persona.cwd);
-		// The same folder chosen again is saved too: the desk then records
-		// which directory it is now, which is how a teammate refused for a
-		// changed working directory is pointed back at it.
-		if (dir !== null) save({ cwd: dir });
-	};
 
 	const pinned = roster.some((entry) => entry.persona.id === persona.id && entry.pin != null);
 	const pinCount = roster.filter((entry) => entry.pin != null).length;
@@ -206,263 +209,181 @@ export function Teammate({
 
 	return (
 		<Scroll className="menu-scroll">
-				<div className="flex flex-col gap-5 px-3 pb-4 pt-2">
-					{/* Who they are, the way a contact card opens: the face beside the
-					    name and what they are for, each edited where it stands, and
-					    the voice they answer a call in when the desk can speak. */}
-					<div className="grouped profile-card">
-						<div className="profile">
-							{persona.avatar === undefined ? (
-								<Avatar id={persona.id} name={name.trim() || persona.name} size={64} />
-							) : (
-								<button
-									type="button"
-									className="profile-picture"
-									title="Remove picture"
-									aria-label={`Remove ${persona.name}'s picture`}
-									disabled={busy}
-									onClick={() => void removePicture()}
-								>
-									<Avatar id={persona.id} name={name.trim() || persona.name} size={64} hash={persona.avatar.hash} />
-									<span className="profile-picture-remove" aria-hidden>
-										<TrashIcon />
-									</span>
-								</button>
-							)}
-							<div className="profile-text">
-								<input
-									aria-label="Name"
-									className="profile-name"
-									value={name}
-									autoComplete="off"
-									spellCheck={false}
-									onChange={(event) => setName(event.target.value)}
-									onBlur={saveName}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") event.currentTarget.blur();
-										if (event.key === "Escape") {
-											setName(persona.name);
-											event.currentTarget.blur();
-										}
-									}}
-								/>
-								<textarea
-									ref={goalField}
-									aria-label="Goal"
-									title={persona.backendId === "hotline" ? "Given to the teammate at the start of each session" : "Saved as AGENTS.md"}
-									className="profile-goal"
-									data-clipped={goalClipped || undefined}
-									rows={1}
-									placeholder="What this teammate is for"
-									value={goal}
-									onChange={(event) => setGoal(event.target.value)}
-									onBlur={saveGoal}
-								/>
-							</div>
-						</div>
-						<VoiceRow persona={persona} disabled={busy} onSave={save} />
-						<div className="group-row">
-							<RowText title="Bubble" />
-							<Swatches
-								value={bubbleOf(persona.bubble, persona.id)}
-								choices={bubbleChoices(persona.id)}
-								label="Bubble"
-								attribute="data-bubble"
-								onChange={(bubble) => save({ bubble: bubble === ownBubble(persona.id) ? null : bubble } as unknown as Partial<Persona>)}
-							/>
-						</div>
-						<div className="group-row">
-							{/* On the lead's own sheet the row and its key say it; elsewhere it names who leads. */}
-							<RowText title="Team lead" {...(lead ? {} : { value: leader?.name ?? "none" })} />
-							<button
-								type="button"
-								className="control btn-quiet btn-sm -mr-1.5"
-								disabled={busy || (lead && alone)}
-								title={lead && alone ? "Only teammate" : undefined}
-								onClick={() => void toggleLead()}
-							>
-								{lead ? "Remove as lead" : "Make team lead"}
-							</button>
-						</div>
+			<div className="settings-body">
+				<div className="settings-head">
+					{persona.avatar === undefined ? (
+						<Avatar id={persona.id} name={name.trim() || persona.name} size={64} />
+					) : (
+						<button
+							type="button"
+							className="profile-picture"
+							title="Remove picture"
+							aria-label={`Remove ${persona.name}'s picture`}
+							disabled={busy}
+							onClick={() => void removePicture()}
+						>
+							<Avatar id={persona.id} name={name.trim() || persona.name} size={64} hash={persona.avatar.hash} />
+							<span className="profile-picture-remove" aria-hidden>
+								<TrashIcon />
+							</span>
+						</button>
+					)}
+					<input
+						aria-label="Name"
+						className="profile-name settings-name"
+						value={name}
+						autoComplete="off"
+						spellCheck={false}
+						onChange={(event) => setName(event.target.value)}
+						onBlur={saveName}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") event.currentTarget.blur();
+							if (event.key === "Escape") {
+								setName(persona.name);
+								event.currentTarget.blur();
+							}
+						}}
+					/>
+					{/* The bubble's colours under the name, their word the swatches' own name. */}
+					<Swatches
+						value={bubbleOf(persona.bubble, persona.id)}
+						choices={bubbleChoices(persona.id)}
+						label="Bubble"
+						attribute="data-bubble"
+						onChange={(bubble) => save({ bubble: bubble === ownBubble(persona.id) ? null : bubble } as unknown as Partial<Persona>)}
+					/>
+				</div>
+				<textarea
+					ref={goalField}
+					aria-label="Goal"
+					title={persona.backendId === "hotline" ? "Given to the teammate at the start of each session" : "Saved as AGENTS.md"}
+					className="profile-goal settings-goal"
+					data-clipped={goalClipped || undefined}
+					rows={1}
+					placeholder="What this teammate is for"
+					value={goal}
+					onChange={(event) => setGoal(event.target.value)}
+					onBlur={saveGoal}
+				/>
+
+				<div className="grouped">
+					<VoiceRow persona={persona} disabled={busy} onSave={save} />
+					<div className="group-row">
+						{/* On the lead's own sheet the row and its key say it; elsewhere it names who leads. */}
+						<RowText title="Team lead" {...(lead ? {} : { value: leader?.name ?? "none" })} />
+						<button
+							type="button"
+							className="control btn-quiet btn-sm"
+							disabled={busy || (lead && alone)}
+							title={lead && alone ? "Only teammate" : undefined}
+							onClick={() => void toggleLead()}
+						>
+							{lead ? "Remove as lead" : "Make team lead"}
+						</button>
 					</div>
+				</div>
 
-					<section>
-						<h3 className="label">Folders</h3>
-						<div className="grouped">
-							<div className="group-row">
-								<RowText title={folderName(persona.cwd) === persona.id ? "Main workspace" : folderName(persona.cwd)} />
-								<span className="-my-1 -mr-2 flex items-center gap-0.5">
-									<InfoKey about={persona.cwd} label="Show the full path" open={pathShown} onToggle={() => setPathShown((was) => !was)} />
-									<button
-										type="button"
-										className="control btn-icon btn-quiet h-6 w-6 text-ink-3"
-										title="Choose another folder"
-										aria-label="Choose another folder"
-										disabled={busy}
-										onClick={() => void chooseCwd()}
-									>
-										<FolderIcon />
-									</button>
-									<button
-										type="button"
-										className="control btn-icon btn-quiet h-6 w-6 text-ink-3"
-										title={revealLabel()}
-										aria-label={revealLabel()}
-										onClick={() => showPath(persona.cwd)}
-									>
-										<RevealIcon />
-									</button>
-								</span>
-							</div>
-							{pathShown && (
-								<div className={NESTED}>
-									<span className="group-row-text">
-										<span className="group-row-detail selectable font-mono" style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
-											{persona.cwd}
-										</span>
-									</span>
-								</div>
-							)}
-							<FolderRows folders={folders} disabled={busy} onChange={(next) => save({ folders: next })} />
-						</div>
-						{folders.length > 0 && (
-							<p className="group-hint">
-								{foldersNote({
-									hotline,
-									machine: persona.reach === "machine",
-									takesFolders: !running || session.capabilities.additionalDirectories,
-									computer: persona.computer?.enabled === true,
-								})}
-							</p>
-						)}
-					</section>
-
-					{/* What it may do without you: reach, waking itself, who may hand it work. */}
-					<section>
-						<h3 className="label">Permissions</h3>
-						<div className="grouped">
-							{hotline ? (
+				{/* What it may do without you: reach, waking itself, who may hand it work, where its browser may go. */}
+				<section>
+					<h3 className="label">Permissions</h3>
+					<div className="grouped">
+						{hotline ? (
+							<>
 								<SwitchRow
 									title="Whole machine"
 									about={MACHINE_ABOUT}
 									checked={persona.reach === "machine"}
 									disabled={busy}
-									onChange={(on) => save({ reach: on ? "machine" : "workspace" })}
+									onChange={(on) => {
+										setMachineMoved(true);
+										save({ reach: on ? "machine" : "workspace" });
+									}}
 								/>
-							) : (
-								<HarnessRows
-									personaId={persona.id}
-									session={session}
-									harness={harnessName ?? "the ACP harness"}
-									disabled={busy}
-									onRefusal={setRefusal}
-								/>
-							)}
-							<SwitchRow
-								title="Background work"
-								about={BACKGROUND_ABOUT}
-								checked={persona.backgroundWork}
-								disabled={busy}
-								onChange={(backgroundWork) => save({ backgroundWork })}
-							/>
-							<CollaborationRows
-								allowed={persona.allowedSenders}
-								roster={roster}
-								disabled={busy}
-								onChange={(allowedSenders) => save({ allowedSenders })}
-							/>
-							<LocalAddresses personaId={persona.id} disabled={busy} />
-						</div>
-					</section>
-
-					<section>
-						<h3 className="label">Computer</h3>
-						<div className="grouped">
-							<ComputerRows
+								{/* Moved on or off Whole machine, who will ask once there, under the switch that moved it. */}
+								{machineLine !== null && <p className="group-hint">{machineLine}</p>}
+							</>
+						) : (
+							<HarnessRows
 								personaId={persona.id}
-								computer={persona.computer}
+								session={session}
+								harness={harnessName ?? "the ACP harness"}
 								disabled={busy}
-								onChange={(computer) => save({ computer })}
+								onRefusal={setRefusal}
 							/>
-						</div>
-					</section>
-
-					<SecretRows
-						personaId={persona.id}
-						teammate={persona.name}
-						grants={persona.secretGrants ?? (persona.secrets ?? []).map((name) => ({ name }))}
-						computer={persona.computer?.enabled === true}
-						asPerson={!hotline || persona.reach === "machine"}
-						disabled={busy}
-						onChange={(secretGrants) => save({ secretGrants })}
-					/>
-
-					{/* What it is given to work with, and what actually attached at the last start. */}
-					<section>
-						<h3 className="label">Tools</h3>
-						<div className="grouped">
-							<McpRows
-								policy={persona.mcpPolicy}
-								servers={servers}
-								disabled={busy}
-								onChange={(mcpPolicy) => save({ mcpPolicy })}
-							/>
-							<SkillRows
-								personaId={persona.id}
-								policy={persona.skillPolicy}
-								disabled={busy}
-								onChange={(skillPolicy) => save({ skillPolicy })}
-							/>
-							<ToolLedger personaId={persona.id} sessionState={session.state} servers={servers} />
-						</div>
-					</section>
-
-					<OpenLoops personaId={persona.id} onAskLoop={onAskLoop} />
-
-					<Schedules
-						personaId={persona.id}
-						jobs={jobs}
-						backgroundWork={persona.backgroundWork}
-						focus={focusSchedules}
-						people={people}
-						onOpenInboxItem={onOpenInboxItem}
-					/>
-
-					{/* What the band's teammate menu held besides Settings: the inbox, and a fresh chapter. */}
-					<section>
-						<div className="grouped">
-							<button type="button" className="group-row group-row-choice w-full text-left" onClick={onOpenInbox}>
-								<RowText title="Inbox" />
-								<ChevronRightIcon className="shrink-0 text-ink-3" />
-							</button>
-							<button type="button" className="group-row group-row-choice w-full text-left" disabled={busy || chapterBusy} onClick={startChapter}>
-								<RowText title="New chapter" />
-							</button>
-						</div>
-					</section>
-
-					<div className="flex items-center gap-1 border-t border-line pt-3">
-						<button type="button" className="control btn-danger -ml-2.5" disabled={busy} onClick={() => void remove()}>
-							Remove teammate…
-						</button>
-						<button
-							type="button"
-							className="control btn-quiet ml-auto"
-							disabled={busy || (!pinned && pinCount >= MAX_PINS)}
-							title={!pinned && pinCount >= MAX_PINS ? "Pins full" : undefined}
-							onClick={() => void togglePin()}
-						>
-							{pinned ? "Unpin" : "Pin to top"}
-						</button>
+						)}
+						<SwitchRow
+							title="Background work"
+							about={BACKGROUND_ABOUT}
+							checked={persona.backgroundWork}
+							disabled={busy}
+							onChange={(backgroundWork) => save({ backgroundWork })}
+						/>
+						<CollaborationRows
+							personaId={persona.id}
+							always={always}
+							receiver={persona.name}
+							nameOf={nameOf}
+							backends={backends}
+							open={collaborationOpen}
+							onToggle={() => setCollaborationOpen((was) => !was)}
+							foldRef={collaboration}
+							disabled={busy}
+							onRefusal={setRefusal}
+						/>
+						<LocalAddresses personaId={persona.id} disabled={busy} />
 					</div>
+				</section>
 
-					{refusal !== null && (
-						<p role="status" className="selectable text-sm text-danger">
-							{refusal}
-						</p>
-					)}
+				{/* What has a list behind it: a row each, what is set said under its name, its page a press away. */}
+				<hr className="menu-rule" />
+				<ul ref={sections} className="menu-rows" aria-label={`${persona.name}'s settings pages`}>
+					<li data-section="folders">
+						<MenuRow icon={<FolderIcon />} title="Folders" under={foldersSummary(persona)} chevron onPress={() => onSection("folders")} />
+					</li>
+					<li data-section="computer">
+						<MenuRow icon={<ComputerIcon />} title="Computer" under={computerSummary(persona)} chevron onPress={() => onSection("computer")} />
+					</li>
+					<li data-section="secrets">
+						<MenuRow icon={<LockIcon />} title="Secrets" under={secretsSummary(persona)} chevron onPress={() => onSection("secrets")} />
+					</li>
+					<li data-section="tools">
+						<MenuRow icon={<PlugIcon />} title="Tools" under={toolsSummary(persona, servers)} chevron onPress={() => onSection("tools")} />
+					</li>
+					<li data-section="schedules">
+						<MenuRow icon={<ClockIcon />} title="Schedules" under={schedulesSummary(jobs)} chevron onPress={() => onSection("schedules")} />
+					</li>
+					<li data-section="inbox">
+						<MenuRow icon={<InboxIcon />} title="Inbox" chevron onPress={onOpenInbox} />
+					</li>
+				</ul>
+
+				{/* The verbs, as the menu has a thread's under its tree. */}
+				<hr className="menu-rule" />
+				<div className="menu-verbs">
+					<button type="button" className="control" disabled={busy || chapterBusy} onClick={startChapter}>
+						New chapter
+					</button>
+					<button
+						type="button"
+						className="control"
+						disabled={busy || (!pinned && pinCount >= MAX_PINS)}
+						title={!pinned && pinCount >= MAX_PINS ? "Pins full" : undefined}
+						onClick={() => void togglePin()}
+					>
+						{pinned ? "Unpin" : "Pin to top"}
+					</button>
+					<button type="button" className="control" data-danger disabled={busy} onClick={() => void remove()}>
+						Remove teammate…
+					</button>
 				</div>
-			</Scroll>
+
+				{refusal !== null && (
+					<p role="status" className="settings-refusal selectable text-sm text-danger">
+						{refusal}
+					</p>
+				)}
+			</div>
+		</Scroll>
 	);
 }
 
@@ -529,18 +450,13 @@ function VoiceRow({ persona, disabled, onSave }: { persona: Persona; disabled: b
 	);
 }
 
-/** The last segment of a path: the name a person knows the folder by. */
-function folderName(path: string): string {
-	const parts = path.split(/[\\/]+/).filter((part) => part !== "");
-	return parts[parts.length - 1] ?? path;
-}
-
 /**
- * An ACP teammate's reach is the harness's own. What Hotline can offer is
- * the runtime mode the harness advertised, if any: the live session's, or
- * at rest the modes its agent last offered here with the teammate's own
- * choice current. A mode chosen at rest is kept on the teammate and set on
- * its next session before the first prompt.
+ * An ACP teammate's reach is the harness's own, so who manages it is said
+ * under the one thing Hotline can offer, the runtime mode the harness
+ * advertised, or stands alone when there is none to choose. The modes are
+ * the live session's, or at rest the ones its agent last offered here with
+ * the teammate's own choice current. A mode chosen at rest is kept on the
+ * teammate and set on its next session before the first prompt.
  */
 function HarnessRows({
 	personaId,
@@ -556,86 +472,35 @@ function HarnessRows({
 	onRefusal(text: string | null): void;
 }) {
 	const modeLabel = session.modeLabel ?? "Runtime mode";
-	return (
-		<>
-			<div className="group-row">
-				<RowText title={`Managed by ${harness}`} />
-			</div>
-			{/* An agent that has offered no modes here has nothing to choose, so no row. */}
-			{session.modes.length > 0 && (
-				<div className="group-row">
-					<RowText title={modeLabel} />
-					<Picker
-							value={session.currentModeId ?? ""}
-							choices={session.modes}
-							placeholder={modeLabel}
-							label={modeLabel}
-							disabled={disabled}
-							onChange={(modeId) => {
-								onRefusal(null);
-								void wire
-									.command("session.set_mode", { personaId, modeId })
-									.catch((error: Error) => onRefusal(error.message));
-							}}
-						/>
-				</div>
-			)}
-		</>
-	);
-}
-
-/**
- * Who may hand this teammate work without asking first. Only a teammate
- * with less access than this one, or, for a teammate on another agent, any
- * without the whole machine, is asked about at all, and the answer Always
- * lands here as a row you can revoke, until this one's access grows or it
- * moves to another agent.
- */
-function CollaborationRows({
-	allowed,
-	roster,
-	disabled,
-	onChange,
-}: {
-	allowed: string[];
-	roster: RosterEntry[];
-	disabled: boolean;
-	onChange(allowed: string[]): void;
-}) {
-	const [open, setOpen] = useState(false);
-	const nameFor = (id: string) => roster.find((entry) => entry.persona.id === id)?.persona.name ?? id;
-
-	if (allowed.length === 0) {
+	const managed = `Managed by ${harness}`;
+	// An agent that has offered no modes here has nothing to choose: who manages its access is the row.
+	if (session.modes.length === 0) {
 		return (
 			<div className="group-row">
-				<RowText title="Collaboration" value="none" />
+				<RowText title={managed} />
 			</div>
 		);
 	}
-
 	return (
-		<>
-			<FoldRow
-				title="Collaboration"
-				value={allowed.map(nameFor).join(", ")}
-				open={open}
-				onToggle={() => setOpen((was) => !was)}
+		<div className="group-row">
+			<span className="group-row-text">
+				<span className="group-row-title">{modeLabel}</span>
+				<span className="group-row-detail">{managed}</span>
+			</span>
+			<Picker
+				value={session.currentModeId ?? ""}
+				choices={session.modes}
+				placeholder={modeLabel}
+				label={modeLabel}
+				disabled={disabled}
+				onChange={(modeId) => {
+					onRefusal(null);
+					void wire
+						.command("session.set_mode", { personaId, modeId })
+						.catch((error: Error) => onRefusal(error.message));
+				}}
 			/>
-			{open &&
-				allowed.map((senderId) => (
-					<div className={NESTED} key={senderId}>
-						<RowText title={nameFor(senderId)} value="may hand it work" />
-						<button
-							type="button"
-							className="control btn-quiet btn-sm"
-							disabled={disabled}
-							onClick={() => onChange(allowed.filter((id) => id !== senderId))}
-						>
-							Revoke
-						</button>
-					</div>
-				))}
-		</>
+		</div>
 	);
 }
 
@@ -692,11 +557,25 @@ export function FolderRows({
 		<>
 			{folders.map((folder) => (
 				<div key={folder.path} className="group-row items-start">
+					{/* The path with its Remove key, and under it the folder's one setting as its second line, the switch at the right. */}
 					<span className="group-row-text flex flex-col gap-1.5">
-						<span className="group-row-title selectable font-mono text-sm" style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
-							{folder.path}
+						<span className="flex items-start gap-2">
+							<span className="group-row-title selectable min-w-0 flex-1 font-mono text-sm" style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
+								{folder.path}
+							</span>
+							<button
+								type="button"
+								className="control btn-icon -my-1 -mr-1.5"
+								aria-label={`Remove ${folder.path}`}
+								title="Remove"
+								disabled={disabled}
+								onClick={() => onChange(folders.filter((one) => one.path !== folder.path))}
+							>
+								<CloseIcon />
+							</button>
 						</span>
-						<label className="flex items-center gap-2 text-sm text-ink-2">
+						<label className="group-row-detail flex items-center justify-between gap-2">
+							Can edit
 							<input
 								type="checkbox"
 								className="switch"
@@ -706,24 +585,13 @@ export function FolderRows({
 									onChange(folders.map((one) => (one.path === folder.path ? { ...one, writable: event.target.checked } : one)))
 								}
 							/>
-							Can edit
 						</label>
 					</span>
-					<button
-						type="button"
-						className="control btn-icon -mr-1.5"
-						aria-label={`Remove ${folder.path}`}
-						title="Remove"
-						disabled={disabled}
-						onClick={() => onChange(folders.filter((one) => one.path !== folder.path))}
-					>
-						<CloseIcon />
-					</button>
 				</div>
 			))}
 			<button type="button" className="group-row group-row-add" disabled={disabled} onClick={() => void add()}>
 				<PlusIcon />
-				Add folder
+				Add a folder
 			</button>
 		</>
 	);

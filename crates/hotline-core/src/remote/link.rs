@@ -64,12 +64,18 @@ impl Remote {
                         .collect()
                 });
                 DeskLink {
+                    own_name: (record.shown() != record.name).then(|| record.name.clone()),
+                    name: record.shown(),
+                    their_side: links.theirs(&record.desk_id),
+                    this_desk_id: self.status_desktop_id(),
+                    asking: record.asking,
+                    asked: record.asked_at.is_some(),
                     desk_id: record.desk_id,
-                    name: record.name,
                     dials: record.dials,
                     state,
                     error,
                     teammates,
+                    takes_messages: !record.paused,
                 }
             })
             .collect())
@@ -152,6 +158,13 @@ impl Remote {
                 dials: true,
                 key: None,
                 teammates: Vec::new(),
+                paused: false,
+                called: None,
+                whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
+                ask_open: false,
             },
         )?;
         // A link made again after an unlink starts from nothing.
@@ -199,6 +212,13 @@ impl Remote {
                 dials: false,
                 key: Some(key.to_string()),
                 teammates: Vec::new(),
+                paused: false,
+                called: None,
+                whole: false,
+                asked_at: None,
+                declined_at: None,
+                asking: false,
+                ask_open: false,
             },
         )?;
         Ok(json!({"deskId": self.status_desktop_id(), "name": desktop_name()}))
@@ -226,6 +246,25 @@ impl Remote {
             let _ = tokio::time::timeout(STEP_WITHIN * 2, self.say_goodbye(desk_id)).await;
         }
         room.unlinked(desk_id).await
+    }
+
+    /// This desk's side of a link's "Allow cross-desk communications"
+    /// (`inbox/across.rs`, `session/links/comms.rs`).
+    pub async fn take_messages(&self, desk_id: &str, on: bool, quiet: bool) -> Result<(), String> {
+        let Agents { room, .. } = self.agents()?;
+        room.take_messages(desk_id, on, quiet).await
+    }
+
+    /// The person's answer to a linked desk's ask to turn this side on.
+    pub async fn answer_comms(&self, desk_id: &str, allow: bool) -> Result<(), String> {
+        let Agents { room, .. } = self.agents()?;
+        room.answer_comms(desk_id, allow).await
+    }
+
+    /// The person's own name for a linked desk here (`linked::rename`).
+    pub fn rename_link(&self, desk_id: &str, name: &str) -> Result<DeskLink, String> {
+        linked::rename(&self.agents()?.log, desk_id, name, &desktop_name())?;
+        self.desk_link(desk_id)
     }
 
     async fn say_goodbye(&self, desk_id: &str) -> Result<(), OpenError> {
@@ -497,22 +536,31 @@ async fn session<S>(
     let generation = links.opened(&desk_id, calls);
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
-    let mut published: Option<Vec<LinkedTeammate>> = None;
+    let mut published: Option<(Vec<LinkedTeammate>, Option<crate::contract::LinkSide>)> = None;
     let mut roster = tokio::time::interval(ROSTER_EVERY);
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();
     // The roster goes before anything else that crosses: a message names its
     // sender, and the other desk takes only senders it has been shown. It is
-    // the channel's hello too: its `features` say what this desk takes.
+    // the channel's hello too: its `features` say what this desk takes, and
+    // `comms` this desk's side of the link's switch. While either side is
+    // off it names nobody.
+    let nudge = links.nudger(&desk_id);
     let mut publish = |next: &mut i64| {
-        let now = room.federation_roster_entries();
+        let now = (
+            room.federation_roster_entries(&desk_id),
+            room.link_side(&desk_id),
+        );
         if published.as_ref() == Some(&now) {
             return None;
         }
         *next += 1;
-        let frame = json!({"id": *next, "cmd": "federation.roster",
-            "params": {"teammates": now, "features": linked::FEATURES}});
+        let mut params = json!({"teammates": now.0, "features": linked::FEATURES});
+        if let Some(side) = now.1 {
+            params["comms"] = json!(side);
+        }
+        let frame = json!({"id": *next, "cmd": "federation.roster", "params": params});
         published = Some(now);
         Some(frame)
     };
@@ -522,6 +570,7 @@ async fn session<S>(
             biased;
             () = cancel.cancelled() => break None,
             _ = roster.tick() => frames.extend(publish(&mut next)),
+            () = nudge.notified() => frames.extend(publish(&mut next)),
             call = waiting.recv() => {
                 let Some(call) = call else { break None };
                 frames.extend(publish(&mut next));

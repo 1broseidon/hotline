@@ -331,7 +331,7 @@ async fn a_dropped_live_call_that_cannot_reconnect_ends_once_with_a_persistent_r
     let notice = frame_where(&mut desk.socket, |f| f["event"]["type"] == "said").await;
     assert_eq!(
         notice["event"]["text"],
-        "Live voice is unavailable. You can try again or choose Turn by turn."
+        "The realtime voice is unavailable. You can try again or choose Hotline Voice."
     );
     let clip = frame_where(&mut desk.socket, |f| f["event"]["type"] == "clip").await;
     assert_eq!(clip["event"]["mimeType"], "audio/wav");

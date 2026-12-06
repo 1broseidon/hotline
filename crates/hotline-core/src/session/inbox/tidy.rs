@@ -58,8 +58,13 @@ impl Room {
         let mut removed = false;
         {
             let _changing = lock(&self.inbox_lock);
-            for persona in crate::room::roster(&self.log) {
-                let due: HashSet<_> = kept::of(&self.log, &persona.id)
+            // What this desk kept of the items sent to linked desks' teammates too.
+            let ids = crate::room::roster(&self.log)
+                .into_iter()
+                .map(|persona| persona.id)
+                .chain(crate::paths::linked_inboxes(self.log.root()));
+            for id in ids {
+                let due: HashSet<_> = kept::of(&self.log, &id)
                     .into_iter()
                     .filter(|item| {
                         spent(item, now, keep_ms)
@@ -70,14 +75,14 @@ impl Room {
                 if due.is_empty() && !at_start {
                     continue;
                 }
-                let stream = StreamId::Inbox(persona.id.clone());
+                let stream = StreamId::Inbox(id.clone());
                 // A line this build cannot read is no item here, and stays.
                 match self.log.tidy(&stream, |line| {
                     kept::read(line).is_none_or(|item| !due.contains(&item.id))
                 }) {
                     Ok(_) => removed |= !due.is_empty(),
                     Err(error) => {
-                        eprintln!("{}'s inbox could not be tidied: {error}", persona.id);
+                        eprintln!("{id}'s inbox could not be tidied: {error}");
                     }
                 }
             }

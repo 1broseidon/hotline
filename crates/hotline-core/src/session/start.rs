@@ -353,8 +353,8 @@ impl Room {
     /// is written. Keeping the session record until reattach lets a live
     /// caller restart it, while the inactive epoch blocks starts that race
     /// inside the wire's invalidate-to-append window. The person's standing
-    /// consent to collaborate is not authority this ends: only the
-    /// recipient's access growing clears it (see [`super::consent`]).
+    /// consent to collaborate is not authority this ends: only the person
+    /// takes it away (see [`super::consent`]).
     pub fn invalidate(&self, persona_id: &str) -> Result<(), String> {
         self.persona(persona_id)?;
         {
@@ -430,6 +430,8 @@ impl Room {
     /// that names nobody any more.
     pub fn forget(&self, persona_id: &str) {
         let _ = self.stop(persona_id);
+        // What linked desks sent it ends here, and they are told.
+        self.close_linked_items_of(persona_id);
         self.browser_forget(persona_id);
         self.forget_desk_shell(persona_id);
         super::consent::forget(&self.log, persona_id);

@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { InboxItem, InboxSortedEntry } from "../../generated/contract";
 import type { Person } from "../../avatars";
 import { InboxIcon } from "../../icons";
-import { type InboxSent, senderWords, sentState, sortedFacts, topicOf, toWords } from "../../inbox";
+import { type InboxSent, linkedName, senderWords, sentState, sortedFacts, topicOf, toWords } from "../../inbox";
 
 /**
  * What the inbox rows of a conversation read: every item the teammate's own
@@ -186,7 +186,7 @@ export function pickedUp(itemIds: readonly string[], items: ReadonlyMap<string, 
 	const known = itemIds.flatMap((id) => items.get(id) ?? []);
 	const first = known[0];
 	if (first === undefined) return undefined;
-	const nameOf = (id: string) => people?.get(id)?.name;
+	const nameOf = (id: string) => people?.get(id)?.name ?? linkedName(id);
 	const senders = [...new Set(known.map((item) => senderWords(item, nameOf)))];
 	const picked = known.length === 1 ? `Picked up ${askedFor(first)} from ${senders[0]}` : `Picked up ${known.length} messages from ${senders.length <= 3 ? senders.join(", ") : `${senders.length} teammates`}`;
 	return { picked, first };
@@ -206,10 +206,10 @@ function PickedUpWords({ picked, first }: PickedUp) {
 }
 
 /**
- * The start of the line under a turn the inbox woke (Steps): what it picked
- * up, whose and its title, as a chapter's origin says it, with the turn's
- * time and the way into its path after it on the same line. A press here
- * opens the (first) item; the rest of the line opens the path.
+ * The row over the line under a turn the inbox woke (Steps): what it picked
+ * up, whose and its title, as a chapter's origin says it, with what the turn
+ * left behind, its time and the way into its path on the line under it. A
+ * press here opens the (first) item; the line under it opens the path.
  */
 export function TurnOrigin({ origin }: { origin: PickedUp }) {
 	const { onOpen } = useContext(InboxRows);

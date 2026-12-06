@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { InboxItem, InboxItemDetail, InboxNewerItem, InboxOutcome, InboxReceipt, InboxSortedEntry, InboxView, TranscriptEvent } from "./generated/contract";
+import { sizeText } from "./sizes";
 import { wire } from "./wire";
 
 /*
@@ -22,6 +23,22 @@ type Watch = { view: InboxView | undefined; listeners: Set<() => void>; stop: ()
 /** One subscription per teammate's inbox, however many rows, chips and panes read it. */
 const watched = new Map<string, Watch>();
 
+/**
+ * What the desk calls each teammate on a linked desk that an inbox it sent
+ * named ("Lou on grizzly"), by its `deskId/personaId`: no roster here has
+ * them.
+ */
+const linkedNames = new Map<string, string>();
+
+function learnNames(names: { [key in string]?: string } | undefined) {
+	for (const [id, name] of Object.entries(names ?? {})) if (name !== undefined) linkedNames.set(id, name);
+}
+
+/** A teammate on a linked desk by the name the desk gave it, or nothing. */
+export function linkedName(personaId: string): string | undefined {
+	return linkedNames.get(personaId);
+}
+
 function watchInbox(personaId: string, listener: () => void): () => void {
 	let watch = watched.get(personaId);
 	if (watch === undefined) {
@@ -36,6 +53,7 @@ function watchInbox(personaId: string, listener: () => void): () => void {
 			{
 				snapshot: (view) => {
 					made.view = isView(view) ? view : undefined;
+					learnNames(made.view?.names);
 					tell();
 				},
 				event: () => {},
@@ -88,6 +106,7 @@ export function useInboxItem(id: string): { detail: InboxItemDetail | undefined;
 			.command("inbox.item", { id })
 			.then((next) => {
 				if (!current) return;
+				learnNames(next.names);
 				setDetail(next);
 				setError(null);
 			})
@@ -162,7 +181,7 @@ export function outcomeWord(outcome: InboxOutcome | undefined): string {
  * notice (an expired item's, marked in its data), else its sender's name.
  */
 export function senderWords(item: InboxItem, nameOf: (personaId: string) => string | undefined): string {
-	return item.notice !== undefined ? "Hotline" : (nameOf(item.from) ?? "A teammate");
+	return item.notice !== undefined ? "Hotline" : (nameOf(item.from) ?? linkedName(item.from) ?? "A teammate");
 }
 
 /**
@@ -172,7 +191,15 @@ export function senderWords(item: InboxItem, nameOf: (personaId: string) => stri
  * person reads it; the stored state and the teammates' own word stay taken.
  */
 export function stateWord(item: InboxItem): string {
-	if (item.held) return "Awaiting approval";
+	// From a linked desk, let in: unseen by its receiver until its files have come.
+	if (item.held && item.fetching === true && item.state !== "closed") return "Fetching files";
+	// Closed, a held item says how it ended: declined, expired, or its files never came.
+	if (item.held && item.state !== "closed") return "Awaiting approval";
+	// On its way to a teammate on a linked desk: kept here while that desk is away, held for the card there, or let in there while its files go.
+	// "Not delivered", not "…yet": the row's line names the teammate and its desk before it, and the pane at its narrowest cut the "yet" to an ellipsis.
+	if (item.state !== "closed" && item.crossing === "waiting") return "Not delivered";
+	if (item.state !== "closed" && item.crossing === "held") return "Awaiting approval";
+	if (item.state !== "closed" && item.crossing === "fetching") return "Sending files";
 	switch (item.state) {
 		case "new":
 		case "noticed":
@@ -195,7 +222,7 @@ export type SentGroup = { title: string; sent: InboxSent[] };
 
 /** Recipients by name, three at most and the rest counted: "Juno, Ivy, Huck +2". */
 export function toWords(ids: readonly string[], nameOf: (personaId: string) => string | undefined): string {
-	const names = ids.map((id) => nameOf(id) ?? "a teammate");
+	const names = ids.map((id) => nameOf(id) ?? linkedName(id) ?? "a teammate");
 	return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
 }
 
@@ -215,7 +242,7 @@ export function sentState(group: SentGroup, items: ReadonlyMap<string, InboxItem
 }
 
 /** The state words in the order a send's words say them: what came back first, then what is still on its way, then what ended without an answer. */
-const ANSWERS_FIRST = ["Answered", "Done", "Picked up", "Seen", "Sent", "Later", "Awaiting approval", "Noted", "Combined", "Dropped", "Expired", "Closed"];
+const ANSWERS_FIRST = ["Answered", "Done", "Picked up", "Seen", "Sent", "Later", "Not delivered", "Awaiting approval", "Noted", "Combined", "Dropped", "Expired", "Closed"];
 
 /** Where a send to several stands, answers first: "1 done · 1 seen · 1 awaiting approval". */
 export function groupWords(items: readonly InboxItem[]): string {
@@ -346,8 +373,18 @@ export function receiptRows(item: InboxItem, titleOf: (id: string) => string | u
 		const detail = receipt.reason ?? into;
 		rows.push({ at: receipt.at, word: receiptWord(receipt), ...(detail !== undefined && detail !== "" ? { detail } : {}) });
 	}
-	if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: "needs your OK", warn: true });
+	const carried = filesWords(item);
+	if (item.held === true && item.fetching === true && item.state !== "closed") rows.push({ at: item.ts, word: "Fetching files", ...(carried === undefined ? {} : { detail: carried }) });
+	else if (item.held === true && item.state !== "closed") rows.push({ at: item.ts, word: "Awaiting approval", detail: carried === undefined ? "needs your OK" : `needs your OK · ${carried}`, warn: true });
 	return rows;
+}
+
+/** What a held item brings with it, "2 files, 1.1 MB", so the person sees it before letting it in; none without files. */
+function filesWords(item: Pick<InboxItem, "files" | "filesBytes">): string | undefined {
+	const count = (item.files ?? []).length;
+	if (count === 0) return undefined;
+	const files = `${count} file${count === 1 ? "" : "s"}`;
+	return item.filesBytes === undefined ? files : `${files}, ${sizeText(item.filesBytes)}`;
 }
 
 /** A first receipt this long after the send was the first-contact card's yes, not the send. */
@@ -446,7 +483,7 @@ export function topic(owner: string, key: string, items: readonly InboxItem[], w
 		moved: Math.max(...sorted.map(movedAt)),
 		sends: sends.length > 1 ? sends : [],
 		waiting: toMe.find((item) => isOpen(item) && item.waiting === true),
-		held: sorted.some((item) => item.held === true && isOpen(item)),
+		held: sorted.some((item) => item.held === true && item.fetching !== true && isOpen(item)),
 		live: sorted.some((item) => item.work !== undefined && working.has(item.work.key)),
 	};
 }
@@ -497,8 +534,20 @@ export function topicLine(one: Topic, nameOf: (personaId: string) => string | un
 		const later = one.items.findLast((item) => item.to === one.owner && item.state === "later");
 		return { text: [senderWords(later ?? one.root, nameOf), later?.reason].filter(Boolean).join(" · "), warn: false };
 	}
-	if (one.place === "closed" && one.items.length === 1) return { text: [senderWords(one.root, nameOf), stateWord(one.root), one.root.reason].filter(Boolean).join(" · "), warn: false };
+	// One the owner sent names whom it went to, as an open one does; one sent to it, its sender.
+	if (one.place === "closed" && one.items.length === 1) {
+		const who = one.root.from === one.owner && one.root.notice === undefined ? name(one.root.to) : senderWords(one.root, nameOf);
+		return { text: [who, stateWord(one.root), one.root.reason].filter(Boolean).join(" · "), warn: false };
+	}
+	// Hotline's notice is written to the teammate ("This is Hotline's notice, not…"): the row says what it is, by its title's heading.
+	if (last.notice !== undefined) return { text: `Hotline · ${noticeHeading(last)}`, warn: false };
 	return { text: `${senderWords(last, nameOf)}: ${firstLine(bubbleText(last))}`, warn: false };
+}
+
+/** What a notice is, as its title begins: "Expired", "No answer", "Could not wake". */
+function noticeHeading(item: InboxItem): string {
+	const at = item.title.indexOf(": ");
+	return at > 0 ? item.title.slice(0, at) : "Notice";
 }
 
 const firstLine = (text: string) => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";

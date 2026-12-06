@@ -69,6 +69,19 @@ fn accepted(speaks: Speaks) -> &'static str {
     }
 }
 
+/// What a tool call did about work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Handoff {
+    /// Not a hand-off.
+    None,
+    /// The call accepted the work, queued it, or stopped it as asked.
+    Took,
+    /// Held back until the person finishes their dictation.
+    NotYet,
+    /// Refused: nothing was handed over.
+    Failed,
+}
+
 pub struct Front {
     calls: Arc<Calls>,
     call_id: String,
@@ -86,6 +99,9 @@ pub struct Front {
     /// The teammate's desk-side tools, on a direct call.
     desk_tools: Option<Arc<FrontTools>>,
     dictation_open: bool,
+    /// The person's turn this work is for, when the call numbers its turns
+    /// itself (the local front on Turn by turn), rather than the front.
+    turn: Option<u32>,
 }
 
 impl Front {
@@ -102,6 +118,7 @@ impl Front {
             notes: std::collections::VecDeque::new(),
             desk_tools: None,
             dictation_open: false,
+            turn: None,
         })
     }
 
@@ -122,31 +139,57 @@ impl Front {
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
     }
 
+    /// Work from now on is for the person's turn `seq`, as the call numbered
+    /// it: a front with no turns of its own does not number work past them.
+    pub(crate) fn at_turn(&mut self, seq: u32) {
+        self.turn = Some(seq);
+    }
+
     /// Answers one tool call with the output the front is given back, and
     /// whether it should speak after it. A failure is an output too, worded so
     /// the front does not take the words for sent, and is spoken to. A send
     /// is not: the front acknowledged it as it made it, and a second word
     /// would only say it again.
     pub async fn tool_call(&mut self, name: &str, arguments: &str) -> (String, bool) {
+        let (output, reply, _) = self.answer_tool(name, arguments).await;
+        (output, reply)
+    }
+
+    /// [`Self::tool_call`], and what became of a hand-off: only work the
+    /// call accepted, queued or stopped counts as handed over.
+    pub(crate) async fn answer_tool(
+        &mut self,
+        name: &str,
+        arguments: &str,
+    ) -> (String, bool, Handoff) {
         let tool_id = uuid::Uuid::new_v4().to_string();
         self.calls
             .record_tool(&self.call_id, &tool_id, name, arguments, None);
-        let result = match name {
-            REMAIN_SILENT => (String::new(), false),
+        let (output, reply, handoff) = match name {
+            REMAIN_SILENT => (String::new(), false, Handoff::None),
             WORK_ON_IT if self.dictation_open && !stops_work(arguments) => (
                 "Work has not started: the caller's dictation is unfinished. Remain silent and wait for them to finish; then call work_on_it with the complete request. Do not invent the missing words.".into(),
                 false,
+                Handoff::NotYet,
             ),
             WORK_ON_IT => match self.work(arguments).await {
-                Ok(Some(output)) => (output, true),
-                Ok(None) => (accepted(self.speaks).into(), false),
-                Err(error) => (format!("Work could not start: {error}"), true),
+                Ok(Some(output)) => (output, true, Handoff::Took),
+                Ok(None) => (accepted(self.speaks).into(), false, Handoff::Took),
+                Err(error) => (
+                    format!("Work could not start: {error}"),
+                    true,
+                    Handoff::Failed,
+                ),
             },
-            other => (format!("There is no tool called {other}."), true),
+            other => (
+                format!("There is no tool called {other}."),
+                true,
+                Handoff::None,
+            ),
         };
         self.calls
-            .record_tool(&self.call_id, &tool_id, name, arguments, Some(&result.0));
-        result
+            .record_tool(&self.call_id, &tool_id, name, arguments, Some(&output));
+        (output, reply, handoff)
     }
 
     async fn work(&mut self, arguments: &str) -> Result<Option<String>, String> {
@@ -169,11 +212,12 @@ impl Front {
             return Ok(Some(stopped));
         }
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
+        let seq = self.turn.unwrap_or(self.seq + 1);
         let waiting = self
             .calls
-            .work_on_it(&self.call_id, self.seq + 1, words, capability)
+            .work_on_it(&self.call_id, seq, words, capability)
             .await?;
-        self.seq += 1;
+        self.seq = seq;
         Ok(waiting.map(|holder| format!("Work is queued behind {holder}. Tell the caller it is waiting, not started. Do not resubmit it.")))
     }
 

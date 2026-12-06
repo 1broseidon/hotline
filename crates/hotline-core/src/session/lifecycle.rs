@@ -59,8 +59,9 @@ impl Room {
     pub(crate) async fn sweep(self: &Arc<Self>, now: i64, looked_again: &mut HashMap<String, i64>) {
         // The DM's row is its chapters, which close when the room's idle
         // setting says so. Closing one waits on its note, so this is the one
-        // row that is awaited.
-        if Policy::of(ThreadKind::Dm).idle == Idle::Chapters {
+        // row that is awaited. The note is a model's reading of the chapter,
+        // so a held desk leaves it (`session/restored.rs`).
+        if Policy::of(ThreadKind::Dm).idle == Idle::Chapters && !self.held_after_restore() {
             self.sweep_chapters(looked_again).await;
         }
         self.sweep_threads(now);
@@ -186,9 +187,8 @@ impl Room {
     /// A permission or human-action card left open by the last process is a
     /// button nobody is behind, so it is expired, a thread it left live is
     /// moved by its kind's restart policy, and the stream compacted; then the
-    /// index is synced, because the fold just rewrote files and a tape written
-    /// by the importer or the previous edition has never been indexed here at
-    /// all.
+    /// index is synced, because the fold just rewrote files and a tape a
+    /// restore put in place has never been indexed here at all.
     ///
     /// Threads are settled with the tapes. A card raised inside a peer turn is
     /// written to the thread and nowhere else, and the resolver behind it only

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon, InfoIcon } from "../../icons";
 
 /** The words for the access switches, shared with the new-teammate form so both say the same thing. */
@@ -35,7 +35,7 @@ export function SwitchRow({
 			<label className="group-row group-row-choice">
 				<RowText title={title} {...(value !== undefined ? { value } : {})} />
 				{about !== undefined && (
-					<span className="-my-1 -ml-2 flex">
+					<span className="-my-1 flex">
 						<InfoKey about={about} label={`About ${title}`} open={told} onToggle={() => setTold((was) => !was)} />
 					</span>
 				)}
@@ -60,15 +60,22 @@ export function SwitchRow({
 	);
 }
 
-/** A row's words: the title, and after a dot the value, if it has one. */
+/**
+ * A row's words: the title, and its value, if it has one, as a fact at the
+ * row's right (a value read, not chosen; a picker is told apart by its
+ * chevron). Read aloud and copied, the two keep the dot between them.
+ */
 export function RowText({ title, value }: { title: string; value?: string }) {
 	return (
-		<span className="group-row-text">
-			<span className="group-row-title">
-				{title}
-				{value !== undefined && <span className="text-ink-3"> · {value}</span>}
+		<>
+			<span className="group-row-text">
+				<span className="group-row-title">
+					{title}
+					{value !== undefined && <span className="sr-only"> · </span>}
+				</span>
 			</span>
-		</span>
+			{value !== undefined && <span className="group-row-fact">{value}</span>}
+		</>
 	);
 }
 
@@ -100,6 +107,7 @@ export function FoldRow({
 	onToggle,
 	mark,
 	action,
+	ref,
 }: {
 	title: string;
 	value?: string;
@@ -107,12 +115,14 @@ export function FoldRow({
 	onToggle(): void;
 	mark?: ReactNode;
 	action?: ReactNode;
+	/** The key that opens it, for a page to bring into sight and focus. */
+	ref?: Ref<HTMLButtonElement> | undefined;
 }) {
 	const chevron = open ? <ChevronDownIcon className="shrink-0 text-ink-3" /> : <ChevronRightIcon className="shrink-0 text-ink-3" />;
 	if (action !== undefined && action !== null) {
 		return (
 			<div className="group-row fold-row-acted">
-				<button type="button" className="group-row-choice fold-row-open text-left" aria-expanded={open} onClick={onToggle}>
+				<button ref={ref} type="button" className="group-row-choice fold-row-open text-left" aria-expanded={open} onClick={onToggle}>
 					<RowText title={title} {...(value !== undefined ? { value } : {})} />
 					{mark}
 				</button>
@@ -124,7 +134,7 @@ export function FoldRow({
 		);
 	}
 	return (
-		<button type="button" className="group-row group-row-choice w-full text-left" aria-expanded={open} onClick={onToggle}>
+		<button ref={ref} type="button" className="group-row group-row-choice w-full text-left" aria-expanded={open} onClick={onToggle}>
 			<RowText title={title} {...(value !== undefined ? { value } : {})} />
 			{mark}
 			{chevron}
@@ -132,5 +142,5 @@ export function FoldRow({
 	);
 }
 
-/** What a fold opens is set in from its row, so the list reads as a tree. */
-export const NESTED = "group-row pl-7";
+/** What a fold opens is set in from its row, so the list reads as a tree (index.css, `.group-row-kid`). */
+export const NESTED = "group-row group-row-kid";

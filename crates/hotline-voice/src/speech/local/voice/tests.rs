@@ -29,6 +29,7 @@ impl Speaker for StandIn {
         &self,
         _text: &str,
         _voice: &str,
+        _seed: Option<u64>,
         piece: &mut dyn FnMut(Vec<f32>) -> bool,
     ) -> Result<(), SpeechError> {
         for _ in 0..self.frames {
@@ -282,6 +283,36 @@ async fn audio_is_handed_on_a_fifth_of_a_second_first_then_half_a_second_at_a_ti
         ),
         (super::super::PROVIDER_ID, MODEL_ID, Some("Hadley"))
     );
+}
+
+#[tokio::test]
+async fn only_seeded_speech_overrides_the_default_seed() {
+    static SLOT: Slot<Engine> = Slot::new();
+    static SEEDS: std::sync::Mutex<Vec<Option<u64>>> = std::sync::Mutex::new(Vec::new());
+    const SEED: u64 = u64::MAX;
+
+    struct SeedRecorder;
+    impl Speaker for SeedRecorder {
+        fn say(
+            &self,
+            _text: &str,
+            _voice: &str,
+            seed: Option<u64>,
+            piece: &mut dyn FnMut(Vec<f32>) -> bool,
+        ) -> Result<(), SpeechError> {
+            SEEDS.lock().unwrap().push(seed);
+            piece(vec![0.25; FRAME]);
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let voice = on_slot(&SLOT, |_| Ok(Box::new(SeedRecorder)), dir.path());
+    let unseeded = voice.speak("Hello there.").await.unwrap();
+    let seeded = voice.speak_seeded("Hello there.", SEED).await.unwrap();
+    assert_eq!(seeded, unseeded);
+    assert_eq!(chunks(&voice, "Hello there.").await.1, Ok(()));
+    assert_eq!(*SEEDS.lock().unwrap(), [None, Some(SEED), None]);
 }
 
 #[tokio::test]

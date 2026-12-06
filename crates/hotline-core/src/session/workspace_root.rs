@@ -288,7 +288,7 @@ fn rebound(
 /// in a form it rebound ([`rebound`]). Each grant's is kept with the
 /// identity it replaces.
 #[derive(Default)]
-pub(super) struct Binding {
+pub(crate) struct Binding {
     root: Option<String>,
     folders: Vec<(String, Option<String>, String)>,
 }
@@ -301,7 +301,7 @@ pub(super) struct Binding {
 /// restart ([`rebound`]); binds an unbound root or grant only when no
 /// confined teammate could have replaced it ([`replaceable`]), making a
 /// missing root only then.
-pub(super) fn bind_root(roster: &[Persona], subject: &Persona) -> Result<Binding, String> {
+pub(crate) fn bind_root(roster: &[Persona], subject: &Persona) -> Result<Binding, String> {
     let path = Path::new(&subject.cwd);
     if subject.reach.unwrap_or_default() != Reach::Workspace {
         std::fs::create_dir_all(path).map_err(|error| could_not_make(subject, &error))?;

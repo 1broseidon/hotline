@@ -40,6 +40,21 @@ impl InboxWants {
     }
 }
 
+/// How far an item sent to a teammate on a linked desk has got: `waiting`
+/// on this desk until that desk answers (it is away, or has not yet),
+/// `held` there for the person's first-contact card, `fetching` once let
+/// in there while that desk fetches its files from this one, or `in` that
+/// teammate's inbox. What comes of it after is the item's own state here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum InboxCrossing {
+    Waiting,
+    Held,
+    Fetching,
+    In,
+}
+
 /// Where an item stands, in the order it can move: `new` until its title is
 /// put in front of the receiver (`noticed`), `seen` once its body is read,
 /// and then `taken`, `later` (with a reason) or `closed` (with an outcome).
@@ -262,16 +277,44 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     /// Kept, but not yet the receiver's: it waits for the person's
-    /// first-contact card between these two teammates.
+    /// first-contact card between these two teammates, or, from a linked
+    /// desk, it was let in and its files are being fetched (`fetching`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub held: bool,
     /// The files a held item carries, by name, kept on the desk until the
     /// card lets it in; then they land in the receiver's working directory
-    /// and `body` says where.
+    /// and `body` says where. On an item kept for a teammate on a linked
+    /// desk, the files kept here for that desk to fetch; on one from a
+    /// linked desk, the plain names this desk gave the files it named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub files: Vec<String>,
+    /// On a held item with files: what they come to together, in bytes, so
+    /// the person is shown how much it carries before letting it in.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u64>", optional)]
+    pub files_bytes: u64,
+    /// On an item that crosses a link with files, either way: each file by
+    /// its name, size and hash, in the order the item names them. On the
+    /// sending desk, what it said of the files it keeps for the other desk
+    /// to fetch; on the receiving desk, what it was told, each name made
+    /// plain here, which the bytes it fetches are held to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub far_files: Vec<crate::LinkedItemFile>,
+    /// On an item from a linked desk: the person let it in, and its files
+    /// are being fetched from that desk. It stays `held`, unseen by its
+    /// receiver, until every one has arrived whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub fetching: bool,
+    /// On a `fetching` item: an Always let it in, not the person's yes on
+    /// its card, so it is fetched only while that Always is in force; once
+    /// it is not, the item goes back to held for the card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub let_in_by_always: bool,
     /// When a turn of the receiver's first opened with its title, at the
     /// turn's start: it wakes an idle receiver at most once, and only until
     /// then.
@@ -313,6 +356,36 @@ pub struct InboxItem {
     /// after a pick-up first offered it, then a day after each offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_again: Option<i64>,
+    /// On an item that crossed a link to this desk: the sending desk's id
+    /// for it, kept beside this desk's own to know it again when it is sent
+    /// again, and to answer it there. Never a key here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub far_id: Option<String>,
+    /// On an item that crossed a link to this desk: the last of its fates
+    /// the sending desk has been told, so what moves after is sent there
+    /// once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub far_told: Option<crate::LinkedFate>,
+    /// On an item that crossed a link to this desk: its answer, or the
+    /// result of its work, was refused at the sending desk's door, so once
+    /// it is closed that desk is owed `closed` rather than `in`, and does
+    /// not wait for ever on an answer that will never come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub far_closed: bool,
+    /// On an item this desk keeps for a teammate on a linked desk: how far
+    /// it has got there while it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crossing: Option<InboxCrossing>,
+    /// On an item this desk keeps for a teammate on a linked desk: when that
+    /// desk said it holds it for its person's card. From then that desk's
+    /// clock closes it, and this desk's only backstop counts from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub held_there_at: Option<i64>,
     /// What a newer Hotline wrote on the item that this build does not
     /// read, written back exactly as it was found each time the item moves
     /// here, so going back to that build finds it as it left it. Nothing
@@ -331,6 +404,15 @@ pub struct InboxItem {
     #[serde(skip)]
     #[ts(skip)]
     pub nested: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Serde's `skip_serializing_if` for a count of bytes.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero(bytes: &u64) -> bool {
+    *bytes == 0
 }
 
 /// An item a newer Hotline saved in a shape this build cannot read (a state
@@ -368,6 +450,11 @@ pub struct InboxView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<InboxNewerItem>>", optional)]
     pub newer: Vec<InboxNewerItem>,
+    /// What to call each teammate on a linked desk these items name, by its
+    /// id (`deskId/personaId`): its name and its desk's, "Lou on grizzly".
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<String, String>>", optional)]
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 /// One item with what came of it (`inbox.item`): the item, its receipts
@@ -378,6 +465,11 @@ pub struct InboxView {
 pub struct InboxItemDetail {
     pub item: InboxItem,
     pub replies: Vec<InboxItem>,
+    /// What to call each teammate on a linked desk these items name, as
+    /// [`InboxView::names`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<String, String>>", optional)]
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 /// One item as an `inbox_sorted` line lists it: in the order the receiver

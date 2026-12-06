@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { Root } from "react-dom/client";
 import type { InboxItem, InboxView, TranscriptEvent } from "../src/generated/contract";
 import { installDom } from "./dom";
@@ -14,6 +15,10 @@ const { wire } = await import("../src/wire");
 const { chapterOrigins, foldRefusals, layRows, refusalWords, stepsOrigins, turnOrigins } = await import("../src/tapeRows");
 const { toBlocks } = await import("../src/transcriptFolds");
 const { withoutUnsaidTurns } = await import("../src/scheduledRuns");
+
+/** The conversation's stylesheet, and the rule that lays out the line under a turn the inbox woke. */
+const INLINE_CSS = readFileSync(new URL("../src/inline-lines.css", import.meta.url), "utf8");
+const stepsLineRule = () => /\.steps-line \{([^}]*)\}/.exec(INLINE_CSS)?.[1] ?? "";
 
 const M = 60_000;
 const T0 = new Date(2026, 10, 20, 19, 0).getTime();
@@ -227,9 +232,11 @@ describe("chapters", () => {
 // chapter was closed, so the message opened a chapter and read "Picked up a
 // question from Elvis" under it, with a bare "1m 26s ›" under the reply;
 // Shield was mid-chapter and read only "Read a message · 2m 18s ›". A turn
-// the inbox woke now reads one way, wherever it falls: one line under the
-// reply, what it picked up, whose and the title, then the turn's time and
-// the way into its path.
+// the inbox woke now reads one way, wherever it falls: under the reply,
+// what it picked up, whose and the title on a row of its own, cut only at
+// the column's width, and under it the turn's line: what it left behind,
+// its time and the way into its path (2026-12-03: the two no longer share
+// one row, where the title was cut to a few letters).
 describe("turns the inbox woke", () => {
 	const tool = (id: string, ts: number, endedTs = ts): TranscriptEvent => ({ kind: "tool", id, ts, toolCallId: id, title: "Read the release notes", status: "completed", endedTs });
 	const sorted = (id: string, ts: number, ...ids: string[]): TranscriptEvent => ({
@@ -286,7 +293,7 @@ describe("turns the inbox woke", () => {
 		expect([...stepsOrigins(blocks, turnOrigins(events, items, "mabel")).keys()]).toEqual(["mid-t", "opening-t"]);
 	});
 
-	test("mid-chapter, Shield's case: one line under the reply, what it picked up and the title, then the time; the title opens the item, the rest the path", async () => {
+	test("mid-chapter, Shield's case: under the reply, what it picked up and the title on a row of its own, the turn's line under it; the title opens the item, the line under it the path", async () => {
 		inboxOf(ask());
 		const opened: string[] = [];
 		const work: (string | null)[] = [];
@@ -297,12 +304,18 @@ describe("turns the inbox woke", () => {
 		expect(line.dataset["kind"]).toBe("turn-origin");
 		expect(wordsOf(line)).toBe("Picked up a question from Goldie ·Poppy Baby release and paid sync");
 		expect(line.getAttribute("aria-label")).toBe("Picked up a question from Goldie: Poppy Baby release and paid sync. Open it");
-		// The same line holds the turn's own press: its time and chevron, and no count of what it read.
+		// The origin's row, then under it the turn's own press: its time and chevron, and no count of what it read.
+		// Side by side the title was cut to a few letters and what the turn left behind wrapped beside it, so the
+		// two are a column: the origin first, the caption its next sibling, and the stylesheet stacks them.
 		const row = line.closest(".steps-line")!;
 		const caption = row.querySelector<HTMLButtonElement>(".steps-caption")!;
 		expect(caption.textContent).toBe("2m 18s");
 		expect(caption.title).toBe("Show the path");
 		expect(row.contains(caption) && !line.contains(caption) && !caption.contains(line)).toBe(true);
+		expect([...row.children]).toEqual([line, caption]);
+		expect(stepsLineRule()).toContain("flex-direction: column");
+		// No dot strung between them any more: each is a row of its own.
+		expect(INLINE_CSS).not.toMatch(/\.steps-line > \.steps-caption::before/);
 		expect(container.querySelector("[data-kind=inbox-words]")).toBeNull();
 		expect(line.closest(".tape-row")?.getAttribute("data-event-id")).toBe("q-t");
 		await act(async () => line.click());
@@ -313,7 +326,7 @@ describe("turns the inbox woke", () => {
 		expect(opened).toEqual(["ask"]);
 	});
 
-	test("opening a chapter, Honey's case: the same one line under the reply, and nothing more under the chapter", async () => {
+	test("opening a chapter, Honey's case: the same origin row and the turn's line under the reply, and nothing more under the chapter", async () => {
 		inboxOf(ask({ offered: T0 + 20 }));
 		await draw([chapter("old", T0 - 60 * M), ...asked(T0 - 59 * M), chapter("ch", T0), ...woken("q", T0 + 100)], { onOpenInboxItem: () => {} });
 		expect(container.querySelector("[data-event-id=ch]")).not.toBeNull();

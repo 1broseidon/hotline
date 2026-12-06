@@ -403,13 +403,15 @@ async fn spoken_collaboration_approval_is_only_for_this_request() {
                 .iter()
                 .any(|e| e["decision"] == "allow_always")
         );
-        assert_eq!(
-            hotline_core::room::roster(&desk.log)
+        assert!(
+            !desk
+                .log
+                .load(&StreamId::Room)
                 .iter()
-                .find(|p| p.id == bob)
-                .unwrap()
-                .allowed_senders,
-            [] as [String; 0]
+                .any(|e| e["kind"] == "collaboration_informed"
+                    && e["to"] == bob.as_str()
+                    && e["deleted"] != true),
+            "allowed once records no Always"
         );
         desk.hang_up(&call, thread).await;
     }

@@ -287,6 +287,7 @@ pub fn view<'a>(
         sent,
         unread: u32::try_from(unread).unwrap_or(u32::MAX),
         newer,
+        names: std::collections::BTreeMap::new(),
     }
 }
 

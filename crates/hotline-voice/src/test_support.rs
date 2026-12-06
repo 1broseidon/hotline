@@ -2,6 +2,7 @@
 use super::*;
 pub use crate::dispatcher::meter::Meter;
 pub use crate::input::validate_audio;
+pub use crate::local_front::NOTHING_RUNNING;
 pub use crate::synthesis::{goodbye, own_voice, speech_ready};
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

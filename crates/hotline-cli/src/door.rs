@@ -124,6 +124,16 @@ pub(crate) fn running(room: &Room) -> Result<DoorFile, String> {
 
 /// Sends one command on the desk seat and returns its result.
 pub async fn ask(door: &DoorFile, cmd: &str, params: Value) -> Result<Value, String> {
+    ask_within(door, cmd, params, Duration::from_secs(30)).await
+}
+
+/// [`ask`], waiting up to `wait` for the answer.
+pub async fn ask_within(
+    door: &DoorFile,
+    cmd: &str,
+    params: Value,
+    wait: Duration,
+) -> Result<Value, String> {
     let url = format!("ws://127.0.0.1:{}/ws?token={}", door.port, door.token);
     let (mut socket, _) = tokio::time::timeout(
         Duration::from_secs(5),
@@ -137,7 +147,7 @@ pub async fn ask(door: &DoorFile, cmd: &str, params: Value) -> Result<Value, Str
         .send(Message::Text(frame.to_string().into()))
         .await
         .map_err(|error| error.to_string())?;
-    let answer = tokio::time::timeout(Duration::from_secs(30), async {
+    let answer = tokio::time::timeout(wait, async {
         while let Some(message) = socket.next().await {
             let Ok(Message::Text(text)) = message else {
                 continue;
@@ -152,7 +162,12 @@ pub async fn ask(door: &DoorFile, cmd: &str, params: Value) -> Result<Value, Str
         None
     })
     .await
-    .map_err(|_| format!("The desk did not answer {cmd} within 30 seconds."))?
+    .map_err(|_| {
+        format!(
+            "The desk did not answer {cmd} within {} seconds.",
+            wait.as_secs()
+        )
+    })?
     .ok_or_else(|| "The desk closed the door before answering.".to_string())?;
     let _ = socket.close(None).await;
     if answer.get("ok").and_then(Value::as_bool) == Some(true) {

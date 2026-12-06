@@ -34,6 +34,9 @@ sha2 = "0.10"
 tempfile = "3"
 
 [dev-dependencies]
+# The voice bench's live PCM and its call id.
+base64 = "0.22"
+uuid = { version = "1.26.0", features = ["v4"] }
 # The `hotline` these tests run adds made-up keys, which a test build never
 # asks a real provider about (`providers::discovery::key_refused`).
 hotline-core = { path = "../hotline-core", features = ["test-support"] }

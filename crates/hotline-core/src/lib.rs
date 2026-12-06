@@ -13,6 +13,7 @@
     allow(clippy::disallowed_methods, reason = "tests start processes freely")
 )]
 
+pub mod backup;
 pub mod boot;
 pub mod browser;
 mod capabilities;
@@ -26,7 +27,6 @@ pub mod desk;
 pub mod driver;
 pub mod glance;
 pub mod imagegen;
-pub mod import;
 pub(crate) mod keyproxy;
 pub(crate) mod link_preview;
 pub(crate) use hotline_room::linked;

@@ -12,7 +12,7 @@ const { replaceDesks, wireFor } = await import("../src/desks");
 const persona: Persona = {
 	id: "ada", name: "Ada", goal: "", backendId: "hotline", cwd: "/work/ada",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 };
 const session: SessionInfo = {
 	personaId: "ada", state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],
@@ -85,7 +85,7 @@ const { faceHue } = await import("../src/ui/Avatar");
 async function mount(who: Persona) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={who} session={session} jobs={[]} roster={[]} focusSchedules={false} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<Teammate persona={who} session={session} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
 		);
 	});
 }

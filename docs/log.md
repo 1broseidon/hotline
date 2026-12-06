@@ -97,10 +97,6 @@ said anything yet; listing threads reads the sidecars, not the streams.
 A pair is not offered to the search index yet: the index is over what
 teammates say to the user, and what is said in their own threads.
 
-Import copies a thread whose key names at least one teammate in this
-room — sidecar and stream, byte for byte. A thread that already exists
-here is left alone. A thread whose sides are both strangers is skipped.
-
 A label for a side the roster cannot resolve is written onto an existing
 sidecar. No sidecar, no invented one.
 
@@ -182,6 +178,20 @@ teammates here: an item between them, the person's Stop of them, and a
 taken item's work are refused, saying a newer Hotline saved their
 messages.
 
+The person's Always for one teammate to hand another work is a
+`collaboration_informed` record, `{"kind": "collaboration_informed", "id":
+"collaboration:<from>:<to>", "from", "to", "footings": [..]}`, the footings
+being where the receiver stood each time the person said Always: an agent's
+id, or `hotline` and `hotline+machine` for Hotline Agent with Whole machine
+off and on. A footing this build does not know, or one in a shape it cannot
+read, is never in force here, and a grant or a Revoke rewrites the record
+from the line found, so it and any field a newer build added stay. Revoke,
+a deleted teammate and an unlinked desk write it `deleted: true`. A record
+from before footings (0.50) is settled once as the room opens
+(`session/consent.rs`, `upgrade`), and 0.50 reads one this build wrote as no
+standing grant, since the teammate's `allowedSenders` it also needed is
+never written now.
+
 A teammate held at its hourly limit on quiet turns has a `quiet_limit`
 record, `{"kind": "quiet_limit", "id": "quiet-limit:<personaId>",
 "teammate", "held"}`, `held` being `paused` or `stopped` and null once the
@@ -191,7 +201,16 @@ line found, so a field a newer build added stays, and a `held` this build
 does not know holds the teammate as a pause does until the person answers.
 
 An inbox item (`inbox_item` on a teammate's `inbox/<id>.jsonl`) is held to
-the same rule. One that carries a field this build does not know, on the
+the same rule. From 0.51 an item that crossed a link to this desk carries
+`farId`, the sending desk's id for it (never a key here), and `farTold`, the
+last of its fates that desk was told (`in`, `held`, `declined`, `dropped`,
+`closed`, `expired`, `stopped`); what this desk keeps of the items its
+teammates sent to a teammate on a linked desk is the same line on
+`inbox/<deskId>@<personaId>.jsonl`, with `crossing` (`waiting`, `held`,
+`in`) while it is open. A 0.50 build keeps all three as fields it does not
+know, and never opens a file whose name has an `@`. A `desk_link` record
+carries `paused: true` while the person has turned off taking items from
+that desk; absent, it takes them. One that carries a field this build does not know, on the
 item or on a receipt, is read and moved as any other, and every rewrite
 keeps that field as it was found (`InboxItem::newer`), and so is a field it
 wrote inside a thread the item names (`fromThread`, `about`, `work`) while
@@ -319,13 +338,6 @@ The clock that fires these is [sessions.md](sessions.md#the-scheduler);
 each job's firings are turns on its thread, `jobs/<id>.jsonl`, headed by the
 thread's link.
 
-Import reads the previous edition's `schedules.json` and appends each job
-for a teammate in this room as a `schedule` event, the same shape
-`schedule.create` writes. That file's `everyMs` is this event's `every`;
-a one-shot that never carried `when` uses `nextAt` for both. A job
-already present by id is left alone. A job whose teammate is not here
-is skipped.
-
 ## Open loops
 
 A teammate's open loops are `open_loop` lines on its own
@@ -354,8 +366,8 @@ with `status: "expired"`. A `subagent` line still `running` belongs to a
 run that died with that process, so it is superseded with `status:
 "cancelled"` on the tape and at the head of the run's own stream. Then the
 tape is compacted and the search index
-is synced, because the fold just rewrote files and a tape written by the
-importer or the previous edition has never been indexed here at all. The idle
+is synced, because the fold just rewrote files and a tape a restore put in
+place has never been indexed here at all. The idle
 chapter sweep and the scheduler's clock start on the same open; those are
 [sessions.md](sessions.md).
 

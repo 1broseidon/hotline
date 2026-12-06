@@ -89,13 +89,21 @@ fn is_reserved_device_name(value: &str) -> bool {
 
 /// New managed names use the portable component. A path-safe raw predecessor
 /// still wins when it already exists, so files written before this encoding
-/// continue in place rather than splitting their history.
+/// continue in place rather than splitting their history. Only a name that
+/// is one plain part of a path may be a predecessor: `.` and `..` (with no
+/// suffix, the folder itself or the one above it, which always exist) and,
+/// on Windows, a name with a `:` never are.
 fn managed_path(directory: &Path, logical: &str, suffix: &str) -> PathBuf {
     let encoded = directory.join(format!("{}{suffix}", encode_file_component(logical)));
     if encoded == directory.join(format!("{logical}{suffix}")) {
         return encoded;
     }
-    if !logical.contains(['/', '\\']) {
+    let plain = !logical.is_empty()
+        && logical != "."
+        && logical != ".."
+        && !logical.contains(['/', '\\'])
+        && !(cfg!(windows) && logical.contains(':'));
+    if plain {
         let legacy = directory.join(format!("{logical}{suffix}"));
         if legacy.exists() && !encoded.exists() {
             return legacy;
@@ -107,8 +115,7 @@ fn managed_path(directory: &Path, logical: &str, suffix: &str) -> PathBuf {
 /// The room's own stream: the roster, the settings, and everything else the
 /// room remembers. One file and no epochs — only a tape is shipped by segment,
 /// so only a tape needs them. It replaces the previous edition's `store.sqlite`
-/// and `settings.json`, which the importer will read from a directory it is
-/// given rather than from here.
+/// and `settings.json`.
 pub fn room_path(root: &Path) -> PathBuf {
     root.join("room.jsonl")
 }
@@ -172,13 +179,34 @@ pub fn plan_usage_path(root: &Path) -> PathBuf {
 /// The empty folder a harness's CLI is started in to read its login's plan,
 /// one per agent. No session is opened there and nothing is written.
 pub fn plan_read_dir(root: &Path, backend_id: &str) -> PathBuf {
-    root.join("cache").join("plan-read").join(backend_id)
+    root.join("cache")
+        .join("plan-read")
+        .join(one_name(backend_id))
 }
 
 /// The empty folders the daily look at an agent's models opens its session
 /// in, one per agent. Nothing is asked of the agent there.
 pub fn acp_look_dir(root: &Path, backend_id: &str) -> PathBuf {
-    root.join("cache").join("acp-look").join(backend_id)
+    root.join("cache")
+        .join("acp-look")
+        .join(one_name(backend_id))
+}
+
+/// Where a teammate's tools leave the whole of an output too long to hand
+/// back, a folder per teammate, its id made one plain name.
+pub fn tool_output_dir(root: &Path, persona_id: &str) -> PathBuf {
+    root.join("tool-output").join(one_name(persona_id))
+}
+
+/// Any id or name from a record as one plain folder name: its encoding, or
+/// `%` for an empty one, which no encoding makes. Ids this edition mints are
+/// their own encoding.
+pub fn one_name(value: &str) -> String {
+    if value.is_empty() {
+        "%".to_string()
+    } else {
+        encode_file_component(value)
+    }
 }
 
 /// Where the desktop app writes what it would otherwise print: `[startup]`
@@ -452,9 +480,50 @@ pub fn inbox_dir(root: &Path) -> PathBuf {
 }
 
 /// The file the items sent to a teammate are written to, named by the
-/// teammate's id.
+/// teammate's id. For a teammate on a linked desk (`deskId/personaId`) it is
+/// what this desk keeps of the items its own teammates sent there, each with
+/// where it stands on its way (`InboxItem::crossing`), named
+/// `deskId@personaId`: `@` is in no id a room mints, so no teammate's own
+/// inbox can share the file.
 pub fn inbox_path(root: &Path, persona_id: &str) -> Option<PathBuf> {
+    if let Some((desk, persona)) = split(persona_id) {
+        return Some(inbox_dir(root).join(format!("{desk}@{persona}.jsonl")));
+    }
     valid_persona_id(persona_id).then(|| inbox_dir(root).join(format!("{persona_id}.jsonl")))
+}
+
+/// Every teammate on a linked desk this desk keeps sent items for, by its
+/// qualified id ([`inbox_path`]), in no particular order.
+pub fn linked_inboxes(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(inbox_dir(root)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (desk, persona) = name.strip_suffix(".jsonl")?.split_once('@')?;
+            let id = qualified(desk, persona);
+            is_linked(&id).then_some(id)
+        })
+        .collect()
+}
+
+/// Every teammate of this desk that has an inbox here, by its id, deleted
+/// ones included, in no particular order: what a linked desk is owed a
+/// receipt for can be in the inbox of a teammate no longer on the roster.
+pub fn local_inboxes(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(inbox_dir(root)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".jsonl")?;
+            valid_persona_id(id).then(|| id.to_string())
+        })
+        .collect()
 }
 
 /// Where each teammate's living open loops are kept, one file per teammate.
@@ -570,6 +639,37 @@ mod tests {
         }
     }
 
+    /// What this desk keeps of the items sent to a teammate on a linked desk
+    /// is one file beside its own teammates' inboxes, under a name none of
+    /// theirs can have, and it is found again by that teammate's id.
+    #[test]
+    fn a_linked_teammates_inbox_is_one_file_no_local_teammate_can_share() {
+        let root = tempfile::tempdir().unwrap();
+        let lou = inbox_path(root.path(), "grizzly-desk/lou").unwrap();
+        assert_eq!(lou.parent(), Some(inbox_dir(root.path()).as_path()));
+        assert_eq!(lou.file_name().unwrap(), "grizzly-desk@lou.jsonl");
+        assert!(!valid_persona_id("grizzly-desk@lou"));
+        for bad in [
+            "grizzly/lou/x",
+            "../lou",
+            "gr.izzly/lou",
+            "/lou",
+            "lou@grizzly",
+        ] {
+            assert_eq!(inbox_path(root.path(), bad), None, "{bad}");
+        }
+        std::fs::create_dir_all(inbox_dir(root.path())).unwrap();
+        for name in [
+            "grizzly-desk@lou.jsonl",
+            "ada.jsonl",
+            "x@..jsonl",
+            "a@b@c.jsonl",
+        ] {
+            std::fs::write(inbox_dir(root.path()).join(name), "").unwrap();
+        }
+        assert_eq!(linked_inboxes(root.path()), ["grizzly-desk/lou"]);
+    }
+
     #[test]
     fn uuid_names_are_unchanged() {
         let id = "89bbac55-e7ac-4409-a709-115f33bb12f0";
@@ -628,5 +728,39 @@ mod tests {
         assert_eq!(encode_file_component("CON"), "%43ON");
         assert_eq!(encode_file_component("com1.txt"), "%63om1.txt");
         assert_eq!(encode_file_component("console"), "console");
+    }
+
+    /// Shield's fifth pass, V2: a raw name that is already on disk is kept
+    /// for a name made before the encoding, but `.` and `..` always are, so
+    /// they never name the folder itself or the data root above it.
+    #[test]
+    fn dot_names_never_take_the_legacy_raw_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(workspaces_dir(root)).unwrap();
+        std::fs::create_dir_all(avatars_dir(root)).unwrap();
+        std::fs::create_dir_all(transcripts_dir(root)).unwrap();
+        std::fs::create_dir_all(sent_files_dir(root)).unwrap();
+        for id in [".", ".."] {
+            let encoded = encode_file_component(id);
+            assert_eq!(
+                default_workspace(root, id),
+                workspaces_dir(root).join(&encoded)
+            );
+            assert_eq!(avatar_dir(root, id), avatars_dir(root).join(&encoded));
+            assert_eq!(
+                transcript_segments_dir(root, id),
+                transcripts_dir(root).join(&encoded)
+            );
+            if let Some(sent) = sent_file_dir(root, id, "e1") {
+                assert_eq!(sent, sent_files_dir(root).join(&encoded).join("e1"));
+            }
+        }
+        // A plain legacy name on disk still wins.
+        std::fs::create_dir_all(workspaces_dir(root).join("100%")).unwrap();
+        assert_eq!(
+            default_workspace(root, "100%"),
+            workspaces_dir(root).join("100%")
+        );
     }
 }

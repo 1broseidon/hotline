@@ -3,7 +3,18 @@ import type { McpPolicy, PolicyMode, SkillEntry, SkillPolicy } from "../../gener
 import type { McpServer } from "../../mcp";
 import { Picker } from "../../ui/Menu";
 import { wire } from "../../wire";
-import { FoldRow, NESTED, RowText } from "./rows";
+import { RowText } from "./rows";
+
+/** The MCP servers it is given, as Settings' Tools row says them: "all", "none", or the servers ticked by name. */
+export function mcpValue(policy: McpPolicy, servers: McpServer[]): string {
+	const picked = servers.filter((server) => policy.serverIds.includes(server.id)).map((server) => server.name);
+	return policy.mode === "all" ? "all" : policy.mode === "none" ? "none" : picked.length === 0 ? "none picked" : picked.join(", ");
+}
+
+/** The skills it is given, in the same words as the servers'. */
+export function skillValue(policy: SkillPolicy): string {
+	return policy.mode === "all" ? "all" : policy.mode === "none" ? "none" : policy.names.length === 0 ? "none picked" : policy.names.join(", ");
+}
 
 const GRANT_MODES: { id: PolicyMode; name: string; detail: string }[] = [
 	{ id: "none", name: "None", detail: "Default for new teammates" },
@@ -12,9 +23,10 @@ const GRANT_MODES: { id: PolicyMode; name: string; detail: string }[] = [
 ];
 
 /**
- * Which of the app's servers this teammate is given. The row's value is
- * the answer; the fold holds the grant and the ticks. The list is kept
- * when the mode is not `some`, so toggling back does not lose the ticks.
+ * Which of the app's servers this teammate is given: its Tools page's
+ * first group, under the MCP servers label, the grant and then the ticks.
+ * The list is kept when the mode is not `some`, so toggling back does not
+ * lose the ticks.
  */
 export function McpRows({
 	policy,
@@ -27,7 +39,6 @@ export function McpRows({
 	disabled: boolean;
 	onChange(policy: McpPolicy): void;
 }) {
-	const [open, setOpen] = useState(false);
 	const toggle = (id: string) => {
 		const serverIds = policy.serverIds.includes(id)
 			? policy.serverIds.filter((item) => item !== id)
@@ -35,49 +46,42 @@ export function McpRows({
 		onChange({ ...policy, serverIds });
 	};
 
-	const picked = servers.filter((server) => policy.serverIds.includes(server.id)).map((server) => server.name);
-	const value =
-		policy.mode === "all" ? "all" : policy.mode === "none" ? "none" : picked.length === 0 ? "none picked" : picked.join(", ");
-
+	// With no servers in the room there is nothing to choose among: the list says so, and how to add one.
+	if (servers.length === 0)
+		return (
+			<p className="menu-empty">
+				No servers yet
+				<span className="menu-empty-more">Add one in Settings</span>
+			</p>
+		);
 	return (
 		<>
-			<FoldRow title="MCP servers" value={value} open={open} onToggle={() => setOpen((was) => !was)} />
-			{open && (
-				<>
-					<div className={NESTED}>
-						<RowText title="Allowed" />
-						<Picker
-							value={policy.mode}
-							choices={GRANT_MODES}
-							placeholder="Allowed"
-							label="Which MCP servers this teammate gets"
-							disabled={disabled}
-							onChange={(mode) => {
-								if (mode !== policy.mode) onChange({ ...policy, mode: mode as PolicyMode });
-							}}
-						/>
-					</div>
-					{policy.mode === "some" &&
-						(servers.length === 0 ? (
-							<div className={NESTED}>
-								<RowText title="No servers yet" value="add one under Settings → Tools" />
-							</div>
-						) : (
-							servers.map((server) => (
-								<label key={server.id} className={`${NESTED} group-row-choice`}>
-									<input
-										type="checkbox"
-										className="check"
-										checked={policy.serverIds.includes(server.id)}
-										disabled={disabled}
-										onChange={() => toggle(server.id)}
-									/>
-									<RowText title={server.name} />
-								</label>
-							))
-						))}
-				</>
-			)}
+			<div className="group-row">
+				<RowText title="Allowed" />
+				<Picker
+					value={policy.mode}
+					choices={GRANT_MODES}
+					placeholder="Allowed"
+					label="Which MCP servers this teammate gets"
+					disabled={disabled}
+					onChange={(mode) => {
+						if (mode !== policy.mode) onChange({ ...policy, mode: mode as PolicyMode });
+					}}
+				/>
+			</div>
+			{policy.mode === "some" &&
+				servers.map((server) => (
+						<label key={server.id} className="group-row group-row-choice">
+							<input
+								type="checkbox"
+								className="check"
+								checked={policy.serverIds.includes(server.id)}
+								disabled={disabled}
+								onChange={() => toggle(server.id)}
+							/>
+							<RowText title={server.name} />
+						</label>
+					))}
 		</>
 	);
 }
@@ -91,11 +95,10 @@ const SKILL_GRANT_MODES: { id: PolicyMode; name: string; detail: string }[] = [
 /**
  * Which of the offered skills — the gateway's, and the person's own that are
  * switched on under Settings → Skills — this teammate is given, drawn like
- * the MCP rows: the row's value is the answer, the fold holds the grant and
- * the ticks. Under them, what the teammate has of its own: the built-ins
- * every teammate carries and the skills it wrote itself, read from its
- * workspace when the fold opens, so a skill it saved during the last turn is
- * there.
+ * the MCP rows: the grant, then the ticks. Under them, what the teammate has
+ * of its own: the built-ins every teammate carries and the skills it wrote
+ * itself, read from its workspace when the Tools page opens, so a skill it
+ * saved during the last turn is there.
  */
 export function SkillRows({
 	personaId,
@@ -108,11 +111,9 @@ export function SkillRows({
 	disabled: boolean;
 	onChange(policy: SkillPolicy): void;
 }) {
-	const [open, setOpen] = useState(false);
 	const [entries, setEntries] = useState<SkillEntry[]>([]);
 
 	useEffect(() => {
-		if (!open) return;
 		let cancelled = false;
 		void wire
 			.command("skills.list", { personaId })
@@ -123,7 +124,7 @@ export function SkillRows({
 		return () => {
 			cancelled = true;
 		};
-	}, [open, personaId]);
+	}, [personaId]);
 
 	// The gateway's valid entries and the person's own switched on, one per
 	// name: the gateway lists first, and a name it has is its own.
@@ -137,64 +138,57 @@ export function SkillRows({
 		onChange({ ...policy, names });
 	};
 
-	const value =
-		policy.mode === "all" ? "all" : policy.mode === "none" ? "none" : policy.names.length === 0 ? "none picked" : policy.names.join(", ");
-
 	return (
 		<>
-			<FoldRow title="Skills" value={value} open={open} onToggle={() => setOpen((was) => !was)} />
-			{open && (
-				<>
-					<div className={NESTED}>
-						<RowText title="Allowed" />
-						<Picker
-							value={policy.mode}
-							choices={SKILL_GRANT_MODES}
-							placeholder="Allowed"
-							label="Which available skills this teammate may use"
-							disabled={disabled}
-							onChange={(mode) => {
-								if (mode !== policy.mode) onChange({ ...policy, mode: mode as PolicyMode });
-							}}
-						/>
-					</div>
-					{policy.mode === "some" &&
-						(offered.length === 0 ? (
-							<div className={NESTED}>
-								<RowText title="No skills available yet" value="switch one on under Settings → Skills" />
-							</div>
-						) : (
-							offered.map((entry) => (
-								<label key={entry.name} className={`${NESTED} group-row-choice`}>
-									<input
-										type="checkbox"
-										className="check"
-										checked={policy.names.includes(entry.name)}
-										disabled={disabled}
-										onChange={() => toggle(entry.name)}
-									/>
-									<RowText title={entry.name} />
-								</label>
-							))
-						))}
-					{own.map((entry) => (
-						<div key={entry.name} className={NESTED}>
-							<span className="group-row-text">
-								<span className="group-row-title">
-									Its own<span className="text-ink-3"> · {entry.name}</span>
-								</span>
-								<span className={`group-row-detail${entry.invalid !== undefined ? " text-danger" : ""}`} style={{ whiteSpace: "normal" }}>
-									{entry.invalid ?? entry.description}
-								</span>
-							</span>
-						</div>
-					))}
-					{computer !== undefined && (
-						<div className={NESTED}>
-							<RowText title="Its computer" value={`${computer.name}, release ${computer.version ?? "unknown"}`} />
-						</div>
-					)}
-				</>
+			<div className="group-row">
+				<RowText title="Allowed" />
+				<Picker
+					value={policy.mode}
+					choices={SKILL_GRANT_MODES}
+					placeholder="Allowed"
+					label="Which available skills this teammate may use"
+					disabled={disabled}
+					onChange={(mode) => {
+						if (mode !== policy.mode) onChange({ ...policy, mode: mode as PolicyMode });
+					}}
+				/>
+			</div>
+			{policy.mode === "some" &&
+				(offered.length === 0 ? (
+					<p className="menu-empty">
+						No skills available yet
+						<span className="menu-empty-more">Switch one on in Settings</span>
+					</p>
+				) : (
+					offered.map((entry) => (
+						<label key={entry.name} className="group-row group-row-choice">
+							<input
+								type="checkbox"
+								className="check"
+								checked={policy.names.includes(entry.name)}
+								disabled={disabled}
+								onChange={() => toggle(entry.name)}
+							/>
+							<RowText title={entry.name} />
+						</label>
+					))
+				))}
+			{own.map((entry) => (
+				<div key={entry.name} className="group-row">
+					<span className="group-row-text">
+						<span className="group-row-title">
+							Its own<span className="text-ink-3"> · {entry.name}</span>
+						</span>
+						<span className={`group-row-detail${entry.invalid !== undefined ? " text-danger" : ""}`} style={{ whiteSpace: "normal" }}>
+							{entry.invalid ?? entry.description}
+						</span>
+					</span>
+				</div>
+			))}
+			{computer !== undefined && (
+				<div className="group-row">
+					<RowText title="Its computer" value={`${computer.name}, release ${computer.version ?? "unknown"}`} />
+				</div>
 			)}
 		</>
 	);

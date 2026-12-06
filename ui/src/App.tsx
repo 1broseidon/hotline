@@ -22,11 +22,12 @@ import { closeCall, startCall, useCall, useCallSnapshot, useVoiceSupport } from 
 import { WindowEdges } from "./ui/WindowEdges";
 import { MenuKey, MenuPane, MENU_ID } from "./components/MenuPane";
 import { conversationLine, NamePill } from "./components/NamePill";
-import { loadMenuOpen, type MenuPage, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
+import { loadMenuOpen, type MenuPage, onSettingsFirst, pageBack, saveMenuOpen, threadKey, useSlimWindow } from "./menu";
 import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
 import { LeadPrompt } from "./components/LeadPrompt";
+import { DeskBand, PairAgain } from "./components/DeskBand";
 import { confirmRemove, listenToastClicks, platform, setBadge, watchWindowShape } from "./native";
 import { watchLooking } from "./looking";
 import { noticeRoster, setWindowTitle, toastTarget } from "./notify";
@@ -315,18 +316,18 @@ export function App() {
 		},
 		[setPane, setPage, showMenu],
 	);
-	/* The teammate's Settings page, or its schedules on it; the chord closes it again. */
+	/* The teammate's Settings page, or its Schedules page; the chord closes the first page again, and from a page under it goes to the first. */
 	const toggleSettings = useCallback(
 		(schedules = false) => {
 			if (selectedId === null) return;
-			if (page?.kind === "settings" && !schedules && menuShownRef.current) setPage(null);
-			else openPage({ kind: "settings", ...(schedules ? { schedules } : {}) });
+			if (onSettingsFirst(page) && !schedules && menuShownRef.current) setPage(null);
+			else openPage(schedules ? { kind: "settings", section: "schedules" } : { kind: "settings" });
 		},
 		[selectedId, page, setPage, openPage],
 	);
-	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is. */
+	/* The name pill: the teammate's Settings page in the menu, opening the menu on it, or switching to it from where the menu is, a page under Settings included. */
 	const openSettingsPage = useCallback(() => {
-		if (page?.kind !== "settings") openPage({ kind: "settings" });
+		if (!onSettingsFirst(page)) openPage({ kind: "settings" });
 		else showMenu(true);
 	}, [page, openPage, showMenu]);
 	/* A pick in a menu lying over the conversation puts the menu away, so what was picked is seen. */
@@ -671,6 +672,7 @@ export function App() {
 						onSection={setSettingsSection}
 						onBack={closePane}
 						onDesk={(deskId) => openOnDesk(deskId, { pane: "settings", section: settingsSection })}
+						onAddDesk={() => togglePane("add-desk")}
 						width={settingsWidth}
 					/>
 				</Suspense>
@@ -710,7 +712,8 @@ export function App() {
 			{!narrow && railShown && <RailEdge size={railSize} onSize={setRailSize} />}
 
 			<main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col gap-0">
-				<DeskBand onAddDesk={() => togglePane("add-desk")} />
+				<PairAgain.Provider value={() => togglePane("add-desk")}>
+				<DeskBand place="pane" />
 				{rosterLoaded && (
 					<LeadPrompt deskId={desk?.id ?? ""} roster={roster} deskCalling={deskCalling} onLead={(id) => void leadTeammate(id, true)} />
 				)}
@@ -730,7 +733,7 @@ export function App() {
 							section={settingsSection}
 							onSection={setSettingsSection}
 							onAddDesk={() => togglePane("add-desk")}
-							team={roster.map((entry) => entry.persona)}
+							team={roster.map((entry) => ({ ...entry.persona, ...(entry.always !== undefined ? { always: entry.always } : {}) }))}
 							onOpenTeammate={(personaId) => {
 								closePane();
 								select(personaId);
@@ -862,6 +865,7 @@ export function App() {
 				</div>
 				</OpenFull.Provider>
 				</Speakers.Provider>
+				</PairAgain.Provider>
 			</main>
 			</div>
 			)}
@@ -871,31 +875,3 @@ export function App() {
 
 
 
-/**
- * A band over the active desk when it is a remote one that is not there:
- * unreachable (the bridge keeps trying; what shows is what it last said),
- * or no longer paired (the server revoked this computer). Nothing for a
- * local desk or a remote one that is open.
- */
-function DeskBand({ onAddDesk }: { onAddDesk(): void }) {
-	const desk = useActiveDesk();
-	if (desk === null || desk.kind !== "remote" || desk.state === undefined || desk.state === "open") return null;
-	const revoked = desk.state === "revoked";
-	return (
-		<p role="status" className="flex shrink-0 items-center gap-2 rounded-md bg-raised px-4 py-1.5 text-sm text-ink">
-			<span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${revoked ? "" : "beat"}`} style={{ background: "var(--warn)" }} />
-			<span className="min-w-0 flex-1">
-				{revoked
-					? `${desk.name} no longer recognises this computer. Pair it again to reach it.`
-					: desk.state === "connecting"
-						? `Connecting to ${desk.name}…`
-						: `Can't reach ${desk.name}${desk.error ? ` (${desk.error})` : ""}. Hotline keeps trying; what you see is what it last said.`}
-			</span>
-			{revoked && (
-				<button type="button" className="control btn btn-sm" onClick={onAddDesk}>
-					Pair again
-				</button>
-			)}
-		</p>
-	);
-}

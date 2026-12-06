@@ -143,7 +143,7 @@ const TEXT_ONSET_PREROLL_MS = 500;
 /** A voice front hears 16 kHz PCM, sent in 40 ms frames as it is spoken. */
 const FRONT_FRAME_SAMPLES = WAV_RATE / 25;
 
-const FRONT_GONE = "Live voice disconnected and could not reconnect.";
+const FRONT_GONE = "The realtime voice disconnected and could not reconnect.";
 
 type Names = (personaId: string) => string | undefined;
 
@@ -315,6 +315,21 @@ export class Call {
 	private frontResampler: PcmResampler | null = null;
 	private frontSamples: number[] = [];
 
+	/**
+	 * The desk ends this call's turns (`endpoint` on `voice.call_start`): the
+	 * window sends what it hears, the microphone (`voice.listen`) or this
+	 * Mac's words and meter (`voice.partial`), and the desk says where each
+	 * turn starts and commits. An older desk leaves it false, and the window
+	 * ends turns itself as before.
+	 */
+	private deskEnds = false;
+	private listenIndex = 0;
+	private listenResampler: PcmResampler | null = null;
+	private listenSamples: number[] = [];
+	/** The voice as last reported to the desk, and when it last changed. */
+	private reportedVoice = false;
+	private voiceChangedAt = 0;
+
 	constructor(
 		private readonly transport: CallTransport = wireTransport,
 		private readonly names: Names = () => undefined,
@@ -416,7 +431,9 @@ export class Call {
 				...(this.target !== undefined ? { personaId: this.target.personaId, ...(this.target.thread !== undefined ? { thread: this.target.thread } : {}) } : {}),
 				...(this.textInput ? { inputMode: "text" } : {}),
 				...(this.front !== null ? { mode: "front", inputRate: WAV_RATE } : this.options.turnByTurn ? { mode: "pipeline" } : {}),
-			}) as { input?: string[]; personaId?: string; front?: VoiceFront } | null;
+				// The language the person speaks: only English words are judged finished early.
+				...(this.front === null ? { endpoint: true, ...this.spokenLocale() } : {}),
+			}) as { input?: string[]; personaId?: string; front?: VoiceFront; endpoint?: boolean } | null;
 			this.started = true;
 			if (this.target !== undefined && response?.personaId !== this.target.personaId) {
 				throw new Error("The desk did not connect the call to the chosen teammate.");
@@ -425,9 +442,10 @@ export class Call {
 				throw new Error("The desk did not accept on-device transcription. Update it and call again.");
 			}
 			this.pcm = !this.textInput && response?.input?.includes("audio/pcm") === true;
+			this.deskEnds = this.front === null && response?.endpoint === true;
 			// A live call is never accepted as Turn by turn, even from an older desk.
 			if (this.front !== null && response?.front?.inputRate !== WAV_RATE) {
-				throw new Error("The desk could not start live voice.");
+				throw new Error("The desk could not start the realtime voice.");
 			}
 			this.front = response?.front !== undefined && response.front.inputRate === WAV_RATE ? response.front : null;
 		} catch (error) {
@@ -664,6 +682,9 @@ export class Call {
 				// The front heard the person over itself: what is still queued goes, and the desk learns how much was heard.
 				if (this.front !== null && this.audio.playing && !this.frontMuted) this.bargeFront();
 				return;
+			case "endpoint":
+				if (this.deskEnds) this.endpointed(event.seq, event.kind, event.silenceMs);
+				return;
 			case "frontEnded":
 				if (this.front === null) return;
 				this.set({ turnByTurnOffered: true });
@@ -778,6 +799,7 @@ export class Call {
 		this.rate = rate;
 		const level = rms(block);
 		this.level = level;
+		if (this.deskEnds) return this.listenForDesk(block, rate);
 		if (this.input !== null) {
 			if (this.input.push(block)) { this.send(); return; }
 			if (this.ended) return;
@@ -959,7 +981,8 @@ export class Call {
 				if (now < this.quietUntil) return;
 				const level = levelFromDb(rawEquivalentDb(event.levelDb));
 				this.level = level;
-				const silenceMs = silenceAfter(this.spoken(this.textPart), this.textLocale);
+				// A desk that ends turns times the pause itself: the meter only says when the voice is on.
+				const silenceMs = this.deskEnds ? Number.POSITIVE_INFINITY : silenceAfter(this.spoken(this.textPart), this.textLocale);
 				for (const turn of this.detector.push(level, now, silenceMs)) {
 					if (this.wordless.turn(turn)) return this.unheard();
 					switch (turn.kind) {
@@ -981,10 +1004,13 @@ export class Call {
 							this.listen();
 							return;
 						case "end":
+							// The desk ends its turns at its own longest.
+							if (this.deskEnds) break;
 							void this.sendText(turn.silenceMs);
 							return;
 					}
 				}
+				if (this.deskEnds && this.heard && this.detector.voiced !== this.reportedVoice) this.reportWords();
 				return;
 			}
 			case "partial":
@@ -997,6 +1023,7 @@ export class Call {
 				}
 				this.textPart = text;
 				this.showDraft();
+				if (this.deskEnds && this.heard) this.reportWords();
 				return;
 			}
 			case "error":
@@ -1071,6 +1098,98 @@ export class Call {
 		this.transport
 			.command("voice.text", { callId: this.id, seq, text, ...(silenceMs !== undefined ? { silenceMs } : {}) })
 			.then(() => this.delivered(), (error: unknown) => this.refused(error));
+	}
+
+	// ------------------------------------------------------------- a desk that ends turns
+
+	/**
+	 * The microphone, all of it while the call listens, as 16 kHz PCM in
+	 * 40 ms pieces: the desk hears where the turn starts and ends. A piece
+	 * the desk refuses is lost audio, as a front's is; what it says is shown.
+	 */
+	private listenForDesk(block: Float32Array, rate: number): void {
+		if (this.listenResampler === null || this.rate !== rate) {
+			this.listenResampler = new PcmResampler(rate);
+			this.listenSamples = [];
+		}
+		for (const sample of this.listenResampler.push(block)) this.listenSamples.push(sample);
+		while (this.listenSamples.length >= FRONT_FRAME_SAMPLES) {
+			const frame = this.listenSamples.splice(0, FRONT_FRAME_SAMPLES);
+			const bytes = new Uint8Array(frame.length * 2);
+			const view = new DataView(bytes.buffer);
+			for (const [i, sample] of frame.entries()) view.setInt16(i * 2, sample, true);
+			void this.transport
+				.command("voice.listen", { callId: this.id, index: this.listenIndex++, data: toBase64(bytes) })
+				.then(() => this.delivered(), (error: unknown) => this.listenRefused(error));
+		}
+	}
+
+	/** This Mac's recognizer's language on a text call, else the window's own. */
+	private spokenLocale(): { locale?: string } {
+		const locale = this.textLocale !== "" ? this.textLocale : (globalThis.navigator?.language ?? "");
+		return locale !== "" ? { locale } : {};
+	}
+
+	private listenRefused(error: unknown): void {
+		if (this.ended || this.held) return;
+		const trouble = error instanceof Error ? error.message : String(error);
+		if (this.snapshot.trouble !== trouble) this.set({ trouble });
+	}
+
+	/** This Mac's words for the turn so far, and whether the voice is on, for the desk to judge. */
+	private reportWords(): void {
+		const speaking = this.detector.voiced;
+		const at = this.now();
+		if (speaking !== this.reportedVoice) {
+			this.reportedVoice = speaking;
+			this.voiceChangedAt = speaking ? at : this.detector.lastVoiceAt;
+		}
+		void this.transport
+			.command("voice.partial", {
+				callId: this.id,
+				seq: this.seq + 1,
+				text: this.spoken(this.textPart),
+				speaking,
+				at: Math.round(at),
+				voiceAt: Math.round(Math.min(this.voiceChangedAt, at)),
+				...(this.textLocale !== "" ? { locale: this.textLocale } : {}),
+			})
+			.catch(() => {});
+	}
+
+	/** Where the desk says the person's turn `seq` stands. */
+	private endpointed(seq: number, kind: "start" | "commit" | "dropped", silenceMs: number | undefined): void {
+		const phase = this.snapshot.phase;
+		if (phase !== "listening" && phase !== "hearing") return;
+		switch (kind) {
+			case "start":
+				this.heard = true;
+				this.set({ phase: "hearing" });
+				return;
+			case "commit": {
+				if (silenceMs !== undefined) this.note(`the desk ended turn ${seq} after ${silenceMs} ms of quiet`);
+				this.reportedVoice = false;
+				// This Mac's drafts trail the voice: the desk waits for the recognizer's finished words.
+				if (this.textInput) {
+					void this.sendText(silenceMs);
+					return;
+				}
+				this.cutIn();
+				this.seq = Math.max(this.seq, seq);
+				this.endpoint = { at: this.now(), seq };
+				this.heard = false;
+				this.set({ phase: "thinking" });
+				this.settle();
+				return;
+			}
+			case "dropped":
+				// Only noise: nothing went to the desk, and what it said meanwhile is said now.
+				this.cancelInput();
+				this.reportedVoice = false;
+				this.set({ phase: "thinking" });
+				if (!this.playDeferred()) this.settle();
+				return;
+		}
 	}
 
 	// ------------------------------------------------------------- talking over a reply

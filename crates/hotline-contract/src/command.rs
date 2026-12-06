@@ -46,6 +46,18 @@ pub enum Command {
         /// 16000 or 24000. Omitted, the front's own rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_rate: Option<u32>,
+        /// Turn by turn: the desk decides where the person's turns end, and
+        /// the client sends what it hears with `voice.listen` (audio) or
+        /// `voice.partial` (its own words) instead of finished turns. The
+        /// answer's `endpoint` says whether the desk took it; an older desk
+        /// ignores this and the client ends turns itself, as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<bool>,
+        /// The language the person speaks, as a BCP 47 tag ("en-US"): on a
+        /// call the desk ends turns on, only English words are judged
+        /// finished early. Omitted, the desk judges by the words themselves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
     },
     /// One finalized on-device transcript; partial recognition is never submitted.
     #[serde(rename = "voice.text")]
@@ -72,6 +84,37 @@ pub enum Command {
         /// the desk's turn timing line. Older clients omit it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         silence_ms: Option<u32>,
+    },
+    /// A call the desk ends turns on (`endpoint`), hearing audio: the
+    /// microphone, all of it while the call listens, as PCM16 mono at 16 kHz
+    /// in pieces of at most 32 KiB, `index` rising by one per piece from 0.
+    /// The desk says where turns start and end (`endpoint` events). A piece
+    /// sent while the call is not listening is not heard.
+    #[serde(rename = "voice.listen")]
+    VoiceListen {
+        call_id: String,
+        index: u32,
+        data: String,
+    },
+    /// A call the desk ends turns on (`endpoint`), with the client's own
+    /// recognizer: the draft of turn `seq` so far, whole, and whether the
+    /// person's voice is on by the client's meter. Sent whenever either
+    /// changes. `at` is now and `voiceAt` when the voice last changed (when
+    /// it began if `speaking`, else when it was last heard), both in
+    /// milliseconds on one monotonic clock of the client's. `locale` is the
+    /// language the recognizer hears in: only English gets the shorter pause
+    /// after words that sound finished. The desk commits the turn with the
+    /// latest draft; the client sends no `voice.text`.
+    #[serde(rename = "voice.partial")]
+    VoicePartial {
+        call_id: String,
+        seq: u32,
+        text: String,
+        speaking: bool,
+        at: u64,
+        voice_at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locale: Option<String>,
     },
     /// Front call: microphone PCM16 mono at the negotiated input rate, at most
     /// 32 KiB, sequence increasing. A desk that is behind refuses the frame;
@@ -207,17 +250,50 @@ pub enum Command {
     /// it hears. Messages waiting for it fail with a sentence.
     #[serde(rename = "desks.unlink")]
     DesksUnlink { desk_id: String },
+    /// Turns this desk's side of "Allow cross-desk communications" with a
+    /// linked desk off or on again. Off sends that desk nothing and takes
+    /// nothing from it: each item is refused at the door, their cards come
+    /// down, what is held for them and every Always is kept, and what this
+    /// desk had not yet delivered there closes. On again, they apply, and
+    /// this desk asks the other to turn its side on too, unless `quiet`:
+    /// the window that sets both sides itself asks nobody.
+    #[serde(rename = "desks.take_messages")]
+    DesksTakeMessages {
+        desk_id: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        quiet: bool,
+    },
+    /// The person's answer to a linked desk's ask to turn this side of
+    /// "Allow cross-desk communications" on: Allow turns it on, Deny keeps
+    /// it off and that desk is not asked again for a day. Owner or local
+    /// desk seat only.
+    #[serde(rename = "desks.answer_comms")]
+    DesksAnswerComms { desk_id: String, allow: bool },
+    /// Names a linked desk here: the rail, the cards and every sentence on
+    /// this desk say `name` for it from then on. An empty name gives it back
+    /// its own, cut to a short form. Answers the link as `desks.links`
+    /// lists it.
+    #[serde(rename = "desks.rename")]
+    DesksRename { desk_id: String, name: String },
     /// Federation: a linked desk's teammates, as it publishes them. Only a
     /// linked desk's seat sends the `federation.*` commands, and they are
     /// all it may send. The first one on a channel is its hello: `features`
     /// says what of the link's traffic the sending desk takes (`asides`),
     /// and a desk older than features sends none.
+    /// `comms` is the sending desk's side of "Allow cross-desk
+    /// communications" (`features` has `comms`); a desk older than the switch
+    /// sends none, and an older desk reading it leaves it out.
     #[serde(rename = "federation.roster")]
     FederationRoster {
         teammates: Vec<LinkedTeammate>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<String>>", optional)]
         features: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        comms: Option<LinkSide>,
     },
     /// Federation: a message for one of this desk's teammates, or the answer
     /// to one of theirs, for the exchange queue.
@@ -226,6 +302,13 @@ pub enum Command {
     /// Federation: the other desk ended the link.
     #[serde(rename = "federation.unlink")]
     FederationUnlink {},
+    /// Federation: the other desk's person turned its side of "Allow cross
+    /// desk communications" on and asks this desk's to be turned on too. It
+    /// carries nothing: the asker is the desk the channel proved. The one
+    /// frame a desk whose side is off still takes (`docs/security.md`,
+    /// Allow cross-desk communications). Answered with a `CommsAnswer`.
+    #[serde(rename = "federation.ask_comms")]
+    FederationAskComms {},
     /// A paired phone supplies a stable operation id; retries never run twice.
     /// `replyTo` is the id of the message this one answers, as on
     /// `session.prompt`. `thread` says it in one of the teammate's work
@@ -393,6 +476,11 @@ pub enum Command {
     },
     #[serde(rename = "persona.delete")]
     PersonaDelete { id: String },
+    /// Takes the person's Always for `from` to hand `to` work away, on every
+    /// agent it covered: the next request asks again. The person's own
+    /// seats only; a companion phone is refused.
+    #[serde(rename = "collaboration.revoke")]
+    CollaborationRevoke { from: String, to: String },
     /// Pins a teammate to the top of the desk at `slot` (0-based), or unpins
     /// it when `slot` is absent. Pinning shifts the pins at and after the slot
     /// along, moving an already pinned teammate reorders, and a fourth pin is
@@ -763,10 +851,24 @@ pub enum Command {
     },
     #[serde(rename = "chapter.list")]
     ChapterList { persona_id: String },
-    /// Copies an existing Hotline data directory into this room. The source is
-    /// never written.
-    #[serde(rename = "room.import")]
-    RoomImport { from: String },
+    /// Writes a backup of this desk to `path`, a file on the desk's own disk
+    /// whose name ends in `.hotlinebackup`, replacing a file already there.
+    /// The desk's own seat alone: secrets, pairings, links and the desk's
+    /// identity are never in it (`docs/backup.md`).
+    #[serde(rename = "backup.create")]
+    BackupCreate { path: String },
+    /// Reads and checks the backup at `path` whole, and says what it holds,
+    /// whether this desk made it, and what of this desk a restore could not
+    /// keep. Nothing is written.
+    #[serde(rename = "backup.inspect")]
+    BackupInspect { path: String },
+    /// When this desk last made a backup, and its last restore.
+    #[serde(rename = "backup.status")]
+    BackupStatus {},
+    /// Lets the teammates a restored file brought work: what they bring may
+    /// start turns by itself again. The desk's own seat alone.
+    #[serde(rename = "backup.release")]
+    BackupRelease {},
     /// Closes the teammate's open chapter now, and answers with the chapter it
     /// closed — its title and its note, which the summariser has written by
     /// the time this returns.

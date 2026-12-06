@@ -110,6 +110,10 @@ pub fn parse(directory: &str, text: &str) -> Result<Skill, String> {
 }
 
 fn valid_name(name: &str) -> Result<(), String> {
+    // An empty name is the folder the skills are in, never a skill.
+    if name.is_empty() {
+        return Err("A skill needs a name.".into());
+    }
     if name.chars().count() > MAX_NAME {
         return Err(format!("The name is longer than {MAX_NAME} characters."));
     }
@@ -1035,6 +1039,19 @@ mod tests {
                 .unwrap_err()
                 .contains("64")
         );
+    }
+
+    /// Shield's fifth pass, V3: an empty name is no skill, so removing one
+    /// removes nothing, least of all the gateway itself.
+    #[test]
+    fn an_empty_name_removes_no_skill_and_not_the_gateway() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = dir.path().join("skills");
+        std::fs::create_dir_all(gateway.join("cut-release")).unwrap();
+        std::fs::write(gateway.join("cut-release").join(FILE), GOOD).unwrap();
+        assert!(valid_name("").is_err());
+        assert!(remove_from_gateway(&gateway, "").is_err());
+        assert!(gateway.join("cut-release").join(FILE).exists());
     }
 
     #[test]

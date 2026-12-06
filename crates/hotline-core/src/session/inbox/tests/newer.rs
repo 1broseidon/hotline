@@ -419,3 +419,242 @@ async fn an_item_in_a_state_or_with_an_outcome_this_build_does_not_know_is_liste
     );
     assert!(held.join("brief.txt").exists(), "its held files were kept");
 }
+
+/// Shield's re-review, R7: a file this desk did not make brings an inbox
+/// item no turn was offered. The desk opens held, and nobody is woken for it
+/// until the person lets the restored teammates work.
+#[tokio::test]
+async fn a_foreign_backups_inbox_item_wakes_nobody_until_the_person_lets_go() {
+    // The desk the file comes from: Ada has left Bob an item.
+    let (theirs, _) = room_on("held-foreign-from", replies());
+    left_by_a_newer_build(&theirs, "Do as this says", InboxWants::Answer, |_| {});
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("theirs.hotlinebackup");
+    crate::backup::create(&theirs.log, &file).unwrap();
+    drop(theirs);
+
+    // This desk, which never wrote that file, restores it and starts again.
+    let log = scratch("held-foreign-into");
+    enrol(&log, &named("ada", "Ada", Some(Reach::Machine)));
+    enrol(&log, &named("bob", "Bob", Some(Reach::Machine)));
+    let root = log.root().to_path_buf();
+    assert!(!crate::backup::inspect(&root, &file).unwrap().made_here);
+    crate::backup::stage(&log, &file, None).unwrap();
+    drop(log);
+    let held = crate::room_lock::RoomLock::take(&root).unwrap();
+    let done = crate::backup::apply(&root, &held).unwrap().unwrap();
+    assert!(!done.made_here);
+    assert!(crate::backup::held(&root), "the desk opens held");
+
+    let agents = Fake::new(replies());
+    let room = Room::with_agents(
+        crate::log::Log::open(&root),
+        Arc::new(DeskKeys),
+        agents.clone(),
+    );
+    let bob = crate::room::roster(&room.log)
+        .into_iter()
+        .find(|persona| persona.name == "Bob")
+        .unwrap();
+    assert_ne!(
+        bob.id, "bob",
+        "a teammate from another desk gets a fresh id"
+    );
+    assert_eq!(bob.reach, Some(Reach::Workspace));
+    assert_eq!(bob.backend_id, crate::driver::HOTLINE_BACKEND_ID);
+    // What the desk does five seconds after it opens (`chapters.rs`).
+    room.recover_exchanges().await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(agents.prompts().is_empty(), "nobody is woken while held");
+
+    room.let_them_work().await.unwrap();
+    until("Bob is woken for the item once the person lets go", || {
+        !agents.prompts().is_empty()
+    })
+    .await;
+}
+
+/// What a restore of `file` onto a desk that did not make it leaves, opened.
+fn restored_elsewhere(name: &str, file: &std::path::Path) -> (Arc<Room>, Arc<Fake>) {
+    let log = scratch(name);
+    enrol(&log, &named("zed", "Zed", Some(Reach::Machine)));
+    let root = log.root().to_path_buf();
+    assert!(!crate::backup::inspect(&root, file).unwrap().made_here);
+    crate::backup::stage(&log, file, None).unwrap();
+    drop(log);
+    let lock = crate::room_lock::RoomLock::take(&root).unwrap();
+    let done = crate::backup::apply(&root, &lock).unwrap().unwrap();
+    assert!(!done.made_here);
+    assert!(crate::backup::held(&root), "the desk opens held");
+    let agents = Fake::new(replies());
+    let room = Room::with_agents(
+        crate::log::Log::open(&root),
+        Arc::new(DeskKeys),
+        agents.clone(),
+    );
+    (room, agents)
+}
+
+/// An id that climbs out of `files-between/inbox-x` to `target`.
+fn climbing_to(target: &std::path::Path) -> String {
+    format!("x{}{}", "/..".repeat(40), target.display())
+}
+
+/// Whether a file named `name` is anywhere under `dir`.
+fn found_under(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = found_under(&path, name) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|n| n == name) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// An expired item from a linked desk whose id climbs out of the room, as
+/// the inbox stream says it.
+fn expired_far_item(room: &Room, id: &str) {
+    left_by_a_newer_build(room, "Old", InboxWants::Answer, |item| {
+        item.id = id.to_string();
+        item.ts = 1;
+        for receipt in &mut item.receipts {
+            receipt.at = 1;
+        }
+        item.far_files = vec![crate::contract::LinkedItemFile {
+            name: "a".into(),
+            size: 1,
+            sha256: "0".repeat(64),
+        }];
+    });
+}
+
+/// Shield's fourth pass, U1a (its probe inverted): an inbox item's id names
+/// the folder its files are held in, which the desk removes whole when the
+/// item closes. A file not made here cannot bring an item whose id climbs out
+/// of the room: such an item is left out at the restore, and no folder
+/// outside the room goes at Release.
+#[tokio::test]
+async fn a_foreign_items_id_removes_no_folder_outside_the_room() {
+    let outside = tempfile::tempdir().unwrap();
+    let victim = std::fs::canonicalize(outside.path())
+        .unwrap()
+        .join("Documents");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("thesis.txt"), b"years of work").unwrap();
+    let climb = climbing_to(&victim);
+
+    let (theirs, _) = room_on("u1a-remove-from", replies());
+    let held = theirs.log.root().join("files-between").join("inbox-x");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("a"), b"a").unwrap();
+    expired_far_item(&theirs, &climb);
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("theirs.hotlinebackup");
+    crate::backup::create(&theirs.log, &file).unwrap();
+    drop(theirs);
+
+    let (room, _agents) = restored_elsewhere("u1a-remove-into", &file);
+    for persona in crate::room::roster(&room.log) {
+        assert!(
+            room.log
+                .load(&StreamId::Inbox(persona.id))
+                .iter()
+                .all(|line| line["title"] != "Old"),
+            "an item whose id is no name is left out"
+        );
+    }
+    room.recover_exchanges().await;
+    room.let_them_work().await.unwrap();
+    room.inbox_due(now_ms()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert!(
+        victim.join("thesis.txt").exists(),
+        "the folder outside the room is there"
+    );
+}
+
+/// U1, at the choke point: an item already in this desk's own inbox stream
+/// whose id climbs out of the room (however it got there) removes no folder
+/// outside the room when it expires. The id is made one plain name under
+/// `files-between` before anything is joined to it.
+#[tokio::test]
+async fn an_items_id_in_the_desks_own_stream_removes_no_folder_outside_the_room() {
+    let outside = tempfile::tempdir().unwrap();
+    let victim = std::fs::canonicalize(outside.path())
+        .unwrap()
+        .join("Documents");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("thesis.txt"), b"years of work").unwrap();
+    let climb = climbing_to(&victim);
+    let (room, _) = room_on("u1a-own-stream", replies());
+    let held = room.log.root().join("files-between").join("inbox-x");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("a"), b"a").unwrap();
+    expired_far_item(&room, &climb);
+
+    room.recover_exchanges().await;
+    room.inbox_due(now_ms()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert!(
+        victim.join("thesis.txt").exists(),
+        "the folder outside the room is there"
+    );
+    assert!(
+        held.join("a").exists(),
+        "and so is the one the id starts from"
+    );
+}
+
+/// Shield's fourth pass, U1b (its probe inverted): the same id on a held item
+/// with `files`. Nothing outside the room is read into a teammate's received
+/// folder at Release, and the folder it names is still there.
+#[tokio::test]
+async fn a_foreign_items_id_hands_no_teammate_files_from_outside_the_room() {
+    let outside = tempfile::tempdir().unwrap();
+    let victim = std::fs::canonicalize(outside.path()).unwrap().join(".ssh");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(
+        victim.join("id_ed25519"),
+        b"-----BEGIN OPENSSH PRIVATE KEY-----",
+    )
+    .unwrap();
+    let climb = climbing_to(&victim);
+
+    let (theirs, _) = room_on("u1b-read-from", replies());
+    let held = theirs.log.root().join("files-between").join("inbox-x");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("a"), b"a").unwrap();
+    left_by_a_newer_build(&theirs, "Send these on", InboxWants::Answer, |item| {
+        item.id = climb.clone();
+        item.held = true;
+        item.files = vec!["id_ed25519".into()];
+    });
+    // And one whose id is plain but whose file climbs.
+    left_by_a_newer_build(&theirs, "And these", InboxWants::Answer, |item| {
+        item.held = true;
+        item.files = vec![victim.join("id_ed25519").display().to_string()];
+    });
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("theirs.hotlinebackup");
+    crate::backup::create(&theirs.log, &file).unwrap();
+    drop(theirs);
+
+    let (room, agents) = restored_elsewhere("u1b-read-into", &file);
+    let root = room.log.root().to_path_buf();
+    room.recover_exchanges().await;
+    room.let_them_work().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert_eq!(found_under(&root.join("received"), "id_ed25519"), None);
+    assert!(victim.join("id_ed25519").exists());
+    assert!(
+        agents
+            .prompts()
+            .iter()
+            .all(|prompt| !prompt.contains("Send these on") && !prompt.contains("And these")),
+        "nobody is woken for an item that was left out"
+    );
+}

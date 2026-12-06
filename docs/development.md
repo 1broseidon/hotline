@@ -129,7 +129,6 @@ crates/hotline-core/src/
   import.rs                  copies an existing Hotline data directory
   import/                    the previous edition's roster and records, read-only
   test_support.rs            what the unit tests of more than one module share
-  bin/hotline-import.rs      the importer as a binary
   bin/hotline-mcp-echo.rs    a one-tool stdio server the MCP harnesses spawn
   bin/hotline-models-sync.rs rewrites models.json from models.dev
 crates/hotline-core/models.json  the model catalogue: a filtered snapshot of models.dev
@@ -158,6 +157,7 @@ make verify     # the headless harnesses, driving the real core over the wire
 make precheck   # what CI's runners would fail, caught here; see Before pushing
 make build      # a release bundle under target/release/bundle (unsigned)
 make icons      # every platform's app icon, and the tray marks, from assets/
+make voice-bench  # a Turn by turn call's latency per stage on local models (crates/hotline-cli/tests/voice_bench/README.md)
 ```
 
 A release is a tag `desktop-vX.Y.Z` whose version matches `Cargo.toml` and
@@ -801,7 +801,7 @@ keep it that way, and never `eprintln!` a key, a token or a request body.
 `hotline serve` logs to its journal.
 
 One desk runs per data directory. Before the room opens, every process
-that writes it — the app, `hotline serve`, `hotline-import` — takes an
+that writes it — the app, `hotline serve`, `hotline restore` — takes an
 exclusive lock on `desk.lock` there (`hotline_support::room_lock`), in every
 build; a file system that cannot lock is an error, not an unguarded room.
 The app also writes, beside it, the loopback port it answers on to
@@ -869,8 +869,8 @@ Each wire type is defined once in Rust, with serde and ts-rs, in
 `crates/hotline-contract`, a file per concern, each re-exported from its
 `lib.rs`. The crate depends on no other Hotline crate, and `hotline-core`
 re-exports it as `contract`, so `hotline_core::contract::X` names every one;
-the types that belong to Remote, linked desks and the importer are
-re-exported again from those modules. `cargo test -p hotline-contract` runs
+the types that belong to Remote and linked desks are re-exported again
+from those modules. `cargo test -p hotline-contract` runs
 the export tests and writes `ui/src/generated/contract.ts`.
 nextest does not run that crate: see [The Rust tests](#the-rust-tests).
 `.cargo/config.toml` points ts-rs at that directory and tells it a 64-bit
@@ -1011,40 +1011,3 @@ long enough: `common::until(what, cond)` in a harness, and
 `test_support::until(what, cond)` in a unit test, each giving up after one
 generous minute with `what` in the failure. A loaded runner only makes them
 slower, so a test asserts what happened and in what order, never how fast.
-
-## hotline-import
-
-```bash
-cargo run -p hotline-core --bin hotline-import -- <from> <to>
-```
-
-Reads the previous edition's layout at `<from>` and writes this tree's
-streams and vault at `<to>`. The source is never written: `store.sqlite`
-is copied (the database and its `-wal`, never the `-shm`) into a private
-temporary directory so SQLite cannot leave sidecars beside a directory it
-must not write, and a copy that does not check out is an error rather
-than a smaller roster. Tapes are copied, secrets are read out of the old
-vault. A teammate already in the roster, a tape that already exists
-here, and a setting already set (a tombstone is not a set setting) are
-left alone, so running it twice is the same as running it once.
-`mcpServers` comes over when the shape is one this tree accepts; an
-entry it cannot read is named on `notes` and the rest of the list still
-lands. A key this Hotline does not have is skipped with a row, not dropped
-in silence.
-
-Success prints a JSON report (`teammates`, `tapes`, `threads`,
-`schedules`, `settings`, `keys`, `skipped`, `notes`) and exits 0. A
-failure prints the error and exits 1. Wrong arguments print
-`usage: hotline-import <from> <to>` and exit 2. The two paths must not
-resolve to the same directory, and `<to>` must not live inside `<from>`.
-
-The same importer is the `room.import` command on the wire. Imported
-teammates keep their working directories under the old data directory's
-`workspaces/`, by design: the workspace is the teammate's project, not
-something the importer copies. Backend ids are mapped onto this tree's
-registry (the previous edition's DEFAULT table — `pi`, `cursor`, `opencode`,
-`gemini`, `claude-acp`, `codex-acp` — already matches the hand-taught
-ids here). An id this build has no harness for is kept as written, and
-the report notes it so the session can refuse that start in a sentence.
-A search index that cannot be written is the same kind of note: the
-index is rebuildable, and the next start will catch up.

@@ -321,3 +321,27 @@ async fn a_source_proposal_is_seen_on_the_phone_and_approved_at_the_desk_only() 
     assert_eq!(added.len(), 1, "the desk's yes adds it");
     assert_eq!(added[0].name, "deploys");
 }
+
+/// On a desk held after restoring a file it did not make, a card past its
+/// time is not expired into a turn; once the person lets the teammates work,
+/// it is, once.
+#[tokio::test]
+async fn a_held_desk_hands_no_expired_card_to_its_teammate_until_let_go() {
+    let (_root, room, _desk, log) = asking_desk();
+    let asked = TeammateTools::new(&room, "ada")
+        .call("request_human", &json!({ "reason": "Sign in to xAI" }))
+        .await
+        .unwrap();
+    let _action_id = asked_id(&asked);
+    crate::backup::hold(log.root(), "theirs.hotlinebackup").unwrap();
+    let later = now_ms() + 2 * 60 * 60_000 + 1;
+    room.expire_stale_asks(later);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(deliveries(&log), 0, "held");
+    room.let_them_work().await.unwrap();
+    room.expire_stale_asks(later);
+    until("Ada is told her request expired, once", || {
+        deliveries(&log) == 1
+    })
+    .await;
+}

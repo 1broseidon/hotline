@@ -31,7 +31,10 @@ export function BackendPicker({
 	labelledBy,
 	onSelect,
 	onProviders,
+	oneLine = false,
 }: {
+	/** On a settings page every detail is one line, cut, its whole words its tooltip. */
+	oneLine?: boolean;
 	backends: BackendChoice[];
 	selected: string;
 	name: string;
@@ -79,7 +82,8 @@ export function BackendPicker({
 		<Choice
 			key={backend.id}
 			backend={backend}
-			detail={backend.id === HOTLINE_AGENT ? <HotlineAgentDetail connected={connected} onProviders={onProviders} /> : (backend.unavailable ?? backend.description)}
+			detail={backend.id === HOTLINE_AGENT ? <HotlineAgentDetail connected={connected} onProviders={onProviders} oneLine={oneLine} /> : (backend.unavailable ?? backend.description)}
+			oneLine={oneLine}
 			off={backend.unavailable !== undefined}
 			name={name}
 			selected={selected}
@@ -98,7 +102,7 @@ export function BackendPicker({
 			{builtIn.length > 0 && <div className="grouped">{builtIn.map(choice)}</div>}
 			{(external.length > 0 || more.length > 0) && (
 				<>
-					<p className="group-title mt-4">Or an agent you already use</p>
+					<p className="group-title mt-4">Agents you already use</p>
 					<div className="grouped">
 						{external.map(choice)}
 						{more.length > 0 && (
@@ -116,7 +120,7 @@ export function BackendPicker({
 						)}
 						{open && more.map(choice)}
 					</div>
-					<p className="group-hint">Hotline starts that agent's own CLI. It signs in, picks its models and runs its tools its own way.</p>
+					<p className="group-hint">Own sign-in, models and tools</p>
 				</>
 			)}
 		</div>
@@ -159,19 +163,18 @@ function useConnectedProviders(): string[] | null {
 	return names;
 }
 
-function HotlineAgentDetail({ connected, onProviders }: { connected: string[] | null; onProviders: (() => void) | undefined }) {
+function HotlineAgentDetail({ connected, onProviders, oneLine }: { connected: string[] | null; onProviders: (() => void) | undefined; oneLine: boolean }) {
 	return (
 		<>
-			<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-				Hotline's own agent. Runs any model from the providers you connect in{" "}
+			<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }}>
+				Any model from{" "}
 				{onProviders === undefined ? (
-					"Settings › Providers"
+					"Providers"
 				) : (
 					<button type="button" className="text-accent-ink hover:underline" onClick={onProviders}>
-						Settings › Providers
+						Providers
 					</button>
 				)}
-				.
 			</span>
 			{connected !== null && (
 				<span className="mt-1.5 flex flex-wrap gap-1">
@@ -198,9 +201,11 @@ function Choice({
 	selected,
 	tabIndex,
 	onSelect,
+	oneLine,
 }: {
 	backend: BackendChoice;
 	detail: ReactNode;
+	oneLine: boolean;
 	off: boolean;
 	name: string;
 	selected: string;
@@ -227,7 +232,7 @@ function Choice({
 			<span className="group-row-text">
 				<span className="group-row-title">{backend.name}</span>
 				{typeof detail === "string" ? (
-					<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+					<span className="group-row-detail" style={oneLine ? undefined : { whiteSpace: "normal" }} title={oneLine ? detail : undefined}>
 						{detail}
 					</span>
 				) : (

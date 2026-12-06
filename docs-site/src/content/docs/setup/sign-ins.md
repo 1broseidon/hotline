@@ -16,6 +16,13 @@ optional two-step code) and variables (a key or token that becomes an
 environment variable on a computer). Nothing stored is shown again, to you or
 to a teammate.
 
+A variable can be **Used with** a service, such as GitHub or OpenAI, or
+**Other** with the host you name. The teammate's programs then see a
+stand-in, and the real key is added only on the way to that service. A plain
+variable, or one used with Other, is readable by the teammate's programs.
+Hotline guesses the service from how a key starts; pick another if it is
+wrong.
+
 Under **Secrets → Logins and passkeys** in the teammate's pane, tick the ones
 it gets. Its browser types a login only on that login's own sites. A
 variable needs a computer's shell.

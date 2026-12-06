@@ -25,6 +25,10 @@ pub struct CallRequest {
     pub input_mode: VoiceInputMode,
     pub mode: VoiceCallMode,
     pub mic_rate: Option<u32>,
+    /// Turn by turn only: the desk ends the person's turns ([`super::listen`]).
+    pub endpoint: bool,
+    /// The language the person speaks, when the client says.
+    pub locale: Option<String>,
 }
 
 pub(super) struct Connection {
@@ -67,6 +71,8 @@ impl Calls {
             input_mode,
             mode: VoiceCallMode::Selected,
             mic_rate: None,
+            endpoint: false,
+            locale: None,
         };
         self.start_call(id, request, room)
     }
@@ -98,6 +104,8 @@ impl Calls {
             input_mode,
             mode,
             mic_rate,
+            endpoint,
+            locale,
         } = request;
         let desk = target.is_none();
         if desk && thread.is_some() {
@@ -142,6 +150,34 @@ impl Calls {
         // else that looks in between finds the older calls ended and this
         // one not in the list yet.
         let _starting = lock(&self.starting);
+        // A front hears for itself; a desk that cannot load its voice
+        // detector says so, and the client ends turns as before. The
+        // detector loads its model, so it is made before the calls are
+        // locked, and only for a call not already made. It is made under
+        // `starting`, which is always taken before `calls` (`is_up` takes
+        // `calls` and lets it go at once), so a second start of the same
+        // call waits for the first to put it in and makes no listener.
+        let listener = (endpoint && !live && !self.is_up(id))
+            .then(|| {
+                let loading = Instant::now();
+                let made = super::listen::Listener::new(
+                    input_mode,
+                    locale.as_deref(),
+                    self.room.speech_root(),
+                );
+                eprintln!(
+                    "[voice] call {id}: the desk ends turns, its listener ready in {}ms",
+                    loading.elapsed().as_millis()
+                );
+                made
+            })
+            .and_then(|listener| {
+                listener
+                    .map_err(|why| {
+                        eprintln!("[voice] call {id}: the desk cannot end turns: {why}");
+                    })
+                    .ok()
+            });
         let mut calls = lock(&self.calls);
         if let Some(call) = calls.iter().find(|call| call.id == id)
             && (call.desk != desk
@@ -191,6 +227,17 @@ impl Calls {
                 .unwrap_or_else(|| hotline_contract::ThreadId::call(id)),
             target.as_deref(),
         );
+        // A local front answers first on a Turn by turn call to a
+        // teammate, when the room set one. Which one is read from the
+        // room's settings and the connected providers, so with `calls` let
+        // go of; it warms on a task of its own once the call is in the list.
+        let local = (realtime.is_none() && !desk && target.is_some())
+            .then(|| super::local_front::configured(self))
+            .flatten()
+            .and_then(super::local_front::LocalFront::new);
+        if local.is_some() {
+            eprintln!("[voice] call {id}: turn by turn with a local front");
+        }
         let mut calls = lock(&self.calls);
         while calls.len() >= 32 {
             calls.pop_front();
@@ -231,6 +278,7 @@ impl Calls {
             utterance_pending: false,
             first_clip_started: None,
             turn_timing: None,
+            endpoint_marks: None,
             waiting_sound: false,
             last_spoken_at: None,
             overrun_nudged: false,
@@ -248,11 +296,30 @@ impl Calls {
             last_llm_spoken: None,
             session_ready: Some(None),
             front: realtime.is_some().then(|| Front::new(mic_rate)),
+            local: local.clone(),
             live_error: None,
             cards: super::cards::Queue::default(),
             caller_speaking: false,
             voiced: Voiced::Silent,
+            listener,
+            last_line: None,
+            teammate_asked: None,
         });
+        // The local front's warm-up looks the call up first, so it starts
+        // once the call is in the list.
+        if let Some(local) = local {
+            let (this, id) = (self.clone(), id.to_string());
+            tokio::spawn(async move { local.warm(&this, &id).await });
+        }
+        if let Some(wake) = calls
+            .iter()
+            .find(|call| call.id == id)
+            .and_then(|call| call.listener.as_ref())
+            .filter(|listener| listener.hears_words())
+            .map(|listener| listener.wake.clone())
+        {
+            tokio::spawn(self.clone().endpoint_timer(id.into(), cancel.clone(), wake));
+        }
         if let Some(realtime) = realtime {
             tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
         } else {
@@ -639,5 +706,6 @@ fn started(
         input_mode,
         input,
         output: call.output.clone(),
+        endpoint: call.listener.is_some(),
     }
 }

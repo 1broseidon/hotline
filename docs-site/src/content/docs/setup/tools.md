@@ -45,7 +45,7 @@ Tools from elsewhere reach a teammate through the
 once, to the room, under **Settings → Tools → MCP servers**, and granted per
 teammate. A server **Runs**:
 
-- **On this computer**: a program Hotline starts and speaks to over stdio.
+- **As a command**: a program the desk starts and speaks to over stdio.
   Give it the command and any **Environment** variables it needs, one
   `NAME=value` per line, kept in the keychain.
 - **At a URL**: a server that speaks streamable HTTP. **Signs in** is one of:
@@ -87,7 +87,7 @@ Agent Skills format other agents read too.
 
 - **Your skills**: the skills in `~/.agents/skills`, the folder other agents
   on this machine read, or a folder you choose with **Change**. Switch each
-  one on to offer it to teammates, or **Offer all**. Edits there reach a
+  one on to offer it to teammates, or **Make all available**. Edits there reach a
   teammate at its next start.
 - **From other folders**: a skill from anywhere else. **Add a skill folder**
   copies it into Hotline's data directory.

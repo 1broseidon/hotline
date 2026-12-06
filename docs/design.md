@@ -159,10 +159,11 @@ there is one writer per stream, one fold, one subscription and one shipping
 mechanism.
 
 Tapes keep today's event shape and file layout (`transcripts/<id>/<epoch>.jsonl`),
-so importing an existing Hotline data directory copies them unchanged. The
-importer reads a data directory the shipping Hotline is still using and never
-writes into it: George runs the old app daily until Phase 1 replaces it, and
-this tree becomes the `hotline` repository when it does.
+so a tape the previous edition wrote reads here unchanged. Its importer, which
+read that edition's data directory, was removed in 0.51 with its Settings page;
+moving a desk is a backup and a restore ([backup.md](backup.md)), which copy
+tapes byte for byte and never carry a secret, a pairing, a link or the desk's
+identity.
 
 The log owns a shared in-memory fold under its writer lock. The room stays
 resident; other streams share a least-recently-read cache of at most 64 streams
@@ -535,15 +536,17 @@ Teammate collaboration uses the same capability boundary. A teammate asks
 another to work without a card when the other has no more access than it
 (the whole machine is more than its own folders): the receiver can do
 nothing the sender could not. Up in access, the person is asked each time,
-by a card in the sender's chat: "Goldie wants Huck to do work", "Huck has
-more access than Goldie. If you allow this, Huck does the work with its own
-access: your whole Mac.", with Allow (this request only), Always (this
-direction, until the recipient's access grows) and Deny. A recipient on
-another agent sets its own access, which Hotline cannot see, so asking one
-raises the card too, unless the sender has the whole machine: "Huck runs on
-Codex, which sets its own access. If you allow this, Huck does the work with
-that access.", and Always for it also ends when it moves to another agent. Always is an
-`allowedSenders` id on the recipient; it survives rename and restart.
+by a card in the sender's chat: "Goldie is asking Huck for work", "Huck has
+more access than Goldie and works with its own access: your whole Mac.",
+with Allow (this request only), Always (this direction, where the recipient
+stands) and Deny. A recipient on another agent sets its own access, which
+Hotline cannot see, so asking one raises the card too, unless the sender
+has the whole machine: "Huck runs on Codex and works with its own access."
+The card is answered from the Needs you line by the message box, in any
+conversation on any desk the window shows, and its own conversation keeps
+one quiet line (task-577). Always is one `collaboration_informed` record for the
+direction, with the recipient's footings it covers; it survives rename and
+restart, and only the person takes it away (below).
 Revocation clears waits and queued work. An authorized reply does not grant
 the reverse direction or any third party. Discovery gives any caller only
 public teammate names and ids.
@@ -1376,8 +1379,8 @@ person read, nothing of it reaches them, and once every item it made is
 closed the sender's next wake there is a turn they read, told to tell them
 the result in its own words. The desk decides when the person hears it; the
 words are the teammate's, since a colleague's reply was written to the
-teammate and pasting it would address the wrong reader. The inbox does not
-cross a link yet.
+teammate and pasting it would address the wrong reader. The inbox crosses a
+link from 0.51 ([Linked desks](#linked-desks)).
 
 One directional collaboration approval covers every item, checked when it is
 sent; an item that wants work needs the informed consent a handoff needed,
@@ -1455,12 +1458,20 @@ policy change narrow reach and still revoke.
 The person's "Always allow" is consent, not a session's authority, so no
 reattach, restart or sign-out ends it (decided 2026-10-30, task-316; before,
 every reattach tombstoned it and the next restart asked again while the
-settings still said Always). Only the recipient's access growing clears it,
-because the work agreed to could then do more than the person agreed to:
-reach to the whole machine, a new workspace, a folder or mount added or made
-writable, a secret given to its computer, its computer turned on, or an MCP
-server granted. Clearing takes the caller off `allowedSenders` as well, and
-the next card names what grew.
+settings still said Always). Since 0.51 (George, 2 Dec 2026: "I feel like I'm
+always reinstating always access") it is keyed by the recipient's footing:
+the agent it runs on, and for Hotline Agent whether Whole machine is on.
+Moving to another footing suspends it, and moving back puts it in force
+again, silently; a new footing asks once, and the card says where it was
+allowed before. Growing access on the same footing (a workspace, a folder or
+mount added or made writable, its computer turned on, a login, a tool server,
+one added to the desk) keeps it: the person is the one making that change,
+so the teammate's settings say there, in one line, who hands it work
+unasked. Only Revoke, deleting either teammate or unlinking the sender's desk
+takes it away. A first-contact card stands until the person answers it, one
+per direction; an item held for it waits up to three days, at most five per
+direction. A desk from 0.50 has its live grants settled as the room opens on
+the footing each recipient stands on; the ones 0.50 cleared stay cleared.
 
 ### The team lead
 
@@ -1522,12 +1533,60 @@ dialled.
 
 A teammate on a linked desk is `deskId/personaId` here and never a persona
 in this roster. `list_teammates` lists it with its desk's name, from the
-roster rows the other desk publishes (exactly what a local row shows), and
-A message to it is refused for now: the inbox does not cross a link, and a
-linked desk's messages and asides are refused here. A shared name is still
-refused with every choice listed, and a local teammate never wins a tie.
-Ending a link withdraws the cards its teammates were waiting on and ends the
-standing grants they held, so a link made again starts from nothing.
+roster rows the other desk publishes (exactly what a local row shows). A
+shared name is still refused with every choice listed, and a local teammate
+never wins a tie.
+
+From 0.51 the inbox crosses a link (George, 2026-12-02, "Yes to all 7"):
+`send` reaches a teammate on a linked desk, and answers, follow-ups and the
+result of taken work come back as items. The rule is the one desk's own: a
+teammate on a linked desk has no access here, so every receiver here is above
+it, and its first item to each receiver raises the first-contact card **on
+the receiver's desk**, answered there and remembered by Always as part A
+remembers it (one yes per sender and receiver, never one per desk). This
+desk can prove which desk sent an item, never which teammate: the desk is
+the key the channel proved, and the teammate is a name that desk published,
+used for a label and a grant lookup and nothing more. A linked item enters
+`send`'s own code as a send from a participant with nothing granted, so the
+caps, the pair's brake, the hourly limit, the held items' rules and the card
+apply because they are the same code; there is no second door.
+
+The sending desk holds the mail. An item for a linked teammate is kept here
+as the sender's own sent item, `waiting` until the other desk answers, then
+`held` there or `in`; it goes the moment both desks are up, and closes as
+expired, with Hotline's notice, three days unsent (never sent in its last
+five minutes). Once held there, the other desk's clock owns it: three days
+after it arrived there it expires, and its receipt closes the copy here; this
+desk closes it only after five days with no word. The relay and any server
+hold nothing. What comes back is a code (`in`, `held`, `refused` with why, and
+later receipts), which this desk words itself. Each link has a switch on each
+desk, "Allow cross-desk communications" (George, 2026-12-04: "It essentially
+disables external comms on the desk it's off on"). Off on a desk, that desk
+sends the other nothing over the link (no item, answer, receipt, request
+result, piece of a file, or roster of its teammates) and takes nothing from
+it: every delivery is refused at the door, its teammates are listed `off`
+and offered to nobody, its cards come down, and what is held and every
+Always stay. What this desk had not yet delivered there closes, saying so,
+so nothing goes unexpectedly when the switch is on again; what already
+crossed waits, and receipts and fetches go once both sides are on. Each
+desk says its side in the roster that opens every channel, so the other
+desk sends it nothing while it is off either. The one thing an off side
+takes is the other desk's ask: turning a side on asks the other desk, whose
+person answers a card there (Allow turns that side on; Deny keeps it off,
+and that desk is not asked again for a day). A window that holds an owner
+seat on both desks sets both sides from one switch and asks nobody. A desk
+held after a restore says no side and keeps its own holds, whatever the
+switch says ([agent-inbox.md](design/agent-inbox.md#across-a-link-051), The
+switch). An item's files are
+named, never carried: the desk it went to fetches them from the sending desk
+a piece at a time once its person lets the item in, holds them to its own
+caps and their hashes, and receives them under names it makes plain itself
+([agent-inbox.md](design/agent-inbox.md#across-a-link-051)). A linked desk's
+request or aside is refused at the door, so nothing from a linked desk waits
+on a card but an inbox item.
+Ending a link closes what is in flight on both sides, withdraws the cards
+its teammates were waiting on and ends the standing grants they held, so a
+link made again starts from nothing.
 
 The window lists every desk's teammates in one rail, with a desk filter
 where it had a switcher. The screen follows the teammate: opening one on

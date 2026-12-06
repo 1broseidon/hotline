@@ -5,14 +5,14 @@ import { installDom } from "./dom";
 
 // Rendering needs the shell's platform and motion preference, not a live desk.
 Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false }) } });
-const { Teammate } = await import("../src/components/Teammate");
+const { SettingsPage } = await import("../src/components/teammate/Pages");
 const { wire } = await import("../src/wire");
 const { replaceDesks } = await import("../src/desks");
 
 const persona: Persona = {
 	id: "ada", name: "Ada", goal: "", backendId: "hotline", cwd: "/work/ada",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 	folders: [{ path: "/private/tmp/notes", writable: false }],
 };
 const session: SessionInfo = {
@@ -64,7 +64,7 @@ afterEach(async () => {
 async function mount(who: Persona, info: SessionInfo) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={who} session={info} jobs={[]} roster={[]} focusSchedules={false} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<SettingsPage section="folders" persona={who} session={info} jobs={[]} roster={[]} />,
 		);
 	});
 }
@@ -74,7 +74,7 @@ describe("a teammate's extra folders", () => {
 		await mount(persona, session);
 		expect(container.textContent).not.toContain("Also let it read");
 		expect(container.textContent).toContain("/private/tmp/notes");
-		expect(container.textContent).toContain("Add folder");
+		expect(container.textContent).toContain("Add a folder");
 		expect(container.textContent).toContain("Its file tools and protected shell reach these too");
 		const canEdit = [...container.querySelectorAll("label")].find((node) => node.textContent === "Can edit")?.querySelector("input");
 		if (!canEdit) throw new Error("No Can edit switch");

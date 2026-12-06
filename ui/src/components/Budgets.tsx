@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useCommitOnLeave } from "../commitOnLeave";
-import type { BudgetKind, CapabilityOptions, SpendingKind } from "../generated/contract";
+import type { BudgetKind, CapabilityOptions, SpendingBudget, SpendingKind } from "../generated/contract";
 import { budgetsPatch, limitText, limitsOf, type Limits } from "../budgets";
-import { Fold, toggled } from "../ui/Fold";
 import { Refusal } from "../ui/Refusal";
 import { parseCap, usd } from "../useFor";
 import { wire } from "../wire";
+import { Group } from "./settings/Group";
+import { SettingsPage } from "./settings/Page";
+import { Footnote, NumberField, OpenRow, Row, Value } from "./settings/Rows";
 
 type Spending = CapabilityOptions["spending"];
 
@@ -22,17 +24,60 @@ const LINES: Record<SpendingKind, string> = {
 	speech: "Speech",
 };
 
-/**
- * What paid use has cost, as three budgets: Chat, Voice and Images, under
- * Use for on Providers. Only a key billed per use counts; a subscription or
- * a model on this computer costs nothing here. Each budget is a fold row,
- * spend and limit, opened to see what it went on and to set its limits.
- * A budget has no limit until one is set, and 0 turns its paid use off.
- */
-export function Budgets({ spending, onChanged }: { spending: Spending; onChanged(): void }) {
-	const [open, setOpen] = useState<BudgetKind | null>(null);
-	const [refusal, setRefusal] = useState<string | null>(null);
+/** What a budget's limits come to, as its row says them at the right. */
+function capWords(budget: SpendingBudget): string {
+	return limitText(budget);
+}
 
+/**
+ * What paid use has cost, as three budgets: Chat, Voice and Images, in
+ * Providers' Use and spending. Only a key billed per use counts; a
+ * subscription or a model on this computer costs nothing here. Each row
+ * says what was spent under its name and its limit at the right, and opens
+ * its page, where the limits are set. A budget has no limit until one is
+ * set, and 0 turns its paid use off.
+ */
+export function BudgetRows({ spending, onOpen }: { spending: Spending; onOpen(kind: BudgetKind): void }) {
+	return (
+		<>
+			{spending.budgets.map((budget) => {
+				const cap = capWords(budget);
+				return (
+					<OpenRow
+						key={budget.kind}
+						title={`${BUDGETS[budget.kind]} budget`}
+						detail={
+							<span className="set-mono">
+								{usd(budget.spentDayUsd)} today · {usd(budget.spentMonthUsd)} this month
+							</span>
+						}
+						tip={`${usd(budget.spentDayUsd)} today · ${usd(budget.spentMonthUsd)} this month`}
+						value={cap}
+						valueMono={cap !== "No limit" && cap !== "Off"}
+						label={`${BUDGETS[budget.kind]} budget: ${cap}`}
+						onOpen={() => onOpen(budget.kind)}
+					/>
+				);
+			})}
+		</>
+	);
+}
+
+/** One budget's page: what it went on, and its two limits. */
+export function BudgetPage({
+	budget,
+	spending,
+	where,
+	onBack,
+	onChanged,
+}: {
+	budget: SpendingBudget;
+	spending: Spending;
+	where: string | undefined;
+	onBack(): void;
+	onChanged(): void;
+}) {
+	const [refusal, setRefusal] = useState<string | null>(null);
 	const write = (kind: BudgetKind, next: Limits) => {
 		setRefusal(null);
 		wire
@@ -40,53 +85,36 @@ export function Budgets({ spending, onChanged }: { spending: Spending; onChanged
 			.then(onChanged)
 			.catch((error: Error) => setRefusal(error.message));
 	};
-
+	const name = BUDGETS[budget.kind];
 	return (
-		<section>
-			<h3 className="group-title">Budgets</h3>
-			<div className="grouped">
-				{spending.budgets.map((budget) => (
-					<Fold
-						key={budget.kind}
-						title={BUDGETS[budget.kind]}
-						value={
-							<span className="instrument">
-								{usd(budget.spentDayUsd)} today · {usd(budget.spentMonthUsd)} this month
-								<span className="text-ink-3"> · {limitText(budget)}</span>
-							</span>
-						}
-						open={open === budget.kind}
-						onToggle={() => setOpen((was) => toggled(was, budget.kind))}
-					>
-						{budget.lines.map((line) => (
-							<div key={line.kind} className="group-row">
-								<span className="group-row-text">
-									<span className="group-row-title">{LINES[line.kind]}</span>
-								</span>
-								<span className="instrument shrink-0 text-ink-3">
-									{usd(line.dayUsd)} today · {usd(line.monthUsd)} this month
-								</span>
-							</div>
-						))}
-						<div className="group-row">
-							<span className="group-row-text">
-								<span className="group-row-title">Limits</span>
-							</span>
-							<span className="flex shrink-0 items-center gap-3">
-								<Cap label={`${BUDGETS[budget.kind]} daily limit`} value={limitsOf(budget).dayUsd} unit="a day" onCommit={(dayUsd) => write(budget.kind, { ...limitsOf(budget), dayUsd })} />
-								<Cap label={`${BUDGETS[budget.kind]} monthly limit`} value={limitsOf(budget).monthUsd} unit="a month" onCommit={(monthUsd) => write(budget.kind, { ...limitsOf(budget), monthUsd })} />
-							</span>
-						</div>
-					</Fold>
-				))}
-			</div>
-			<p className="group-hint">
-				{spending.unavailable === undefined
-					? "Only keys billed per use count. Subscriptions and models on this computer are free."
-					: "Some spending could not be read, so these totals are short."}
-			</p>
+		<SettingsPage title={`${name} budget`} back={{ label: "Providers", onBack }} meta={`${usd(budget.spentDayUsd)} today · ${capWords(budget)}`} scope={where}>
+			<Group title="Spent">
+				<Row title="Today">
+					<Value mono>{usd(budget.spentDayUsd)}</Value>
+				</Row>
+				<Row title="This month">
+					<Value mono>{usd(budget.spentMonthUsd)}</Value>
+				</Row>
+				{/* What it went on, by source, only when there is more than one: a single source is the total above. */}
+				{budget.lines.length > 1 &&
+					budget.lines.map((line) => (
+						<Row key={line.kind} title={LINES[line.kind]}>
+							<Value mono>{`${usd(line.dayUsd)} today · ${usd(line.monthUsd)} this month`}</Value>
+						</Row>
+					))}
+			</Group>
+			<Group title="Limits">
+				<Row title="Daily limit" detail="Dollars a day">
+					<Cap label={`${name} daily limit`} value={limitsOf(budget).dayUsd} onCommit={(dayUsd) => write(budget.kind, { ...limitsOf(budget), dayUsd })} />
+				</Row>
+				<Row title="Monthly limit" detail="Dollars a month">
+					<Cap label={`${name} monthly limit`} value={limitsOf(budget).monthUsd} onCommit={(monthUsd) => write(budget.kind, { ...limitsOf(budget), monthUsd })} />
+				</Row>
+				<Footnote>{spending.unavailable === undefined ? "Empty is no limit · 0 is off" : "Some spending unread · totals low"}</Footnote>
+			</Group>
+			<Footnote>Counts per-use keys only</Footnote>
 			{refusal !== null && <Refusal message={refusal} />}
-		</section>
+		</SettingsPage>
 	);
 }
 
@@ -95,7 +123,7 @@ function shown(amount: number | null): string {
 }
 
 /** A limit typed in, saved on Enter or when you leave it. Empty is no limit; 0 turns paid use off. */
-function Cap({ label, value, unit, onCommit }: { label: string; value: number | null; unit: string; onCommit(usd: number | null): void }) {
+function Cap({ label, value, onCommit }: { label: string; value: number | null; onCommit(usd: number | null): void }) {
 	const [text, setText] = useState(shown(value));
 
 	useEffect(() => {
@@ -113,23 +141,6 @@ function Cap({ label, value, unit, onCommit }: { label: string; value: number | 
 	};
 	useCommitOnLeave(commit);
 
-	return (
-		<label className="flex items-center gap-1 text-sm text-ink-3">
-			<span>$</span>
-			<input
-				type="text"
-				inputMode="decimal"
-				className="field w-20 text-right"
-				aria-label={label}
-				placeholder="No limit"
-				value={text}
-				onChange={(event) => setText(event.target.value)}
-				onBlur={commit}
-				onKeyDown={(event) => {
-					if (event.key === "Enter") event.currentTarget.blur();
-				}}
-			/>
-			{unit}
-		</label>
-	);
+	// Dollars are the row's line ("Dollars a day"): the box holds the amount, or a quiet None.
+	return <NumberField decimal label={label} placeholder="None" value={text} width={6} onChange={setText} onCommit={commit} />;
 }

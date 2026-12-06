@@ -13,6 +13,35 @@ import { allDesks, LOCAL_DESK, wireFor } from "./desks";
 
 let links: DeskLink[] = [];
 const listeners = new Set<() => void>();
+/** Who hears only the links' names, and never makes anything ask (`useLinkNames`). */
+const nameListeners = new Set<() => void>();
+/** Where the window keeps each linked desk's name, so the rail says it from the start without asking. */
+const NAMES_KEY = "hotline.desk.linkNames";
+let names: Readonly<Record<string, string>> | null = null;
+
+function keptNames(): Readonly<Record<string, string>> {
+	if (names !== null) return names;
+	try {
+		const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(NAMES_KEY) ?? "{}");
+		names = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+	} catch {
+		names = {};
+	}
+	return names;
+}
+
+/** The names the links just said, kept, and told to whoever shows them. */
+function keepNames(next: DeskLink[]) {
+	const said = Object.fromEntries(next.map((link) => [link.deskId, link.name]));
+	if (JSON.stringify(said) === JSON.stringify(keptNames())) return;
+	names = said;
+	try {
+		globalThis.localStorage?.setItem(NAMES_KEY, JSON.stringify(said));
+	} catch {
+		// Quota, private mode: this session still has them.
+	}
+	for (const listener of nameListeners) listener();
+}
 let timer: ReturnType<typeof setInterval> | null = null;
 const EVERY_MS = 4000;
 
@@ -22,6 +51,7 @@ const EVERY_MS = 4000;
  * render for each would wake the page for nothing.
  */
 function publish(next: DeskLink[]) {
+	keepNames(next);
 	if (JSON.stringify(next) === JSON.stringify(links)) return;
 	links = next;
 	for (const listener of listeners) listener();
@@ -43,6 +73,56 @@ async function readDeskLinks(): Promise<void> {
 	} catch {
 		// Reconnecting, or a core from before links: nothing new to say.
 	}
+	if (sideListeners.size > 0) await readOtherSides();
+}
+
+/*
+ * The other side of each link to a desk this window also holds an owner seat
+ * on (a server paired as owner, "Connected, as owner"): that desk's own
+ * switch for this computer's desk, as that desk says it, by its desk id.
+ * Asked for only while Settings › Desks shows the links.
+ */
+let sides: Readonly<Record<string, boolean>> = {};
+const sideListeners = new Set<() => void>();
+
+/** Whether this window may set a linked desk's side itself: it holds an owner seat there, open now. */
+function ownsDesk(deskId: string): boolean {
+	return allDesks().some((desk) => desk.id === deskId && desk.kind === "remote" && desk.state === "open") && wireFor(deskId).can(FULL_SEAT);
+}
+
+/** What only a desk or owner seat is granted in its hello (`wire/seat.rs`): a companion's seat lacks it. */
+const FULL_SEAT = "agentSwitch";
+
+async function readOtherSides(): Promise<void> {
+	const next: Record<string, boolean> = {};
+	for (const link of links) {
+		if (!ownsDesk(link.deskId)) continue;
+		try {
+			const theirs = await wireFor(link.deskId).command("desks.links", {});
+			const row = theirs.find((one) => one.deskId === link.thisDeskId);
+			if (row !== undefined) next[link.deskId] = row.takesMessages;
+		} catch {
+			// Out of reach this moment: the row says only this side.
+		}
+	}
+	if (JSON.stringify(next) === JSON.stringify(sides)) return;
+	sides = next;
+	for (const listener of sideListeners) listener();
+}
+
+/**
+ * Each owned linked desk's own side of its link with this computer's desk,
+ * by desk id: present only where this window can set both sides.
+ */
+export function useOwnedSides(): Readonly<Record<string, boolean>> {
+	return useSyncExternalStore(
+		(listener) => {
+			sideListeners.add(listener);
+			void readOtherSides();
+			return () => sideListeners.delete(listener);
+		},
+		() => sides,
+	);
 }
 
 function subscribe(listener: () => void) {
@@ -87,8 +167,187 @@ export async function unlinkDesk(deskId: string): Promise<void> {
 	await readDeskLinks();
 }
 
+/**
+ * This computer's desk's side of a link's "Allow cross-desk communications".
+ * Off sends that desk nothing and takes nothing from it, and keeps what is
+ * held; on again, it applies, and the desk asks the other to turn its side
+ * on too.
+ */
+export async function takeMessages(deskId: string, on: boolean): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	await wire.command("desks.take_messages", { deskId, on });
+	await readDeskLinks();
+}
+
+/**
+ * Both sides of a link at once, from a window that holds an owner seat on
+ * the other desk too: that desk's side over the owner seat there, under its
+ * own check, then this one; neither asks the other, since the person set
+ * both.
+ */
+export async function setBothSides(link: DeskLink, on: boolean): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	const here = () => wire.command("desks.take_messages", { deskId: link.deskId, on, quiet: true });
+	const there = () => wireFor(link.deskId).command("desks.take_messages", { deskId: link.thisDeskId, on, quiet: true });
+	// Off holds on this side alone, so it goes first: the other desk out of reach must never leave this
+	// side on. On is safe the other way, as this side stays off until the other is on. A failure of the
+	// second is told, and the first stands; the row then says which side is still on.
+	try {
+		if (on) {
+			await there();
+			await here();
+		} else {
+			await here();
+			await there();
+		}
+	} finally {
+		await readDeskLinks();
+		await readOtherSides();
+	}
+}
+
+/** The person's answer to a linked desk's ask, on the desk whose card it is: Allow turns its side on. */
+export async function answerComms(onDesk: string, deskId: string, allow: boolean): Promise<void> {
+	await wireFor(onDesk).command("desks.answer_comms", { deskId, allow });
+	if (onDesk === LOCAL_DESK) await readDeskLinks();
+}
+
+/** What a link's switch row says and does. */
+export type LinkComms = {
+	/** The switch means both sides: this window can set the other's too. */
+	both: boolean;
+	checked: boolean;
+	/** On here and nothing can cross yet: drawn on a neutral track, never the accent. */
+	pending: boolean;
+	/** Where it stands, in at most five words, when that is not plain on. */
+	detail?: string;
+	tone?: "warn" | "danger";
+	/** The other desk's ask waits on the person here: the row answers it, Allow or Deny, in place of the switch. */
+	asks: boolean;
+};
+
+/**
+ * A link's switch, from this desk's side, the other desk's as it said it,
+ * and, where this window holds an owner seat there, that desk's own side
+ * (`theirs`). `here` names this computer ("This Mac"). The accent is drawn
+ * only when both sides are on: on here with the other side off, or waiting
+ * on it, is on in the pending look.
+ */
+export function linkComms(link: DeskLink, theirs: boolean | undefined, here: string): LinkComms {
+	const mine = link.takesMessages;
+	const row = (checked: boolean, detail?: string, more: Partial<LinkComms> = {}): LinkComms => ({
+		both: false,
+		checked,
+		pending: false,
+		asks: false,
+		...(detail === undefined ? {} : { detail }),
+		...more,
+	});
+	if (theirs !== undefined) {
+		const detail = mine && theirs ? undefined : !mine && !theirs ? "Off on both desks" : `${mine ? link.name : here} off · sets both`;
+		return row(mine && theirs, detail, { both: true });
+	}
+	if (!mine) {
+		if (link.asked) return row(false, `${link.name} is asking`, { tone: "warn", asks: true });
+		if (link.theirSide === "declined") return row(false, `${link.name} declined`, { tone: "danger" });
+		return row(false, "Nothing in or out");
+	}
+	// On again by the person after a no: on here, not live, and the no still stands there for its day
+	// (this desk's ask waits it out, and goes by itself once it is over).
+	if (link.theirSide === "declined") return row(true, `${link.name} declined`, { pending: true, tone: "danger" });
+	if (link.asking || link.theirSide === "asked") return row(true, `Waiting on ${link.name}`, { pending: true });
+	if (link.theirSide === "off") return row(true, `Off on ${link.name}`, { pending: true });
+	return row(true);
+}
+
+/**
+ * Names a linked desk here, as the rail, the cards and every sentence on
+ * this desk say it; an empty name gives it back its own.
+ */
+export async function renameDesk(deskId: string, name: string): Promise<void> {
+	const wire = local();
+	if (wire === null) throw new Error("Only a window on this computer's desk can change its links.");
+	await wire.command("desks.rename", { deskId, name });
+	await readDeskLinks();
+}
+
+/**
+ * Each linked desk's name as this computer's desk shows it, by desk id, as
+ * last said: the person's name for it, else its own cut short. Reading
+ * these asks the desk nothing; whoever shows the links refreshes them.
+ */
+export function useLinkNames(): Readonly<Record<string, string>> {
+	return useSyncExternalStore(
+		(listener) => {
+			nameListeners.add(listener);
+			return () => nameListeners.delete(listener);
+		},
+		keptNames,
+	);
+}
+
+/**
+ * A desk's own name as a tag: a host name reads by its first label
+ * (s223265.example.net is s223265), any other name, and an address of
+ * numbers, as it is. The desk's own rule, word for word (`linked::short_desk_name`).
+ */
+export function shortDeskName(name: string): string {
+	const labels = name.split(".");
+	const host = labels.length > 1 && labels.every((label) => /^[A-Za-z0-9-]+$/.test(label));
+	const numbers = labels.every((label) => /^[0-9]*$/.test(label));
+	return host && !numbers ? (labels[0] ?? name) : name;
+}
+
+/**
+ * What the desk calls each of its links, by desk id, from the link records
+ * as its room keeps them: the person's name for one, else its own cut short,
+ * or whole when another link here goes by that short name too, whatever the
+ * case, so no two read as one. The desk's own rule (`linked::read`), applied
+ * to the same records, so a card never names a desk otherwise than its row.
+ */
+export function linkNamesFrom(records: readonly { deskId: string; name: string; called?: string | undefined }[]): Map<string, string> {
+	const shown = (record: { name: string; called?: string | undefined }) => (record.called !== undefined && record.called !== "" ? record.called : shortDeskName(record.name));
+	const names = new Map<string, string>();
+	for (const record of records) {
+		const short = shortDeskName(record.name);
+		const shortened = (record.called === undefined || record.called === "") && short !== record.name;
+		const clash = shortened && records.some((other) => other.deskId !== record.deskId && shown(other).toLowerCase() === short.toLowerCase());
+		names.set(record.deskId, clash ? record.name : shown(record));
+	}
+	return names;
+}
+
+/**
+ * The small tag a desk goes by in the rail and on a teammate's card: what
+ * this computer's desk calls a linked one (`names`, from `useLinkNames`),
+ * else its own name cut short.
+ */
+export function deskTagName(desk: { id: string; name: string } | undefined, names: Readonly<Record<string, string>>): string {
+	if (desk === undefined) return "";
+	return names[desk.id] ?? shortDeskName(desk.name);
+}
+
+/**
+ * A teammate on a linked desk, by its `deskId/personaId`, as "Lou on
+ * grizzly", or as no longer on that desk once its desk stops publishing it;
+ * nothing for any other id.
+ */
+export function linkedTeammateName(id: string, links: readonly DeskLink[]): string | undefined {
+	const at = id.indexOf("/");
+	if (at < 1) return undefined;
+	const link = links.find((one) => one.deskId === id.slice(0, at));
+	if (link === undefined) return undefined;
+	const teammate = link.teammates.find((one) => one.personaId === id.slice(at + 1));
+	return teammate === undefined ? `A teammate no longer on ${link.name}` : `${teammate.name} on ${link.name}`;
+}
+
 /** How a link is doing, in a few words for a menu or a row. */
 export function linkWords(link: DeskLink): string {
 	if (link.state === "connected") return "Teammates linked";
-	return link.error ? `Linked, can't reach it: ${link.error}` : "Linked, reconnecting…";
+	if (link.error) return `Linked, can't reach it: ${link.error}`;
+	// The desk that made the link dials it again; the other only waits to be dialled, so "reconnecting"
+	// would say it was trying. Asleep is the word a sending teammate is told for the same state.
+	return link.dials ? "Linked, reconnecting…" : "Linked, asleep";
 }

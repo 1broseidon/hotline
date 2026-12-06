@@ -171,6 +171,16 @@ test("the line opens the list: Hotline with its versions, each agent behind with
 	expect(localStorage.getItem("hotline.updates.open")).toBe("0");
 });
 
+test("an agent behind with no way to update it here has no row and no Update key: it is updated outside Hotline", async () => {
+	listed = { harnesses: [{ ...codex, state: "available", version: "0.172.0", latest: "0.174.0", canUpdate: false }], checkedAt: Date.now() };
+	status = hotline({ available: null });
+	await mount();
+	expect(notice()).toBeNull();
+	expect(container.querySelector('li[aria-label="Codex"]')).toBeNull();
+	const rows = noticeRows(null, { updates: listed, waiting: [], ran: [], outcomes: {}, roster: team() });
+	expect(rows).toEqual([]);
+});
+
 test("Not now puts the line away until something newer is offered", async () => {
 	await mount();
 	await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Not now"]')!.click());

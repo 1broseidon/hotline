@@ -14,25 +14,37 @@
     allow(clippy::disallowed_methods, reason = "tests start processes freely")
 )]
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the local front will use the bank when wired")
+)]
+pub(crate) mod ack_bank;
+pub use ack_bank::prepare_ack_bank;
 mod acknowledgement;
 mod call;
 pub mod call_room;
 pub mod cards;
 pub mod dispatcher;
 mod duplex;
+pub mod endpoint;
 mod front;
 mod front_context;
 mod front_prompt;
 pub mod front_tools;
 mod heard;
 mod input;
+mod listen;
+mod local_front;
+mod marks;
 mod progress;
 pub mod realtime;
 mod record;
 mod replies;
+mod routing;
 pub mod speech;
 mod synthesis;
 mod turn;
+mod vad;
 mod waiting_sound;
 
 pub use hotline_room::voice::{ledger, metering, settings, spoken};
@@ -49,6 +61,7 @@ use hotline_contract::{
 };
 use hotline_store::log::Log;
 use ledger::Kind;
+pub use listen::{ClientMeter, Endpointed};
 use metering::{BUDGET_ERROR, Budget};
 use record::Record;
 use settings::VoiceSettings;
@@ -68,6 +81,9 @@ const RETRY_LINE: &str = "Sorry, say that again.";
 /// latest words ends having said nothing aloud, as a failed or silent turn
 /// does: the call never just goes back to listening.
 pub const NOTHING_SAID: &str = "No answer came back. Check the chat.";
+/// Said for a teammate's reply on a call when all of it was left out as
+/// not speech (code, a table, key and value lines, markup, a link alone).
+const IN_THE_CHAT: &str = "The result is in the chat.";
 const ERROR_LINE: &str = "Voice keeps failing. Please continue by text.";
 const MAX_FAILURES: u8 = 3;
 const MAX_AUDIO: usize = 2 * 1024 * 1024;
@@ -337,6 +353,8 @@ pub(crate) struct TurnTiming {
     /// On the call's first timed turn only: how long after the call was
     /// placed its thread's agent was up, when the call started one.
     session_ready: Option<Option<Duration>>,
+    /// The marks timed from the person's last voiced frame ([`marks`]).
+    pub(crate) marks: marks::Marks,
 }
 
 impl TurnTiming {
@@ -353,7 +371,19 @@ impl TurnTiming {
             progress: None,
             tts_started: None,
             session_ready: None,
+            marks: marks::Marks::reported(started, silence),
         }
+    }
+
+    /// Turn `seq`'s timing on `call`, from `started`: the endpointer's marks
+    /// when the desk ended the turn, else those the client's `silence` gives.
+    pub(crate) fn begin(call: &mut Call, seq: u32, started: Instant, silence: Option<u32>) -> Self {
+        let mut timing = Self::start(started, silence);
+        if let Some((_, marks)) = call.endpoint_marks.take_if(|(turn, _)| *turn == seq) {
+            timing.marks = marks;
+        }
+        call.endpoint_marks = None;
+        timing
     }
 
     /// Makes this the call's first timed turn, whose line says how long the
@@ -511,6 +541,9 @@ pub struct Call {
     pub utterance_pending: bool,
     pub first_clip_started: Option<Instant>,
     pub(crate) turn_timing: Option<TurnTiming>,
+    /// The marks the desk's endpointer took for turn `seq` at its commit
+    /// ([`listen`]), for that turn's timing once its work is queued.
+    pub(crate) endpoint_marks: Option<(u32, marks::Marks)>,
     waiting_sound: bool,
     /// When the last non-empty spoken clip played on this turn: the overrun
     /// note counts its 90 seconds from here.
@@ -556,11 +589,23 @@ pub struct Call {
     pub(crate) session_ready: Option<Option<Duration>>,
     /// On a front call, its sound; gone once the front is.
     front: Option<Front>,
+    /// On a Turn by turn call to a teammate, the local model that answers
+    /// first ([`local_front`]), when the room set one.
+    local: Option<Arc<local_front::LocalFront>>,
     live_error: Option<String>,
     cards: cards::Queue,
     caller_speaking: bool,
     /// What became of what the turn loop's current step sent the voice.
     voiced: Voiced,
+    /// On a Turn by turn call that asked the desk to end its turns, where
+    /// the person's turn stands ([`listen`]).
+    listener: Option<listen::Listener>,
+    /// The line said last on the call, by anyone, as clients know it.
+    last_line: Option<String>,
+    /// The teammate's last reply said on the call, when it ended in a
+    /// question: with [`Call::last_line`], whether the person is answering
+    /// the teammate ([`routing`]).
+    teammate_asked: Option<String>,
 }
 
 /// What became of the sentences one step of a call sent its voice to say,
@@ -617,6 +662,24 @@ impl Call {
             && self.answering.is_some()
             && !self.utterance_pending
             && self.input.is_none()
+    }
+
+    /// What the desk routes a turn on a call with a local front by
+    /// ([`routing::route`]). Work is running when the call waits on a turn
+    /// of the teammate's ([`Call::answering`], which `work_on_it` and its
+    /// steering set) or has work queued behind another call: what
+    /// [`Calls::stop_work`] ends. `card` is read by the caller before the
+    /// person's words could settle it.
+    fn route_facts(&self, card: bool) -> routing::Facts {
+        routing::Facts {
+            working: self.answering.is_some()
+                || self
+                    .waiting_for_call
+                    .as_ref()
+                    .is_some_and(|wait| !wait.done.is_cancelled()),
+            card,
+            asked: self.teammate_asked.is_some() && self.teammate_asked == self.last_line,
+        }
     }
 
     /// A live call's work has been handed turn `seq`. It may steer the turn
@@ -711,8 +774,15 @@ impl Call {
         if state == VoiceState::Ended {
             self.keep_front_speech();
         }
-        if matches!(state, VoiceState::Held | VoiceState::Ended) && self.withdraw_call_admission() {
-            self.answering = None;
+        if matches!(state, VoiceState::Held | VoiceState::Ended) {
+            self.unspeculate(if state == VoiceState::Held {
+                "held"
+            } else {
+                "ended"
+            });
+            if self.withdraw_call_admission() {
+                self.answering = None;
+            }
         }
         self.state = state;
         self.reason = reason;

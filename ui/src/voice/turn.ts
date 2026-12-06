@@ -107,6 +107,19 @@ export class TurnDetector {
     return this.floor;
   }
 
+  /**
+   * Whether the confirmed voice is on at the last level pushed, for a
+   * client that reports its meter to a desk that ends turns itself.
+   */
+  get voiced(): boolean {
+    return this.started && this.previousVoiced;
+  }
+
+  /** When the confirmed voice was last over the threshold. */
+  get lastVoiceAt(): number {
+    return this.lastVoice;
+  }
+
   /** A fresh clip begins at `now`; the learned noise floor carries over. */
   reset(now: number): void {
     this.armed = true;

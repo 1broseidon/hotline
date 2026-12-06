@@ -28,9 +28,10 @@ const CHUNK_LIMIT: usize = 32 * 1024;
 /// A paid front is charged for its minutes as they pass, so a spent budget
 /// ends the call within one of them.
 const SPEND_EVERY: Duration = Duration::from_secs(60);
-const LIVE_BUDGET: &str = "The Voice budget is spent. Raise it in Settings or choose Turn by turn.";
+const LIVE_BUDGET: &str =
+    "The Voice budget is spent. Raise it in Settings or choose Hotline Voice.";
 const LIVE_UNAVAILABLE: &str =
-    "Live voice is unavailable. You can try again or choose Turn by turn.";
+    "The realtime voice is unavailable. You can try again or choose Hotline Voice.";
 
 /// A front call's side of the sound. Held by the call, dropped with it.
 pub(super) struct Front {
@@ -348,9 +349,13 @@ impl Calls {
     pub(super) fn required_front(&self) -> Result<Arc<dyn Realtime>, String> {
         let front = self.realtime().ok_or_else(|| {
             match self.settings().front.map(|front| front.provider) {
-                Some(FrontProvider::GptLive) => "Live voice needs a ChatGPT sign-in in Settings.",
-                Some(FrontProvider::OpenAi) => "Live voice needs an OpenAI API key in Settings.",
-                _ => "Live voice needs an xAI sign-in or API key in Settings.",
+                Some(FrontProvider::GptLive) => {
+                    "The realtime voice needs a ChatGPT sign-in in Settings."
+                }
+                Some(FrontProvider::OpenAi) => {
+                    "The realtime voice needs an OpenAI API key in Settings."
+                }
+                _ => "The realtime voice needs an xAI sign-in or API key in Settings.",
             }
             .to_string()
         })?;
@@ -393,13 +398,16 @@ impl Calls {
                     .find(|call| call.id == id)
                     .and_then(|call| call.thread.clone())
                 else {
-                    self.fail_front(&id, "Live voice could not find the call’s thread.".into());
+                    self.fail_front(
+                        &id,
+                        "The realtime voice could not find the call’s thread.".into(),
+                    );
                     return;
                 };
                 let Ok(reach) = room.front_reach(persona, &thread) else {
                     self.fail_front(
                         &id,
-                        "Live voice could not open the teammate’s tools.".into(),
+                        "The realtime voice could not open the teammate’s tools.".into(),
                     );
                     return;
                 };
@@ -440,7 +448,7 @@ impl Calls {
             Ok(session) => session,
             Err(error) => {
                 eprintln!("[voice] the front could not open: {error}");
-                self.fail_front(&id, format!("Live voice could not start: {error}"));
+                self.fail_front(&id, format!("The realtime voice could not start: {error}"));
                 return;
             }
         };
@@ -537,7 +545,7 @@ impl Calls {
             FrontEnd::Call => {}
             FrontEnd::Lost => self.fail_front(
                 &id,
-                "Live voice disconnected and could not reconnect.".into(),
+                "The realtime voice disconnected and could not reconnect.".into(),
             ),
             FrontEnd::Budget => self.end_front(
                 &id,

@@ -538,4 +538,11 @@ describe("the open view", () => {
 		expect(pageBack({ kind: "inbox" })).toBeNull();
 		expect(pageBack({ kind: "model" })).toBeNull();
 	});
+
+	test("a page under Settings steps back to Settings' first page, and that one to the menu", () => {
+		for (const section of ["folders", "computer", "secrets", "tools", "schedules"] as const) expect(pageBack({ kind: "settings", section })).toEqual({ kind: "settings" });
+		expect(pageBack({ kind: "settings" })).toBeNull();
+		// A message opened from a job on the Schedules page goes back to that page.
+		expect(pageBack({ kind: "inbox", item: "i1", from: { kind: "settings", section: "schedules" } })).toEqual({ kind: "settings", section: "schedules" });
+	});
 });

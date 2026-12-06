@@ -186,6 +186,7 @@ pub(super) trait Speaker: Send {
         &self,
         text: &str,
         voice: &str,
+        seed: Option<u64>,
         piece: &mut dyn FnMut(Vec<f32>) -> bool,
     ) -> Result<(), SpeechError>;
 }
@@ -236,12 +237,37 @@ impl LocalVoice {
         self
     }
 
+    /// Lets the acknowledgement bank vary its clips without changing Phonon's default.
+    pub(crate) async fn speak_seeded(&self, text: &str, seed: u64) -> Result<Clip, SpeechError> {
+        self.speak_clip(text, Some(seed)).await
+    }
+
+    async fn speak_clip(&self, text: &str, seed: Option<u64>) -> Result<Clip, SpeechError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(SpeechError::NothingToSay);
+        }
+        let (audio, mut made) = mpsc::channel(8);
+        let generating = self.generate(text, seed, audio);
+        let mut samples = Vec::new();
+        while let Some(piece) = made.recv().await {
+            samples.extend(piece);
+        }
+        finished(generating.await)?;
+        if samples.is_empty() {
+            return Err(said_nothing());
+        }
+        self.clock.first_clip(&self.id());
+        Ok(wav_clip(&samples))
+    }
+
     /// Says `text` on a blocking thread, the model loaded first if it is not
     /// in memory, sending each piece of audio to `audio` as it is made. The
     /// model stops within a frame of `audio` being dropped.
     fn generate(
         &self,
         text: &str,
+        seed: Option<u64>,
         audio: mpsc::Sender<Vec<f32>>,
     ) -> tokio::task::JoinHandle<Result<(), SpeechError>> {
         let (model, voice, slot, load) = (self.model.clone(), self.voice, self.slot, self.load);
@@ -249,7 +275,7 @@ impl LocalVoice {
         tokio::task::spawn_blocking(move || {
             let engine = slot.get(&model.dir, || load(&model))?;
             let engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
-            engine.say(&text, voice, &mut |piece| {
+            engine.say(&text, voice, seed, &mut |piece| {
                 audio.blocking_send(piece).is_ok()
             })
         })
@@ -264,7 +290,7 @@ impl LocalVoice {
     ) -> Result<(), SpeechError> {
         let started = Instant::now();
         let (audio, mut made) = mpsc::channel(8);
-        let generating = self.generate(text, audio);
+        let generating = self.generate(text, None, audio);
         let mut pending: Vec<f32> = Vec::new();
         let mut first = None;
         while let Some(piece) = made.recv().await {
@@ -386,22 +412,7 @@ impl Speech for LocalVoice {
     }
 
     async fn speak(&self, text: &str) -> Result<Clip, SpeechError> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(SpeechError::NothingToSay);
-        }
-        let (audio, mut made) = mpsc::channel(8);
-        let generating = self.generate(text, audio);
-        let mut samples = Vec::new();
-        while let Some(piece) = made.recv().await {
-            samples.extend(piece);
-        }
-        finished(generating.await)?;
-        if samples.is_empty() {
-            return Err(said_nothing());
-        }
-        self.clock.first_clip(&self.id());
-        Ok(wav_clip(&samples))
+        self.speak_clip(text, None).await
     }
 
     /// Dropping `output`'s receiver, or this future, drops the audio the

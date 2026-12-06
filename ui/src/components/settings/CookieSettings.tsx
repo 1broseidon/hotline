@@ -3,11 +3,12 @@ import type { CookieHolder, CookieSources, Persona } from "../../generated/contr
 
 /** Who is on the team, as much as a row needs: its picture. */
 type Member = { id: string; avatar?: Persona["avatar"] };
-import { ChevronRightIcon } from "../../icons";
 import { useActiveDesk } from "../../desks";
 import { useCookiesRevision } from "../../room";
 import { Avatar } from "../../ui/Avatar";
 import { wire } from "../../wire";
+import { Group } from "./Group";
+import { EmptyRow, Footnote, OpenRow, SwitchRow } from "./Rows";
 
 function reason(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -48,45 +49,30 @@ export function CookieSourcesGroup() {
 	};
 	if (sources?.off === true || (remote && sources === null)) return null;
 	return (
-		<section>
-			<h3 className="group-title">Cookie Sources</h3>
-			<div className="grouped">
-				{sources === null ? (
-					<p className="group-row text-sm text-ink-3">{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</p>
-				) : sources.sources.length === 0 ? (
-					<p className="group-row text-sm text-ink-3">No browser with cookies on this machine.</p>
-				) : (
-					sources.sources.map((source) => (
-						<label key={`${source.browserId}/${source.profileId}`} className="group-row group-row-choice">
-							<span className="group-row-text">
-								<span className="group-row-title">
-									{source.browserName} · {source.profileName}
-								</span>
-							</span>
-							<input
-								type="checkbox"
-								className="switch"
-								aria-label={`${source.browserName} · ${source.profileName}`}
-								checked={source.on}
-								disabled={busy !== null}
-								onChange={(event) => void set(source.browserId, source.profileId, event.target.checked)}
-							/>
-						</label>
-					))
-				)}
-			</div>
-			<p className="group-hint">Hotline reads only these, and only to share cookies.</p>
-			{sources?.blocked.map((line) => (
-				<p key={line} className="group-hint">
-					{line}
-				</p>
-			))}
-			{error !== null && sources !== null && (
-				<p role="alert" className="group-hint text-danger">
-					{error}
-				</p>
+		<Group title="Cookie sources" count={sources === null ? undefined : `${sources.sources.filter((one) => one.on).length} on`}>
+			{sources === null ? (
+				<EmptyRow>{error === null ? "Looking for browsers…" : "Couldn't look for browsers"}</EmptyRow>
+			) : sources.sources.length === 0 ? (
+				<EmptyRow>No browsers found</EmptyRow>
+			) : (
+				sources.sources.map((source) => (
+					<SwitchRow
+						key={`${source.browserId}/${source.profileId}`}
+						title={source.browserName}
+						tag={source.profileName}
+						label={`${source.browserName} · ${source.profileName}`}
+						checked={source.on}
+						disabled={busy !== null}
+						onChange={(on) => void set(source.browserId, source.profileId, on)}
+					/>
+				))
 			)}
-		</section>
+			<Footnote>Only read when sharing</Footnote>
+			{sources?.blocked.map((line) => (
+				<Footnote key={line}>{line}</Footnote>
+			))}
+			{error !== null && sources !== null && <Footnote tone="danger">{error}</Footnote>}
+		</Group>
 	);
 }
 
@@ -95,7 +81,13 @@ export function CookieSourcesGroup() {
  * a row each with its sites, opening that teammate's pane. Absent while
  * nobody holds any.
  */
-export function CookiesInUse({ team, onOpenTeammate }: { team: readonly Member[]; onOpenTeammate?: ((personaId: string) => void) | undefined }) {
+export function CookiesInUse({
+	team,
+	onOpenTeammate,
+}: {
+	team: readonly Member[];
+	onOpenTeammate?: ((personaId: string) => void) | undefined;
+}) {
 	const [holders, setHolders] = useState<CookieHolder[]>([]);
 	const revision = useCookiesRevision();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: revision is a count the room bumps to ask for a re-read.
@@ -111,29 +103,22 @@ export function CookiesInUse({ team, onOpenTeammate }: { team: readonly Member[]
 	}, [revision]);
 	if (holders.length === 0) return null;
 	return (
-		<section>
-			<h3 className="group-title">In Use</h3>
-			<div className="grouped">
-				{holders.map((holder) => (
-					<button
-						key={holder.teammate}
-						type="button"
-						className="group-row group-row-choice w-full text-left"
-						title={`Shared with ${holder.name}`}
-						disabled={onOpenTeammate === undefined}
-						onClick={() => onOpenTeammate?.(holder.teammate)}
-					>
-						<Avatar id={holder.teammate} name={holder.name} size={20} hash={team.find((persona) => persona.id === holder.teammate)?.avatar?.hash} />
-						<span className="group-row-text">
-							<span className="group-row-title">
-								{holder.name}
-								<span className="text-ink-3"> · {holder.sites.join(", ")}</span>
-							</span>
+		<Group title="Holding your cookies" count={holders.length}>
+			{holders.map((holder) => (
+				<OpenRow
+					key={holder.teammate}
+					glyph={
+						<span className="set-face">
+							<Avatar id={holder.teammate} name={holder.name} size={16} hash={team.find((persona) => persona.id === holder.teammate)?.avatar?.hash} />
 						</span>
-						<ChevronRightIcon className="shrink-0 text-ink-3" />
-					</button>
-				))}
-			</div>
-		</section>
+					}
+					title={holder.name}
+					detail={holder.sites.join(", ")}
+					label={`Shared with ${holder.name}`}
+					disabled={onOpenTeammate === undefined}
+					onOpen={() => onOpenTeammate?.(holder.teammate)}
+				/>
+			))}
+		</Group>
 	);
 }

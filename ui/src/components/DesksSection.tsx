@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
-import { useDesks, type Desk } from "../desks";
-import { linkDesk, linkWords, unlinkDesk, useDeskLinks } from "../deskLinks";
+import { LOCAL_DESK, useDesks, type Desk } from "../desks";
+import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
-import { PlusIcon } from "../icons";
 import { Refusal } from "../ui/Refusal";
+import type { MenuEntry } from "../ui/Menu";
+import { ComputerWord, count } from "./settings/format";
+import { Group, type Scope } from "./settings/Group";
+import { SettingsPage } from "./settings/Page";
+import { AddRow, ConfirmRow, Glyph, type GlyphState, MoreKey, PrimaryButton, Row, RowText, SwitchRow, TextKey, Value } from "./settings/Rows";
 
 /**
  * The desks this window reaches (BRO-145): this computer's, and the servers
@@ -14,14 +18,20 @@ import { Refusal } from "../ui/Refusal";
  * Linking a server (ADR 0003) is a separate, deliberate step: it lets this
  * computer's teammates and the server's see and message each other, each
  * under its own grants. Either side can end it, and ending it ends it on
- * both.
+ * both. A linked desk goes by a short form of its own name, or by the one
+ * the person gives it here, which this computer's desk says everywhere it
+ * names that desk: the rail, the cards, the lines. Its own full name is
+ * the first thing under it whenever it goes by another, so the real name is
+ * always here to read; a name another desk goes by is refused by the desk.
  */
-export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
+export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; scope?: Scope; onBack?: (() => void) | undefined }) {
 	const desks = useDesks();
 	const links = useDeskLinks();
+	const owned = useOwnedSides();
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<{ deskId: string; action: "forget" | "unlink" } | null>(null);
 	const [linking, setLinking] = useState<string | null>(null);
+	const [renaming, setRenaming] = useState<string | null>(null);
 	const local = desks.some((desk) => desk.kind === "local");
 
 	const act = async (deskId: string, action: () => Promise<void>) => {
@@ -30,6 +40,7 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 		try {
 			await action();
 			setConfirming(null);
+			setRenaming(null);
 		} catch (error) {
 			setRefusal(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -39,96 +50,232 @@ export function DesksSection({ onAddDesk }: { onAddDesk(): void }) {
 	const linkOf = (desk: Desk) => links.find((link) => link.deskId === desk.id);
 	// A link to a desk this window no longer shows is still a link, and still ends here.
 	const elsewhere = links.filter((link) => !desks.some((desk) => desk.id === link.deskId));
+	// A desk that needs the person (out of reach, unpaired) stands first.
+	const asksHere = (desk: Desk) => linkOf(desk)?.asked === true && linkOf(desk)?.takesMessages === false;
+	const ordered = [...desks].sort((a, b) => Number(needsYou(b) || asksHere(b)) - Number(needsYou(a) || asksHere(a)));
+	const away = desks.filter((desk) => desk.kind === "remote" && desk.state === "unreachable").length;
+	const unpaired = desks.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
+	const problems = [away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
+	const meta = problems.length === 2 ? problems.join(" · ") : [count(desks.length, "desk"), ...problems].join(" · ");
 
-	return (
-		<>
-			<section>
-				<h3 className="group-title">Desks in this window</h3>
-				<div className="grouped">
-					<button type="button" className="group-row group-row-add" onClick={onAddDesk}>
-						<PlusIcon />
-						Add a server
-					</button>
-					{desks.map((desk) => {
-						const link = linkOf(desk);
-						const asking = confirming?.deskId === desk.id ? confirming.action : null;
-						return (
-							<div key={desk.id} className="group-row">
-								<span className="group-row-text min-w-0">
-									<span className="group-row-title">{desk.name}</span>
-									<span className="group-row-detail">
-										{[detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-									</span>
-								</span>
-								{desk.kind === "remote" &&
-									(asking !== null ? (
-										<span className="flex shrink-0 items-center gap-2">
-											<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming(null)}>
-												Keep
-											</button>
-											<button
-												type="button"
-												className="control btn btn-sm text-danger"
-												disabled={linking === desk.id}
-												onClick={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
-											>
-												{asking === "forget" ? "Forget" : "Unlink"}
-											</button>
-										</span>
-									) : (
-										<span className="flex shrink-0 items-center gap-2">
-											{local && link === undefined && desk.state === "open" && (
-												<button
-													type="button"
-													className="control btn-quiet btn-sm"
-													disabled={linking === desk.id}
-													title="Link both desks' teams"
-													onClick={() => void act(desk.id, () => linkDesk(desk.id))}
-												>
-													{linking === desk.id ? "Linking…" : "Link teammates"}
-												</button>
-											)}
-											{link !== undefined && (
-												<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming({ deskId: desk.id, action: "unlink" })}>
-													Unlink…
-												</button>
-											)}
-											<button type="button" className="control btn-quiet btn-sm" onClick={() => setConfirming({ deskId: desk.id, action: "forget" })}>
-												Forget…
-											</button>
-										</span>
-									))}
-							</div>
-						);
-					})}
-					{elsewhere.map((link) => (
-						<LinkRow key={link.deskId} link={link} busy={linking === link.deskId} onUnlink={() => void act(link.deskId, () => unlinkDesk(link.deskId))} />
-					))}
-				</div>
-				<p className="group-hint">
-					Linked desks' teammates see each other and message each other the way teammates on one desk do, each
-					under its own grants: the first message to a teammate still asks the person on that teammate's desk.
-					Nothing else crosses a link. To also remove this computer from a server, run <code>hotline revoke</code>{" "}
-					there.
-				</p>
+	/* Each side of a link has its own switch, kept on its own desk. Where this window holds an
+	 * owner seat on the other desk too, the one switch here is both sides; elsewhere it is this
+	 * side, and turning it on asks the other desk's person with a card there. The other desk's
+	 * ask waits on the person here: its row answers it in place, Allow or Deny, as the card does,
+	 * since with no conversation open this row is the one place it shows. */
+	/* A link whose other desk asks stands with its desk's row in the one inset unit, as a decision
+	 * now does (an update ready): the tree line from the desk to the ask stays inside it. */
+	const asks = (link: DeskLink | undefined) => link !== undefined && linkComms(link, owned[link.deskId], ComputerWord()).asks;
+	const unit = (key: string, link: DeskLink | undefined, rows: ReactNode[]) =>
+		asks(link) ? (
+			<section key={`${key}-unit`} className="set-callout" aria-label={`${link?.name ?? key} is asking`}>
+				{rows}
 			</section>
+		) : (
+			rows
+		);
+	const messages = (link: DeskLink) => {
+		const comms = linkComms(link, owned[link.deskId], ComputerWord());
+		if (comms.asks)
+			return (
+				<div key={`${link.deskId}-messages`} className="set-row" data-kid="">
+					<RowText title="Allow cross-desk communications" detail={comms.detail} tone="warn" />
+					<span className="set-end">
+						<TextKey disabled={linking === link.deskId} onClick={() => void act(link.deskId, () => answerComms(LOCAL_DESK, link.deskId, false))}>
+							Deny
+						</TextKey>
+						<PrimaryButton disabled={linking === link.deskId} onClick={() => void act(link.deskId, () => answerComms(LOCAL_DESK, link.deskId, true))}>
+							Allow
+						</PrimaryButton>
+					</span>
+				</div>
+			);
+		return (
+			<SwitchRow
+				key={`${link.deskId}-messages`}
+				kid
+				title="Allow cross-desk communications"
+				detail={comms.detail}
+				tone={comms.tone}
+				label={`Allow cross-desk communications with ${link.name}${comms.both ? ", both desks" : ""}`}
+				switchTip={comms.both ? "Sets both desks" : undefined}
+				checked={comms.checked}
+				pending={comms.pending}
+				onChange={(on) => void act(link.deskId, () => (comms.both ? setBothSides(link, on) : takeMessages(link.deskId, on)))}
+			/>
+		);
+	};
+
+	// The desks this window keeps, and the links this computer's own desk keeps: both on this computer.
+	return (
+		<SettingsPage title="Desks" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
+			<Group title="In this window" count={desks.length + elsewhere.length}>
+				{ordered.map((desk) => {
+					const link = linkOf(desk);
+					const asking = confirming?.deskId === desk.id ? confirming.action : null;
+					const name = desk.kind === "local" ? ComputerWord() : (link?.name ?? desk.name);
+					if (link !== undefined && renaming === desk.id)
+						return (
+							<RenameRow
+								key={desk.id}
+								link={link}
+								busy={linking === desk.id}
+								onSave={(next) => void act(desk.id, () => renameDesk(desk.id, next))}
+								onCancel={() => setRenaming(null)}
+							/>
+						);
+					if (asking !== null)
+						return [
+							<ConfirmRow
+								key={desk.id}
+								question={asking === "forget" ? `Forget ${name}?` : `Unlink ${name}?`}
+								detail={asking === "forget" ? "Pair again to reach it" : "Ends it on both desks"}
+								act={asking === "forget" ? "Forget" : "Unlink"}
+								busy={linking === desk.id}
+								holdCancel={false}
+								onCancel={() => setConfirming(null)}
+								onAct={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
+							/>,
+							link !== undefined && messages(link),
+						];
+					const actions: MenuEntry[] = [];
+					if (desk.kind === "remote") {
+						if (local && link === undefined && desk.state === "open")
+							actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => void act(desk.id, () => linkDesk(desk.id)) });
+						if (link !== undefined) {
+							actions.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.id) });
+							actions.push({ kind: "item", id: "unlink", text: "Unlink…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "unlink" }) });
+						}
+						actions.push({ kind: "item", id: "forget", text: "Forget…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "forget" }) });
+					}
+					return unit(desk.id, link, [
+						<Row
+							key={desk.id}
+							glyph={<Glyph state={glyphOf(desk)} label={stateWords(desk)} />}
+							title={name}
+							detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(desk), link === undefined ? undefined : linkState(link)]
+								.filter(Boolean)
+								.join(" · ")}
+							tip={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+							tone={desk.kind === "remote" && desk.state === "revoked" ? "danger" : needsYou(desk) ? "warn" : undefined}
+						>
+							{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
+						</Row>,
+						link !== undefined && messages(link),
+					]);
+				})}
+				{elsewhere.map((link) =>
+					unit(link.deskId, link, [
+					renaming === link.deskId ? (
+						<RenameRow
+							key={link.deskId}
+							link={link}
+							busy={linking === link.deskId}
+							onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
+							onCancel={() => setRenaming(null)}
+						/>
+					) : (
+						<Row
+							key={link.deskId}
+							glyph={<Glyph state="off" label="Not in this window" />}
+							title={link.name}
+							detail={[linkState(link), "not in this window"].join(" · ")}
+							tip={[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}
+						>
+							<MoreKey
+								label={`More for ${link.name}`}
+								entries={[
+									{ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(link.deskId) },
+									{ kind: "item", id: "unlink", text: "Unlink", danger: true, disabled: linking === link.deskId, onSelect: () => void act(link.deskId, () => unlinkDesk(link.deskId)) },
+								]}
+							/>
+						</Row>
+					),
+					messages(link),
+					]),
+				)}
+				<AddRow label="Add desk" onAdd={onAddDesk} />
+			</Group>
 			{refusal !== null && <Refusal message={refusal} />}
-		</>
+		</SettingsPage>
 	);
 }
 
-/** A desk this computer's desk is linked with that this window does not show. */
-function LinkRow({ link, busy, onUnlink }: { link: DeskLink; busy: boolean; onUnlink(): void }) {
+/** A desk out of reach or no longer paired needs the person. */
+function needsYou(desk: Desk): boolean {
+	return desk.kind === "remote" && (desk.state === "unreachable" || desk.state === "revoked");
+}
+
+function glyphOf(desk: Desk): GlyphState {
+	if (desk.kind === "local") return "on";
+	switch (desk.state) {
+		case "unreachable":
+		case "connecting":
+			return "warn";
+		case "revoked":
+			return "broken";
+		default:
+			return "on";
+	}
+}
+
+/** Two words for where a desk stands; the whole of it is the row's tooltip. */
+function stateWords(desk: Desk): string {
+	if (desk.kind === "local") return "Local desk";
+	switch (desk.state) {
+		case "connecting":
+			return "Connecting…";
+		case "unreachable":
+			return "Can't reach";
+		case "revoked":
+			return "Unpaired";
+		default:
+			return "Connected";
+	}
+}
+
+/** A link in a word or two: its long words go to the tooltip. */
+function linkState(link: DeskLink): string {
+	if (link.state === "connected") return "Linked";
+	return link.dials ? "Linked · reconnecting" : "Linked · asleep";
+}
+
+/**
+ * A linked desk's name, being changed: what this computer's desk calls it
+ * everywhere. Saved empty, it goes by its own name again. Enter saves, Esc
+ * keeps the name it had.
+ */
+function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boolean; onSave(name: string): void; onCancel(): void }) {
+	const [name, setName] = useState(link.name);
 	return (
-		<div className="group-row">
-			<span className="group-row-text min-w-0">
-				<span className="group-row-title">{link.name}</span>
-				<span className="group-row-detail">{linkWords(link)} · not in this window</span>
+		<form
+			className="set-row set-rename"
+			onSubmit={(event) => {
+				event.preventDefault();
+				onSave(name);
+			}}
+		>
+			<input
+				className="field min-w-0 flex-1"
+				aria-label={`Name for ${link.name}`}
+				maxLength={40}
+				autoComplete="off"
+				spellCheck={false}
+				// biome-ignore lint/a11y/noAutofocus: the field opens on a press of Rename, which wants a name typed next.
+				autoFocus
+				value={name}
+				onChange={(event) => setName(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Escape") onCancel();
+				}}
+			/>
+			<span className="set-end">
+				<TextKey onClick={onCancel}>Cancel</TextKey>
+				<PrimaryButton type="submit" disabled={busy}>
+					Save
+				</PrimaryButton>
 			</span>
-			<button type="button" className="control btn-quiet btn-sm shrink-0" disabled={busy} onClick={onUnlink}>
-				Unlink
-			</button>
-		</div>
+		</form>
 	);
 }
 

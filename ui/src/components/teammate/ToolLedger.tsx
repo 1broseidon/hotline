@@ -3,16 +3,16 @@ import type { SessionState, TeammateToolLedger, ToolLedgerRow } from "../../gene
 import { CheckIcon, WarningIcon } from "../../icons";
 import type { McpServer } from "../../mcp";
 import { wire } from "../../wire";
-import { FoldRow, NESTED, RowText } from "./rows";
+import { FoldRow, RowText } from "./rows";
 
 /**
- * What this teammate actually had at its last start: the grants above are
- * the intent, this is the outcome. One row carries the count, and the
- * tools that failed to attach are always shown under it, because those
- * are the only rows that need a person; the rest open on press. A ledger
- * is a fact of a start, not a live feed, so it is read when the pane
- * opens and again when the session changes state, the only time a new
- * one can exist.
+ * What this teammate actually had at its last start: the grants above it
+ * on the Tools page are the intent, this is the outcome. One row carries
+ * the count, and the tools that failed to attach are always shown under
+ * it, each under the name of what supplies it, because those are the only
+ * rows that need a person; the rest open on press. A ledger is a fact of a
+ * start, not a live feed, so it is read when the page opens and again when
+ * the session changes state, the only time a new one can exist.
  */
 export function ToolLedger({
 	personaId,
@@ -56,46 +56,49 @@ export function ToolLedger({
 	const foldable = rows.length > missing.length;
 	const shown = open ? rows : missing;
 	const value =
-		ledger === null ? "none yet" : `${rows.length}${missing.length > 0 ? `, ${missing.length} missing` : ""}`;
+		ledger === null ? "None yet" : `${rows.length}${missing.length > 0 ? `, ${missing.length} missing` : ""}`;
 
 	return (
-		<>
-			{foldable ? (
-				<FoldRow title="Tools" value={value} open={open} onToggle={() => setOpen((was) => !was)} />
-			) : (
-				<div className="group-row">
-					<RowText title="Tools" value={value} />
-				</div>
-			)}
-			{groupedByOrigin(shown).map(([origin, items]) => (
-				<div key={origin}>
-					<p className="border-y border-line bg-hover py-1 pr-3 pl-7 text-xs text-ink-3" title={origin}>
-						{originName(origin, servers)}
-					</p>
-					{items.map((row) => (
-						<div key={`${row.source}-${row.origin}-${row.name}`} className={`${NESTED} items-start gap-2 py-2`}>
-							<span className="mt-px shrink-0" title={row.state}>
-								{row.state === "verified" ? (
-									<CheckIcon className="text-accent-ink" />
-								) : row.state === "absent" ? (
-									<WarningIcon className="text-danger" />
-								) : (
-									<span className="grid h-4 w-4 place-items-center">
-										<span className="h-1.5 w-1.5 rounded-full" style={{ boxShadow: "inset 0 0 0 1.5px var(--ink-4)" }} />
-									</span>
-								)}
-							</span>
-							<span className="group-row-text">
-								<span className="group-row-title font-mono text-sm">{row.name}</span>
-								<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
-									{row.reason}
+		<section>
+			<h3 className="label">At its last start</h3>
+			<div className="grouped">
+				{foldable ? (
+					<FoldRow title="Tools" value={value} open={open} onToggle={() => setOpen((was) => !was)} />
+				) : (
+					<div className="group-row">
+						<RowText title="Tools" value={value} />
+					</div>
+				)}
+				{groupedByOrigin(shown).map(([origin, items]) => (
+					<div key={origin}>
+						<p className="tool-origin" title={origin}>
+							{originName(origin, servers)}
+						</p>
+						{items.map((row) => (
+							<div key={`${row.source}-${row.origin}-${row.name}`} className="group-row items-start gap-2 py-2">
+								<span className="mt-px shrink-0" title={row.state}>
+									{row.state === "verified" ? (
+										<CheckIcon className="text-accent-ink" />
+									) : row.state === "absent" ? (
+										<WarningIcon className="text-danger" />
+									) : (
+										<span className="grid h-4 w-4 place-items-center">
+											<span className="h-1.5 w-1.5 rounded-full" style={{ boxShadow: "inset 0 0 0 1.5px var(--ink-4)" }} />
+										</span>
+									)}
 								</span>
-							</span>
-						</div>
-					))}
-				</div>
-			))}
-		</>
+								<span className="group-row-text">
+									<span className="group-row-title font-mono text-sm">{row.name}</span>
+									<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
+										{row.reason}
+									</span>
+								</span>
+							</div>
+						))}
+					</div>
+				))}
+			</div>
+		</section>
 	);
 }
 

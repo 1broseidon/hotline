@@ -88,7 +88,7 @@ impl Room {
                 let workspace = Workspace::open_with_capability(
                     PathBuf::from(&persona.cwd),
                     persona.reach.unwrap_or_default(),
-                    self.log.root().join("tool-output").join(persona_id),
+                    crate::paths::tool_output_dir(self.log.root(), persona_id),
                     persona.folders.as_deref().unwrap_or_default(),
                     crate::session::bound_identity(&persona),
                     capability.clone(),

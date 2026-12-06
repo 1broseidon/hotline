@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
 import { useCommitOnLeave } from "../../commitOnLeave";
 import { openLink } from "../../native";
-import type { CapabilityOptions, CatalogModel, Credential, Provider } from "../../generated/contract";
-import { ChevronRightIcon, PlusIcon } from "../../icons";
+import type { BudgetKind, CapabilityOptions, CatalogModel, Credential, Provider } from "../../generated/contract";
 import { useModelsRevision, useRawSetting } from "../../room";
-import { BackKey, Band } from "../../ui/Band";
-import { Chips } from "../../ui/Chips";
-import { Fold } from "../../ui/Fold";
+import type { MenuEntry } from "../../ui/Menu";
 import { Refusal } from "../../ui/Refusal";
-import { Scroll } from "../../ui/Scroll";
+import { Segmented } from "../../ui/Segmented";
 import { wire } from "../../wire";
 import { accountName, nextAccountLabel } from "../../accounts";
-import { ConnectProvider, ProviderRow } from "../ConnectProvider";
+import { ConnectProvider, connectionMethod, jobsOf } from "../ConnectProvider";
 import { UseFor } from "../UseFor";
-import { Budgets } from "../Budgets";
+import { BudgetPage, BudgetRows } from "../Budgets";
 import { tagsFor } from "../../useFor";
+import { count, hostOf } from "./format";
+import { Group, type Scope } from "./Group";
+import { type Back, SettingsPage } from "./Page";
+import { AddRow, ConfirmRow, EmptyRow, Footnote, FormFoot, FormRow, Glyph, MoreKey, OpenRow, PrimaryButton, RemoveFoot, Row, SwitchRow, TextKey, Value } from "./Rows";
 
 function byName(a: { name: string }, b: { name: string }) {
 	return a.name.localeCompare(b.name);
@@ -24,34 +25,32 @@ function byName(a: { name: string }, b: { name: string }) {
  * Providers: one list of what this desk can run a model on. A row is a
  * connected provider, however it was connected — a pasted key or a login
  * is a detail of the row, not a heading — and pressing it opens that
- * provider's own page. The add row at the head of the list is the one way
- * in: it names every provider, connected or not, since a provider can hold
- * several accounts, and choosing one asks for a key or starts a sign-in in
- * place. With two or more accounts of a provider each row and the model
- * picker name the account ("Anthropic · Work"); its page renames it. The form exists only while you are
- * adding. Tools is drawn the same way, on purpose: a list the room has,
- * an add row over it, a page behind each row with the way out at its foot.
- * Below the list, which provider makes images, and Budgets; how calls run,
- * and the desk's own speech models, are Voice's.
- *
- * The pane is this section's own rather than Settings', because it has
- * a page under it and the band has to say which one you are on.
+ * provider's own page. Adding is a page of its own: every provider, since a
+ * provider can hold several accounts, and choosing one asks for a key or
+ * starts a sign-in on the page under it. With two or more accounts of a
+ * provider each row and the model picker name the account ("Anthropic ·
+ * Work"); its page renames it. Below the list, which provider makes images
+ * and what paid use has cost; how calls run, and the desk's own speech
+ * models, are Voice's.
  */
 export function ProvidersSection({
 	enabledModels,
 	onBack,
+	scope,
 }: {
 	enabledModels: Record<string, string[]>;
 	onBack?: (() => void) | undefined;
+	scope?: Scope;
 }) {
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [held, setHeld] = useState<Credential[] | null>(null);
 	const [providers, setProviders] = useState<Provider[]>([]);
-	/* Adding: the provider chosen from the plus, and the connection it
-	 * replaces when it was opened from a page's "Sign in again". */
+	/* Adding: the list of providers, then the provider chosen, and the
+	 * connection it replaces when it was opened from a page's Sign in again. */
 	const [choosing, setChoosing] = useState(false);
-	const [adding, setAdding] = useState<{ provider: Provider; replacing: Credential | undefined } | null>(null);
+	const [adding, setAdding] = useState<{ provider: Provider; replacing: Credential | undefined; from: "add" | "account" } | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
+	const [budget, setBudget] = useState<BudgetKind | null>(null);
 	/* What each job can run on, for the tags on a connection and the Use for
 	 * block. Null until it arrives, and for good on a desk too old to say. */
 	const [capabilities, setCapabilities] = useState<CapabilityOptions | null>(null);
@@ -105,16 +104,16 @@ export function ProvidersSection({
 	// Every provider can be added again: a second account of it is another row.
 	const addable = providers.slice().sort(byName);
 
-	const begin = (provider: Provider, replacing: Credential | undefined = undefined) => {
+	const begin = (provider: Provider, replacing: Credential | undefined = undefined, from: "add" | "account" = "add") => {
 		setRefusal(null);
-		setChoosing(false);
-		setAdding({ provider, replacing });
+		setAdding({ provider, replacing, from });
 	};
 
 	// Keep the existing connection usable until its replacement has succeeded.
 	const accept = async (made: Credential) => {
 		const previous = adding?.replacing?.id ?? null;
 		setAdding(null);
+		setChoosing(false);
 		try {
 			if (previous !== null && previous !== made.id) await wire.command("credential.delete", { id: previous });
 			setHeld((known) => [...(known ?? []).filter((one) => one.id !== previous && one.id !== made.id), made]);
@@ -125,20 +124,71 @@ export function ProvidersSection({
 		}
 	};
 
+	const where = scope?.desk;
+
+	if (adding !== null) {
+		const cancel = () => {
+			const from = adding.from;
+			setAdding(null);
+			if (from === "account") setChoosing(false);
+			// A sign-in cancelled late may still have landed.
+			void reload();
+		};
+		const from = connected.find((one) => one.credential.id === open);
+		const back: Back = adding.from === "account" && from !== undefined ? { label: titleOf(from), onBack: cancel } : { label: "Add provider", onBack: cancel };
+		return (
+			<SettingsPage
+				title={adding.replacing === undefined ? `Connect ${adding.provider.name}` : adding.provider.name}
+				back={back}
+				meta={jobsOf(adding.provider)}
+				scope={where}
+			>
+				<ConnectProvider
+					key={adding.provider.id}
+					flat
+					provider={adding.provider}
+					replacing={adding.replacing}
+					label={adding.replacing === undefined ? nextAccountLabel(adding.provider.name, accounts.get(adding.provider.id) ?? 0) : undefined}
+					onConnected={(made) => void accept(made)}
+					onCancel={cancel}
+				/>
+				{refusal !== null && <Refusal message={refusal} />}
+			</SettingsPage>
+		);
+	}
+
+	if (choosing) {
+		return (
+			<SettingsPage title="Add provider" back={{ label: "Providers", onBack: () => setChoosing(false) }} meta={count(addable.length, "provider")} scope={where}>
+				{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
+				<Group label="Providers">
+					{addable.map((provider) => (
+						<OpenRow
+							key={provider.id}
+							title={provider.name}
+							detail={[jobsOf(provider), provider.credentialKinds.map(connectionMethod).join(" or ")].filter(Boolean).join(" · ")}
+							onOpen={() => begin(provider)}
+						/>
+					))}
+				</Group>
+			</SettingsPage>
+		);
+	}
+
 	const opened = connected.find((one) => one.credential.id === open);
 	if (opened !== undefined) {
 		return (
 			<ProviderPage
 				credential={opened.credential}
 				name={titleOf(opened)}
+				where={where}
 				onRenamed={(renamed) => setHeld((known) => (known ?? []).map((one) => (one.id === renamed.id ? renamed : one)))}
 				discover={opened.provider?.modelDiscovery ?? false}
 				enabledModels={enabledModels}
 				onBack={() => setOpen(null)}
 				onSignIn={() => {
-					setOpen(null);
 					const provider = opened.credential.custom ? providers.find((one) => one.id === "openai-compatible") : opened.provider;
-					if (provider) begin(provider, opened.credential.custom && opened.credential.revoked ? undefined : opened.credential);
+					if (provider) begin(provider, opened.credential.custom && opened.credential.revoked ? undefined : opened.credential, "account");
 				}}
 				onRemoved={() => {
 					setHeld((known) => (known ?? []).filter((one) => one.id !== opened.credential.id));
@@ -148,89 +198,75 @@ export function ProvidersSection({
 		);
 	}
 
+	const shown = capabilities?.spending.budgets.find((one) => one.kind === budget);
+	if (budget !== null && capabilities !== null && shown !== undefined) {
+		return <BudgetPage budget={shown} spending={capabilities.spending} where={where} onBack={() => setBudget(null)} onChanged={() => void reloadCapabilities()} />;
+	}
+
+	const off = connected.filter((one) => one.credential.revoked).length;
+	// Every connection, its models and its budgets are the desk's
+	// (`credential.*`, `capabilities.options`, `settings.update` on the active desk).
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Providers</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					{choosing && (
-						<section>
-							<div className="flex items-center">
-								<h3 className="group-title flex-1">Add provider</h3>
-								<button type="button" className="control btn-quiet mb-2" onClick={() => setChoosing(false)}>
-									Cancel
-								</button>
-							</div>
-							{/* Settings lists every service by name; the welcome's cards are for someone choosing their first. */}
-							<div className="grouped">
-								{addable.map((provider) => (
-									<ProviderRow key={provider.id} provider={provider} onPick={() => begin(provider)} />
-								))}
-							</div>
-						</section>
-					)}
-					{adding !== null && (
-						<ConnectProvider
-							key={adding.provider.id}
-							provider={adding.provider}
-							replacing={adding.replacing}
-							label={adding.replacing === undefined ? nextAccountLabel(adding.provider.name, accounts.get(adding.provider.id) ?? 0) : undefined}
-							onConnected={(made) => void accept(made)}
-							onCancel={() => {
-								setAdding(null);
-								// A sign-in cancelled late may still have landed.
-								void reload();
-							}}
-						/>
-					)}
-					<section>
-						<div className="grouped">
-							{adding === null && !choosing && (
-								<button type="button" className="group-row group-row-add" onClick={() => setChoosing(true)}>
-									<PlusIcon />
-									Add provider
-								</button>
-							)}
-							{held === null ? (
-								<p className="group-row text-sm text-ink-3">Reading…</p>
-							) : connected.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">No providers yet. Hotline Agent needs one to run a model.</p>
-							) : (
-								connected.map((one) => (
-									<button
-										key={one.credential.id}
-										type="button"
-										className="group-row group-row-choice group-row-page w-full text-left"
-										onClick={() => setOpen(one.credential.id)}
-									>
-										<span className="group-row-text">
-											<span className="group-row-title">{titleOf(one)}</span>
-											<span className="group-row-detail">
-												{one.credential.revoked
-													? "Disconnected"
-												: `${one.credential.custom ? (one.credential.custom.api === "responses" ? "Responses" : "Chat Completions") : one.credential.credentialKind === "oauth" ? "Signed in" : one.credential.credentialKind === "local" ? one.credential.baseUrl : "API key"} · ${modelsShownText(enabledModels[one.credential.providerId])}`}
-											</span>
-										</span>
-										{capabilities !== null && !one.credential.revoked && (
-											<span className="shrink-0 text-sm text-ink-3">{tagsFor(capabilities, one.credential.providerId).join(" · ")}</span>
-										)}
-										<ChevronRightIcon className="shrink-0 text-ink-3" />
-									</button>
-								))
-							)}
-						</div>
-						<p className="group-hint">Keys and sign-ins stay on this computer.</p>
-					</section>
-					{capabilities !== null && <UseFor options={capabilities} onChanged={() => void reloadCapabilities()} />}
-					{capabilities !== null && <Budgets spending={capabilities.spending} onChanged={() => void reloadCapabilities()} />}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+		<SettingsPage
+			title="Providers"
+			meta={held === null ? undefined : `${count(connected.length, "account")}${off > 0 ? ` · ${off} off` : ""}`}
+			scope={where}
+			onBack={onBack}
+		>
+			<Group title="Accounts" count={held === null ? undefined : connected.length}>
+				{held === null ? (
+					<EmptyRow>Reading…</EmptyRow>
+				) : connected.length === 0 ? (
+					<EmptyRow>No providers yet</EmptyRow>
+				) : (
+					connected.map((one) => {
+						const jobs = capabilities !== null && !one.credential.revoked ? tagsFor(capabilities, one.credential.providerId) : [];
+						return (
+							<OpenRow
+								key={one.credential.id}
+								glyph={<Glyph state={one.credential.revoked ? "off" : "on"} label={one.credential.revoked ? "Disconnected" : "Connected"} />}
+								dim={one.credential.revoked}
+								title={titleOf(one)}
+								detail={
+									one.credential.revoked ? (
+										"Disconnected"
+									) : (
+										<>
+											{hostShown(one.credential) ? <span className="set-mono">{howOf(one.credential)}</span> : howOf(one.credential)}
+											{[modelsShownText(enabledModels[one.credential.providerId]), ...jobs].map((part) => ` · ${part}`).join("")}
+										</>
+									)
+								}
+								tip={one.credential.revoked ? undefined : [howOf(one.credential), modelsShownText(enabledModels[one.credential.providerId]), ...jobs].join(" · ")}
+								onOpen={() => setOpen(one.credential.id)}
+							/>
+						);
+					})
+				)}
+				<AddRow label="Add provider" onAdd={() => setChoosing(true)} />
+			</Group>
+			{capabilities !== null && (
+				<Group title="Use and spending">
+					<UseFor options={capabilities} onChanged={() => void reloadCapabilities()} />
+					<BudgetRows spending={capabilities.spending} onOpen={setBudget} />
+				</Group>
+			)}
+			{refusal !== null && <Refusal message={refusal} />}
+		</SettingsPage>
 	);
+}
+
+/** Whether a connection's line leads with a host, which is set in mono. */
+function hostShown(credential: Credential): boolean {
+	return credential.credentialKind === "local" && !credential.custom && Boolean(credential.baseUrl);
+}
+
+/** How a connection is made, in a word or two: a host, never a URL. */
+function howOf(credential: Credential): string {
+	if (credential.custom) return `${credential.custom.api === "responses" ? "Responses" : "Chat Completions"} · ${hostOf(credential.baseUrl ?? "")}`;
+	if (credential.credentialKind === "oauth") return "Signed in";
+	if (credential.credentialKind === "local") return credential.baseUrl ? hostOf(credential.baseUrl) : "Server";
+	return "API key";
 }
 
 /**
@@ -263,10 +299,10 @@ function AccountName({
 	};
 	useCommitOnLeave(save);
 	return (
-		<label className="flex items-center gap-3 text-sm">
-			<span className="w-24 shrink-0 text-ink-2">Name</span>
+		<Row title="Name" htmlFor={`account-name-${credential.id}`}>
 			<input
-				className="field min-w-0 flex-1"
+				id={`account-name-${credential.id}`}
+				className="field set-inline-field"
 				value={draft}
 				maxLength={80}
 				aria-label="Account name"
@@ -277,7 +313,7 @@ function AccountName({
 					if (event.key === "Escape") setDraft(credential.label);
 				}}
 			/>
-		</label>
+		</Row>
 	);
 }
 
@@ -288,13 +324,14 @@ function nameOf(one: { credential: Credential; provider: Provider | undefined })
 /** The row's own word for the filter: the count when there is one, else all. */
 function modelsShownText(enabled: string[] | undefined): string {
 	if (enabled === undefined) return "All models";
-	return enabled.length === 1 ? "1 model" : `${enabled.length} models`;
+	return count(enabled.length, "model");
 }
 
 /**
- * One provider's page: which of its models the pickers show, and the way
- * out. Every model checked is the same as no filter, so Save removes the
- * provider's entry rather than writing a list that means "all".
+ * One provider's page: the account, which of its models the pickers show,
+ * the models added by id, and the way out at its foot. Every model checked
+ * is the same as no filter, so Save removes the provider's entry rather
+ * than writing a list that means "all".
  */
 function ProviderPage({
 	credential,
@@ -305,9 +342,11 @@ function ProviderPage({
 	onSignIn,
 	onRemoved,
 	onRenamed,
+	where,
 }: {
 	credential: Credential;
 	name: string;
+	where: string | undefined;
 	onRenamed(credential: Credential): void;
 	discover: boolean;
 	enabledModels: Record<string, string[]>;
@@ -332,6 +371,7 @@ function ProviderPage({
 	// Without one, Chosen starts with every switch off.
 	const [picked, setPicked] = useState(enabledModels[providerId] !== undefined);
 	const [adding, setAdding] = useState(false);
+	const [removing, setRemoving] = useState<string | null>(null);
 
 	const applyCatalog = (list: CatalogModel[], preserveSelections = false) => {
 		setCatalog(list);
@@ -378,7 +418,7 @@ function ProviderPage({
 	const refresh = () =>
 		run(async () => {
 			applyCatalog(await wire.command("credential.refresh_models", { providerId }), true);
-			setNotice("Model list refreshed. Your choice is unchanged.");
+			setNotice("Model list refreshed");
 		});
 
 	const setManualModels = async (modelIds: string[]) => {
@@ -387,18 +427,22 @@ function ProviderPage({
 		return list;
 	};
 
-	const addManualModel = () => run(async () => {
-		const id = manualId.trim();
-		if (!id || catalog === null) return;
-		const list = await setManualModels([...new Set([...catalog.filter((model) => model.manual).map((model) => model.id), id])]);
-		setManualId("");
-		setNotice(list.find((model) => model.id === id)?.enabled ? "Model added." : "Model added. Switch it on under Chosen to use it.");
-	});
+	const addManualModel = () =>
+		run(async () => {
+			const id = manualId.trim();
+			if (!id || catalog === null) return;
+			const list = await setManualModels([...new Set([...catalog.filter((model) => model.manual).map((model) => model.id), id])]);
+			setManualId("");
+			setAdding(false);
+			setNotice(list.find((model) => model.id === id)?.enabled ? "Model added" : "Added · off under Chosen");
+		});
 
-	const removeManualModel = (id: string) => run(async () => {
-		if (catalog === null) return;
-		await setManualModels(catalog.filter((model) => model.manual && model.id !== id).map((model) => model.id));
-	});
+	const removeManualModel = (id: string) =>
+		run(async () => {
+			if (catalog === null) return;
+			await setManualModels(catalog.filter((model) => model.manual && model.id !== id).map((model) => model.id));
+			setRemoving(null);
+		});
 
 	/* Every change is written at once: no filter for every model, else the ones switched on. */
 	const write = (nextSome: boolean, nextOn: Set<string>) =>
@@ -441,213 +485,175 @@ function ProviderPage({
 	// a switch flipped now does not move its row out from under the pointer.
 	const [lead] = useState(() => new Set(enabledModels[providerId] ?? []));
 	const listed = catalog === null ? [] : [...catalog].sort((a, b) => Number(lead.has(b.id)) - Number(lead.has(a.id)));
-	const visible =
-		needle === ""
-			? listed
-			: listed.filter((model) => model.id.toLowerCase().includes(needle) || model.name.toLowerCase().includes(needle));
-	const how = custom
-		? `${custom.api === "responses" ? "Responses" : "Chat Completions"} · ${credential.baseUrl ?? ""}`
-		: oauth
-			? "Signed in"
-			: local
-				? (credential.baseUrl ?? "Server")
-				: "API key";
+	const visible = needle === "" ? listed : listed.filter((model) => model.id.toLowerCase().includes(needle) || model.name.toLowerCase().includes(needle));
 	const manual = catalog?.filter((model) => model.manual) ?? [];
+	const back = { label: "Providers", onBack };
 
+	if (adding) {
+		return (
+			<SettingsPage title="Add model ID" back={{ label: name, onBack: () => setAdding(false) }} scope={where}>
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						void addManualModel();
+					}}
+				>
+					<Group title="Model">
+						<FormRow wide label="Model ID" htmlFor="manual-model-id">
+							<input
+								id="manual-model-id"
+								className="field font-mono text-sm"
+								placeholder="Exact model ID"
+								value={manualId}
+								onChange={(event) => setManualId(event.target.value)}
+								spellCheck={false}
+								autoComplete="off"
+								// biome-ignore lint/a11y/noAutofocus: the page opens to type the id.
+								autoFocus
+								disabled={busy || catalog === null}
+							/>
+						</FormRow>
+					</Group>
+					<FormFoot note={providerId === "github-copilot" ? "Copilot must offer it" : "Needs chat and tools"}>
+						<TextKey onClick={() => setAdding(false)}>Cancel</TextKey>
+						<PrimaryButton type="submit" disabled={busy || catalog === null || !manualId.trim()}>
+							Add
+						</PrimaryButton>
+					</FormFoot>
+				</form>
+				{refusal !== null && <Refusal message={refusal} />}
+			</SettingsPage>
+		);
+	}
+
+	const shownCount = catalog === null ? undefined : some ? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length}` : `All ${catalog.length}`;
+	const state = credential.revoked ? (oauth ? "Signed out" : local ? "Disconnected" : "Key stopped working") : howOf(credential);
+	const tools: MenuEntry[] = [
+		...(discover ? [{ kind: "item" as const, id: "refresh", text: "Refresh list", disabled: busy, onSelect: () => void refresh() }] : []),
+		...(some
+			? [
+					{ kind: "item" as const, id: "on", text: "Turn all on", disabled: busy || visible.every((model) => on.has(model.id)), onSelect: () => flipAll(visible.map((model) => model.id), true) },
+					{ kind: "item" as const, id: "off", text: "Turn all off", disabled: busy || visible.every((model) => !on.has(model.id)), onSelect: () => flipAll(visible.map((model) => model.id), false) },
+				]
+			: []),
+		// A model added by its id is taken away from the same menu, asked again on its row.
+		...(!custom ? manual.map((model) => ({ kind: "item" as const, id: `remove-${model.id}`, text: `Remove ${model.id}…`, danger: true, disabled: busy, onSelect: () => setRemoving(model.id) })) : []),
+	];
+	const modelRow = (model: CatalogModel, control: boolean) =>
+		removing === model.id ? (
+			<ConfirmRow key={model.id} question={`Remove ${model.id}?`} act="Remove" busy={busy} onCancel={() => setRemoving(null)} onAct={() => void removeManualModel(model.id)} />
+		) : control ? (
+			<SwitchRow
+				key={model.id}
+				dim={!on.has(model.id)}
+				title={model.name}
+				tag={model.manual && modelLine(model) !== ADDED ? "added" : undefined}
+				detail={modelLine(model) === ADDED ? ADDED : <span className="set-mono">{modelLine(model)}</span>}
+				tip={modelLine(model)}
+				label={model.name}
+				checked={on.has(model.id)}
+				disabled={busy}
+				onChange={(value) => flip(model.id, value)}
+			/>
+		) : (
+			<Row key={model.id} title={model.name} tag={modelLine(model) !== ADDED ? "added" : undefined} detail={modelLine(model) === ADDED ? ADDED : <span className="set-mono">{modelLine(model)}</span>} tip={modelLine(model)} />
+		);
 	return (
-		<div className="pane">
-			<Band>
-				<BackKey onBack={onBack} />
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{name}</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					<section className="nt-card">
-						<div className="flex items-center gap-3">
-							<span className="nt-avatar" aria-hidden="true">
-								{name.charAt(0).toUpperCase()}
-							</span>
-							<span className="flex min-w-0 flex-1 flex-col">
-								<span className="welcome-card-title">{name}</span>
-								<span className="truncate text-sm text-ink-2">
-									{credential.revoked ? (oauth ? "Signed out of Hotline." : local ? "Disconnected." : "The key no longer works.") : how}
-								</span>
-							</span>
-						</div>
-						<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
-						{oauth && providerId === "github-copilot" && (
-							<p className="text-sm text-ink-2">
-								Sign out removes this login from Hotline. To revoke GitHub access too, use{" "}
-								<button type="button" className="control btn-quiet" onClick={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}>Revoke at GitHub</button>.
-							</p>
-						)}
-						<div className="flex flex-wrap items-center justify-end gap-2">
-							{credential.revoked && (oauth || custom) ? (
-								<button type="button" className="control btn btn-primary" disabled={busy} onClick={onSignIn}>
-									{custom ? "Add connection again" : "Sign in again"}
-								</button>
-							) : (
-								<button type="button" className="control btn" disabled={busy} onClick={onSignIn}>
-									{custom ? "Edit connection" : "Change connection"}
-								</button>
-							)}
-							<button type="button" className="control btn-quiet text-danger" disabled={busy} onClick={() => void remove()}>
-								{oauth ? "Sign out" : custom ? "Remove connection" : local ? "Disconnect" : "Remove key"}
-							</button>
-						</div>
-					</section>
-					{!credential.revoked && (
-						<section>
-							<h3 className="group-title">Models in the picker</h3>
-							<div className="grouped">
-								<div className="group-row">
-									<span className="group-row-text">
-										<span className="group-row-title">
-											{catalog === null
-												? refusal
-													? "Model list unavailable"
-													: "Reading…"
-												: catalog.length === 0 && providerId === "ollama"
-													? "No models yet. Pull one with Ollama, then refresh."
-													: some
-														? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length}`
-														: `All ${catalog.length}`}
-										</span>
-									</span>
-									{discover && (
-										<button type="button" className="control btn-quiet btn-sm" disabled={busy} aria-label="Refresh provider models" onClick={() => void refresh()}>
-											Refresh
-										</button>
-									)}
-									<Chips
-										value={some ? "some" : "all"}
-										choices={[
-											{ id: "all", name: "All" },
-											{ id: "some", name: "Chosen" },
-										]}
-										label="Which models are in the picker"
-										disabled={busy || catalog === null}
-										onChange={(id) => choose(id === "some")}
-									/>
-								</div>
-								{some && catalog !== null && catalog.length > 0 && (
-									<div className="group-row">
-										{catalog.length > 6 ? (
-											<input
-												type="search"
-												className="field min-w-0 flex-1"
-												placeholder="Search models"
-												value={query}
-												onChange={(event) => setQuery(event.target.value)}
-												aria-label="Search models"
-											/>
-										) : (
-											<span className="flex-1" />
-										)}
-										{/* On a search these act on the models it shows. */}
-										<button
-											type="button"
-											className="control btn-quiet btn-sm"
-											disabled={busy || visible.every((model) => on.has(model.id))}
-											onClick={() => flipAll(visible.map((model) => model.id), true)}
-										>
-											All on
-										</button>
-										<button
-											type="button"
-											className="control btn-quiet btn-sm"
-											disabled={busy || visible.every((model) => !on.has(model.id))}
-											onClick={() => flipAll(visible.map((model) => model.id), false)}
-										>
-											All off
-										</button>
-									</div>
-								)}
-								{some &&
-									visible.map((model) => (
-										<label key={model.id} className="group-row group-row-choice">
-											<span className="group-row-text">
-												<span className="group-row-title">{model.name}</span>
-												<span className="group-row-detail">
-													<span className="font-mono">{model.id}</span>
-													{tokensText(model) !== "" && ` · ${tokensText(model)}`}
-													{model.manual && " · added by you"}
-												</span>
-											</span>
-											<input
-												type="checkbox"
-												role="switch"
-												className="switch"
-												aria-label={model.name}
-												checked={on.has(model.id)}
-												disabled={busy}
-												onChange={(event) => flip(model.id, event.target.checked)}
-											/>
-										</label>
-									))}
-								{!custom && (
-									<Fold
-										title="A model by ID"
-										value={manual.length === 0 ? "For one this list is missing" : manual.map((model) => model.id).join(", ")}
-										action="Add"
-										open={adding}
-										onToggle={() => setAdding((was) => !was)}
-									>
-										<form
-											className="flex gap-2"
-											onSubmit={(event) => {
-												event.preventDefault();
-												void addManualModel();
-											}}
-										>
-											<input
-												className="field min-w-0 flex-1 font-mono text-sm"
-												aria-label="Model ID to add"
-												placeholder="Exact model ID"
-												value={manualId}
-												onChange={(event) => setManualId(event.target.value)}
-												spellCheck={false}
-												autoComplete="off"
-												disabled={busy || catalog === null}
-											/>
-											<button type="submit" className="control btn" disabled={busy || catalog === null || !manualId.trim()}>
-												Add
-											</button>
-										</form>
-										{manual.map((model) => (
-											<div className="flex items-center gap-2" key={model.id}>
-												<span className="min-w-0 flex-1 truncate font-mono text-sm">{model.id}</span>
-												<button type="button" className="control btn-quiet btn-sm" disabled={busy} aria-label={`Remove manual model ${model.id}`} onClick={() => void removeManualModel(model.id)}>
-													Remove
-												</button>
-											</div>
-										))}
-										<p className="hint">
-											{providerId === "github-copilot"
-												? "It must also be in your Copilot account's model list."
-												: "Use one that supports chat and tools."}
-										</p>
-									</Fold>
-								)}
-							</div>
-						</section>
+		<SettingsPage
+			title={name}
+			back={back}
+			meta={
+				credential.revoked || catalog === null
+					? state
+					: `${state.split(" · ")[0]} · ${some ? `${catalog.filter((model) => on.has(model.id)).length} of ${catalog.length} models` : count(catalog.length, "model")}`
+			}
+			scope={where}
+		>
+			<Group title="Account">
+				<Row
+					glyph={<Glyph state={credential.revoked ? "off" : "on"} />}
+					title="Connection"
+				>
+					<Value tone={credential.revoked ? "quiet" : undefined}>{state}</Value>
+					{credential.revoked && (oauth || custom) ? (
+						<PrimaryButton disabled={busy} onClick={onSignIn}>
+							{custom ? "Add again" : "Sign in again"}
+						</PrimaryButton>
+					) : (
+						<TextKey disabled={busy} onClick={onSignIn}>
+							{custom ? "Edit" : "Change"}
+						</TextKey>
 					)}
-					{notice !== null && (
-						<p className="group-hint" role="status">
-							{notice}
-						</p>
+				</Row>
+				<AccountName credential={credential} onRenamed={onRenamed} onRefused={setRefusal} />
+				{oauth && providerId === "github-copilot" && (
+					<OpenRow
+						external
+						title="Revoke at GitHub"
+						detail="Access stays after sign out"
+						onOpen={() => void openLink("https://github.com/settings/applications").catch((error: unknown) => setRefusal(String(error)))}
+					/>
+				)}
+			</Group>
+			{!credential.revoked && (
+				<Group title="Models" count={shownCount} action={tools.length > 0 ? <MoreKey label="Model list" entries={tools} /> : undefined}>
+					<Row
+						title={catalog === null ? (refusal ? "Model list unavailable" : "Reading…") : catalog.length === 0 && providerId === "ollama" ? "No models yet" : "Model picker"}
+						detail={some ? "Only models switched on below" : "Every model it offers"}
+					>
+						<Segmented
+							value={some ? "some" : "all"}
+							choices={[
+								{ id: "all", name: "All" },
+								{ id: "some", name: "Chosen" },
+							]}
+							label="Models in the picker"
+							disabled={busy || catalog === null}
+							onChange={(id) => choose(id === "some")}
+						/>
+					</Row>
+					{some && catalog !== null && catalog.length > 6 && (
+						<div className="set-row set-search-row">
+							<input
+								type="search"
+								className="field min-w-0 flex-1"
+								placeholder="Search models"
+								value={query}
+								onChange={(event) => setQuery(event.target.value)}
+								aria-label="Search models"
+							/>
+						</div>
 					)}
-					{refusal !== null && <Refusal message={refusal} />}
-				</div>
-			</Scroll>
-		</div>
+					{some ? visible.map((model) => modelRow(model, true)) : manual.map((model) => modelRow(model, false))}
+					{!custom && <AddRow label="Add model ID" disabled={busy || catalog === null} onAdd={() => setAdding(true)} />}
+					{notice !== null && <Footnote tone="accent">{notice}</Footnote>}
+				</Group>
+			)}
+			{credential.revoked && notice !== null && <Footnote>{notice}</Footnote>}
+			{refusal !== null && <Refusal message={refusal} />}
+			<RemoveFoot
+				label={oauth ? "Sign out" : custom ? "Remove" : local ? "Disconnect" : "Remove key"}
+				question={oauth ? `Sign out of ${name}?` : `Remove ${name}?`}
+				detail="Its teammates lose these models"
+				note={oauth ? "Ends this sign-in" : "Removes it from this desk"}
+				busy={busy}
+				onRemove={() => void remove()}
+			/>
+		</SettingsPage>
 	);
 }
 
-/** A model's limits in a few characters: "1M context · 128K out". */
+/** A model's line: its id when its name is another, then its limits; added by you when that is all there is. */
+function modelLine(model: CatalogModel): string {
+	const parts = [model.name !== model.id ? model.id : "", tokensText(model)].filter((part) => part !== "");
+	return parts.length > 0 ? parts.join(" · ") : ADDED;
+}
+
+/** What a model added by its id says when nothing else is known of it. */
+const ADDED = "Added by you";
+
+/** A model's limits in a few characters: "1M · 128K". */
 function tokensText(model: CatalogModel): string {
 	const short = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : String(n));
-	return [model.contextLimit ? `${short(model.contextLimit)} context` : null, model.outputLimit ? `${short(model.outputLimit)} out` : null]
-		.filter(Boolean)
-		.join(" · ");
+	return [model.contextLimit ? `${short(model.contextLimit)} in` : null, model.outputLimit ? `${short(model.outputLimit)} out` : null].filter(Boolean).join(" · ");
 }

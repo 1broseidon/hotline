@@ -7,24 +7,32 @@
 //! no tools and no standing grant of its own here.
 //!
 //! Teammates reach each other through their inbox (`session/inbox.rs`),
-//! which does not cross a link yet: `send` refuses a linked teammate, and a
-//! message or an aside a linked desk sends here is refused at the door. What
-//! still crosses is the roster, and the answer to a request an older version
-//! forwarded before the inbox.
+//! across a link too (`inbox/across.rs`): an item, a receipt and a fetch of
+//! a piece of an item's file (`inbox/fetch.rs`) cross as
+//! `federation.deliver` kinds. A request or an aside a linked desk sends
+//! here is refused at the door, so nothing from a linked desk waits on a
+//! card but an inbox item. What else crosses is the roster, and the answer
+//! to a request an older version forwarded before the inbox. Each side's
+//! "Allow cross-desk communications" switch shuts all of it in both
+//! directions while either is off (`links/comms.rs`).
 
-use super::{Room, lock};
+use super::{Room, lock, now_ms};
 use crate::contract::Persona;
-use crate::contract::{LinkedDelivery, LinkedTeammate, Profile};
+use crate::contract::{LinkSide, LinkedDelivery, LinkedTeammate, Profile};
 use crate::linked::{self, CallError, Known, Record};
+
+mod comms;
 use crate::room;
+pub(super) use comms::Shut;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The most of an answer that crosses back over a link, in characters and
 /// in bytes as JSON escapes it, so its frame fits in the link's 1 MiB.
 const REPLY_MAX: usize = 200_000;
-/// What a linked desk is told when it sends this desk a message or an aside.
-const INBOX_ONLY: &str = "This desk's teammates are reached through their inbox, which does not cross a link yet: nothing was delivered.";
+/// What a linked desk is told when it sends this desk a request or an aside.
+const INBOX_ONLY: &str =
+    "This desk's teammates are reached through their inbox, by an item: nothing was delivered.";
 const REPLY_BYTES: usize = 768 * 1024;
 
 /// An answer cut to what crosses a link, on the side that sends it as on the
@@ -58,7 +66,7 @@ pub(super) fn shown(persona: &Persona) -> String {
 /// A teammate on a linked desk, as a persona with nothing granted.
 fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
     serde_json::from_value(json!({
-        "node": {"id": record.desk_id, "name": record.name},
+        "node": {"id": record.desk_id, "name": record.shown()},
         "id": linked::qualified(&record.desk_id, persona_id),
         "name": name,
         "goal": "",
@@ -72,28 +80,51 @@ fn linked_persona(record: &Record, persona_id: &str, name: &str) -> Persona {
     .expect("a linked teammate is a persona with nothing granted")
 }
 
+/// Why a teammate on a linked desk cannot be sent anything now, in words a
+/// teammate and a person both read.
+pub(super) fn comms_off_words(shut: Shut, desk: &str) -> String {
+    match shut {
+        Shut::Here => format!("Cross-desk communications with {desk} are off on this desk."),
+        Shut::There => format!("{desk} has cross-desk communications with this desk turned off."),
+    }
+}
+
+/// What a linked desk is told while this desk is held after a restore.
+const HELD_HERE: &str = "That desk has just restored a backup and is waiting for its person to look before anything moves.";
+
 impl Room {
     pub(crate) fn links(&self) -> Arc<linked::Links> {
         self.links.clone()
     }
 
     /// Every teammate on every linked desk, live where the link is open and
-    /// as last heard of where it is not, each with its desk's record.
+    /// as last heard of where it is not, each with its desk's record. Where
+    /// either side has "Allow cross-desk communications" off, each is the
+    /// name it last had, `off`, with why as its activity: listed, as a desk
+    /// out of reach lists its teammates, and offered to nobody.
     fn linked_teammates(&self) -> Vec<(Record, LinkedTeammate)> {
         let mut teammates = Vec::new();
         for record in linked::records(&self.log) {
-            let rows = self.links.roster(&record.desk_id).unwrap_or_else(|| {
+            let last_heard = |state: &str, activity: Option<String>| {
                 record
                     .teammates
                     .iter()
                     .map(|known| LinkedTeammate {
                         persona_id: known.persona_id.clone(),
                         name: known.name.clone(),
-                        state: "offline".into(),
+                        state: state.into(),
+                        activity: activity.clone(),
                         ..Default::default()
                     })
-                    .collect()
-            });
+                    .collect::<Vec<_>>()
+            };
+            let rows = match self.shut_by(&record) {
+                Some(shut) => last_heard("off", Some(comms_off_words(shut, &record.shown()))),
+                None => self
+                    .links
+                    .roster(&record.desk_id)
+                    .unwrap_or_else(|| last_heard("offline", None)),
+            };
             teammates.extend(rows.into_iter().map(|row| (record.clone(), row)));
         }
         teammates
@@ -107,7 +138,7 @@ impl Room {
             .map(|(record, mut row)| {
                 row.persona_id = linked::qualified(&record.desk_id, &row.persona_id);
                 let mut row = json!(row);
-                row["desk"] = json!(record.name);
+                row["desk"] = json!(record.shown());
                 row
             })
             .collect()
@@ -118,7 +149,17 @@ impl Room {
     /// its teammate's record, session and tape make it, with a profile the
     /// room's settings also feed; the profile is cheap and read every time,
     /// so the row is made again only when one of those has moved.
-    pub(crate) fn federation_roster_entries(&self) -> Vec<LinkedTeammate> {
+    ///
+    /// Held after a restore of a file this desk did not make, it publishes
+    /// nobody: the restored teammates' names and goals are the file's words,
+    /// and they go to linked desks only once the person lets them work. To
+    /// `desk_id` it publishes nobody either while either side of "Allow cross
+    /// desk communications" is off: nothing of this desk goes to that desk
+    /// then, and nothing of it would be read there.
+    pub(crate) fn federation_roster_entries(&self, desk_id: &str) -> Vec<LinkedTeammate> {
+        if self.held_after_restore() || self.comms_shut(desk_id).is_some() {
+            return Vec::new();
+        }
         let roster = room::roster(&self.log);
         let settings = room::settings(&self.log);
         let profiles: Vec<(&Persona, Profile)> = roster
@@ -154,21 +195,50 @@ impl Room {
     }
 
     /// A linked desk published its teammates, and with them what it takes
-    /// (`features`), kept only as far as this desk knows the words. Their ids
-    /// and names are kept on the link's record when they change, so a
-    /// message can still be addressed to one while that desk is away. The
-    /// record is written only while the link exists: a roster that lands as
-    /// the link ends must not bring it back.
+    /// (`features`), kept only as far as this desk knows the words, and its
+    /// side of the switch (`comms`). Their ids and names are kept on the
+    /// link's record when they change, so a message can still be addressed
+    /// to one while that desk is away. The record is written only while the
+    /// link exists: a roster that lands as the link ends must not bring it
+    /// back. While this side of "Allow cross-desk communications" is off its
+    /// teammates are not read at all, only what it takes and its side.
     pub(crate) fn federation_roster(
         &self,
         desk_id: &str,
         teammates: Vec<LinkedTeammate>,
         features: Vec<String>,
+        comms: Option<LinkSide>,
     ) -> Result<(), String> {
-        let features = features
+        let record =
+            linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        let features: Vec<String> = features
             .into_iter()
             .filter(|said| linked::FEATURES.contains(&said.as_str()))
             .collect();
+        // A side is said only under the word that says this desk reads it.
+        let comms = comms.filter(|_| features.iter().any(|said| said == linked::COMMS));
+        let opened = self.links.roster(desk_id).is_none();
+        // Its person said no to this desk's open ask, just now: this side
+        // goes back off (`links/comms.rs`, `declined_there`). Only while this
+        // desk's ask is open there (`ask_open`, set when that desk answered
+        // it `asked`), so a desk never asked cannot turn this side off by
+        // what it says, and a no already standing never turns off a side the
+        // person here turned on since. Any other side settles the ask.
+        let said_no = record.ask_open && comms == Some(LinkSide::Declined) && !record.paused;
+        if said_no && let Some(room) = self.this() {
+            let desk_id = desk_id.to_string();
+            tokio::spawn(async move { room.declined_there(&desk_id).await });
+        }
+        if record.ask_open && comms != Some(LinkSide::Asked) {
+            linked::update(&self.log, desk_id, |record| {
+                std::mem::replace(&mut record.ask_open, false)
+            })?;
+        }
+        if record.paused {
+            let moved = self.links.set_roster(desk_id, Vec::new(), features, comms);
+            self.roster_heard(desk_id, opened || moved, moved);
+            return Ok(());
+        }
         let teammates = linked::plausible(teammates);
         let known: Vec<Known> = teammates
             .iter()
@@ -185,8 +255,22 @@ impl Room {
             })?;
             self.links.names_written(desk_id, known);
         }
-        self.links.set_roster(desk_id, teammates, features);
+        let moved = self.links.set_roster(desk_id, teammates, features, comms);
+        self.roster_heard(desk_id, opened || moved, moved);
         Ok(())
+    }
+
+    /// After a linked desk's roster: the first on a channel, or one whose
+    /// side moved, starts what waits to cross (or closes it, or asks); a
+    /// side that moved changes what this desk publishes there, so it goes
+    /// now.
+    fn roster_heard(&self, desk_id: &str, forward: bool, side_moved: bool) {
+        if side_moved {
+            self.links.nudge(desk_id);
+        }
+        if forward && let Some(room) = self.this() {
+            room.forward_to(desk_id);
+        }
     }
 
     /// One side of an exchange: a teammate of this room, or one on a linked
@@ -213,7 +297,7 @@ impl Room {
                     .find(|known| known.persona_id == persona_id)
                     .map(|known| known.name.clone())
             })
-            .ok_or_else(|| format!("There is no such teammate on {}.", record.name))?;
+            .ok_or_else(|| format!("There is no such teammate on {}.", record.shown()))?;
         Ok(linked_persona(&record, persona_id, &name))
     }
 
@@ -230,10 +314,18 @@ impl Room {
         if linked::is_linked(wanted) {
             return self.participant(wanted);
         }
-        let elsewhere: Vec<Persona> = self
-            .linked_teammates()
-            .into_iter()
-            .map(|(record, row)| linked_persona(&record, &row.persona_id, &row.name))
+        let linked = self.linked_teammates();
+        // A desk is named as this desk shows it, or by its own name, which
+        // is what it was shown by before it had a short one.
+        let desk_named = |node: &crate::contract::PersonaNode, desk: &str| {
+            node.name.eq_ignore_ascii_case(desk)
+                || linked.iter().any(|(record, _)| {
+                    record.desk_id == node.id && record.name.eq_ignore_ascii_case(desk)
+                })
+        };
+        let elsewhere: Vec<Persona> = linked
+            .iter()
+            .map(|(record, row)| linked_persona(record, &row.persona_id, &row.name))
             .collect();
         let on_desk = wanted.rsplit_once(" on ");
         let mut named: Vec<Persona> = local
@@ -246,7 +338,7 @@ impl Room {
                             && persona
                                 .node
                                 .as_ref()
-                                .is_some_and(|node| node.name.eq_ignore_ascii_case(desk.trim()))
+                                .is_some_and(|node| desk_named(node, desk.trim()))
                     })
             })
             .collect();
@@ -274,22 +366,37 @@ impl Room {
         }
     }
 
-    /// A linked desk's frame for the exchange queue: a request for one of
-    /// this desk's teammates, the answer to one of theirs, or an aside. A
-    /// request and an aside are refused: this desk's teammates are reached
-    /// through their inbox, which does not cross a link yet
-    /// (`docs/design/agent-inbox.md`). The answer to a request this desk
-    /// sent before the inbox is still settled.
-    pub(crate) fn federation_deliver(
+    /// A linked desk's delivery: an item for one of this desk's teammates'
+    /// inboxes, a receipt for an item this desk sent there, or the answer
+    /// to a request this desk sent before the inbox, which is still
+    /// settled. A request and an aside are refused: this desk's teammates
+    /// are reached through their inbox (`docs/design/agent-inbox.md`), and
+    /// nothing a linked desk sends waits on a card here but an item.
+    pub(crate) async fn federation_deliver(
         self: &Arc<Self>,
         desk_id: &str,
         delivery: LinkedDelivery,
     ) -> Result<Value, String> {
         linked::record(&self.log, desk_id).ok_or("This desk is not linked with that one.")?;
+        // Held after a restore of a file this desk did not make, nothing a
+        // linked desk sends moves a restored item, wakes a teammate or takes
+        // a restored file's bytes off the desk: an item is answered `later`
+        // and kept there, and the rest is refused (`session/restored.rs`).
+        if self.held_after_restore() && !matches!(delivery, LinkedDelivery::Item(_)) {
+            return Err(HELD_HERE.to_string());
+        }
+        // This side's switch off takes nothing from that desk: an item meets
+        // its `paused` code at the item's door, which an older desk reads.
+        if self.paused_link(desk_id) && !matches!(delivery, LinkedDelivery::Item(_)) {
+            return Err(linked::COMMS_OFF.to_string());
+        }
         match delivery {
             LinkedDelivery::Request { .. } | LinkedDelivery::Aside { .. } => {
                 Err(INBOX_ONLY.to_string())
             }
+            LinkedDelivery::Item(item) => self.receive_linked_item(desk_id, item).await,
+            LinkedDelivery::Receipt(receipt) => self.linked_receipt(desk_id, &receipt),
+            LinkedDelivery::Fetch(fetch) => self.serve_chunk(desk_id, &fetch),
             LinkedDelivery::Result {
                 request_id,
                 reply,
@@ -331,17 +438,11 @@ impl Room {
             failed,
             stopped_by_person,
         };
-        match self
-            .links
-            .call(
-                desk_id,
-                "federation.deliver",
-                json!({ "delivery": delivery }),
-            )
-            .await
-        {
+        match self.deliver_over(desk_id, &delivery).await {
             Ok(_) => true,
-            Err(CallError::Offline) => false,
+            // Either side's switch off: it waits, saved, as for a link down.
+            Err(CallError::Offline | CallError::Off) => false,
+            Err(CallError::Refused(error)) if error == linked::COMMS_OFF => false,
             // The other desk has nothing waiting for it any more: the
             // person there stopped it, or the link was made again since.
             Err(CallError::Refused(error)) => {
@@ -358,58 +459,67 @@ impl Room {
     /// the person gave them here end too: a link made again later starts
     /// from nothing.
     pub(crate) async fn unlinked(self: &Arc<Self>, desk_id: &str) -> Result<(), String> {
+        // An item at the door is settled first, so none checked before the
+        // link ended is kept after it.
+        let door = self.linked_door.lock().await;
         let record = linked::record(&self.log, desk_id);
         // While the record is here the teammates of that desk still have
         // names, for the sentences their senders are told.
         let name = record
             .as_ref()
-            .map_or("another desk", |record| record.name.as_str());
-        self.stop_linked_exchanges(desk_id, name);
+            .map_or_else(|| "another desk".to_string(), Record::shown);
+        self.stop_linked_exchanges(desk_id, &name);
+        self.close_linked_inbox(desk_id, &name);
+        // Every lease a teammate of that desk was holding here — a
+        // collaboration card's, a session grant's — ends, and its epoch goes
+        // with it: one ended stays shut, so a link made again in this run of
+        // the desk starts its teammates afresh, as a restart does. Each is
+        // invalidated, not only taken out of the map, and before the grants
+        // are forgotten: an Always answered on an old card, racing this
+        // unlink, is checked against its card's leases under the policy
+        // lock (`session/asking.rs`), so it is refused rather than written
+        // after the forget below. Do not tidy the invalidate away.
+        let theirs: Vec<_> = {
+            let mut capabilities = lock(&self.capabilities);
+            let ids: Vec<String> = capabilities
+                .keys()
+                .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
+                .cloned()
+                .collect();
+            ids.iter()
+                .filter_map(|id| capabilities.remove(id))
+                .collect()
+        };
+        for epoch in theirs {
+            epoch.invalidate();
+        }
+        self.settle_invalid_collaboration();
+        // Its grants go while the record and the door are still held, so a
+        // link made again can never meet an old Always: one accepted while
+        // this waited for the policy lock would have found no record and
+        // been saved beside grants not yet forgotten.
+        let forgotten = self.forget_linked_grants(desk_id).await;
         if record.is_some() {
             linked::remove(&self.log, desk_id)?;
         }
+        // A teammate's `send` to that desk while this waited for the policy
+        // lock still found the record and was kept waiting: with the record
+        // gone none can be, so what was kept closes now, as the rest did.
+        // The first close stays before the wait: a held item's task must
+        // find its item closed before the old Always is forgotten.
+        self.close_linked_outbox(desk_id, &name);
         self.links.forget(desk_id);
-        // Every lease a teammate of that desk was holding here — a
-        // collaboration card's, a session grant's — ends.
-        let theirs: Vec<String> = lock(&self.capabilities)
-            .keys()
-            .filter(|id| linked::split(id).is_some_and(|(desk, _)| desk == desk_id))
-            .cloned()
-            .collect();
-        for id in theirs {
-            self.capability_epoch(&id).invalidate();
-        }
-        self.settle_invalid_collaboration();
-        self.forget_linked_grants(desk_id).await
+        drop(door);
+        forgotten
     }
 
-    /// Takes every standing grant a teammate of that desk held here off its
-    /// recipients, and the informed consent beside it.
+    /// Takes away every Always a teammate of that desk held here, and any
+    /// one of this desk's held for one of theirs.
     async fn forget_linked_grants(&self, desk_id: &str) -> Result<(), String> {
-        let theirs = |id: &str| linked::split(id).is_some_and(|(desk, _)| desk == desk_id);
         let _held = self.policy_updates.lock().await;
-        for mut persona in room::roster(&self.log) {
-            if !persona.allowed_senders.iter().any(|id| theirs(id)) {
-                continue;
-            }
-            persona.allowed_senders.retain(|id| !theirs(id));
-            persona.updated_at = super::now_ms();
-            room::append_persona(&self.log, &persona)?;
-        }
-        for mut event in self.log.load(&crate::log::StreamId::Room) {
-            let informed = event["kind"] == "collaboration_informed"
-                && event["deleted"] != true
-                && [&event["from"], &event["to"]]
-                    .iter()
-                    .any(|id| id.as_str().is_some_and(theirs));
-            if informed {
-                event["deleted"] = json!(true);
-                self.log
-                    .append(&crate::log::StreamId::Room, &event)
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(())
+        super::consent::forget_where(&self.log, |id| {
+            linked::split(id).is_some_and(|(desk, _)| desk == desk_id)
+        })
     }
 }
 

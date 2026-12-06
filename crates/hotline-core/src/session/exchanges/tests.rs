@@ -465,79 +465,6 @@ async fn a_revoke_tells_the_sender_once_by_name_however_many_it_stopped() {
 }
 
 #[tokio::test]
-async fn a_legacy_grant_requires_informed_approval_for_work_but_still_lets_a_question_through() {
-    let (room, _) = setup("legacy-handoff-grant");
-    // Ada with her own folders asks Bob, with the whole machine: up in access.
-    let mut caller = room.persona("ada").unwrap();
-    caller.reach = Some(crate::contract::Reach::Workspace);
-    crate::room::append_persona(&room.log, &caller).unwrap();
-    let mut target = room.persona("bob").unwrap();
-    target.allowed_senders.push("ada".into());
-    crate::room::append_persona(&room.log, &target).unwrap();
-    let held = |sent: &str| {
-        let id = serde_json::from_str::<serde_json::Value>(sent).unwrap()["sent"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        crate::store::inbox::of(&room.log, "bob")
-            .into_iter()
-            .find(|item| item.id == id)
-            .unwrap()
-            .held
-    };
-    let tools = TeammateTools::new(&room, "ada");
-    let question = tools
-        .call("send", &json!({"to":["bob"],"title":"a question"}))
-        .await
-        .unwrap();
-    assert!(!held(&question), "a question needs no informed approval");
-    let work = crate::session::tests::send_past_card(
-        &room,
-        "ada",
-        json!({"to":["bob"],"title":"some work","wants":"work"}),
-    )
-    .await
-    .unwrap()
-    .to_string();
-    assert!(held(&work), "work waits for the card");
-    let card = || {
-        room.tape("ada")
-            .into_iter()
-            .find(|v| v["kind"] == "permission" && v.get("decision").is_none())
-    };
-    until("an open permission card on ada's tape", || card().is_some()).await;
-    assert!(
-        card().unwrap()["title"]
-            .as_str()
-            .unwrap()
-            .contains(" to do work\n\n")
-    );
-    room.answer_permission(
-        "ada",
-        card().unwrap()["requestId"].as_str().unwrap(),
-        "allow_always",
-    )
-    .await
-    .unwrap();
-    until("the work lands", || !held(&work)).await;
-    let next = tools
-        .call(
-            "send",
-            &json!({"to":["bob"],"title":"more work","wants":"work"}),
-        )
-        .await
-        .unwrap();
-    assert!(!held(&next));
-    assert_eq!(
-        room.tape("ada")
-            .iter()
-            .filter(|v| v["kind"] == "permission")
-            .count(),
-        1
-    );
-}
-
-#[tokio::test]
 async fn a_handoff_runs_beside_the_persons_turn_and_stop_leaves_that_turn_alone() {
     let log = scratch("handoff-turn-boundary");
     enrol(&log, &persona("ada"));
@@ -1306,4 +1233,32 @@ async fn a_handoff_at_work_holds_up_nothing_else_between_the_two() {
     agents.drivers["bob"].updates.add_permits(10);
     agents.drivers["ada"].updates.add_permits(10);
     done(&room, &handoff).await;
+}
+
+/// A queued exchange a restored file brought is not driven at the start of a
+/// desk held after restoring it (`session/restored.rs`); it is once the person
+/// lets the teammates work.
+#[tokio::test]
+async fn a_held_desk_drives_no_restored_exchange_until_let_go() {
+    let (room, _) = setup("held-exchange");
+    room.allow_sender("bob", "ada").unwrap();
+    seed(
+        &room,
+        saved_request("restored", Intent::Handoff, Phase::Queued),
+        0,
+        false,
+    );
+    crate::backup::hold(room.log.root(), "theirs.hotlinebackup").unwrap();
+    room.recover_exchanges().await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        room.exchange_pair("ada~bob").unwrap().requests[0].phase(),
+        Phase::Queued,
+        "held"
+    );
+    room.let_them_work().await.unwrap();
+    until("the restored request moves once let go", || {
+        room.exchange_pair("ada~bob").unwrap().requests[0].phase() != Phase::Queued
+    })
+    .await;
 }

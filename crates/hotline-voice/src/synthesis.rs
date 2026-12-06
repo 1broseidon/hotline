@@ -158,6 +158,23 @@ impl Calls {
         interrupted: &CancellationToken,
         ended: &CancellationToken,
     ) -> Result<(), String> {
+        self.say_reply_from(id, answers, reply, interrupted, ended, &Mutex::new(None))
+            .await
+    }
+
+    /// [`Self::say_reply`], with a clip already made for one sentence
+    /// (`made`: the sentence as it will arrive, trimmed, and its clip), as a
+    /// turn started early holds its first: when that sentence comes first,
+    /// its clip is sent at once instead of being synthesised again.
+    pub(super) async fn say_reply_from(
+        &self,
+        id: &str,
+        answers: &mut mpsc::Receiver<String>,
+        reply: &Mutex<Reply>,
+        interrupted: &CancellationToken,
+        ended: &CancellationToken,
+        made: &Mutex<Option<(String, Clip)>>,
+    ) -> Result<(), String> {
         type SynthFuture<'a> =
             Pin<Box<dyn Future<Output = (String, String, Result<Clip, String>)> + Send + 'a>>;
         let mut failure: Option<String> = None;
@@ -228,6 +245,7 @@ impl Calls {
                     match result {
                         Ok(clip) => {
                             if !interrupted.is_cancelled() && !ended.is_cancelled() {
+                                self.voice_ready(id, &line);
                                 self.clip(id, &line, index, false, &clip, Some(interrupted), Words::sentence(&written));
                                 index += 1;
                             }
@@ -293,6 +311,22 @@ impl Calls {
                         }
                         Ok(())
                     });
+                    if in_flight.is_empty()
+                        && let Some((_, clip)) = lock(made).take_if(|(made, _)| made == sentence)
+                    {
+                        self.emit(
+                            id,
+                            VoiceEvent::Said {
+                                id: line.clone(),
+                                text,
+                            },
+                        );
+                        self.voiced(id, &Ok::<(), String>(()));
+                        self.voice_ready(id, &line);
+                        self.clip(id, &line, index, false, &clip, Some(interrupted), Words::sentence(sentence));
+                        index += 1;
+                        continue;
+                    }
                     if *streaming && services.tts.streams_chunks() {
                         self.emit(
                             id,
@@ -421,6 +455,7 @@ impl Calls {
         if line.interrupted.is_cancelled() || line.ended.is_cancelled() {
             return Ok(());
         }
+        self.voice_ready(line.call, line.id);
         self.clip(
             line.call,
             line.id,
@@ -472,6 +507,9 @@ impl Calls {
                 // Audio after the final chunk is as unusable as the wrong kind.
                 if finished || !playable(&clip, bytes) {
                     return Err(unusable());
+                }
+                if !published {
+                    self.voice_ready(id, line);
                 }
                 let words = if published {
                     Words::More {
@@ -558,6 +596,20 @@ impl Calls {
         }
     }
 
+    /// The voice has the first audio of `line` ready. On the turn's first
+    /// line of the teammate's own, that is its `tts_first` mark; the desk's
+    /// acknowledgement and its line on the work are not the teammate's.
+    fn voice_ready(&self, id: &str, line: &str) {
+        let _ = self.change(id, |call| {
+            let own = call.ack_line.as_deref() != Some(line)
+                && call.progress.line.as_deref() != Some(line);
+            if own && let Some(timing) = &mut call.turn_timing {
+                timing.marks.mark_tts_first();
+            }
+            Ok(())
+        });
+    }
+
     /// Sends clip `index` of `line`, carrying `words`, unless the call is
     /// held or the line was cut; the call keeps what it sent, to place a
     /// cut in it later ([`super::heard`]).
@@ -630,17 +682,34 @@ impl Calls {
             Ok(None)
         });
         if let Ok(Some((call_id, seq, timing, target, tts_id))) = telemetry {
+            // Before the roster is read for the model's name, which takes a while.
+            let handed = std::time::Instant::now();
             let model = target.as_deref().map(|persona| self.writer(persona));
             eprintln!(
                 "{}",
-                timing.format_line(
-                    std::time::Instant::now(),
-                    &call_id,
-                    seq,
-                    model.as_deref(),
-                    &tts_id
-                )
+                timing.format_line(handed, &call_id, seq, model.as_deref(), &tts_id)
             );
+            eprintln!("{}", timing.marks_line(Some(handed), &call_id, seq));
+        }
+    }
+}
+
+impl Calls {
+    /// The turn in progress ended with nothing of its own said: its marks
+    /// line is written now, without `handed`, and the next clip (a result,
+    /// a notice) is not taken for its first words.
+    pub(super) fn unvoiced(&self, id: &str) {
+        let line = self.change(id, |call| {
+            if call.first_clip_started.take().is_none() {
+                return Ok(None);
+            }
+            Ok(call
+                .turn_timing
+                .take()
+                .map(|timing| timing.marks_line(None, &call.id, call.seq.unwrap_or_default())))
+        });
+        if let Ok(Some(line)) = line {
+            eprintln!("{line}");
         }
     }
 }

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SkillEntry } from "../generated/contract";
-import { ChevronRightIcon, PlusIcon } from "../icons";
 import { chooseFolder, showPath } from "../serverFiles";
 import { useRoomSettings } from "../room";
-import { BackKey, Band } from "../ui/Band";
 import { Refusal, refused, type Refused } from "../ui/Refusal";
-import { Scroll } from "../ui/Scroll";
 import { wire } from "../wire";
+import { Group, type Scope } from "./settings/Group";
+import { SettingsPage } from "./settings/Page";
+import { AddRow, EmptyRow, Footnote, Glyph, MoreKey, OpenRow, RemoveFoot, Row, SplitRow, Switch, TextKey } from "./settings/Rows";
 
 /** Where the person's own skills are read from when the room does not say. */
 const STANDARD_FOLDER = "~/.agents/skills";
@@ -18,7 +18,7 @@ function skillSourceName(entry: SkillEntry): string {
 		case "builtin":
 			return "Built in";
 		case "gateway":
-			return "Gateway";
+			return "Copied in";
 		case "home":
 			return "Your folder";
 		case "workspace":
@@ -39,7 +39,7 @@ function skillSourceName(entry: SkillEntry): string {
  * where it went. Which teammate may read a skill is a different question,
  * answered on that teammate.
  */
-export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined }) {
+export function SkillsSection({ onBack, scope }: { onBack?: (() => void) | undefined; scope?: Scope } = {}) {
 	const [entries, setEntries] = useState<SkillEntry[]>([]);
 	const [refusal, setRefusal] = useState<Refused | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
@@ -73,7 +73,7 @@ export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined })
 	};
 
 	const add = async () => {
-		const path = await chooseFolder(undefined, "Choose a skill folder on the server");
+		const path = await chooseFolder(undefined, "Choose a skill folder");
 		if (path === null) return;
 		await run("Couldn't add skill", async () => {
 			await wire.command("skills.add", { path });
@@ -98,7 +98,7 @@ export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined })
 			}
 		});
 	const changeFolder = async () => {
-		const path = await chooseFolder(undefined, "Choose the skills folder on the server");
+		const path = await chooseFolder(undefined, "Choose the skills folder");
 		if (path === null) return;
 		await run(FOLDER_FAILED, async () => {
 			await wire.command("settings.update", { patch: { skillsHome: path } });
@@ -116,112 +116,109 @@ export function SkillsSection({ onBack }: { onBack?: (() => void) | undefined })
 				entry={opened}
 				busy={busy}
 				refusal={refusal}
+				where={scope?.desk}
 				onBack={() => setOpen(null)}
 				onRemove={() => void remove(opened.name)}
 			/>
 		);
 	}
 
-	const home = entries.filter((one) => one.source === "home");
+	// A skill that is not one needs the person: it stands first.
+	const home = entries.filter((one) => one.source === "home").sort((a, b) => Number(b.invalid !== undefined) - Number(a.invalid !== undefined));
 	const builtins = entries.filter((one) => one.source === "builtin");
 	const gateway = entries.filter((one) => one.source === "gateway");
+	const available = entries.filter((one) => one.invalid === undefined && (one.source !== "home" || one.offered === true)).length;
+	const broken = entries.filter((one) => one.invalid !== undefined).length;
+	const offerable = home.some((one) => one.invalid === undefined && one.offered !== true);
 
+	// The list, the folder and what is offered are the desk's (`skills.*`,
+	// `settings.update` on the active desk).
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Skills</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					<section>
-						<div className="flex items-baseline justify-between pr-4">
-							<h3 className="group-title">Your skills</h3>
-							{home.some((one) => one.invalid === undefined && one.offered !== true) && (
-								<button type="button" className="nt-fold-action" disabled={busy} onClick={() => void offerAll()}>
-									Make all available
-								</button>
-							)}
-						</div>
-						<div className="grouped">
-							<div className="nt-fold-row">
-								<span className="nt-fold-title">Folder</span>
-								<span className="nt-fold-value selectable font-mono">{skillsHome ?? STANDARD_FOLDER}</span>
-								{skillsHome !== null && (
-									<button type="button" className="nt-fold-action text-ink-2" disabled={busy} onClick={() => void standardFolder()}>
-										Use default
-									</button>
-								)}
-								<button type="button" className="nt-fold-action" disabled={busy} onClick={() => void changeFolder()}>
-									Change
-								</button>
-							</div>
-							{home.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">Nothing there yet.</p>
-							) : (
-								home.map((entry) => (
-									<HomeRow
-										key={entry.name}
-										entry={entry}
-										busy={busy}
-										onOpen={() => setOpen(`${entry.source}:${entry.name}`)}
-										onOffer={(offered) => void offer(entry.name, offered)}
-									/>
-								))
-							)}
-						</div>
-						<p className="group-hint">
-							Switch one on to make it available. Allow it for a teammate in that teammate's settings.
-						</p>
-					</section>
-					<section>
-						<h3 className="group-title">From other folders</h3>
-						<div className="grouped">
-							<button type="button" className="group-row group-row-add" disabled={busy} onClick={() => void add()}>
-								<PlusIcon />
-								Add a skill folder
-							</button>
-							{gateway.length === 0 ? (
-								<p className="group-row text-sm text-ink-3">No skills yet.</p>
-							) : (
-								gateway.map((entry) => <SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />)
-							)}
-						</div>
-						<p className="group-hint">
-							Any folder with a SKILL.md, copied in and made available to every teammate.
-						</p>
-					</section>
-					<section>
-						<h3 className="group-title">Built in</h3>
-						<div className="grouped">
-							{builtins.map((entry) => (
-								<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
-							))}
-						</div>
-						<p className="group-hint">Every teammate has these.</p>
-					</section>
-					{refusal !== null && <Refusal {...refusal} />}
-				</div>
-			</Scroll>
-		</div>
+		<SettingsPage title="Skills" meta={`${available} available${broken > 0 ? ` · ${broken} broken` : ""}`} scope={scope?.desk} onBack={onBack}>
+			<Group title="Folder">
+				<Row title="Location" detail={<span className="set-mono selectable">{skillsHome ?? STANDARD_FOLDER}</span>} tip={skillsHome ?? STANDARD_FOLDER}>
+					{skillsHome !== null ? (
+						<MoreKey
+							label="Skills folder"
+							entries={[
+								{ kind: "item", id: "change", text: "Change…", disabled: busy, onSelect: () => void changeFolder() },
+								{ kind: "item", id: "default", text: "Use default", disabled: busy, onSelect: () => void standardFolder() },
+							]}
+						/>
+					) : (
+						<TextKey disabled={busy} onClick={() => void changeFolder()}>
+							Change…
+						</TextKey>
+					)}
+				</Row>
+			</Group>
+			<Group
+				title="Your skills"
+				count={home.length}
+				action={
+					offerable ? (
+						<TextKey disabled={busy} onClick={() => void offerAll()}>
+							Make all available
+						</TextKey>
+					) : undefined
+				}
+			>
+				{home.length === 0 ? (
+					<EmptyRow>Nothing there yet</EmptyRow>
+				) : (
+					home.map((entry) => (
+						<HomeRow
+							key={entry.name}
+							entry={entry}
+							busy={busy}
+							onOpen={() => setOpen(`${entry.source}:${entry.name}`)}
+							onOffer={(offered) => void offer(entry.name, offered)}
+						/>
+					))
+				)}
+				<Footnote>Allowed per teammate</Footnote>
+			</Group>
+			<Group title="From other folders" count={gateway.length}>
+				{gateway.map((entry) => (
+					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
+				))}
+				<AddRow label="Add a skill folder" disabled={busy} onAdd={() => void add()} />
+				<Footnote>Copied in · offered to all</Footnote>
+			</Group>
+			<Group title="Built in" count={builtins.length}>
+				{builtins.map((entry) => (
+					<SkillRow key={entry.name} entry={entry} onOpen={() => setOpen(`${entry.source}:${entry.name}`)} />
+				))}
+				<Footnote>Every teammate has these</Footnote>
+			</Group>
+			{refusal !== null && <Refusal {...refusal} />}
+		</SettingsPage>
 	);
+}
+
+/** A skill's line: what it is for, without the sentence's period; what is wrong, short. */
+function skillLine(entry: SkillEntry): string {
+	if (entry.invalid !== undefined) return /SKILL\.md/.test(entry.invalid) ? "Missing skill file" : entry.invalid.replace(/\.$/, "");
+	return entry.description.replace(/\.$/, "");
 }
 
 function SkillRow({ entry, onOpen }: { entry: SkillEntry; onOpen(): void }) {
+	const broken = entry.invalid !== undefined;
 	return (
-		<button type="button" className="group-row group-row-choice group-row-page w-full text-left" onClick={onOpen}>
-			<span className="group-row-text">
-				<span className="group-row-title">{entry.name}</span>
-				<span className={entry.invalid !== undefined ? "group-row-detail text-danger" : "group-row-detail"}>
-					{entry.invalid ?? entry.description}
-				</span>
-			</span>
-			<ChevronRightIcon className="shrink-0 text-ink-3" />
-		</button>
+		<OpenRow
+			glyph={broken ? <Glyph state="broken" /> : undefined}
+			mono
+			title={entry.name}
+			tag={entry.version}
+			detail={skillLine(entry)}
+			tip={entry.invalid ?? entry.description}
+			tone={broken ? "danger" : undefined}
+			onOpen={onOpen}
+		/>
 	);
 }
 
-/** One of the person's own: the row opens its page, the switch offers it. An entry that is not a skill has no switch, only its reason. */
+/** One of the person's own: the words open its page, the switch offers it. An entry that is not a skill has no switch, only its reason. */
 function HomeRow({
 	entry,
 	busy,
@@ -233,27 +230,11 @@ function HomeRow({
 	onOpen(): void;
 	onOffer(offered: boolean): void;
 }) {
+	if (entry.invalid !== undefined) return <SkillRow entry={entry} onOpen={onOpen} />;
 	return (
-		<div className="group-row group-row-choice">
-			<button type="button" className="group-row-text min-w-0 flex-1 text-left" onClick={onOpen}>
-				<span className="group-row-title">{entry.name}</span>
-				<span className={entry.invalid !== undefined ? "group-row-detail text-danger" : "group-row-detail"}>
-					{entry.invalid ?? entry.description}
-				</span>
-			</button>
-			{entry.invalid === undefined ? (
-				<input
-					type="checkbox"
-					className="switch"
-					aria-label={`Offer ${entry.name} to teammates`}
-					checked={entry.offered === true}
-					disabled={busy}
-					onChange={(event) => onOffer(event.target.checked)}
-				/>
-			) : (
-				<ChevronRightIcon className="shrink-0 text-ink-3" />
-			)}
-		</div>
+		<SplitRow mono title={entry.name} detail={skillLine(entry)} tip={entry.description} label={`${entry.name} details`} onOpen={onOpen}>
+			<Switch label={`Offer ${entry.name} to teammates`} checked={entry.offered === true} disabled={busy} onChange={onOffer} />
+		</SplitRow>
 	);
 }
 
@@ -262,62 +243,46 @@ function SkillPage({
 	entry,
 	busy,
 	refusal,
+	where,
 	onBack,
 	onRemove,
 }: {
 	entry: SkillEntry;
 	busy: boolean;
 	refusal: Refused | null;
+	where: string | undefined;
 	onBack(): void;
 	onRemove(): void;
 }) {
 	const onDisk = entry.source === "gateway" || entry.source === "home";
+	const meta = [
+		skillSourceName(entry),
+		entry.version,
+		entry.invalid !== undefined ? "broken" : entry.source === "home" ? (entry.offered === true ? "available" : "not offered") : undefined,
+	]
+		.filter(Boolean)
+		.join(" · ");
 	return (
-		<div className="pane">
-			<Band>
-				<BackKey onBack={onBack} />
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">{entry.name}</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					<section className="nt-card">
-						<div className="flex flex-wrap items-center gap-2">
-							<span className="welcome-card-title">{entry.name}</span>
-							<span className="welcome-badge">{skillSourceName(entry)}</span>
-							{entry.version !== undefined && <span className="text-sm text-ink-3">release {entry.version}</span>}
-							{entry.source === "home" && <span className="text-sm text-ink-3">{entry.offered === true ? "Available to teammates" : "Not available"}</span>}
-						</div>
-						{entry.invalid !== undefined ? (
-							<p className="text-sm text-danger">{entry.invalid}</p>
-						) : (
-							<p className="selectable text-sm leading-relaxed text-ink-2">{entry.description}</p>
-						)}
-					</section>
-					<section>
-						<div className="grouped">
-							<div className="nt-fold-row">
-								<span className="nt-fold-title">{entry.source === "builtin" ? "In each workspace" : "Folder"}</span>
-								<span className="nt-fold-value selectable font-mono">{entry.path}</span>
-								{onDisk && (
-									<button type="button" className="nt-fold-action" onClick={() => showPath(entry.path)}>
-										Reveal
-									</button>
-								)}
-							</div>
-							{entry.source === "gateway" && (
-								<div className="nt-fold-row">
-									<span className="nt-fold-title">Remove</span>
-									<span className="nt-fold-value">Teammates given it lose it at their next start.</span>
-									<button type="button" className="nt-fold-action text-danger" disabled={busy} onClick={onRemove}>
-										Remove
-									</button>
-								</div>
-							)}
-						</div>
-					</section>
-					{refusal !== null && <Refusal {...refusal} />}
+		<SettingsPage title={entry.name} back={{ label: "Skills", onBack }} meta={meta} scope={where}>
+			<Group title="What it does">
+				<div className="set-block">
+					{entry.invalid !== undefined ? (
+						<p className="set-prose text-danger">{entry.invalid}</p>
+					) : (
+						<p className="set-prose selectable">{entry.description}</p>
+					)}
 				</div>
-			</Scroll>
-		</div>
+			</Group>
+			<Group title="Where">
+				{/* A path is the row's second line, in mono, under its name; its key at the right, as everywhere a path is shown. */}
+				<Row title={entry.source === "builtin" ? "In each workspace" : "Folder"} detail={<span className="set-mono selectable">{entry.path}</span>} tip={entry.path}>
+					{onDisk && <TextKey onClick={() => showPath(entry.path)}>Reveal</TextKey>}
+				</Row>
+			</Group>
+			{refusal !== null && <Refusal {...refusal} />}
+			{entry.source === "gateway" && (
+				<RemoveFoot label="Remove skill" question={`Remove ${entry.name}?`} detail="Teammates lose it" note="Gone at next start" busy={busy} onRemove={onRemove} />
+			)}
+		</SettingsPage>
 	);
 }

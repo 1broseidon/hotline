@@ -205,7 +205,7 @@ export function speechLine(job: CapabilityJob): string {
  * this computer"); none for a model reached over the network.
  */
 export function whereTag(job: CapabilityJob, deviceName: string | undefined): string | undefined {
-	return runsOn(job)?.provider?.onDevice === true ? `on ${deviceName ?? "the desk"}` : undefined;
+	return runsOn(job)?.provider?.onDevice === true && deviceName !== undefined ? `on ${deviceName}` : undefined;
 }
 
 /** The thinking levels of the model the owner picked; none for Automatic, which stores no level. */
@@ -440,11 +440,11 @@ export function callRows(kind: CallKind): string[] {
 	}
 }
 
-/** What the Model row says of each choice, and the hint under the group. */
-export const CALL_WORDS: Record<CallKind, { detail: string; hint?: string }> = {
-	live: { detail: "Hears, talks and uses tools in one stream", hint: "Talk over it to interrupt." },
-	"turn-by-turn": { detail: "The teammate answers; the desk transcribes and speaks", hint: "Tap to interrupt." },
-	off: { detail: "No calls, to the desk or a teammate" },
+/** What the Model row says of each choice; how each is interrupted is in the docs (use/voice). */
+export const CALL_WORDS: Record<CallKind, { detail: string }> = {
+	live: { detail: "One realtime model" },
+	"turn-by-turn": { detail: "Listens, answers, then speaks" },
+	off: { detail: "No calls" },
 };
 
 /** A live model's picker id: the model and the login it runs on, `grok|xai`. */
@@ -465,11 +465,11 @@ export function chosenLive(live: CapabilityLiveModel[], front: FrontSetting): Ca
  * as such, so the picker never claims calls run on something they do not.
  */
 export function callModelChoices(live: CapabilityLiveModel[], front: FrontSetting): PickerChoice[] {
-	const choices: PickerChoice[] = live.map((one) => ({ id: liveId(one.front, one.credential), name: one.name, detail: one.providerName, group: "Live" }));
+	const choices: PickerChoice[] = live.map((one) => ({ id: liveId(one.front, one.credential), name: one.name, detail: one.providerName, group: "Realtime" }));
 	if (callKind(front) === "live" && chosenLive(live, front) === undefined) {
-		choices.push({ id: liveId(front.provider, front.credential ?? ""), name: LIVE_NAMES[front.provider] ?? front.provider, detail: "Not connected", group: "Live" });
+		choices.push({ id: liveId(front.provider, front.credential ?? ""), name: LIVE_NAMES[front.provider] ?? front.provider, detail: "Not connected", group: "Realtime" });
 	}
-	choices.push({ id: TURN_BY_TURN, name: "Turn by turn", detail: "teammate's own model", group: "Turn by turn" });
+	choices.push({ id: TURN_BY_TURN, name: "Hotline Voice", detail: "your models", group: "Hotline" });
 	choices.push({ id: OFF, name: "Off", detail: "No calls", group: "No calls" });
 	return choices;
 }

@@ -19,10 +19,14 @@ impl Speaker for Phonon {
         &self,
         text: &str,
         voice: &str,
+        seed: Option<u64>,
         piece: &mut dyn FnMut(Vec<f32>) -> bool,
     ) -> Result<(), SpeechError> {
         let failed = |_| SpeechError::Engine("The desk's own voice could not say that.".into());
-        let options = SpeechOptions::default().voice(voice);
+        let mut options = SpeechOptions::default().voice(voice);
+        if let Some(seed) = seed {
+            options = options.seed(seed);
+        }
         // Dropping the stream stops the model and waits for its threads.
         for audio in self.0.stream_with(text, &options).map_err(failed)? {
             if !piece(audio.map_err(failed)?) {

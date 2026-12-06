@@ -27,6 +27,13 @@ pub(crate) struct Queue {
     awaiting_answer: bool,
 }
 
+impl Queue {
+    /// A card was said on the call and waits for the person's yes or no.
+    pub(crate) fn waiting(&self) -> bool {
+        self.active.is_some() && self.awaiting_answer
+    }
+}
+
 impl Calls {
     pub fn check_card_call(&self, id: &str, persona: &str) -> Result<(), String> {
         self.change(id, |call| {
@@ -125,7 +132,7 @@ impl Calls {
                         || call.reconnecting
                         || call.dropped()
                         || call.front.as_ref().is_some_and(|front| front.responding)
-                        || (call.cards.active.is_some() && call.cards.awaiting_answer)
+                        || call.cards.waiting()
                     {
                         return Ok(None);
                     }

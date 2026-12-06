@@ -14,7 +14,7 @@ const { replaceDesks, wireFor } = await import("../src/desks");
 const goldie: Persona = {
 	id: "goldie", name: "Goldie", goal: "", backendId: "claude-acp", cwd: "/work/goldie", modeId: "bypassPermissions",
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 };
 const resting: SessionInfo = {
 	personaId: "goldie", state: "idle", contextRestored: false, models: [], configs: [], slashCommands: [],
@@ -79,7 +79,7 @@ afterEach(async () => {
 async function mount(info: SessionInfo) {
 	await act(async () => {
 		root.render(
-			<Teammate persona={goldie} session={info} jobs={[]} roster={[]} focusSchedules={false} onOpenInbox={() => {}} onDeleted={() => {}} />,
+			<Teammate persona={goldie} session={info} jobs={[]} roster={[]} onSection={() => {}} onOpenInbox={() => {}} onDeleted={() => {}} />,
 		);
 	});
 }

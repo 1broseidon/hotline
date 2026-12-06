@@ -4,7 +4,6 @@ import { PlusIcon } from "../icons";
 import { Refusal } from "../ui/Refusal";
 import { wire } from "../wire";
 
-const NESTED = "group-row pl-7";
 /** How often the desk is asked where the making stands. */
 const POLL_EVERY_MS = 2000;
 
@@ -143,7 +142,7 @@ export function PasskeyArm({
 
 	if (!open) {
 		return (
-			<button type="button" className={`${NESTED} group-row-add`} disabled={disabled} onClick={() => setOpen(true)}>
+			<button type="button" className="group-row group-row-add" disabled={disabled} onClick={() => setOpen(true)}>
 				<PlusIcon />
 				Add a passkey
 			</button>
@@ -152,7 +151,7 @@ export function PasskeyArm({
 
 	if (registration?.state === "stored") {
 		return (
-			<div className={`${NESTED} flex-col items-stretch gap-3 py-3`}>
+			<div className="group-row flex-col items-stretch gap-3 py-3">
 				<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
 					Stored <span className="font-mono">{registration.name}</span> and ticked it for {teammate}. Its browser signs in to{" "}
 					{registration.rpId} with it from now on. Take it back any time: untick it under Secrets, remove it under Settings →
@@ -189,7 +188,7 @@ export function PasskeyArm({
 			waiting = "Waiting for the passkey…";
 		}
 		return (
-			<div className={`${NESTED} flex-col items-stretch gap-3 py-3`}>
+			<div className="group-row flex-col items-stretch gap-3 py-3">
 				<span className="group-row-text">
 					<span className="group-row-title">{title}</span>
 					<span className="group-row-detail" style={{ whiteSpace: "normal" }}>
@@ -208,7 +207,7 @@ export function PasskeyArm({
 	}
 
 	return (
-		<div className={`${NESTED} flex-col items-stretch gap-3 py-3`}>
+		<div className="group-row flex-col items-stretch gap-3 py-3">
 			<div>
 				<label className="label" htmlFor="passkey-name">
 					Name

@@ -1,35 +1,41 @@
 import { useEffect, useState } from "react";
 import type { CapabilityOptions } from "../../generated/contract";
-import { ChevronRightIcon } from "../../icons";
+import { useActiveDesk } from "../../desks";
+import { deskTagName, useLinkNames } from "../../deskLinks";
 import { useModelsRevision, useRawSetting } from "../../room";
-import { BackKey, Band } from "../../ui/Band";
-import { Scroll } from "../../ui/Scroll";
-import { installedSummary } from "../../voice/deskModels";
+import { type CALL_WORDS, callFront, callKind } from "../../useFor";
+import { installedSummary, megabytes, modelKind } from "../../voice/deskModels";
 import { wire } from "../../wire";
 import { DeskModels, useDeskModels } from "../DeskModels";
-import { CallSettings } from "../UseFor";
+import { CallSettings, ListenForPage } from "../UseFor";
+import { count } from "./format";
+import { Group, type Scope } from "./Group";
+import { SettingsPage } from "./Page";
+import { OpenRow } from "./Rows";
+
+/** What a call runs as, in two words, for the page's state line. */
+const KIND_WORDS = { live: "Realtime calls", "turn-by-turn": "Turn by turn", off: "Calls off" } as const satisfies Record<keyof typeof CALL_WORDS, string>;
 
 /**
- * Voice: how calls run, then the desk's own speech models on a page under
- * it, since those are what Transcription and Speech run on when they run
- * on the desk. Providers keeps the accounts a call may also run on.
- *
- * The pane is this section's own rather than Settings', because it has a
- * page under it and the band has to say which one you are on, as
- * Providers, Tools and Skills do.
+ * Voice: how calls run, then the desk's own speech models, each a row that
+ * opens the page where models are downloaded and removed, since those are
+ * what Transcription and Speech run on when they run on the desk. Providers
+ * keeps the accounts a call may also run on.
  */
-export function VoiceSection({ onBack }: { onBack?: (() => void) | undefined }) {
-	const [open, setOpen] = useState(false);
+export function VoiceSection({ onBack, scope }: { onBack?: (() => void) | undefined; scope?: Scope }) {
+	const [open, setOpen] = useState<"models" | "words" | null>(null);
 	/* What each job can run on. Null until it arrives, and for good on a desk too old to say. */
-	const [capabilities, setCapabilities] = useState<CapabilityOptions | null>(null);
+	const [answer, setAnswer] = useState<CapabilityOptions | null>(null);
 	const modelsRevision = useModelsRevision();
 	const voice = useRawSetting("voice");
+	const here = useActiveDesk();
+	const names = useLinkNames();
 
 	const reloadCapabilities = () =>
 		wire
 			.command("capabilities.options", {})
-			.then(setCapabilities)
-			.catch(() => setCapabilities(null));
+			.then(setAnswer)
+			.catch(() => setAnswer(null));
 
 	// A connection or a model coming or going, or a call setting written, changes what it shows.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: voice and modelsRevision are what change the answer; reloadCapabilities reads only a setter.
@@ -39,45 +45,59 @@ export function VoiceSection({ onBack }: { onBack?: (() => void) | undefined }) 
 
 	// A model installed or removed changes what can hear and speak.
 	const desk = useDeskModels(() => void reloadCapabilities());
+	// The desk names its own machine "this Mac" whichever window asks; a
+	// desk on a server is not this Mac, so it goes by its short name here.
+	const capabilities: CapabilityOptions | null =
+		answer === null || here?.kind !== "remote" ? answer : { ...answer, deviceName: deskTagName(here, names) };
 
-	if (open) {
+	const where = scope?.desk;
+	// The desk's own models are the desk's (`voice.models` on the active desk).
+	if (open === "models") {
 		return (
-			<div className="pane">
-				<Band>
-					<BackKey onBack={() => setOpen(false)} />
-					<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice models</h2>
-				</Band>
-				<Scroll>
-					<div className="pane-column flex flex-col gap-6">
-						<DeskModels desk={desk} options={capabilities} voice={voice} />
-					</div>
-				</Scroll>
-			</div>
+			<SettingsPage
+				title="Voice models"
+				back={{ label: "Voice", onBack: () => setOpen(null) }}
+				meta={desk.models === null ? undefined : installedSummary(desk.models)}
+				scope={where}
+			>
+				<DeskModels desk={desk} options={capabilities} voice={voice} />
+			</SettingsPage>
 		);
 	}
+	if (open === "words") {
+		return <ListenForPage voice={voice} back={{ label: "Voice", onBack: () => setOpen(null) }} where={where} onChanged={() => void reloadCapabilities()} />;
+	}
 
+	const kind = capabilities === null ? null : callKind(callFront(voice, capabilities.live ?? []));
+	const installed = (desk.models ?? []).filter((model) => model.state === "installed");
 	return (
-		<div className="pane">
-			<Band>
-				{onBack !== undefined && <BackKey onBack={onBack} />}
-				<h2 className="pane-title min-w-0 flex-1 truncate pl-1 text-lg font-semibold">Voice</h2>
-			</Band>
-			<Scroll>
-				<div className="pane-column flex flex-col gap-6">
-					{capabilities !== null && <CallSettings options={capabilities} voice={voice} onChanged={() => void reloadCapabilities()} />}
-					<section>
-						<div className="grouped">
-							<button type="button" className="group-row group-row-choice group-row-page w-full text-left" onClick={() => setOpen(true)}>
-								<span className="group-row-text">
-									<span className="group-row-title">Voice models</span>
-								</span>
-								{desk.models !== null && <span className="shrink-0 text-sm text-ink-3">{installedSummary(desk.models)}</span>}
-								<ChevronRightIcon className="shrink-0 text-ink-3" />
-							</button>
-						</div>
-					</section>
-				</div>
-			</Scroll>
-		</div>
+		<SettingsPage
+			title="Voice"
+			meta={kind === null ? undefined : `${KIND_WORDS[kind]}${desk.models !== null ? ` · ${count(installed.length, "voice model")}` : ""}`}
+			scope={where}
+			docs="use/voice/#set-up-calls"
+			onBack={onBack}
+		>
+			{capabilities !== null && <CallSettings options={capabilities} voice={voice} onChanged={() => void reloadCapabilities()} onWords={() => setOpen("words")} />}
+			<Group title="Voice models" count={desk.models === null ? undefined : installed.length}>
+				{installed.map((model) => (
+					<OpenRow
+						key={model.id}
+						title={model.name}
+						tag={modelKind(model, capabilities).toLowerCase()}
+						detail={model.detail}
+						value={model.diskBytes > 0 ? megabytes(model.diskBytes) : undefined}
+						valueMono
+						onOpen={() => setOpen("models")}
+					/>
+				))}
+				<OpenRow
+					title={installed.length === 0 ? "Download a model" : "All models"}
+					detail={desk.models === null ? undefined : "Free to download"}
+					value={desk.models === null ? undefined : `${desk.models.length} available`}
+					onOpen={() => setOpen("models")}
+				/>
+			</Group>
+		</SettingsPage>
 	);
 }

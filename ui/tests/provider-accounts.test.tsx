@@ -47,7 +47,7 @@ test("a connected provider can be added again, each account is its own row, and 
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	const titles = () => [...container.querySelectorAll(".group-row-title")].map((title) => title.textContent);
+	const titles = () => [...container.querySelectorAll(".set-row-name")].map((title) => title.textContent);
 	try {
 		await act(async () => root.render(<ProvidersSection enabledModels={{}} />));
 		expect(titles()).toEqual(["Anthropic", "Anthropic · Work"]);
@@ -55,7 +55,9 @@ test("a connected provider can be added again, each account is its own row, and 
 		await act(async () => add.click());
 		expect(container.textContent).toContain("Anthropic");
 		expect(container.textContent).not.toContain("Every provider Hotline knows is already here.");
-		const row = [...container.querySelectorAll<HTMLButtonElement>(".group-row-choice")].find((button) => button.textContent?.includes("Anthropic · Work"))!;
+		// Adding is a page of its own; its back line returns to the list.
+		await act(async () => container.querySelector<HTMLButtonElement>(".set-back")!.click());
+		const row = [...container.querySelectorAll<HTMLButtonElement>(".set-open")].find((button) => button.textContent?.includes("Anthropic · Work"))!;
 		await act(async () => row.click());
 		const name = container.querySelector<HTMLInputElement>('input[aria-label="Account name"]')!;
 		expect(name.value).toBe("Work");

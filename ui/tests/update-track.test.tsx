@@ -57,18 +57,20 @@ const mount = async () => {
 };
 const tracks = () => container.querySelector('[aria-label="Update track"]') as HTMLElement;
 const chip = (name: string) => [...tracks().querySelectorAll("button")].find((button) => button.textContent === name) as HTMLButtonElement;
-const row = () => tracks().parentElement as HTMLElement;
+const row = () => tracks().closest(".set-row") as HTMLElement;
 
 test("the track row says what each track is offered, and what a beta build does on Stable", () => {
 	expect(trackValue("stable", "0.48.3")).toBe("Final releases");
-	expect(trackValue("beta", "0.48.3")).toBe("Final releases and betas");
-	expect(trackValue("beta", "0.49.0-beta.1")).toBe("Final releases and betas");
-	expect(trackValue("stable", "0.49.0-beta.1")).toBe("Keeps 0.49.0-beta.1 until a newer final release");
+	expect(trackValue("beta", "0.48.3")).toBe("Finals and betas");
+	expect(trackValue("beta", "0.49.0-beta.1")).toBe("Finals and betas");
+	expect(trackValue("stable", "0.49.0-beta.1")).toBe("Keeps 0.49.0-beta.1 until final");
 });
 
 test("a desk is on Stable until Beta is chosen, and choosing it asks the desk once", async () => {
 	await mount();
-	expect(row().className).toBe("nt-fold-row");
+	expect(row().className).toBe("set-row");
+	// Stable or Beta is a segmented control, as the theme is.
+	expect(tracks().classList.contains("segmented")).toBe(true);
 	expect(row().textContent).toContain("Track");
 	expect(row().textContent).toContain("Final releases");
 	expect(chip("Stable").getAttribute("aria-pressed")).toBe("true");
@@ -78,8 +80,9 @@ test("a desk is on Stable until Beta is chosen, and choosing it asks the desk on
 	await act(async () => chip("Beta").click());
 	expect(asked).toEqual(["beta"]);
 	expect(chip("Beta").getAttribute("aria-pressed")).toBe("true");
-	expect(row().textContent).toContain("Final releases and betas");
-	expect(container.textContent).toContain("0.49.0-beta.1 is available");
+	expect(row().textContent).toContain("Finals and betas");
+	// The update ready is one unit at the head of the group: its version, and Update.
+	expect(container.querySelector(".set-update")?.textContent).toContain("Hotline 0.49.0-beta.1");
 });
 
 test("a beta build shows its whole version, and back on Stable the row says it stays", async () => {
@@ -88,7 +91,7 @@ test("a beta build shows its whole version, and back on Stable the row says it s
 	expect(container.textContent).toContain("Hotline 0.49.0-beta.1");
 	await act(async () => chip("Stable").click());
 	expect(asked).toEqual(["stable"]);
-	expect(row().textContent).toContain("Keeps 0.49.0-beta.1 until a newer final release");
+	expect(row().textContent).toContain("Keeps 0.49.0-beta.1 until final");
 });
 
 test("an installation that cannot update itself cannot change track", async () => {

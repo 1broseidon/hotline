@@ -38,6 +38,7 @@ mod reactions;
 mod reading;
 #[cfg(target_os = "macos")]
 mod real_computer;
+mod restored;
 mod run_state;
 mod runs;
 mod scheduled;
@@ -751,7 +752,6 @@ pub(crate) fn persona(id: &str) -> Persona {
         // Existing scheduler fixtures represent a teammate that has been
         // granted persistent work; revocation tests turn this off explicitly.
         background_work: true,
-        allowed_senders: Vec::new(),
         web_search_policy: None,
         folders: None,
         computer: None,

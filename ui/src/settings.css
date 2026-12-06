@@ -1,0 +1,1381 @@
+/* ---------------------------------------------------------------------------
+ * Settings (components/settings/Page.tsx, Group.tsx, Rows.tsx): one page
+ * anatomy and one control family for every page and sub-page, in the right
+ * pane's vocabulary (pane-spine.css): titles at medium weight over dim
+ * one-line details, state glyphs hung in a gutter left of the words, mono
+ * tabular for every number, id, version, size and time, and a mono line of
+ * live state under the page's title.
+ *
+ * The column is 560px of words with a 24px gutter hung outside it on the
+ * left. Exactly two right edges: words (a value, a text key) end 22px short
+ * of the column, leaving a 16px slot (and its 6px gap) for ›, ↕ or ↗; a
+ * boxed control (a switch, a segmented control, a button, a keycap, a
+ * number's box) ends on the column. A row's hover fill reaches 8px past
+ * both sides. One-line rows are 44 tall, two-line rows 56; a hairline
+ * parts the rows of a group. Groups stand 36 apart, their rule 28 tall and
+ * 4 over the first row.
+ *
+ * Every value here is a token of tokens.css or made from them; the one
+ * literal is the switch knob's shadow, which the dark palette names none for.
+ * ------------------------------------------------------------------------- */
+@layer components {
+	.set-pane {
+		--set-words: 560px;
+		/* Words end this far short of the column; the slot and its gap fill it. */
+		--set-edge: 22px;
+		--set-slot: 16px;
+		/* A row's fill reaches past the column on both sides. */
+		--set-over: 8px;
+		/* A glyph's centre, left of the column's text edge. */
+		--set-mark-x: -14px;
+		--set-mark: 7px;
+		--set-hair: var(--line);
+		--set-switch-off: var(--line-strong);
+		/* On and not live yet: a neutral track, never the accent, which says ok. */
+		--set-switch-pending: var(--ink-4);
+		/* One width for a field beside its label, on every form and row (a row's own field is 280 too). */
+		--set-field: min(280px, 58%);
+	}
+	:root[data-theme="light"] .set-pane {
+		/* On white the field's hairline is heavier than a parting between rows wants. */
+		--set-hair: color-mix(in oklab, var(--line) 55%, transparent);
+		--set-switch-off: var(--line);
+	}
+
+	/* ---------------------------------------------------------- the column */
+	.set-column {
+		width: 100%;
+		max-width: calc(var(--set-words) + 96px);
+		margin: 0 auto;
+		padding: 8px clamp(32px, 7%, 48px) 64px;
+	}
+
+	/* ------------------------------------------------------------ the head
+	 * A sub-page's way back, the title, the scope and Docs on its baseline,
+	 * the live state under it. 28 to the first group. */
+	.set-head {
+		margin-bottom: 28px;
+	}
+	.set-back {
+		position: relative;
+		display: inline-flex;
+		height: 20px;
+		align-items: center;
+		margin: 0 0 8px calc(-1 * 24px);
+		padding: 0 6px 0 24px;
+		border-radius: var(--radius-control);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 500;
+		color: var(--ink-2);
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	/* The arrow hangs in the gutter, where the glyphs do, as the pane's item view has it. */
+	.set-back > svg {
+		position: absolute;
+		left: calc(24px + var(--set-mark-x) - 7px);
+		width: 14px;
+		height: 14px;
+		color: var(--ink-3);
+	}
+	.set-back:hover,
+	.set-back:hover > svg {
+		color: var(--ink);
+	}
+	.set-title-row {
+		display: flex;
+		min-width: 0;
+		align-items: baseline;
+		gap: 16px;
+	}
+	.set-title {
+		min-width: 0;
+		flex: 1;
+		margin: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--ink);
+	}
+	.set-head-aside {
+		display: flex;
+		flex-shrink: 0;
+		align-items: baseline;
+		gap: 16px;
+	}
+	.set-scope {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+	.set-docs {
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-3);
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.set-docs:hover {
+		color: var(--ink);
+	}
+	.set-meta {
+		margin: 4px 0 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 16px;
+		letter-spacing: 0.04em;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	/* A word of the meta line that is live (an update ready) or waits on the person. */
+	.set-meta [data-tone="accent"] {
+		color: var(--accent-ink);
+	}
+	.set-meta [data-tone="warn"] {
+		color: var(--warn-ink);
+	}
+	.set-meta [data-tone="danger"] {
+		color: var(--danger);
+	}
+
+	/* ---------------------------------------------------------- the groups */
+	.set-group + .set-group,
+	.set-group + .set-block,
+	.set-block + .set-group,
+	* + .set-group,
+	.set-column > section + section,
+	.set-column > form + :is(section, form),
+	.set-column > section + form {
+		margin-top: 32px;
+	}
+	.set-head + * {
+		margin-top: 0;
+	}
+	.set-where + .set-rule-aside::before {
+		content: "· ";
+	}
+	.set-pane .set-rule {
+		height: 28px;
+		margin: 0 0 4px;
+		padding: 0;
+		gap: 10px;
+	}
+	.set-pane .set-rule .spine-rule-line {
+		background: var(--line);
+	}
+	.set-rule-aside {
+		flex-shrink: 0;
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.set-pane .set-rule .spine-rule-count {
+		font-weight: 400;
+	}
+	/* One key for the whole group, at the rule's end, on the column's edge. */
+	.set-rule .set-key {
+		height: 24px;
+		padding: 0 8px;
+		font-family: var(--font-sans);
+		font-size: var(--text-sm);
+		letter-spacing: 0;
+	}
+
+	/* ------------------------------------------------------------- a row */
+	.set-row {
+		position: relative;
+		display: flex;
+		box-sizing: border-box;
+		width: calc(100% + 2 * var(--set-over));
+		min-height: 44px;
+		align-items: center;
+		gap: 16px;
+		margin: 0 calc(-1 * var(--set-over));
+		padding: 8px var(--set-over);
+		border-radius: var(--radius-control);
+		text-align: left;
+		color: var(--ink);
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.set-row:has(> .set-row-text > .set-row-detail) {
+		min-height: 56px;
+	}
+	/* The hairline between rows, on the words' edges, not under the fill's bleed;
+	 * a row with what belongs to it (a refusal, a note) is one unit. */
+	.set-row + .set-row::before,
+	.set-unit + .set-unit > .set-row:first-child::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: var(--set-over);
+		left: var(--set-over);
+		height: var(--hairline);
+		background: var(--set-hair);
+		transition: opacity var(--dur-press) var(--ease-out);
+	}
+	:is(button, label).set-row:not(:disabled, [data-disabled]):hover {
+		background: var(--fill-hover);
+	}
+	:is(button, label).set-row:not(:disabled, [data-disabled]):active {
+		background: var(--fill-active);
+	}
+	:is(button, label).set-row:not(:disabled, [data-disabled]):hover::before,
+	:is(button, label).set-row:not(:disabled, [data-disabled]):hover + .set-row::before {
+		opacity: 0;
+	}
+	button.set-row:disabled {
+		cursor: default;
+	}
+	.set-row-text {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.set-row-title {
+		display: flex;
+		min-width: 0;
+		align-items: baseline;
+		gap: 8px;
+		font-size: var(--text-read);
+		line-height: 20px;
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.set-row-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* A name in the instrument face (a secret, a skill, a model's id): a size down, so it sits on the sans line. */
+	.set-row-title[data-mono] > .set-row-name {
+		font-family: var(--font-mono);
+		font-size: var(--text-md);
+	}
+	/* Kind or scope after the title, in mono: never a box. */
+	.set-tag {
+		flex-shrink: 0;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 400;
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+	.set-row-detail {
+		display: block;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-3);
+	}
+	.set-row-detail[data-tone="danger"] {
+		color: var(--danger);
+	}
+	.set-row-detail[data-tone="warn"] {
+		color: var(--warn-ink);
+	}
+	/* Numbers in a detail line are the instrument face. */
+	.set-row-detail .set-mono,
+	.set-mono {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		letter-spacing: 0;
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* The right end: a value or one control, never heavier than the title. */
+	.set-end {
+		display: flex;
+		min-width: 0;
+		max-width: 62%;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-left: auto;
+	}
+	.set-end:has(> .set-slot) {
+		gap: 6px;
+	}
+	.set-value {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		margin-right: var(--set-edge);
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 400;
+		color: var(--ink-2);
+	}
+	.set-value[data-mono] {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+	}
+	.set-value[data-tone="quiet"] {
+		color: var(--ink-3);
+	}
+	.set-value[data-tone="warn"] {
+		color: var(--warn-ink);
+	}
+	.set-value[data-tone="danger"] {
+		color: var(--danger);
+	}
+	.set-value-slotted,
+	.set-value:has(+ .set-slot) {
+		margin-right: 0;
+	}
+	.set-slot {
+		display: inline-flex;
+		width: var(--set-slot);
+		height: var(--set-slot);
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		color: var(--ink-3);
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.set-slot-text {
+		font-size: var(--text-md);
+		line-height: 1;
+	}
+	button.set-row:not(:disabled):hover :is(.set-slot, .set-value) {
+		color: var(--ink);
+	}
+
+	/* ------------------------------------------------- the state glyphs
+	 * Hung in the gutter, centred 14px left of the words, on the title's
+	 * line: the pane's marks. On is the accent, off a ring, warn amber,
+	 * broken a red cross. */
+	.set-glyph {
+		position: absolute;
+		top: calc(50% - var(--set-mark) / 2);
+		left: calc(var(--set-over) + var(--set-mark-x) - var(--set-mark) / 2);
+		display: block;
+		box-sizing: border-box;
+		width: var(--set-mark);
+		height: var(--set-mark);
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.set-row:has(> .set-row-text > .set-row-detail) > .set-glyph {
+		top: calc(8px + 10px - var(--set-mark) / 2);
+	}
+	.set-glyph[data-state="off"] {
+		border: 1.5px solid var(--ink-3);
+		background: transparent;
+	}
+	.set-glyph[data-state="warn"] {
+		background: var(--warn);
+	}
+	.set-glyph[data-state="broken"] {
+		border-radius: 0;
+		background: transparent;
+	}
+	.set-glyph[data-state="broken"]::before,
+	.set-glyph[data-state="broken"]::after {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: -1px;
+		width: 9px;
+		height: 1.5px;
+		border-radius: 1px;
+		background: var(--danger);
+		transform: translateY(-50%) rotate(45deg);
+	}
+	.set-glyph[data-state="broken"]::after {
+		transform: translateY(-50%) rotate(-45deg);
+	}
+	/* A face where a glyph stands (who holds cookies): the gutter's size. */
+	.set-row > .set-face {
+		position: absolute;
+		top: calc(50% - 8px);
+		left: calc(var(--set-over) + var(--set-mark-x) - 8px);
+	}
+	.set-row:has(> .set-row-text > .set-row-detail) > .set-face {
+		top: 10px;
+	}
+
+	/* A row that belongs to the one above: set in 20, on a tree line from its parent's glyph. */
+	.set-row[data-kid] {
+		padding-left: calc(var(--set-over) + 20px);
+	}
+	.set-row[data-kid]::after {
+		content: "";
+		position: absolute;
+		top: -22px;
+		left: calc(var(--set-over) + var(--set-mark-x) - 0.5px);
+		width: calc(20px - var(--set-mark-x) - 6px);
+		height: calc(22px + 50%);
+		box-sizing: border-box;
+		border-bottom: 1px solid var(--line-strong);
+		border-left: 1px solid var(--line-strong);
+		border-bottom-left-radius: 6px;
+		pointer-events: none;
+	}
+	.set-row + .set-row[data-kid]::before {
+		display: none;
+	}
+
+	/* ----------------------------------------------------------- adding */
+	.set-add {
+		color: var(--ink-2);
+	}
+	.set-add-mark {
+		position: absolute;
+		top: calc(50% - 8px);
+		left: calc(var(--set-over) + var(--set-mark-x) - 8px);
+		color: var(--ink-3);
+	}
+	.set-add-words {
+		font-size: var(--text-read);
+		line-height: 20px;
+	}
+	.set-add:not(:disabled):hover,
+	.set-add:not(:disabled):hover > .set-add-mark {
+		color: var(--ink);
+	}
+	.set-add:disabled {
+		opacity: 0.45;
+	}
+	.set-empty {
+		margin-top: 0;
+		margin-bottom: 0;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-3);
+	}
+
+	/* A group's closing words: a few, quiet. */
+	.set-foot {
+		margin: 8px 0 0;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.set-foot[data-tone="danger"] {
+		color: var(--danger);
+	}
+	.set-foot[data-tone="accent"] {
+		color: var(--accent-ink);
+	}
+	.set-rows > .refusal,
+	.set-column > .refusal {
+		margin-top: 12px;
+	}
+
+	/* ------------------------------------------------------------- keys
+	 * One plain verb in quiet words; a key that takes something away is
+	 * quiet at rest and red under the pointer. */
+	.set-key {
+		display: inline-flex;
+		height: 26px;
+		flex-shrink: 0;
+		align-items: center;
+		padding: 0 10px;
+		border-radius: var(--radius-control);
+		background: var(--fill-hover);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		font-size: var(--text-md);
+		line-height: 1;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--ink-2);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			box-shadow var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.set-key:hover:not(:disabled),
+	.set-key[aria-expanded="true"] {
+		background: var(--fill-active);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		color: var(--ink);
+	}
+	.set-key:active:not(:disabled) {
+		background: var(--fill-active);
+	}
+	.set-key:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+	.set-key-danger:hover:not(:disabled) {
+		background: var(--danger-soft);
+		color: var(--danger);
+	}
+	/* The page's one primary, at the column's right edge. Disabled it greys: never a dim accent. */
+	.set-pane .btn-primary:disabled {
+		background: transparent;
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		color: var(--ink-4);
+		opacity: 1;
+		cursor: not-allowed;
+	}
+	.set-pane .btn-primary {
+		font-weight: 600;
+		padding: 0 12px;
+	}
+	.set-danger {
+		padding: 0 12px;
+		background: var(--danger-soft);
+		color: var(--danger);
+		font-weight: 600;
+	}
+	.set-danger:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--danger) 24%, transparent);
+	}
+	.set-more {
+		display: inline-grid;
+		width: 28px;
+		height: 26px;
+		flex-shrink: 0;
+		place-items: center;
+		border-radius: var(--radius-control);
+		background: var(--fill-hover);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		color: var(--ink-2);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.set-more:hover,
+	.set-more[aria-expanded="true"] {
+		background: var(--fill-active);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		color: var(--ink);
+	}
+
+	/* ----------------------------------------------------------- switch
+	 * The window's switch, a size up, its knob white in both states. */
+	.set-pane .switch {
+		width: 32px;
+		height: 18px;
+		border-radius: 9px;
+		background: var(--set-switch-off);
+	}
+	.set-pane .switch::after {
+		top: 2px;
+		left: 2px;
+		width: 14px;
+		height: 14px;
+		background: var(--knob);
+		box-shadow: 0 1px 2px oklch(0% 0 0 / 0.3);
+	}
+	.set-pane .switch:checked {
+		background: var(--accent);
+	}
+	.set-pane .switch:checked::after {
+		background: var(--knob);
+		transform: translateX(14px);
+	}
+	/* The third look: on here, waiting on something else, so not the accent. */
+	.set-pane .switch[data-pending]:checked {
+		background: var(--set-switch-pending);
+	}
+	:root[data-theme="light"] .set-pane .switch::after {
+		background: oklch(100% 0 0);
+		box-shadow: var(--knob-shadow);
+	}
+	.set-pane .switch:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+
+	/* ---------------------------------------------------- choices in place
+	 * A pull-down in a row: the value, then ↕ in the slot; its fill shows
+	 * under the pointer. A segmented control is the window's, at the edge. */
+	.set-pane .picker-updown {
+		height: 26px;
+		max-width: 260px;
+		gap: 4px;
+		padding: 0 4px 0 10px;
+		background: var(--fill-hover);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line);
+		font-weight: 400;
+		color: var(--ink-2);
+	}
+	.set-pane .picker-updown .picker-chevron {
+		width: var(--set-slot);
+		height: var(--set-slot);
+	}
+	.set-pane .picker-updown:hover:not(:disabled),
+	.set-pane .picker-updown[aria-expanded="true"] {
+		background: var(--fill-active);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		color: var(--ink);
+	}
+	.set-pane .segmented {
+		flex-shrink: 0;
+	}
+	.set-pane .segment:disabled {
+		opacity: 0.45;
+	}
+	/* The accent's keys, a size down: a row of colours among rows of words. */
+	.set-pane .swatch {
+		width: 24px;
+		height: 24px;
+	}
+	.set-pane .swatches {
+		margin-right: -2px;
+	}
+
+	/* --------------------------------------------------- a number in a row
+	 * Mono, tabular, in a hairline box as wide as it is; its unit after it
+	 * ends on the words' edge. */
+	.set-number {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 8px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		white-space: nowrap;
+		color: var(--ink-2);
+	}
+	/* The unit stands in one column, so the boxes above and below line up. */
+	.set-number > .set-number-unit:last-child {
+		width: 84px;
+	}
+	.set-number-box {
+		box-sizing: border-box;
+		height: 26px;
+		background: var(--well);
+		padding: 0 6px;
+		border: 0;
+		border-radius: var(--radius-control);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		font-family: var(--font-mono);
+		font-size: var(--text-md);
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+		color: var(--ink);
+		appearance: textfield;
+		transition:
+			box-shadow var(--dur-press) var(--ease-out),
+			background-color var(--dur-press) var(--ease-out);
+	}
+	.set-number-box::-webkit-inner-spin-button,
+	.set-number-box::-webkit-outer-spin-button {
+		margin: 0;
+		appearance: none;
+	}
+	.set-number-box::placeholder {
+		color: var(--ink-4);
+	}
+	.set-number-box:hover {
+		box-shadow: inset 0 0 0 1px var(--ink-4);
+	}
+	.set-number-box:focus {
+		outline: none;
+		background: var(--well);
+		box-shadow: inset 0 0 0 1px var(--ink-3);
+	}
+
+	/* ----------------------------------------------------------- keycap */
+	.set-keycap {
+		display: inline-flex;
+		height: 22px;
+		align-items: center;
+		padding: 0 6px;
+		border-radius: var(--radius-chip);
+		background: var(--well);
+		box-shadow: inset 0 0 0 var(--hairline) var(--line-strong);
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: 1;
+		letter-spacing: 0.04em;
+		color: var(--ink);
+	}
+	.set-keycap[data-off] {
+		color: var(--ink-3);
+	}
+	/* A shortcut's key records new keys when pressed: the cap is the key, its fill under the pointer. */
+	.set-pane .hotkey-key {
+		height: 26px;
+		margin-right: -2px;
+		padding: 0 2px;
+		border-radius: var(--radius-control);
+		background: none;
+		font-weight: 400;
+		color: var(--ink-2);
+	}
+	.set-pane .hotkey-key:hover .set-keycap,
+	.set-pane .hotkey-key[aria-pressed="true"] .set-keycap {
+		box-shadow: inset 0 0 0 var(--hairline) var(--ink-3);
+	}
+
+	/* ------------------------------------------------- forms on sub-pages
+	 * The rows' own grammar: the label is a row title at the left, the
+	 * control on the right edges; a long field (a URL, a value, a list)
+	 * takes the column's width under its label. */
+	.set-form-row {
+		gap: 16px;
+	}
+	.set-form-label {
+		min-width: 0;
+		flex: 1 1 auto;
+		font-size: var(--text-read);
+		line-height: 20px;
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.set-form-control {
+		display: flex;
+		min-width: 0;
+		flex: 0 0 var(--set-field);
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 6px;
+	}
+	.set-form-control > :is(.field, input, textarea) {
+		width: 100%;
+	}
+	.set-form-row[data-wide] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		padding-top: 12px;
+		padding-bottom: 12px;
+	}
+	.set-form-row[data-wide] > .set-form-label {
+		flex: none;
+	}
+	.set-form-row[data-wide] > .set-form-control {
+		flex: none;
+		align-items: stretch;
+	}
+	.set-form-control > .set-hint {
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+		text-align: right;
+	}
+	.set-form-row[data-wide] .set-hint {
+		text-align: left;
+	}
+	.set-form-foot {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 16px;
+	}
+	.set-form-note {
+		min-width: 0;
+		flex: 1;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	.set-form-foot > .set-key + .btn-primary,
+	.set-form-foot > .set-key:has(+ .btn-primary) {
+		margin-right: 0;
+	}
+
+	/* ------------------------------------------------------- confirm in place */
+	.set-confirm > .set-row-text > .set-row-title {
+		color: var(--ink);
+	}
+
+	/* A block in a group that is not a row: a pairing code, a skill's words, a sign-in's code. */
+	.set-block {
+		padding: 12px 0;
+	}
+	.set-prose {
+		margin: 0;
+		font-size: var(--text-read);
+		line-height: var(--text-read--line-height);
+		color: var(--ink-2);
+	}
+	/* Progress under a row's words: a hairline track and the share that has landed. */
+	.set-progress {
+		position: absolute;
+		right: var(--set-over);
+		bottom: 6px;
+		left: var(--set-over);
+		height: 2px;
+		overflow: hidden;
+		border-radius: 1px;
+		background: var(--line);
+	}
+	.set-progress > span {
+		display: block;
+		height: 100%;
+		background: var(--accent);
+		transition: width var(--dur-move) var(--ease-out);
+	}
+
+	/* ------------------------------------------------------------ the rail
+	 * Settings' rail: the desk it is for at its head, then the pages in
+	 * small labelled groups, each with its 16px glyph; the selected one is
+	 * filled. Glyphs are the rail's: rows carry state glyphs only. */
+	.set-rail-list {
+		display: flex;
+		flex-direction: column;
+	}
+	.set-rail-label {
+		margin: 0;
+		padding: 12px 8px 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: 16px;
+		font-weight: 400;
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+	.set-rail-group + .set-rail-group {
+		margin-top: 8px;
+	}
+	.set-rail-item {
+		display: flex;
+		width: 100%;
+		height: 28px;
+		align-items: center;
+		gap: 10px;
+		padding: 0 8px;
+		border-radius: var(--radius-control);
+		text-align: left;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		font-weight: 500;
+		color: var(--ink-2);
+		transition:
+			background-color var(--dur-press) var(--ease-out),
+			color var(--dur-press) var(--ease-out);
+	}
+	.set-rail-item + .set-rail-item {
+		margin-top: 2px;
+	}
+	.set-rail-item > svg {
+		flex-shrink: 0;
+		color: var(--ink-3);
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	.set-rail-item > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.set-rail-item:hover {
+		background: var(--fill-hover);
+		color: var(--ink);
+	}
+	.set-rail-item:active {
+		background: var(--fill-active);
+	}
+	.set-rail-item[aria-current="true"] {
+		background: var(--fill-selected);
+		color: var(--ink);
+	}
+	.set-rail-item[aria-current="true"] > svg,
+	.set-rail-item:hover > svg {
+		color: var(--ink);
+	}
+	.set-rail .desk-switch {
+		height: 36px;
+		margin-bottom: 4px;
+		padding: 0 8px;
+	}
+	.set-rail .desk-switch .desk-dot {
+		width: 6px;
+		height: 6px;
+		margin: 0 5px;
+	}
+
+	/* --------------------------------------------------------- narrow
+	 * In a narrow window the words give way first, then the column's air. */
+	@container (max-width: 520px) {
+		.set-head-aside {
+			gap: 12px;
+		}
+	}
+}
+
+@layer components {
+	/* A value you type over (your name): a real field, a well with its hairline. */
+	/* The same field as a form's, at the forms' one width, so every field in Settings answers the pointer and the caret alike. */
+	.set-pane .set-inline-field {
+		width: 280px;
+		min-width: 0;
+		flex-shrink: 1;
+	}
+
+	/* -------------------------------------------------- shared markup
+	 * Lists other panes draw too (the agent picker, connecting a provider)
+	 * keep their markup and stand here in the page's rows: no cards, the
+	 * labels as rules, a choice's radio hung in the gutter. */
+	.set-pane .grouped {
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		overflow: visible;
+	}
+	.set-pane :is(.group-title, h3.group-title) {
+		display: flex;
+		height: 28px;
+		align-items: center;
+		gap: 10px;
+		margin: 36px 0 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		letter-spacing: 0.04em;
+		text-transform: none;
+		color: var(--ink-3);
+	}
+	.set-pane :is(.group-title, h3.group-title)::after {
+		content: "";
+		height: var(--hairline);
+		min-width: 12px;
+		flex: 1;
+		background: var(--line);
+	}
+	.set-pane .set-column > :first-child:is(.group-title),
+	.set-pane .set-head + * > :first-child:is(.grouped) {
+		margin-top: 0;
+	}
+	.set-pane .grouped > .group-row,
+	.set-pane .set-rows > .group-row {
+		position: relative;
+		box-sizing: border-box;
+		width: calc(100% + 2 * var(--set-over));
+		min-height: 44px;
+		gap: 16px;
+		margin: 0 calc(-1 * var(--set-over));
+		padding: 8px var(--set-over);
+		border-radius: var(--radius-control);
+		border-top: 0;
+	}
+	.set-pane .grouped > .group-row + .group-row::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: var(--set-over);
+		left: var(--set-over);
+		height: var(--hairline);
+		background: var(--set-hair);
+	}
+	.set-pane .group-row-choice:hover:not([data-off="true"]) {
+		background: var(--fill-hover);
+	}
+	.set-pane .group-row:has(.group-row-detail) {
+		min-height: 56px;
+	}
+	.set-pane .group-row .group-row-title {
+		font-size: var(--text-read);
+		line-height: 20px;
+		font-weight: 500;
+	}
+	.set-pane .group-row .group-row-detail {
+		margin-top: 2px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		white-space: nowrap !important;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.set-pane .group-row > .radio:first-child {
+		position: absolute;
+		top: 21px;
+		left: calc(var(--set-over) + var(--set-mark-x) - 7px);
+	}
+	.set-pane .group-row[data-off="true"] {
+		color: var(--ink-3);
+	}
+	.set-pane .group-row[data-off="true"] .group-row-title {
+		color: var(--ink-3);
+	}
+	.set-pane .group-hint {
+		margin: 8px 0 0;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: var(--ink-3);
+	}
+	/* Names in a line, never boxes. */
+	.set-pane .provider-chip {
+		padding: 0;
+		border: 0;
+		background: none;
+		box-shadow: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+	.set-pane .provider-chip + .provider-chip::before {
+		content: "· ";
+	}
+}
+
+@layer components {
+	/* ------------------------------------------------------------ callout
+	 * The one boxed surface in Settings, only for a thing that needs a
+	 * decision now: a taking-away asked in place, an update ready. */
+	.set-callout {
+		position: relative;
+		/* Wide enough on the left to hold the gutter's glyphs inside it. */
+		margin: 4px calc(-1 * var(--set-over)) 4px -28px;
+		padding: 0 var(--set-over) 0 28px;
+		border-radius: var(--radius-card);
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line);
+	}
+	.set-callout > .set-row {
+		margin: 0 calc(-1 * var(--set-over));
+	}
+	.set-callout + .set-row::before,
+	.set-row + .set-callout > .set-row:first-child::before {
+		display: none;
+	}
+	.set-row.set-confirm {
+		margin-top: 2px;
+		margin-bottom: 2px;
+		border-radius: var(--radius-card);
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			0 0 0 var(--hairline) var(--line);
+	}
+	.set-row.set-confirm::before,
+	.set-row.set-confirm + .set-row::before {
+		display: none;
+	}
+}
+
+@layer components {
+	/* Off or gone: the row's words a step quieter. */
+	.set-row[data-dim] .set-row-title {
+		color: var(--ink-3);
+	}
+	/* The way out at the page's foot: a quiet destructive key and its few words. */
+	.set-page-foot {
+		margin-top: 36px;
+		padding-top: 16px;
+		border-top: var(--hairline) solid var(--line);
+	}
+	.set-page-foot-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.set-page-foot-row > .set-foot {
+		margin: 0;
+	}
+	.set-page-foot > .set-confirm {
+		margin-top: 0;
+	}
+}
+
+@layer components {
+	/* A sign-in code to type on another page: large, mono, spaced. */
+	.set-code {
+		font-family: var(--font-mono);
+		font-size: var(--text-xl);
+		line-height: var(--text-xl--line-height);
+		letter-spacing: 0.08em;
+	}
+	.set-search-row {
+		min-height: 44px;
+	}
+}
+
+@layer components {
+	/* The row's own key lies under everything; only its control stands over it. */
+	.set-split-open {
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-control);
+	}
+	.set-split > :not(.set-split-open) {
+		pointer-events: none;
+	}
+	.set-split > .set-end > :not(.set-slot) {
+		position: relative;
+		pointer-events: auto;
+	}
+	.set-split:has(> .set-split-open:hover) {
+		background: var(--fill-hover);
+	}
+	.set-split:has(> .set-split-open:hover) .set-slot {
+		color: var(--ink);
+	}
+	.set-split:has(> .set-split-open:hover)::before,
+	.set-split:has(> .set-split-open:hover) + .set-row::before {
+		opacity: 0;
+	}
+	:root:not([data-input="pointer"]) .set-split:has(> .set-split-open:focus-visible) {
+		background: var(--fill-hover);
+	}
+}
+
+@layer components {
+	/* A value beside a key or a "…" stands just before it. */
+	.set-end > .set-value:not(:last-child) {
+		margin-right: 0;
+	}
+	/* A choice of one: its radio hung in the gutter, where a glyph would be. */
+	.set-radio-row > .radio {
+		position: absolute;
+		top: calc(50% - 7px);
+		left: calc(var(--set-over) + var(--set-mark-x) - 7px);
+	}
+	.set-radio-row:has(> .set-row-text > .set-row-detail) > .radio {
+		top: 11px;
+	}
+	.set-why {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 4px 0 12px;
+	}
+	.set-why > .refusal-detail {
+		max-width: 100%;
+	}
+}
+
+@layer components {
+	/* A phone's pairing code: the QR on white, what to do beside it. */
+	.set-pairing {
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		margin-bottom: 8px;
+		padding: 16px;
+	}
+	.set-qr {
+		width: 168px;
+		height: 168px;
+		flex-shrink: 0;
+		padding: 8px;
+		border-radius: var(--radius-control);
+		background: oklch(100% 0 0);
+	}
+	.set-pairing-words {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+	}
+	.set-pairing-words > .set-key {
+		margin-top: 8px;
+	}
+	.set-pairing-words > p {
+		margin: 0;
+	}
+}
+
+@layer components {
+	/* The update ready: its row, what is new in it, and the way to all of it, framed as one. */
+	.set-update {
+		padding-bottom: 4px;
+	}
+	.set-notes {
+		margin: 0 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.set-note {
+		position: relative;
+		padding: 7px 0;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-2);
+	}
+	.set-note > span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* Each note on a ring in the gutter, as the pane marks what is waiting. */
+	.set-note::before {
+		content: "";
+		position: absolute;
+		top: calc(50% - 3px);
+		left: calc(var(--set-mark-x) - 3px);
+		width: 6px;
+		height: 6px;
+		box-sizing: border-box;
+		border: 1.5px solid var(--ink-3);
+		border-radius: 50%;
+	}
+	.set-update-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-top: 4px;
+		padding: 8px 0 6px;
+		border-top: var(--hairline) solid var(--set-hair);
+	}
+	.set-update-count {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+}
+
+@layer components {
+	.set-about {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		padding: 0 0 8px;
+	}
+	.set-about + .set-group {
+		margin-top: 28px;
+	}
+	.set-about-mark {
+		flex-shrink: 0;
+		color: var(--ink-3);
+	}
+	.set-about-name {
+		margin: 0;
+		font-size: var(--text-lg);
+		line-height: var(--text-lg--line-height);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.set-about-what {
+		margin: 2px 0 0;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: var(--ink-3);
+	}
+}
+
+@layer components {
+	.set-keys {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+}
+
+@layer components {
+	.set-radio-row > .radio:not(:checked) {
+		box-shadow: inset 0 0 0 1.5px var(--ink-4);
+	}
+}
+
+@layer components {
+	/* The keyboard's place, shown the way a hand's is (index.css): a row whose
+	 * words or switch hold focus takes the hover fill. */
+	:root:not([data-input="pointer"]) .set-row:has(> .set-end :is(.switch, .segment):focus-visible),
+	:root:not([data-input="pointer"]) label.set-row:has(.switch:focus-visible) {
+		background: var(--fill-hover);
+	}
+	:root:not([data-input="pointer"]) .set-pane .switch:focus-visible {
+		box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--ink-3);
+	}
+}
+
+@layer components {
+	/* A choice with a word beside it in a form's control column (Used with, guessed). */
+	.set-form-inline {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 10px;
+	}
+}
+
+@layer components {
+	/* What a backup holds, in the restore's callout: two columns of counts in
+	 * the instrument face, each its number and its noun; a zero a step quieter. */
+	.set-counts {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		column-gap: 24px;
+		margin: -4px 0 0;
+		padding: 0 0 12px;
+	}
+	.set-count {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		padding: 3px 0;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-variant-numeric: tabular-nums;
+	}
+	/* The number reads first, as "3 teammates"; a list's term stays first for a screen reader. */
+	.set-count > dd {
+		order: -1;
+		min-width: var(--count-width, 1ch);
+		margin: 0;
+		text-align: right;
+		color: var(--ink);
+	}
+	.set-count > dt {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-3);
+	}
+	.set-counts + .set-row::before,
+	.set-list + .set-row::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: var(--set-over);
+		left: var(--set-over);
+		height: var(--hairline);
+		background: var(--set-hair);
+	}
+}
+
+@layer components {
+	/* A row's list opened under it: one mono line each, quiet. */
+	.set-list {
+		margin: 0;
+		padding: 0 0 12px;
+		list-style: none;
+	}
+	.set-list > li {
+		overflow: hidden;
+		padding: 2px 0;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-2);
+	}
+}
+
+@layer components {
+	/* The restore's question: on a narrow column its keys go under it rather than cut it short. */
+	.set-ask {
+		flex-wrap: wrap;
+		row-gap: 8px;
+	}
+	.set-ask > .set-row-text {
+		flex-basis: 14rem;
+	}
+	.set-ask > .set-end {
+		max-width: none;
+	}
+}

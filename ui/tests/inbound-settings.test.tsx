@@ -65,20 +65,23 @@ async function show() {
 	await settle();
 }
 
-test("lists each source with whom it may aside and how, a switch and Remove, and no add form", async () => {
+test("lists each source with whom it may aside and how, its switch and ›, and no add form", async () => {
 	await show();
-	const rows = [...container.querySelectorAll(".group-row")];
-	expect(rows.map((row) => row.querySelector(".group-row-title")?.textContent)).toEqual(["hotline repo", "support inbox"]);
-	expect(rows[0]!.querySelector(".group-row-detail")?.textContent).toBe("GitHub · to Quill, Huck · note · 10 an hour");
-	expect(rows[1]!.querySelector(".group-row-detail")?.textContent).toBe("Mailbox · to Quill · to you · 10 an hour · files");
+	const rows = [...container.querySelectorAll(".set-row:not(.set-empty)")];
+	expect(rows.map((row) => row.querySelector(".set-row-name")?.textContent)).toEqual(["hotline repo", "support inbox"]);
+	// How loud it may be is the mono tag after its name; the rest one line under it.
+	expect(rows.map((row) => row.querySelector(".set-tag")?.textContent)).toEqual(["notes", "to you"]);
+	expect(rows[0]!.querySelector(".set-row-detail")?.textContent).toBe("GitHub · to Quill, Huck · 10/hr");
+	expect(rows[1]!.querySelector(".set-row-detail")?.textContent).toBe("Mailbox · to Quill · 10/hr · with files");
+	expect(rows.every((row) => row.querySelector(".set-end > svg.set-slot") !== null)).toBe(true);
 	const switches = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
 	expect(switches.map((one) => one.checked)).toEqual([true, false]);
 	// Nothing is drawn that adds one: no field, no Add.
 	expect(container.querySelectorAll('input:not([role="switch"]), textarea').length).toBe(0);
-	expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Remove…", "Remove…"]);
+	expect(container.querySelector(".set-add")).toBeNull();
 });
 
-test("the switch mutes and unmutes, and Remove asks once more", async () => {
+test("the switch mutes and unmutes; the source's page says it all and asks once more before Remove", async () => {
 	await show();
 	const [first, second] = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
 	await act(async () => first!.click());
@@ -88,18 +91,21 @@ test("the switch mutes and unmutes, and Remove asks once more", async () => {
 		{ id: "mail", muted: false },
 	]);
 
-	const remove = container.querySelector<HTMLButtonElement>(".group-row button")!;
-	await act(async () => remove.click());
+	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="hotline repo details"]')!.click());
+	expect(container.querySelector("h2")?.textContent).toBe("hotline repo");
+	expect(container.textContent).toContain("DeliveryNotes");
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-page-foot .set-key")!.click());
 	expect(sent.some((one) => one.cmd === "inbound.remove")).toBe(false);
-	const confirm = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove")!;
-	await act(async () => confirm.click());
+	expect(container.querySelector(".set-confirm")?.textContent).toContain("Remove hotline repo?");
+	await act(async () => container.querySelector<HTMLButtonElement>(".set-confirm .set-danger")!.click());
 	await settle();
 	expect(sent.filter((one) => one.cmd === "inbound.remove").map((one) => one.params)).toEqual([{ id: "gh" }]);
+	expect(container.querySelector("h2")?.textContent).toBe("Inbound");
 });
 
 test("says when there are none", async () => {
 	sources = [];
 	await show();
-	expect(container.textContent).toContain("None yet.");
+	expect(container.textContent).toContain("None yet");
 	expect(container.querySelector('input[role="switch"]')).toBeNull();
 });

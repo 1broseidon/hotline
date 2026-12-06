@@ -213,6 +213,27 @@ async fn a_login_not_saved_to_secrets_leaves_the_vault_and_the_grant_after_its_h
     assert!(after.get("keptUntil").is_none());
 }
 
+/// Shield's fourth pass, U2: held after a restore of a file this desk did
+/// not make, the sweep deletes no secret a sign-in card names, however late
+/// its hour; once the person lets go, it does.
+#[tokio::test]
+async fn a_held_desk_forgets_no_login_until_let_go() {
+    let browser = Arc::new(Browser::default());
+    let (room, _profiles) = desk_browser_cookie_room("desk-ask-held", browser.clone()).await;
+    ask(&room, "porkbun.com").await.unwrap();
+    let id = asks(&room)[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(sign_in(&room, &id, false).await["ok"], true);
+    let until = asks(&room)[0]["keptUntil"].as_i64().unwrap();
+    crate::backup::hold(room.log().root(), "theirs.hotlinebackup").unwrap();
+    room.forget_unsaved_logins(until + 3_600_000).await;
+    assert_eq!(room.vault_for_tests().shared_secrets().unwrap().len(), 1);
+    assert_eq!(granted(&room), Some(vec!["PORKBUN_COM".to_string()]));
+
+    room.let_them_work().await.unwrap();
+    room.forget_unsaved_logins(until).await;
+    assert_eq!(room.vault_for_tests().shared_secrets().unwrap(), []);
+}
+
 fn granted(room: &Arc<Room>) -> Option<Vec<String>> {
     crate::room::roster(room.log())
         .into_iter()

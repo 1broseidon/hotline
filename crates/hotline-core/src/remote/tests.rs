@@ -565,9 +565,6 @@ impl RoomHandle for Computered {
     ) -> Result<Vec<crate::contract::CatalogModel>, String> {
         self.desk.models_catalog(provider_id)
     }
-    fn import(&self, from: &std::path::Path) -> Result<crate::contract::Report, String> {
-        self.desk.import(from)
-    }
     fn teammate_tools(&self, persona_id: &str) -> Option<crate::contract::TeammateToolLedger> {
         self.desk.teammate_tools(persona_id)
     }

@@ -20,7 +20,7 @@ pub mod local;
 pub(crate) mod ollama;
 mod openai_shape;
 mod providers;
-mod wav;
+pub(crate) mod wav;
 pub(crate) mod xai;
 
 pub use clip::{MIN_GOODBYE_MS, billable_ms, plausible_goodbye};
@@ -218,6 +218,23 @@ pub trait Speech: Send + Sync {
     ) -> Result<String, SpeechError> {
         Err(SpeechError::UnsupportedFormat("live PCM".into()))
     }
+    /// The words of a turn so far, 16 kHz PCM16, for the desk's endpointer
+    /// to judge whether they sound finished (`endpoint.rs`); `None` when
+    /// this listener cannot say for free and at once. Only the desk's own
+    /// models draft: a paid or remote listener would charge or keep the
+    /// person waiting at every pause. `pause` says the person is quiet,
+    /// since when, and whether the endpointer has marked the pause: a
+    /// listener that hears a turn a pause at a time cuts it only at a marked
+    /// one. The same listener then hears the turn's live audio
+    /// (`transcribe_live`) and may answer with its last draft.
+    async fn draft(&self, _pcm: Vec<u8>, _pause: Option<Pause>) -> Option<String> {
+        None
+    }
+    /// Whether the call this listener hears is the desk's (`desk`), where a
+    /// name said alone is a turn, or a teammate's own, where a word or two
+    /// is likelier a short answer than a name: only a listener that listens
+    /// for names minds.
+    fn hears_desk_call(&self, _desk: bool) {}
     /// Readies what hearing or speaking needs before anyone speaks, and
     /// keeps it ready until `until` is cancelled; a call holds this open
     /// while it lasts. It hears and says nothing, so nothing is written or
@@ -250,6 +267,16 @@ pub trait Speech: Send + Sync {
             }
         }
     }
+}
+
+/// A pause a turn's draft is asked in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    /// Where in the turn's audio the voice was last heard, in ms.
+    pub voiced_ms: u64,
+    /// Whether the endpointer has marked it (`MarkKind::Provisional`), or
+    /// the voice detector has only just let the voice go.
+    pub marked: bool,
 }
 
 /// What the owner's connected providers give the desk: one adapter to hear,

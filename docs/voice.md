@@ -961,6 +961,106 @@ speaks in it while calls still run on that front, or that provider and model;
 otherwise, or if the provider refuses the voice, the call uses the desk's
 voice. Desk calls always use the desk's voice.
 
+### A local front on Turn by turn
+
+`"localFront": {"model": "gemma4:26b-mlx"}` in `settings.voice` puts a small
+local model in front of the teammate on a Turn by turn call to a teammate
+(`hotline-voice`'s `local_front.rs`). It is off unless set, has no switch in
+Settings, and is read when a call starts. The model runs on the Ollama server
+connected in Settings, or on `"url"` when given, and only on this machine: a
+server that is not plain HTTP to a loopback address leaves the call without
+it, and so does a model Ollama only relays to a cloud host (its `/api/show`
+names a `remote_host` or `remote_model`). Requests to it follow no redirect
+and use no proxy, either of which would carry the prompt elsewhere. Only the
+owner's clients write it, with `settings.update`; no teammate tool writes
+room settings. Live calls, desk calls and calls without the setting are
+unchanged.
+
+The person's finalized words go to the local model instead of the
+teammate's session, because the session takes seconds to its first words
+and the local model a fraction of one. It is the second driver of the
+front's seam (`front.rs`): it talks, it looks things up, and it hands work
+over with `work_on_it`. Its tools are `work_on_it`, `remain_silent` and four
+read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
+`list_teammates`) under the teammate's lease; anything else it asks for is
+refused by the desk, so it never writes, sends or changes a setting. Work
+reaches the teammate with the person's own words, never the model's account
+of them, once a turn (a second hand-off in the turn, after one the call
+accepted, queued or stopped, is answered "already handed over"; one the
+call refused may be asked again, and when the model then says nothing the
+call says "I couldn't start that. Ask me again in a moment."), and work
+stops only when those words ask for it (stop,
+cancel, never mind, drop it, forget it, scrap that): the model asking to
+stop on other words hands them over as work. Lookups get only the
+arguments they take (a search its query, the lists none). Lines said on the
+call that the front did not say reach it as a message of their own, marked
+as data, never inside the person's words. The teammate's result is said as
+the teammate wrote it, by the call's usual path; the local model is told it was said and never rewords
+it. Cards stay with the core, before the model sees the words. The
+acknowledgement and the call assistant's rewrite are not used on these
+turns: the local model's own first line is the acknowledgement.
+
+Its prompt (`front_prompt::local_instructions`, about 710 tokens with its
+tools) and tools are fixed for the call and read when the call starts,
+with the model kept loaded (`keep_alive`) and thinking off. The warm-up is
+sent twice, with placeholders that differ from their first token, and again
+after a history drop: Gemma 4's sliding-window layers cannot be cut back
+past about 1,024 tokens, so Ollama's MLX runner reuses a longer cached
+prompt only where two requests parted, and a single warm-up left the first
+turn reading the whole prompt again. Ollama keeps one
+`keep_alive` per model, set by the last request: two calls on one model
+share the pin, and the first to end lets it go to five minutes, with the
+call's own context size so that letting go does not reload the model. Each turn only
+appends to the message list, so Ollama's cache holds and a turn pays for its
+own words; past about 8,000 tokens of history the oldest half goes in one
+block. A turn's messages join the list only once the turn is over, and its
+tool calls run only after the model's reply has ended. A turn waits at
+most a second and a half for the warm-up (which gives up after 20 seconds);
+past that, and when the model is unreachable, or gives nothing before
+failing on a turn (no first line within 8 seconds), the words go to the
+teammate as on any Turn by turn call, and the next turn tries the front
+again. A line asked for after a hand-off that fails ends the turn quietly:
+the work is running. A lookup the model then says nothing about is asked
+once more for its words, so a question is not met with silence. Each turn logs `[voice] local front call=<id> seq=<n>
+route=… rounds=… tools=… prompt=…`, never the words: `prompt` is, per
+model reply, the prompt tokens Ollama read that its cache did not hold, how
+long that took, and how long loading the model took; `route` is `answer`, `lookup`,
+`handoff`, `silent`, `refused` (work refused and nothing said), `failed`,
+or `fallback` with `why=` when the teammate answered instead. Its times are
+on the turn's `[voice] marks` line ([Timing](#timing)).
+
+On a call whose turns the desk ends from the microphone, the local front
+starts each turn early (`local_front/speculate.rs`; `"speculate": false` in
+`localFront` turns it off). At the endpointer's provisional mark, once the
+desk's own model has drafted the words of the pause, the model is sent the
+committed list and the draft as one more user message, and its reply is read
+as a turn reads it: cut into units, the first made into sound when the
+call's voice costs nothing, all of it held. Until the commit nothing of it is
+said, shown, kept on the call or run: no line, no event a client renders
+but where the turn began, no state change, no tool, read-only lookups
+included, and the committed list is untouched, so a speculation thrown away
+leaves the next request byte for byte what it would have been. It is thrown
+away when the person carries on (the resumed mark), the call is held or
+ends, other input arrives, or a newer draft with other words replaces it;
+one runs at a time. At the commit, if the committed words are the draft's
+(case, spacing and punctuation aside) and the request it sent is the one the
+turn would send now, it is kept: its clip goes out at once, its units and
+any held tool call follow in order, and the committed words, not the draft,
+join the list. Otherwise it is dropped and the turn starts from the
+committed words. The marks line says `spec=hit`, `miss` or `cancelled`, and
+the model's and voice's marks may come before `commit`. Each speculation
+logs one `[voice] spec` line when it goes, never its words: what became of
+it and why, when it was sent after the provisional mark, its first token,
+unit and clip after that, and what Ollama says its reply cost. It spends
+nothing: the local front runs on this machine, and a paid voice is not asked
+for the held clip. A call that hears the client's words (`voice.partial`)
+does not speculate.
+
+The model is chosen by the scripted deck run as text through this prompt
+(`cargo test -p hotline-voice local_front::deck -- --ignored --nocapture`):
+it fails if it does not hand work over, stops work it was asked to change,
+or states results it never looked up.
+
 ### Acknowledging while the teammate thinks
 
 A teammate's model can take ten seconds to write its first words, and Turn
@@ -1158,6 +1258,21 @@ A call's first timed turn adds `session_ready=` after `desk_total`: see
   `desk_total`, plus transport.
 
 It measures desk publication, not transport or client playback latency.
+
+Beside it, one `[voice] marks` line per turn (`marks.rs`) times every stage
+from the person's last voiced frame, which is when their wait began:
+
+```text
+[voice] marks call=<id> seq=3 from=voice endpoint_prov=214ms commit=566ms stt_final=640ms first_token=812ms first_unit=1010ms tts_first=1046ms handed=1047ms pauses=566:finished
+```
+
+`from=voice` when the desk's endpointer heard the turn end
+([where a turn ends](voice-calls.md#where-a-turn-ends)), or when the client
+said how long it waited; `from=commit` when neither gives a clock zero.
+`first_token` and `first_unit` are the model's that answered: the local
+front's on a call that has one, else the teammate's. A turn that says
+nothing writes its line when it ends, without `handed`. `make voice-bench`
+reads these lines (`crates/hotline-cli/tests/voice_bench/README.md`).
 
 ### The call's thread starts with the call
 

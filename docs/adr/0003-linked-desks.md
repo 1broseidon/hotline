@@ -97,8 +97,9 @@ about the laptop's crosses to grizzly.
 durable `exchange_pair` queue like any other. When the queue takes it up it
 is forwarded over the link; while the link is down it waits there, queued.
 On grizzly it enters grizzly's own queue as a request from
-`laptopId/clementine`, where Lou's `allowedSenders` and the person's
-first-contact card decide it exactly as for a local sender. The card is
+`laptopId/clementine`, where the person's Always for that sender on Lou
+(in force where Lou stands) and the person's first-contact card decide it
+exactly as for a local sender. The card is
 raised on Lou's tape, on grizzly: the sender has no tape there, and the
 sender's desk can neither raise, answer nor pre-approve it. A standing
 grant is kept on Lou by the qualified id.
@@ -164,6 +165,8 @@ the standing grants the person gave them, and takes their teammates out of
 ## Not decided here
 
 - Files in cross-desk threads: `send_file` and attachments do not cross.
+  (Amended in 0.51: an inbox item's files do, fetched by the receiving desk
+  once its person lets the item in; [agent-inbox.md](../design/agent-inbox.md#across-a-link-051).)
 - The voice dispatcher handing work to a linked desk.
 - The phone's view of links.
 - Linking two servers with no desktop in between: a server dials only a

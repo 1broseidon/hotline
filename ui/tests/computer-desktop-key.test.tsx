@@ -52,28 +52,29 @@ const render = (enabled: boolean) =>
 		root.render(<ComputerRows personaId="ada" computer={{ enabled }} disabled={false} onChange={() => {}} />);
 	});
 const key = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
-const fold = () => container.querySelector<HTMLButtonElement>(".fold-row-open");
+const desktop = () => [...container.querySelectorAll<HTMLElement>(".group-row")].find((row) => row.textContent?.startsWith("Desktop"));
 
-test("the desktop row starts a stopped computer and stops a running one, before its chevron, without opening", async () => {
+test("the desktop row starts a stopped computer and stops a running one with its key, and its page shows the rest without a fold", async () => {
 	status = { state: "stopped" };
 	await render(true);
 	const start = key("Start the computer");
 	expect(start).not.toBeNull();
-	// The key stands between the row's text and its chevron.
-	const row = start!.parentElement!;
-	expect([...row.children].map((child) => child.className.split(" ").find((name) => name.startsWith("fold-row-") || name === "control"))).toEqual(["fold-row-open", "control", "fold-row-chevron"]);
+	// The key stands at the end of the desktop's row, and nothing on the page folds.
+	expect(start!.parentElement).toBe(desktop()!);
+	expect(desktop()!.lastElementChild).toBe(start);
+	expect(container.querySelector("[aria-expanded]:not([aria-label^='About'])")).toBeNull();
+	// What the fold held is on the page: what the state means, the release, the size and the mounts.
+	expect(container.textContent).toContain("Stopped. Removing it starts over.");
+	expect(container.textContent).toContain("Check now");
+	for (const label of ["Size", "Mounted folders"]) expect([...container.querySelectorAll("h3.label")].map((head) => head.textContent)).toContain(label);
 	await act(async () => start!.click());
 	expect(calls).toContain("computer.start");
-	expect(fold()?.getAttribute("aria-expanded")).toBe("false");
-	expect(fold()?.textContent).toContain("running");
+	expect(desktop()?.textContent).toContain("Running");
 	const stop = key("Stop the computer");
 	expect(stop).not.toBeNull();
 	await act(async () => stop!.click());
 	expect(calls).toContain("computer.stop");
-	expect(fold()?.textContent).toContain("stopped");
-	// The text still opens the row.
-	await act(async () => fold()!.click());
-	expect(fold()?.getAttribute("aria-expanded")).toBe("true");
+	expect(desktop()?.textContent).toContain("Stopped");
 });
 
 test("a computer whose grant is off is not started from the row, but one still running can be stopped", async () => {

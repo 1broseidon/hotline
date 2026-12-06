@@ -218,7 +218,7 @@ function LiveFailure({ call, text }: { call: CallSession; text: string }) {
 	return (
 		<div className="call-live-failure" role="alert">
 			<p>{text}</p>
-			<button type="button" className="control" onClick={() => void restartCall(call, true)}>Call turn by turn</button>
+			<button type="button" className="control" onClick={() => void restartCall(call, true)}>Call with Hotline Voice</button>
 		</div>
 	);
 }

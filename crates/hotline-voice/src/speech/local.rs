@@ -34,12 +34,13 @@
 //! the engine's own syntax.
 
 mod install;
+mod live;
 mod voice;
 
 pub use install::{Installs, Model, Pinned, catalogue};
 pub use voice::{LocalVoice, VOICES};
 
-use super::{Clip, Speech, SpeechError, SpeechId, TurnClock, wav};
+use super::{Clip, Pause, Speech, SpeechError, SpeechId, TurnClock, wav};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sherpa_onnx::{
@@ -169,6 +170,15 @@ pub struct Installed {
     pub engine: Engine,
     pub dir: PathBuf,
     files: Vec<FileHash>,
+}
+
+impl Installed {
+    /// Identifies the files a derived cache depends on without rehashing them at call start.
+    pub(crate) fn recorded_file_hashes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.files
+            .iter()
+            .map(|file| (file.name.as_str(), file.sha256.as_str()))
+    }
 }
 
 /// The models on disk, in the catalogue's order (most accurate first), then
@@ -725,14 +735,28 @@ pub struct Local {
     model: Installed,
     clock: TurnClock,
     hotwords: Vec<String>,
+    /// The turn heard a pause at a time ([`live`]): its drafts and its live
+    /// audio share it, and the lock is held while the model runs, so one
+    /// decode of the turn runs at a time and the commit waits for the
+    /// pause's draft rather than hearing the same words again.
+    turn: Arc<tokio::sync::Mutex<live::Turn>>,
+    /// Whether the call is the desk's, where a name alone is a turn
+    /// ([`Speech::hears_desk_call`]).
+    desk_call: std::sync::atomic::AtomicBool,
 }
 
 impl Local {
     pub fn new(model: Installed) -> Local {
+        let shape = live::Shape::for_model(&model.id);
         Local {
             model,
             clock: TurnClock::default(),
             hotwords: Vec::new(),
+            turn: Arc::new(tokio::sync::Mutex::new(live::Turn::listening_for(
+                &[],
+                shape,
+            ))),
+            desk_call: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -740,7 +764,42 @@ impl Local {
     /// transducer can; any other model hears as it would without.
     pub fn listening_for(mut self, asked: &[String]) -> Local {
         self.hotwords = hotwords(asked.iter().map(String::as_str));
+        self.turn = Arc::new(tokio::sync::Mutex::new(live::Turn::listening_for(
+            &self.hotwords,
+            live::Shape::for_model(&self.model.id),
+        )));
         self
+    }
+
+    /// Runs `heard` on the turn, with the model, off the async threads.
+    async fn on_turn(
+        &self,
+        heard: impl FnOnce(&mut live::Turn, &mut live::Hear<'_>) -> Result<String, SpeechError>
+        + Send
+        + 'static,
+    ) -> Result<(String, live::Decoded), SpeechError> {
+        let mut turn = self.turn.clone().lock_owned().await;
+        turn.names_alone = self.desk_call.load(std::sync::atomic::Ordering::Relaxed);
+        let model = self.model.clone();
+        let hotwords = self.hotwords.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut hear = |samples: &[f32], names: bool| {
+                recognize(
+                    &model,
+                    RATE as u32,
+                    samples,
+                    if names { &hotwords } else { &[] },
+                )
+            };
+            let words = heard(&mut turn, &mut hear)?;
+            Ok((words, turn.last))
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(SpeechError::Engine(
+                "The speech model on the desk stopped.".into(),
+            ))
+        })
     }
 
     pub(crate) fn with_clock(mut self, clock: &TurnClock) -> Local {
@@ -793,6 +852,35 @@ impl Speech for Local {
         true
     }
 
+    fn hears_desk_call(&self, desk: bool) {
+        self.desk_call
+            .store(desk, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The model hears the turn since its last marked pause ([`live`]), and
+    /// at a pause keeps what it heard. Whether the words are English, and
+    /// so judged, is the endpointer's to say: a multilingual model drafts
+    /// too.
+    async fn draft(&self, pcm: Vec<u8>, pause: Option<Pause>) -> Option<String> {
+        let started = Instant::now();
+        let seconds = pcm.len() as f32 / (RATE * 2) as f32;
+        let (words, decoded) = self
+            .on_turn(move |turn, hear| match pause {
+                Some(pause) => turn.pause(&pcm, pause.voiced_ms, pause.marked, hear),
+                None => turn.so_far(&pcm, hear),
+            })
+            .await
+            .ok()?;
+        eprintln!(
+            "[voice] draft {}: {:.1}s of turn, {:.1}s heard in {}ms",
+            self.id(),
+            seconds,
+            decoded.samples as f32 / RATE as f32,
+            started.elapsed().as_millis()
+        );
+        Some(words)
+    }
+
     /// Loads the model, hearing nothing, and keeps it until `until`. An
     /// utterance that arrives during the load waits for it ([`Slot::get`]).
     async fn stay_ready(&self, until: CancellationToken) {
@@ -810,8 +898,10 @@ impl Speech for Local {
         until.cancelled().await;
     }
 
-    /// The model hears a whole utterance, so live audio is gathered until
-    /// the caller closes it; the call already caps how much that can be.
+    /// Live audio is gathered until the caller closes it; the call already
+    /// caps how much that can be. A turn the endpointer drafted at its
+    /// pauses is heard from its last one ([`live::Turn::end`]): with no
+    /// voice since, its words are that draft's. Any other is heard whole.
     async fn transcribe_live(
         &self,
         mut input: tokio::sync::mpsc::Receiver<Vec<u8>>,
@@ -824,7 +914,25 @@ impl Speech for Local {
                 return Err(too_long());
             }
         }
-        self.hear(Samples::from_pcm16(sample_rate, &pcm)).await
+        if sample_rate as usize != RATE {
+            return self.hear(Samples::from_pcm16(sample_rate, &pcm)).await;
+        }
+        self.clock.heard();
+        let started = Instant::now();
+        let seconds = pcm.len() as f32 / (RATE * 2) as f32;
+        let (words, decoded) = match self.on_turn(move |turn, hear| turn.end(&pcm, hear)).await {
+            Ok((words, decoded)) => (Ok(words), decoded),
+            Err(error) => (Err(error), live::Decoded::default()),
+        };
+        eprintln!(
+            "[voice] transcribe {}: {:.1}s of audio, {:.1}s heard in {}ms",
+            self.id(),
+            seconds,
+            decoded.samples as f32 / RATE as f32,
+            started.elapsed().as_millis()
+        );
+        self.clock.unanswered(&words);
+        words
     }
 
     async fn speak(&self, _text: &str) -> Result<Clip, SpeechError> {

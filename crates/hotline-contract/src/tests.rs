@@ -82,7 +82,7 @@ fn images_settings_and_status_have_additive_wire_shapes() {
 #[test]
 fn an_agent_event_is_stamped_with_where_it_came_from_additively() {
     // A tape written before posts were stamped reads, and writes back, as it
-    // was: the importer copies it unchanged and this is how it is read.
+    // was: a restore puts it back unchanged and this is how it is read.
     let old = json!({"kind":"agent","id":"a1","ts":1,"text":"hello"});
     let event: TranscriptEvent = serde_json::from_value(old.clone()).unwrap();
     assert!(matches!(
@@ -236,7 +236,8 @@ fn what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out() {
         roster,
         Command::FederationRoster {
             teammates: Vec::new(),
-            features: Vec::new()
+            features: Vec::new(),
+            comms: None,
         }
     );
     assert_eq!(
@@ -246,6 +247,278 @@ fn what_crosses_a_link_grows_only_by_fields_an_older_desk_leaves_out() {
     assert!(
         Command::decl(&ts_rs::Config::default())
             .contains("teammates: Array<LinkedTeammate>, features?: Array<string>")
+    );
+}
+
+/// What `federation.deliver` carried in 0.50.2, as that build reads it: the
+/// shape an older desk linked with this one has.
+mod desk_0502 {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Serialize, Deserialize)]
+    #[serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )]
+    pub enum LinkedDelivery {
+        Request {
+            request_id: String,
+            from_persona_id: String,
+            to: String,
+            message: String,
+            intent: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            continues: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            about: Option<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            files: Vec<serde_json::Value>,
+        },
+        Result {
+            request_id: String,
+            reply: String,
+            failed: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            stopped_by_person: bool,
+        },
+        Aside {
+            id: String,
+            from_persona_id: String,
+            to: String,
+            from: serde_json::Value,
+            text: String,
+            level: serde_json::Value,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            about: Option<serde_json::Value>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            files: Vec<serde_json::Value>,
+        },
+    }
+
+    /// The words 0.50.2 keeps of a roster's `features`.
+    pub const FEATURES: &[&str] = &["asides"];
+
+    /// The commands 0.50.2 reads from a linked desk, as it reads them.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "cmd", content = "params", rename_all_fields = "camelCase")]
+    pub enum Command {
+        #[serde(rename = "federation.roster")]
+        Roster {
+            teammates: Vec<serde_json::Value>,
+            #[serde(default)]
+            features: Vec<String>,
+        },
+        #[serde(rename = "federation.unlink")]
+        Unlink {},
+    }
+}
+
+/// "Allow cross-desk communications" (0.51) and a 0.50.2 desk: the side this
+/// build says in its roster is a field that desk leaves out, its roster
+/// reads here as saying no side, and the ask is a command that desk cannot
+/// read, so its handler refuses the frame before anything runs (this build
+/// never sends it one: it asks only a desk whose roster says `comms`).
+#[test]
+fn an_older_desk_reads_a_roster_with_a_side_and_refuses_the_ask() {
+    let roster = serde_json::to_value(Command::FederationRoster {
+        teammates: Vec::new(),
+        features: vec!["asides".into(), "inbox".into(), "comms".into()],
+        comms: Some(LinkSide::Off),
+    })
+    .unwrap();
+    assert_eq!(roster["params"]["comms"], "off");
+    let read: desk_0502::Command = serde_json::from_value(roster).unwrap();
+    assert!(matches!(
+        read,
+        desk_0502::Command::Roster { teammates, features } if teammates.is_empty() && features.len() == 3
+    ));
+    let goodbye: desk_0502::Command =
+        serde_json::from_value(serde_json::to_value(Command::FederationUnlink {}).unwrap())
+            .unwrap();
+    assert!(matches!(goodbye, desk_0502::Command::Unlink {}));
+    let ask = serde_json::to_value(Command::FederationAskComms {}).unwrap();
+    assert_eq!(ask, json!({"cmd": "federation.ask_comms", "params": {}}));
+    let error = serde_json::from_value::<desk_0502::Command>(ask).unwrap_err();
+    assert!(error.to_string().contains("unknown variant"), "{error}");
+
+    let theirs: Command = serde_json::from_value(
+        json!({"cmd": "federation.roster", "params": {"teammates": [], "features": ["asides"]}}),
+    )
+    .unwrap();
+    assert!(matches!(
+        theirs,
+        Command::FederationRoster { comms: None, .. }
+    ));
+    let answer: CommsAnswer = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(answer.side, None, "an empty answer is not now");
+    assert!(serde_json::from_value::<CommsAnswer>(json!({"side": "on", "note": "x"})).is_err());
+}
+
+/// A 0.50.2 desk linked with this build cannot read an item or a receipt,
+/// so its handler refuses the frame before anything runs, and drops the
+/// `inbox` feature word it does not know, so it is never sent one in the
+/// first place; this build reads every frame that desk sends as it did.
+#[test]
+fn an_older_desk_refuses_an_item_or_a_receipt_and_this_build_reads_its_frames() {
+    let item = LinkedDelivery::Item(LinkedItem {
+        id: "i1".into(),
+        from_persona_id: "clementine".into(),
+        to: "lou".into(),
+        title: "CI runners".into(),
+        body: "Check them.".into(),
+        wants: InboxWants::Answer,
+        waiting: false,
+        reply_to: None,
+        files: Vec::new(),
+    });
+    let receipt = LinkedDelivery::Receipt(LinkedReceipt {
+        id: "i1".into(),
+        fate: LinkedFate::In,
+    });
+    let fetch = LinkedDelivery::Fetch(LinkedFetch {
+        id: "i1".into(),
+        file: 0,
+        at: 0,
+        len: 10,
+    });
+    for new in [&item, &receipt, &fetch] {
+        let frame = serde_json::to_value(new).unwrap();
+        assert!(
+            serde_json::from_value::<desk_0502::LinkedDelivery>(frame.clone()).is_err(),
+            "0.50.2 read {frame}"
+        );
+    }
+    let roster_features = ["asides", "inbox"];
+    let kept: Vec<&str> = roster_features
+        .into_iter()
+        .filter(|said| desk_0502::FEATURES.contains(said))
+        .collect();
+    assert_eq!(kept, ["asides"], "0.50.2 keeps no word it does not know");
+
+    for old in [
+        json!({"kind":"request","requestId":"r","fromPersonaId":"ada","to":"bob","message":"m","intent":"ask"}),
+        json!({"kind":"result","requestId":"r","reply":"done","failed":false,"stoppedByPerson":true}),
+        json!({"kind":"aside","id":"a","fromPersonaId":"lou","to":"clementine",
+               "from":{"kind":"side","key":"s1"},"text":"t","level":"note"}),
+    ] {
+        let read: LinkedDelivery = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        let back: desk_0502::LinkedDelivery = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), old);
+    }
+}
+
+/// An item crosses as exactly its allow-list: a field it does not name, a
+/// `wants` this build does not know or a receipt code it does not know
+/// refuses the whole frame, and what it does name writes back as it was.
+#[test]
+fn an_item_crosses_as_its_allow_list_and_a_field_beyond_it_refuses_the_frame() {
+    let plain = json!({"kind":"item","id":"i1","fromPersonaId":"clementine","to":"lou",
+        "title":"CI runners","body":"Check them.","wants":"answer"});
+    let read: LinkedDelivery = serde_json::from_value(plain.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), plain);
+    let mut full = plain.clone();
+    full["waiting"] = json!(true);
+    full["replyTo"] = json!("o1");
+    let read: LinkedDelivery = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), full);
+    for (field, value) in [
+        ("notice", json!("expired")),
+        ("held", json!(false)),
+        ("state", json!("taken")),
+        ("about", json!({"kind":"side","key":"s1"})),
+        ("fromThread", json!({"kind":"dm","key":"clementine"})),
+        ("files", json!([{"name":"q3.csv","data":"YSxi"}])),
+        ("topic", json!("t")),
+        ("receipts", json!([])),
+        ("fromDesk", json!("mallory-desk")),
+    ] {
+        let mut beyond = plain.clone();
+        beyond[field] = value;
+        assert!(
+            serde_json::from_value::<LinkedDelivery>(beyond).is_err(),
+            "{field} was let through"
+        );
+    }
+    let mut unknown = plain;
+    unknown["wants"] = json!("everything");
+    assert!(serde_json::from_value::<LinkedDelivery>(unknown).is_err());
+    let receipt = json!({"kind":"receipt","id":"i1","fate":"declined"});
+    let read: LinkedDelivery = serde_json::from_value(receipt.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), receipt);
+    for bad in [
+        json!({"kind":"receipt","id":"i1","fate":"approved"}),
+        json!({"kind":"receipt","id":"i1","fate":"in","approvedBy":"person"}),
+    ] {
+        assert!(serde_json::from_value::<LinkedDelivery>(bad).is_err());
+    }
+    // A refusal code a newer desk words that this one does not know reads
+    // as a plain refusal.
+    let answer: LinkedAnswer =
+        serde_json::from_value(json!({"delivery":"refused","why":"tomorrow"})).unwrap();
+    assert_eq!(answer.why, Some(LinkedRefusal::Refused));
+    let decl = LinkedItem::decl(&ts_rs::Config::default());
+    for optional in [
+        "waiting?: boolean",
+        "replyTo?: string",
+        "files?: Array<LinkedItemFile>",
+    ] {
+        assert!(decl.contains(optional), "{optional}: {decl}");
+    }
+}
+
+/// An item names its files by name, size and hash and carries none of
+/// their bytes; a piece of one is asked for by the item's id, the file's
+/// place, where it starts and how long it is, and answered with that piece
+/// alone. A field beyond any of these refuses the frame, and `fetching` is
+/// a code an answer and a receipt both say.
+#[test]
+fn an_items_files_cross_as_names_sizes_and_hashes_and_a_piece_as_its_allow_list() {
+    let sum = "a".repeat(64);
+    let named = json!({"kind":"item","id":"i1","fromPersonaId":"clementine","to":"lou",
+        "title":"Logs","wants":"nothing","body":"",
+        "files":[{"name":"logs.bin","size":1_200_000,"sha256":sum}]});
+    let read: LinkedDelivery = serde_json::from_value(named.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), named);
+    for (field, value) in [
+        ("data", json!("YSxi")),
+        ("path", json!("/etc/passwd")),
+        ("offset", json!(0)),
+    ] {
+        let mut beyond = named.clone();
+        beyond["files"][0][field] = value;
+        assert!(
+            serde_json::from_value::<LinkedDelivery>(beyond).is_err(),
+            "{field} was let through"
+        );
+    }
+    let mut bare = named;
+    bare["files"][0].as_object_mut().unwrap().remove("sha256");
+    assert!(serde_json::from_value::<LinkedDelivery>(bare).is_err());
+
+    let fetch = json!({"kind":"fetch","id":"i1","file":0,"at":524_288,"len":524_288});
+    let read: LinkedDelivery = serde_json::from_value(fetch.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), fetch);
+    let mut beyond = fetch;
+    beyond["path"] = json!("../../secret");
+    assert!(serde_json::from_value::<LinkedDelivery>(beyond).is_err());
+    let chunk: LinkedChunk = serde_json::from_value(json!({"data":"YSxi"})).unwrap();
+    assert_eq!(chunk.data, "YSxi");
+    assert!(serde_json::from_value::<LinkedChunk>(json!({"data":"YSxi","more":"x"})).is_err());
+
+    let answer: LinkedAnswer = serde_json::from_value(json!({"delivery":"fetching"})).unwrap();
+    assert_eq!(answer.delivery, LinkedLanded::Fetching);
+    let receipt: LinkedDelivery =
+        serde_json::from_value(json!({"kind":"receipt","id":"i1","fate":"fetching"})).unwrap();
+    assert_eq!(
+        receipt,
+        LinkedDelivery::Receipt(LinkedReceipt {
+            id: "i1".into(),
+            fate: LinkedFate::Fetching,
+        })
     );
 }
 

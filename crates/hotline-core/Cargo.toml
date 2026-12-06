@@ -63,7 +63,7 @@ rusqlite.workspace = true
 regex = "1"
 futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
-uuid = { version = "1.26.0", features = ["v4", "serde"] }
+uuid = { version = "1.26.0", features = ["v4", "v5", "serde"] }
 # Pinned: these features are the SDK's own "unstable", and a minor release
 # may change them. They expose turn token counts and the session fork
 # capability. Authentication methods are stable in the schema this pins and
@@ -184,4 +184,4 @@ hotline-mcp = { path = "../hotline-mcp", features = ["test-support"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }

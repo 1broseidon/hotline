@@ -55,6 +55,8 @@ async fn a_front_takes_calls_on_a_desk_with_no_pipeline_speech() {
                 input_mode: VoiceInputMode::Audio,
                 mode: VoiceCallMode::Front,
                 mic_rate: Some(48_000),
+                endpoint: false,
+                locale: None,
             },
             desk.clone(),
         )
@@ -71,6 +73,8 @@ async fn a_front_takes_calls_on_a_desk_with_no_pipeline_speech() {
                     input_mode: VoiceInputMode::Audio,
                     mode: VoiceCallMode::Pipeline,
                     mic_rate: None,
+                    endpoint: false,
+                    locale: None,
                 },
                 desk.clone(),
             )
@@ -142,7 +146,7 @@ async fn a_spent_live_budget_says_one_local_notice_and_never_selects_turn_by_tur
     }
     assert_eq!(
         notices,
-        ["The Voice budget is spent. Raise it in Settings or choose Turn by turn."]
+        ["The Voice budget is spent. Raise it in Settings or choose Hotline Voice."]
     );
     assert_eq!(clips, 1);
     assert!(

@@ -16,7 +16,7 @@ const STARTS: usize = 300;
 /// whether the lead is on a call. Both sides finish.
 #[test]
 fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
-    started_while_the_room_asks(1);
+    started_while_the_room_asks(1, false);
 }
 
 /// Two starts at once take their turns: each call started from either side
@@ -24,14 +24,25 @@ fn calls_started_while_the_room_asks_about_them_never_wait_on_each_other() {
 /// the teammate's chat, while the room keeps asking as above.
 #[test]
 fn calls_started_from_two_sides_at_once_take_their_turns() {
-    started_while_the_room_asks(2);
+    started_while_the_room_asks(2, false);
+}
+
+/// As above, with each call asking the desk to end the person's turns and a
+/// local front set with no address of its own: a start then makes the call's
+/// listener under `starting`, asking the call list whether the call is up
+/// first, and reads the room's connected providers for the front's server
+/// with the call list let go of. Each call has its listener.
+#[test]
+fn calls_started_from_two_sides_with_the_desk_ending_turns_take_their_turns() {
+    started_while_the_room_asks(2, true);
 }
 
 /// `starters` threads each start [`STARTS`] calls to Mack while another asks
 /// the room whether the lead is on a call. Each side runs on a thread of its
 /// own and reports back, so a desk stuck on its locks fails the test rather
-/// than hanging the run.
-fn started_while_the_room_asks(starters: usize) {
+/// than hanging the run. With `desk_ends_turns`, each call is a text call
+/// whose turns the desk ends, on a desk with a local front set.
+fn started_while_the_room_asks(starters: usize, desk_ends_turns: bool) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -47,6 +58,20 @@ fn started_while_the_room_asks(starters: usize) {
         hotline_room::room::team_lead(&desk.log).as_deref(),
         Some(persona.as_str())
     );
+    if desk_ends_turns {
+        // A model and no address: the front's server is looked for among
+        // the room's connected providers, and none is found.
+        desk.log
+            .append(
+                &StreamId::Room,
+                &crate::room::room_event(
+                    "setting",
+                    json!({"id": "voice", "value": {"localFront": {"model": "gemma-test"}}}),
+                ),
+            )
+            .unwrap();
+    }
+    let listened = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let asks = Arc::new(AtomicUsize::new(0));
     let (done, finished) = std_mpsc::channel::<(&'static str, usize)>();
@@ -70,20 +95,36 @@ fn started_while_the_room_asks(starters: usize) {
     };
     let starting: Vec<_> = (0..starters)
         .map(|_| {
-            let (calls, desk, persona, done) =
-                (calls.clone(), desk.clone(), persona.clone(), done.clone());
+            let (calls, desk, persona, done, listened) = (
+                calls.clone(),
+                desk.clone(),
+                persona.clone(),
+                done.clone(),
+                listened.clone(),
+            );
             let handle = runtime.handle().clone();
             std::thread::spawn(move || {
                 let _runtime = handle.enter();
                 for _ in 0..STARTS {
-                    calls
-                        .start_target(
-                            &Uuid::new_v4().to_string(),
-                            Some(persona.clone()),
-                            false,
-                            desk.clone(),
-                        )
-                        .unwrap();
+                    let id = Uuid::new_v4().to_string();
+                    let started = if desk_ends_turns {
+                        let request = CallRequest {
+                            target: Some(persona.clone()),
+                            thread: None,
+                            stream_audio: false,
+                            input_mode: VoiceInputMode::Text,
+                            mode: VoiceCallMode::Pipeline,
+                            mic_rate: None,
+                            endpoint: true,
+                            locale: Some("en-US".into()),
+                        };
+                        calls.start_call(&id, request, desk.clone())
+                    } else {
+                        calls.start_target(&id, Some(persona.clone()), false, desk.clone())
+                    };
+                    if started.unwrap().endpoint {
+                        listened.fetch_add(1, Ordering::SeqCst);
+                    }
                 }
                 let _ = done.send(("started", STARTS));
             })
@@ -116,6 +157,16 @@ fn started_while_the_room_asks(starters: usize) {
         );
     };
     assert!(started.iter().all(|side| *side == ("started", STARTS)));
+    let each = if desk_ends_turns {
+        STARTS * starters
+    } else {
+        0
+    };
+    assert_eq!(
+        listened.load(Ordering::SeqCst),
+        each,
+        "each call has its listener"
+    );
     assert_eq!(asked.0, "asked");
     assert!(asked.1 > 0, "the room never asked");
     asker.join().unwrap();

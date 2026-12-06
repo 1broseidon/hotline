@@ -1155,7 +1155,9 @@ fn declined(id: i64, refused: Refused) -> Value {
 
 /// A linked desk's frame (ADR 0003), answered under [`Seat::Link`]: a ping
 /// and the `federation.*` commands, held to the same [`Seat::permits`] as
-/// every other seat. Anything else, a subscription included, is forbidden.
+/// every other seat. While this desk's side of that link's switch is off,
+/// the room takes only the ask, a roster's side and features, and the end
+/// of the link (`session/links/comms.rs`). Anything else, a subscription included, is forbidden.
 /// `desk_id` is the desk the channel authenticated, never one a frame names.
 /// A frame with no id is nobody's question and gets no answer.
 pub(crate) async fn federation(
@@ -1182,9 +1184,19 @@ pub(crate) async fn federation(
         Command::FederationRoster {
             teammates,
             features,
+            comms,
         } => room
-            .federation_roster(desk_id, teammates, features)
+            .federation_roster(desk_id, teammates, features, comms)
             .map(|()| Value::Null),
+        // The ask carries nothing: a frame that says more is not it.
+        Command::FederationAskComms {}
+            if frame
+                .get("params")
+                .is_some_and(|params| params.as_object().is_none_or(|said| !said.is_empty())) =>
+        {
+            Err("An ask for cross-desk communications carries nothing.".to_string())
+        }
+        Command::FederationAskComms {} => room.federation_ask_comms(desk_id),
         Command::FederationDeliver { delivery } => room.federation_deliver(desk_id, delivery).await,
         Command::FederationUnlink {} => room.unlinked(desk_id).await.map(|()| Value::Null),
         _ => Ok(Value::Null),

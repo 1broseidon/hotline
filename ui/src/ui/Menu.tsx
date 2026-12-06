@@ -8,7 +8,7 @@ import {
 	type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CheckIcon, ChevronDownIcon } from "../icons";
+import { CheckIcon, ChevronDownIcon, UpDownIcon } from "../icons";
 
 /**
  * The window's one popover: a pull-down's list, the overflow menu, a form's
@@ -239,6 +239,7 @@ export function Picker({
 	placeholder,
 	label,
 	field = false,
+	updown = false,
 	disabled = false,
 	onChange,
 }: {
@@ -247,6 +248,8 @@ export function Picker({
 	placeholder: string;
 	label: string;
 	field?: boolean;
+	/** A settings row's choice made in place: up-down chevrons, so it reads apart from a row's › that goes somewhere. */
+	updown?: boolean;
 	disabled?: boolean;
 	onChange(id: string): void;
 }) {
@@ -278,7 +281,7 @@ export function Picker({
 			<button
 				ref={button}
 				type="button"
-				className={`control picker ${field ? "picker-field" : ""}`}
+				className={`control picker ${field ? "picker-field" : ""}${updown ? " picker-updown" : ""}`}
 				aria-label={label}
 				aria-haspopup="menu"
 				aria-expanded={open}
@@ -291,7 +294,7 @@ export function Picker({
 				<span className="picker-label" style={current === undefined && value === "" ? { color: "var(--ink-3)" } : undefined}>
 					{text}
 				</span>
-				<ChevronDownIcon className="picker-chevron" />
+				{updown ? <UpDownIcon className="picker-chevron" /> : <ChevronDownIcon className="picker-chevron" />}
 			</button>
 			{open && button.current && (
 				<Menu anchor={button.current} entries={entries} highlightChecked onClose={() => setOpen(false)} />

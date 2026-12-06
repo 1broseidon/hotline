@@ -16,7 +16,7 @@ const { rememberFilter } = await import("../src/threadList");
 const persona = (id: string, name: string): Persona => ({
 	id, name, goal: "", backendId: "hotline", cwd: `/work/${id}`,
 	mcpPolicy: { mode: "none", serverIds: [] }, skillPolicy: { mode: "none", names: [] },
-	backgroundWork: false, allowedSenders: [], sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
+	backgroundWork: false, sessionCheckpoints: [], createdAt: 1, updatedAt: 1,
 });
 const session = (personaId: string): SessionInfo => ({
 	personaId, state: "idle", contextRestored: false, models: [], modes: [], configs: [], slashCommands: [],
@@ -359,11 +359,13 @@ describe("task-401 the Active default", () => {
 		await act(async () => rememberFilter("pork", "active"));
 		const fold = container.querySelector<HTMLButtonElement>(".list-fold")!;
 		expect(fold.getAttribute("aria-expanded")).toBe("false");
-		expect([...fold.children].map((part) => part.textContent)).toEqual(["Earlier and routine · 4", "Show"]);
+		// Its words and count, and a chevron in place of a word.
+		expect(fold.firstElementChild?.textContent).toBe("Earlier and routine · 4");
+		expect(fold.lastElementChild?.tagName.toLowerCase()).toBe("svg");
 		for (const folded of ["pair:lou~pork", "run:r-pre", "job:sweep", "side:old"]) expect(row(folded)).toBeNull();
 		await act(async () => fold.click());
 		expect(fold.getAttribute("aria-expanded")).toBe("true");
-		expect(fold.lastElementChild?.textContent).toBe("Hide");
+		expect(fold.lastElementChild?.tagName.toLowerCase()).toBe("svg");
 		// In place: under the fold, newest first, and nothing above it moved.
 		expect(sections()["Earlier and routine · 4"]).toEqual(["run:r-pre", "job:sweep", "pair:lou~pork", "side:old"]);
 		expect(parts("pair:lou~pork").title).toBe("Conversation with Lou");
@@ -406,12 +408,14 @@ describe("task-401 the Active default", () => {
 		expect(parts("side:rest").line).toBe("The list is ready.");
 	});
 
-	test("Counts show only on Needs you and Live", async () => {
+	test("Counts show only on the Needs you and Live chips, said once: the groups under them carry none", async () => {
 		await dock(aDay());
 		await act(async () => rememberFilter("pork", "active"));
-		expect(headings().slice(0, 4)).toEqual([["Needs you", "1"], ["Live", "2"], ["New"], ["Recent"]]);
+		expect(chip("Needs you")?.querySelector(".list-count")?.textContent).toBe("1");
+		expect(chip("Live")?.querySelector(".list-count")?.textContent).toBe("2");
+		expect(headings().slice(0, 4)).toEqual([["Needs you"], ["Live"], ["New"], ["Recent"]]);
 		await act(async () => chip("All")!.click());
-		expect(headings()).toEqual([["Needs you", "1"], ["Live", "2"], ["New"], ["Recent"], ["Earlier"]]);
+		expect(headings()).toEqual([["Needs you"], ["Live"], ["New"], ["Recent"], ["Earlier"]]);
 	});
 });
 
@@ -451,7 +455,7 @@ describe("task-402 filters and search", () => {
 		await pickKind("Jobs");
 		expect(rowIds()).toEqual(["job:watch", "job:sweep"]);
 		await act(async () => span("Ended")!.click());
-		expect(container.textContent).toContain("Nothing here.");
+		expect(container.textContent).toContain("Nothing here");
 		await pickKind("Conversations");
 		expect(rowIds()).toEqual([`pair:lou~pork`]);
 		await pickKind("Calls");
@@ -488,7 +492,7 @@ describe("task-402 filters and search", () => {
 		await type("610 GB");
 		expect(rowIds()).toEqual(["note:friday"]);
 		await type("nothing like this");
-		expect(container.textContent).toContain("No matches.");
+		expect(container.textContent).toContain("No matches");
 		// Escape clears the search, and the list is Active's again.
 		await act(async () => search().dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event));
 		expect(search().value).toBe("");

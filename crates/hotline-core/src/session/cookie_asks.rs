@@ -447,7 +447,14 @@ impl Room {
     /// once their hour is up: out of the vault and out of the teammate's
     /// grant. The card says when, so a desk that was closed meanwhile does
     /// it at its first sweep.
+    ///
+    /// Held after a restore of a file this desk did not make, it waits: a
+    /// restored card is the file's word, and this deletes from the vault
+    /// (`session/restored.rs`).
     pub(crate) async fn forget_unsaved_logins(self: &Arc<Self>, now: i64) {
+        if self.held_after_restore() {
+            return;
+        }
         let Some(vault) = self.vault.clone() else {
             return;
         };

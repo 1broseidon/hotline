@@ -593,11 +593,23 @@ fn a_restore_cut_short_finishes_at_the_next_start() {
     let (dir, log) = other_room();
     let root = dir.path();
     stage(&log, &archive, None).unwrap();
-    // A run killed after it had moved some of the room out and one part in.
+    // A run killed after it had moved the room out and one part in: a part
+    // comes in only once every one of the room's own is out and noted so.
     let work = root.join(restore::WORK);
     fs::create_dir_all(work.join("outgoing")).unwrap();
-    fs::rename(root.join("transcripts"), work.join("outgoing/transcripts")).unwrap();
-    fs::rename(root.join("room.jsonl"), work.join("outgoing/room.jsonl")).unwrap();
+    for name in [
+        "room.jsonl",
+        ".migrations",
+        "transcripts",
+        "workspaces",
+        "index.sqlite",
+        "pending.json",
+    ] {
+        if root.join(name).exists() {
+            fs::rename(root.join(name), work.join("outgoing").join(name)).unwrap();
+        }
+    }
+    fs::write(work.join("moved-out"), b"").unwrap();
     fs::rename(work.join("incoming/transcripts"), root.join("transcripts")).unwrap();
 
     let held = RoomLock::take(root).unwrap();
@@ -1246,9 +1258,8 @@ fn a_swap_that_fails_puts_the_room_back_and_opens_it() {
     let (dir, log) = other_room();
     let root = dir.path();
     stage(&log, &archive, None).unwrap();
-    // Something in the way: the move-out skips transcripts/, so moving the
-    // incoming one in lands on a folder that is not empty and fails, after
-    // the room stream has already been swapped.
+    // Something in the way: transcripts/ cannot be moved out onto it, after
+    // the room stream already has been.
     write(root, ".restore/outgoing/transcripts/in-the-way", b"x");
     let held = RoomLock::take(root).unwrap();
     assert!(apply(root, &held).unwrap().is_none());
@@ -1256,9 +1267,33 @@ fn a_swap_that_fails_puts_the_room_back_and_opens_it() {
     assert_eq!(kinds(&log, "credential"), ["cred-c"]);
     assert!(root.join("workspaces/zed/plan.md").exists());
     assert!(!root.join("files").exists());
+    // What no backup carries is the room's too, and comes back with it.
+    assert_eq!(
+        fs::read(root.join("pending.json")).unwrap(),
+        b"[\"a line\"]"
+    );
+    assert_eq!(fs::read(root.join("index.sqlite")).unwrap(), b"c's index");
     assert!(!root.join(restore::WORK).exists());
     let problem = status(root).restore_problem.unwrap();
     assert!(problem.message.contains("put back"), "{}", problem.message);
+    // What was in the way is not the room's, nor removed with the restore:
+    // it is kept beside the room, and the person told where.
+    let kept: Vec<PathBuf> = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().contains(".restore-kept-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        fs::read(kept[0].join("outgoing/transcripts/in-the-way")).unwrap(),
+        b"x"
+    );
+    assert!(
+        problem.message.contains(&*kept[0].to_string_lossy()),
+        "{}",
+        problem.message
+    );
 }
 
 /// F1: a file this desk did not make comes back as data, not authority:
@@ -2644,4 +2679,358 @@ fn a_foreign_inbox_item_whose_id_or_file_is_a_path_is_left_out() {
         .filter_map(|line| line["id"].as_str().map(str::to_string))
         .collect();
     assert_eq!(kept, ["plain-3"]);
+}
+
+// Rollback from any point. A restore is a run of renames and notes
+// (`restore::fault` counts them); each test stops or fails it at every one of
+// them in turn, over a room with parts no backup brings back: `pending.json`
+// and the search index, which a backup never carries, and two stream folders
+// the file has none of. A restore that is not made leaves every one of them
+// as it was; one that is made leaves none of them.
+
+use super::restore::fault::{self, Fault};
+
+/// `other_room` with two stream folders the backup has none of, and the
+/// restore of a populated desk's backup staged over it, made once.
+fn rollback_staged() -> TempDir {
+    let (_from_dir, from) = scratch();
+    populated(&from);
+    let out = tempfile::tempdir().unwrap();
+    let archive = backup_of(&from, out.path());
+    let (dir, log) = other_room();
+    write(dir.path(), "calls/zed/c1.jsonl", b"{\"kind\":\"call\"}\n");
+    write(dir.path(), "loops/zed.jsonl", b"{\"kind\":\"loop\"}\n");
+    stage(&log, &archive, None).unwrap();
+    dir
+}
+
+/// A copy of the staged room in `staged`, its plan naming the copy's own
+/// backup of the desk; with the room as it was.
+fn rollback_room(staged: &Path) -> (TempDir, Log, BTreeMap<String, Vec<u8>>) {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let (dir, log) = scratch();
+    copy(staged, dir.path());
+    let plan_path = dir.path().join(".restore/plan.json");
+    let mut plan: Value = serde_json::from_slice(&fs::read(&plan_path).unwrap()).unwrap();
+    let safety = Path::new(plan["safetyBackup"].as_str().unwrap())
+        .file_name()
+        .unwrap()
+        .to_owned();
+    plan["safetyBackup"] = json!(
+        std::path::absolute(dir.path().join("backups").join(safety))
+            .unwrap()
+            .display()
+            .to_string()
+    );
+    fs::write(&plan_path, plan.to_string()).unwrap();
+    let before = room_files(dir.path());
+    for kept in [
+        "pending.json",
+        "index.sqlite",
+        "calls/zed/c1.jsonl",
+        "loops/zed.jsonl",
+    ] {
+        assert!(before.contains_key(kept), "{kept} is in the room");
+    }
+    (dir, log, before)
+}
+
+/// Every file of the room a person would miss: all but its backups, its
+/// lock and the restore's own folder.
+fn room_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut all = files(root);
+    all.retain(|path, _| {
+        !path.starts_with("backups/") && !path.starts_with(".restore/") && path != "desk.lock"
+    });
+    all
+}
+
+/// One start of the desk with `faults` set: what `apply` answered, or
+/// `None` when the start was killed.
+fn start(root: &Path, faults: &[(usize, Fault)]) -> Option<Result<Option<RestoreDone>, String>> {
+    fault::set(faults);
+    let lock = RoomLock::take(root).unwrap();
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(root, &lock)));
+    fault::set(&[]);
+    match answer {
+        Ok(answer) => Some(answer),
+        Err(panic) if panic.is::<fault::Killed>() => None,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// How many steps a start with `faults` takes, to its end.
+fn steps_with(staged: &Path, faults: &[(usize, Fault)]) -> usize {
+    let (dir, _log, _) = rollback_room(staged);
+    fault::set(faults);
+    let lock = RoomLock::take(dir.path()).unwrap();
+    let _ = apply(dir.path(), &lock);
+    let steps = fault::steps();
+    fault::set(&[]);
+    steps
+}
+
+/// The room as it was, at the step named, and nothing of the restore left.
+fn assert_put_back(root: &Path, log: &Log, before: &BTreeMap<String, Vec<u8>>, at: &str) {
+    let after = room_files(root);
+    assert_eq!(
+        after.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>(),
+        "every part of the room as it was ({at})"
+    );
+    assert_eq!(after, *before, "the room as it was ({at})");
+    assert_eq!(roster_ids(log), ["zed"], "{at}");
+    assert!(!root.join(restore::WORK).exists(), "{at}");
+}
+
+/// The restore made: the file's teammates, and none of the parts it does
+/// not have.
+fn assert_restored(root: &Path, log: &Log, at: &str) {
+    assert_eq!(roster_names(log), ["Ada", "Bob"], "{at}");
+    for gone in ["pending.json", "index.sqlite", "calls", "loops"] {
+        assert!(!root.join(gone).exists(), "{gone} was replaced ({at})");
+    }
+    assert!(!root.join(restore::WORK).exists(), "{at}");
+}
+
+/// The restore made, with the restore's folder still to clear.
+fn assert_restored_but_work(root: &Path, log: &Log) {
+    assert_eq!(roster_names(log), ["Ada", "Bob"]);
+    assert!(!root.join("pending.json").exists());
+    assert!(root.join(restore::WORK).exists());
+}
+
+/// A rename that fails at any step puts the room back whole, the parts the
+/// backup does not have included, and says so; a second start finds nothing
+/// to do.
+#[test]
+fn a_swap_that_fails_at_any_step_keeps_every_part_of_the_room() {
+    let staged = rollback_staged();
+    let staged = staged.path();
+    let total = steps_with(staged, &[]);
+    assert!(total > 10, "{total} steps");
+    for at in 0..total {
+        let (dir, log, before) = rollback_room(staged);
+        let root = dir.path();
+        match start(root, &[(at, Fault::Fail)]).expect("not killed") {
+            Ok(None) => {
+                assert_put_back(root, &log, &before, &format!("failed at step {at}"));
+                let problem = status(root).restore_problem.unwrap();
+                assert!(problem.message.contains("put back"), "{}", problem.message);
+            }
+            // Only the last step, the clearing up once the swap is done, can
+            // fail and leave the restore made; the next start notes it again.
+            Ok(Some(_)) if at == total - 1 => {
+                assert_restored_but_work(root, &log);
+                assert!(matches!(start(root, &[]), Some(Ok(Some(_)))));
+                assert_restored(root, &log, "cleared at the next start");
+            }
+            other => panic!("failed at step {at}: {other:?}"),
+        }
+        assert!(
+            matches!(start(root, &[]), Some(Ok(None))),
+            "a second start after step {at} finds nothing to do"
+        );
+        assert!(!root.join(restore::WORK).exists(), "step {at}");
+    }
+}
+
+/// A desk killed at any step of a restore finishes it at its next start.
+#[test]
+fn a_restore_killed_at_any_step_finishes_at_the_next_start() {
+    let staged = rollback_staged();
+    let staged = staged.path();
+    let total = steps_with(staged, &[]);
+    for at in 0..total {
+        let (dir, log, _before) = rollback_room(staged);
+        let root = dir.path();
+        assert!(
+            start(root, &[(at, Fault::Kill)]).is_none(),
+            "killed at {at}"
+        );
+        let answer = start(root, &[]).expect("not killed");
+        assert!(
+            matches!(answer, Ok(Some(_))),
+            "after a kill at {at}: {answer:?}"
+        );
+        assert_restored(root, &log, &format!("killed at step {at}"));
+    }
+}
+
+/// A swap that failed, then a desk killed, or another rename failing, at any
+/// step of putting the room back: the next start finishes putting it back,
+/// and the room is whole.
+#[test]
+fn putting_the_room_back_cut_short_at_any_step_finishes_whole() {
+    let staged = rollback_staged();
+    let staged = staged.path();
+    let total = steps_with(staged, &[]);
+    // Each start counts its steps on its own thread, so four take turns.
+    std::thread::scope(|scope| {
+        for lane in 0..4 {
+            scope.spawn(move || {
+                for failed in (lane..total - 1).step_by(4) {
+                    put_back_cut_short(staged, failed);
+                }
+            });
+        }
+    });
+}
+
+fn put_back_cut_short(staged: &Path, failed: usize) {
+    let end = steps_with(staged, &[(failed, Fault::Fail)]);
+    for at in failed + 1..end {
+        for second in [Fault::Kill, Fault::Fail] {
+            let (dir, log, before) = rollback_room(staged);
+            let root = dir.path();
+            let name = format!("failed at {failed}, then {second:?} at {at}");
+            match start(root, &[(failed, Fault::Fail), (at, second)]) {
+                None | Some(Ok(None) | Err(_)) => {}
+                Some(other) => panic!("{name}: {other:?}"),
+            }
+            let answer = start(root, &[]).expect("not killed");
+            match answer {
+                Ok(None) => assert_put_back(root, &log, &before, &name),
+                // Stopped before it had noted that it was putting the room
+                // back, the restore was still going forward.
+                Ok(Some(_)) if at == failed + 1 => assert_restored(root, &log, &name),
+                other => panic!("{name}: {other:?}"),
+            }
+            assert!(matches!(start(root, &[]), Some(Ok(None))), "{name}");
+        }
+    }
+}
+
+/// A folder made unreadable for a test, and readable again when it ends,
+/// whatever the test did.
+#[cfg(unix)]
+struct Unreadable(PathBuf);
+
+#[cfg(unix)]
+impl Unreadable {
+    /// `None` where the folder can be read anyway, as by root.
+    fn make(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        let locked = Self(path.to_path_buf());
+        if fs::read_dir(path).is_ok() {
+            eprintln!("{} can be read anyway (root?): skipped", path.display());
+            return None;
+        }
+        Some(locked)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A folder in a workspace that cannot be read (one a container made, say)
+/// is not passed over as if it were not there: a backup the person makes
+/// names it first in what it left out, and what a restore would lose names
+/// it too.
+#[test]
+#[cfg(unix)]
+fn a_folder_that_cannot_be_read_is_named_in_what_a_backup_left_out() {
+    let (dir, log) = scratch();
+    populated(&log);
+    write(
+        dir.path(),
+        "workspaces/ada/cache/kept.bin",
+        b"made in a container",
+    );
+    let Some(_locked) = Unreadable::make(&dir.path().join("workspaces/ada/cache")) else {
+        return;
+    };
+    let out = tempfile::tempdir().unwrap();
+    let made = create(&log, &out.path().join("desk.hotlinebackup")).unwrap();
+    assert!(
+        made.left_out[0].starts_with("workspaces/ada/cache (cannot be read"),
+        "{:?}",
+        made.left_out
+    );
+    let summary = inspect(dir.path(), Path::new(&made.path)).unwrap();
+    assert!(
+        summary
+            .lost_here
+            .iter()
+            .any(|one| one.starts_with("workspaces/ada/cache (cannot be read")),
+        "{:?}",
+        summary.lost_here
+    );
+}
+
+/// The backup a restore makes of the desk first is its way back, and the
+/// restore removes what it does not hold: with a folder it cannot read, no
+/// restore starts, and the room and its folder are as they were.
+#[test]
+#[cfg(unix)]
+fn a_restore_over_a_folder_that_cannot_be_read_is_refused() {
+    let (_from_dir, from) = scratch();
+    populated(&from);
+    let out = tempfile::tempdir().unwrap();
+    let archive = backup_of(&from, out.path());
+    let (dir, log) = other_room();
+    let root = dir.path();
+    write(
+        root,
+        "workspaces/zed/cache/kept.bin",
+        b"made in a container",
+    );
+    let before = room_files(root);
+    let locked = Unreadable::make(&root.join("workspaces/zed/cache"));
+    if locked.is_none() {
+        return;
+    }
+    let error = stage(&log, &archive, None).unwrap_err();
+    assert!(error.contains("nothing was restored"), "{error}");
+    assert!(error.contains("workspaces/zed/cache"), "{error}");
+    assert!(!root.join(restore::WORK).exists());
+    let lock = RoomLock::take(root).unwrap();
+    assert!(apply(root, &lock).unwrap().is_none(), "nothing waits");
+    drop(locked);
+    assert_eq!(room_files(root), before);
+    assert_eq!(roster_ids(&log), ["zed"]);
+}
+
+/// An entry the walk cannot look at, beneath a folder it can list but not
+/// enter, is named too, not skipped.
+#[test]
+#[cfg(unix)]
+fn an_entry_whose_details_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, log) = scratch();
+    populated(&log);
+    let shut = dir.path().join("workspaces/ada/shut");
+    write(dir.path(), "workspaces/ada/shut/inside.txt", b"x");
+    // Listable, but nothing in it can be looked at.
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o444)).unwrap();
+    let _restore = Unreadable(shut.clone());
+    if fs::symlink_metadata(shut.join("inside.txt")).is_ok() {
+        eprintln!("{} can be entered anyway (root?): skipped", shut.display());
+        return;
+    }
+    let out = tempfile::tempdir().unwrap();
+    let made = create(&log, &out.path().join("desk.hotlinebackup")).unwrap();
+    assert!(
+        made.left_out
+            .iter()
+            .any(|one| one.starts_with("workspaces/ada/shut/inside.txt (cannot be read")),
+        "{:?}",
+        made.left_out
+    );
 }

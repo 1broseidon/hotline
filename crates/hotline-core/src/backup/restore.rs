@@ -22,12 +22,23 @@
 //! this desk's own kinds of record are dropped from the incoming room stream
 //! again before this desk's are added. Then it moves each part of the room a
 //! backup replaces out of the way, notes that it has (`moved-out`), moves the
-//! incoming parts in, and removes what it moved out. Each step is a rename a
-//! crash can repeat, and the plan stays until the last one is done, so a
-//! desk killed halfway finishes the restore at its next start. A rename that
-//! fails puts the room back as it was. Neither a plan thrown away nor a swap
-//! put back stops the desk from starting: it opens as it was, and Settings ›
-//! Backup says what happened.
+//! incoming parts in, and removes what it moved out, its plan first. Each
+//! step is a rename a crash can repeat, no rename lands on a name already
+//! taken, and the plan stays until the last one is done, so a desk killed
+//! halfway finishes the restore at its next start.
+//!
+//! A rename that fails puts the room back as it was, and so does a plan
+//! thrown away after its move-out began. Putting back is a swap of its own,
+//! repeatable from any step the same way: it notes that it has begun
+//! (`undoing`), and from then on every start puts the room back and none
+//! goes forward; it moves what came in back to `incoming` and notes that it
+//! has (`taken-back`), and only then moves the room's own parts back. So a
+//! part of the room's own is never taken for one that came in, the parts a
+//! backup does not have (`pending.json`, a stream folder the file has none
+//! of) included, and the restore's folder is removed only once nothing of
+//! the room is left in it. Neither a plan thrown away nor a swap put back
+//! stops the desk from starting: it opens as it was, and Settings › Backup
+//! says what happened.
 
 use super::archive::{self, Header};
 use super::foreign;
@@ -65,6 +76,16 @@ const NAMED_DIRS: &[&str] = &[
 /// Written once every part of the room a backup replaces is out of the way:
 /// from then on a part in the room is one that came in.
 const MOVED_OUT: &str = "moved-out";
+/// Written, with why, when a restore found waiting will not be made after
+/// all, before the first thing is moved back: from then on every start puts
+/// the room back, and none goes forward.
+const UNDOING: &str = "undoing";
+/// Written once every part that came in is back in `incoming`: from then on
+/// a part in the room is the room's own.
+const TAKEN_BACK: &str = "taken-back";
+/// Where the restore's folder goes when putting the room back leaves
+/// something in it that is not the file's: beside the room, never removed.
+const KEPT_PREFIX: &str = ".restore-kept-";
 
 /// What `stage` leaves for `apply`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -156,7 +177,7 @@ fn stage_into(
     let safety = super::safety_path(root);
     fs::create_dir_all(safety.parent().unwrap_or(root))
         .map_err(|error| unwritable(root, &error))?;
-    let kept = super::write_backup(log, &safety).map_err(|error| {
+    let kept = super::write_backup(log, &safety, true).map_err(|error| {
         format!(
             "The backup of this desk as it is could not be made, so nothing was restored: {error}"
         )
@@ -228,15 +249,22 @@ fn restored_room(text: &str, header: &Header, root: &Path, made_here: bool) -> S
 /// Finishes a restore `stage` left, with nothing open on the room. Answers
 /// what was restored, or nothing when no restore was waiting or the one
 /// waiting was not made; an error only when a swap that failed could not be
-/// put back either.
+/// put back either, which the next start tries again.
 pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, String> {
     clear_stale_copies(root);
     let work = root.join(WORK);
     let plan_path = work.join(PLAN);
     if !plan_path.exists() {
-        // A stage that never finished leaves its unpacked files behind.
+        // A stage that never finished leaves its unpacked files behind, and
+        // a restore made or put back is cleared plan first (`clear`): either
+        // way nothing of the room's own is left in what remains.
         let _ = remove(&work);
         return Ok(None);
+    }
+    // A start that began putting the room back finishes that, and never goes
+    // forward again, whatever else it finds.
+    if exists(&work.join(UNDOING)) {
+        return discard(root, &work, "", false);
     }
     let moved_out = work.join(MOVED_OUT).exists();
     let plan = match fs::read(&plan_path)
@@ -247,7 +275,12 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
         // Mid-swap the room is half restored, and finishing it is the way
         // forward; before it, an unreadable plan is no restore at all.
         Err(error) if !moved_out => {
-            return discard(root, &work, &format!("its plan cannot be read ({error})"));
+            return discard(
+                root,
+                &work,
+                &format!("its plan cannot be read ({error})"),
+                false,
+            );
         }
         // The renames do not need the plan, so the swap is finished; with no
         // word on where the file came from, it counts as not made here, and
@@ -264,7 +297,7 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
         }
     };
     if !moved_out && let Err(why) = check_plan(root, &work, &plan) {
-        return discard(root, &work, &why);
+        return discard(root, &work, &why, false);
     }
     // Held before anything of the file is in place, and never after: a
     // desk that dies in between opens held, which is the safe side. A hold
@@ -277,30 +310,16 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
             root,
             &work,
             &format!("the desk could not be held ({error})"),
+            false,
         );
     }
-    match swap(root, &work, moved_out, !plan.summary.made_here) {
-        Ok(()) => {}
-        Err(error) => {
-            return match put_back(root, &work) {
-                Ok(()) => {
-                    if !held_before {
-                        let _ = super::release(root);
-                    }
-                    discard(
-                        root,
-                        &work,
-                        &format!(
-                            "a part of the room could not be moved ({error}), so the room was put back as it was"
-                        ),
-                    )
-                }
-                Err(back) => Err(format!(
-                    "The restore could not finish ({error}), and the room could not be put back as it was ({back}). What it was moving is under {}, and Hotline tries again at its next start.",
-                    work.display()
-                )),
-            };
-        }
+    if let Err(error) = swap(root, &work, moved_out, !plan.summary.made_here) {
+        return discard(
+            root,
+            &work,
+            &format!("a part of the room could not be moved ({error})"),
+            !held_before,
+        );
     }
     let done = RestoreDone {
         at: chrono::Utc::now().timestamp_millis(),
@@ -312,7 +331,7 @@ pub fn apply(root: &Path, _held: &RoomLock) -> Result<Option<RestoreDone>, Strin
     super::note_restore(root, &done);
     // Left behind, it is finished again at the next start, which moves
     // nothing and notes the same restore.
-    if let Err(error) = remove(&work) {
+    if let Err(error) = clear(&work) {
         eprintln!("[startup] {error}");
     }
     Ok(Some(done))
@@ -332,53 +351,215 @@ fn check_plan(root: &Path, work: &Path, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// The restore's renames, from wherever a run cut short left them.
+/// The restore's renames, from wherever a run cut short left them. No
+/// rename lands on a name already taken: on Windows that fails anyway, and
+/// elsewhere it would replace a file without a word. So until `moved-out` a
+/// part in the room is the room's own, and after it every one came in.
 fn swap(root: &Path, work: &Path, moved_out: bool, foreign: bool) -> io::Result<()> {
     let incoming = work.join(INCOMING);
     let outgoing = work.join(OUTGOING);
     fs::create_dir_all(&outgoing)?;
     if !work.join(MERGED).exists() {
+        step()?;
         merge_desk_records(root, &incoming, &outgoing, foreign)?;
-        fs::write(work.join(MERGED), b"")?;
+        mark(work, MERGED)?;
     }
     if !moved_out {
         for name in parts() {
             let here = root.join(name);
-            let away = outgoing.join(name);
-            if exists(&here) && !exists(&away) {
-                fs::rename(&here, &away)?;
+            if exists(&here) {
+                let away = outgoing.join(name);
+                if exists(&away) {
+                    return Err(in_the_way(&away));
+                }
+                rename(&here, &away)?;
             }
         }
-        fs::write(work.join(MOVED_OUT), b"")?;
+        mark(work, MOVED_OUT)?;
     }
     for name in parts() {
         let new = incoming.join(name);
         if exists(&new) {
-            fs::rename(&new, root.join(name))?;
+            let here = root.join(name);
+            if exists(&here) {
+                return Err(in_the_way(&here));
+            }
+            rename(&new, &here)?;
         }
     }
     Ok(())
 }
 
-/// Undoes a swap that failed: what came in goes back to `incoming`, what
-/// went out comes back.
+/// Why a restore found waiting is not being made, noted before the first
+/// thing is moved back, and whether to let the desk go once it is.
+#[derive(Debug, Serialize, Deserialize)]
+struct Undoing {
+    why: String,
+    /// The hold was set by the run that gave up, on a desk not held before.
+    #[serde(default)]
+    release: bool,
+}
+
+/// Notes that the restore in `work` will not be made, unless a start before
+/// this one already did: the first word stands, and from then on every start
+/// puts the room back (`apply`).
+fn undoing(work: &Path, why: &str, release: bool) -> io::Result<Undoing> {
+    let path = work.join(UNDOING);
+    if exists(&path) {
+        // Half written by a start that was killed, it still says which way
+        // the restore is going; the desk stays held, the safe side.
+        return Ok(fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(|| Undoing {
+                why: "an earlier start began putting the room back".into(),
+                release: false,
+            }));
+    }
+    let undoing = Undoing {
+        why: why.into(),
+        release,
+    };
+    step()?;
+    fs::write(
+        &path,
+        serde_json::to_vec(&undoing).map_err(io::Error::other)?,
+    )?;
+    Ok(undoing)
+}
+
+/// Puts the room back as it was before the swap, from wherever a run cut
+/// short left it, and as often as it is asked. What came in goes back to
+/// `incoming` only while the room can hold nothing else: after `moved-out`
+/// and before `taken-back`. From `taken-back` on, every part in the room is
+/// its own, and only `outgoing` is moved back, onto names the room does not
+/// have. A part of the room's own is never moved into `incoming`, so nothing
+/// of it is in what `discard` then removes.
 fn put_back(root: &Path, work: &Path) -> io::Result<()> {
     let incoming = work.join(INCOMING);
     let outgoing = work.join(OUTGOING);
-    if work.join(MOVED_OUT).exists() {
+    if work.join(MOVED_OUT).exists() && !work.join(TAKEN_BACK).exists() {
         for name in parts() {
             let here = root.join(name);
-            if exists(&here) && !exists(&incoming.join(name)) {
-                fs::rename(&here, incoming.join(name))?;
+            if exists(&here) {
+                let back = incoming.join(name);
+                if exists(&back) {
+                    return Err(in_the_way(&back));
+                }
+                rename(&here, &back)?;
             }
         }
+        mark(work, TAKEN_BACK)?;
     }
     for name in parts() {
         let away = outgoing.join(name);
         if exists(&away) && !exists(&root.join(name)) {
-            fs::rename(&away, root.join(name))?;
+            rename(&away, &root.join(name))?;
         }
     }
+    Ok(())
+}
+
+/// A restore found waiting that will not be made: the room put back, the
+/// restore's folder cleared, said, and the desk opens as it is. When putting
+/// it back fails, nothing is removed, the start says where it is, and the
+/// next start puts it back.
+fn discard(
+    root: &Path,
+    work: &Path,
+    why: &str,
+    release: bool,
+) -> Result<Option<RestoreDone>, String> {
+    let failed = |why: &str, error: io::Error| {
+        format!(
+            "A restore found waiting was not made ({why}), and what it had moved could not be put back ({error}). It is under {}, and Hotline puts it back at its next start.",
+            work.display()
+        )
+    };
+    let undoing = undoing(work, why, release).map_err(|error| failed(why, error))?;
+    put_back(root, work).map_err(|error| failed(&undoing.why, error))?;
+    if undoing.release {
+        let _ = super::release(root);
+    }
+    let kept = set_aside(root, work)?;
+    if kept.is_none() {
+        let _ = clear(work);
+    }
+    let kept = kept.map_or_else(String::new, |kept| {
+        format!(" Something in its way is kept in {}.", kept.display())
+    });
+    super::note_problem(
+        root,
+        &format!(
+            "A restore found waiting was not made: {}. The room was put back as it was.{kept}",
+            undoing.why
+        ),
+    );
+    Ok(None)
+}
+
+/// Once the room is put back, `outgoing` holds nothing of it: a part left
+/// there had a namesake in the room, which is the room's own. It came from
+/// outside the restore, and is not removed with it: the restore's folder is
+/// moved aside whole, and the person told where.
+fn set_aside(root: &Path, work: &Path) -> Result<Option<PathBuf>, String> {
+    let left = match fs::read_dir(work.join(OUTGOING)) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    };
+    if !left {
+        return Ok(None);
+    }
+    let kept = root.join(format!(
+        "{KEPT_PREFIX}{}",
+        chrono::Utc::now().timestamp_millis()
+    ));
+    fs::rename(work, &kept).map_err(|error| {
+        format!(
+            "A restore found waiting was not made, and what it could not put back could not be moved from {} ({error}).",
+            work.display()
+        )
+    })?;
+    Ok(Some(kept))
+}
+
+/// Removes the restore's folder, its plan first: a start that finds no plan
+/// removes whatever is left, so a run killed while clearing never leaves
+/// half a folder that reads as a restore.
+fn clear(work: &Path) -> Result<(), String> {
+    let cleared = |error: io::Error| format!("{} could not be cleared: {error}", work.display());
+    step().map_err(cleared)?;
+    match fs::remove_file(work.join(PLAN)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(cleared(error)),
+    }
+    remove(work)
+}
+
+fn in_the_way(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("{} is in the way", path.display()),
+    )
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    step()?;
+    fs::rename(from, to)
+}
+
+fn mark(work: &Path, name: &str) -> io::Result<()> {
+    step()?;
+    fs::write(work.join(name), b"")
+}
+
+/// Before each rename and note a restore or its undoing makes: where a test
+/// stops or fails one (`fault`).
+fn step() -> io::Result<()> {
+    #[cfg(test)]
+    fault::step()?;
     Ok(())
 }
 
@@ -388,25 +569,6 @@ fn parts() -> impl Iterator<Item = &'static &'static str> {
         .chain(STREAM_DIRS)
         .chain(FILE_DIRS)
         .chain(CLEARED)
-}
-
-/// A restore found waiting that will not be made: thrown away, said, and the
-/// desk opens as it is.
-/// What the restore already moved out is put back first; when that fails,
-/// nothing is removed and the start says where it is.
-fn discard(root: &Path, work: &Path, why: &str) -> Result<Option<RestoreDone>, String> {
-    if let Err(error) = put_back(root, work) {
-        return Err(format!(
-            "A restore found waiting was not made ({why}), and what it had moved could not be put back ({error}). It is under {}.",
-            work.display()
-        ));
-    }
-    let _ = remove(work);
-    super::note_problem(
-        root,
-        &format!("A restore found waiting was not made: {why}."),
-    );
-    Ok(None)
 }
 
 /// The private copies of the streams a backup that was killed left behind.
@@ -497,4 +659,53 @@ fn remove(dir: &Path) -> Result<(), String> {
 
 fn unwritable(root: &Path, error: &io::Error) -> String {
     format!("{} cannot be written: {error}", root.display())
+}
+
+/// Stops or fails the Nth step (`step`) of a restore, on this thread: a
+/// failure is a rename that errs, a kill a start that ends there, with
+/// everything before it on disk and nothing after.
+#[cfg(test)]
+pub(super) mod fault {
+    use std::cell::RefCell;
+    use std::io;
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Fault {
+        Fail,
+        Kill,
+    }
+
+    /// What a killed start unwinds with.
+    pub struct Killed;
+
+    thread_local! {
+        static PLAN: RefCell<(usize, Vec<(usize, Fault)>)> = RefCell::default();
+    }
+
+    /// Counts steps from nought again, with `faults` at the steps they name.
+    pub fn set(faults: &[(usize, Fault)]) {
+        PLAN.with(|plan| *plan.borrow_mut() = (0, faults.to_vec()));
+    }
+
+    /// How many steps were taken since `set`.
+    pub fn steps() -> usize {
+        PLAN.with(|plan| plan.borrow().0)
+    }
+
+    pub(super) fn step() -> io::Result<()> {
+        let fault = PLAN.with(|plan| {
+            let mut plan = plan.borrow_mut();
+            let at = plan.0;
+            plan.0 += 1;
+            plan.1
+                .iter()
+                .find(|(step, _)| *step == at)
+                .map(|(_, fault)| *fault)
+        });
+        match fault {
+            Some(Fault::Fail) => Err(io::Error::other("a step made to fail")),
+            Some(Fault::Kill) => std::panic::panic_any(Killed),
+            None => Ok(()),
+        }
+    }
 }

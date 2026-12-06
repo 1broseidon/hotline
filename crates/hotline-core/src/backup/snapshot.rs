@@ -24,7 +24,12 @@ const LEFT_OUT_NAMED: usize = 200;
 pub(super) struct Snapshot {
     _streams: TempDir,
     pub sources: Vec<Source>,
+    /// What was left out, the things that could not be read first.
     pub left_out: Vec<String>,
+    /// What was there but could not be read, every one: a folder that cannot
+    /// be listed, an entry or its details that cannot be read. Unlike
+    /// something absent, it is in the room and not in the backup.
+    pub unreadable: Vec<String>,
 }
 
 pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
@@ -69,10 +74,12 @@ pub(super) fn take(log: &Log) -> Result<Snapshot, String> {
     }
     walk.sources.sort_by(|a, b| a.path.cmp(&b.path));
     let sources = std::mem::take(&mut walk.sources);
+    let unreadable = walk.unreadable.clone();
     Ok(Snapshot {
         _streams: streams,
         sources,
         left_out: walk.named_all(),
+        unreadable,
     })
 }
 
@@ -143,7 +150,8 @@ fn without_key(raw: &str) -> String {
 
 /// What of the room at `root` a backup of it could not carry, as a backup
 /// names it: a restore over this room loses these, since the backup made
-/// before it cannot hold them.
+/// before it cannot hold them. What cannot be read is named first, and a
+/// restore is refused while there is any (`write_backup`).
 pub(super) fn lost_here(root: &Path) -> Vec<String> {
     let mut walk = Walk {
         base: root.to_path_buf(),
@@ -194,16 +202,31 @@ struct Walk {
     sources: Vec<Source>,
     named: Vec<String>,
     left_out: usize,
+    unreadable: Vec<String>,
 }
 
 impl Walk {
-    /// What was left out, the first [`LEFT_OUT_NAMED`] by name.
-    fn named_all(mut self) -> Vec<String> {
-        if self.left_out > LEFT_OUT_NAMED {
-            self.named
-                .push(format!("and {} more", self.left_out - LEFT_OUT_NAMED));
+    /// What was left out, the first [`LEFT_OUT_NAMED`] by name, what could
+    /// not be read before the rest.
+    fn named_all(self) -> Vec<String> {
+        let total = self.unreadable.len() + self.left_out;
+        let mut named: Vec<String> = self
+            .unreadable
+            .into_iter()
+            .chain(self.named)
+            .take(LEFT_OUT_NAMED)
+            .collect();
+        if total > named.len() {
+            named.push(format!("and {} more", total - named.len()));
         }
-        self.named
+        named
+    }
+
+    /// Something that is there and could not be read: never passed over as
+    /// if it were not.
+    fn cannot_read(&mut self, path: &str, error: &io::Error) {
+        self.unreadable
+            .push(format!("{path} (cannot be read: {error})"));
     }
 
     fn leave_out(&mut self, path: &str, why: &str) {
@@ -222,21 +245,35 @@ impl Walk {
                 size: meta.len(),
             }),
             Ok(_) => self.leave_out(&path, "not a plain file"),
-            Err(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.cannot_read(&path, &error),
         }
     }
 
     fn dir(&mut self, from: &Path, path: &str) {
-        let Ok(entries) = fs::read_dir(from) else {
-            return;
+        let entries = match fs::read_dir(from) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(_) if fs::symlink_metadata(from).is_ok_and(|meta| !meta.is_dir()) => {
+                self.leave_out(path, "not a folder");
+                return;
+            }
+            Err(error) => {
+                self.cannot_read(path, &error);
+                return;
+            }
         };
-        let mut entries: Vec<(PathBuf, String)> = entries
-            .filter_map(Result::ok)
-            .map(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                (entry.path(), name)
-            })
-            .collect();
+        let mut listed = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    listed.push((entry.path(), name));
+                }
+                Err(error) => self.cannot_read(&format!("{path}/…"), &error),
+            }
+        }
+        let mut entries = listed;
         entries.sort_by(|a, b| a.1.cmp(&b.1));
         for (from, name) in entries {
             let inner = format!("{path}/{name}");
@@ -244,8 +281,14 @@ impl Walk {
                 self.leave_out(&inner, "its name is not text");
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(&from) else {
-                continue;
+            let meta = match fs::symlink_metadata(&from) {
+                Ok(meta) => meta,
+                // Gone since it was listed: nothing to carry.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    self.cannot_read(&inner, &error);
+                    continue;
+                }
             };
             if meta.is_dir() {
                 self.dir(&from, &inner);

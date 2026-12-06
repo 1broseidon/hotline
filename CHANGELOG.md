@@ -32,6 +32,12 @@ with the known limits of this release.
   `hotline restore --release` on a server. A restore cut short is finished
   or put back at the next start, and a desk records the SHA-256 of the
   backups it wrote (`backups/made-here.json`) to tell its own from another's.
+  A restore put back, failed or killed at any step, brings back every part
+  of the desk, the ones no backup carries (`pending.json`, the search index)
+  included. A part of the desk that cannot be read (a folder a container
+  made, say) is named first in a backup's **Left out** and before a restore,
+  and refuses the restore, whose backup of the desk as it was could not hold
+  it.
   On a desk on another computer, Settings › Backup gives the two commands to
   run there.
 - Teammates message teammates on a linked desk through the inbox

@@ -285,8 +285,9 @@ path: string,
  */
 size: number, summary: BackupSummary, 
 /**
- * What was in the room but not carried, and why: a link or a device in
- * a workspace, or a name another system cannot hold.
+ * What was in the room but not carried, and why: a part that cannot be
+ * read, named first, a link or a device in a workspace, or a name
+ * another system cannot hold.
  */
 leftOut: Array<string>, };
 
@@ -362,8 +363,9 @@ madeHere: boolean,
 /**
  * What of this desk a restore of the file could not keep: a link or a
  * device in a workspace, or a name another system cannot hold, which the
- * backup made before restoring cannot carry. Empty from a backup's own
- * answer.
+ * backup made before restoring cannot carry. A part that cannot be read
+ * is named first, and refuses the restore until it can be. Empty from a
+ * backup's own answer.
  */
 lostHere: Array<string>, };
 

@@ -6668,12 +6668,14 @@
 		font-weight: 600;
 	}
 	/* A markdown file opened as a document: a reading column, its headings and
-	 * rules as written. */
+	 * rules as written. A word longer than the column (a file's name, a path)
+	 * breaks to the next line rather than run past the column's edge. */
 	.md-doc {
 		max-width: 72ch;
 		margin: 0 auto;
 		font-size: var(--text-md);
 		line-height: 1.6;
+		overflow-wrap: break-word;
 	}
 	.md-doc h1,
 	.md-doc h2,

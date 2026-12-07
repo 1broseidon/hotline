@@ -24,6 +24,20 @@ pub(crate) struct Outgoing {
     /// Headers every request carries besides the ones Rig wrote.
     headers: http::HeaderMap,
     http: ReqwestClient,
+    /// The proxies `http` sends through: the matcher reqwest builds for a
+    /// client by default, built when this client is.
+    proxies: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
+    /// Whether a signed request must name the account its login belongs to:
+    /// a ChatGPT one is not sent without it.
+    account_required: bool,
+    /// What a test's login refreshes its token over, in place of the
+    /// provider's own sign-in server.
+    #[cfg(test)]
+    auth_http: Option<rig::http_client::DynHttpClient>,
+    /// The accounts a test's requests name in turn, the last one from then
+    /// on: a login that changes its account part-way.
+    #[cfg(test)]
+    accounts: Option<std::sync::Arc<std::sync::Mutex<VecDeque<http::HeaderValue>>>>,
 }
 
 // A login holds the live token, so Debug shows none of it.
@@ -58,7 +72,57 @@ impl Outgoing {
             mend_stream: std::convert::identity,
             headers: http::HeaderMap::new(),
             http: ReqwestClient::from(http),
+            // What reqwest's builder reads for the client just built: the
+            // environment, and the system's settings where it reads them.
+            proxies: std::sync::Arc::new(hyper_util::client::proxy::matcher::Matcher::from_system()),
+            account_required: false,
+            #[cfg(test)]
+            auth_http: None,
+            #[cfg(test)]
+            accounts: None,
         })
+    }
+
+    /// Requests that are not sent unless the login names its account
+    /// (ChatGPT's: the account the turn's requests are pinned to).
+    pub(crate) fn requiring_account(mut self) -> Self {
+        self.account_required = true;
+        self
+    }
+
+    /// This client, its login refreshing over `http`.
+    #[cfg(test)]
+    pub(crate) fn with_auth_http(mut self, http: rig::http_client::DynHttpClient) -> Self {
+        self.auth_http = Some(http);
+        self
+    }
+
+    /// Whether this client sends a request for `uri` through a proxy.
+    pub(crate) fn proxied(&self, uri: &http::Uri) -> bool {
+        self.proxies.intercept(uri).is_some()
+    }
+
+    /// This client, deciding its proxy by `proxies`.
+    #[cfg(test)]
+    pub(crate) fn with_proxies(
+        mut self,
+        proxies: hyper_util::client::proxy::matcher::Matcher,
+    ) -> Self {
+        self.proxies = std::sync::Arc::new(proxies);
+        self
+    }
+
+    /// This client, its requests naming `accounts` in turn, the last one
+    /// from then on.
+    #[cfg(test)]
+    pub(crate) fn with_accounts(mut self, accounts: &[&'static str]) -> Self {
+        self.accounts = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            accounts
+                .iter()
+                .map(|account| http::HeaderValue::from_static(account))
+                .collect(),
+        )));
+        self
     }
 
     /// Every request carries `name: value` too.
@@ -67,24 +131,44 @@ impl Outgoing {
         self
     }
 
+    /// What is cancelled when the login these requests are signed with is
+    /// revoked or deleted; none for a request that carries Rig's own
+    /// credential.
+    pub(crate) fn revocation(&self) -> Option<tokio_util::sync::CancellationToken> {
+        self.login.as_ref().map(Login::revoked)
+    }
+
     /// A streamed reply read through `mend` on its way back to Rig.
     pub(crate) fn mending_streams(mut self, mend: fn(BoxedStream) -> BoxedStream) -> Self {
         self.mend_stream = mend;
         self
     }
 
+    /// `request` as it goes out: signed, with every request's headers, and
+    /// its body mended. Another transport (a WebSocket) can send what this
+    /// gives instead of [`Self::stream_finished`].
     #[expect(
         clippy::result_large_err,
         reason = "Rig's transport error is what a transport fails with"
     )]
-    async fn finished(
+    pub(crate) async fn finished(
         &self,
         request: http::Request<Bytes>,
     ) -> http_client::Result<http::Request<Bytes>> {
         let (mut parts, body) = request.into_parts();
         parts.headers.extend(self.headers.clone());
         if let Some(login) = &self.login {
-            let context = login.context().await.map_err(refused)?;
+            #[cfg(test)]
+            let context = match &self.auth_http {
+                Some(http) => login
+                    .auth_context(http)
+                    .await
+                    .map_err(|error| error.to_string()),
+                None => login.context().await,
+            };
+            #[cfg(not(test))]
+            let context = login.context().await;
+            let context = context.map_err(refused)?;
             let token = context.api_key.expose();
             if token.trim().is_empty() {
                 return Err(refused(
@@ -94,10 +178,36 @@ impl Outgoing {
             let mut bearer = http::HeaderValue::from_str(&format!("Bearer {token}"))?;
             bearer.set_sensitive(true);
             parts.headers.insert(http::header::AUTHORIZATION, bearer);
-            if let Some(account) = context.account_id.filter(|account| !account.is_empty()) {
-                parts
-                    .headers
-                    .insert("ChatGPT-Account-Id", http::HeaderValue::from_str(&account)?);
+            // The account comes from the login alone, never a header the
+            // request already carried.
+            parts.headers.remove("ChatGPT-Account-Id");
+            match context
+                .account_id
+                .filter(|account| !account.trim().is_empty())
+            {
+                Some(account) => {
+                    parts
+                        .headers
+                        .insert("ChatGPT-Account-Id", http::HeaderValue::from_str(&account)?);
+                }
+                None if self.account_required => {
+                    return Err(refused(crate::driver::failure::NO_ACCOUNT.into()));
+                }
+                None => {}
+            }
+        }
+        #[cfg(test)]
+        if let Some(accounts) = &self.accounts {
+            let mut accounts = accounts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let account = if accounts.len() > 1 {
+                accounts.pop_front()
+            } else {
+                accounts.front().cloned()
+            };
+            if let Some(account) = account {
+                parts.headers.insert("ChatGPT-Account-Id", account);
             }
         }
         Ok(http::Request::from_parts(parts, (self.mend)(body)))
@@ -106,6 +216,38 @@ impl Outgoing {
 
 fn refused(message: String) -> http_client::Error {
     http_client::Error::instance(std::io::Error::other(message))
+}
+
+impl Outgoing {
+    /// A request [`Self::finished`] already made ready, sent and its reply
+    /// read as [`HttpClientExt::send`] reads one.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig's transport error is what a transport fails with"
+    )]
+    pub(crate) fn send_finished<U>(
+        &self,
+        request: http::Request<Bytes>,
+    ) -> impl Future<Output = http_client::Result<http::Response<LazyBody<U>>>> + Send + 'static
+    where
+        U: From<Bytes> + Send + 'static,
+    {
+        self.http.send(request)
+    }
+
+    /// A request [`Self::finished`] already made ready, sent and its streamed
+    /// reply read as [`HttpClientExt::send_streaming`] reads one.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig's transport error is what a transport fails with"
+    )]
+    pub(crate) async fn stream_finished(
+        &self,
+        request: http::Request<Bytes>,
+    ) -> http_client::Result<StreamingResponse> {
+        let (parts, body) = self.http.send_streaming(request).await?.into_parts();
+        Ok(http::Response::from_parts(parts, (self.mend_stream)(body)))
+    }
 }
 
 impl HttpClientExt for Outgoing {
@@ -143,8 +285,7 @@ impl HttpClientExt for Outgoing {
         T: Into<Bytes> + Send,
     {
         let request = self.finished(request.map(Into::into)).await?;
-        let (parts, body) = self.http.send_streaming(request).await?.into_parts();
-        Ok(http::Response::from_parts(parts, (self.mend_stream)(body)))
+        self.stream_finished(request).await
     }
 }
 

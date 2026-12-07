@@ -827,6 +827,7 @@ async fn a_run_hears_only_its_parent_thread() {
                 title: "Measure the quay".into(),
                 brief: crate::session::Brief::subagent("Measure the quay.".into(), Vec::new()),
                 capability: room.capability_lease("bob"),
+                route: None,
             },
             CancellationToken::new(),
         )

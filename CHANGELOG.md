@@ -8,6 +8,54 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Changed
+
+- A ChatGPT sign-in's requests go over one WebSocket per Hotline Agent
+  session, as the Codex CLI sends them: a round that only adds to the round
+  before names that response (`previous_response_id`) and sends only the new
+  items, so a long turn stops sending its whole conversation every round.
+  A continuation the backend lost is sent again in full; a connection that
+  will not open sends that request over HTTP, and two failures in a row keep
+  the session on HTTP. A request that went out and heard no reply is never
+  sent again: the turn fails with *Reply never arrived*, which the card
+  offers to run again. The server's own refusals (a sign-in it will not
+  take, a usage or rate limit) reach the turn as over HTTP and are not
+  resent. Every request of a turn, a round tried again included, must name
+  the account the turn's first request went on, or the turn ends with
+  *Account changed*; a sign-in that names no account sends nothing. Revoking or deleting the sign-in ends its requests and
+  replies over either transport and closes its connections, and the turn
+  ends. A proxy that applies to ChatGPT, as each turn's HTTP client decides
+  it, sends the request over HTTP and closes a direct connection; a request
+  goes to `chatgpt.com` alone, checked before it is signed; what the
+  connection takes in is bounded, a reply past 64 MiB fails with *Reply too
+  large*, and a reply that makes no progress for five minutes is taken for
+  lost. A connection idle for 30 seconds or more
+  is pinged before it is used again, and one that does not answer within
+  5 seconds is replaced before the request is written, so a long turn's wait
+  on its helpers never ends in a five-minute hang. `HOTLINE_CHATGPT_TRANSPORT=http` sends
+  everything over HTTP as before (`docs/sessions.md`, A ChatGPT sign-in's
+  requests).
+- A ChatGPT turn sends the `x-codex-turn-state` routing token the backend
+  gave it back on every later request of the turn, and the next turn starts
+  without one.
+- A helper's ChatGPT requests route by its own session and cache key. Sharing
+  the parent's was measured live and spread four sessions' requests past what
+  one key keeps on one server; `HOTLINE_CHATGPT_HELPER_ROUTE=parent` (or
+  `route`) keeps the shared routes, on the parent's own sign-in only.
+- Nothing below `info` is ever logged by any library in the desk (`log`'s
+  `max_level_info`): a WebSocket handshake's trace carries the bearer.
+
+### Added
+
+- `HOTLINE_CHATGPT_CACHE_TTL=30m` (or `12h`) asks ChatGPT for a longer
+  prompt-cache lifetime (`prompt_cache_options`). Off by default: the
+  backend may refuse it for some models.
+- Each finished round of a Hotline Agent turn writes its input, cached and
+  output tokens to `logs/rounds.jsonl` in the data directory, one line per
+  round under the turn's id, with how a ChatGPT request was sent. The file
+  never holds more than 5 MB (one previous file is kept), is the owner's
+  alone on Unix, and is never backed up.
+
 ## [0.51.0] - 2026-12-05
 
 The notes for the person using Hotline are in `docs/releases/0.51.0.md`,

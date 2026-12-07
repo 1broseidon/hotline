@@ -63,6 +63,12 @@ rusqlite.workspace = true
 regex = "1"
 futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# Nothing in Hotline installs a `log` logger, and nothing below `info` may
+# ever reach one: tungstenite traces a handshake whole (its bearer) and its
+# frames at `trace`, and these features compile every `debug!` and `trace!`
+# of every crate in the build out (`providers/chatgpt/socket/tests.rs` pins
+# it with a logger at full verbosity).
+log = { version = "0.4", features = ["max_level_info", "release_max_level_info"] }
 uuid = { version = "1.26.0", features = ["v4", "v5", "serde"] }
 # Pinned: these features are the SDK's own "unstable", and a minor release
 # may change them. They expose turn token counts and the session fork
@@ -114,7 +120,9 @@ hyper = { version = "1", features = ["server", "client", "http1"] }
 # The desk shell's key proxy checks an upstream against the web roots built
 # into the binary, never the machine's own store (`keyproxy`).
 webpki-roots = "1"
-hyper-util = { version = "0.1", features = ["tokio"] }
+# `client-proxy`: a ChatGPT session asks the same proxy matcher reqwest
+# builds whether a proxy applies before it dials a WebSocket past it.
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy"] }
 http-body-util = "0.1"
 if-addrs = "0.14"
 socket2 = "0.6"

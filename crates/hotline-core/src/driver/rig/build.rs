@@ -241,7 +241,7 @@ pub(super) async fn agent_builder(
     output_limit: Option<u64>,
     reuse: Reuse,
 ) -> Result<AgentBuilder, String> {
-    let builder = AgentBuilder::new(completion_model(keys, model_id, None, reuse).await?);
+    let builder = AgentBuilder::new(completion_model(keys, model_id, None, reuse, None).await?);
     let settings = request_settings(keys, model_id, effort, None, output_limit, reuse)?;
     Ok(settings.on_agent(builder))
 }
@@ -255,12 +255,15 @@ fn vendor(dialect: &wire::Dialect, key: &str) -> OpenAI {
 /// its own requests to it; an agent wraps it for a single answer.
 ///
 /// `tier` is the speed tier its requests ask for, which ChatGPT's transport
-/// names in a header as well as the body ([`request_settings`]).
+/// names in a header as well as the body ([`request_settings`]). `link` is
+/// what a session's ChatGPT requests share from turn to turn; a single
+/// answer has none.
 pub(super) async fn completion_model(
     keys: &HashMap<String, ProviderAuth>,
     model_id: &str,
     tier: Option<&str>,
     reuse: Reuse,
+    link: Option<&crate::providers::chatgpt::Link>,
 ) -> Result<DynModel<Completion>, String> {
     let (provider, model) = model_id
         .split_once('/')
@@ -293,7 +296,7 @@ pub(super) async fn completion_model(
             return Err("This model needs its saved custom connection.".into());
         }
         (Client::ChatGpt, ProviderAuth::Login { token_dir }) => {
-            crate::providers::chatgpt::model(token_dir, model, tier)?
+            crate::providers::chatgpt::model(token_dir, model, tier, link)?
         }
         (Client::Copilot, ProviderAuth::Login { token_dir }) => {
             crate::providers::copilot::ensure_endpoints(token_dir).await;

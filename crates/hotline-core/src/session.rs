@@ -442,7 +442,11 @@ impl Agents for DeskAgents {
                 crate::paths::tool_output_dir(&self.root, &persona.id),
                 tools,
             )
-            .with_mcp(grant.servers, grant.missing);
+            .with_mcp(grant.servers, grant.missing)
+            .with_rounds(crate::driver::rig::rounds::Log::new(
+                crate::paths::rounds_log(&self.root),
+                persona.id.clone(),
+            ));
             let driver = match &self.mcp_vault {
                 Some(vault) => driver.with_mcp_vault(vault.clone()),
                 None => driver,

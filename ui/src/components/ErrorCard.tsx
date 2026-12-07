@@ -9,11 +9,12 @@ import { Refusal, refused, type Refused } from "../ui/Refusal";
 /**
  * The failures a second try can get past: the network, the provider having
  * a bad moment or turning a working sign-in away, a limit that has since
- * lifted, a harness that fell over, a keychain the person has since unlocked.
+ * lifted, a harness that fell over, a keychain the person has since unlocked,
+ * a request whose reply never came that Hotline would not send again itself.
  * A refused key, a spent quota or a request the model will not take fails
  * the same way again, so it is not offered.
  */
-const WORTH_ANOTHER_TRY = new Set(["transport", "provider", "provider_refused", "rate_limit", "acp", "keychain", "unknown"]);
+const WORTH_ANOTHER_TRY = new Set(["transport", "provider", "provider_refused", "rate_limit", "acp", "keychain", "delivery_unknown", "unknown"]);
 
 export function errorDetails(text: string): { title: string; summary: string; details: string; context?: string; signIn?: AgentSignInAction; kind?: string; model?: string } {
     const start = text.indexOf('{"hotlineFailure":');

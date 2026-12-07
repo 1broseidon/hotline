@@ -9,6 +9,10 @@
   colleague's `aside` are replaced by the inbox
   ([agent-inbox.md](../design/agent-inbox.md)); the lead's desk-call front
   uses `send` for named work.
+- Amended 2026-12-07 (epic-53, slice A): a live call is a layer on the
+  teammate's main conversation; work asked on a live call goes to the main
+  conversation, and the clone on the call's thread is retired for live
+  calls. See [Amended 2026-12-07](#amended-2026-12-07-a-live-call-is-a-layer-on-the-main-conversation).
 - Builds on: [ADR 0001](0001-threads-are-a-primitive.md), whose runtime
   this finishes for pairs and calls
 - Amends: [ADR 0005](0005-front-is-a-full-agent.md)
@@ -539,6 +543,59 @@ one thing with one schema and one runtime:
 Migration: one more slice after posting works everywhere (slice 2): the
 schema and runtime shared by subagents and jobs, the job thread and its
 note, then today's quiet-run path in the home thread removed.
+
+## Amended 2026-12-07: a live call is a layer on the main conversation
+
+George, 2026-12-07: "All live calls should act like a layer on top of the
+main chat", and "collapse work_on_it into delegating to helpers or the tool
+for sending to the main thread."
+
+**Why.** Under §5 the work of a live call ran on one clone of the teammate on
+the call's own thread. That clone owned what it started, and the closing
+note parked its thread about two minutes after the hang-up, which ended the
+clone's harness and every helper it still had running. On call:8ae473d9 a
+hang-up killed two helpers that way (task-590). The clone also could not see
+the chat the person had just been using, so "redo that" on a call missed the
+deck the teammate had delivered minutes before.
+
+**Decision.** For every live front (Grok Voice, GPT Realtime, GPT-Live, and
+Hotline Voice's local front; Gemini Live when it lands):
+
+- The front reads the main conversation live: the current chapter's newest
+  20 messages, each teammate turn with the titles of the tools it used, the
+  names of files on a message and where a posted line came from, and the
+  chapter's handoff note. It is rebuilt whenever the tape changes, so a typed
+  line, a reply or a result reaches the front during the call. It answers
+  only what is instant itself. (Hotline Voice's local front keeps its fixed,
+  cached prompt for now: it takes the work route below, not this context.)
+- Work goes to the main conversation (slice A) or, in slice B, to a helper the
+  teammate owns that reports to the chat. `work_on_it {words, action: work}`
+  writes the person's words as their line in the main conversation, marked as
+  said on the call (`voice:<call>:<turn>:agent:<id>`), through the door a typed
+  line uses: steered into a running turn or queued behind it. The front is
+  told whether it started or the conversation was busy, and with what.
+  `action: stop` is the person's Stop of the main turn.
+- The turn's reply is said on the call once, at the end of the turn or when it
+  waits on its helpers, through `Calls::delivery`, and its written result is
+  kept whole in the chat. Whatever the main conversation does by itself while
+  the call is up (a command coming back) is said on the call too:
+  `Calls::on_call` holds from the start of the call.
+- Hang-up ends the audio and the front only. The main conversation's turn and
+  its helpers run on and report in the chat; the closing note stops nothing.
+  The call's thread stays as the transcript of what was said.
+- The front's tools, their descriptions, routes and answers are defined once,
+  above the `Realtime` trait (`hotline-voice` `front.rs`). An adapter only
+  translates the neutral list, calls and results to its wire. A model with no
+  tools (GPT-Live) delegates; its adapter reports the delegation's text as
+  `RealtimeEvent::Delegated` and the core routes it as the same tool call. The
+  adapter contract is written in `realtime.rs` and pinned by one test that
+  any new provider passes.
+
+**What stays.** Turn by turn keeps the clone on the call's thread: there the
+clone is the voice. A line typed into a live call's thread still wakes that
+thread's agent. §5's spoken/written contract, cards on a call, the closing
+note and the call thread as record are unchanged. The "never into the DM" of
+the Amends line above no longer holds for live calls.
 
 ## Consequences
 

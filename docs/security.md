@@ -403,7 +403,7 @@ intent is a model instruction; it does not grant new capability.
 
 Proofs: `wire::tests::voice_is_owner_only_through_the_real_handler`, the
 headless `tests/voice/direct.rs::device_text_uses_the_call_thread_and_preserves_its_spoken_reply`,
-`tests/voice/front.rs::a_front_call_works_on_its_thread_and_says_its_spoken_line`,
+`tests/voice/front.rs::a_front_call_works_in_the_main_conversation_and_says_its_spoken_line`,
 direct-call and dispatcher-unavailable readiness tests, and the finalized-text
 replay, pending, mode, bounds, budget, STT-accounting, direct origin, live commit,
 cancellation and streaming failure tests in `voice::room::tests` and
@@ -4398,8 +4398,8 @@ environment; no snapshot, volume or log of the desk's carries one.
 
 | Boundary | Tests | Platform |
 | --- | --- | --- |
-| Live work uses its own driver/model and call transcript, posts its file, and leaves the home agent running through correction and cancellation | `tests/call_threads/live_work.rs` `live_work_uses_its_own_driver_and_posts_its_file_without_touching_home`, `changing_and_dropping_live_work_keeps_one_call_agent_and_home_keeps_running` | Both drivers; scripted Grok, GPT Realtime and GPT-Live |
-| Front reads refuse revoked grants and direct writes; GPT-Live uses the same work admission | `tests/voice/front_tools.rs` `a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refused`, `gpt_live_delegation_uses_the_same_call_thread_work_tool` | — |
+| Live work goes into the main conversation as the person's line said on the call, under the teammate's own session and grants; it is said once, steered or queued as typed input, stopped as the person's Stop, and outlives the hang-up with its helper (ADR 0008, amended 2026-12-07) | `tests/call_threads/call_layer.rs` `work_from_a_live_call_is_the_main_conversations_and_is_said_once`, `a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_input`, `stop_on_the_call_stops_the_main_turn`, `hanging_up_leaves_the_main_work_and_its_helper_running` | Both drivers; scripted Grok, GPT Realtime and GPT-Live |
+| Front reads refuse revoked grants and direct writes; GPT-Live's delegation takes the same work route, and no adapter defines a tool | `tests/voice/front_tools.rs` `a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refused`, `gpt_live_delegation_reaches_the_main_conversation_through_the_same_route`; `tests/call_threads/call_layer.rs` `any_adapter_that_keeps_the_contract_carries_the_call_layer` | — |
 
 
 ## Desk calls on the team lead

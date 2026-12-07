@@ -736,14 +736,30 @@ while a desk text call also needs the dispatcher.
 
 ## One brain, two outputs
 
-A Turn by turn call feeds utterances to the teammate's call thread. A live voice
-answers conversation and read-only lookups itself, and uses `work_on_it` for
-writes, changes and commands. Work runs on one clone on the call thread,
-using the teammate's model, harness and grants. Further instructions steer
-that clone; stop cancels it. The full call is available as its brief. Neither
-path interrupts the home session. Both sides' speech and all tool calls are
-kept on the call thread; files and full drafts are explicitly posted to chat.
-See [voice-calls.md](voice-calls.md) and ADR 0008.
+A Turn by turn call feeds utterances to the teammate's call thread. A live call
+is a layer on the teammate's main conversation (ADR 0008, amended 2026-12-07).
+The live voice reads that conversation as it goes: the current chapter's newest
+20 messages, each teammate turn with the titles of the tools it used, file
+names and where a posted line came from, and the chapter's handoff note,
+rebuilt whenever the tape changes. It answers conversation and read-only
+lookups itself and uses `work_on_it` for writes, changes, commands and
+anything slow. That puts the person's words into the main conversation as
+their line said on the call, steered or queued as a typed line is; the front
+is told whether the work started or the conversation was busy. Stop is the
+person's Stop of that turn. The turn's reply is said on the call once, when
+the turn ends or waits on its helpers, and its written result stays whole in
+the chat. Hang-up ends the audio and the front; the work and its helpers run
+on and report in the chat. Both sides' speech and the front's own tool calls
+are kept on the call thread. See [voice-calls.md](voice-calls.md).
+
+The front's tools are defined and routed once, in `front.rs`, for every live
+model and the local front. An adapter translates them to its wire and nothing
+more: the contract it must keep (declare tools, deliver a call, take a result,
+take a mid-session context update, take a say-this line, report the caller's
+speech) is written in `realtime.rs`, and `tests/call_threads/call_layer.rs`
+runs one scripted call against a fake adapter that keeps only that contract,
+with tools and delegating. GPT-Live has no tools: its adapter reports each
+delegation's text, and the core routes it exactly as a `work_on_it` call.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation

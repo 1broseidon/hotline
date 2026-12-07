@@ -8,6 +8,22 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Changed
+
+- A live call is a layer on the teammate's main conversation. A live voice reads
+  the chat's current chapter as it goes (its newest 20 messages, the tools
+  each turn used, file names), so a line typed during the call, a reply or a
+  delivered file reaches it, and "redo that" means what was just in the chat.
+- Work asked on a live call goes into the main conversation as your line,
+  marked as said on the call, and joins or waits behind work already running
+  there, as a typed line does. The voice says when it is busy. Stop on the
+  call stops that work. Its reply is said on the call once and kept whole in
+  the chat. Hanging up ends only the audio: the work and its helpers keep
+  running and report in the chat. Before, the work ran on a copy of the
+  teammate on the call's own thread, and the closing note could end its
+  helpers. Applies to Grok Voice, GPT Realtime, GPT-Live and Hotline Voice's
+  local front; Turn by turn is unchanged (ADR 0008, amended 2026-12-07).
+
 ## [0.51.1] - 2026-12-07
 
 The notes for the person using Hotline are in `docs/releases/0.51.1.md`,

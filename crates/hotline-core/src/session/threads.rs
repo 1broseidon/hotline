@@ -366,6 +366,7 @@ mod tests {
                 Vec::new(),
             ),
             capability: room.capability_lease("ada"),
+            route: None,
         }
     }
 

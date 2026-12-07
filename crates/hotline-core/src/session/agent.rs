@@ -903,6 +903,7 @@ mod tests {
                 title: "Check".to_string(),
                 brief: crate::session::Brief::subagent("Check the crane.".to_string(), Vec::new()),
                 capability: room.capability_lease("ada"),
+                route: None,
             },
             CancellationToken::new(),
         )

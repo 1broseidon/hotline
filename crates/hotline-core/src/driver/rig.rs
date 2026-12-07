@@ -271,6 +271,9 @@ pub struct InProcess {
     /// Where each finished round's tokens are written; none in a test that
     /// builds a driver of its own.
     rounds: Option<Arc<rounds::Log>>,
+    /// The session this one's model requests route by, when it is a helper
+    /// another session started ([`Driver::route_with`]).
+    parent: Mutex<Option<String>>,
 }
 
 impl InProcess {
@@ -312,6 +315,7 @@ impl InProcess {
             mcp_vault: None,
             processes: crate::session::jobs::Processes::new(output_dir),
             rounds: None,
+            parent: Mutex::new(None),
         }
     }
 
@@ -543,6 +547,10 @@ impl Driver for InProcess {
         Some(self.processes.clone())
     }
 
+    fn route_with(&self, session: &str) {
+        *lock(&self.parent) = Some(session.to_string());
+    }
+
     fn cancel(&self) {
         if let Some(steering) = lock(&self.steering).as_ref() {
             steering.close_admission();
@@ -740,6 +748,10 @@ impl InProcess {
         };
         let metadata = self.keys.model_metadata();
         let output_limit = metadata.get(&model).and_then(|model| model.output_limit);
+        let chatgpt = crate::providers::chatgpt::Link::for_session(
+            &self.cache_key,
+            lock(&self.parent).as_deref(),
+        );
         let meter = turn::ChatMeter::for_model(self.keys.budget(), &keys, &model, &metadata);
         let turn = Turn {
             keys,
@@ -761,13 +773,14 @@ impl InProcess {
             reach,
             history: self.history.clone(),
             cache_key: self.cache_key.clone(),
-            chatgpt: crate::providers::chatgpt::Link::new(self.cache_key.clone()),
+            // A helper this turn starts routes by the same session it does.
+            delegate: self.teammate.delegate(Some(chatgpt.route.clone())),
+            chatgpt,
             stop,
             steering,
             output_dir: self.output_dir.clone(),
             mcp_tools,
             capability: self.capability.clone(),
-            delegate: self.teammate.delegate(),
             shell_secrets: self.teammate.shell_secrets(),
             processes: self.processes.clone(),
             asked,
@@ -952,7 +965,7 @@ impl Turn {
     /// session's cache key so the rounds find each other's prompt cache.
     fn settings(&self, output_limit: Option<u64>) -> Result<build::RequestSettings, String> {
         Ok(build::RequestSettings {
-            cache_key: Some(self.cache_key.clone()),
+            cache_key: Some(self.chatgpt.key.clone()),
             ..request_settings(
                 &self.keys,
                 &self.model,

@@ -12,7 +12,9 @@
 //! file as `rounds.jsonl.1`, as the app's own log is.
 //!
 //! A line: `ts` (milliseconds), `persona`, `conversation` (the session's
-//! prompt-cache key), `turn` (an id minted for the turn), `round` (from 0,
+//! own key), `route` (the `session-id` its requests carried: the session's
+//! own key, or for a helper its parent's), `turn` (an id minted for the
+//! turn), `round` (from 0,
 //! counting only rounds that finished), `model`, `input`, `cached`, `output`,
 //! `total`, and `sent`: how the ChatGPT transport sent it (`http`,
 //! `websocket full`, `websocket incremental`), absent for other providers.
@@ -39,6 +41,7 @@ pub(crate) struct Log {
 /// One finished round, as [`Log::write`] records it.
 pub(crate) struct Round<'a> {
     pub(crate) conversation: &'a str,
+    pub(crate) route: &'a str,
     pub(crate) turn: &'a str,
     pub(crate) round: u32,
     pub(crate) model: &'a str,
@@ -62,6 +65,7 @@ impl Log {
             "ts": chrono::Utc::now().timestamp_millis(),
             "persona": self.persona,
             "conversation": round.conversation,
+            "route": round.route,
             "turn": round.turn,
             "round": round.round,
             "model": round.model,
@@ -125,6 +129,7 @@ mod tests {
         for (round, cached) in [(0, 0), (1, 900)] {
             log.write(&Round {
                 conversation: "conv-1",
+                route: "conv-1",
                 turn: "turn-1",
                 round,
                 model: "openai-codex/gpt-test",
@@ -134,6 +139,7 @@ mod tests {
         }
         log.write(&Round {
             conversation: "conv-1",
+            route: "parent-1",
             turn: "turn-2",
             round: 0,
             model: "anthropic/claude-test",
@@ -166,6 +172,7 @@ mod tests {
         let log = Log::new(path.clone(), "ada");
         log.write(&Round {
             conversation: "c",
+            route: "c",
             turn: "t",
             round: 0,
             model: "m/m",

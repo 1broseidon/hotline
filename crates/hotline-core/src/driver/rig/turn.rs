@@ -696,6 +696,7 @@ impl Activity<'_> {
             if let Some(log) = &self.turn.rounds {
                 log.write(&super::rounds::Round {
                     conversation: &self.turn.cache_key,
+                    route: &self.turn.chatgpt.route,
                     turn: &self.turn_id,
                     round: self.rounds_finished,
                     model: &self.turn.model,

@@ -176,20 +176,63 @@ pub(crate) async fn list_models_at(
     listing(&body)
 }
 
-/// What a session's ChatGPT requests share from one turn to the next.
+/// What a session's ChatGPT requests share from one turn to the next, and
+/// the keys they route their prompt cache by.
 #[derive(Clone, Debug)]
 pub(crate) struct Link {
-    /// The `session-id` the session's requests route by: the session's own
-    /// cache key, or for a helper the cache key of the session that started
-    /// it, as the Codex CLI and opencode route a subagent's requests with
-    /// its root session's id (see `Route` in `driver/rig.rs`).
+    /// The `session-id` header the session's requests carry: the session's
+    /// own key, or a helper's parent's ([`Link::for_session`]).
     pub(crate) route: String,
+    /// The `prompt_cache_key` the session's requests carry.
+    pub(crate) key: String,
 }
 
+/// The switch for the `prompt_cache_key` a helper sends ([`Link::for_session`]):
+/// `own` sends the helper's own key; unset, `parent` or anything else sends
+/// its parent's. Its `session-id` is the parent's either way. Read when a
+/// helper's turn starts.
+pub(crate) const HELPER_CACHE_KEY_SWITCH: &str = "HOTLINE_CHATGPT_HELPER_CACHE_KEY";
+
 impl Link {
-    pub(crate) fn new(route: impl Into<String>) -> Self {
+    /// A session that routes by its own key alone.
+    pub(crate) fn new(key: impl Into<String>) -> Self {
+        let key = key.into();
         Self {
-            route: route.into(),
+            route: key.clone(),
+            key,
+        }
+    }
+
+    /// The link of a session whose key is `own`, started by the session
+    /// whose route is `parent` when it is a helper.
+    ///
+    /// A helper's requests carry its parent's `session-id`, which is what the
+    /// ChatGPT backend routes its prompt cache by, so they reach the cache
+    /// the parent's requests filled. The Codex CLI does the same: a
+    /// subagent's `session-id` is `responses_session_id`, its thread's
+    /// `session_id`, which is "the identity shared by the root thread and all
+    /// descendant threads" (`Session::session_id` in openai/codex
+    /// `codex-rs/core/src/session/session.rs`, pinned by the test
+    /// `resumed_subagent_session_restores_persisted_session_id`), and so is
+    /// its default `prompt_cache_key` (`session_derived_cache_key` in
+    /// `codex-rs/core/src/client.rs`). opencode sends a child's requests
+    /// with the parent's id as both (`SessionAffinity.get` in
+    /// `packages/core/src/session/affinity.ts`). So the parent's key is the
+    /// default here too; [`HELPER_CACHE_KEY_SWITCH`] set to `own` keeps the
+    /// helper's own `prompt_cache_key`, for a live run to compare.
+    pub(crate) fn for_session(own: &str, parent: Option<&str>) -> Self {
+        let own_key = std::env::var(HELPER_CACHE_KEY_SWITCH)
+            .is_ok_and(|value| value.trim().eq_ignore_ascii_case("own"));
+        Self::helper(own, parent, own_key)
+    }
+
+    fn helper(own: &str, parent: Option<&str>, own_key: bool) -> Self {
+        match parent {
+            None => Self::new(own),
+            Some(parent) => Self {
+                route: parent.to_string(),
+                key: if own_key { own } else { parent }.to_string(),
+            },
         }
     }
 }
@@ -777,6 +820,25 @@ mod tests {
         assert_ne!(other["input"][0]["id"], third["input"][0]["id"]);
         assert_ne!(other["input"][1]["id"], third["input"][1]["id"]);
         assert_eq!(other["input"][2]["id"], "rs_1");
+    }
+
+    /// A helper routes by its parent's session id, and sends its parent's
+    /// cache key unless the switch keeps its own; a session with no parent
+    /// routes by its own key alone.
+    #[test]
+    fn a_helper_routes_by_its_parents_session() {
+        let alone = Link::helper("own", None, false);
+        assert_eq!((alone.route.as_str(), alone.key.as_str()), ("own", "own"));
+        let helper = Link::helper("own", Some("parent"), false);
+        assert_eq!(
+            (helper.route.as_str(), helper.key.as_str()),
+            ("parent", "parent")
+        );
+        let keeping = Link::helper("own", Some("parent"), true);
+        assert_eq!(
+            (keeping.route.as_str(), keeping.key.as_str()),
+            ("parent", "own")
+        );
     }
 
     /// With the switch off the body goes out byte for byte as Rig wrote it.

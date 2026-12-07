@@ -1713,3 +1713,43 @@ async fn rig_pin_a_chatgpt_turn_sends_its_routing_token_back_and_the_next_turn_d
         [None, Some("route-one".to_owned()), None]
     );
 }
+
+/// A helper's turn routes by the session that started it: every request
+/// carries the parent's `session-id`, and the key its link names as the
+/// body's `prompt_cache_key`.
+#[tokio::test]
+async fn rig_pin_a_helpers_chatgpt_requests_route_by_its_parent() {
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let mut turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    turn.chatgpt = crate::providers::chatgpt::Link {
+        route: "parent-session".into(),
+        key: "parent-session".into(),
+    };
+    let model =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+    assert_eq!(*lock(&stub.sessions), ["parent-session", "parent-session"]);
+    for (_, body) in stub.bodies() {
+        assert_eq!(body["prompt_cache_key"], "parent-session", "{body}");
+    }
+
+    // With the helper's own key kept, only the header is the parent's.
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    turn.chatgpt.key = "own-session".into();
+    *turn.history.lock().await = vec![Message::user("Note hi.")];
+    let model =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+    assert_eq!(*lock(&stub.sessions), ["parent-session", "parent-session"]);
+    for (_, body) in stub.bodies() {
+        assert_eq!(body["prompt_cache_key"], "own-session", "{body}");
+    }
+}

@@ -442,6 +442,11 @@ pub trait Driver: Send + Sync {
         true
     }
 
+    /// Routes this session's model requests by `session`, the session that
+    /// started it: a helper's requests reach the prompt cache its parent's
+    /// filled. A driver whose provider routes by nothing ignores it.
+    fn route_with(&self, _session: &str) {}
+
     /// Stops the turn in flight. A driver with no turn running does nothing.
     fn cancel(&self);
 

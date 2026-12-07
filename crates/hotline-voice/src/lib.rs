@@ -534,8 +534,6 @@ pub struct Call {
     events: broadcast::Sender<VoiceEvent>,
     work: mpsc::Sender<Work>,
     pub cancel: CancellationToken,
-    admission: CancellationToken,
-    waiting_for_call: Option<call_room::WaitingForCall>,
     pub speech: CancellationToken,
     pub deliveries: CancellationToken,
     pub utterance_pending: bool,
@@ -667,16 +665,11 @@ impl Call {
     /// What the desk routes a turn on a call with a local front by
     /// ([`routing::route`]). Work is running when the call waits on a turn
     /// of the teammate's ([`Call::answering`], which `work_on_it` and its
-    /// steering set) or has work queued behind another call: what
-    /// [`Calls::stop_work`] ends. `card` is read by the caller before the
+    /// steering set): what [`Calls::stop_work`] ends. `card` is read by the caller before the
     /// person's words could settle it.
     fn route_facts(&self, card: bool) -> routing::Facts {
         routing::Facts {
-            working: self.answering.is_some()
-                || self
-                    .waiting_for_call
-                    .as_ref()
-                    .is_some_and(|wait| !wait.done.is_cancelled()),
+            working: self.answering.is_some(),
             card,
             asked: self.teammate_asked.is_some() && self.teammate_asked == self.last_line,
         }
@@ -756,16 +749,6 @@ impl Call {
             listening: self.listening_while_thinking(),
         }
     }
-    fn withdraw_call_admission(&mut self) -> bool {
-        let waiting = self
-            .waiting_for_call
-            .take()
-            .is_some_and(|wait| !wait.done.is_cancelled());
-        self.admission.cancel();
-        self.admission = self.cancel.child_token();
-        waiting
-    }
-
     pub fn state(&mut self, state: VoiceState, reason: Option<VoiceEndReason>) {
         // Ended is terminal, whoever writes the state.
         if self.state == VoiceState::Ended {
@@ -780,9 +763,6 @@ impl Call {
             } else {
                 "ended"
             });
-            if self.withdraw_call_admission() {
-                self.answering = None;
-            }
         }
         self.state = state;
         self.reason = reason;
@@ -1368,10 +1348,11 @@ impl Calls {
         }
     }
 
-    /// The call to `persona` going on now, as the origin of a turn its
-    /// session takes by itself: a reply it makes is said on the call, after
-    /// the last line the person said there. None before the person has said
-    /// anything, when there is nothing for the reply to follow.
+    /// The live call to `persona` going on now, as the origin of a turn its
+    /// main conversation takes by itself: a reply it makes is said on the
+    /// call, after the last line the person handed it there. It holds from
+    /// the start of the call, before any work: a call is a layer on the main
+    /// conversation, and what that conversation says meanwhile is said on it.
     pub fn on_call(&self, persona: &str) -> Option<Origin> {
         let calls = lock(&self.calls);
         let call = calls.iter().rev().find(|call| {
@@ -1381,7 +1362,7 @@ impl Calls {
         })?;
         Some(Origin {
             call_id: call.id.clone(),
-            seq: call.seq?,
+            seq: call.seq.unwrap_or(0),
             direct: true,
             front: call.front.is_some(),
         })

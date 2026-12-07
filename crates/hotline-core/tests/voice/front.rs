@@ -397,7 +397,7 @@ async fn a_front_that_is_behind_refuses_audio_instead_of_stalling_the_wire() {
 /// it; `remain_silent` asks for no reply; and the call's thread keeps what
 /// the front heard and said, each once.
 #[tokio::test]
-async fn a_front_call_works_on_its_thread_and_says_its_spoken_line() {
+async fn a_front_call_works_in_the_main_conversation_and_says_its_spoken_line() {
     let mut desk = front_desk(true, 64).await;
     let root = desk.root.path().to_path_buf();
     let socket = &mut desk.socket;
@@ -494,7 +494,7 @@ async fn a_front_call_works_on_its_thread_and_says_its_spoken_line() {
     assert_eq!(call_id, "c1");
     assert!(output.contains("Nothing is done yet"), "{output}");
     assert!(
-        output.contains("Work accepted on this call") && !output.contains("Handed to"),
+        output.contains("Work accepted in my main conversation") && !output.contains("Handed to"),
         "a direct call hands over as the teammate: {output}"
     );
     assert!(
@@ -626,15 +626,21 @@ async fn a_front_call_works_on_its_thread_and_says_its_spoken_line() {
     );
 
     let requests = requests.lock().unwrap();
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.to_string().contains("The whole call so far"))
-    );
+    assert!(requests.iter().any(|request| {
+        request
+            .to_string()
+            .contains("[Said on a live call with you")
+    }));
+    // The work is the main conversation's: the person's line, said on this
+    // call, and the reply under it. It used to run on the call's thread.
     let tape = log.load(&hotline_core::log::StreamId::Tape(persona));
+    let users: Vec<_> = tape.iter().filter(|v| v["kind"] == "user").collect();
+    assert_eq!(users.len(), 1, "{tape:?}");
+    assert_eq!(users[0]["text"], words);
     assert!(
-        !tape.iter().any(|v| v["kind"] == "user"),
-        "home thread was interrupted: {tape:?}"
+        users[0]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with(&format!("voice:{call}:1:agent:")))
     );
     let tools: Vec<_> = record.iter().filter(|v| v["kind"] == "tool").collect();
     assert!(tools.iter().any(|v| v["title"] == "work_on_it"));

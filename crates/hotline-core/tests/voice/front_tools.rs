@@ -125,11 +125,14 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
     assert_eq!(desk.log.load(&tape).len(), turns);
 }
 
-/// A front that runs no tools itself (GPT-Live) delegates everything as
-/// `work_on_it`: its own call-thread agent answers, without an intermediate
-/// call-assistant loop or a turn on the home conversation.
+/// A front that runs no tools itself (GPT-Live) delegates everything: the
+/// adapter reports the delegation's text as it came, and the core routes it
+/// exactly as another model's `work_on_it`, into the main conversation as the
+/// person's line said on the call. The reply is said on the call once and is
+/// written to the chat as the conversation's own reply. Changed from pinning
+/// the call-thread clone (ADR 0008, amended 2026-12-07).
 #[tokio::test]
-async fn gpt_live_delegation_uses_the_same_call_thread_work_tool() {
+async fn gpt_live_delegation_reaches_the_main_conversation_through_the_same_route() {
     let mut desk = front_desk_with(true, 64, true).await;
     let root = desk.root.path().to_path_buf();
     let socket = &mut desk.socket;
@@ -183,27 +186,15 @@ async fn gpt_live_delegation_uses_the_same_call_thread_work_tool() {
         declared.contains(&"search_thread".to_string()),
         "{declared:?}"
     );
-    let turns = desk
-        .log
-        .load(&tape)
-        .iter()
-        .filter(|event| event["kind"] == "user" || event["kind"] == "turn")
-        .count();
 
-    let delegate = |call_id: &'static str, words: &'static str| {
-        let events = desk.events.clone();
-        async move {
-            events
-                .send(Ok(RealtimeEvent::ToolCall {
-                    call_id: call_id.into(),
-                    name: "work_on_it".into(),
-                    arguments: json!({ "words": words }).to_string(),
-                }))
-                .await
-                .unwrap();
-        }
-    };
-    delegate("d1", "what did we fix?").await;
+    // The delegation, as the GPT-Live adapter reports it: the model's text.
+    desk.events
+        .send(Ok(RealtimeEvent::Delegated {
+            call_id: "d1".into(),
+            text: json!({ "words": "what did we fix?", "action": "work" }).to_string(),
+        }))
+        .await
+        .unwrap();
     let Asked::ToolResult {
         call_id,
         output,
@@ -213,35 +204,71 @@ async fn gpt_live_delegation_uses_the_same_call_thread_work_tool() {
         panic!("the lookup went unanswered")
     };
     assert_eq!(call_id, "d1");
-    assert!(output.contains("Work accepted"));
+    assert!(
+        output.contains("Work accepted in my main conversation"),
+        "{output}"
+    );
     assert!(!reply);
-    common::until("the clone finishes the lookup on the call thread", || {
+    // The reply is said on the call once, its spoken version only.
+    let said = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(Asked::Say(text)) = desk.asked.recv().await {
+                return text;
+            }
+        }
+    })
+    .await
+    .expect("the main conversation's reply is said on the call");
+    assert_eq!(said, "The checks passed.");
+    common::until("the main conversation's turn ends", || {
         desk.log
-            .load(&hotline_core::log::StreamId::Call(call.clone()))
+            .load(&tape)
             .iter()
-            .any(|event| event["kind"] == "turn")
+            .filter(|event| event["kind"] == "turn")
+            .count()
+            >= 2
     })
     .await;
+    let dm = desk.log.load(&tape);
+    let line = dm
+        .iter()
+        .find(|event| event["kind"] == "user" && event["text"] == "what did we fix?")
+        .expect("the person's line is in the main conversation");
+    assert!(
+        line["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with(&format!("voice:{call}:"))),
+        "marked as said on this call: {line}"
+    );
+    let at = dm.iter().position(|event| event == line).unwrap();
+    let replies: Vec<_> = dm[at..]
+        .iter()
+        .filter(|event| event["kind"] == "agent" && event["text"] == TAGGED_WRITTEN)
+        .collect();
     assert_eq!(
-        desk.log
-            .load(&tape)
-            .iter()
-            .filter(|event| event["kind"] == "user" || event["kind"] == "turn")
-            .count(),
-        turns,
-        "GPT-Live never prompts the home agent"
+        replies.len(),
+        1,
+        "the written table reaches chat once: {dm:?}"
+    );
+    assert!(replies[0].get("from").is_none(), "{:?}", replies[0]);
+    assert_eq!(
+        replies[0]["spoken"], "The checks passed.",
+        "kept as what was said"
     );
     assert!(
-        desk.log
-            .load(&tape)
+        !desk
+            .log
+            .load(&hotline_core::log::StreamId::Call(call.clone()))
             .iter()
-            .any(|event| is_call_post(event) && event["text"] == TAGGED_WRITTEN),
-        "the written table reaches chat"
+            .any(|event| event["kind"] == "turn"),
+        "no agent works on the call's own thread"
     );
 }
 
-/// A call with three exchanges and one hand-off leaves the hand-off's turn
-/// and one summary in the DM, and none of the front's own turns.
+/// A call with three exchanges and one hand-off leaves the hand-off as the
+/// person's line said on the call with its reply, and one summary, in the
+/// DM, and none of the front's own turns. Changed: the hand-off used to run
+/// on the call's thread and never enter the DM (ADR 0008, amended 2026-12-07).
 #[tokio::test]
 async fn a_front_call_posts_one_summary_to_the_dm_and_not_its_turns() {
     let mut desk = front_desk(true, 64).await;
@@ -317,7 +344,7 @@ async fn a_front_call_posts_one_summary_to_the_dm_and_not_its_turns() {
     let tape = hotline_core::log::StreamId::Tape(persona.clone());
     common::until("the teammate's turn ends", || {
         desk.log
-            .load(&hotline_core::log::StreamId::Call(call.clone()))
+            .load(&tape)
             .iter()
             .any(|event| event["kind"] == "turn")
     })
@@ -338,10 +365,13 @@ async fn a_front_call_posts_one_summary_to_the_dm_and_not_its_turns() {
     .await;
     let dm = desk.log.load(&tape);
     let users: Vec<&Value> = dm.iter().filter(|v| v["kind"] == "user").collect();
-    assert!(
-        users.is_empty(),
-        "call work never enters the home thread: {dm:?}"
+    assert_eq!(
+        users.len(),
+        1,
+        "only the hand-off enters the main conversation: {dm:?}"
     );
+    assert_eq!(users[0]["text"], handoff);
+    assert!(users[0]["id"].as_str().unwrap().starts_with("voice:"));
     let summaries: Vec<&Value> = dm.iter().filter(|v| is_call_post(v)).collect();
     assert_eq!(summaries.len(), 1, "{dm:?}");
     let text = summaries[0]["text"].as_str().unwrap();

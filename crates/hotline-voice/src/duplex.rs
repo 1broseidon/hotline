@@ -6,7 +6,7 @@
 //! a gap is visible and nothing is queued without a bound.
 
 use super::front::{self, FRONT_LINE_PREFIX};
-use super::front_prompt::{self, Behind, Line, Speaker as LineSpeaker, Start};
+use super::front_prompt::{self, Behind, Start};
 use super::front_tools::FrontTools;
 use super::heard::{Playback, Stop};
 use super::realtime::{
@@ -124,9 +124,10 @@ impl Calls {
             .unwrap_or(false)
     }
 
-    /// What the front is told before the call: on a call to a teammate, its
-    /// name, the open chapter's handoff note and the latest lines of its DM
-    /// said in words; on a desk call, only how to behave.
+    /// What the front is told for the whole call: on a call to a teammate,
+    /// who it is and the tools it holds; on a desk call, only how to behave.
+    /// The teammate's main conversation is not here: it changes while the
+    /// call is up, so it rides the context ([`Calls::front_context`]).
     fn front_instructions(&self, persona: Option<&Persona>, tools: &[front::Tool]) -> String {
         let settings = hotline_room::room::settings(&self.log);
         let person = settings
@@ -149,37 +150,12 @@ impl Calls {
                 super::dispatcher::untrusted(&serde_json::json!(roster))
             );
         };
-        let tape = self.log.load(&StreamId::Tape(persona.id.clone()));
-        let handoff = tape
-            .iter()
-            .rev()
-            .filter(|event| event["kind"] == "chapter")
-            .find_map(|event| event["note"].as_str());
-        let recent: Vec<Line> = tape
-            .iter()
-            .filter_map(|event| {
-                let speaker = match event["kind"].as_str()? {
-                    "user" => LineSpeaker::Person,
-                    "agent" => LineSpeaker::Teammate,
-                    _ => return None,
-                };
-                Some(Line {
-                    speaker,
-                    text: event["text"].as_str()?,
-                })
-            })
-            .collect();
         front_prompt::instructions(
             &Behind::Teammate {
                 public_name: &persona.name,
                 voice: &persona.goal,
             },
-            &Start {
-                person,
-                handoff,
-                recent: &recent,
-                tools,
-            },
+            &Start { person, tools },
         )
     }
 
@@ -421,6 +397,12 @@ impl Calls {
             .map(|tools| tools.definitions())
             .unwrap_or_default();
         let mut instructions = self.front_instructions(persona.as_ref(), &desk_definitions);
+        // A model with no tools of its own reaches the same routes by
+        // delegating: the core tells it how, never its adapter.
+        if realtime.delegates() {
+            instructions.push_str("\n\n");
+            instructions.push_str(&front::delegation_rules());
+        }
         if desk_definitions.iter().any(|tool| tool.name == "send") {
             instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to work_on_it and to not mentioning handoffs: never send named work through work_on_it. A question, a note or a check for a teammate is not work and is not sent from the call: use work_on_it with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
         }
@@ -658,6 +640,15 @@ impl Calls {
                 event = events.recv() => event,
             };
             let event = match event {
+                // A delegation is the work route's tool call by another way.
+                Some(Ok(RealtimeEvent::Delegated { call_id, text })) => {
+                    let (name, arguments) = front::delegated(&text);
+                    RealtimeEvent::ToolCall {
+                        call_id,
+                        name,
+                        arguments,
+                    }
+                }
                 Some(Ok(event)) => event,
                 failure => {
                     match failure {
@@ -840,7 +831,7 @@ impl Calls {
                     name,
                     arguments,
                 } => {
-                    if name == crate::realtime::WORK_ON_IT {
+                    if name == front::WORK_ON_IT {
                         // A tool can beat asynchronous transcription. Admission
                         // needs caller words, not the model's proposed completion.
                         if front::stops_work(&arguments) {
@@ -868,6 +859,8 @@ impl Calls {
                     }
                     Ok(())
                 }
+                // Read as a tool call where it arrived, above.
+                RealtimeEvent::Delegated { .. } => Ok(()),
                 RealtimeEvent::Refused { code } => {
                     eprintln!("[voice] the front refused a request: {code:?}");
                     Ok(())
@@ -964,9 +957,7 @@ struct Kept {
 
 /// Admit or stop work and answer the provider without waiting for a model turn.
 async fn work(bridge: &mut front::Front, input: &RealtimeInput, call_id: &str, arguments: &str) {
-    let (output, reply) = bridge
-        .tool_call(crate::realtime::WORK_ON_IT, arguments)
-        .await;
+    let (output, reply) = bridge.tool_call(front::WORK_ON_IT, arguments).await;
     let _ = input.tool_result(call_id, &output, reply).await;
 }
 

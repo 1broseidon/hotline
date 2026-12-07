@@ -3,6 +3,7 @@
 //! alarm, not a runtime filter or a guarantee about future model replies.
 
 use super::*;
+use crate::front::WORK_ON_IT;
 use crate::front_prompt::{Behind, Start, instructions};
 use crate::speech::Endpoint;
 use std::collections::HashSet;
@@ -102,7 +103,7 @@ async fn deck(model: &dyn Realtime, voice: &str) {
         description: "Look up the current call work, test results and recent conversation.".into(),
         parameters: serde_json::json!({"type":"object", "properties":{}}),
     });
-    let base = instructions(
+    let mut base = instructions(
         &Behind::Teammate {
             public_name: "Ada",
             voice: "Warm, brisk and precise.",
@@ -112,6 +113,10 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             ..Start::default()
         },
     );
+    if model.delegates() {
+        base.push_str("\n\n");
+        base.push_str(&crate::front::delegation_rules());
+    }
     let mut session = model
         .open(RealtimeConfig {
             instructions: base.clone(),
@@ -152,7 +157,14 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             let mut said = String::new();
             let mut work = false;
             loop {
-                match session.events.recv().await.expect("live call ended").expect("live provider failed") {
+                let event = match session.events.recv().await.expect("live call ended").expect("live provider failed") {
+                    RealtimeEvent::Delegated { call_id, text } => {
+                        let (name, arguments) = crate::front::delegated(&text);
+                        RealtimeEvent::ToolCall { call_id, name, arguments }
+                    }
+                    event => event,
+                };
+                match event {
                     RealtimeEvent::Heard(_) => heard = true,
                     RealtimeEvent::Saying(piece) if heard => said.push_str(&piece),
                     RealtimeEvent::ToolCall { call_id, name, .. } => {

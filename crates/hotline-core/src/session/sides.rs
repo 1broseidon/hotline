@@ -740,21 +740,6 @@ impl Sides {
         Ok(Place::Granted)
     }
 
-    /// Other call starts and input share `waking`. An idle holder can be
-    /// parked by `reserve`; a busy or ending one keeps its place until then.
-    fn busy_call(&self, persona: &str, requested: &ThreadId) -> Option<String> {
-        lock(&self.inner)
-            .live
-            .values()
-            .find(|side| {
-                side.persona_id == persona
-                    && side.thread.kind == ThreadKind::Call
-                    && side.thread != *requested
-                    && (side.closed.is_set() || side.working())
-            })
-            .map(|side| side.call_slot_name())
-    }
-
     /// Whether a thread could be opened for this teammate now: a place is free,
     /// or one is held by a thread that is not mid-turn and can be parked. A
     /// handoff waits in its queue until this is true, rather than being

@@ -70,6 +70,20 @@ impl Calls {
         .unwrap_or_else(|_| spoken::CONTRACT.into())
     }
 
+    /// What a line from a live call tells the main conversation's agent,
+    /// after the person's words and never on the line the person reads: the
+    /// voice on the call already acknowledged the request, so the reply goes
+    /// straight to the work or the answer, in the spoken contract.
+    pub(crate) fn live_work_instruction(&self, id: &str) -> String {
+        let recent = self
+            .change(id, |call| Ok(call.conversation.instruction(false)))
+            .unwrap_or_default();
+        format!(
+            "[Said on a live call with you; the person may hang up while you work, and you keep going either way. Your reply is said on the call while it is up and stays in this chat. The call's transcript is thread call:{id}: read it with read_thread when these words point at something said on the call.]\n{}\n{recent}",
+            spoken::ACKNOWLEDGED_CONTRACT
+        )
+    }
+
     fn narration_instruction(&self, id: Option<&str>, written: &str) -> String {
         id.and_then(|id| {
             self.change(id, |call| {

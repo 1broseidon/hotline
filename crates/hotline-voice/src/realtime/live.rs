@@ -9,8 +9,9 @@
 //! else rides the sideband: the model's speech as 24 kHz PCM, what each side
 //! said, and the model's hand-offs. GPT-Live has no session tools: it hands
 //! every request to the client as a `delegation`, which this adapter reports
-//! as the `work_on_it` call the bridge already answers, and the caller
-//! runs any desk-side tools for it ([`Realtime::delegates`]). The sign-in
+//! as [`RealtimeEvent::Delegated`] with the model's text, untouched: the core
+//! tells the model how to delegate and routes what it hands over exactly as
+//! another model's tool call ([`Realtime::delegates`]). The sign-in
 //! cannot use a `responses` backend: the service refuses its validation
 //! connection (HTTP 401). A line for the person
 //! goes in on the `speakable` channel and is said as given, so it can never be
@@ -27,7 +28,6 @@
 
 use super::socket::Carry;
 use super::{Command, Realtime, RealtimeConfig, RealtimeEvent, RealtimeInput, RealtimeSession};
-use crate::realtime::WORK_ON_IT;
 use crate::speech::{SpeechError, SpeechId};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -237,7 +237,6 @@ impl GptLive {
             return Err(self.unreachable());
         };
         let instructions = carry.instructions(&config.instructions);
-        let instructions = self::instructions(&instructions);
         // A server that fails or cannot be reached is asked again, as Codex
         // does; a refused login or plan will not change.
         let mut wait = REJOIN_WAIT;
@@ -392,21 +391,6 @@ fn session_settings(instructions: &str, voice: &str) -> Value {
     })
 }
 
-/// The front's instructions, with how this model reaches its tools: GPT-Live
-/// delegates rather than calling them, and the answer comes back to say.
-fn instructions(base: &str) -> String {
-    format!(
-        "{base}\n\nUse the protocol's client delegation to invoke work_on_it. \
-         This is your own action: never describe sending or handing work to someone else. \
-         It starts immediately; keep listening while your work runs. For state, code or results, \
-         use this same action for a fresh lookup by your call-thread tools; never answer from \
-         memory. Briefly name the lookup while it runs. Its result comes back for you to say. Put a JSON object in the delegation text: \
-         {{\"words\":\"the task or correction in the person's words\",\"action\":\"work\"}}. \
-         To drop running work use action \"stop\" with the person's words. \
-         Send only this object, without a code fence."
-    )
-}
-
 /// The call's id out of the `Location` the call was created at: the last
 /// segment that is an `rtc_` id or a UUID.
 fn call_id(location: &str) -> Option<String> {
@@ -515,15 +499,9 @@ impl Heard {
                     .filter(|part| part["type"] == "input_text")
                     .filter_map(|part| part["text"].as_str())
                     .collect();
-                let words = words.join(" ");
-                let arguments = serde_json::from_str::<Value>(&words)
-                    .ok()
-                    .filter(|value| value["words"].is_string())
-                    .unwrap_or_else(|| json!({"words": words}));
-                vec![RealtimeEvent::ToolCall {
+                vec![RealtimeEvent::Delegated {
                     call_id: text(&item["id"])?,
-                    name: WORK_ON_IT.into(),
-                    arguments: arguments.to_string(),
+                    text: words.join(" "),
                 }]
             }
             "error" => {
@@ -971,7 +949,7 @@ impl Driver {
             Command::Instructions(text) => {
                 self.config.instructions = text;
                 let update = json!({"type":"session.update", "session": {
-                    "instructions": instructions(&self.config.instructions)
+                    "instructions": self.config.instructions
                 }});
                 self.send(sideband, update).await
             }

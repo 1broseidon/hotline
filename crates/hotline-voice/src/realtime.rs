@@ -8,6 +8,42 @@
 //! before the provider's time limit and reconnects a dropped one, carrying the
 //! conversation's transcript across, so the caller sees one session for the
 //! whole call. Dropping every [`RealtimeInput`] closes it.
+//!
+//! # The adapter contract
+//!
+//! A live call is a layer on the teammate's main conversation, and any live
+//! model can sit in front of it. Everything about the front's tools (their
+//! names, descriptions, routes and what the model is told back) is defined
+//! once above this trait, in `front.rs`. An adapter never defines,
+//! special-cases or reinterprets a tool: it translates the neutral list and
+//! the calls and results to and from its wire, and nothing more. What an
+//! adapter must carry, and what the core does when a provider lacks it:
+//!
+//! - **Declare tools**: [`RealtimeConfig::tools`], sent as the provider's
+//!   function list. A provider with no tools of its own says so with
+//!   [`Realtime::delegates`]: the core then appends the delegation rules to
+//!   the instructions, and the adapter reports each delegation as
+//!   [`RealtimeEvent::Delegated`] with the model's text, which the core reads
+//!   as a call to the work route (GPT-Live).
+//! - **Deliver a tool call**: [`RealtimeEvent::ToolCall`] with the name and
+//!   JSON arguments as the model sent them.
+//! - **Take a tool result**: [`Command::ToolResult`], answering the call or
+//!   delegation by its id; `reply` asks the model to speak after it.
+//! - **Take a mid-session context update**: [`Command::Instructions`]
+//!   replaces the standing prompt without starting a reply. The core sends it
+//!   on every change of the main chat or the call, and opens any renewed or
+//!   reconnected session with the latest. A provider that ignores it still
+//!   gets the context at the next renewal.
+//! - **Take a say-this line**: [`Command::Say`], said as given. A provider
+//!   with no speech channel takes it as a user turn prefixed [`SAY_THIS`].
+//! - **Report the caller's speech**: [`RealtimeEvent::SpeechStarted`] when the
+//!   caller starts and [`RealtimeEvent::Heard`] (empty when no words came)
+//!   when their turn ends. Without them work waits for no transcript and
+//!   barge-in is not cut, so a provider must have them.
+//!
+//! The contract is pinned by `tests/call_threads/call_layer.rs`, which runs
+//! one scripted call against a fake adapter that implements only this, both
+//! with tools and delegating: a new provider passes that test.
 
 mod diagnostics;
 pub mod live;
@@ -19,10 +55,6 @@ pub use socket::RealtimeSocket;
 /// How a model that takes text turns is asked to say a line as given. GPT-Live
 /// has a channel for speech and is handed the line alone.
 pub const SAY_THIS: &str = "Say exactly this to the person, word for word, and add nothing: ";
-
-/// The front's own work tool on the call thread. GPT-Live
-/// has no session tools, and reports each of its hand-offs under this name.
-pub const WORK_ON_IT: &str = "work_on_it";
 
 use super::speech::{SpeechError, SpeechId};
 use async_trait::async_trait;
@@ -74,6 +106,10 @@ pub enum RealtimeEvent {
         name: String,
         arguments: String,
     },
+    /// A model with no tools of its own ([`Realtime::delegates`]) handed
+    /// something over in `text`; answer with [`RealtimeInput::tool_result`]
+    /// under `call_id`. The core reads it as a call to the front's work route.
+    Delegated { call_id: String, text: String },
     /// One reply is finished: all of its audio has arrived.
     ResponseDone,
     /// The provider refused one request and kept the session as it was. The
@@ -243,8 +279,8 @@ pub trait Realtime: Send + Sync {
     /// Subscription sessions do not incur an additional metered charge.
     fn is_subscription(&self) -> bool;
     /// Whether the model calls no session tools of its own and hands every
-    /// request over as `work_on_it`, for the caller to answer with its
-    /// tools or pass on.
+    /// request over as [`RealtimeEvent::Delegated`], for the core to route
+    /// as the front's work tool.
     fn delegates(&self) -> bool {
         false
     }

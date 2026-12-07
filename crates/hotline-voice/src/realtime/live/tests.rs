@@ -52,6 +52,8 @@ fn a_line_to_say_goes_in_pieces_the_sideband_takes() {
     assert_eq!(context_pieces("Hi."), ["Hi."]);
 }
 
+/// The adapter reports a delegation with the model's text, untouched; which
+/// tool it stands for is the core's ([`crate::front::delegated`]).
 #[test]
 fn a_delegation_invokes_work_in_the_persons_words() {
     let mut heard = Heard::default();
@@ -64,11 +66,17 @@ fn a_delegation_invokes_work_in_the_persons_words() {
         .unwrap();
     assert_eq!(
         events,
-        [RealtimeEvent::ToolCall {
+        [RealtimeEvent::Delegated {
             call_id: "item_1".into(),
-            name: WORK_ON_IT.into(),
-            arguments: json!({"words": "check whether the build passed"}).to_string(),
+            text: "check whether the build passed".into(),
         }]
+    );
+    assert_eq!(
+        crate::front::delegated("check whether the build passed"),
+        (
+            crate::front::WORK_ON_IT.to_string(),
+            json!({"words": "check whether the build passed"}).to_string()
+        )
     );
     // A delegation to the server's own backend is not the desk's to answer.
     let server = json!({"type": "delegation.created", "item": {"id": "x", "target": "responses", "content": []}});
@@ -85,11 +93,17 @@ fn a_delegation_can_stop_work_through_the_same_tool() {
     })).unwrap();
     assert_eq!(
         events,
-        [RealtimeEvent::ToolCall {
+        [RealtimeEvent::Delegated {
             call_id: "stop".into(),
-            name: WORK_ON_IT.into(),
-            arguments: arguments.to_string()
+            text: arguments.to_string()
         }]
+    );
+    assert_eq!(
+        crate::front::route(
+            &crate::front::delegated(&arguments.to_string()).0,
+            &arguments.to_string()
+        ),
+        Ok(crate::front::Route::Stop("Never mind, drop it.".into()))
     );
 }
 
@@ -268,11 +282,10 @@ async fn a_live_call_says_a_line_hands_over_what_it_hears_and_says_the_answer() 
             match event.unwrap() {
                 RealtimeEvent::Saying(piece) => saying.push_str(&piece),
                 RealtimeEvent::Audio(pcm) => audio += pcm.len(),
-                RealtimeEvent::ToolCall {
-                    call_id,
-                    name,
-                    arguments,
-                } => handed = Some((call_id, name, arguments)),
+                RealtimeEvent::Delegated { call_id, text } => {
+                    let (name, arguments) = crate::front::delegated(&text);
+                    handed = Some((call_id, name, arguments));
+                }
                 _ => {}
             }
         }
@@ -284,7 +297,7 @@ async fn a_live_call_says_a_line_hands_over_what_it_hears_and_says_the_answer() 
         "a second of speech came back: {audio} bytes"
     );
     let (call_id, name, arguments) = handed.expect("the ask was handed over");
-    assert_eq!(name, WORK_ON_IT);
+    assert_eq!(name, crate::front::WORK_ON_IT);
     assert!(arguments.contains("laptop"), "{arguments}");
 
     // What the desk found for the delegation is said.

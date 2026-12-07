@@ -34,10 +34,10 @@ mod units;
 
 pub(crate) use speculate::Speculated;
 
+use super::front::WORK_ON_IT;
 use super::front::{self, Handoff, REMAIN_SILENT, Speaks};
 use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
-use super::realtime::WORK_ON_IT;
 use super::record::Speaker;
 use super::routing::Route;
 use super::{Calls, Reply, lock};

@@ -1,6 +1,7 @@
 //! What a call hears: typed words, utterances and audio, checked before any of
 //! it is paid for.
 
+use super::call_room::Told;
 use super::ledger::{self, Kind};
 use super::listen::Final;
 use super::settings::VoiceSettings;
@@ -19,7 +20,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// What a stop answers when nothing was running on the call.
-pub(crate) const NOTHING_STOPPED: &str = "There's nothing running on this call to stop, so nothing was stopped. Tell the person there was nothing to stop.";
+pub(crate) const NOTHING_STOPPED: &str = "There's nothing running in my main conversation to stop, so nothing was stopped. Tell the person there was nothing to stop.";
 
 impl Calls {
     pub fn input_state(&self, id: &str, speaking: bool) -> Result<(), String> {
@@ -94,15 +95,19 @@ impl Calls {
         }
     }
 
-    /// Acknowledge work only once it has been admitted or explicitly queued.
-    /// Startup and model execution run on the occupant's own task.
+    /// The front's work route: on a call to a teammate, the person's words
+    /// go into the teammate's main conversation as their line said on this
+    /// call ([`CallRoom::tell_teammate`](super::call_room::CallRoom::tell_teammate)),
+    /// and the call thinks until that turn ends. Its replies are said here
+    /// through [`Calls::delivery`] while the call is up; the turn keeps
+    /// running after it. On a desk call the words go to the call assistant.
     pub(crate) async fn work_on_it(
         &self,
         id: &str,
         seq: u32,
         words: &str,
         capability: Option<&hotline_tools::capability::CapabilityLease>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Told, String> {
         if words.trim().is_empty() || words.chars().count() > 8_000 {
             return Err("Work needs between 1 and 8,000 characters.".into());
         }
@@ -119,25 +124,22 @@ impl Calls {
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
-            if let Some(wait) = &call.waiting_for_call
-                && !wait.done.is_cancelled()
-            {
-                return Err(format!("This call already has work queued behind {}. The caller's words stay on this call.", wait.holder));
-            }
-            let target = call.target.clone().zip(call.thread.clone());
+            let target = call.target.clone();
             if target.is_some() {
-                capability.ok_or("This call has no teammate lease.")?.check()?;
+                capability
+                    .ok_or("This call has no teammate lease.")?
+                    .check()?;
                 call.seq = Some(seq);
                 call.begin_answer(seq);
                 call.words = words.into();
                 call.activity = Instant::now();
                 call.state(VoiceState::Thinking, None);
             }
-            Ok(target.map(|(persona, thread)| (persona, thread, call.admission.clone())))
+            Ok(target)
         })?;
-        let Some((persona, thread, cancel)) = target else {
+        let Some(persona) = target else {
             self.queue_text(id, seq, words, TranscriptSource::Front, None)?;
-            return Ok(None);
+            return Ok(Told::Started);
         };
         let origin = super::Origin {
             call_id: id.into(),
@@ -145,24 +147,10 @@ impl Calls {
             direct: true,
             front: true,
         };
-        let capability = capability.ok_or("This call has no teammate lease.")?;
-        let result = match self
+        let result = self
             .room
-            .live_work(&persona, &thread, words, &origin, &cancel, capability)
-            .await
-        {
-            Ok(Some(wait)) => {
-                let holder = wait.holder.clone();
-                self.change(id, |call| {
-                    if cancel.is_cancelled() {
-                        return Err("The call stopped waiting for work.".into());
-                    }
-                    call.waiting_for_call = Some(wait);
-                    Ok(Some(holder))
-                })
-            }
-            other => other.map(|_| None),
-        };
+            .tell_teammate(&persona, words, &origin, &self.live_work_instruction(id))
+            .await;
         if result.is_err() {
             let _ = self.change(id, |call| {
                 if call.answering == Some(seq) {
@@ -177,25 +165,20 @@ impl Calls {
         result
     }
 
-    /// Stops the call's work. What it answers says whether anything was
-    /// running ([`super::Call::route_facts`]): a stop answered as done when
-    /// nothing ran was said as "I've stopped." on the voice bench. The
-    /// teammate's work is cancelled either way.
+    /// Stops the main conversation's turn, as the person's Stop does. What it
+    /// answers says whether anything was running: a stop answered as done
+    /// when nothing ran was said as "I've stopped." on the voice bench.
     pub(crate) async fn stop_work(&self, id: &str) -> Result<String, String> {
-        let (persona, thread, unfinished, running, waiting) = self.change(id, |call| {
+        let (persona, unfinished) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
-            let running = call.route_facts(false).working;
             Ok((
                 call.target.clone().ok_or("Choose a teammate first.")?,
-                call.thread.clone().ok_or("The call has no thread.")?,
                 call.words.clone(),
-                running,
-                call.withdraw_call_admission(),
             ))
         })?;
-        self.room.cancel_work(&persona, &thread, waiting).await?;
+        let running = self.room.stop_teammate(&persona).await?;
         self.change(id, |call| {
             call.answering = None;
             call.state(call.resting(), None);

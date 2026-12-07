@@ -1138,7 +1138,10 @@ impl TeammateTools {
     /// revokes every run it started. `route` is the session id the runs'
     /// model requests route by: the session that starts them
     /// ([`crate::driver::Driver::route_with`]).
-    pub(crate) fn delegate(&self, route: Option<String>) -> Option<Arc<dyn Delegate>> {
+    pub(crate) fn delegate(
+        &self,
+        route: Option<crate::driver::ParentRoute>,
+    ) -> Option<Arc<dyn Delegate>> {
         self.offers_subagents().then(|| {
             Arc::new(Subagents {
                 room: self.room.clone(),

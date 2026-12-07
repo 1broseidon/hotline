@@ -298,10 +298,9 @@ pub(crate) struct RunSpec {
     /// The authority of the session that asked. The run's own is a child of
     /// it, never wider.
     pub capability: CapabilityLease,
-    /// The session id the run's model requests route by: the asking
-    /// session's ([`crate::driver::Driver::route_with`]). None routes by
-    /// the run's own.
-    pub route: Option<String>,
+    /// The session the run's model requests route by: the asking session's
+    /// ([`crate::driver::Driver::route_with`]). None routes by the run's own.
+    pub route: Option<crate::driver::ParentRoute>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1079,8 +1078,8 @@ pub(crate) struct Subagents {
     pub(crate) room: Weak<Room>,
     pub(crate) persona_id: String,
     pub(crate) capability: Option<CapabilityLease>,
-    /// The session id the runs' model requests route by.
-    pub(crate) route: Option<String>,
+    /// The session the runs' model requests route by.
+    pub(crate) route: Option<crate::driver::ParentRoute>,
 }
 
 impl Delegate for Subagents {

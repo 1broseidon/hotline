@@ -311,8 +311,8 @@ impl Driver for Scripted {
             .unwrap_or(crate::driver::ToolsSeen::IN_PROCESS)
     }
 
-    fn route_with(&self, session: &str) {
-        lock(&self.routes).push(session.to_string());
+    fn route_with(&self, parent: &crate::driver::ParentRoute) {
+        lock(&self.routes).push(parent.session.clone());
     }
 
     async fn start(&self, _persona: &Persona) -> Result<DriverInfo, String> {

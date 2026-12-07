@@ -268,6 +268,18 @@ impl ToolsSeen {
     }
 }
 
+/// The session that started a helper, as far as the helper's model requests
+/// may follow it ([`Driver::route_with`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParentRoute {
+    /// The `session-id` the parent's ChatGPT requests carry.
+    pub session: String,
+    /// The ChatGPT sign-in they go on: its login directory. A helper whose
+    /// model resolves to another sign-in, or to another provider, routes by
+    /// its own session: the parent's key is never sent on another account.
+    pub credential: std::path::PathBuf,
+}
+
 /// One agent, driven.
 #[async_trait]
 pub trait Driver: Send + Sync {
@@ -442,10 +454,11 @@ pub trait Driver: Send + Sync {
         true
     }
 
-    /// Routes this session's model requests by `session`, the session that
+    /// Routes this session's model requests by `parent`, the session that
     /// started it: a helper's requests reach the prompt cache its parent's
-    /// filled. A driver whose provider routes by nothing ignores it.
-    fn route_with(&self, _session: &str) {}
+    /// filled, when the helper's model is on the parent's own ChatGPT
+    /// sign-in. A driver whose provider routes by nothing ignores it.
+    fn route_with(&self, _parent: &ParentRoute) {}
 
     /// Stops the turn in flight. A driver with no turn running does nothing.
     fn cancel(&self);

@@ -88,7 +88,10 @@ async fn a_run_routes_by_the_session_that_asked() {
     let outcome = room
         .run(
             RunSpec {
-                route: Some("parent-session".to_string()),
+                route: Some(crate::driver::ParentRoute {
+                    session: "parent-session".to_string(),
+                    credential: "logins/one".into(),
+                }),
                 ..spec(&room, "r1", "Find out why the crane stopped.")
             },
             CancellationToken::new(),

@@ -1755,6 +1755,72 @@ async fn rig_pin_a_helpers_chatgpt_requests_route_by_its_parent() {
     }
 }
 
+/// A helper routes by its parent only when both resolve to the same ChatGPT
+/// sign-in: on another account, or another provider, it routes by its own
+/// session, and the parent's key goes nowhere else.
+#[test]
+fn rig_pin_a_helper_follows_its_parent_only_on_the_same_chatgpt_sign_in() {
+    let parent = crate::driver::ParentRoute {
+        session: "parent-session".into(),
+        credential: "logins/one".into(),
+    };
+    let link = |credential: Option<&str>| {
+        super::super::chatgpt_link(
+            "own-session",
+            Some(&parent),
+            credential.map(Path::new),
+            Arc::default(),
+        )
+    };
+    let same = link(Some("logins/one"));
+    assert_eq!(
+        (same.route.as_str(), same.key.as_str()),
+        ("parent-session", "parent-session")
+    );
+    for (case, credential) in [
+        ("another account", Some("logins/two")),
+        ("another provider", None),
+    ] {
+        let own = link(credential);
+        assert_eq!(
+            (own.route.as_str(), own.key.as_str()),
+            ("own-session", "own-session"),
+            "{case}"
+        );
+    }
+    let alone = super::super::chatgpt_link(
+        "own-session",
+        None,
+        Some(Path::new("logins/one")),
+        Arc::default(),
+    );
+    assert_eq!(alone.route, "own-session");
+}
+
+/// The ChatGPT key a turn's link names is a ChatGPT request's alone: a turn
+/// on any other provider sends its session's own cache key, whatever the
+/// link says.
+#[test]
+fn rig_pin_the_chatgpt_route_key_goes_to_chatgpt_alone() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (provider, model, key) in [
+        ("openai-codex", "openai-codex/gpt-test", "parent-session"),
+        ("anthropic", "anthropic/claude-test", "conversation-pin"),
+        ("openai", "openai/gpt-test", "conversation-pin"),
+    ] {
+        let mut turn = turn_on(
+            api_key(provider),
+            model,
+            vec![Message::user("Hi.")],
+            scratch.path(),
+        );
+        turn.chatgpt.route = "parent-session".into();
+        turn.chatgpt.key = "parent-session".into();
+        let settings = turn.settings(None).unwrap();
+        assert_eq!(settings.cache_key.as_deref(), Some(key), "{model}");
+    }
+}
+
 // ---- ChatGPT over its WebSocket -------------------------------------------
 
 use crate::providers::chatgpt::socket::tests::{Reply, WsStub, nowhere, reply};

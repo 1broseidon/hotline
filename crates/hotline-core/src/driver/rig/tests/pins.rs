@@ -174,6 +174,7 @@ fn turn_on(
         asked: true,
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
+        rounds: None,
     }
 }
 
@@ -362,6 +363,55 @@ async fn rig_pin_claude_cache_tokens_are_counted_once_in_the_record_and_the_budg
     assert!(
         (charged - expected).abs() < 1e-12,
         "{charged} is not {expected}"
+    );
+}
+
+/// Each round that finished writes its own tokens to the rounds log, one line
+/// each under the turn's id, and the lines of a turn add up to the turn's
+/// record: which round of a long turn missed the cache is not in the sum.
+#[tokio::test]
+async fn rig_pin_each_finished_round_writes_its_own_tokens() {
+    let scratch = tempfile::tempdir().unwrap();
+    let stub = Stub::serve(claude_two_rounds()).await;
+    let mut turn = turn_on(
+        api_key("anthropic"),
+        "anthropic/claude-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    let path = scratch.path().join("logs").join("rounds.jsonl");
+    turn.rounds = Some(Arc::new(super::super::rounds::Log::new(
+        path.clone(),
+        "ada",
+    )));
+    let (result, updates) = run_on(&claude_at(&stub.url, Reuse::Rounds), &turn).await;
+    result.unwrap();
+    let record = recorded(&updates).unwrap();
+    let lines: Vec<Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["turn"], lines[1]["turn"]);
+    assert_eq!(
+        (&lines[0]["round"], &lines[1]["round"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(lines[0]["conversation"], "conversation-pin");
+    assert_eq!(lines[0]["model"], "anthropic/claude-test");
+    let sum = |field: &str| {
+        lines
+            .iter()
+            .map(|line| line[field].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!(Some(sum("input")), record.input_tokens);
+    assert_eq!(Some(sum("output")), record.output_tokens);
+    assert_eq!(Some(sum("cached")), record.cache_read_tokens);
+    assert_eq!(
+        (&lines[0]["cached"], &lines[1]["cached"]),
+        (&json!(0), &json!(9_702))
     );
 }
 

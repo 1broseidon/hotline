@@ -9,6 +9,7 @@ mod granted;
 mod history;
 mod images;
 mod recovery;
+pub(crate) mod rounds;
 mod strict;
 mod tool_output;
 mod turn;
@@ -267,6 +268,9 @@ pub struct InProcess {
     /// Commands this session's turns left running when they replied. They
     /// die with the driver, and with [`Driver::invalidate`].
     processes: Arc<crate::session::jobs::Processes>,
+    /// Where each finished round's tokens are written; none in a test that
+    /// builds a driver of its own.
+    rounds: Option<Arc<rounds::Log>>,
 }
 
 impl InProcess {
@@ -307,7 +311,14 @@ impl InProcess {
             capability: None,
             mcp_vault: None,
             processes: crate::session::jobs::Processes::new(output_dir),
+            rounds: None,
         }
+    }
+
+    /// Each finished round's tokens written to `log` ([`rounds`]).
+    pub(crate) fn with_rounds(mut self, log: rounds::Log) -> Self {
+        self.rounds = Some(Arc::new(log));
+        self
     }
 
     /// The MCP servers this teammate may use, selected before the driver
@@ -761,6 +772,7 @@ impl InProcess {
             asked,
             returns: self.teammate.returns(),
             ownership: self.teammate.ownership(),
+            rounds: self.rounds.clone(),
         };
         let history_origin = self.history_origin.clone();
         let unconsumed = self.unconsumed.clone();
@@ -863,6 +875,8 @@ struct Turn {
     /// ([`crate::session::returns`]); none for a run's turn.
     returns: Option<crate::session::returns::Note>,
     ownership: crate::session::ownership::Track,
+    /// Where each round that finishes writes what it used ([`rounds`]).
+    rounds: Option<Arc<rounds::Log>>,
 }
 
 impl Turn {

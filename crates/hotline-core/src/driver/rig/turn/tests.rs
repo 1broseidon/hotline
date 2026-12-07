@@ -126,6 +126,7 @@ fn fixture() -> (Turn, Template) {
         asked: true,
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
+        rounds: None,
     };
     let template = Template {
         tools: Vec::new(),

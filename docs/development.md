@@ -637,7 +637,7 @@ desk still on a beta is moved to it from either track.
 ### The first dry run
 
 Nothing above has run on GitHub's runners. Before the first beta is tagged,
-run the workflow by hand on the pushed branch (**Actions → desktop-release →
+run the workflow by hand on the pushed branch (**Actions → Release →
 Run workflow**), twice: once with **version** `0.49.0-beta.1`, and once with
 it empty. A hand run publishes nothing and moves neither manifest. The
 first run must show:

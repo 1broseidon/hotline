@@ -2138,16 +2138,38 @@ async fn rig_pin_chatgpt_a_message_over_the_limit_fails_the_turn_once() {
 /// Subagents whose reports wait, each until the turn's `release` tool names
 /// its task: a helper that stays running for as many rounds as the script
 /// says.
-#[derive(Clone, Default)]
-struct Held(Arc<Mutex<HashMap<String, Arc<Notify>>>>);
+#[derive(Clone)]
+struct Held {
+    gates: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    /// Each helper's job id, by its task.
+    runs: Arc<Mutex<HashMap<String, String>>>,
+    /// The call ids the turn has published a result for
+    /// ([`Update::ToolResult`]), as [`run_with_helpers`] reads them.
+    published: Arc<tokio::sync::watch::Sender<std::collections::HashSet<String>>>,
+}
 
 impl Held {
-    fn gate(&self, task: &str) -> Arc<Notify> {
-        lock(&self.0).entry(task.to_owned()).or_default().clone()
+    fn new() -> Self {
+        Self {
+            gates: Arc::default(),
+            runs: Arc::default(),
+            published: Arc::new(tokio::sync::watch::channel(std::collections::HashSet::new()).0),
+        }
     }
 
-    /// The tool that lets `task`'s report through. It returns once the
-    /// report has had time to land, so the turn reads it during this call.
+    fn gate(&self, task: &str) -> Arc<Notify> {
+        lock(&self.gates)
+            .entry(task.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// The tool that lets `task`'s helper finish, and returns once the turn
+    /// has recorded it: the job's card has its result, which the turn sends
+    /// only after the job registry has marked the job finished, and the turn
+    /// takes the report into the next request before it runs this call
+    /// again. The next request carries the report, however loaded the
+    /// machine.
     fn release_tool(&self) -> DynamicTool {
         let held = self.clone();
         DynamicTool::new(
@@ -2155,10 +2177,22 @@ impl Held {
             "Let a helper finish.",
             json!({"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]}),
             move |arguments| {
-                let gate = held.gate(arguments["task"].as_str().unwrap_or_default());
+                let task = arguments["task"].as_str().unwrap_or_default().to_owned();
+                let gate = held.gate(&task);
+                let job = lock(&held.runs)
+                    .get(&task)
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no helper runs {task}"));
+                let mut published = held.published.subscribe();
                 Box::pin(async move {
                     gate.notify_one();
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    tokio::time::timeout(
+                        Duration::from_secs(30),
+                        published.wait_for(|ids| ids.contains(&job)),
+                    )
+                    .await
+                    .unwrap_or_else(|_| panic!("the turn never recorded {task}'s result"))
+                    .unwrap();
                     Ok(ToolOutput::text("released"))
                 })
             },
@@ -2169,11 +2203,12 @@ impl Held {
 impl crate::session::jobs::Delegate for Held {
     fn run(
         &self,
-        _: String,
+        job: String,
         task: crate::session::jobs::SubagentTask,
         _: tokio_util::sync::CancellationToken,
     ) -> futures_util::future::BoxFuture<'static, crate::session::jobs::Finished> {
         let gate = self.gate(&task.brief.task);
+        lock(&self.runs).insert(task.brief.task.clone(), job);
         Box::pin(async move {
             gate.notified().await;
             crate::session::jobs::Finished {
@@ -2240,13 +2275,22 @@ async fn run_with_helpers(
         settings: turn.settings(None).unwrap(),
     };
     let (sender, mut receiver) = mpsc::channel(1024);
+    let published = held.published.clone();
+    let reader = tokio::spawn(async move {
+        let mut updates = Vec::new();
+        while let Some(update) = receiver.recv().await {
+            if let Update::ToolResult { call_id, .. } = &update {
+                published.send_modify(|ids| {
+                    ids.insert(call_id.clone());
+                });
+            }
+            updates.push(update);
+        }
+        updates
+    });
     let result = turn::run(model, template, &tools, turn, &sender, None).await;
     drop(sender);
-    let mut updates = Vec::new();
-    while let Some(update) = receiver.recv().await {
-        updates.push(update);
-    }
-    (result, updates)
+    (result, reader.await.unwrap())
 }
 
 /// A ChatGPT turn with helpers, over HTTP as the Codex CLI shapes it: the
@@ -2256,7 +2300,7 @@ async fn chatgpt_requests_with_helpers() -> Vec<Value> {
     let count = rounds.len();
     let stub = Stub::serve(rounds.into_iter().map(responses_round).collect()).await;
     let scratch = tempfile::tempdir().unwrap();
-    let held = Held::default();
+    let held = Held::new();
     let mut turn = turn_on(
         api_key("openai-codex"),
         "openai-codex/gpt-test",
@@ -2319,7 +2363,7 @@ async fn rig_pin_chatgpt_over_the_socket_continues_while_helpers_run() {
     .await;
     let http = Stub::serve(Vec::new()).await;
     let scratch = tempfile::tempdir().unwrap();
-    let held = Held::default();
+    let held = Held::new();
     let mut turn = socket_turn(&ws.url, scratch.path());
     *turn.history.lock().await = vec![Message::user("Check alpha and beta.")];
     turn.delegate = Some(Arc::new(held.clone()));

@@ -348,6 +348,14 @@ jobs:
       - name: Compare with the original isolation suite during rollout
         if: github.event_name == 'workflow_dispatch' || (vars.CI_SELECTIVE != 'true' && needs.route.outputs.speed_trial != 'true')
         run: make check
+      # These harnesses exercise additional paths when the native shell and
+      # system runtimes are available in this job's environment.
+      - name: Verify folder access and child processes in the installed environment
+        if: needs.route.outputs.speed_trial == 'true'
+        run: |
+          cargo nextest run --locked -p hotline-core --test integration --no-tests fail -E 'test(/^folders::/)'
+          cargo nextest run --locked -p hotline-core --test processes --no-tests fail
+          cargo nextest run --locked -p hotline-core --test voice --no-tests fail -E 'test(/^voice::processes::/)'
       - name: Verify tools in the installed runtime environment
         run: cargo nextest run --locked -p hotline-tools --lib --no-tests fail
       - name: Verify workspace reach in the desktop harness

@@ -8,8 +8,13 @@
 //!
 //! The file is the desk's own and never travels: it lives under `logs/`
 //! ([`crate::paths::rounds_log`]), which a backup leaves out, and nothing a
-//! client reads changes. It is held to [`CAP`] bytes, keeping one previous
-//! file as `rounds.jsonl.1`, as the app's own log is.
+//! client reads changes. It never holds more than [`CAP`] bytes: a line that
+//! would take it past moves it aside first, keeping one previous file as
+//! `rounds.jsonl.1`. Every [`Log`] of one path in the process shares one
+//! writer, so lines never interleave and two rotations never race; a second
+//! process writing the same file is not guarded. On Unix the file is the
+//! owner's alone (0600, put right on a file found otherwise), and `logs/`,
+//! when this is what makes it, too (0700).
 //!
 //! A line: `ts` (milliseconds), `persona`, `conversation` (the session's
 //! own key), `route` (the `session-id` its requests carried: the session's
@@ -21,21 +26,34 @@
 
 use crate::pricing::Tokens;
 use serde_json::json;
+use std::collections::HashMap;
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-/// How large the file may grow before it is moved aside: some tens of
-/// thousands of rounds, which is weeks of a busy desk.
+/// The most the file holds: some tens of thousands of rounds, which is
+/// weeks of a busy desk.
 pub(crate) const CAP: u64 = 5 * 1024 * 1024;
 
 /// Where one teammate's rounds are written.
 pub(crate) struct Log {
     path: PathBuf,
     persona: String,
-    /// One writer at a time, so two sessions' lines never interleave and a
-    /// rotation never loses a line.
-    writing: Mutex<()>,
+    /// The one writer of `path` in this process, shared by every teammate's
+    /// log there: lines never interleave and a rotation never loses one.
+    writing: Arc<Mutex<()>>,
+}
+
+/// The writer of `path`, the same for every [`Log`] of it.
+fn writer(path: &Path) -> Arc<Mutex<()>> {
+    static WRITERS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    WRITERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(path.to_path_buf())
+        .or_default()
+        .clone()
 }
 
 /// One finished round, as [`Log::write`] records it.
@@ -52,9 +70,9 @@ pub(crate) struct Round<'a> {
 impl Log {
     pub(crate) fn new(path: PathBuf, persona: impl Into<String>) -> Self {
         Self {
+            writing: writer(&path),
             path,
             persona: persona.into(),
-            writing: Mutex::new(()),
         }
     }
 
@@ -90,10 +108,16 @@ impl Log {
     }
 
     fn append(&self, line: &str) -> std::io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+        if let Some(parent) = self.path.parent()
+            && !parent.is_dir()
+        {
+            let mut folder = std::fs::DirBuilder::new();
+            folder.recursive(true);
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+            folder.create(parent)?;
         }
-        if std::fs::metadata(&self.path).is_ok_and(|seen| seen.len() >= CAP) {
+        if std::fs::metadata(&self.path).is_ok_and(|seen| seen.len() + line.len() as u64 > CAP) {
             let mut previous = self.path.clone().into_os_string();
             previous.push(".1");
             std::fs::rename(&self.path, previous)?;
@@ -102,7 +126,15 @@ impl Log {
         options.create(true).append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(&self.path)?.write_all(line.as_bytes())
+        let mut file = options.open(&self.path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if file.metadata()?.permissions().mode() & 0o777 != 0o600 {
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        file.write_all(line.as_bytes())
     }
 }
 
@@ -164,21 +196,34 @@ mod tests {
         assert!(lines[0]["ts"].as_i64().unwrap() > 0);
     }
 
+    fn round(turn: &str) -> Round<'_> {
+        Round {
+            conversation: "c",
+            route: "c",
+            turn,
+            round: 0,
+            model: "m/m",
+            tokens: &TOKENS,
+            sent: None,
+        }
+    }
+
+    const TOKENS: Tokens = Tokens {
+        input: 1,
+        output: 7,
+        total: 8,
+        cache_read: 0,
+        cache_write: 0,
+        reported: true,
+    };
+
     #[test]
     fn a_full_file_is_moved_aside_and_one_previous_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rounds.jsonl");
         std::fs::write(&path, vec![b'x'; CAP as usize]).unwrap();
         let log = Log::new(path.clone(), "ada");
-        log.write(&Round {
-            conversation: "c",
-            route: "c",
-            turn: "t",
-            round: 0,
-            model: "m/m",
-            tokens: &tokens(1, 0),
-            sent: None,
-        });
+        log.write(&round("t"));
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
         assert_eq!(
             std::fs::metadata(dir.path().join("rounds.jsonl.1"))
@@ -186,5 +231,76 @@ mod tests {
                 .len(),
             CAP
         );
+    }
+
+    /// The cap is a cap: a line that would take the file past it moves the
+    /// file aside first, so neither file ever holds more.
+    #[test]
+    fn the_file_never_grows_past_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rounds.jsonl");
+        std::fs::write(&path, vec![b'x'; CAP as usize - 10]).unwrap();
+        Log::new(path.clone(), "ada").write(&round("t"));
+        assert!(std::fs::metadata(&path).unwrap().len() <= CAP);
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        assert_eq!(
+            std::fs::metadata(dir.path().join("rounds.jsonl.1"))
+                .unwrap()
+                .len(),
+            CAP - 10
+        );
+    }
+
+    /// Every teammate's log at one path shares one writer: two of them
+    /// writing at once across a rotation lose no line and mix none.
+    #[test]
+    fn two_logs_at_one_path_share_one_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rounds.jsonl");
+        let (ada, bea) = (Log::new(path.clone(), "ada"), Log::new(path.clone(), "bea"));
+        assert!(Arc::ptr_eq(&ada.writing, &bea.writing));
+        // A file a few lines short of the cap, so the writers below rotate it
+        // while both are writing.
+        let filler = format!("{}\n", json!({"filler": "x".repeat(200)}));
+        let lines = (CAP as usize - 2_000) / filler.len();
+        std::fs::write(&path, filler.repeat(lines)).unwrap();
+        let per_writer = 200;
+        std::thread::scope(|scope| {
+            for log in [&ada, &bea] {
+                scope.spawn(move || {
+                    for _ in 0..per_writer {
+                        log.write(&round("t"));
+                    }
+                });
+            }
+        });
+        let mut written = 0;
+        for file in [path, dir.path().join("rounds.jsonl.1")] {
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.len() as u64 <= CAP);
+            for line in text.lines() {
+                let line: serde_json::Value = serde_json::from_str(line).unwrap();
+                written += usize::from(line.get("turn").is_some());
+            }
+        }
+        assert_eq!(written, 2 * per_writer, "no line lost across the rotation");
+    }
+
+    /// On Unix the file is the owner's alone, even one found otherwise, and
+    /// `logs/` is too when the log is what makes it.
+    #[cfg(unix)]
+    #[test]
+    fn the_file_and_a_folder_it_makes_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        let path = logs.join("rounds.jsonl");
+        Log::new(path.clone(), "ada").write(&round("t"));
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&logs), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Log::new(path.clone(), "ada").write(&round("t"));
+        assert_eq!(mode(&path), 0o600);
     }
 }

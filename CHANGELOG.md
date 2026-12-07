@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-07
+
+The notes for the person using Hotline are in `docs/releases/0.51.1.md`,
+with the known limits of this release.
+
 ### Changed
 
 - A ChatGPT sign-in's requests go over one WebSocket per Hotline Agent
@@ -55,6 +60,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   round under the turn's id, with how a ChatGPT request was sent. The file
   never holds more than 5 MB (one previous file is kept), is the owner's
   alone on Unix, and is never backed up.
+
+### Security
+
+- serde_json 1.0.157, past RUSTSEC-2026-0649 (a `RawValue` deserialized
+  from a map skipped JSON validation).
 
 ## [0.51.0] - 2026-12-05
 

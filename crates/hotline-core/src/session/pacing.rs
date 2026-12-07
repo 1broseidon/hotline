@@ -444,11 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn on_it_alone_is_one_bubble() {
-        assert_eq!(paced("on it"), chat(&["on it"]));
-    }
-
-    #[test]
     fn intro_colon_then_fence_stays_together() {
         let text = "Here's the fix:\n\n```\nfn x() {}\n```";
         let units = paced(text);

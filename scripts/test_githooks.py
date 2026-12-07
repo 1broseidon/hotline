@@ -20,19 +20,23 @@ def run(args, cwd):
 
 
 class PreCommit(unittest.TestCase):
-    def setUp(self):
+    def checkout(self, *, ui_only=False):
         self.temp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp)
         self.repo = Path(self.temp) / "hotline"
-        cloned = run(["git", "clone", "--quiet", "--shared", str(ROOT), str(self.repo)], ROOT)
+        options = ["--sparse"] if ui_only else []
+        cloned = run(["git", "clone", "--quiet", "--shared", *options, str(ROOT), str(self.repo)], ROOT)
         self.assertEqual(cloned.returncode, 0, cloned.stderr)
+        if ui_only:
+            # A staged contract can reach the standalone compile and the full UI typecheck,
+            # neither of which reads the Rust workspace or release assets.
+            checkout = run(["git", "sparse-checkout", "set", "ui"], self.repo)
+            self.assertEqual(checkout.returncode, 0, checkout.stderr)
         # The hook under test is the one in this checkout, committed or not.
         shutil.copytree(ROOT / ".githooks", self.repo / ".githooks", dirs_exist_ok=True)
         modules = ROOT / "ui" / "node_modules"
         if modules.is_dir():
             (self.repo / "ui" / "node_modules").symlink_to(modules)
-
-    def tearDown(self):
-        shutil.rmtree(self.temp)
 
     def stage(self, path, text):
         (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -44,6 +48,7 @@ class PreCommit(unittest.TestCase):
         return run([".githooks/pre-commit"], self.repo)
 
     def test_clean_change_passes(self):
+        self.checkout()
         lib = "crates/hotline-core/src/lib.rs"
         self.stage(lib, (self.repo / lib).read_text() + "\n// A formatted line.\n")
         self.stage(CONTRACT, (self.repo / CONTRACT).read_text() + "\n")
@@ -51,6 +56,7 @@ class PreCommit(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_misformatted_rust_is_refused(self):
+        self.checkout()
         lib = "crates/hotline-core/src/lib.rs"
         self.stage(lib, (self.repo / lib).read_text() + "\npub fn   misformatted( ){}\n")
         result = self.pre_commit()
@@ -58,13 +64,16 @@ class PreCommit(unittest.TestCase):
         self.assertIn("run cargo fmt --all", result.stdout)
 
     def test_truncated_contract_is_refused(self):
+        self.checkout(ui_only=True)
         lines = (self.repo / CONTRACT).read_text().splitlines(keepends=True)
         self.stage(CONTRACT, "".join(lines[len(lines) // 2 :]))
         result = self.pre_commit()
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lines where HEAD's has", result.stdout)
         self.assertIn("cargo test -p hotline-contract, unfiltered", result.stdout)
 
     def test_contract_that_does_not_compile_is_refused(self):
+        self.checkout(ui_only=True)
         # As long as HEAD's, so only the compile catches it: a type named
         # that nothing defines.
         text = (self.repo / CONTRACT).read_text()
@@ -74,6 +83,7 @@ class PreCommit(unittest.TestCase):
         self.assertIn("does not compile on its own", result.stdout)
 
     def test_key_file_is_refused(self):
+        self.checkout()
         self.stage("AuthKey_TEST.p8", "-----BEGIN PRIVATE KEY-----\n")
         result = self.pre_commit()
         self.assertNotEqual(result.returncode, 0)

@@ -1,12 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn a_voice_call_carries_heard_said_and_a_playable_clip() {
-    voice_reply_is_delivered("The failing PR needs a test fix.", 1).await;
-}
-
-#[tokio::test]
-async fn a_reply_with_trailing_whitespace_is_delivered_in_the_call() {
+async fn a_voice_call_delivers_a_trimmed_reply_and_a_playable_clip() {
     voice_reply_is_delivered("The failing PR needs a test fix. \n\t", 1).await;
 }
 

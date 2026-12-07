@@ -138,14 +138,9 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_tape_lists_no_chapters() {
-        let (_root, log) = scratch("empty");
-        assert_eq!(list(&log, "nobody"), [] as [Value; 0]);
-    }
-
-    #[test]
     fn a_tape_with_no_markers_lists_no_chapters() {
         let (root, log) = scratch("no-markers");
+        assert_eq!(list(&log, "p"), [] as [Value; 0]);
         write_tape(
             &root,
             "p",

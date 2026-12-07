@@ -145,10 +145,18 @@ mod tests {
         let made = image::open(&photo).unwrap();
         assert_eq!((made.width(), made.height()), (300, 200));
         assert_eq!(photo.extension().unwrap(), "jpg");
+        // A fresh encode would have the same name but not the kept timestamp.
+        let cached = fs::File::options().write(true).open(&photo).unwrap();
+        cached
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        let modified = cached.metadata().unwrap().modified().unwrap();
+        drop(cached);
         let again = copy_of(root.path(), &source, 300, Kind::Photo)
             .await
             .unwrap();
         assert_eq!(photo, again);
+        assert_eq!(fs::metadata(&again).unwrap().modified().unwrap(), modified);
 
         let face = copy_of(root.path(), &source, 64, Kind::Face).await.unwrap();
         let made = image::open(&face).unwrap();
@@ -160,7 +168,7 @@ mod tests {
     async fn a_size_out_of_range_is_held_to_the_range() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("small.png");
-        fs::write(&source, png(4000, 100)).unwrap();
+        fs::write(&source, png(96, 48)).unwrap();
         let copy = copy_of(root.path(), &source, 1, Kind::Photo).await.unwrap();
         assert_eq!(image::open(&copy).unwrap().width(), MIN_EDGE);
     }

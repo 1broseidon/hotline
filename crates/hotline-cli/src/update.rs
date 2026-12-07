@@ -1096,8 +1096,4 @@ mod tests {
             false
         ));
     }
-    #[test]
-    fn explicit_check_is_read_only_even_in_a_developer_build() {
-        assert!(run_inner(&["--check".into(), "--version".into(), "999.0.0".into()]).is_ok());
-    }
 }

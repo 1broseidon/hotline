@@ -1,15 +1,16 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { installDom } from "./dom";
 
 let teardown: () => Promise<void>;
 beforeEach(() => {
 	({ teardown } = installDom());
+	vi.useFakeTimers();
 });
 afterEach(async () => {
+	vi.useRealTimers();
 	await teardown();
 });
 
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const pointer = (type: string, init: PointerEventInit = {}) => new window.PointerEvent(type, { bubbles: true, ...init });
 
 test("the window holds a hovered element's title and shows it in its own tip, then gives it back", async () => {
@@ -24,12 +25,13 @@ test("the window holds a hovered element's title and shows it in its own tip, th
 	icon.dispatchEvent(pointer("pointerover"));
 	expect(key.hasAttribute("title")).toBe(false);
 	expect(document.querySelector(".tip")).toBeNull();
-	await wait(560);
+	vi.advanceTimersByTime(560);
 	expect(document.querySelector(".tip")?.textContent).toBe("Settings (Ctrl+,)");
 
 	// The key becomes another key under the pointer: the tip says the new one.
+	vi.useRealTimers(); // The title change is delivered by the DOM, not the hover timer.
 	key.setAttribute("title", "Back");
-	await wait(0);
+	await new Promise((done) => setTimeout(done, 0));
 	expect(key.hasAttribute("title")).toBe(false);
 	expect(document.querySelector(".tip")?.textContent).toBe("Back");
 
@@ -48,14 +50,14 @@ test("a press puts the tip away and it stays away until the pointer comes back",
 
 	key.dispatchEvent(pointer("pointerover"));
 	key.dispatchEvent(pointer("pointerdown"));
-	await wait(560);
+	vi.advanceTimersByTime(560);
 	expect(document.querySelector(".tip")).toBeNull();
 	expect(key.hasAttribute("title")).toBe(false);
 
 	key.dispatchEvent(pointer("pointerout", { relatedTarget: document.body }));
 	expect(key.getAttribute("title")).toBe("Goldie (Ctrl+1)");
 	key.dispatchEvent(pointer("pointerover"));
-	await wait(560);
+	vi.advanceTimersByTime(560);
 	expect(document.querySelector(".tip")?.textContent).toBe("Goldie (Ctrl+1)");
 	stop();
 	expect(document.querySelector(".tip")).toBeNull();

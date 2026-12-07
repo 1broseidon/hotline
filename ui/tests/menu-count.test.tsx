@@ -175,7 +175,10 @@ describe("task-437 in the conversation", () => {
 	// A handoff and a subagent and a command run; a work thread rests.
 	/** Whether an older core lists the thread between Nell and Lou as live, as it did while one answered the other. */
 	let pairAnswering = false;
-	const nell = (): RosterEntry => entry({ sides: [installer, idle], subagents: [audit, crawl] }, "thinking", "nell", "Nell");
+	const nell = (): RosterEntry => {
+		const row = entry({ sides: [installer, idle], subagents: [audit, crawl] }, "thinking", "nell", "Nell");
+		return { ...row, session: { ...row.session, planUsage: { at: NOW, windows: [{ kind: "seven_day", usedPercent: 42, status: "allowed" }] } } };
+	};
 	const nellsList = (): ThreadSummary[] => [
 		...listOf([installer, idle], [audit, crawl]).map((row) => ({ ...row, personaId: "nell" })),
 		// The thread between Nell and Lou, as `thread.list` says it: live only while an ask of it is answered.
@@ -432,6 +435,9 @@ describe("task-437 in the conversation", () => {
 		const pill = () => container.querySelector<HTMLButtonElement>(".band button.name-pill")!;
 		const settings = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
 		expect(pill().querySelector(".name-pill-title")?.textContent).toBe("Nell");
+		const band = pill().closest(".conversation .band-float")!;
+		expect([...band.querySelectorAll("button")]).toEqual([pill()]);
+		expect(band.querySelector('[aria-label="Plan usage"]')).toBeNull();
 		// The band says the name once, in the pill.
 		expect([...container.querySelectorAll(".conversation .band *")].filter((one) => one.children.length === 0 && one.textContent === "Nell")).toHaveLength(1);
 		expect(pill().title).toBe("Settings");
@@ -446,6 +452,7 @@ describe("task-437 in the conversation", () => {
 		// Open on the menu's root, it goes to Settings.
 		await press(container.querySelector("#conversation-menu .menu-back"));
 		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+		expect(container.querySelector('#conversation-menu [aria-label="This week: 42%"]')).not.toBeNull();
 		await press(pill());
 		expect(settings()).toBe("Nell's settings");
 		// Open on another page, it goes to Settings.

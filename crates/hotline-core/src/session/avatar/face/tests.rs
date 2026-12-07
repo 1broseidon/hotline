@@ -48,12 +48,14 @@ fn persona(id: &str, bubble: Option<&str>) -> Persona {
     }
 }
 
-/// Every style draws a 512 px square with something in it, and its recipe
+/// Every style draws a still, nonempty 512 px square, and its recipe
 /// names every one of its parts, with the ones the seed left off as none.
 #[test]
 fn every_style_draws_a_square_face_and_a_whole_recipe() {
     for (kept, parsed) in STYLES.iter().zip(PARSED.iter()) {
         let face = made(json!({ "style": kept.id }), None);
+        let drawn = svg(&face.recipe).unwrap();
+        assert!(!drawn.contains("@keyframes"), "{} must be still", kept.id);
         let picture = image::load_from_memory_with_format(&face.png, image::ImageFormat::Png)
             .unwrap()
             .to_rgba8();
@@ -356,17 +358,6 @@ fn the_definitions_are_read_whole() {
     }
 }
 
-/// A face never moves: DiceBear only writes its animations when asked, and
-/// the desk never asks.
-#[test]
-fn a_face_is_still() {
-    for kept in &STYLES {
-        let face = made(json!({ "style": kept.id }), None);
-        let drawn = svg(&face.recipe).unwrap();
-        assert!(!drawn.contains("@keyframes"), "{}", kept.id);
-    }
-}
-
 /// Nothing here may need credit where it is shown: each style's own
 /// definition names its licence, and every one drawn is CC0.
 #[test]
@@ -586,16 +577,6 @@ fn a_face_in_a_style_no_longer_drawn_is_kept_and_named_gone() {
     );
 }
 
-/// The pixels where two pictures of the same face differ.
-fn changed(one: &[u8], other: &[u8]) -> usize {
-    let one = image::load_from_memory(one).unwrap().to_rgba8();
-    let other = image::load_from_memory(other).unwrap().to_rgba8();
-    one.pixels()
-        .zip(other.pixels())
-        .filter(|(a, b)| a != b)
-        .count()
-}
-
 /// A face in a style that blinks is made with its eyes shut too: the same
 /// square, kept the same way (no alpha channel exactly when its picture has
 /// none), differing only in a small part of it. Pixelbot's one-row `soft`
@@ -617,12 +598,17 @@ fn a_face_that_blinks_has_an_eyes_shut_picture_kept_like_it() {
                     .shut
                     .as_ref()
                     .unwrap_or_else(|| panic!("{style} {seed}"));
-                assert_eq!(
-                    image::load_from_memory(shut).unwrap().color(),
-                    image::load_from_memory(&face.png).unwrap().color(),
-                    "{style} {seed} {colors}"
-                );
-                let differs = changed(&face.png, shut);
+                let open = image::load_from_memory(&face.png).unwrap();
+                let shut = image::load_from_memory(shut).unwrap();
+                assert_eq!(open.color(), shut.color(), "{style} {seed} {colors}");
+                let open = open.into_rgba8();
+                let shut = shut.into_rgba8();
+                assert_eq!(shut.dimensions(), open.dimensions(), "{style} {seed}");
+                let differs = open
+                    .pixels()
+                    .zip(shut.pixels())
+                    .filter(|(a, b)| a != b)
+                    .count();
                 assert!(
                     differs > 0 && differs < (EDGE * EDGE / 10) as usize,
                     "{style} {seed}: {differs}"

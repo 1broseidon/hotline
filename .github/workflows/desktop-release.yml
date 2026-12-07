@@ -22,7 +22,7 @@
 #
 # Windows ships a per-user NSIS installer. Updater signatures are required;
 # a trusted Authenticode publisher identity is a separate, deferred expense.
-name: desktop-release
+name: Release
 
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -123,7 +123,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       # A cache saved while building a tag is scoped to that tag, so no later
-      # release could restore it. ci.yml's `release-cache` job builds each
+      # release could restore it. Verify calls Maintenance to build or warm each
       # target on every push to main under this same shared key, so a tag
       # starts from main's last release build instead of from nothing.
       - uses: Swatinem/rust-cache@v2

@@ -22,7 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   take, a usage or rate limit) reach the turn as over HTTP and are not
   resent. Every request of a turn, a round tried again included, must name
   the account the turn's first request went on, or the turn ends with
-  *Account changed*. Revoking or deleting the sign-in ends its requests and
+  *Account changed*; a sign-in that names no account sends nothing. Revoking or deleting the sign-in ends its requests and
   replies over either transport and closes its connections, and the turn
   ends. A proxy that applies to ChatGPT, as each turn's HTTP client decides
   it, sends the request over HTTP and closes a direct connection; a request

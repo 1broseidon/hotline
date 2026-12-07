@@ -286,6 +286,9 @@ struct Conn {
     /// Whether a request is out on it: only then is anything it hears a
     /// reply.
     busy: Arc<AtomicBool>,
+    /// Whether it closed on a message or frame larger than [`MAX_MESSAGE`]:
+    /// told apart from a connection lost, whatever is still queued.
+    too_large: Arc<AtomicBool>,
     /// The handshake's URL and headers, hashed: a request that would open
     /// with others needs another connection.
     key: u64,
@@ -624,6 +627,7 @@ impl Socket {
         let (out, outgoing) = mpsc::unbounded_channel();
         let (heard, inbox) = mpsc::channel(self.limits.queued_events.max(1));
         let busy = Arc::new(AtomicBool::new(false));
+        let too_large = Arc::new(AtomicBool::new(false));
         let stop = CancellationToken::new();
         self.pumps.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(pump(
@@ -632,6 +636,7 @@ impl Socket {
                 outgoing,
                 heard,
                 busy: busy.clone(),
+                too_large: too_large.clone(),
                 room: Arc::new(Semaphore::new(self.limits.queued_bytes)),
                 largest: self.limits.queued_bytes,
                 stop: stop.clone(),
@@ -643,6 +648,7 @@ impl Socket {
             out,
             inbox,
             busy,
+            too_large,
             key,
             opened: Instant::now(),
             idle_since: Instant::now(),
@@ -1095,6 +1101,9 @@ impl Live {
                 () = cancelled(self.revoked.as_ref()) => return Next::Revoked,
                 heard = tokio::time::timeout_at(self.deadline, conn.inbox.recv()) => match heard {
                     Ok(Some(Heard::Text(text, _room))) => text,
+                    Ok(Some(Heard::Closed) | None) if conn.too_large.load(Ordering::SeqCst) => {
+                        return Next::TooLarge;
+                    }
                     Ok(Some(Heard::Closed) | None) | Err(_) => return Next::Lost,
                 },
             };
@@ -1134,6 +1143,17 @@ impl Live {
     async fn next_event(&mut self) -> Option<http_client::Result<Bytes>> {
         if self.ended {
             return None;
+        }
+        // Nothing more is handed on once the login is revoked, the event
+        // read ahead included.
+        if self
+            .revoked
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            self.conn = None;
+            self.ended = true;
+            return Some(Err(refused(REVOKED)));
         }
         let (mut event, size) = match self.pending.take() {
             Some(pending) => pending,
@@ -1299,6 +1319,8 @@ struct Pump {
     outgoing: mpsc::UnboundedReceiver<Out>,
     heard: mpsc::Sender<Heard>,
     busy: Arc<AtomicBool>,
+    /// Set when the server sent more than one message may hold.
+    too_large: Arc<AtomicBool>,
     /// Room for what was heard and not yet read, in bytes.
     room: Arc<Semaphore>,
     /// The most room one message takes.
@@ -1388,6 +1410,12 @@ async fn serve(socket: &mut Stream, pump: &mut Pump) {
                     }
                 }
                 Some(Ok(Message::Frame(_))) => {}
+                // Larger than a message may be: the reply fails as too large,
+                // not as a connection lost, which would send the round again.
+                Some(Err(tungstenite::Error::Capacity(_))) => {
+                    pump.too_large.store(true, Ordering::SeqCst);
+                    return;
+                }
                 Some(Ok(Message::Binary(_) | Message::Close(_)) | Err(_)) | None => return,
             },
         }

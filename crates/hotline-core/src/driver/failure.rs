@@ -104,6 +104,12 @@ pub(crate) const ACCOUNT_CHANGED: &str = "This sign-in now belongs to another Ch
 pub(crate) const REPLY_TOO_LARGE: &str =
     "The provider's reply was larger than Hotline takes from one reply, so it was stopped.";
 
+/// What a ChatGPT request reads as when its sign-in does not name the
+/// account it belongs to: nothing is sent without one ([`Kind::Auth`], not
+/// tried again, and no probe of the sign-in, which would list its models
+/// all the same).
+pub(crate) const NO_ACCOUNT: &str = "This ChatGPT sign-in does not say which account it belongs to, so nothing was sent. Sign in again under Settings → Providers.";
+
 /// What a request to anywhere but the provider's own address reads as: a
 /// signed request goes nowhere else, over any transport
 /// ([`Kind::Configuration`]: not tried again).
@@ -120,6 +126,7 @@ fn local_kind(body: &str) -> Option<Kind> {
         (ACCOUNT_CHANGED, Kind::AccountChanged),
         (REPLY_TOO_LARGE, Kind::ReplyTooLarge),
         (NOT_THE_PROVIDER, Kind::Configuration),
+        (NO_ACCOUNT, Kind::Auth),
     ]
     .into_iter()
     .find_map(|(words, kind)| body.contains(words).then_some(kind))
@@ -460,7 +467,8 @@ impl Failure {
         model: &str,
         keys: &HashMap<String, ProviderAuth>,
     ) -> Self {
-        if self.kind != Kind::Auth {
+        // A sign-in Hotline itself refused is not the provider's refusal.
+        if self.kind != Kind::Auth || local_kind(&self.details).is_some() {
             return self;
         }
         let Some((provider, _)) = model.split_once('/') else {
@@ -815,6 +823,7 @@ mod tests {
             (REPLY_TOO_LARGE, Kind::ReplyTooLarge),
             (NOT_THE_PROVIDER, Kind::Configuration),
             (DELIVERY_UNKNOWN, Kind::DeliveryUnknown),
+            (NO_ACCOUNT, Kind::Auth),
         ] {
             let error = ProviderError::from_transport_error(rig::http_client::Error::Instance(
                 Box::new(std::io::Error::other(words)),

@@ -27,6 +27,13 @@ pub(crate) struct Outgoing {
     /// The proxies `http` sends through: the matcher reqwest builds for a
     /// client by default, built when this client is.
     proxies: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
+    /// Whether a signed request must name the account its login belongs to:
+    /// a ChatGPT one is not sent without it.
+    account_required: bool,
+    /// What a test's login refreshes its token over, in place of the
+    /// provider's own sign-in server.
+    #[cfg(test)]
+    auth_http: Option<rig::http_client::DynHttpClient>,
     /// The accounts a test's requests name in turn, the last one from then
     /// on: a login that changes its account part-way.
     #[cfg(test)]
@@ -68,9 +75,26 @@ impl Outgoing {
             // What reqwest's builder reads for the client just built: the
             // environment, and the system's settings where it reads them.
             proxies: std::sync::Arc::new(hyper_util::client::proxy::matcher::Matcher::from_system()),
+            account_required: false,
+            #[cfg(test)]
+            auth_http: None,
             #[cfg(test)]
             accounts: None,
         })
+    }
+
+    /// Requests that are not sent unless the login names its account
+    /// (ChatGPT's: the account the turn's requests are pinned to).
+    pub(crate) fn requiring_account(mut self) -> Self {
+        self.account_required = true;
+        self
+    }
+
+    /// This client, its login refreshing over `http`.
+    #[cfg(test)]
+    pub(crate) fn with_auth_http(mut self, http: rig::http_client::DynHttpClient) -> Self {
+        self.auth_http = Some(http);
+        self
     }
 
     /// Whether this client sends a request for `uri` through a proxy.
@@ -134,7 +158,17 @@ impl Outgoing {
         let (mut parts, body) = request.into_parts();
         parts.headers.extend(self.headers.clone());
         if let Some(login) = &self.login {
-            let context = login.context().await.map_err(refused)?;
+            #[cfg(test)]
+            let context = match &self.auth_http {
+                Some(http) => login
+                    .auth_context(http)
+                    .await
+                    .map_err(|error| error.to_string()),
+                None => login.context().await,
+            };
+            #[cfg(not(test))]
+            let context = login.context().await;
+            let context = context.map_err(refused)?;
             let token = context.api_key.expose();
             if token.trim().is_empty() {
                 return Err(refused(
@@ -144,10 +178,22 @@ impl Outgoing {
             let mut bearer = http::HeaderValue::from_str(&format!("Bearer {token}"))?;
             bearer.set_sensitive(true);
             parts.headers.insert(http::header::AUTHORIZATION, bearer);
-            if let Some(account) = context.account_id.filter(|account| !account.is_empty()) {
-                parts
-                    .headers
-                    .insert("ChatGPT-Account-Id", http::HeaderValue::from_str(&account)?);
+            // The account comes from the login alone, never a header the
+            // request already carried.
+            parts.headers.remove("ChatGPT-Account-Id");
+            match context
+                .account_id
+                .filter(|account| !account.trim().is_empty())
+            {
+                Some(account) => {
+                    parts
+                        .headers
+                        .insert("ChatGPT-Account-Id", http::HeaderValue::from_str(&account)?);
+                }
+                None if self.account_required => {
+                    return Err(refused(crate::driver::failure::NO_ACCOUNT.into()));
+                }
+                None => {}
             }
         }
         #[cfg(test)]

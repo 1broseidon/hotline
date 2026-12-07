@@ -327,13 +327,19 @@ with each turn's model:
   was cut.
 - **One account per turn.** Every attempt to send a request is signed
   again, and every request of a turn, a round the turn tries again
-  included, must name the account the turn's first request went on. A
-  sign-in that now names another account ends the turn (*Account changed*,
-  not tried again), and that account is sent nothing.
+  included, must name the account the turn's first request went on. The
+  account is the sign-in's own (Rig reads `chatgpt_account_id` from the
+  token's `https://api.openai.com/auth` claim), never a header the request
+  already carried; a ChatGPT sign-in that names none sends nothing and the
+  turn fails asking for a new sign-in. A refreshed token on the same
+  account goes on. A sign-in that now names another account ends the turn
+  (*Account changed*, not tried again), and that account is sent nothing.
 - **A revoked login lets go at once.** Revoking or deleting a ChatGPT
-  sign-in ends every request of it: one not yet sent is refused, one waiting
-  for its answer (over the socket or HTTP) ends, and a reply streaming over
-  either ends with the revocation as its error. Every connection opened
+  sign-in ends every request of it: one not yet sent is refused, one whose
+  token is being refreshed ends, one waiting for its answer (over the socket
+  or HTTP) ends, a single answer whose body has not arrived ends, and a
+  reply streaming over either ends with the revocation as its error (an
+  event the socket read ahead is not handed on). Every connection opened
   with its token closes. The turn ends (*Account no longer connected*, not
   tried again), and nothing more is sent.
 - **Only ChatGPT's address.** A request whose address is not
@@ -353,7 +359,8 @@ with each turn's model:
   or 4096 messages may wait unread before the connection stops reading;
   one reply may send 64 MiB in all (about three times what the largest
   output, its deltas included, comes to), past which the turn fails with
-  *Reply too large*, not tried again; 16 MiB of a response's items are
+  *Reply too large*, not tried again, as it does when one message or frame
+  passes 16 MiB; 16 MiB of a response's items are
   kept for a continuation, beyond which the next request goes in full.
   Anything the server sends between replies closes the connection. A reply
   with no event that carries it for five minutes is taken for lost: the

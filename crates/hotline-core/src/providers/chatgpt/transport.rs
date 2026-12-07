@@ -152,7 +152,12 @@ impl HttpClientExt for Transport {
             let response =
                 until_revoked(signer.revocation(), this.http.send_finished(request)).await?;
             this.keep_turn_state(response.headers());
-            Ok(response)
+            // The body is read after the head: a revocation ends it too.
+            Ok(match signer.revocation() {
+                Some(revoked) => response
+                    .map(|body| -> LazyBody<U> { Box::pin(until_revoked(Some(revoked), body)) }),
+                None => response,
+            })
         }
     }
 
@@ -311,7 +316,9 @@ impl Signer {
         *request.uri_mut() = self.parts.uri.clone();
         *request.version_mut() = self.parts.version;
         *request.headers_mut() = self.parts.headers.clone();
-        let signed = self.http.finished(request).await?;
+        // A refresh of the token can take a while; a revocation meanwhile
+        // ends it.
+        let signed = until_revoked(self.revocation(), self.http.finished(request)).await?;
         if self.is_revoked() {
             return Err(refused(REVOKED));
         }

@@ -2104,3 +2104,26 @@ async fn rig_pin_chatgpt_over_the_socket_passes_a_refusal_through() {
     assert_eq!(ws.messages().len(), 1);
     assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
 }
+
+/// A message larger than the socket takes fails the turn as too large, as
+/// the reply's first event and part-way: one request over the socket,
+/// none over HTTP, and the round is not sent again.
+#[tokio::test]
+async fn rig_pin_chatgpt_a_message_over_the_limit_fails_the_turn_once() {
+    let huge = json!({"type": "response.output_text.delta",
+        "delta": "x".repeat(16 * 1024 * 1024 + 1)});
+    let mut began = reply("resp_1", &[], 0);
+    began.truncate(1);
+    for events in [vec![huge.clone()], [began, vec![huge.clone()]].concat()] {
+        let ws = WsStub::serve(vec![Reply::Events(events)]).await;
+        let http = Stub::serve(Vec::new()).await;
+        let scratch = tempfile::tempdir().unwrap();
+        let turn = socket_turn(&ws.url, scratch.path());
+        let (result, _) = socket_round(&http.url, &turn).await;
+        let failure = result.expect_err("too large");
+        assert_eq!(failure.kind, crate::driver::failure::Kind::ReplyTooLarge);
+        assert!(failure.retry_delay(0).is_none());
+        assert_eq!(ws.messages().len(), 1, "one request over the socket");
+        assert!(lock(&http.raw).is_empty(), "nothing over HTTP");
+    }
+}

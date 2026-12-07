@@ -317,3 +317,83 @@ async fn a_revoked_login_ends_its_http_request_and_reply() {
     server.abort();
     quiet.abort();
 }
+
+/// An HTTP server that answers a request's head, promising a body of 100
+/// bytes, and sends 10 of them.
+async fn half_body() -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let mut request = vec![0; 64 * 1024];
+            let _ = tcp.read(&mut request).await;
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{\"id\":\"r\",";
+            let _ = tcp.write_all(head.as_bytes()).await;
+            held.push(tcp);
+        }
+    });
+    (url, server)
+}
+
+/// A single answer's body is read after its head: a revocation between
+/// the two ends the body at once, as a sign-in gone, not tried again.
+#[tokio::test]
+async fn a_revocation_after_the_head_ends_a_single_answers_body() {
+    let account = signed_in();
+    let (http, server) = half_body().await;
+    let outgoing = Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity)
+        .unwrap()
+        .requiring_account();
+    let transport = Transport::new(outgoing, None, None, Origins::Loopback).unwrap();
+    let response = transport
+        .send::<_, Bytes>(responses_request(&http))
+        .await
+        .map_err(|error| error.to_string())
+        .unwrap();
+    account.vault.revoke(&account.id).unwrap();
+    let body = tokio::time::timeout(Duration::from_secs(5), response.into_body())
+        .await
+        .expect("the body ended when the login was revoked");
+    let Err(error) = body else {
+        panic!("a revoked body is an error");
+    };
+    assert!(error.to_string().contains(REVOKED), "{error}");
+    let failure = crate::driver::failure::Failure::provider(
+        rig::ProviderError::from_transport_error(error),
+        "request",
+    );
+    assert_eq!(failure.kind, crate::driver::failure::Kind::AccountGone);
+    assert!(failure.retry_delay(0).is_none());
+    server.abort();
+}
+
+/// The event a socket's reply read ahead is not handed on once the login
+/// is revoked: the first thing read is the revocation.
+#[tokio::test]
+async fn a_revocation_ends_a_reply_before_its_first_event() {
+    let account = signed_in();
+    let ws = WsStub::serve(vec![Reply::Events(
+        crate::providers::chatgpt::socket::tests::reply("resp_1", &[], 0),
+    )])
+    .await;
+    let socket = Arc::new(Socket::at(&ws.url));
+    let outgoing = Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity)
+        .unwrap()
+        .requiring_account();
+    let transport = Transport::new(outgoing, None, Some(socket), Origins::Loopback).unwrap();
+    let response = transport
+        .send_streaming(responses_request("http://127.0.0.1:9"))
+        .await
+        .map_err(|error| error.to_string())
+        .unwrap();
+    account.vault.revoke(&account.id).unwrap();
+    let mut body = response.into_body();
+    let first = body.next().await.expect("an item");
+    let Err(error) = first else {
+        panic!("the read-ahead event must not be handed on");
+    };
+    assert!(error.to_string().contains(REVOKED), "{error}");
+    assert!(body.next().await.is_none());
+}

@@ -279,7 +279,8 @@ pub(crate) fn model(
     link: Option<&Link>,
 ) -> Result<rig::DynModel<rig::operation::Completion>, String> {
     let mut outgoing =
-        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), body)?;
+        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), body)?
+            .requiring_account();
     if let Some(tier) = tier {
         let hint = http::HeaderValue::from_str(&format!("model={model};tier={tier}"))
             .map_err(|_| format!("{tier} is not a speed tier a request can carry."))?;

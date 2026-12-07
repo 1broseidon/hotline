@@ -723,7 +723,16 @@ async fn a_message_over_the_limit_closes_the_connection() {
     let stub = WsStub::serve(vec![Reply::Events(vec![huge])]).await;
     let socket = Arc::new(Socket::at(&stub.url));
     let sent = send(&socket, request(&[user("a")]), &Arc::new(OnceLock::new())).await;
-    assert!(matches!(sent, Sent::Failed(_)));
+    let Sent::Failed(error) = sent else {
+        panic!("a message over the limit fails the request");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains(crate::driver::failure::REPLY_TOO_LARGE),
+        "too large, not delivery unknown: {error}"
+    );
+    assert_eq!(stub.messages().len(), 1);
     assert!(soon(|| socket.pumps() == 0).await);
 }
 
@@ -737,6 +746,7 @@ fn a_large_output_is_not_kept_for_a_continuation() {
         out,
         inbox,
         busy: Arc::default(),
+        too_large: Arc::default(),
         key: 0,
         opened: Instant::now(),
         idle_since: Instant::now(),

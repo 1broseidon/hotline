@@ -237,7 +237,9 @@ Verify dispatch always selects the full route.
 
 Isolation runs the original full `make check` beside its focused steps only
 when the run is not a pull request (a push to main or a manual run): a pull
-request already ran every test on that system in Desktop.
+request already ran every test on that system in Desktop. Its Rust cache is
+Desktop's on the same system. The repository keeps 10 GB of caches and evicts
+the least recently used past that, and two caches for one build were 4 GB of it.
 
 
 **Maintenance** can be dispatched for a shell probe, to warm main's four

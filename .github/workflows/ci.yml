@@ -278,10 +278,17 @@ jobs:
         with:
           bun-version: 1.4.2
       - uses: dtolnay/rust-toolchain@stable
+      # The cache Desktop saves on the same system: this job builds the same
+      # tests, and a cache of its own held 2 GB more on Linux and 1.8 GB more
+      # on macOS, which with the others is past the 10 GB a repository keeps,
+      # so GitHub evicted the least recently used and a pull request found
+      # no macOS cache and built for 31 minutes instead of 19. Whichever job
+      # reaches main first saves it; the other finds the key taken.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: workspace-isolation-${{ matrix.runner }}-check
+          shared-key: ci-${{ matrix.runner == 'macos-26' && 'macos-macos' || 'linux-check' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
 
       # The cache keeps the speech engine's build-script output and its
       # target/sherpa-onnx-prebuilt folder, but not the library unpacked into

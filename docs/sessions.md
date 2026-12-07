@@ -282,11 +282,15 @@ with each turn's model:
   an `x-codex-turn-state` response header. The first one a turn is given goes
   back on every later request of that turn, and never into the next turn, as
   the Codex CLI does.
-- **Helpers route by their parent.** A subagent run started by a turn is told
-  the session that started it (`Driver::route_with`); its requests carry that
-  session's `session-id`, and by default its `prompt_cache_key` too, as the
+- **Helpers route by their parent, on the parent's sign-in only.** A subagent
+  run started by a turn on a ChatGPT sign-in is told the session that started
+  it and the sign-in it went on (`Driver::route_with`, `ParentRoute`). When
+  the helper's own model resolves to that same sign-in, its requests carry the
+  parent's `session-id`, and by default its `prompt_cache_key` too, as the
   Codex CLI's subagents and opencode's children do, so they reach the cache
-  the parent's requests filled.
+  the parent's requests filled. A helper on another account or another
+  provider routes by its own session, and no request but a ChatGPT one is
+  ever sent the ChatGPT route's key.
 - **One WebSocket per session.** A streamed request goes as a
   `response.create` message on `wss://chatgpt.com/backend-api/codex/responses`
   (`providers/chatgpt/socket.rs`), on one connection the session's turns
@@ -295,14 +299,54 @@ with each turn's model:
   response put out, names that response (`previous_response_id`) and sends
   only the new items; anything else goes in full. The backend's events are
   handed to Rig as the server-sent events its HTTP route sends, so the turn
-  loop reads reasoning, tool calls and usage as before. A continuation the
-  backend lost, or a full connection, is sent again in full on a new
-  connection. A connection that will not open, or closes before the reply
-  begins, sends that request over HTTP; two such failures in a row keep the
-  session on HTTP. A reply lost part-way ends short and the turn tries the
-  round again. A connection is opened again when its headers change (a
-  refreshed token, another tier) and after 45 minutes, before the server's
-  60-minute limit.
+  loop reads reasoning, tool calls and usage as before. A connection is
+  opened again when its headers change (a refreshed token, another account,
+  another tier) and after 45 minutes, before the server's 60-minute limit.
+  A signed request connects to `wss://chatgpt.com` alone; a stub on this
+  computer in the clear is for tests and provider fixtures only.
+- **What is sent again, and what is not.** A request is sent again only when
+  it provably never reached the server, or the server said it did nothing
+  with it. A connection that will not open (or whose writer was gone before
+  it took the message) sends that request over HTTP; two such failures in a
+  row keep the session on HTTP. A continuation the backend lost
+  (`previous_response_not_found`), a full connection
+  (`websocket_connection_limit_reached`) or a bare invalid request to a
+  continuation is sent again in full on a new connection, and over HTTP if
+  that fails the same way. A request that went out and heard no reply is
+  **not** sent again: the turn fails with *Reply never arrived*
+  (`delivery_unknown`), which the card offers to run again, because the
+  backend may have taken it. Any other error the server sends (a refused
+  sign-in, a usage or rate limit) reaches the turn as the HTTP route's
+  status would, and is never resent by the socket. A reply lost part-way
+  ends short and the turn tries the round again, as it does an HTTP stream
+  that was cut. Every attempt after the first is signed again, must name
+  the same account as the first, and is refused once the login is revoked.
+- **A revoked login lets go at once.** Revoking or deleting a ChatGPT
+  sign-in cancels every request of it still waiting for a reply and closes
+  every connection opened with its token; nothing more is sent over the
+  socket or HTTP.
+- **A proxy keeps the session on HTTP.** When a proxy applies to ChatGPT, as
+  the HTTP client decides it (the environment's `HTTPS_PROXY`, `ALL_PROXY`
+  and `NO_PROXY`, and the system's settings where the HTTP client reads
+  them), the session goes over HTTP before any connection is dialled. The
+  socket does not speak to proxies itself; HTTP through the proxy is the
+  simple, correct route.
+- **Bounded.** A message or frame from the server may be at most 16 MiB (the
+  largest reply's `response.completed` is a few megabytes at most); 32 MiB
+  may wait unread before the connection stops reading; 16 MiB of a
+  response's items are kept for a continuation, beyond which the next
+  request goes in full. Anything the server sends between replies closes
+  the connection. A reply with no event of its own for five minutes (the
+  backend's keepalives and rate-limit notes do not count) is taken for
+  lost, and a write the server does not take for a minute closes the
+  connection. The task that owns a connection stops with it, mid-write or
+  not, when the turn stops or the session goes.
+- **Nothing of the wire is logged.** An error the server sends is passed on
+  as its `code`, `type` and `message` only. Hotline installs no `log`
+  logger or `tracing` subscriber, and every `debug!`/`trace!` in the build
+  is compiled out (`log`'s `max_level_info`), so the handshake and frame
+  traces of the WebSocket library, which carry the bearer, cannot be
+  turned on.
 
 Every round that finishes writes its tokens to `logs/rounds.jsonl` in the
 data directory (`driver/rig/rounds.rs`): one JSON line with the turn's id,
@@ -310,14 +354,19 @@ the round, the model, `input`, `cached` and `output`, the session's key
 (`conversation`), the `session-id` it went by (`route`), and for a ChatGPT
 sign-in how it was sent (`sent`: `http`, `websocket full` or
 `websocket incremental`). Group the lines by `turn` and each group adds up
-to the turn's record on the tape. The file is held to 5 MB with one previous
-file, `rounds.jsonl.1`, and is never backed up.
+to the turn's record on the tape. The file never holds more than 5 MB: a
+line that would take it past moves it to `rounds.jsonl.1` first (one
+previous file is kept). Every teammate's log in the desk process shares one
+writer, so lines never interleave and rotations never race; another process
+writing the same file is not guarded. On Unix the file is 0600 (put right if
+found otherwise) and `logs/` is 0700 when the rounds log is what makes it.
+It is never backed up.
 
 | Switch | Values | Default |
 |---|---|---|
 | `HOTLINE_CHATGPT_TRANSPORT` | `websocket`, `http` (or `sse`) | the WebSocket |
 | `HOTLINE_CHATGPT_CACHE_TTL` | `30m`, `12h`: sends `prompt_cache_options: {ttl}` | nothing sent |
-| `HOTLINE_CHATGPT_HELPER_CACHE_KEY` | `own` keeps a helper's own `prompt_cache_key` | the parent's |
+| `HOTLINE_CHATGPT_HELPER_CACHE_KEY` | `own` keeps a helper's own `prompt_cache_key` | the parent's (on the parent's sign-in) |
 | `HOTLINE_CHATGPT_CODEX_SHAPE` | `0`, `off`, `false`, `no` sends Rig's body untouched | shaped |
 
 Each is read when a request (the helper key: a helper's turn) starts, so a

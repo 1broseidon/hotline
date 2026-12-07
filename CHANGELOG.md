@@ -15,17 +15,28 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   before names that response (`previous_response_id`) and sends only the new
   items, so a long turn stops sending its whole conversation every round.
   A continuation the backend lost is sent again in full; a connection that
-  will not open or closes before the reply begins sends that request over
-  HTTP, and two failures in a row keep the session on HTTP.
-  `HOTLINE_CHATGPT_TRANSPORT=http` sends everything over HTTP as before
-  (`docs/sessions.md`, A ChatGPT sign-in's requests).
+  will not open sends that request over HTTP, and two failures in a row keep
+  the session on HTTP. A request that went out and heard no reply is never
+  sent again: the turn fails with *Reply never arrived*, which the card
+  offers to run again. The server's own refusals (a sign-in it will not
+  take, a usage or rate limit) reach the turn as over HTTP and are not
+  resent. Revoking or deleting the sign-in ends a request still waiting and
+  closes its connections; a proxy that applies to ChatGPT keeps the session
+  on HTTP; a signed request connects to `wss://chatgpt.com` alone; what the
+  connection takes in is bounded, and a reply that makes no progress for
+  five minutes is taken for lost. `HOTLINE_CHATGPT_TRANSPORT=http` sends
+  everything over HTTP as before (`docs/sessions.md`, A ChatGPT sign-in's
+  requests).
 - A ChatGPT turn sends the `x-codex-turn-state` routing token the backend
   gave it back on every later request of the turn, and the next turn starts
   without one.
 - A helper's ChatGPT requests carry the `session-id` of the session that
   started it, and its `prompt_cache_key` too, so they reach the prompt cache
-  the parent's requests filled. `HOTLINE_CHATGPT_HELPER_CACHE_KEY=own` keeps
-  the helper's own key.
+  the parent's requests filled, when the helper's model is on the parent's
+  own ChatGPT sign-in; on another account or provider it routes by its own
+  session. `HOTLINE_CHATGPT_HELPER_CACHE_KEY=own` keeps the helper's own key.
+- Nothing below `info` is ever logged by any library in the desk (`log`'s
+  `max_level_info`): a WebSocket handshake's trace carries the bearer.
 
 ### Added
 
@@ -34,8 +45,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   backend may refuse it for some models.
 - Each finished round of a Hotline Agent turn writes its input, cached and
   output tokens to `logs/rounds.jsonl` in the data directory, one line per
-  round under the turn's id, with how a ChatGPT request was sent. The file is
-  capped at 5 MB and never backed up.
+  round under the turn's id, with how a ChatGPT request was sent. The file
+  never holds more than 5 MB (one previous file is kept), is the owner's
+  alone on Unix, and is never backed up.
 
 ## [0.51.0] - 2026-12-05
 

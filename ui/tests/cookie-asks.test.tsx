@@ -128,15 +128,19 @@ test("Open Browser answers, then opens the teammate's computer screen", async ()
 	}
 });
 
-test("on a protected computer Open Browser shows the site's own screen, not the whole computer", async () => {
+test("on a protected computer Open Browser requests the teammate's site screen", async () => {
 	computer = { state: "running", protection: "protected" };
 	const view = await rig();
+	const viewer = await import("../src/components/RemoteBrowser");
+	const openSite = spyOn(viewer, "openSiteScreen").mockImplementation(() => {});
 	try {
 		await view.render(pending);
 		await view.click("Open Browser");
 		expect(view.calls).toEqual([{ cmd: "computer.cookies.answer", params: { personaId: "kit", id: view.id(), answer: "open_browser" } }]);
-		expect(view.screens(), "the site screen opens instead").toBe(0);
+		expect(openSite.mock.calls).toEqual([["kit", "Kit", pending.site]]);
+		expect(view.screens()).toBe(0);
 	} finally {
+		openSite.mockRestore();
 		computer = { state: "running" };
 		await view.done();
 	}

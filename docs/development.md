@@ -218,6 +218,31 @@ the certificate `make dev` signs the debug binary with on macOS
 (`scripts/cargo-dev-sign`); without it the first "Apple Development"
 identity in the keychain is used, and with none the binary stays unsigned.
 
+## CI workflows
+
+**Verify** runs on PRs and main. Its hosted route job compares the PR merge base
+or the pushed commits. The job summary shows proposed and selected checks.
+Unknown desktop inputs keep the native matrix; a missing diff enables all jobs.
+Shared runs formatting, dependency policy, Bun and Python tests. Desktop runs
+Clippy, nextest, the unfiltered contract generator and typecheck on each OS.
+Native credentials are checked on Windows and macOS. The real server browser
+uses Ubuntu 22.04. Isolation uses disposable Linux and macOS hosts with the
+supported runtimes. Site builds the docs and checks the landing page's local
+references. Fork jobs use hosted runners.
+
+With the repository variable `CI_SELECTIVE` unset, publishing-only changes
+still receive desktop checks, and isolation still runs its original full check
+beside the focused selections. Set it to `true` after comparing routes,
+test inventories and job outcomes. Unset it to return to broad checks. A manual
+Verify dispatch always selects the full route.
+
+**Maintenance** can be dispatched for a shell probe, to warm main's four
+release caches, or to validate four unsigned builds. Verify requests validation
+on release branches and build-sensitive PRs, and on substantive pushes to main.
+After selective rollout, publishing-only main changes skip the builds and
+test-only pushes can warm the cache. An exact hit skips a warming build;
+validation always compiles. **Release** owns signing, manifests and publishing.
+
 ## The Rust tests
 
 `make check` and CI run the Rust tests with
@@ -316,7 +341,7 @@ How the less obvious legs work:
   run even after one fails. The container's masked `/proc` paths are
   cleared so bubblewrap can mount its own: the workspace shell's sandbox
   tests, ignored on Linux unless asked for, run here with `--ignored`, as
-  in workspace-isolation.yml; ci.yml's Linux job, without the AppArmor
+  in Verify’s isolation job; ci.yml's Linux job, without the AppArmor
   grant, reports them ignored.
   The tests run under `cargo test`, not nextest as in CI: the image has no
   nextest, and one process per binary also catches the test that passes
@@ -612,7 +637,7 @@ desk still on a beta is moved to it from either track.
 ### The first dry run
 
 Nothing above has run on GitHub's runners. Before the first beta is tagged,
-run the workflow by hand on the pushed branch (**Actions → desktop-release →
+run the workflow by hand on the pushed branch (**Actions → Release →
 Run workflow**), twice: once with **version** `0.49.0-beta.1`, and once with
 it empty. A hand run publishes nothing and moves neither manifest. The
 first run must show:

@@ -1,0 +1,120 @@
+name: Maintenance
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run shell diagnostics, warm main caches, or validate all release targets
+        required: true
+        type: choice
+        options: [probe, warm, validate]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  shell-probe:
+    if: inputs.mode == 'probe'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the pinned speech engine
+        shell: bash
+        run: python3 scripts/fetch-speech-engine || python scripts/fetch-speech-engine
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-macos-${{ matrix.runner == 'macos-26' && 'macos' || 'shell-probe' }}
+          save-if: false
+
+      - name: Unpack the speech engine again
+        shell: bash
+        run: rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys-* target/*/*/build/sherpa-onnx-sys* target/*/*/.fingerprint/sherpa-onnx-sys-*
+
+      - name: Probe the developer shims in both shells
+        run: |
+          xcode-select -p
+          cargo test -p hotline-core --test processes developer_shims --locked -- --ignored --nocapture
+
+  release-cache:
+    if: inputs.mode == 'validate' || (inputs.mode == 'warm' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The speech engine is linked from an archive checked against its pinned
+      # hash, never fetched by the build itself (scripts/fetch-speech-engine).
+      - name: Fetch the pinned speech engine
+        if: inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 scripts/fetch-speech-engine ${TARGET:+--target "$TARGET"} || python scripts/fetch-speech-engine ${TARGET:+--target "$TARGET"}
+
+      # The cache lacks the speech engine's unpacked library; see above.
+      - name: Unpack the speech engine again
+        if: inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys-* target/*/*/build/sherpa-onnx-sys* target/*/*/.fingerprint/sherpa-onnx-sys-*
+
+      - name: Install the Linux toolkit
+        if: runner.os == 'Linux' && (inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf build-essential libssl-dev libdbus-1-dev
+
+      - name: Install the window's dependencies
+        if: inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true'
+        working-directory: ui
+        run: bun install --frozen-lockfile
+
+      # The same `tauri build` tauri-action runs, so the same features and
+      # profile, without the bundle and its signing.
+      - name: Build the release
+        if: inputs.mode == 'validate' || steps.cache.outputs.cache-hit != 'true'
+        working-directory: crates/hotline-app
+        run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }} --no-bundle

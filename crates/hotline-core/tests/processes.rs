@@ -372,7 +372,7 @@ async fn running_process_dies_when_its_grant_is_revoked() {
     desk.quiet_for(Duration::from_secs(1)).await;
 }
 
-/// A probe for GitHub's macOS runners, run by ci.yml's `shell-probe` job: the
+/// A probe for GitHub's macOS runners, run by maintenance.yml's `shell-probe` job: the
 /// developer shims in /usr/bin find their toolchain through xcode-select, and
 /// at 0.39.0 a hosted Mac's `python3 -m http.server` never listened. Each
 /// shell, unconfined and Seatbelt, says how long each command took, and the
@@ -380,7 +380,7 @@ async fn running_process_dies_when_its_grant_is_revoked() {
 /// its `getfqdn`, which `HTTPServer` runs before it listens, are reported only.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "probes a hosted Mac's developer tools; ci.yml's shell-probe job runs it"]
+#[ignore = "probes a hosted Mac's developer tools; maintenance.yml's shell-probe job runs it"]
 async fn developer_shims_run_in_both_shells() {
     let mut desk = Desk::open().await;
     let machine = desk.probe_shims().await;

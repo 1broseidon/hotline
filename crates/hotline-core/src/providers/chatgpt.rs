@@ -302,9 +302,64 @@ pub(crate) fn unsigned_model(
     connect(config, transport, model)
 }
 
-/// A ChatGPT request's body on its way out.
+/// A ChatGPT request's body on its way out: [`codex_shaped`], and with the
+/// cache lifetime [`CACHE_TTL_SWITCH`] asks for.
 fn body(body: Bytes) -> Bytes {
-    codex_shaped(body)
+    with_cache_ttl(
+        cache_ttl(std::env::var(CACHE_TTL_SWITCH).ok().as_deref()),
+        codex_shaped(body),
+    )
+}
+
+/// The switch for the cache lifetime a ChatGPT request asks for:
+/// `30m` or `12h` sends `"prompt_cache_options": {"ttl": …}` as the Codex
+/// CLI sends a turn's `prompt_cache_ttl` (`PromptCacheTtl` in openai/codex
+/// `codex-rs/protocol/src/turn_input.rs`, sent by `build_responses_request`
+/// in `codex-rs/core/src/client.rs`). Unset, or anything else, sends nothing,
+/// which is the Codex CLI's own default: the backend may refuse the field for
+/// a model, and only a live request can say which. Read on every request.
+pub(crate) const CACHE_TTL_SWITCH: &str = "HOTLINE_CHATGPT_CACHE_TTL";
+
+/// The lifetime the switch, set to `setting` or unset, asks for.
+fn cache_ttl(setting: Option<&str>) -> Option<&'static str> {
+    match setting
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("30m") => Some("30m"),
+        Some("12h") => Some("12h"),
+        _ => None,
+    }
+}
+
+/// `body` asking for `ttl` (`prompt_cache_options`, right after its
+/// `prompt_cache_key`, where Codex puts it). A body that is not a JSON
+/// object, or no `ttl`, passes as it came.
+fn with_cache_ttl(ttl: Option<&str>, body: Bytes) -> Bytes {
+    let Some(ttl) = ttl else {
+        return body;
+    };
+    let Ok(Value::Object(request)) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let options = serde_json::json!({"ttl": ttl});
+    let mut shaped = serde_json::Map::with_capacity(request.len() + 1);
+    let mut placed = false;
+    for (key, value) in request {
+        if key == "prompt_cache_options" {
+            continue;
+        }
+        let after = key == "prompt_cache_key";
+        shaped.insert(key, value);
+        if after {
+            shaped.insert("prompt_cache_options".into(), options.clone());
+            placed = true;
+        }
+    }
+    if !placed {
+        shaped.insert("prompt_cache_options".into(), options);
+    }
+    serde_json::to_vec(&shaped).map_or(body, Bytes::from)
 }
 
 /// The switch for [`codex_shape`]. Every ChatGPT request is shaped like the
@@ -820,6 +875,41 @@ mod tests {
         assert_ne!(other["input"][0]["id"], third["input"][0]["id"]);
         assert_ne!(other["input"][1]["id"], third["input"][1]["id"]);
         assert_eq!(other["input"][2]["id"], "rs_1");
+    }
+
+    /// The switch sends a cache lifetime only for `30m` and `12h`, right
+    /// after the cache key, where Codex puts it; otherwise nothing.
+    #[test]
+    fn the_cache_lifetime_is_sent_only_when_asked() {
+        for (setting, ttl) in [
+            (Some("30m"), Some("30m")),
+            (Some(" 12H "), Some("12h")),
+            (Some("24h"), None),
+            (Some(""), None),
+            (None, None),
+        ] {
+            assert_eq!(cache_ttl(setting), ttl, "{setting:?}");
+        }
+        let body = rig_body("conv-1", &[user("Hi.")]);
+        assert_eq!(with_cache_ttl(None, body.clone()), body);
+        let asked: Value = serde_json::from_slice(&with_cache_ttl(Some("30m"), body)).unwrap();
+        assert_eq!(asked["prompt_cache_options"], json!({"ttl": "30m"}));
+        let keys: Vec<&str> = asked
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let at = keys
+            .iter()
+            .position(|key| *key == "prompt_cache_key")
+            .unwrap();
+        assert_eq!(keys[at + 1], "prompt_cache_options");
+        let keyless = Bytes::from(json!({"input": []}).to_string());
+        let asked: Value = serde_json::from_slice(&with_cache_ttl(Some("12h"), keyless)).unwrap();
+        assert_eq!(asked["prompt_cache_options"]["ttl"], "12h");
+        let odd = Bytes::from_static(b"not json");
+        assert_eq!(with_cache_ttl(Some("30m"), odd.clone()), odd);
     }
 
     /// A helper routes by its parent's session id, and sends its parent's

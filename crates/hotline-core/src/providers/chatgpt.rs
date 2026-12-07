@@ -10,6 +10,10 @@ use rig::http_client::HttpClientExt;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
+
+pub(crate) mod socket;
+pub(crate) mod transport;
 
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
@@ -174,6 +178,115 @@ pub(crate) async fn list_models_at(
     listing(&body)
 }
 
+/// What a session's ChatGPT requests share from one turn to the next, and
+/// the keys they route their prompt cache by.
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    /// The `session-id` header the session's requests carry: the session's
+    /// own key, or a helper's parent's ([`Link::for_session`]).
+    pub(crate) route: String,
+    /// The `prompt_cache_key` the session's requests carry.
+    pub(crate) key: String,
+    /// The session's WebSocket, shared by its turns.
+    pub(crate) socket: Arc<socket::Socket>,
+}
+
+/// The switch for what a helper routes by ([`Link::for_session`]): unset, or
+/// `own`, its own session id and cache key; `parent`, its parent's for both;
+/// `route`, its parent's `session-id` with its own cache key. Read when a
+/// helper's turn starts.
+pub(crate) const HELPER_ROUTE_SWITCH: &str = "HOTLINE_CHATGPT_HELPER_ROUTE";
+
+/// What a helper routes its ChatGPT requests by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HelperRoute {
+    /// Its own session id and cache key, as any session.
+    Own,
+    /// Its parent's session id and cache key.
+    Parent,
+    /// Its parent's session id, its own cache key.
+    ParentRouteOwnKey,
+}
+
+impl HelperRoute {
+    /// The route [`HELPER_ROUTE_SWITCH`] names now.
+    pub(crate) fn from_env() -> Self {
+        Self::from_switch(std::env::var(HELPER_ROUTE_SWITCH).ok().as_deref())
+    }
+
+    fn from_switch(value: Option<&str>) -> Self {
+        match value
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("parent") => Self::Parent,
+            Some("route") => Self::ParentRouteOwnKey,
+            _ => Self::Own,
+        }
+    }
+}
+
+impl Link {
+    /// A session that routes by its own key alone, on a connection of its
+    /// own.
+    pub(crate) fn new(key: impl Into<String>) -> Self {
+        let key = key.into();
+        Self {
+            route: key.clone(),
+            key,
+            socket: Arc::default(),
+        }
+    }
+
+    /// This link with its requests over HTTP alone: for tests of the HTTP
+    /// route.
+    #[cfg(test)]
+    pub(crate) fn over_http(mut self) -> Self {
+        self.socket = Arc::new(socket::Socket::http_only());
+        self
+    }
+
+    /// The link of a session whose key is `own`, started by the session
+    /// whose route is `parent` when it is a helper.
+    ///
+    /// A helper routes by its own session by default. Sharing the parent's
+    /// `session-id` and `prompt_cache_key` (as opencode's children do) was
+    /// measured live on 2026-12-07: a parent and three helpers sent up to 76
+    /// requests a minute under one key, ChatGPT spread the overflow to
+    /// servers without the cache, and the parent fell to 0-85% cached and
+    /// the helpers to 29-75%, against 82-94% for helpers with keys of their
+    /// own. [`HELPER_ROUTE_SWITCH`] keeps the shared routes for comparison.
+    ///
+    /// Its requests stream over `socket`, the session's connection.
+    pub(crate) fn for_session(
+        own: &str,
+        parent: Option<&str>,
+        socket: Arc<socket::Socket>,
+        route: HelperRoute,
+    ) -> Self {
+        Self {
+            socket,
+            ..Self::helper(own, parent, route)
+        }
+    }
+
+    fn helper(own: &str, parent: Option<&str>, route: HelperRoute) -> Self {
+        match (parent, route) {
+            (None, _) | (_, HelperRoute::Own) => Self::new(own),
+            (Some(parent), HelperRoute::Parent) => Self {
+                route: parent.to_string(),
+                key: parent.to_string(),
+                socket: Arc::default(),
+            },
+            (Some(parent), HelperRoute::ParentRouteOwnKey) => Self {
+                route: parent.to_string(),
+                key: own.to_string(),
+                socket: Arc::default(),
+            },
+        }
+    }
+}
+
 /// `model` on the ChatGPT login in `token_dir`. Rig's ChatGPT dialect writes
 /// the request; the transport signs it with the login's live token and
 /// account as it goes. At a speed tier each request also carries the
@@ -181,30 +294,170 @@ pub(crate) async fn list_models_at(
 /// `SPEEDS` in `driver/rig/build.rs`); Codex sends the
 /// hint with the model alone at Standard, which Hotline leaves out, so a
 /// Standard request is the one it always was.
+///
+/// Built once per turn: the turn's routing token ([`transport`]) lives in
+/// what this returns and dies with it. `link` is what the session's turns
+/// share; without one (a single answer) requests route by their own key.
 pub(crate) fn model(
     token_dir: &Path,
     model: &str,
     tier: Option<&str>,
+    link: Option<&Link>,
 ) -> Result<rig::DynModel<rig::operation::Completion>, String> {
-    let mut transport =
-        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), codex_shaped)?;
+    let mut outgoing =
+        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), body)?
+            .requiring_account();
     if let Some(tier) = tier {
         let hint = http::HeaderValue::from_str(&format!("model={model};tier={tier}"))
             .map_err(|_| format!("{tier} is not a speed tier a request can carry."))?;
-        transport = transport.with_header(ROUTING_HINT, hint);
+        outgoing = outgoing.with_header(ROUTING_HINT, hint);
     }
     let config =
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "");
+    // A signed request's connection goes to ChatGPT alone; a fixture's
+    // origin, on this computer, exists only in a test build.
+    let origins = socket::Origins::ChatGpt;
     #[cfg(feature = "test-support")]
-    let config = match crate::provider_fixture::origin(&token_dir.to_string_lossy()) {
-        Some(origin) => config.with_base_url(origin),
-        None => config,
+    let (config, origins) = match crate::provider_fixture::origin(&token_dir.to_string_lossy()) {
+        Some(origin) => (config.with_base_url(origin), socket::Origins::Loopback),
+        None => (config, origins),
     };
-    Ok(config
+    let transport = transport::Transport::new(
+        outgoing,
+        link.map(|link| link.route.as_str()),
+        link.map(|link| link.socket.clone()),
+        origins,
+    )?;
+    Ok(connect(config, transport, model))
+}
+
+/// A ChatGPT model on `transport`.
+fn connect(
+    config: rig::providers::openai::OpenAIConfig,
+    transport: transport::Transport,
+    model: &str,
+) -> rig::DynModel<rig::operation::Completion> {
+    config
         .with_auth(rig::providers::openai::wire::Auth::OptionalBearer)
         .connect(transport)
         .completion(model)
-        .erase())
+        .erase()
+}
+
+/// A ChatGPT model at `base_url` with no sign-in, its requests finished as
+/// a signed one's are: for tests against a stub.
+#[cfg(test)]
+pub(crate) fn unsigned_model(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+) -> rig::DynModel<rig::operation::Completion> {
+    unsigned_model_on(
+        base_url,
+        model,
+        link,
+        super::outgoing::Outgoing::mended(body).unwrap(),
+    )
+}
+
+/// [`unsigned_model`], its requests naming `accounts` in turn, the last one
+/// from then on: a sign-in whose account changes part-way.
+#[cfg(test)]
+pub(crate) fn unsigned_model_as(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+    accounts: &[&'static str],
+) -> rig::DynModel<rig::operation::Completion> {
+    unsigned_model_on(
+        base_url,
+        model,
+        link,
+        super::outgoing::Outgoing::mended(body)
+            .unwrap()
+            .with_accounts(accounts),
+    )
+}
+
+/// [`unsigned_model`], its requests finished by `outgoing`.
+#[cfg(test)]
+pub(crate) fn unsigned_model_on(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+    outgoing: super::outgoing::Outgoing,
+) -> rig::DynModel<rig::operation::Completion> {
+    let config =
+        rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
+            .with_base_url(base_url);
+    let transport = transport::Transport::new(
+        outgoing,
+        link.map(|link| link.route.as_str()),
+        link.map(|link| link.socket.clone()),
+        socket::Origins::Loopback,
+    )
+    .unwrap();
+    connect(config, transport, model)
+}
+
+/// A ChatGPT request's body on its way out: [`codex_shaped`], and with the
+/// cache lifetime [`CACHE_TTL_SWITCH`] asks for.
+fn body(body: Bytes) -> Bytes {
+    with_cache_ttl(
+        cache_ttl(std::env::var(CACHE_TTL_SWITCH).ok().as_deref()),
+        codex_shaped(body),
+    )
+}
+
+/// The switch for the cache lifetime a ChatGPT request asks for:
+/// `30m` or `12h` sends `"prompt_cache_options": {"ttl": …}` as the Codex
+/// CLI sends a turn's `prompt_cache_ttl` (`PromptCacheTtl` in openai/codex
+/// `codex-rs/protocol/src/turn_input.rs`, sent by `build_responses_request`
+/// in `codex-rs/core/src/client.rs`). Unset, or anything else, sends nothing,
+/// which is the Codex CLI's own default: the backend may refuse the field for
+/// a model, and only a live request can say which. Read on every request.
+pub(crate) const CACHE_TTL_SWITCH: &str = "HOTLINE_CHATGPT_CACHE_TTL";
+
+/// The lifetime the switch, set to `setting` or unset, asks for.
+fn cache_ttl(setting: Option<&str>) -> Option<&'static str> {
+    match setting
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("30m") => Some("30m"),
+        Some("12h") => Some("12h"),
+        _ => None,
+    }
+}
+
+/// `body` asking for `ttl` (`prompt_cache_options`, right after its
+/// `prompt_cache_key`, where Codex puts it). A body that is not a JSON
+/// object, or no `ttl`, passes as it came.
+fn with_cache_ttl(ttl: Option<&str>, body: Bytes) -> Bytes {
+    let Some(ttl) = ttl else {
+        return body;
+    };
+    let Ok(Value::Object(request)) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let options = serde_json::json!({"ttl": ttl});
+    let mut shaped = serde_json::Map::with_capacity(request.len() + 1);
+    let mut placed = false;
+    for (key, value) in request {
+        if key == "prompt_cache_options" {
+            continue;
+        }
+        let after = key == "prompt_cache_key";
+        shaped.insert(key, value);
+        if after {
+            shaped.insert("prompt_cache_options".into(), options.clone());
+            placed = true;
+        }
+    }
+    if !placed {
+        shaped.insert("prompt_cache_options".into(), options);
+    }
+    serde_json::to_vec(&shaped).map_or(body, Bytes::from)
 }
 
 /// The switch for [`codex_shape`]. Every ChatGPT request is shaped like the
@@ -720,6 +973,84 @@ mod tests {
         assert_ne!(other["input"][0]["id"], third["input"][0]["id"]);
         assert_ne!(other["input"][1]["id"], third["input"][1]["id"]);
         assert_eq!(other["input"][2]["id"], "rs_1");
+    }
+
+    /// The switch sends a cache lifetime only for `30m` and `12h`, right
+    /// after the cache key, where Codex puts it; otherwise nothing.
+    #[test]
+    fn the_cache_lifetime_is_sent_only_when_asked() {
+        for (setting, ttl) in [
+            (Some("30m"), Some("30m")),
+            (Some(" 12H "), Some("12h")),
+            (Some("24h"), None),
+            (Some(""), None),
+            (None, None),
+        ] {
+            assert_eq!(cache_ttl(setting), ttl, "{setting:?}");
+        }
+        let body = rig_body("conv-1", &[user("Hi.")]);
+        assert_eq!(with_cache_ttl(None, body.clone()), body);
+        let asked: Value = serde_json::from_slice(&with_cache_ttl(Some("30m"), body)).unwrap();
+        assert_eq!(asked["prompt_cache_options"], json!({"ttl": "30m"}));
+        let keys: Vec<&str> = asked
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let at = keys
+            .iter()
+            .position(|key| *key == "prompt_cache_key")
+            .unwrap();
+        assert_eq!(keys[at + 1], "prompt_cache_options");
+        let keyless = Bytes::from(json!({"input": []}).to_string());
+        let asked: Value = serde_json::from_slice(&with_cache_ttl(Some("12h"), keyless)).unwrap();
+        assert_eq!(asked["prompt_cache_options"]["ttl"], "12h");
+        let odd = Bytes::from_static(b"not json");
+        assert_eq!(with_cache_ttl(Some("30m"), odd.clone()), odd);
+    }
+
+    /// A helper routes by its own session unless the switch says otherwise;
+    /// a session with no parent routes by its own key whatever it says.
+    #[test]
+    fn a_helper_routes_by_its_own_session_unless_switched() {
+        let pair = |link: Link| (link.route, link.key);
+        for route in [
+            HelperRoute::Own,
+            HelperRoute::Parent,
+            HelperRoute::ParentRouteOwnKey,
+        ] {
+            assert_eq!(
+                pair(Link::helper("own", None, route)),
+                ("own".into(), "own".into())
+            );
+        }
+        assert_eq!(
+            pair(Link::helper("own", Some("parent"), HelperRoute::Own)),
+            ("own".into(), "own".into())
+        );
+        assert_eq!(
+            pair(Link::helper("own", Some("parent"), HelperRoute::Parent)),
+            ("parent".into(), "parent".into())
+        );
+        assert_eq!(
+            pair(Link::helper(
+                "own",
+                Some("parent"),
+                HelperRoute::ParentRouteOwnKey
+            )),
+            ("parent".into(), "own".into())
+        );
+        assert_eq!(HelperRoute::from_switch(None), HelperRoute::Own);
+        assert_eq!(
+            HelperRoute::from_switch(Some(" Parent ")),
+            HelperRoute::Parent
+        );
+        assert_eq!(
+            HelperRoute::from_switch(Some("route")),
+            HelperRoute::ParentRouteOwnKey
+        );
+        assert_eq!(HelperRoute::from_switch(Some("anything")), HelperRoute::Own);
     }
 
     /// With the switch off the body goes out byte for byte as Rig wrote it.

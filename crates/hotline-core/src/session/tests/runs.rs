@@ -14,6 +14,7 @@ fn spec(room: &Room, run_id: &str, task: &str) -> RunSpec {
         title: "Check the crane".to_string(),
         brief: crate::session::Brief::subagent(task.to_string(), Vec::new()),
         capability: room.capability_lease("ada"),
+        route: None,
     }
 }
 
@@ -75,6 +76,31 @@ async fn prompted(agents: &Fake) {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     panic!("the run never prompted its agent");
+}
+
+/// A run routes its model requests by the session that asked for it, so a
+/// helper's requests reach the prompt cache its parent's filled; one started
+/// with no route is told none.
+#[tokio::test]
+async fn a_run_routes_by_the_session_that_asked() {
+    let agents = Fake::new(Scripted::new(worked()));
+    let room = room("run-route", agents.clone());
+    let outcome = room
+        .run(
+            RunSpec {
+                route: Some(crate::driver::ParentRoute {
+                    session: "parent-session".to_string(),
+                    credential: "logins/one".into(),
+                }),
+                ..spec(&room, "r1", "Find out why the crane stopped.")
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(outcome.end, RunEnd::Done);
+    room.run(spec(&room, "r2", "Again."), CancellationToken::new())
+        .await;
+    assert_eq!(*lock(&agents.driver.routes), ["parent-session"]);
 }
 
 #[tokio::test]
@@ -178,7 +204,7 @@ async fn a_run_is_on_its_teammates_live_model_with_no_session_to_reopen() {
     let tools = lock(&agents.tools).last().cloned().unwrap();
     assert!(tools.in_run());
     assert!(!tools.offers_subagents(), "a run starts no runs of its own");
-    assert!(tools.delegate().is_none());
+    assert!(tools.delegate(None).is_none());
 }
 
 #[tokio::test]

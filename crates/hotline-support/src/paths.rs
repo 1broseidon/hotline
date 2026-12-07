@@ -216,6 +216,13 @@ pub fn logs_dir(root: &Path) -> PathBuf {
     root.join("logs")
 }
 
+/// Every finished round of a Hotline Agent turn, one JSON line each, with the
+/// tokens it used: what a turn's summed record cannot say. Held to a cap,
+/// with one previous file as `rounds.jsonl.1`, and never backed up.
+pub fn rounds_log(root: &Path) -> PathBuf {
+    logs_dir(root).join("rounds.jsonl")
+}
+
 /// Agents the ACP registry ships as prebuilt archives, unpacked one folder per
 /// agent and archive. Safe to delete: the next start downloads it again.
 pub fn acp_agents_dir(root: &Path) -> PathBuf {

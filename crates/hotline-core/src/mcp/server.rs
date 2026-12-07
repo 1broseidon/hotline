@@ -1135,13 +1135,19 @@ impl TeammateTools {
 
     /// What starts this session's subagents, when it may have any. The runs
     /// hold the same generation these tools do, so revoking the session
-    /// revokes every run it started.
-    pub(crate) fn delegate(&self) -> Option<Arc<dyn Delegate>> {
+    /// revokes every run it started. `route` is the session id the runs'
+    /// model requests route by: the session that starts them
+    /// ([`crate::driver::Driver::route_with`]).
+    pub(crate) fn delegate(
+        &self,
+        route: Option<crate::driver::ParentRoute>,
+    ) -> Option<Arc<dyn Delegate>> {
         self.offers_subagents().then(|| {
             Arc::new(Subagents {
                 room: self.room.clone(),
                 persona_id: self.persona_id.clone(),
                 capability: self.capability.clone(),
+                route,
             }) as Arc<dyn Delegate>
         })
     }

@@ -305,6 +305,8 @@ async fn run_inner(
         repaired: false,
         context_tokens: 0,
         strict: strict::strict_tools(&turn.keys, &turn.model),
+        turn_id: uuid::Uuid::new_v4().to_string(),
+        rounds_finished: 0,
     };
     let mut rotated = false;
 
@@ -492,6 +494,10 @@ struct Activity<'a> {
     repaired: bool,
     context_tokens: u64,
     strict: bool,
+    /// This turn's name in the rounds log ([`super::rounds`]).
+    turn_id: String,
+    /// How many of its rounds finished and reported their usage.
+    rounds_finished: u32,
 }
 
 /// How a round's streaming phase ended.
@@ -686,6 +692,26 @@ impl Activity<'_> {
         }
         self.context_tokens = reported.context();
         self.usage += reported;
+        if reported.reported {
+            if let Some(log) = &self.turn.rounds {
+                log.write(&super::rounds::Round {
+                    conversation: &self.turn.cache_key,
+                    route: &self.turn.chatgpt.route,
+                    turn: &self.turn_id,
+                    round: self.rounds_finished,
+                    model: &self.turn.model,
+                    tokens: &reported,
+                    sent: self
+                        .turn
+                        .model
+                        .split_once('/')
+                        .and_then(|(provider, _)| models::wiring(provider))
+                        .filter(|wiring| wiring.client == Client::ChatGpt)
+                        .and_then(|_| self.turn.chatgpt.socket.sent()),
+                });
+            }
+            self.rounds_finished += 1;
+        }
         if let Some(estimate) = ollama_estimate
             && !self.turn.steering.superseded(revision)
         {

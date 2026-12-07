@@ -1,5 +1,6 @@
 use super::*;
 
+mod outgoing;
 mod revoke;
 mod vault;
 use axum::{Router, routing::get, routing::post};

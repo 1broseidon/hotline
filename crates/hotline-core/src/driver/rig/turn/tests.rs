@@ -126,6 +126,8 @@ fn fixture() -> (Turn, Template) {
         asked: true,
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
+        rounds: None,
+        chatgpt: crate::providers::chatgpt::Link::new("conversation-test").over_http(),
     };
     let template = Template {
         tools: Vec::new(),

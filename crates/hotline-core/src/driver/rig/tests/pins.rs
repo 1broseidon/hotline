@@ -27,6 +27,15 @@ struct Answer {
     content_type: &'static str,
     retry_after: Option<&'static str>,
     body: Body,
+    /// Headers the answer carries besides its content type.
+    headers: Vec<(&'static str, &'static str)>,
+}
+
+impl Answer {
+    fn with_header(mut self, name: &'static str, value: &'static str) -> Self {
+        self.headers.push((name, value));
+        self
+    }
 }
 
 /// A provider's server-sent events, `event:` lines included when the
@@ -44,6 +53,7 @@ fn events(named: bool, events: &[Value]) -> Answer {
     }
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "text/event-stream",
         retry_after: None,
         body: body.into(),
@@ -53,6 +63,7 @@ fn events(named: bool, events: &[Value]) -> Answer {
 fn refusal(status: u16, retry_after: Option<&'static str>, body: &str) -> Answer {
     Answer {
         status: StatusCode::from_u16(status).unwrap(),
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after,
         body: Body::from(body.to_owned()),
@@ -68,6 +79,8 @@ struct Stub {
     sessions: Arc<Mutex<Vec<String>>>,
     /// Each request's body exactly as it was sent, in order.
     raw: Arc<Mutex<Vec<Bytes>>>,
+    /// Each request's headers, in order.
+    headers: Arc<Mutex<Vec<HeaderMap>>>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -79,13 +92,17 @@ impl Stub {
         let heard = sessions.clone();
         let raw = Arc::new(Mutex::new(Vec::new()));
         let sent = raw.clone();
+        let all_headers = Arc::new(Mutex::new(Vec::new()));
+        let headed = all_headers.clone();
         let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let seen = seen.clone();
             let answers = answers.clone();
             let heard = heard.clone();
             let sent = sent.clone();
+            let headed = headed.clone();
             async move {
                 lock(&sent).push(body.clone());
+                lock(&headed).push(headers.clone());
                 let session = headers.get("session-id").and_then(|id| id.to_str().ok());
                 lock(&heard).push(session.unwrap_or_default().to_owned());
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -104,6 +121,9 @@ impl Stub {
                         .headers_mut()
                         .insert("retry-after", seconds.parse().unwrap());
                 }
+                for (name, value) in answer.headers {
+                    response.headers_mut().insert(name, value.parse().unwrap());
+                }
                 response
             }
         });
@@ -117,6 +137,7 @@ impl Stub {
             requests,
             sessions,
             raw,
+            headers: all_headers,
             server,
         }
     }
@@ -174,6 +195,8 @@ fn turn_on(
         asked: true,
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
+        rounds: None,
+        chatgpt: crate::providers::chatgpt::Link::new("conversation-pin").over_http(),
     }
 }
 
@@ -365,6 +388,55 @@ async fn rig_pin_claude_cache_tokens_are_counted_once_in_the_record_and_the_budg
     );
 }
 
+/// Each round that finished writes its own tokens to the rounds log, one line
+/// each under the turn's id, and the lines of a turn add up to the turn's
+/// record: which round of a long turn missed the cache is not in the sum.
+#[tokio::test]
+async fn rig_pin_each_finished_round_writes_its_own_tokens() {
+    let scratch = tempfile::tempdir().unwrap();
+    let stub = Stub::serve(claude_two_rounds()).await;
+    let mut turn = turn_on(
+        api_key("anthropic"),
+        "anthropic/claude-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    let path = scratch.path().join("logs").join("rounds.jsonl");
+    turn.rounds = Some(Arc::new(super::super::rounds::Log::new(
+        path.clone(),
+        "ada",
+    )));
+    let (result, updates) = run_on(&claude_at(&stub.url, Reuse::Rounds), &turn).await;
+    result.unwrap();
+    let record = recorded(&updates).unwrap();
+    let lines: Vec<Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["turn"], lines[1]["turn"]);
+    assert_eq!(
+        (&lines[0]["round"], &lines[1]["round"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(lines[0]["conversation"], "conversation-pin");
+    assert_eq!(lines[0]["model"], "anthropic/claude-test");
+    let sum = |field: &str| {
+        lines
+            .iter()
+            .map(|line| line[field].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!(Some(sum("input")), record.input_tokens);
+    assert_eq!(Some(sum("output")), record.output_tokens);
+    assert_eq!(Some(sum("cached")), record.cache_read_tokens);
+    assert_eq!(
+        (&lines[0]["cached"], &lines[1]["cached"]),
+        (&json!(0), &json!(9_702))
+    );
+}
+
 /// A context Claude read from its cache is just as full: the turn hands off
 /// to a new chapter before its next request, as it would had the same
 /// tokens come uncached.
@@ -452,6 +524,7 @@ async fn rig_pin_claude_cache_markers_on_a_turn_and_none_on_a_single_answer() {
 
     let mut once = Stub::serve(vec![Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after: None,
         body: json!({"id": "msg_pin", "type": "message", "role": "assistant",
@@ -628,6 +701,7 @@ async fn rig_pin_gemini_signatures_go_back_with_the_call() {
     };
     let sse = |chunk: Value| Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "text/event-stream",
         retry_after: None,
         body: format!("data: {chunk}\n\n").into(),
@@ -902,6 +976,7 @@ fn ollama_reply(message: Value, prompt_tokens: Option<u64>) -> Answer {
     let done = ollama_done(prompt_tokens);
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/x-ndjson",
         retry_after: None,
         body: format!("{delta}\n{done}\n").into(),
@@ -911,6 +986,7 @@ fn ollama_reply(message: Value, prompt_tokens: Option<u64>) -> Answer {
 fn ollama_processes(models: Value) -> Answer {
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after: None,
         body: json!({"models": models}).to_string().into(),
@@ -1127,6 +1203,7 @@ async fn rig_pin_ollama_streams_the_first_reply_before_usage_when_context_fits()
     let mut stub = Stub::serve(vec![
         Answer {
             status: StatusCode::OK,
+            headers: Vec::new(),
             content_type: "application/x-ndjson",
             retry_after: None,
             body: Body::from_stream(body),
@@ -1583,4 +1660,475 @@ async fn rig_pin_codex_shaped_chatgpt_requests_keep_the_prefix_and_their_ids() {
         }),
         "{kinds:?}"
     );
+}
+
+/// The `x-codex-turn-state` header of each request that reached `stub`, in
+/// order: `None` where a request carried none.
+fn turn_states(stub: &Stub) -> Vec<Option<String>> {
+    lock(&stub.headers)
+        .iter()
+        .map(|headers| {
+            headers
+                .get("x-codex-turn-state")
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+        .collect()
+}
+
+/// ChatGPT names a turn's sticky route in an `x-codex-turn-state` response
+/// header. The first one a turn is given goes back on every later request of
+/// that turn, as the Codex CLI sends it, and a later one does not replace
+/// it; the next turn starts with none.
+#[tokio::test]
+async fn rig_pin_a_chatgpt_turn_sends_its_routing_token_back_and_the_next_turn_does_not() {
+    let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": "note", "arguments": "{\"text\":\"hi\"}", "status": "completed"});
+    let message = json!({"type": "message", "id": "msg_1", "role": "assistant",
+        "status": "completed", "content": [{"type": "output_text", "text": "Noted."}]});
+    let stub = Stub::serve(vec![
+        responses_round(vec![call]).with_header("x-codex-turn-state", "route-one"),
+        responses_round(vec![message.clone()]).with_header("x-codex-turn-state", "route-later"),
+        responses_round(vec![message]).with_header("x-codex-turn-state", "route-two"),
+    ])
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    // Each turn builds its model, as `Turn::run` does.
+    let first =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&first, &turn).await;
+    result.unwrap();
+    turn.history.lock().await.push(Message::user("Again."));
+    let second =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&second, &turn).await;
+    result.unwrap();
+    assert_eq!(
+        turn_states(&stub),
+        [None, Some("route-one".to_owned()), None]
+    );
+}
+
+/// A helper's turn routes by the session that started it: every request
+/// carries the parent's `session-id`, and the key its link names as the
+/// body's `prompt_cache_key`.
+#[tokio::test]
+async fn rig_pin_a_helpers_chatgpt_requests_route_by_its_parent() {
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let mut turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    turn.chatgpt = crate::providers::chatgpt::Link {
+        route: "parent-session".into(),
+        key: "parent-session".into(),
+        socket: Arc::new(crate::providers::chatgpt::socket::Socket::http_only()),
+    };
+    let model =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+    assert_eq!(*lock(&stub.sessions), ["parent-session", "parent-session"]);
+    for (_, body) in stub.bodies() {
+        assert_eq!(body["prompt_cache_key"], "parent-session", "{body}");
+    }
+
+    // With the helper's own key kept, only the header is the parent's.
+    let mut stub = Stub::serve(responses_two_rounds()).await;
+    turn.chatgpt.key = "own-session".into();
+    *turn.history.lock().await = vec![Message::user("Note hi.")];
+    let model =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&model, &turn).await;
+    result.unwrap();
+    assert_eq!(*lock(&stub.sessions), ["parent-session", "parent-session"]);
+    for (_, body) in stub.bodies() {
+        assert_eq!(body["prompt_cache_key"], "own-session", "{body}");
+    }
+}
+
+/// A helper routes by its own session by default. Switched to follow its
+/// parent, it does so only when both resolve to the same ChatGPT sign-in: on
+/// another account, or another provider, it routes by its own session, and
+/// the parent's key goes nowhere else.
+#[test]
+fn rig_pin_a_helper_follows_its_parent_only_when_switched_and_on_the_same_sign_in() {
+    use crate::providers::chatgpt::HelperRoute;
+    let parent = crate::driver::ParentRoute {
+        session: "parent-session".into(),
+        credential: "logins/one".into(),
+    };
+    let link = |credential: Option<&str>, route| {
+        let link = super::super::chatgpt_link_with(
+            "own-session",
+            Some(&parent),
+            credential.map(Path::new),
+            Arc::default(),
+            route,
+        );
+        (link.route, link.key)
+    };
+    let own = ("own-session".to_string(), "own-session".to_string());
+    assert_eq!(link(Some("logins/one"), HelperRoute::Own), own, "default");
+    assert_eq!(
+        link(Some("logins/one"), HelperRoute::Parent),
+        ("parent-session".to_string(), "parent-session".to_string())
+    );
+    assert_eq!(
+        link(Some("logins/one"), HelperRoute::ParentRouteOwnKey),
+        ("parent-session".to_string(), "own-session".to_string())
+    );
+    for (case, credential) in [
+        ("another account", Some("logins/two")),
+        ("another provider", None),
+    ] {
+        assert_eq!(link(credential, HelperRoute::Parent), own, "{case}");
+    }
+    let alone = super::super::chatgpt_link_with(
+        "own-session",
+        None,
+        Some(Path::new("logins/one")),
+        Arc::default(),
+        HelperRoute::Parent,
+    );
+    assert_eq!(alone.route, "own-session");
+}
+
+/// The ChatGPT key a turn's link names is a ChatGPT request's alone: a turn
+/// on any other provider sends its session's own cache key, whatever the
+/// link says.
+#[test]
+fn rig_pin_the_chatgpt_route_key_goes_to_chatgpt_alone() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (provider, model, key) in [
+        ("openai-codex", "openai-codex/gpt-test", "parent-session"),
+        ("anthropic", "anthropic/claude-test", "conversation-pin"),
+        ("openai", "openai/gpt-test", "conversation-pin"),
+    ] {
+        let mut turn = turn_on(
+            api_key(provider),
+            model,
+            vec![Message::user("Hi.")],
+            scratch.path(),
+        );
+        turn.chatgpt.route = "parent-session".into();
+        turn.chatgpt.key = "parent-session".into();
+        let settings = turn.settings(None).unwrap();
+        assert_eq!(settings.cache_key.as_deref(), Some(key), "{model}");
+    }
+}
+
+/// A round the turn tries again is signed for the account the turn's first
+/// request went on, or not at all: a sign-in that now names another account
+/// ends the turn, and that account is sent nothing.
+#[tokio::test]
+async fn rig_pin_a_round_tried_again_never_goes_to_another_account() {
+    let stub = Stub::serve(vec![
+        refusal(503, None, r#"{"error":{"message":"Busy."}}"#),
+        responses_round(vec![
+            json!({"type": "message", "id": "msg_1", "role": "assistant",
+            "status": "completed", "content": [{"type": "output_text", "text": "Hi."}]}),
+        ]),
+    ])
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Hi.")],
+        scratch.path(),
+    );
+    let model = crate::providers::chatgpt::unsigned_model_as(
+        &stub.url,
+        "gpt-test",
+        Some(&turn.chatgpt),
+        &["account-a", "account-b"],
+    );
+    let (result, _) = run_on(&model, &turn).await;
+    let failure = result.expect_err("the turn ends");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::AccountChanged);
+    assert!(failure.retry_delay(0).is_none());
+    let accounts: Vec<Option<String>> = lock(&stub.headers)
+        .iter()
+        .map(|headers| {
+            headers
+                .get("chatgpt-account-id")
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        accounts,
+        [Some("account-a".to_owned())],
+        "account B got nothing"
+    );
+}
+
+// ---- ChatGPT over its WebSocket -------------------------------------------
+
+use crate::providers::chatgpt::socket::tests::{Reply, WsStub, nowhere, reply};
+
+/// A turn whose ChatGPT requests go over the socket at `ws` (HTTP at
+/// `http` when it falls back).
+fn socket_turn(ws: &str, scratch: &Path) -> Turn {
+    let mut turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Note hi.")],
+        scratch,
+    );
+    turn.chatgpt = crate::providers::chatgpt::Link {
+        socket: Arc::new(crate::providers::chatgpt::socket::Socket::at(ws)),
+        ..crate::providers::chatgpt::Link::new("conversation-pin")
+    };
+    turn
+}
+
+/// A turn on `turn`'s link, its model built as `Turn::run` builds one.
+async fn socket_round(http: &str, turn: &Turn) -> (Result<(), Failure>, Vec<Update>) {
+    let model = crate::providers::chatgpt::unsigned_model(http, "gpt-test", Some(&turn.chatgpt));
+    run_on(&model, turn).await
+}
+
+fn socket_reasoning() -> Value {
+    json!({"type": "reasoning", "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "Noting it."}],
+        "encrypted_content": "encrypted-rs_1"})
+}
+
+fn socket_call() -> Value {
+    json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "note",
+        "arguments": "{\"text\":\"hi\"}", "status": "completed"})
+}
+
+fn socket_message(id: &str) -> Value {
+    json!({"type": "message", "id": id, "role": "assistant", "status": "completed",
+        "content": [{"type": "output_text", "text": "Noted.", "annotations": []}]})
+}
+
+/// Over the socket, the first request of a connection goes in full and each
+/// later one, in the turn and the next, names the response before and
+/// carries only what came after it. Reasoning goes out and comes back with
+/// its call, the call runs, and the turn's record counts the cached input.
+/// One connection serves both turns, opened with the HTTP route's headers.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_sends_only_new_items() {
+    let ws = WsStub::serve(vec![
+        Reply::Events(reply("resp_1", &[socket_reasoning(), socket_call()], 0)),
+        Reply::Events(reply("resp_2", &[socket_message("msg_2")], 900)),
+        Reply::Events(reply("resp_3", &[socket_message("msg_3")], 950)),
+    ])
+    .await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    let (result, updates) = socket_round(&http.url, &turn).await;
+    result.unwrap();
+    assert!(
+        updates
+            .iter()
+            .any(|update| matches!(update, Update::ToolCall { kind, .. } if kind == "note")),
+        "the call ran"
+    );
+    let record = recorded(&updates).unwrap();
+    assert_eq!(record.input_tokens, Some(2000));
+    assert_eq!(record.cache_read_tokens, Some(900));
+    assert_eq!(turn.chatgpt.socket.sent(), Some("websocket incremental"));
+    turn.history.lock().await.push(Message::user("Again."));
+    let (result, _) = socket_round(&http.url, &turn).await;
+    result.unwrap();
+
+    let sent = ws.messages();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
+    assert_eq!(sent[0]["type"], "response.create");
+    assert!(sent[0].get("previous_response_id").is_none());
+    assert_eq!(sent[0]["input"][0]["role"], "developer");
+    let full = sent[0]["input"].as_array().unwrap().len();
+
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    let new = sent[1]["input"].as_array().unwrap();
+    assert_eq!(new.len(), 1, "{new:?}");
+    assert_eq!(new[0]["type"], "function_call_output");
+    assert_eq!(new[0]["call_id"], "call_1");
+
+    assert_eq!(sent[2]["previous_response_id"], "resp_2");
+    let new = sent[2]["input"].as_array().unwrap();
+    assert_eq!(new.len(), 1, "{new:?}");
+    assert_eq!(new[0]["content"][0]["text"], "Again.");
+    for message in &sent {
+        assert_eq!(message["prompt_cache_key"], "conversation-pin");
+        assert_eq!(message["tools"], sent[0]["tools"]);
+    }
+    assert!(full >= 2);
+
+    let handshakes = ws.handshakes();
+    assert_eq!(handshakes.len(), 1, "one connection for both turns");
+    assert_eq!(
+        handshakes[0]["openai-beta"],
+        "responses_websockets=2026-02-06"
+    );
+    assert_eq!(handshakes[0]["session-id"], "conversation-pin");
+    assert!(handshakes[0].get("originator").is_some());
+    assert!(handshakes[0].get("x-codex-turn-state").is_none());
+}
+
+/// The routing token comes back in a `response.metadata` event and goes
+/// out in the next message's `client_metadata` within the turn; the next
+/// turn's first message carries none.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_replays_the_turns_routing_token() {
+    let metadata = json!({"type": "response.metadata",
+        "headers": {"x-codex-turn-state": "route-one"}});
+    let mut first = vec![metadata];
+    first.extend(reply("resp_1", &[socket_call()], 0));
+    let ws = WsStub::serve(vec![
+        Reply::Events(first),
+        Reply::Events(reply("resp_2", &[socket_message("msg_2")], 0)),
+        Reply::Events(reply("resp_3", &[socket_message("msg_3")], 0)),
+    ])
+    .await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    socket_round(&http.url, &turn).await.0.unwrap();
+    turn.history.lock().await.push(Message::user("Again."));
+    socket_round(&http.url, &turn).await.0.unwrap();
+    let states: Vec<Value> = ws
+        .messages()
+        .iter()
+        .map(|message| message["client_metadata"]["x-codex-turn-state"].clone())
+        .collect();
+    assert_eq!(states, [Value::Null, json!("route-one"), Value::Null]);
+}
+
+/// A continuation the backend no longer holds is sent again in full on a
+/// new connection, and the turn goes on.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_resends_in_full_when_the_response_is_gone() {
+    let gone = json!({"type": "error", "status": 400, "error": {"type": "invalid_request_error",
+        "code": "previous_response_not_found", "message": "Previous response not found."}});
+    let ws = WsStub::serve(vec![
+        Reply::Events(reply("resp_1", &[socket_call()], 0)),
+        Reply::Events(vec![gone]),
+        Reply::Events(reply("resp_2", &[socket_message("msg_2")], 0)),
+    ])
+    .await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    socket_round(&http.url, &turn).await.0.unwrap();
+    let sent = ws.messages();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    assert!(sent[2].get("previous_response_id").is_none());
+    assert!(sent[2]["input"].as_array().unwrap().len() > 2, "in full");
+    assert_eq!(ws.handshakes().len(), 2, "a new connection after the error");
+    assert_eq!(turn.chatgpt.socket.sent(), Some("websocket full"));
+}
+
+/// With no connection to be had, each request goes over HTTP in full, and
+/// after two failures the session stops trying the socket.
+#[tokio::test]
+async fn rig_pin_chatgpt_falls_back_to_http_when_the_socket_will_not_open() {
+    let mut http = Stub::serve(responses_two_rounds()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&nowhere().await, scratch.path());
+    let (result, updates) = socket_round(&http.url, &turn).await;
+    result.unwrap();
+    assert!(recorded(&updates).is_some());
+    let bodies = http.bodies();
+    assert_eq!(bodies.len(), 2);
+    assert!(
+        bodies
+            .iter()
+            .all(|(_, body)| body.get("previous_response_id").is_none())
+    );
+    assert_eq!(turn.chatgpt.socket.sent(), Some("http"));
+    assert!(!turn.chatgpt.socket.wanted(), "the session stays on HTTP");
+}
+
+/// A reply the connection loses part-way ends short, the turn tries the
+/// round again, and a new connection takes it in full, as it would an HTTP
+/// stream that was cut. A request that went out and heard nothing back
+/// (the connection closed on it) is not sent again, over the socket or
+/// over HTTP: the turn fails as delivery unknown and says so.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_never_resends_a_request_it_lost() {
+    let mut started = reply("resp_x", &[], 0);
+    started.truncate(1);
+    let ws = WsStub::serve(vec![
+        Reply::EventsThenClose(started),
+        Reply::Events(reply("resp_1", &[socket_call()], 0)),
+        Reply::Close,
+    ])
+    .await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    let (result, _) = socket_round(&http.url, &turn).await;
+    let failure = result.expect_err("the lost request ends the turn");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::DeliveryUnknown);
+    assert!(failure.retry_delay(0).is_none(), "never retried by itself");
+    let sent = ws.messages();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["input"], sent[1]["input"], "the same round again");
+    assert!(sent[1].get("previous_response_id").is_none(), "in full");
+    assert_eq!(sent[2]["previous_response_id"], "resp_1");
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
+    assert_eq!(
+        ws.handshakes().len(),
+        2,
+        "the lost connection, and the one that closed on the third"
+    );
+    assert!(turn.chatgpt.socket.wanted(), "one failure at a time");
+}
+
+/// The server's own refusal (a sign-in it will not take, a usage limit) is
+/// the turn's failure exactly as the HTTP route's status would make it, and
+/// nothing is sent again.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_passes_a_refusal_through() {
+    let refused = json!({"type": "error", "status": 401, "error": {"type": "invalid_request_error",
+        "code": "token_expired", "message": "Provided authentication token is expired."}});
+    let ws = WsStub::serve(vec![Reply::Events(vec![refused])]).await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    let (result, _) = socket_round(&http.url, &turn).await;
+    let failure = result.expect_err("refused");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::Auth);
+    assert_eq!(failure.status, Some(401));
+    assert_eq!(ws.messages().len(), 1);
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
+}
+
+/// A message larger than the socket takes fails the turn as too large, as
+/// the reply's first event and part-way: one request over the socket,
+/// none over HTTP, and the round is not sent again.
+#[tokio::test]
+async fn rig_pin_chatgpt_a_message_over_the_limit_fails_the_turn_once() {
+    let huge = json!({"type": "response.output_text.delta",
+        "delta": "x".repeat(16 * 1024 * 1024 + 1)});
+    let mut began = reply("resp_1", &[], 0);
+    began.truncate(1);
+    for events in [vec![huge.clone()], [began, vec![huge.clone()]].concat()] {
+        let ws = WsStub::serve(vec![Reply::Events(events)]).await;
+        let http = Stub::serve(Vec::new()).await;
+        let scratch = tempfile::tempdir().unwrap();
+        let turn = socket_turn(&ws.url, scratch.path());
+        let (result, _) = socket_round(&http.url, &turn).await;
+        let failure = result.expect_err("too large");
+        assert_eq!(failure.kind, crate::driver::failure::Kind::ReplyTooLarge);
+        assert!(failure.retry_delay(0).is_none());
+        assert_eq!(ws.messages().len(), 1, "one request over the socket");
+        assert!(lock(&http.raw).is_empty(), "nothing over HTTP");
+    }
 }

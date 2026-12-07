@@ -298,6 +298,9 @@ pub(crate) struct RunSpec {
     /// The authority of the session that asked. The run's own is a child of
     /// it, never wider.
     pub capability: CapabilityLease,
+    /// The session the run's model requests route by: the asking session's
+    /// ([`crate::driver::Driver::route_with`]). None routes by the run's own.
+    pub route: Option<crate::driver::ParentRoute>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +431,9 @@ impl Room {
         };
         // The run settles its own agent, however it ends.
         agent.keep();
+        if let Some(route) = &spec.route {
+            agent.driver.route_with(route);
+        }
         running.driver = Some(agent.driver.clone());
         let reach = agent.view.reach.unwrap_or_default();
         // A run is told its parent thread's line and the asides about it,
@@ -1072,6 +1078,8 @@ pub(crate) struct Subagents {
     pub(crate) room: Weak<Room>,
     pub(crate) persona_id: String,
     pub(crate) capability: Option<CapabilityLease>,
+    /// The session the runs' model requests route by.
+    pub(crate) route: Option<crate::driver::ParentRoute>,
 }
 
 impl Delegate for Subagents {
@@ -1084,6 +1092,7 @@ impl Delegate for Subagents {
         let room = self.room.clone();
         let persona_id = self.persona_id.clone();
         let capability = self.capability.clone();
+        let route = self.route.clone();
         Box::pin(async move {
             let Some(room) = room.upgrade() else {
                 return Finished {
@@ -1101,6 +1110,7 @@ impl Delegate for Subagents {
                         brief: task.brief,
                         work_for: task.work_for,
                         capability,
+                        route,
                     },
                     cancel,
                 )

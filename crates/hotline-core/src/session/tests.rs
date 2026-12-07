@@ -128,6 +128,8 @@ pub(crate) struct Scripted {
     seen: Arc<Mutex<std::collections::VecDeque<crate::driver::ToolsSeen>>>,
     /// How many prompts had been sent at each such ask.
     pub(super) prompts_at_seen: Arc<Mutex<Vec<usize>>>,
+    /// Each session id an agent was told to route its requests by.
+    pub(super) routes: Arc<Mutex<Vec<String>>>,
 }
 
 type Unconsumed = Arc<Mutex<Vec<(String, Vec<Attachment>)>>>;
@@ -178,6 +180,7 @@ impl Scripted {
             look_changes: Arc::default(),
             seen: Arc::default(),
             prompts_at_seen: Arc::default(),
+            routes: Arc::default(),
         }
     }
 
@@ -306,6 +309,10 @@ impl Driver for Scripted {
         lock(&self.seen)
             .pop_front()
             .unwrap_or(crate::driver::ToolsSeen::IN_PROCESS)
+    }
+
+    fn route_with(&self, parent: &crate::driver::ParentRoute) {
+        lock(&self.routes).push(parent.session.clone());
     }
 
     async fn start(&self, _persona: &Persona) -> Result<DriverInfo, String> {

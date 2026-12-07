@@ -9,6 +9,7 @@ mod granted;
 mod history;
 mod images;
 mod recovery;
+pub(crate) mod rounds;
 mod strict;
 mod tool_output;
 mod turn;
@@ -267,6 +268,14 @@ pub struct InProcess {
     /// Commands this session's turns left running when they replied. They
     /// die with the driver, and with [`Driver::invalidate`].
     processes: Arc<crate::session::jobs::Processes>,
+    /// Where each finished round's tokens are written; none in a test that
+    /// builds a driver of its own.
+    rounds: Option<Arc<rounds::Log>>,
+    /// The session this one's model requests route by, when it is a helper
+    /// another session started ([`Driver::route_with`]).
+    parent: Mutex<Option<super::ParentRoute>>,
+    /// The session's ChatGPT connection, which its turns share.
+    chatgpt_socket: Arc<crate::providers::chatgpt::socket::Socket>,
 }
 
 impl InProcess {
@@ -307,7 +316,16 @@ impl InProcess {
             capability: None,
             mcp_vault: None,
             processes: crate::session::jobs::Processes::new(output_dir),
+            rounds: None,
+            parent: Mutex::new(None),
+            chatgpt_socket: Arc::default(),
         }
+    }
+
+    /// Each finished round's tokens written to `log` ([`rounds`]).
+    pub(crate) fn with_rounds(mut self, log: rounds::Log) -> Self {
+        self.rounds = Some(Arc::new(log));
+        self
     }
 
     /// The MCP servers this teammate may use, selected before the driver
@@ -532,6 +550,10 @@ impl Driver for InProcess {
         Some(self.processes.clone())
     }
 
+    fn route_with(&self, parent: &super::ParentRoute) {
+        *lock(&self.parent) = Some(parent.clone());
+    }
+
     fn cancel(&self) {
         if let Some(steering) = lock(&self.steering).as_ref() {
             steering.close_admission();
@@ -729,6 +751,15 @@ impl InProcess {
         };
         let metadata = self.keys.model_metadata();
         let output_limit = metadata.get(&model).and_then(|model| model.output_limit);
+        // A helper routes by its parent only on the parent's own ChatGPT
+        // sign-in; on another account or provider it routes by its own key.
+        let credential = chatgpt_credential(&keys, &model);
+        let chatgpt = chatgpt_link(
+            &self.cache_key,
+            lock(&self.parent).as_ref(),
+            credential.as_deref(),
+            self.chatgpt_socket.clone(),
+        );
         let meter = turn::ChatMeter::for_model(self.keys.budget(), &keys, &model, &metadata);
         let turn = Turn {
             keys,
@@ -750,17 +781,26 @@ impl InProcess {
             reach,
             history: self.history.clone(),
             cache_key: self.cache_key.clone(),
+            // A helper this turn starts routes by the same session it does,
+            // when this turn is on a ChatGPT sign-in and the helper is too.
+            delegate: self
+                .teammate
+                .delegate(credential.map(|credential| super::ParentRoute {
+                    session: chatgpt.route.clone(),
+                    credential,
+                })),
+            chatgpt,
             stop,
             steering,
             output_dir: self.output_dir.clone(),
             mcp_tools,
             capability: self.capability.clone(),
-            delegate: self.teammate.delegate(),
             shell_secrets: self.teammate.shell_secrets(),
             processes: self.processes.clone(),
             asked,
             returns: self.teammate.returns(),
             ownership: self.teammate.ownership(),
+            rounds: self.rounds.clone(),
         };
         let history_origin = self.history_origin.clone();
         let unconsumed = self.unconsumed.clone();
@@ -844,6 +884,8 @@ struct Turn {
     history: Arc<AsyncMutex<Vec<Message>>>,
     /// The session's prompt-cache key, sent with every round.
     cache_key: String,
+    /// What this session's ChatGPT requests share from turn to turn.
+    chatgpt: crate::providers::chatgpt::Link,
     stop: Arc<Stop>,
     steering: Arc<turn::Steering>,
     output_dir: PathBuf,
@@ -863,6 +905,8 @@ struct Turn {
     /// ([`crate::session::returns`]); none for a run's turn.
     returns: Option<crate::session::returns::Note>,
     ownership: crate::session::ownership::Track,
+    /// Where each round that finishes writes what it used ([`rounds`]).
+    rounds: Option<Arc<rounds::Log>>,
 }
 
 impl Turn {
@@ -914,8 +958,14 @@ impl Turn {
         for tool in &self.mcp_tools {
             tools.add_dynamic_tool(tool.clone());
         }
-        let model =
-            completion_model(&self.keys, &self.model, self.tier.as_deref(), Reuse::Rounds).await?;
+        let model = completion_model(
+            &self.keys,
+            &self.model,
+            self.tier.as_deref(),
+            Reuse::Rounds,
+            Some(&self.chatgpt),
+        )
+        .await?;
         let template = turn::Template {
             tools: tools.tool_definitions(),
             settings: self.settings(self.output_limit)?,
@@ -926,10 +976,17 @@ impl Turn {
 
 impl Turn {
     /// What every round of this turn sends: the model's settings, and the
-    /// session's cache key so the rounds find each other's prompt cache.
+    /// session's cache key so the rounds find each other's prompt cache. On
+    /// a ChatGPT sign-in that is the key its link names (a helper's may be
+    /// its parent's); any other provider is sent the session's own.
     fn settings(&self, output_limit: Option<u64>) -> Result<build::RequestSettings, String> {
+        let cache_key = if is_chatgpt(&self.model) {
+            self.chatgpt.key.clone()
+        } else {
+            self.cache_key.clone()
+        };
         Ok(build::RequestSettings {
-            cache_key: Some(self.cache_key.clone()),
+            cache_key: Some(cache_key),
             ..request_settings(
                 &self.keys,
                 &self.model,
@@ -939,6 +996,61 @@ impl Turn {
                 Reuse::Rounds,
             )?
         })
+    }
+}
+
+/// What a session whose key is `own`, on the ChatGPT sign-in `credential`
+/// (none for another provider), routes its requests by: its own session,
+/// unless the helper route switch says to follow a parent that went on that
+/// same sign-in.
+fn chatgpt_link(
+    own: &str,
+    parent: Option<&super::ParentRoute>,
+    credential: Option<&Path>,
+    socket: Arc<crate::providers::chatgpt::socket::Socket>,
+) -> crate::providers::chatgpt::Link {
+    chatgpt_link_with(
+        own,
+        parent,
+        credential,
+        socket,
+        crate::providers::chatgpt::HelperRoute::from_env(),
+    )
+}
+
+fn chatgpt_link_with(
+    own: &str,
+    parent: Option<&super::ParentRoute>,
+    credential: Option<&Path>,
+    socket: Arc<crate::providers::chatgpt::socket::Socket>,
+    route: crate::providers::chatgpt::HelperRoute,
+) -> crate::providers::chatgpt::Link {
+    let parent = parent.filter(|parent| credential == Some(parent.credential.as_path()));
+    crate::providers::chatgpt::Link::for_session(
+        own,
+        parent.map(|parent| parent.session.as_str()),
+        socket,
+        route,
+    )
+}
+
+/// Whether `model` is on ChatGPT's own client.
+fn is_chatgpt(model: &str) -> bool {
+    model
+        .split_once('/')
+        .and_then(|(provider, _)| models::wiring(provider))
+        .is_some_and(|wiring| wiring.client == Client::ChatGpt)
+}
+
+/// The ChatGPT sign-in `model` runs on with `keys`: its login directory, or
+/// `None` for any other provider.
+fn chatgpt_credential(keys: &HashMap<String, ProviderAuth>, model: &str) -> Option<PathBuf> {
+    if !is_chatgpt(model) {
+        return None;
+    }
+    match keys.get(model.split_once('/')?.0)? {
+        ProviderAuth::Login { token_dir } => Some(token_dir.clone()),
+        _ => None,
     }
 }
 

@@ -238,8 +238,13 @@ Shell commands run as managed jobs owned by `session/jobs.rs` for the active
 conversation activity. `shell` promptly returns a job receipt; `inspect_job`
 reads its state, `wait_jobs` waits up to 30 seconds, and `cancel_job` requests
 termination. A new operator message interrupts a wait without cancelling its
-jobs. The model decides what to keep or cancel, using the current job snapshot
-included with each request. These controls use ordinary Rig tool calls on all
+jobs. The model decides what to keep or cancel, using the snapshot of the jobs
+running (`Jobs::context`), which goes into the conversation as execution data
+before a request whenever it has changed since the turn last said it: a job
+started, changed state, or ended while others still run. It holds job ids,
+kinds, titles or commands and states, never an elapsed time or output, and
+it stays where it was written, so every request of a turn begins with the
+whole of the one before (see [A ChatGPT sign-in's requests](#a-chatgpt-sign-ins-requests)). These controls use ordinary Rig tool calls on all
 providers. Up to four commands can run concurrently; controls remain available
 when those launch slots are occupied.
 
@@ -295,6 +300,20 @@ with each turn's model:
   `ParentRoute`); a helper on another account or provider routes by its own
   session, and no request but a ChatGPT one is ever sent the ChatGPT route's
   key.
+- **Nothing earlier is rewritten while helpers run.** A job's launch
+  receipt is the call's one output and never changes; its result arrives
+  later as a new item at the end; the line of running jobs is written into
+  history only when it changes. Until 0.51.2 that line went at the end of
+  every request and was gone from the next, and the backend reuses a prompt
+  only up to the end of an earlier request the new one wholly begins with: a
+  live turn with four helpers cached a frozen 38k of a prompt growing to 89k
+  for twenty rounds, all sent over the WebSocket in full, and went back to
+  95-99% and incremental the moment the last helper finished
+  (`rig_pin_chatgpt_requests_keep_the_prefix_while_helpers_run_and_finish`,
+  `rig_pin_chatgpt_over_the_socket_continues_while_helpers_run`). A fresh
+  continuation (`recovery::fresh`, after a full context or a refused replay)
+  still rebuilds the history from its first item, and that one request
+  caches only the preamble and tools.
 - **One WebSocket per session.** A streamed request goes as a
   `response.create` message on `wss://chatgpt.com/backend-api/codex/responses`
   (`providers/chatgpt/socket.rs`), on one connection the session's turns

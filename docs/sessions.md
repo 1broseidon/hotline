@@ -268,6 +268,61 @@ the tape as a reply rather than held as possible narration: the driver sends
 `Update::Parked` just before it waits, and the person reads that line while
 the work goes on.
 
+### A ChatGPT sign-in's requests
+
+Every round of a turn sends the session's prompt-cache key, one per session
+for its life: on a ChatGPT sign-in as the `session-id` header and the body's
+`prompt_cache_key`. The body is shaped as the Codex CLI's
+(`providers::chatgpt::codex_shape`: the preamble first in `input` as a
+developer message, every item a stable id). Beyond that, ChatGPT requests go
+through a transport of their own (`providers/chatgpt/transport.rs`), built
+with each turn's model:
+
+- **The turn's routing token.** The backend names a turn's sticky route in
+  an `x-codex-turn-state` response header. The first one a turn is given goes
+  back on every later request of that turn, and never into the next turn, as
+  the Codex CLI does.
+- **Helpers route by their parent.** A subagent run started by a turn is told
+  the session that started it (`Driver::route_with`); its requests carry that
+  session's `session-id`, and by default its `prompt_cache_key` too, as the
+  Codex CLI's subagents and opencode's children do, so they reach the cache
+  the parent's requests filled.
+- **One WebSocket per session.** A streamed request goes as a
+  `response.create` message on `wss://chatgpt.com/backend-api/codex/responses`
+  (`providers/chatgpt/socket.rs`), on one connection the session's turns
+  share. A request whose fields other than `input` are the request before's,
+  and whose input begins with that request's input and the items its
+  response put out, names that response (`previous_response_id`) and sends
+  only the new items; anything else goes in full. The backend's events are
+  handed to Rig as the server-sent events its HTTP route sends, so the turn
+  loop reads reasoning, tool calls and usage as before. A continuation the
+  backend lost, or a full connection, is sent again in full on a new
+  connection. A connection that will not open, or closes before the reply
+  begins, sends that request over HTTP; two such failures in a row keep the
+  session on HTTP. A reply lost part-way ends short and the turn tries the
+  round again. A connection is opened again when its headers change (a
+  refreshed token, another tier) and after 45 minutes, before the server's
+  60-minute limit.
+
+Every round that finishes writes its tokens to `logs/rounds.jsonl` in the
+data directory (`driver/rig/rounds.rs`): one JSON line with the turn's id,
+the round, the model, `input`, `cached` and `output`, the session's key
+(`conversation`), the `session-id` it went by (`route`), and for a ChatGPT
+sign-in how it was sent (`sent`: `http`, `websocket full` or
+`websocket incremental`). Group the lines by `turn` and each group adds up
+to the turn's record on the tape. The file is held to 5 MB with one previous
+file, `rounds.jsonl.1`, and is never backed up.
+
+| Switch | Values | Default |
+|---|---|---|
+| `HOTLINE_CHATGPT_TRANSPORT` | `websocket`, `http` (or `sse`) | the WebSocket |
+| `HOTLINE_CHATGPT_CACHE_TTL` | `30m`, `12h`: sends `prompt_cache_options: {ttl}` | nothing sent |
+| `HOTLINE_CHATGPT_HELPER_CACHE_KEY` | `own` keeps a helper's own `prompt_cache_key` | the parent's |
+| `HOTLINE_CHATGPT_CODEX_SHAPE` | `0`, `off`, `false`, `no` sends Rig's body untouched | shaped |
+
+Each is read when a request (the helper key: a helper's turn) starts, so a
+desk started with one set needs no rebuild.
+
 ### The person's line, a reaction, and a line said mid-turn
 
 Hotline marks two moments in a line of its own said with the person's words

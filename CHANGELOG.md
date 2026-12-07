@@ -8,6 +8,35 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Changed
+
+- A ChatGPT sign-in's requests go over one WebSocket per Hotline Agent
+  session, as the Codex CLI sends them: a round that only adds to the round
+  before names that response (`previous_response_id`) and sends only the new
+  items, so a long turn stops sending its whole conversation every round.
+  A continuation the backend lost is sent again in full; a connection that
+  will not open or closes before the reply begins sends that request over
+  HTTP, and two failures in a row keep the session on HTTP.
+  `HOTLINE_CHATGPT_TRANSPORT=http` sends everything over HTTP as before
+  (`docs/sessions.md`, A ChatGPT sign-in's requests).
+- A ChatGPT turn sends the `x-codex-turn-state` routing token the backend
+  gave it back on every later request of the turn, and the next turn starts
+  without one.
+- A helper's ChatGPT requests carry the `session-id` of the session that
+  started it, and its `prompt_cache_key` too, so they reach the prompt cache
+  the parent's requests filled. `HOTLINE_CHATGPT_HELPER_CACHE_KEY=own` keeps
+  the helper's own key.
+
+### Added
+
+- `HOTLINE_CHATGPT_CACHE_TTL=30m` (or `12h`) asks ChatGPT for a longer
+  prompt-cache lifetime (`prompt_cache_options`). Off by default: the
+  backend may refuse it for some models.
+- Each finished round of a Hotline Agent turn writes its input, cached and
+  output tokens to `logs/rounds.jsonl` in the data directory, one line per
+  round under the turn's id, with how a ChatGPT request was sent. The file is
+  capped at 5 MB and never backed up.
+
 ## [0.51.0] - 2026-12-05
 
 The notes for the person using Hotline are in `docs/releases/0.51.0.md`,

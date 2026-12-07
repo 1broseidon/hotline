@@ -36,7 +36,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-macos-macos
+          shared-key: ci-macos-${{ matrix.runner == 'macos-26' && 'macos' || 'shell-probe' }}
           save-if: false
 
       - name: Unpack the speech engine again

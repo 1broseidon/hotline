@@ -10,7 +10,9 @@ use rig::http_client::HttpClientExt;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 
+pub(crate) mod socket;
 mod transport;
 
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
@@ -185,6 +187,8 @@ pub(crate) struct Link {
     pub(crate) route: String,
     /// The `prompt_cache_key` the session's requests carry.
     pub(crate) key: String,
+    /// The session's WebSocket, shared by its turns.
+    pub(crate) socket: Arc<socket::Socket>,
 }
 
 /// The switch for the `prompt_cache_key` a helper sends ([`Link::for_session`]):
@@ -194,13 +198,23 @@ pub(crate) struct Link {
 pub(crate) const HELPER_CACHE_KEY_SWITCH: &str = "HOTLINE_CHATGPT_HELPER_CACHE_KEY";
 
 impl Link {
-    /// A session that routes by its own key alone.
+    /// A session that routes by its own key alone, on a connection of its
+    /// own.
     pub(crate) fn new(key: impl Into<String>) -> Self {
         let key = key.into();
         Self {
             route: key.clone(),
             key,
+            socket: Arc::default(),
         }
+    }
+
+    /// This link with its requests over HTTP alone: for tests of the HTTP
+    /// route.
+    #[cfg(test)]
+    pub(crate) fn over_http(mut self) -> Self {
+        self.socket = Arc::new(socket::Socket::http_only());
+        self
     }
 
     /// The link of a session whose key is `own`, started by the session
@@ -220,10 +234,19 @@ impl Link {
     /// `packages/core/src/session/affinity.ts`). So the parent's key is the
     /// default here too; [`HELPER_CACHE_KEY_SWITCH`] set to `own` keeps the
     /// helper's own `prompt_cache_key`, for a live run to compare.
-    pub(crate) fn for_session(own: &str, parent: Option<&str>) -> Self {
+    ///
+    /// Its requests stream over `socket`, the session's connection.
+    pub(crate) fn for_session(
+        own: &str,
+        parent: Option<&str>,
+        socket: Arc<socket::Socket>,
+    ) -> Self {
         let own_key = std::env::var(HELPER_CACHE_KEY_SWITCH)
             .is_ok_and(|value| value.trim().eq_ignore_ascii_case("own"));
-        Self::helper(own, parent, own_key)
+        Self {
+            socket,
+            ..Self::helper(own, parent, own_key)
+        }
     }
 
     fn helper(own: &str, parent: Option<&str>, own_key: bool) -> Self {
@@ -232,6 +255,7 @@ impl Link {
             Some(parent) => Self {
                 route: parent.to_string(),
                 key: if own_key { own } else { parent }.to_string(),
+                socket: Arc::default(),
             },
         }
     }
@@ -268,7 +292,11 @@ pub(crate) fn model(
         Some(origin) => config.with_base_url(origin),
         None => config,
     };
-    let transport = transport::Transport::new(outgoing, link.map(|link| link.route.as_str()))?;
+    let transport = transport::Transport::new(
+        outgoing,
+        link.map(|link| link.route.as_str()),
+        link.map(|link| link.socket.clone()),
+    )?;
     Ok(connect(config, transport, model))
 }
 
@@ -297,8 +325,12 @@ pub(crate) fn unsigned_model(
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
             .with_base_url(base_url);
     let outgoing = super::outgoing::Outgoing::mended(body).unwrap();
-    let transport =
-        transport::Transport::new(outgoing, link.map(|link| link.route.as_str())).unwrap();
+    let transport = transport::Transport::new(
+        outgoing,
+        link.map(|link| link.route.as_str()),
+        link.map(|link| link.socket.clone()),
+    )
+    .unwrap();
     connect(config, transport, model)
 }
 

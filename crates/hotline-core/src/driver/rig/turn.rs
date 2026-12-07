@@ -701,7 +701,13 @@ impl Activity<'_> {
                     round: self.rounds_finished,
                     model: &self.turn.model,
                     tokens: &reported,
-                    sent: None,
+                    sent: self
+                        .turn
+                        .model
+                        .split_once('/')
+                        .and_then(|(provider, _)| models::wiring(provider))
+                        .filter(|wiring| wiring.client == Client::ChatGpt)
+                        .and_then(|_| self.turn.chatgpt.socket.sent()),
                 });
             }
             self.rounds_finished += 1;

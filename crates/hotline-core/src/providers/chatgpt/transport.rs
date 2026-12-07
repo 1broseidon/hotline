@@ -13,8 +13,11 @@
 //! - **The route.** `session-id` is the header the backend routes its prompt
 //!   cache by. Rig sends the request's cache key there; a helper's requests
 //!   route by the session that started it instead ([`super::Link::route`]).
+//! - **The connection.** A streamed request goes over the session's
+//!   WebSocket ([`super::socket`]) when it can, and over HTTP otherwise.
 
 use super::super::outgoing::Outgoing;
+use super::socket::{self, Socket};
 use bytes::Bytes;
 use rig::http_client::{self, HttpClientExt, LazyBody, MultipartForm, StreamingResponse};
 use std::sync::{Arc, OnceLock};
@@ -33,6 +36,9 @@ pub(crate) struct Transport {
     /// The `session-id` every request carries in place of Rig's, when the
     /// session routes by another's.
     route: Option<http::HeaderValue>,
+    /// The session's connection; none for a single answer, which goes over
+    /// HTTP.
+    socket: Option<Arc<Socket>>,
 }
 
 // The transport under it holds a login, so Debug shows none of it.
@@ -43,8 +49,13 @@ impl std::fmt::Debug for Transport {
 }
 
 impl Transport {
-    /// Requests over `http` for one turn, routed by `route` when it is given.
-    pub(crate) fn new(http: Outgoing, route: Option<&str>) -> Result<Self, String> {
+    /// Requests over `http` for one turn, routed by `route` when it is given,
+    /// streamed over `socket` when there is one.
+    pub(crate) fn new(
+        http: Outgoing,
+        route: Option<&str>,
+        socket: Option<Arc<Socket>>,
+    ) -> Result<Self, String> {
         let route = route
             .map(http::HeaderValue::from_str)
             .transpose()
@@ -53,6 +64,7 @@ impl Transport {
             http,
             turn_state: Arc::new(OnceLock::new()),
             route,
+            socket,
         })
     }
 
@@ -121,7 +133,20 @@ impl HttpClientExt for Transport {
         T: Into<Bytes> + Send,
     {
         let request = self.routed(request.map(Into::into));
-        let response = self.http.send_streaming(request).await?;
+        let Some(socket) = self.socket.as_ref().filter(|socket| socket.wanted()) else {
+            if let Some(socket) = &self.socket {
+                socket.note_sent(socket::SENT_HTTP);
+            }
+            let response = self.http.send_streaming(request).await?;
+            self.keep_turn_state(response.headers());
+            return Ok(response);
+        };
+        let request = self.http.finished(request).await?;
+        if let Some(response) = socket.stream(&request, &self.turn_state).await {
+            return Ok(response);
+        }
+        socket.note_sent(socket::SENT_HTTP);
+        let response = self.http.stream_finished(request).await?;
         self.keep_turn_state(response.headers());
         Ok(response)
     }

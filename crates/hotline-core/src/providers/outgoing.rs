@@ -73,11 +73,14 @@ impl Outgoing {
         self
     }
 
+    /// `request` as it goes out: signed, with every request's headers, and
+    /// its body mended. Another transport (a WebSocket) can send what this
+    /// gives instead of [`Self::stream_finished`].
     #[expect(
         clippy::result_large_err,
         reason = "Rig's transport error is what a transport fails with"
     )]
-    async fn finished(
+    pub(crate) async fn finished(
         &self,
         request: http::Request<Bytes>,
     ) -> http_client::Result<http::Request<Bytes>> {
@@ -106,6 +109,22 @@ impl Outgoing {
 
 fn refused(message: String) -> http_client::Error {
     http_client::Error::instance(std::io::Error::other(message))
+}
+
+impl Outgoing {
+    /// A request [`Self::finished`] already made ready, sent and its streamed
+    /// reply read as [`HttpClientExt::send_streaming`] reads one.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig's transport error is what a transport fails with"
+    )]
+    pub(crate) async fn stream_finished(
+        &self,
+        request: http::Request<Bytes>,
+    ) -> http_client::Result<StreamingResponse> {
+        let (parts, body) = self.http.send_streaming(request).await?.into_parts();
+        Ok(http::Response::from_parts(parts, (self.mend_stream)(body)))
+    }
 }
 
 impl HttpClientExt for Outgoing {
@@ -143,8 +162,7 @@ impl HttpClientExt for Outgoing {
         T: Into<Bytes> + Send,
     {
         let request = self.finished(request.map(Into::into)).await?;
-        let (parts, body) = self.http.send_streaming(request).await?.into_parts();
-        Ok(http::Response::from_parts(parts, (self.mend_stream)(body)))
+        self.stream_finished(request).await
     }
 }
 

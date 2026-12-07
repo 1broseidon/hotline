@@ -274,6 +274,8 @@ pub struct InProcess {
     /// The session this one's model requests route by, when it is a helper
     /// another session started ([`Driver::route_with`]).
     parent: Mutex<Option<String>>,
+    /// The session's ChatGPT connection, which its turns share.
+    chatgpt_socket: Arc<crate::providers::chatgpt::socket::Socket>,
 }
 
 impl InProcess {
@@ -316,6 +318,7 @@ impl InProcess {
             processes: crate::session::jobs::Processes::new(output_dir),
             rounds: None,
             parent: Mutex::new(None),
+            chatgpt_socket: Arc::default(),
         }
     }
 
@@ -751,6 +754,7 @@ impl InProcess {
         let chatgpt = crate::providers::chatgpt::Link::for_session(
             &self.cache_key,
             lock(&self.parent).as_deref(),
+            self.chatgpt_socket.clone(),
         );
         let meter = turn::ChatMeter::for_model(self.keys.budget(), &keys, &model, &metadata);
         let turn = Turn {

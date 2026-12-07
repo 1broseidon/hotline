@@ -206,14 +206,17 @@ const JOB_WITHOUT: [&str; 8] = [
     PROPOSE_INBOUND,
 ];
 
-/// What a voice front is given of these: the desk-side reads. The front
-/// answers the person on a call, so it may look things up in its teammate's
-/// conversation, its schedules and the web, and nothing that writes, wakes,
-/// messages or moves a chapter: that is the working session's, handed
-/// work through `work_on_it`. The current lead on a live desk call also gets
-/// `send`, to put named work in a teammate's inbox, checked separately at
-/// use. A front can also propose `set_person_name`; only the person answering
-/// its card writes it.
+/// What a voice front is given of these: the desk-side reads, for what it
+/// can answer at once. A live call is a layer on the teammate's main
+/// conversation (ADR 0008, amended 2026-12-07): the front may look things up
+/// in that conversation, its threads, its schedules and the web, and nothing
+/// that writes, wakes, messages or moves a chapter. Work goes through the
+/// front's own work route (`work_on_it`, defined in `hotline-voice`'s
+/// `front.rs`, not here) into the main conversation as the person's line, and
+/// keeps running after the call; slice B adds helpers the teammate owns. The
+/// current lead on a live desk call also gets `send`, to put named work in a
+/// teammate's inbox, checked separately at use. A front can also propose
+/// `set_person_name`; only the person answering its card writes it.
 pub(crate) const FRONT_TOOLS: [&str; 7] = [
     SET_PERSON_NAME,
     SEARCH_THREAD,

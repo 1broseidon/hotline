@@ -1,6 +1,16 @@
-//! Live conversation and work on the call’s own thread.
+//! A live call is a layer on the teammate's main conversation. The front
+//! talks; work goes to the main conversation, where it keeps running after
+//! the call ends and reports in the chat.
+//!
+//! This is the one place the front's tools are defined and read, for every
+//! live model and for the local front: their names, descriptions, the route
+//! each call takes ([`route`]) and what the front is told back. An adapter
+//! (`realtime/socket.rs`, `realtime/live.rs`) only carries the neutral list
+//! and the calls to and from its wire; a model with no tools of its own
+//! reaches the same routes through [`delegated`].
 
 use super::Calls;
+use super::call_room::Told;
 use super::front_tools::FrontTools;
 use hotline_contract::{VoiceEvent, VoiceState};
 use serde_json::{Value, json};
@@ -8,7 +18,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use super::realtime::WORK_ON_IT;
+/// The front's work tool: words for the teammate's main conversation, or a
+/// stop of its turn. Slice B splits it into `tell_teammate` and `stop`.
+pub const WORK_ON_IT: &str = "work_on_it";
 pub const REMAIN_SILENT: &str = "remain_silent";
 
 /// One function the front may call. `parameters` is its JSON Schema.
@@ -23,10 +35,10 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: WORK_ON_IT.into(),
-            description: "I write, change or run what was asked on this call. I keep working while we talk. Further instructions change my current work; stop cancels it. Use the whole call as context when asked to write that down.".into(),
+            description: "I write, change or run what was asked. The words go into my main conversation with the person, in the chat, as said on this call; I do the work there, it keeps running if the call ends, and its reply is said here while we talk. Further instructions join that work; stop stops it. Use the whole call as context when asked to write that down.".into(),
             parameters: json!({
                 "type": "object",
-                "properties": {"words": {"type": "string", "description": "The task or change, in the person’s words."}, "action": {"type": "string", "enum": ["work", "stop"]}},
+                "properties": {"words": {"type": "string", "description": "The task or change, in the person’s words, naming what “that” or “it” refers to from the chat."}, "action": {"type": "string", "enum": ["work", "stop"]}},
                 "required": ["words"], "additionalProperties": false,
             }),
         },
@@ -39,6 +51,85 @@ pub fn tools() -> Vec<Tool> {
 }
 
 use super::realtime::SAY_THIS;
+
+/// What one tool call asks for, whatever the model behind the front. Every
+/// tool call is read here and nowhere else. Slice B renames [`Route::Tell`]
+/// to `tell_teammate` and [`Route::Stop`] to `stop`, and adds a helper's
+/// start and a check on running work beside them.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// The person's words, for the teammate's main conversation.
+    Tell(String),
+    /// Stop the main conversation's turn. The person's words are kept only
+    /// for the echo check.
+    Stop(String),
+    /// Say nothing this time.
+    Silent,
+    /// No such tool.
+    Unknown(String),
+}
+
+/// The route a tool call takes, or why its arguments are refused.
+pub(crate) fn route(name: &str, arguments: &str) -> Result<Route, String> {
+    match name {
+        REMAIN_SILENT => Ok(Route::Silent),
+        WORK_ON_IT => {
+            let arguments: Value =
+                serde_json::from_str(arguments).map_err(|_| "work_on_it needs a JSON object.")?;
+            let words = arguments["words"]
+                .as_str()
+                .ok_or("work_on_it needs the person's words.")?
+                .to_string();
+            match arguments.get("action").and_then(Value::as_str) {
+                None | Some("work") => Ok(Route::Tell(words)),
+                Some("stop") => Ok(Route::Stop(words)),
+                Some(_) => Err("work_on_it action must be work or stop.".into()),
+            }
+        }
+        other => Ok(Route::Unknown(other.into())),
+    }
+}
+
+/// How a model with no tools of its own is told to reach the front's work
+/// route, appended to its instructions by the core ([`crate::realtime::Realtime::delegates`]).
+pub(crate) fn delegation_rules() -> String {
+    format!(
+        "Use the protocol's client delegation to invoke {WORK_ON_IT}. \
+         This is your own action: never describe sending or handing work to someone else. \
+         It starts immediately in your main conversation with the person; keep listening while your work runs. \
+         The main conversation in your instructions is what the person is talking about: use it to understand \
+         \"that\", \"it\", \"the last one\", \"redo\" or \"continue\" without asking and without a lookup, and name the thing you resolved \
+         in the words you hand over, such as \"redo the deck you just delivered\". A lookup is for checking current state or facts \
+         before you assert them, never for working out what the person is referring to; for one, use this same action. \
+         Briefly name the lookup while it runs. Its result comes back for you to say. Put a JSON object in the delegation text: \
+         {{\"words\":\"the task or correction in the person's words\",\"action\":\"work\"}}. \
+         To drop running work use action \"stop\" with the person's words. \
+         Send only this object, without a code fence."
+    )
+}
+
+/// A delegation's text as the tool call it stands for: the JSON object the
+/// rules ask for, or, when the model sent prose, the prose as the words.
+pub(crate) fn delegated(text: &str) -> (String, String) {
+    let arguments = serde_json::from_str::<Value>(text)
+        .ok()
+        .filter(|value| value["words"].is_string())
+        .unwrap_or_else(|| json!({ "words": text }));
+    (WORK_ON_IT.into(), arguments.to_string())
+}
+
+/// What the front is told once its words reached the main conversation.
+fn told(speaks: Speaks, told: &Told) -> (String, bool) {
+    match told {
+        Told::Started => (accepted(speaks).into(), false),
+        Told::Busy { with } => (
+            format!(
+                "Work accepted, not started: my main conversation is busy with {with:?}. These words joined that work or wait right behind it. Tell the caller so in a few words. Do not resubmit it."
+            ),
+            true,
+        ),
+    }
+}
 
 /// How many recent spoken results are checked for accidental echoes.
 const NOTES_KEPT: usize = 8;
@@ -61,7 +152,7 @@ pub enum Speaks {
 fn accepted(speaks: Speaks) -> &'static str {
     match speaks {
         Speaks::AsTeammate => {
-            "Work accepted on this call. Nothing is done yet: say nothing of the result until you are given it, and do not acknowledge it again."
+            "Work accepted in my main conversation with the person, where it keeps running if the call ends. Nothing is done yet: say nothing of the result until you are given it, and do not acknowledge it again."
         }
         Speaks::ForDesk => {
             "Work accepted. Nothing is done yet: say nothing of the result until you are given it, and do not acknowledge it again."
@@ -165,26 +256,49 @@ impl Front {
         let tool_id = uuid::Uuid::new_v4().to_string();
         self.calls
             .record_tool(&self.call_id, &tool_id, name, arguments, None);
-        let (output, reply, handoff) = match name {
-            REMAIN_SILENT => (String::new(), false, Handoff::None),
-            WORK_ON_IT if self.dictation_open && !stops_work(arguments) => (
+        let (output, reply, handoff) = match route(name, arguments) {
+            Ok(Route::Silent) => (String::new(), false, Handoff::None),
+            Ok(Route::Unknown(other)) => (
+                format!("There is no tool called {other}."),
+                true,
+                Handoff::None,
+            ),
+            Ok(Route::Tell(words) | Route::Stop(words)) if self.echoes_a_note(&words) => (
+                "Work could not start: those are words you were given to say, not the person's. Say nothing more about them.".into(),
+                true,
+                Handoff::Failed,
+            ),
+            Ok(Route::Tell(_)) if self.dictation_open => (
                 "Work has not started: the caller's dictation is unfinished. Remain silent and wait for them to finish; then call work_on_it with the complete request. Do not invent the missing words.".into(),
                 false,
                 Handoff::NotYet,
             ),
-            WORK_ON_IT => match self.work(arguments).await {
-                Ok(Some(output)) => (output, true, Handoff::Took),
-                Ok(None) => (accepted(self.speaks).into(), false, Handoff::Took),
+            Ok(Route::Tell(words)) => match self.tell(&words).await {
+                Ok(told) => {
+                    let (output, reply) = self::told(self.speaks, &told);
+                    (output, reply, Handoff::Took)
+                }
                 Err(error) => (
                     format!("Work could not start: {error}"),
                     true,
                     Handoff::Failed,
                 ),
             },
-            other => (
-                format!("There is no tool called {other}."),
+            Ok(Route::Stop(_)) => {
+                self.dictation_open = false;
+                match self.calls.stop_work(&self.call_id).await {
+                    Ok(stopped) => (stopped, true, Handoff::Took),
+                    Err(error) => (
+                        format!("Work could not start: {error}"),
+                        true,
+                        Handoff::Failed,
+                    ),
+                }
+            }
+            Err(error) => (
+                format!("Work could not start: {error}"),
                 true,
-                Handoff::None,
+                Handoff::Failed,
             ),
         };
         self.calls
@@ -192,33 +306,16 @@ impl Front {
         (output, reply, handoff)
     }
 
-    async fn work(&mut self, arguments: &str) -> Result<Option<String>, String> {
-        let arguments: Value =
-            serde_json::from_str(arguments).map_err(|_| "work_on_it needs a JSON object.")?;
-        let words = arguments["words"]
-            .as_str()
-            .ok_or("work_on_it needs the person's words.")?;
-        if self.echoes_a_note(words) {
-            return Err("those are words you were given to say, not the person's. Say nothing more about them.".into());
-        }
-        let stop = match arguments.get("action").and_then(Value::as_str) {
-            None | Some("work") => false,
-            Some("stop") => true,
-            Some(_) => return Err("work_on_it action must be work or stop.".into()),
-        };
-        if stop {
-            self.dictation_open = false;
-            let stopped = self.calls.stop_work(&self.call_id).await?;
-            return Ok(Some(stopped));
-        }
+    /// The person's words into the teammate's main conversation.
+    async fn tell(&mut self, words: &str) -> Result<Told, String> {
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
         let seq = self.turn.unwrap_or(self.seq + 1);
-        let waiting = self
+        let told = self
             .calls
             .work_on_it(&self.call_id, seq, words, capability)
             .await?;
         self.seq = seq;
-        Ok(waiting.map(|holder| format!("Work is queued behind {holder}. Tell the caller it is waiting, not started. Do not resubmit it.")))
+        Ok(told)
     }
 
     /// The next thing to tell the person, or `None` once the call has ended.
@@ -373,6 +470,28 @@ mod tests {
         assert!(!unfinished_dictation("Never mind, drop it.", true));
     }
 
+    /// Every tool call is read in one place, whatever model made it: a
+    /// delegation's text routes exactly as the same tool call would.
+    #[test]
+    fn tool_calls_and_delegations_take_the_same_routes() {
+        assert_eq!(
+            route(WORK_ON_IT, r#"{"words":"fix it"}"#),
+            Ok(Route::Tell("fix it".into()))
+        );
+        assert_eq!(
+            route(WORK_ON_IT, r#"{"words":"drop it","action":"stop"}"#),
+            Ok(Route::Stop("drop it".into()))
+        );
+        assert_eq!(route(REMAIN_SILENT, "{}"), Ok(Route::Silent));
+        assert_eq!(route("send", "{}"), Ok(Route::Unknown("send".into())));
+        assert!(route(WORK_ON_IT, "not json").is_err());
+        assert!(route(WORK_ON_IT, r#"{"words":"x","action":"undo"}"#).is_err());
+        for text in [r#"{"words":"fix it","action":"work"}"#, "fix it"] {
+            let (name, arguments) = delegated(text);
+            assert_eq!(route(&name, &arguments), Ok(Route::Tell("fix it".into())));
+        }
+    }
+
     #[test]
     fn the_front_has_two_tools_and_neither_reaches_the_room() {
         let names: Vec<_> = tools().iter().map(|tool| tool.name.clone()).collect();
@@ -384,6 +503,17 @@ mod tests {
         let direct = accepted(Speaks::AsTeammate);
         assert!(direct.contains("do not acknowledge it again"));
         assert!(direct.contains("Nothing is done yet"));
+        assert!(direct.contains("main conversation") && direct.contains("keeps running"));
+        let (busy, reply) = told(
+            Speaks::AsTeammate,
+            &Told::Busy {
+                with: "Survey the harbour.".into(),
+            },
+        );
+        assert!(
+            busy.contains("busy with \"Survey the harbour.\"") && reply,
+            "{busy}"
+        );
         assert!(!direct.contains("Handed to"));
         assert!(accepted(Speaks::ForDesk).contains("Nothing is done yet"));
     }

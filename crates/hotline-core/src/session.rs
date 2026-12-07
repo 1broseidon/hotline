@@ -590,6 +590,11 @@ struct Session {
     /// before it read it is the one case a read tick would lie about.
     unread: Mutex<Vec<String>>,
     voice_origin: Mutex<Option<crate::voice::Origin>>,
+    /// On a turn said on a live call, its latest reply (event id and whole
+    /// text), said on the call once the turn ends or waits on its helpers:
+    /// the front already acknowledged the request, so what the turn says on
+    /// its way is not said again ([`Room::say_live_reply`]).
+    live_reply: Mutex<Option<(String, String)>>,
     dispatched_deliveries: Mutex<std::collections::HashSet<String>>,
     /// The turn's latest reply, which goes to the phone when the turn ends:
     /// a chatty turn is one notification, not one per bubble.

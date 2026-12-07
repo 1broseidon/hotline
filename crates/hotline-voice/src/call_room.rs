@@ -7,7 +7,6 @@ use hotline_contract::{ConfigChoice, End, ModelCost, Persona, SessionInfo, Threa
 use hotline_store::log::Log;
 use serde_json::{Map, Value};
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 tokio::task_local! { pub static VOICE_COMMAND: (); }
 tokio::task_local! { pub static PROMPT_CLIENT: hotline_contract::Client; }
@@ -35,10 +34,16 @@ impl std::fmt::Display for Handed {
     }
 }
 
-/// A live request saved on the call but not yet admitted to an occupant.
-pub struct WaitingForCall {
-    pub holder: String,
-    pub done: CancellationToken,
+/// Where the person's words from a live call went in the teammate's main
+/// conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// They begin a turn of their own.
+    Started,
+    /// A turn was already running, on what the person said last (`with`,
+    /// clipped): the words join it, or wait right behind it, as a typed line
+    /// does.
+    Busy { with: String },
 }
 
 #[async_trait]
@@ -81,21 +86,22 @@ pub trait CallRoom: Send + Sync {
         thread: &ThreadId,
         text: &str,
     ) -> Result<Handed, String>;
-    async fn live_work(
+    /// The person's words from a live call, into the teammate's main
+    /// conversation through the door a typed line uses: written as the
+    /// person's line said on the call (`origin`), steered into a running
+    /// turn or queued behind it as typed input is, with `instruction` (how a
+    /// reply is said on the call) for the agent only. The turn's replies are
+    /// said on the call while it is up, and it keeps running after.
+    async fn tell_teammate(
         &self,
         persona: &str,
-        thread: &ThreadId,
         text: &str,
         origin: &crate::Origin,
-        cancel: &CancellationToken,
-        capability: &hotline_tools::capability::CapabilityLease,
-    ) -> Result<Option<WaitingForCall>, String>;
-    async fn cancel_work(
-        &self,
-        persona: &str,
-        thread: &ThreadId,
-        waiting: bool,
-    ) -> Result<(), String>;
+        instruction: &str,
+    ) -> Result<Told, String>;
+    /// The person's Stop of the main conversation's turn, said on a call.
+    /// Says whether a turn was running.
+    async fn stop_teammate(&self, persona: &str) -> Result<bool, String>;
     /// Nudges a direct call's teammate turn once when it has stayed silent
     /// far beyond a normal tool run after speaking its opening scope.
     fn nudge_overrun(&self, _persona: &str, _thread: &ThreadId) -> bool {

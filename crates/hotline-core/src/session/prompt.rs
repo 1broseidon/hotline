@@ -290,6 +290,73 @@ impl Room {
         Ok(())
     }
 
+    /// The person's words from a live call to this teammate, into its main
+    /// conversation through the door a typed line uses: written as their line,
+    /// marked as said on that call by its id, then steered into the turn in
+    /// flight or queued behind it as typed input is. `instruction` (how a
+    /// reply is said on the call) goes to the agent and is never shown. The
+    /// line carries the call as its origin, so the turn's replies are said
+    /// there while the call is up; ending the call ends nothing here.
+    pub(crate) async fn say_from_call(
+        self: &Arc<Self>,
+        persona_id: &str,
+        text: &str,
+        origin: &crate::voice::Origin,
+        instruction: &str,
+    ) -> Result<hotline_voice::call_room::Told, String> {
+        let _working = self.working()?;
+        self.start(persona_id).await?;
+        let (session, _held) = self.in_this_chapter(persona_id).await?;
+        self.heard_from_person(persona_id);
+        let told = if lock(&session.turns).running {
+            let with = self
+                .tape(persona_id)
+                .iter()
+                .rev()
+                .find(|event| event["kind"] == "user")
+                .and_then(|event| event["text"].as_str())
+                .map_or_else(
+                    || "its current turn".to_string(),
+                    |text| crate::driver::clip(text, 120),
+                );
+            hotline_voice::call_room::Told::Busy { with }
+        } else {
+            hotline_voice::call_room::Told::Started
+        };
+        let heard = format!("{text}\n\n{instruction}");
+        self.say(
+            &session,
+            Sending {
+                shown: text.to_string(),
+                about_item: None,
+                wire: Wired {
+                    text: self.with_name_news(&session.told_name, &heard),
+                    steer: true,
+                    voice: Some(origin.clone()),
+                    spoken: true,
+                    person: Some(super::marks::person(text, false)),
+                    ..Wired::words(String::new())
+                },
+                attachments: None,
+            },
+        )
+        .await;
+        Ok(told)
+    }
+
+    /// The person's Stop of the main conversation's turn, said on a call:
+    /// [`Room::cancel`]. Says whether a turn was running.
+    pub(crate) fn stop_from_call(&self, persona_id: &str) -> Result<bool, String> {
+        let Ok(session) = self.session(persona_id) else {
+            return Ok(false);
+        };
+        let running = lock(&session.turns).running;
+        if running {
+            self.cancel(persona_id)?;
+        }
+        Ok(running)
+    }
+
     pub(super) fn handoff_queued(&self, persona_id: &str, id: &str) -> bool {
         self.session(persona_id).is_ok_and(|session| {
             lock(&session.unread).iter().any(|v| v == id)
@@ -446,8 +513,12 @@ impl Room {
     /// the invariant: what was said is a fact the moment somebody said it, and
     /// a turn that fails must not lose the message that started it.
     async fn say(self: &Arc<Self>, session: &Arc<Session>, sending: Sending) {
+        // A line from a live call is known as said on it by its id, which
+        // names the call and its turn ([`crate::voice::Origin::from_event_id`]).
         // Desk calls retain their provenance until task-203 replaces the dispatcher.
-        let id = if crate::wire::commands::from_voice() {
+        let id = if let Some(origin) = sending.wire.voice.as_ref().filter(|origin| origin.direct) {
+            format!("voice:{}:{}:agent:{}", origin.call_id, origin.seq, new_id())
+        } else if crate::wire::commands::from_voice() {
             format!("voice:{}", new_id())
         } else {
             new_id()

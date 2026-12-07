@@ -287,6 +287,7 @@ impl Room {
             told_name: Mutex::new(agent.told_name.clone()),
             unread: Mutex::new(Vec::new()),
             voice_origin: Mutex::new(None),
+            live_reply: Mutex::new(None),
             dispatched_deliveries: Mutex::new(HashSet::default()),
             glance: Mutex::new(None),
             pending_checkpoint: Mutex::new(

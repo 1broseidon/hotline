@@ -15,23 +15,20 @@ async fn refreshed(asked: &mut tokio::sync::mpsc::Receiver<Asked>, contains: &st
 }
 
 #[tokio::test]
-async fn live_state_tracks_running_work_and_only_posts_that_reached_the_chat() {
+async fn live_state_tracks_running_work_and_the_main_chat_it_posts_to() {
     use axum::{Router, body::Bytes, routing::post};
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let wait = gate.clone();
     let app = Router::new().route("/v1/chat/completions", post(move |body: Bytes| {
         let wait = wait.clone();
         async move {
-            let request: Value = serde_json::from_slice(&body).unwrap();
-            let posted = request.to_string().contains("Posted to the chat.");
-            let delta = if posted {
-                json!({"role":"assistant", "content":"<spoken>The parser report is ready.</spoken><written>The parser report is ready.</written>"})
-            } else {
-                wait.acquire().await.unwrap().forget();
-                json!({"role":"assistant", "tool_calls":[{"index":0,"id":"post-report","type":"function","function":{"name":"post_to_chat","arguments":json!({"text":"Parser report: done. sk-private204 ```hidden code```"}).to_string()}}]})
-            };
+            let _: Value = serde_json::from_slice(&body).unwrap();
+            // The main conversation's reply, once the test lets it finish: a
+            // loud turn answers in the chat itself, never with post_to_chat.
+            wait.acquire().await.unwrap().forget();
+            let delta = json!({"role":"assistant", "content":"<spoken>The parser report is ready.</spoken><written>Parser report: done. sk-private204 ```hidden code```</written>"});
             let chunk = json!({"id":"state-fixture","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":delta,"finish_reason":null}]});
-            let done = json!({"id":"state-fixture","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{},"finish_reason":if posted {"stop"} else {"tool_calls"}}]});
+            let done = json!({"id":"state-fixture","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
             ([("Content-Type", "text/event-stream")], format!("data: {chunk}\n\ndata: {done}\n\ndata: [DONE]\n\n"))
         }
     }));
@@ -75,14 +72,20 @@ async fn live_state_tracks_running_work_and_only_posts_that_reached_the_chat() {
         "Already said (including acknowledgements; never reuse an acknowledgement):\nWriting the parser report."
     ));
     gate.add_permits(1);
-    let posted = refreshed(&mut desk.asked, "Actually posted to chat from this call (do not repeat a pointer already said):\nParser report: done.").await;
+    // The work ran in the main conversation: its post is a line of the main
+    // chat the front reads, scrubbed, not a post "from this call".
+    let posted = refreshed(&mut desk.asked, "You: Parser report: done.").await;
     assert!(!posted.contains("sk-private204"));
     assert!(!posted.contains("hidden code"));
+    assert!(
+        posted.contains("Person (said on a call): Write the parser report."),
+        "{posted}"
+    );
     assert!(
         desk.log
             .load(&hotline_core::log::StreamId::Tape(persona))
             .iter()
-            .any(|line| is_call_post(line)
+            .any(|line| line["kind"] == "agent"
                 && line["text"]
                     .as_str()
                     .is_some_and(|text| text.starts_with("Parser report:")))

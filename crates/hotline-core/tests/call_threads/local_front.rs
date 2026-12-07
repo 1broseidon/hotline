@@ -114,7 +114,11 @@ pub(super) async fn said_until(desk: &mut Desk, voice: i64, last: &str) -> Vec<S
     }
 }
 
-/// The teammate's work briefs: what it was handed from the call.
+/// What marks a line handed from a live call to the main conversation.
+pub(super) const FROM_THE_CALL: &str = "[Said on a live call with you";
+
+/// The teammate's work briefs: the lines its main conversation was handed
+/// from the call, each the person's words with how to answer on the call.
 pub(super) fn briefs(desk: &Desk) -> Vec<String> {
     desk.requests
         .lock()
@@ -125,7 +129,7 @@ pub(super) fn briefs(desk: &Desk) -> Vec<String> {
                 .as_array()?
                 .iter()
                 .map(text_of)
-                .find(|text| text.contains("Work requested on this call:"))
+                .find(|text| text.contains(FROM_THE_CALL))
         })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -177,8 +181,7 @@ async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_v
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
     assert!(
-        briefs[0].contains("Work requested on this call: Draft the harbour note.")
-            && !briefs[0].contains("PARAPHRASE"),
+        briefs[0].contains("Draft the harbour note.") && !briefs[0].contains("PARAPHRASE"),
         "{briefs:?}"
     );
     {
@@ -195,8 +198,9 @@ async fn a_local_front_speaks_first_hands_over_the_real_words_and_says_results_v
                 .all(|request| request["think"] == false)
         );
     }
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(&call, 2, "Thanks.").await;
     said_until(&mut desk, voice, "You're welcome.").await;
     let streamed = local.lock().unwrap().streamed.clone();
@@ -429,9 +433,7 @@ async fn a_stop_the_person_did_not_ask_for_is_handed_over_as_work() {
     said_until(&mut desk, voice, result).await;
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
-    assert!(
-        briefs[0].contains("Work requested on this call: Actually, fix the beacon test first.")
-    );
+    assert!(briefs[0].contains("Actually, fix the beacon test first."));
     desk.hang_up(&call, thread_sub).await;
 }
 
@@ -618,7 +620,7 @@ async fn a_bare_stop_with_work_running_is_sent_by_the_desk_and_the_model_speaks_
                 messages.last().is_some_and(|last| last["role"] == "tool")
                     && messages
                         .iter()
-                        .any(|message| text_of(message).contains("Work requested on this call"))
+                        .any(|message| text_of(message).contains(FROM_THE_CALL))
             })
         })
     })
@@ -737,8 +739,9 @@ async fn a_short_reply_to_the_teammates_question_goes_to_the_teammate() {
     desk.say(&call, 1, &asking("Draft the note for Sam.", asked))
         .await;
     said_until(&mut desk, voice, asked).await;
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(&call, 2, "Yes.").await;
     let said = said_until(&mut desk, voice, "On it.").await;
     assert!(
@@ -803,8 +806,11 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
         "CALL ask_question {\"question\":\"Is the beacon blue?\"}",
     )
     .await;
+    // The card is the main conversation's, where the work runs, and is
+    // said on the call as any card of the teammate's is.
+    let tape = desk.tape;
     let second = desk
-        .event(thread_sub, |e| {
+        .event(tape, |e| {
             e["kind"] == "human_action"
                 && e["status"] == "pending"
                 && e["reason"]
@@ -815,13 +821,14 @@ async fn a_short_reply_to_a_card_goes_where_it_would_with_no_local_front() {
     desk.event(thread_sub, card_said("Is the beacon blue?"))
         .await;
     desk.say(&call, 4, "yes").await;
-    desk.event(thread_sub, |e| {
-        e["id"] == second["id"] && e["status"] == "done"
-    })
-    .await;
+    desk.event(tape, |e| e["id"] == second["id"] && e["status"] == "done")
+        .await;
     desk.say(&call, 5, "Draft the harbour note.").await;
-    desk.event(thread_sub, |e| {
-        e["kind"] == "notice" && e["text"] == "Work: Draft the harbour note."
+    // The work goes to the main conversation, as the person's line said on the call.
+    desk.event(tape, |e| {
+        e["kind"] == "user"
+            && e["text"] == "Draft the harbour note."
+            && e["id"].as_str().is_some_and(|id| id.starts_with("voice:"))
     })
     .await;
     desk.hang_up(&call, thread_sub).await;
@@ -870,8 +877,9 @@ async fn a_result_is_said_without_its_lines_that_are_not_speech() {
         !said.iter().any(|line| line.contains("outcome")),
         "{said:?}"
     );
-    desk.event(thread_sub, |event| event["title"] == "Work result")
-        .await;
+    // The result is the main conversation's reply.
+    let tape = desk.tape;
+    desk.event(tape, |event| event["kind"] == "agent").await;
     desk.say(
         &call,
         2,
@@ -935,7 +943,7 @@ async fn a_promise_with_no_tool_behind_it_hands_the_words_over() {
     );
     let briefs = briefs(&desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
-    assert!(briefs[0].contains("Work requested on this call: Book a car for nine thirty."));
+    assert!(briefs[0].contains("Book a car for nine thirty."));
     assert_eq!(local.lock().unwrap().streamed.len(), 1);
     desk.hang_up(&call, thread_sub).await;
 }

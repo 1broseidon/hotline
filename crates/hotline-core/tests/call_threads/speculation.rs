@@ -484,10 +484,7 @@ async fn a_hand_off_is_held_until_the_commit_and_dropped_with_a_cancel() {
     );
     let briefs = briefs(&line.desk);
     assert_eq!(briefs.len(), 1, "{briefs:?}");
-    assert!(
-        briefs[0].contains("Work requested on this call: Check the runners."),
-        "{briefs:?}"
-    );
+    assert!(briefs[0].contains("Check the runners."), "{briefs:?}");
     // The held reply was the hit: the commit asked the model nothing new,
     // only for its line after the hand-off was answered.
     let asked: Vec<String> = line

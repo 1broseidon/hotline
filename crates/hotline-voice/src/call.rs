@@ -271,8 +271,6 @@ impl Calls {
             events: broadcast::channel(128).0,
             work: tx,
             cancel: cancel.clone(),
-            admission: cancel.child_token(),
-            waiting_for_call: None,
             speech: CancellationToken::new(),
             deliveries: CancellationToken::new(),
             utterance_pending: false,
@@ -321,7 +319,17 @@ impl Calls {
             tokio::spawn(self.clone().endpoint_timer(id.into(), cancel.clone(), wake));
         }
         if let Some(realtime) = realtime {
-            tokio::spawn(self.clone().run_front(id.into(), realtime, cancel.clone()));
+            // What the person hands the main conversation from this call
+            // carries the app they called from, as a typed line does.
+            let front = self.clone().run_front(id.into(), realtime, cancel.clone());
+            match crate::call_room::prompt_client() {
+                Some(client) => {
+                    tokio::spawn(crate::call_room::PROMPT_CLIENT.scope(client, front));
+                }
+                None => {
+                    tokio::spawn(front);
+                }
+            }
         } else {
             tokio::spawn(self.clone().waiting_sound(id.into(), cancel.clone()));
             let speech_services = calls

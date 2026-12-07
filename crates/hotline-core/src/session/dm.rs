@@ -347,6 +347,7 @@ impl Occupant for Session {
     fn end(self: &Arc<Self>, room: &Arc<Room>, held: Hold, driven: Driven) -> Then {
         let session = self;
         let finished = !driven.cancelled && driven.stop_reason.as_deref() == Some("end_turn");
+        room.say_live_reply(session);
         room.send_glance(session, held.from_voice, finished);
         room.turn_ended(session);
         room.read_plan_after_turn(session);
@@ -518,7 +519,13 @@ impl Witness for Heard<'_> {
                 // when tool work ends: the words already said as it streamed
                 // are its start, and the rest of its spoken version follows.
                 let on_call = self.on_call();
+                // A live call hears the turn's result once, at its end
+                // ([`Room::say_live_reply`]), as it heard a call's own work.
                 if let Some(origin) = &on_call
+                    && origin.front
+                {
+                    *lock(&session.live_reply) = Some((id.clone(), text.clone()));
+                } else if let Some(origin) = &on_call
                     && let Some(voice) = room.calls()
                 {
                     let name = room
@@ -549,6 +556,7 @@ impl Witness for Heard<'_> {
                     .values()
                     .all(|tool| tool.kind == super::jobs::SUBAGENT) =>
             {
+                room.say_live_reply(session);
                 room.hold_glance(session);
                 room.turn_ended(session);
                 room.await_subagents(session, true);
@@ -590,7 +598,7 @@ impl Witness for Heard<'_> {
         {
             if kind == MessageKind::Thought {
                 voice.thinking_delta(&self.session.persona_id, &origin);
-            } else if kind == MessageKind::Agent && !muted {
+            } else if kind == MessageKind::Agent && !muted && !origin.front {
                 voice.reply_delta(&self.session.persona_id, message_id, words.written, &origin);
             }
         }
@@ -608,6 +616,12 @@ impl Witness for Heard<'_> {
 
     fn said_on_call(&self) -> bool {
         self.on_call().is_some()
+    }
+
+    /// Work asked on a live call is work, not speech: its written result is
+    /// kept whole in the chat beside the spoken version said on the call.
+    fn keep_written(&self) -> bool {
+        self.on_call().is_some_and(|origin| origin.front)
     }
 
     fn write(&mut self, event: TranscriptEvent, asked: bool) {
@@ -694,6 +708,25 @@ impl Witness for Heard<'_> {
 }
 
 impl Room {
+    /// A turn said on a live call, over or waiting on its helpers: its
+    /// latest reply is said on the call, once, before anything else of the
+    /// turn's is offered to it, so its glance finds it said and the phone is
+    /// not told. A call that has ended takes nothing, and the glance goes to
+    /// the phone as on any turn.
+    fn say_live_reply(&self, session: &Session) {
+        let Some((id, text)) = lock(&session.live_reply).take() else {
+            return;
+        };
+        if let Some(origin) = lock(&session.voice_origin).clone()
+            && let Some(voice) = self.calls()
+        {
+            let name = self
+                .persona(&session.persona_id)
+                .map_or_else(|_| "Hotline".into(), |p| p.name);
+            voice.delivery(&session.persona_id, &id, &name, &text, true, Some(&origin));
+        }
+    }
+
     /// The turn is over, or open only for its subagents: a call to this
     /// teammate that it was said on listens once its reply is said.
     fn turn_ended(&self, session: &Session) {

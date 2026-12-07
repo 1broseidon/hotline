@@ -24,7 +24,10 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   closes its connections; a proxy that applies to ChatGPT keeps the session
   on HTTP; a signed request connects to `wss://chatgpt.com` alone; what the
   connection takes in is bounded, and a reply that makes no progress for
-  five minutes is taken for lost. `HOTLINE_CHATGPT_TRANSPORT=http` sends
+  five minutes is taken for lost. A connection idle for 30 seconds or more
+  is pinged before it is used again, and one that does not answer within
+  5 seconds is replaced before the request is written, so a long turn's wait
+  on its helpers never ends in a five-minute hang. `HOTLINE_CHATGPT_TRANSPORT=http` sends
   everything over HTTP as before (`docs/sessions.md`, A ChatGPT sign-in's
   requests).
 - A ChatGPT turn sends the `x-codex-turn-state` routing token the backend

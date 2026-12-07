@@ -303,7 +303,11 @@ with each turn's model:
   opened again when its headers change (a refreshed token, another account,
   another tier) and after 45 minutes, before the server's 60-minute limit.
   A signed request connects to `wss://chatgpt.com` alone; a stub on this
-  computer in the clear is for tests and provider fixtures only.
+  computer in the clear is for tests and provider fixtures only. A held
+  connection idle for 30 seconds or more (a long turn's wait on its helpers
+  is minutes) is pinged before a request is written to it; no pong within 5
+  seconds retires it, and the request goes once, in full, on a fresh
+  connection. A connection lost while idle does not count toward HTTP.
 - **What is sent again, and what is not.** A request is sent again only when
   it provably never reached the server, or the server said it did nothing
   with it. A connection that will not open (or whose writer was gone before

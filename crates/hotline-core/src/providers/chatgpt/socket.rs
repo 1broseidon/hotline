@@ -64,6 +64,9 @@
 //!   or frame, [`QUEUED`] bytes waiting to be read, and [`KEPT_OUTPUT`] bytes
 //!   of a response kept for a continuation. Between replies nobody asked for
 //!   anything, so a connection that sends anything then is closed.
+//! - A held connection idle for [`PROBE_AFTER`] is pinged before a request
+//!   is written to it; one that does not answer within [`PROBE_WAIT`] is
+//!   retired unsent-to, and the request goes on a fresh connection.
 //! - A reply that makes no progress for [`PROGRESS_TIMEOUT`] (the backend's
 //!   own bookkeeping does not count) is taken for lost; a write the server
 //!   does not take within [`WRITE_STALL`] closes the connection. The task
@@ -81,7 +84,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{
     self, Message,
@@ -156,6 +159,20 @@ const KEPT_OUTPUT: usize = MAX_MESSAGE;
 /// How many failures of the connection in a row put the session on HTTP.
 const FAILURES_FOR_HTTP: u32 = 2;
 
+/// How long a held connection may sit idle before a request on it is
+/// preceded by a ping. The rounds of one turn follow each other within
+/// seconds, so they never pay for it; a wait on helpers between rounds (four
+/// to six minutes in a long turn) always does, and so does any gap long
+/// enough for a NAT, a load balancer or the server to drop an idle
+/// connection without a word, which none does under half a minute.
+const PROBE_AFTER: Duration = Duration::from_secs(30);
+
+/// How long the pong may take. A live connection answers in one round trip,
+/// well under a second even across an ocean; five seconds leaves room for a
+/// slow link and is still nothing beside the five minutes a dead connection
+/// would hold a request for.
+const PROBE_WAIT: Duration = Duration::from_secs(5);
+
 /// Headers of the HTTP request that do not belong on the handshake.
 const NOT_FOR_HANDSHAKE: &[&str] = &[
     "content-type",
@@ -210,6 +227,9 @@ pub(crate) struct Socket {
     proxies: OnceLock<hyper_util::client::proxy::matcher::Matcher>,
     /// How many connections' tasks are running.
     pumps: Arc<AtomicUsize>,
+    /// How long a held connection may idle before it is pinged:
+    /// [`PROBE_AFTER`] but in a test.
+    probe_after: Duration,
 }
 
 impl std::fmt::Debug for Socket {
@@ -231,6 +251,7 @@ impl Default for Socket {
             progress: PROGRESS_TIMEOUT,
             proxies: OnceLock::new(),
             pumps: Arc::default(),
+            probe_after: PROBE_AFTER,
         }
     }
 }
@@ -238,7 +259,7 @@ impl Default for Socket {
 /// An open connection: a task that owns the socket, answers its pings and
 /// hands on what it hears, and what the connection last finished.
 struct Conn {
-    out: mpsc::UnboundedSender<String>,
+    out: mpsc::UnboundedSender<Out>,
     inbox: mpsc::UnboundedReceiver<Heard>,
     /// Whether a request is out on it: only then is anything it hears a
     /// reply.
@@ -247,10 +268,20 @@ struct Conn {
     /// with others needs another connection.
     key: u64,
     opened: Instant,
+    /// When its last reply ended (or it opened): how long it has sat idle.
+    idle_since: Instant,
     last: Option<Last>,
     /// Stops the connection's task when the connection is dropped, whatever
     /// the task is waiting on.
     _stop: DropGuard,
+}
+
+/// What the connection's task is given to send.
+enum Out {
+    /// A request's message.
+    Text(String),
+    /// A ping, and who to tell when its pong comes back.
+    Ping(oneshot::Sender<()>),
 }
 
 enum Heard {
@@ -328,6 +359,14 @@ impl Socket {
     #[cfg(test)]
     pub(crate) fn with_proxies(self, proxies: hyper_util::client::proxy::matcher::Matcher) -> Self {
         let _ = self.proxies.set(proxies);
+        self
+    }
+
+    /// This socket, pinging a held connection idle for `after` before it is
+    /// used.
+    #[cfg(test)]
+    pub(crate) fn with_probe_after(mut self, after: Duration) -> Self {
+        self.probe_after = after;
         self
     }
 
@@ -432,7 +471,26 @@ impl Socket {
             if held.as_mut().is_some_and(|conn| !conn.usable(key)) {
                 *held = None;
             }
-            let mut conn = match held.take() {
+            // A connection idle long enough to have died without a word is
+            // asked first. One that does not answer is retired before
+            // anything is written to it, so the request goes on a fresh one,
+            // in full: nothing was sent. A connection dropped while idle is
+            // ordinary (a NAT, a balancer, the server), not the socket
+            // failing, so it does not count toward HTTP.
+            let reused = match held.take() {
+                Some(mut conn) if conn.idle_since.elapsed() >= self.probe_after => {
+                    if conn.answers().await {
+                        Some(conn)
+                    } else {
+                        eprintln!(
+                            "[chatgpt] an idle WebSocket did not answer a ping; opening another"
+                        );
+                        None
+                    }
+                }
+                other => other,
+            };
+            let mut conn = match reused {
                 Some(conn) => conn,
                 None => match self.open(&url, &headers, key, revoked.clone()).await {
                     Ok(conn) => conn,
@@ -554,6 +612,7 @@ impl Socket {
             busy,
             key,
             opened: Instant::now(),
+            idle_since: Instant::now(),
             last: None,
             _stop: stop.drop_guard(),
         })
@@ -577,7 +636,16 @@ impl Conn {
     /// was already gone and took nothing.
     fn send(&mut self, message: String) -> bool {
         self.busy.store(true, Ordering::SeqCst);
-        self.out.send(message).is_ok()
+        self.out.send(Out::Text(message)).is_ok()
+    }
+
+    /// Whether the connection answers a ping within [`PROBE_WAIT`].
+    async fn answers(&mut self) -> bool {
+        let (pong, answered) = oneshot::channel();
+        if self.out.send(Out::Ping(pong)).is_err() {
+            return false;
+        }
+        matches!(tokio::time::timeout(PROBE_WAIT, answered).await, Ok(Ok(())))
     }
 }
 
@@ -1037,6 +1105,7 @@ impl Live {
         if let (Some(mut conn), Some(held)) = (self.conn.take(), self.held.as_mut()) {
             conn.busy.store(false, Ordering::SeqCst);
             conn.last = last;
+            conn.idle_since = Instant::now();
             **held = Some(conn);
         }
         self.socket.succeeded();
@@ -1115,7 +1184,7 @@ type Stream =
 
 /// What a connection's task works with besides the socket.
 struct Pump {
-    outgoing: mpsc::UnboundedReceiver<String>,
+    outgoing: mpsc::UnboundedReceiver<Out>,
     heard: mpsc::UnboundedSender<Heard>,
     busy: Arc<AtomicBool>,
     /// Room for what was heard and not yet read, in bytes.
@@ -1154,14 +1223,27 @@ async fn pump(mut socket: Stream, mut pump: Pump) {
 }
 
 async fn serve(socket: &mut Stream, pump: &mut Pump) {
+    // Who is waiting on the pong of the ping last sent.
+    let mut pinged: Option<oneshot::Sender<()>> = None;
     loop {
         tokio::select! {
-            sending = pump.outgoing.recv() => {
-                let Some(text) = sending else { return };
-                if send_text(socket, text).await.is_err() {
-                    return;
+            sending = pump.outgoing.recv() => match sending {
+                Some(Out::Text(text)) => {
+                    if send_text(socket, text).await.is_err() {
+                        return;
+                    }
                 }
-            }
+                Some(Out::Ping(pong)) => {
+                    if written(socket.send(Message::Ping(Bytes::from_static(b"hotline"))))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    pinged = Some(pong);
+                }
+                None => return,
+            },
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     // Nobody asked for anything: a connection that talks
@@ -1183,7 +1265,12 @@ async fn serve(socket: &mut Stream, pump: &mut Pump) {
                         return;
                     }
                 }
-                Some(Ok(Message::Pong(_) | Message::Frame(_))) => {}
+                Some(Ok(Message::Pong(_))) => {
+                    if let Some(pong) = pinged.take() {
+                        let _ = pong.send(());
+                    }
+                }
+                Some(Ok(Message::Frame(_))) => {}
                 Some(Ok(Message::Binary(_) | Message::Close(_)) | Err(_)) | None => return,
             },
         }

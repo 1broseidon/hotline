@@ -22,6 +22,9 @@ pub(crate) enum Reply {
     /// Sends these events, then after a moment this one, which nobody
     /// asked for.
     EventsThenUnasked(Vec<Value>, Value),
+    /// Sends these events, then goes dead without a word: it reads nothing
+    /// more, answers no ping, and never closes.
+    EventsThenDead(Vec<Value>),
 }
 
 /// A WebSocket server that records every handshake's headers and every
@@ -131,6 +134,7 @@ async fn serve_one(
         let reply = lock(&replies)
             .pop_front()
             .unwrap_or_else(|| panic!("an unscripted message: {text}"));
+        let mut dead = false;
         let (events, close, unasked) = match reply {
             Reply::Events(events) => (events, false, None),
             Reply::Close => (Vec::new(), true, None),
@@ -141,6 +145,10 @@ async fn serve_one(
                 (events, false, None)
             }
             Reply::EventsThenUnasked(events, unasked) => (events, false, Some(unasked)),
+            Reply::EventsThenDead(events) => {
+                dead = true;
+                (events, false, None)
+            }
         };
         for event in events {
             if socket
@@ -164,6 +172,10 @@ async fn serve_one(
         if close {
             let _ = socket.close(None).await;
             return;
+        }
+        if dead {
+            // Held open and never read again, until the client lets go.
+            std::future::pending::<()>().await;
         }
     }
 }
@@ -691,6 +703,7 @@ fn a_large_output_is_not_kept_for_a_continuation() {
         busy: Arc::default(),
         key: 0,
         opened: Instant::now(),
+        idle_since: Instant::now(),
         last: None,
         _stop: CancellationToken::new().drop_guard(),
     };
@@ -802,4 +815,60 @@ async fn a_bearer_never_reaches_a_logger_at_any_verbosity() {
         "{captured:?}"
     );
     assert!(log::STATIC_MAX_LEVEL <= log::LevelFilter::Info);
+}
+
+/// A held connection that went dead without a word while the turn waited
+/// (on helpers, for minutes) is pinged before the next request is written
+/// to it. No pong retires it: the request goes once, in full, on a fresh
+/// connection, at once rather than after five minutes of silence.
+#[tokio::test]
+async fn a_connection_dead_after_an_idle_wait_is_replaced_before_the_request() {
+    let stub = WsStub::serve(vec![
+        Reply::EventsThenDead(reply("resp_1", &[], 0)),
+        Reply::Events(reply("resp_2", &[], 0)),
+    ])
+    .await;
+    let socket = Arc::new(Socket::at(&stub.url).with_probe_after(Duration::from_millis(100)));
+    let state = Arc::new(OnceLock::new());
+    read_all(streamed(send(&socket, request(&[user("a")]), &state).await)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let response = tokio::time::timeout(
+        PROBE_WAIT + Duration::from_secs(5),
+        send(&socket, request(&[user("a"), user("b")]), &state),
+    )
+    .await
+    .expect("no five-minute wait on the dead connection");
+    assert!(read_all(streamed(response)).await.contains("resp_2"));
+    let messages = stub.messages();
+    assert_eq!(messages.len(), 2, "the request went once: {messages:?}");
+    assert!(messages[1].get("previous_response_id").is_none(), "in full");
+    assert_eq!(stub.handshakes().len(), 2, "a fresh connection");
+    assert!(
+        socket.wanted(),
+        "a connection lost while idle is no failure"
+    );
+    assert!(
+        soon(|| socket.pumps() == 1).await,
+        "the dead one's task stopped"
+    );
+}
+
+/// A connection that answers the ping is used as it was: the request
+/// continues the response before on it.
+#[tokio::test]
+async fn a_live_connection_after_an_idle_wait_is_used_again() {
+    let stub = WsStub::serve(vec![
+        Reply::Events(reply("resp_1", &[], 0)),
+        Reply::Events(reply("resp_2", &[], 0)),
+    ])
+    .await;
+    let socket = Arc::new(Socket::at(&stub.url).with_probe_after(Duration::from_millis(100)));
+    let state = Arc::new(OnceLock::new());
+    read_all(streamed(send(&socket, request(&[user("a")]), &state).await)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let response = streamed(send(&socket, request(&[user("a"), user("b")]), &state).await);
+    assert!(read_all(response).await.contains("resp_2"));
+    let messages = stub.messages();
+    assert_eq!(messages[1]["previous_response_id"], "resp_1", "continued");
+    assert_eq!(stub.handshakes().len(), 1, "the same connection");
 }

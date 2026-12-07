@@ -231,10 +231,16 @@ supported runtimes. Site builds the docs and checks the landing page's local
 references. Fork jobs use hosted runners.
 
 With the repository variable `CI_SELECTIVE` unset, publishing-only changes
-still receive desktop checks, and isolation still runs its original full check
-beside the focused selections. Set it to `true` after comparing routes,
-test inventories and job outcomes. Unset it to return to broad checks. A manual
+still receive desktop checks. Set it to `true` after comparing routes, test
+inventories and job outcomes. Unset it to return to broad checks. A manual
 Verify dispatch always selects the full route.
+
+Isolation runs the original full `make check` beside its focused steps only
+when the run is not a pull request (a push to main or a manual run): a pull
+request already ran every test on that system in Desktop. Its Rust cache is
+Desktop's on the same system. The repository keeps 10 GB of caches and evicts
+the least recently used past that, and two caches for one build were 4 GB of it.
+
 
 **Maintenance** can be dispatched for a shell probe, to warm main's four
 release caches, or to validate four unsigned builds. Verify requests validation

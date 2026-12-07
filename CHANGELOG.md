@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-07
+
+The notes for the person using Hotline are in `docs/releases/0.51.2.md`,
+with the known limits of this release.
+
 ### Fixed
 
 - A Hotline Agent turn keeps its prompt cache while its subagents and

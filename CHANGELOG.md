@@ -8,6 +8,20 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Fixed
+
+- A Hotline Agent turn keeps its prompt cache while its subagents and
+  commands run. The line that tells the model which jobs are running went at
+  the end of every request and was gone from the next, so no request began
+  with the whole of the one before: on a ChatGPT sign-in a turn with helpers
+  running cached nothing past the round that started them (a live turn of 49
+  requests held at 38k cached while its prompt grew to 89k, 913k of its 940k
+  uncached tokens from that stretch) and every request went over the
+  WebSocket in full. The line now goes into the conversation once, where the
+  jobs running change, and stays there: the model still hears which jobs run
+  whenever that changes, and each job's result still arrives once, as a new
+  item at the end.
+
 ## [0.51.1] - 2026-12-07
 
 The notes for the person using Hotline are in `docs/releases/0.51.1.md`,

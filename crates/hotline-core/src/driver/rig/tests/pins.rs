@@ -2132,3 +2132,227 @@ async fn rig_pin_chatgpt_a_message_over_the_limit_fails_the_turn_once() {
         assert!(lock(&http.raw).is_empty(), "nothing over HTTP");
     }
 }
+
+// ---- Helpers running across rounds ----------------------------------------
+
+/// Subagents whose reports wait, each until the turn's `release` tool names
+/// its task: a helper that stays running for as many rounds as the script
+/// says.
+#[derive(Clone, Default)]
+struct Held(Arc<Mutex<HashMap<String, Arc<Notify>>>>);
+
+impl Held {
+    fn gate(&self, task: &str) -> Arc<Notify> {
+        lock(&self.0).entry(task.to_owned()).or_default().clone()
+    }
+
+    /// The tool that lets `task`'s report through. It returns once the
+    /// report has had time to land, so the turn reads it during this call.
+    fn release_tool(&self) -> DynamicTool {
+        let held = self.clone();
+        DynamicTool::new(
+            rig::message::ToolName::new("release").unwrap(),
+            "Let a helper finish.",
+            json!({"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]}),
+            move |arguments| {
+                let gate = held.gate(arguments["task"].as_str().unwrap_or_default());
+                Box::pin(async move {
+                    gate.notify_one();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Ok(ToolOutput::text("released"))
+                })
+            },
+        )
+    }
+}
+
+impl crate::session::jobs::Delegate for Held {
+    fn run(
+        &self,
+        _: String,
+        task: crate::session::jobs::SubagentTask,
+        _: tokio_util::sync::CancellationToken,
+    ) -> futures_util::future::BoxFuture<'static, crate::session::jobs::Finished> {
+        let gate = self.gate(&task.brief.task);
+        Box::pin(async move {
+            gate.notified().await;
+            crate::session::jobs::Finished {
+                state: crate::session::jobs::JobState::Succeeded,
+                output: format!("Report on {}: all fine.", task.brief.task),
+            }
+        })
+    }
+}
+
+/// The rounds of a turn that starts two helpers in one response, keeps
+/// calling `note` while both run, lets `alpha` finish, then `beta`, and
+/// answers once both reports are in.
+fn helper_rounds() -> Vec<Vec<Value>> {
+    let reasoning = |n: usize| {
+        json!({"type": "reasoning", "id": format!("rs_{n}"),
+            "summary": [{"type": "summary_text", "text": "Working."}],
+            "encrypted_content": format!("encrypted-rs_{n}")})
+    };
+    let call = |n: usize, name: &str, arguments: Value| {
+        json!({"type": "function_call", "id": format!("fc_{n}"), "call_id": format!("call_{n}"),
+            "name": name, "arguments": arguments.to_string(), "status": "completed"})
+    };
+    let note = |n: usize| {
+        vec![
+            reasoning(n),
+            call(n, "note", json!({"text": format!("step {n}")})),
+        ]
+    };
+    let release =
+        |n: usize, task: &str| vec![reasoning(n), call(n, "release", json!({"task": task}))];
+    vec![
+        vec![
+            reasoning(1),
+            call(1, "subagent", json!({"task": "alpha", "title": "Alpha"})),
+            json!({"type": "function_call", "id": "fc_1b", "call_id": "call_1b", "name": "subagent",
+                "arguments": json!({"task": "beta", "title": "Beta"}).to_string(), "status": "completed"}),
+        ],
+        note(2),
+        note(3),
+        release(4, "alpha"),
+        note(5),
+        release(6, "beta"),
+        note(7),
+        vec![
+            reasoning(8),
+            json!({"type": "message", "id": "msg_8", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "Both helpers are done.", "annotations": []}]}),
+        ],
+    ]
+}
+
+/// [`run_on`] with [`note_tool`] and `held`'s `release` tool.
+async fn run_with_helpers(
+    model: &DynModel<Completion>,
+    turn: &Turn,
+    held: &Held,
+) -> (Result<(), Failure>, Vec<Update>) {
+    let mut tools = rig::tool::ToolSet::default();
+    tools.add_dynamic_tool(note_tool());
+    tools.add_dynamic_tool(held.release_tool());
+    let template = turn::Template {
+        tools: tools.tool_definitions(),
+        settings: turn.settings(None).unwrap(),
+    };
+    let (sender, mut receiver) = mpsc::channel(1024);
+    let result = turn::run(model, template, &tools, turn, &sender, None).await;
+    drop(sender);
+    let mut updates = Vec::new();
+    while let Some(update) = receiver.recv().await {
+        updates.push(update);
+    }
+    (result, updates)
+}
+
+/// A ChatGPT turn with helpers, over HTTP as the Codex CLI shapes it: the
+/// body of each of its requests.
+async fn chatgpt_requests_with_helpers() -> Vec<Value> {
+    let rounds = helper_rounds();
+    let count = rounds.len();
+    let stub = Stub::serve(rounds.into_iter().map(responses_round).collect()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let held = Held::default();
+    let mut turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Check alpha and beta.")],
+        scratch.path(),
+    );
+    turn.delegate = Some(Arc::new(held.clone()));
+    let model =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_with_helpers(&model, &turn, &held).await;
+    result.unwrap();
+    let sent: Vec<Value> = lock(&stub.raw)
+        .iter()
+        .map(|body| serde_json::from_slice(body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), count);
+    sent
+}
+
+/// While a helper runs, and when it finishes, every request of the turn
+/// still begins with the whole of the one before: a pending call's receipt
+/// is never rewritten, a report arrives as a new item at the end, and the
+/// line that says which jobs run is not re-sent at the end of each request.
+/// Two helpers overlap; each report reaches the model exactly once.
+#[tokio::test]
+async fn rig_pin_chatgpt_requests_keep_the_prefix_while_helpers_run_and_finish() {
+    let sent = chatgpt_requests_with_helpers().await;
+    assert_each_begins_with_the_one_before(&sent);
+    let last = sent.last().unwrap()["input"].as_array().unwrap();
+    for task in ["alpha", "beta"] {
+        let reports = last
+            .iter()
+            .filter(|item| item.to_string().contains(&format!("Report on {task}")))
+            .count();
+        assert_eq!(reports, 1, "{task}'s report once");
+    }
+    let lines = last
+        .iter()
+        .filter(|item| item.to_string().contains("active managed jobs"))
+        .count();
+    assert_eq!(lines, 2, "both running, then beta alone");
+}
+
+/// Over the WebSocket, a turn with helpers running goes on continuing the
+/// response before: every request after the first names it and sends only
+/// what came after it, from the round that starts two helpers, through each
+/// report landing, to the answer. The jobs line is new input the round it
+/// changes, never a line the next request leaves out.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_continues_while_helpers_run() {
+    let rounds = helper_rounds();
+    let count = rounds.len();
+    let ws = WsStub::serve(
+        rounds
+            .iter()
+            .enumerate()
+            .map(|(index, items)| Reply::Events(reply(&format!("resp_{index}"), items, 0)))
+            .collect(),
+    )
+    .await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let held = Held::default();
+    let mut turn = socket_turn(&ws.url, scratch.path());
+    *turn.history.lock().await = vec![Message::user("Check alpha and beta.")];
+    turn.delegate = Some(Arc::new(held.clone()));
+    let model =
+        crate::providers::chatgpt::unsigned_model(&http.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_with_helpers(&model, &turn, &held).await;
+    result.unwrap();
+
+    let sent = ws.messages();
+    assert_eq!(sent.len(), count, "{sent:?}");
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
+    assert!(sent[0].get("previous_response_id").is_none());
+    for (index, message) in sent.iter().enumerate().skip(1) {
+        assert_eq!(
+            message["previous_response_id"],
+            format!("resp_{}", index - 1),
+            "request {index} continues the one before: {message}"
+        );
+        let new = message["input"].as_array().unwrap();
+        assert!(
+            new.iter().all(|item| item["type"] != "reasoning"),
+            "request {index} sends only what came after the response: {new:?}"
+        );
+    }
+    assert_eq!(turn.chatgpt.socket.sent(), Some("websocket incremental"));
+    let said = |text: &str| {
+        sent.iter()
+            .flat_map(|message| message["input"].as_array().unwrap())
+            .filter(|item| item.to_string().contains(text))
+            .count()
+    };
+    assert_eq!(said("Report on alpha"), 1);
+    assert_eq!(said("Report on beta"), 1);
+    // Both running, then beta alone after alpha's report: said twice.
+    assert_eq!(said("active managed jobs"), 2);
+}

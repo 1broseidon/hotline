@@ -307,6 +307,7 @@ async fn run_inner(
         strict: strict::strict_tools(&turn.keys, &turn.model),
         turn_id: uuid::Uuid::new_v4().to_string(),
         rounds_finished: 0,
+        jobs_said: None,
     };
     let mut rotated = false;
 
@@ -350,6 +351,7 @@ async fn run_inner(
             }
             rotated = true;
             activity.history = recovery::fresh(&activity.history, &turn.output_dir);
+            activity.jobs_said = None;
             *turn.history.lock().await = activity.history.clone();
             activity.context_tokens = 0;
             if recovery::estimated_tokens(&activity.history, preamble, &template.tools) >= threshold
@@ -369,6 +371,7 @@ async fn run_inner(
             }
             *turn.history.lock().await = activity.history.clone();
         }
+        activity.say_jobs();
         let response = match activity
             .stream_response(model, preamble, template, revision)
             .await?
@@ -498,6 +501,9 @@ struct Activity<'a> {
     turn_id: String,
     /// How many of its rounds finished and reported their usage.
     rounds_finished: u32,
+    /// The jobs line ([`Jobs::context`]) last written into history, so it
+    /// is written again only when the jobs running change.
+    jobs_said: Option<String>,
 }
 
 /// How a round's streaming phase ended.
@@ -511,6 +517,25 @@ enum Streamed {
 }
 
 impl Activity<'_> {
+    /// Tells the model which jobs are running, in history, when that has
+    /// changed since it was last told: a job started, changed state or
+    /// ended while others run. The line stays where it was written, so
+    /// every request begins with the whole of the one before; a line that
+    /// went at the end of each request and was gone from the next made
+    /// each request a different prompt at that point, and a ChatGPT turn
+    /// with helpers running cached nothing past the round that started them
+    /// and could not continue over its WebSocket. When the last job ends,
+    /// its result is the news and nothing more is said.
+    fn say_jobs(&mut self) {
+        let line = self.jobs.context();
+        if let Some(line) = &line
+            && self.jobs_said.as_ref() != Some(line)
+        {
+            self.history.push(Message::user(line.clone()));
+        }
+        self.jobs_said = line;
+    }
+
     /// The streaming phase: one request, its words and reasoning streamed to
     /// the person as they come, its usage settled, and the response checked
     /// before any of its calls is accepted. Every retry of a round happens
@@ -523,10 +548,7 @@ impl Activity<'_> {
         template: &Template,
         revision: u64,
     ) -> Result<Streamed, Failure> {
-        let mut history = self.history.clone();
-        if let Some(context) = self.jobs.context() {
-            history.push(Message::user(context));
-        }
+        let history = self.history.clone();
         let mut ollama_estimate = self
             .check_ollama_prompt
             .then(|| recovery::estimated_tokens(&history, preamble, &template.tools));
@@ -805,6 +827,7 @@ impl Activity<'_> {
         if matches!(failure.kind, Kind::Replay | Kind::Context) && !self.repaired {
             self.history.append(&mut self.job_results);
             self.history = recovery::fresh(&self.history, &self.turn.output_dir);
+            self.jobs_said = None;
             *self.turn.history.lock().await = self.history.clone();
             self.repaired = true;
             if failure.kind == Kind::Context {

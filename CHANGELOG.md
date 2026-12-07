@@ -21,6 +21,16 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   jobs running change, and stays there: the model still hears which jobs run
   whenever that changes, and each job's result still arrives once, as a new
   item at the end.
+- A Markdown file opened in the viewer is no longer cut. A table wider than
+  the reading column (a shortlist of seven columns, say) lost its last
+  columns at the column's edge: it could only be scrolled sideways by a
+  trackpad, with the Mac's scrollbar hidden and nothing saying more was
+  there. It now scrolls across in its own box, fading at the edge it goes on
+  past, and Tab reaches it so the arrow keys scroll it; a cell keeps a few
+  words to a line instead of folding to one. A heading with a word longer
+  than the column (a file's name, a path) wraps instead of running past the
+  edge. A CSV or TSV file's table scrolls the same way. Tables in a
+  teammate's message are unchanged.
 
 ## [0.51.1] - 2026-12-07
 

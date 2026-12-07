@@ -38,11 +38,10 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - A ChatGPT turn sends the `x-codex-turn-state` routing token the backend
   gave it back on every later request of the turn, and the next turn starts
   without one.
-- A helper's ChatGPT requests carry the `session-id` of the session that
-  started it, and its `prompt_cache_key` too, so they reach the prompt cache
-  the parent's requests filled, when the helper's model is on the parent's
-  own ChatGPT sign-in; on another account or provider it routes by its own
-  session. `HOTLINE_CHATGPT_HELPER_CACHE_KEY=own` keeps the helper's own key.
+- A helper's ChatGPT requests route by its own session and cache key. Sharing
+  the parent's was measured live and spread four sessions' requests past what
+  one key keeps on one server; `HOTLINE_CHATGPT_HELPER_ROUTE=parent` (or
+  `route`) keeps the shared routes, on the parent's own sign-in only.
 - Nothing below `info` is ever logged by any library in the desk (`log`'s
   `max_level_info`): a WebSocket handshake's trace carries the bearer.
 

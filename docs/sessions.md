@@ -282,15 +282,19 @@ with each turn's model:
   an `x-codex-turn-state` response header. The first one a turn is given goes
   back on every later request of that turn, and never into the next turn, as
   the Codex CLI does.
-- **Helpers route by their parent, on the parent's sign-in only.** A subagent
-  run started by a turn on a ChatGPT sign-in is told the session that started
-  it and the sign-in it went on (`Driver::route_with`, `ParentRoute`). When
-  the helper's own model resolves to that same sign-in, its requests carry the
-  parent's `session-id`, and by default its `prompt_cache_key` too, as the
-  Codex CLI's subagents and opencode's children do, so they reach the cache
-  the parent's requests filled. A helper on another account or another
-  provider routes by its own session, and no request but a ChatGPT one is
-  ever sent the ChatGPT route's key.
+- **Helpers route by their own session.** A helper's requests carry its own
+  `session-id` and `prompt_cache_key`. Sharing the parent's (as opencode's
+  children do) was measured live on 2026-12-07 and made caching worse: a
+  parent and three helpers sent up to 76 requests a minute under one key,
+  ChatGPT spread the overflow to servers without the cache, and the parent
+  fell to 0-85% cached and the helpers to 29-75%, against 82-94% for helpers
+  with keys of their own. `HOTLINE_CHATGPT_HELPER_ROUTE` keeps the shared
+  routes for comparison (`parent`: both of the parent's; `route`: the
+  parent's `session-id`, the helper's own key), and only when the helper's
+  model resolves to the parent's own ChatGPT sign-in (`Driver::route_with`,
+  `ParentRoute`); a helper on another account or provider routes by its own
+  session, and no request but a ChatGPT one is ever sent the ChatGPT route's
+  key.
 - **One WebSocket per session.** A streamed request goes as a
   `response.create` message on `wss://chatgpt.com/backend-api/codex/responses`
   (`providers/chatgpt/socket.rs`), on one connection the session's turns
@@ -398,7 +402,7 @@ It is never backed up.
 |---|---|---|
 | `HOTLINE_CHATGPT_TRANSPORT` | `websocket`, `http` (or `sse`) | the WebSocket |
 | `HOTLINE_CHATGPT_CACHE_TTL` | `30m`, `12h`: sends `prompt_cache_options: {ttl}` | nothing sent |
-| `HOTLINE_CHATGPT_HELPER_CACHE_KEY` | `own` keeps a helper's own `prompt_cache_key` | the parent's (on the parent's sign-in) |
+| `HOTLINE_CHATGPT_HELPER_ROUTE` | `parent` sends the parent's `session-id` and `prompt_cache_key`; `route` the parent's `session-id` with the helper's own key (on the parent's sign-in only) | the helper's own |
 | `HOTLINE_CHATGPT_CODEX_SHAPE` | `0`, `off`, `false`, `no` sends Rig's body untouched | shaped |
 
 Each is read when a request (the helper key: a helper's turn) starts, so a

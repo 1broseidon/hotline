@@ -1755,44 +1755,49 @@ async fn rig_pin_a_helpers_chatgpt_requests_route_by_its_parent() {
     }
 }
 
-/// A helper routes by its parent only when both resolve to the same ChatGPT
-/// sign-in: on another account, or another provider, it routes by its own
-/// session, and the parent's key goes nowhere else.
+/// A helper routes by its own session by default. Switched to follow its
+/// parent, it does so only when both resolve to the same ChatGPT sign-in: on
+/// another account, or another provider, it routes by its own session, and
+/// the parent's key goes nowhere else.
 #[test]
-fn rig_pin_a_helper_follows_its_parent_only_on_the_same_chatgpt_sign_in() {
+fn rig_pin_a_helper_follows_its_parent_only_when_switched_and_on_the_same_sign_in() {
+    use crate::providers::chatgpt::HelperRoute;
     let parent = crate::driver::ParentRoute {
         session: "parent-session".into(),
         credential: "logins/one".into(),
     };
-    let link = |credential: Option<&str>| {
-        super::super::chatgpt_link(
+    let link = |credential: Option<&str>, route| {
+        let link = super::super::chatgpt_link_with(
             "own-session",
             Some(&parent),
             credential.map(Path::new),
             Arc::default(),
-        )
+            route,
+        );
+        (link.route, link.key)
     };
-    let same = link(Some("logins/one"));
+    let own = ("own-session".to_string(), "own-session".to_string());
+    assert_eq!(link(Some("logins/one"), HelperRoute::Own), own, "default");
     assert_eq!(
-        (same.route.as_str(), same.key.as_str()),
-        ("parent-session", "parent-session")
+        link(Some("logins/one"), HelperRoute::Parent),
+        ("parent-session".to_string(), "parent-session".to_string())
+    );
+    assert_eq!(
+        link(Some("logins/one"), HelperRoute::ParentRouteOwnKey),
+        ("parent-session".to_string(), "own-session".to_string())
     );
     for (case, credential) in [
         ("another account", Some("logins/two")),
         ("another provider", None),
     ] {
-        let own = link(credential);
-        assert_eq!(
-            (own.route.as_str(), own.key.as_str()),
-            ("own-session", "own-session"),
-            "{case}"
-        );
+        assert_eq!(link(credential, HelperRoute::Parent), own, "{case}");
     }
-    let alone = super::super::chatgpt_link(
+    let alone = super::super::chatgpt_link_with(
         "own-session",
         None,
         Some(Path::new("logins/one")),
         Arc::default(),
+        HelperRoute::Parent,
     );
     assert_eq!(alone.route, "own-session");
 }

@@ -1000,20 +1000,37 @@ impl Turn {
 }
 
 /// What a session whose key is `own`, on the ChatGPT sign-in `credential`
-/// (none for another provider), routes its requests by: its parent's
-/// session when it is a helper whose parent went on that same sign-in, its
-/// own otherwise.
+/// (none for another provider), routes its requests by: its own session,
+/// unless the helper route switch says to follow a parent that went on that
+/// same sign-in.
 fn chatgpt_link(
     own: &str,
     parent: Option<&super::ParentRoute>,
     credential: Option<&Path>,
     socket: Arc<crate::providers::chatgpt::socket::Socket>,
 ) -> crate::providers::chatgpt::Link {
+    chatgpt_link_with(
+        own,
+        parent,
+        credential,
+        socket,
+        crate::providers::chatgpt::HelperRoute::from_env(),
+    )
+}
+
+fn chatgpt_link_with(
+    own: &str,
+    parent: Option<&super::ParentRoute>,
+    credential: Option<&Path>,
+    socket: Arc<crate::providers::chatgpt::socket::Socket>,
+    route: crate::providers::chatgpt::HelperRoute,
+) -> crate::providers::chatgpt::Link {
     let parent = parent.filter(|parent| credential == Some(parent.credential.as_path()));
     crate::providers::chatgpt::Link::for_session(
         own,
         parent.map(|parent| parent.session.as_str()),
         socket,
+        route,
     )
 }
 

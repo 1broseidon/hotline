@@ -191,11 +191,40 @@ pub(crate) struct Link {
     pub(crate) socket: Arc<socket::Socket>,
 }
 
-/// The switch for the `prompt_cache_key` a helper sends ([`Link::for_session`]):
-/// `own` sends the helper's own key; unset, `parent` or anything else sends
-/// its parent's. Its `session-id` is the parent's either way. Read when a
+/// The switch for what a helper routes by ([`Link::for_session`]): unset, or
+/// `own`, its own session id and cache key; `parent`, its parent's for both;
+/// `route`, its parent's `session-id` with its own cache key. Read when a
 /// helper's turn starts.
-pub(crate) const HELPER_CACHE_KEY_SWITCH: &str = "HOTLINE_CHATGPT_HELPER_CACHE_KEY";
+pub(crate) const HELPER_ROUTE_SWITCH: &str = "HOTLINE_CHATGPT_HELPER_ROUTE";
+
+/// What a helper routes its ChatGPT requests by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HelperRoute {
+    /// Its own session id and cache key, as any session.
+    Own,
+    /// Its parent's session id and cache key.
+    Parent,
+    /// Its parent's session id, its own cache key.
+    ParentRouteOwnKey,
+}
+
+impl HelperRoute {
+    /// The route [`HELPER_ROUTE_SWITCH`] names now.
+    pub(crate) fn from_env() -> Self {
+        Self::from_switch(std::env::var(HELPER_ROUTE_SWITCH).ok().as_deref())
+    }
+
+    fn from_switch(value: Option<&str>) -> Self {
+        match value
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("parent") => Self::Parent,
+            Some("route") => Self::ParentRouteOwnKey,
+            _ => Self::Own,
+        }
+    }
+}
 
 impl Link {
     /// A session that routes by its own key alone, on a connection of its
@@ -220,41 +249,38 @@ impl Link {
     /// The link of a session whose key is `own`, started by the session
     /// whose route is `parent` when it is a helper.
     ///
-    /// A helper's requests carry its parent's `session-id`, which is what the
-    /// ChatGPT backend routes its prompt cache by, so they reach the cache
-    /// the parent's requests filled. The Codex CLI does the same: a
-    /// subagent's `session-id` is `responses_session_id`, its thread's
-    /// `session_id`, which is "the identity shared by the root thread and all
-    /// descendant threads" (`Session::session_id` in openai/codex
-    /// `codex-rs/core/src/session/session.rs`, pinned by the test
-    /// `resumed_subagent_session_restores_persisted_session_id`), and so is
-    /// its default `prompt_cache_key` (`session_derived_cache_key` in
-    /// `codex-rs/core/src/client.rs`). opencode sends a child's requests
-    /// with the parent's id as both (`SessionAffinity.get` in
-    /// `packages/core/src/session/affinity.ts`). So the parent's key is the
-    /// default here too; [`HELPER_CACHE_KEY_SWITCH`] set to `own` keeps the
-    /// helper's own `prompt_cache_key`, for a live run to compare.
+    /// A helper routes by its own session by default. Sharing the parent's
+    /// `session-id` and `prompt_cache_key` (as opencode's children do) was
+    /// measured live on 2026-12-07: a parent and three helpers sent up to 76
+    /// requests a minute under one key, ChatGPT spread the overflow to
+    /// servers without the cache, and the parent fell to 0-85% cached and
+    /// the helpers to 29-75%, against 82-94% for helpers with keys of their
+    /// own. [`HELPER_ROUTE_SWITCH`] keeps the shared routes for comparison.
     ///
     /// Its requests stream over `socket`, the session's connection.
     pub(crate) fn for_session(
         own: &str,
         parent: Option<&str>,
         socket: Arc<socket::Socket>,
+        route: HelperRoute,
     ) -> Self {
-        let own_key = std::env::var(HELPER_CACHE_KEY_SWITCH)
-            .is_ok_and(|value| value.trim().eq_ignore_ascii_case("own"));
         Self {
             socket,
-            ..Self::helper(own, parent, own_key)
+            ..Self::helper(own, parent, route)
         }
     }
 
-    fn helper(own: &str, parent: Option<&str>, own_key: bool) -> Self {
-        match parent {
-            None => Self::new(own),
-            Some(parent) => Self {
+    fn helper(own: &str, parent: Option<&str>, route: HelperRoute) -> Self {
+        match (parent, route) {
+            (None, _) | (_, HelperRoute::Own) => Self::new(own),
+            (Some(parent), HelperRoute::Parent) => Self {
                 route: parent.to_string(),
-                key: if own_key { own } else { parent }.to_string(),
+                key: parent.to_string(),
+                socket: Arc::default(),
+            },
+            (Some(parent), HelperRoute::ParentRouteOwnKey) => Self {
+                route: parent.to_string(),
+                key: own.to_string(),
                 socket: Arc::default(),
             },
         }
@@ -984,23 +1010,47 @@ mod tests {
         assert_eq!(with_cache_ttl(Some("30m"), odd.clone()), odd);
     }
 
-    /// A helper routes by its parent's session id, and sends its parent's
-    /// cache key unless the switch keeps its own; a session with no parent
-    /// routes by its own key alone.
+    /// A helper routes by its own session unless the switch says otherwise;
+    /// a session with no parent routes by its own key whatever it says.
     #[test]
-    fn a_helper_routes_by_its_parents_session() {
-        let alone = Link::helper("own", None, false);
-        assert_eq!((alone.route.as_str(), alone.key.as_str()), ("own", "own"));
-        let helper = Link::helper("own", Some("parent"), false);
+    fn a_helper_routes_by_its_own_session_unless_switched() {
+        let pair = |link: Link| (link.route, link.key);
+        for route in [
+            HelperRoute::Own,
+            HelperRoute::Parent,
+            HelperRoute::ParentRouteOwnKey,
+        ] {
+            assert_eq!(
+                pair(Link::helper("own", None, route)),
+                ("own".into(), "own".into())
+            );
+        }
         assert_eq!(
-            (helper.route.as_str(), helper.key.as_str()),
-            ("parent", "parent")
+            pair(Link::helper("own", Some("parent"), HelperRoute::Own)),
+            ("own".into(), "own".into())
         );
-        let keeping = Link::helper("own", Some("parent"), true);
         assert_eq!(
-            (keeping.route.as_str(), keeping.key.as_str()),
-            ("parent", "own")
+            pair(Link::helper("own", Some("parent"), HelperRoute::Parent)),
+            ("parent".into(), "parent".into())
         );
+        assert_eq!(
+            pair(Link::helper(
+                "own",
+                Some("parent"),
+                HelperRoute::ParentRouteOwnKey
+            )),
+            ("parent".into(), "own".into())
+        );
+        assert_eq!(HelperRoute::from_switch(None), HelperRoute::Own);
+        assert_eq!(
+            HelperRoute::from_switch(Some(" Parent ")),
+            HelperRoute::Parent
+        );
+        assert_eq!(
+            HelperRoute::from_switch(Some("route")),
+            HelperRoute::ParentRouteOwnKey
+        );
+        assert_eq!(HelperRoute::from_switch(Some("anything")), HelperRoute::Own);
     }
 
     /// With the switch off the body goes out byte for byte as Rig wrote it.

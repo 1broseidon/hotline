@@ -239,31 +239,9 @@ pub fn mark_absent(persona_id: &str, source: ToolSourceKind, origin: &str, reaso
     }
 }
 
-/// Every teammate whose ledger mentions this supplier — the teardown handle.
-#[cfg(test)]
-pub fn mentioning(source: ToolSourceKind, origin: &str) -> Vec<String> {
-    store()
-        .as_ref()
-        .into_iter()
-        .flatten()
-        .filter(|(_, ledger)| {
-            ledger
-                .rows
-                .iter()
-                .any(|row| row.source == source && row.origin == origin)
-        })
-        .map(|(persona_id, _)| persona_id.clone())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn is_none_before_the_teammate_has_ever_started() {
-        assert!(teammate_tools("nobody").is_none());
-    }
 
     #[test]
     fn every_row_carries_a_reason_in_every_state() {
@@ -360,22 +338,8 @@ mod tests {
 
     #[test]
     fn an_observation_about_a_teammate_with_no_ledger_is_a_no_op() {
+        assert!(teammate_tools("gone").is_none());
         mark_verified("gone", ToolSourceKind::Mcp, "x", &["y"], "z");
-    }
-
-    #[test]
-    fn mentioning_names_every_teammate_whose_ledger_holds_the_supplier() {
-        let mut a = ToolLedger::new("mention-a", AgentKind::Hotline, "hotline");
-        a.verified(ToolSourceKind::Mcp, "EchoMention", "t", "attached")
-            .publish();
-        let mut b = ToolLedger::new("mention-b", AgentKind::Acp, "cursor");
-        b.declared(ToolSourceKind::Mcp, "EchoMention", "t", "handed over")
-            .publish();
-        let mut c = ToolLedger::new("mention-c", AgentKind::Hotline, "hotline");
-        c.verified(ToolSourceKind::Builtin, "hotline", "read", "built-in")
-            .publish();
-        let mut found = mentioning(ToolSourceKind::Mcp, "EchoMention");
-        found.sort();
-        assert_eq!(found, ["mention-a", "mention-b"]);
+        assert!(teammate_tools("gone").is_none());
     }
 }

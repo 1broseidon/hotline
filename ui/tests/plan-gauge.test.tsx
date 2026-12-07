@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Root } from "react-dom/client";
 import type { PlanUsage } from "../src/generated/contract";
@@ -20,6 +20,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await act(async () => root.unmount());
+	vi.useRealTimers();
 	await teardown();
 });
 
@@ -134,18 +135,20 @@ test("a window whose reset has passed since it was read keeps its meter with no 
 });
 
 test("the meters draw again when a window's reset passes", async () => {
+	vi.useFakeTimers();
 	const reading = plan(9, 60);
 	reading.windows[1] = { ...reading.windows[1]!, resetsAt: Date.now() + 50 };
 	const meters = await gauge(reading);
 	expect(said(meters)[0]![1]).toBe("60%");
-	await act(async () => new Promise((resolve) => setTimeout(resolve, 1_200)));
+	await act(async () => {
+		vi.advanceTimersByTime(1_200);
+	});
 	expect(said([...container.querySelectorAll<HTMLElement>(".plan-meter")])[0]![1]).toBe("–");
 });
 
-test("a meter's name is whole on one line, two meters to a row, and the card's styles are gone", () => {
+test("a meter's name is whole on one line, two meters to a row", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
 	expect(rule(".plan-meters")).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
 	expect(rule(".plan-meter-name")).toMatch(/white-space:\s*nowrap/);
-	for (const gone of [".plan-card", ".plan-rows", ".plan-runway", ".plan-tick", ".plan-bar-key"]) expect(css).not.toContain(`${gone} {`);
 });

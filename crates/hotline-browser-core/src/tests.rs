@@ -389,20 +389,9 @@ fn an_always_allow_taken_back_is_gone_after_a_restart() {
         .allow_always(&log, "kit", "localhost:2322")
         .unwrap();
     let again = Gate::default();
-    again.load(&log, &[]);
+    again.load(&log, &[7000]);
     assert!(again.granted("kit", "localhost:2322"), "given again stands");
-}
-
-#[test]
-fn always_allow_is_kept_in_the_room_and_read_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let log = Log::open(dir.path());
-    Gate::default()
-        .allow_always(&log, "kit", "localhost:2322")
-        .unwrap();
-    let gate = Gate::default();
-    gate.load(&log, &[7000]);
-    assert!(gate.granted("kit", "localhost:2322"));
-    assert!(gate.never(7000));
-    assert!(gate.never(OLLAMA_PORT));
+    // A restart restores the grants and reserves the desk's ports together.
+    assert!(again.never(7000));
+    assert!(again.never(OLLAMA_PORT));
 }

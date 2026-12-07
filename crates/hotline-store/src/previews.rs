@@ -219,14 +219,9 @@ mod tests {
     }
 
     #[test]
-    fn a_teammate_with_no_tape_has_no_preview() {
-        let root = scratch("previews-none");
-        assert!(preview(&root, "nobody").is_none());
-    }
-
-    #[test]
-    fn the_last_user_line_previews_as_me() {
-        let root = scratch("previews-user");
+    fn the_preview_tracks_who_spoke_last() {
+        let root = scratch("previews-speaker");
+        assert!(preview(&root, "p").is_none());
         write_tape(
             &root,
             "p",
@@ -240,23 +235,15 @@ mod tests {
             preview(&root, "p"),
             Some(json!({"from": "me", "text": "hi back", "at": 2}))
         );
-    }
-
-    #[test]
-    fn the_last_agent_line_previews_as_them() {
-        let root = scratch("previews-agent");
         write_tape(
             &root,
             "p",
-            1,
-            &[
-                json!({"kind": "user", "id": "u1", "ts": 1, "text": "hi"}),
-                json!({"kind": "agent", "id": "a1", "ts": 2, "text": "hello there"}),
-            ],
+            2,
+            &[json!({"kind": "agent", "id": "a2", "ts": 3, "text": "hello there"})],
         );
         assert_eq!(
             preview(&root, "p"),
-            Some(json!({"from": "them", "text": "hello there", "at": 2}))
+            Some(json!({"from": "them", "text": "hello there", "at": 3}))
         );
     }
 

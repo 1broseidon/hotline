@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { elapsedShare, gaugeLabel, gaugeWindows, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, resetText, rolledOver, runsOutAt, runwayText, shortName, shownWindows, windowName, windowNote, windowUse } from "../src/plan";
+import { elapsedShare, gaugeLabel, gaugeWindows, meterWindows, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, resetText, rolledOver, runsOutAt, runwayText, shortName, shownWindows, windowName, windowNote, windowUse } from "../src/plan";
 import type { PlanWindow } from "../src/generated/contract";
 
 describe("a plan's limits", () => {
@@ -9,6 +9,19 @@ describe("a plan's limits", () => {
 		expect(windowUse({ kind: "seven_day", usedPercent: 61.4, status: "allowed" })).toBe("61%");
 		expect(windowUse({ kind: "seven_day", status: "warning" })).toBe("near the limit");
 		expect(windowUse({ kind: "five_hour", usedPercent: 100, status: "limited" })).toBe("limit reached");
+	});
+
+	test("the main meter prefers the weekly window, then the month or longest window", () => {
+		const five: PlanWindow = { kind: "five_hour", usedPercent: 9, status: "allowed", windowMinutes: 300 };
+		const week: PlanWindow = { kind: "seven_day", usedPercent: 39, status: "allowed", windowMinutes: 10_080 };
+		const opus: PlanWindow = { kind: "seven_day_opus", usedPercent: 85, status: "allowed", windowMinutes: 10_080 };
+		const month: PlanWindow = { kind: "monthly", usedPercent: 12, status: "allowed", windowMinutes: 43_200 };
+		const main = (windows: PlanWindow[]) => meterWindows({ at: 1, windows })[0]?.kind;
+		expect(main([five, opus, week])).toBe("seven_day");
+		expect(main([month, five])).toBe("monthly");
+		expect(main([five])).toBe("five_hour");
+		expect(main([five, opus])).toBe("seven_day_opus");
+		expect(main([{ kind: "overage", usedPercent: 3, status: "allowed" }])).toBeUndefined();
 	});
 
 	test("the band gauge's outer ring is the weekly window, else the longest, and its inner the 5-hour", () => {

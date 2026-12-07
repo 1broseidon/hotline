@@ -119,15 +119,14 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    fn scratch(name: &str) -> (PathBuf, Log) {
+    fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "hotline-core-chapters-{name}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("transcripts")).unwrap();
-        let log = Log::open(&dir);
-        (dir, log)
+        dir
     }
 
     fn write_tape(root: &Path, persona_id: &str, events: &[Value]) {
@@ -138,22 +137,16 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_tape_lists_no_chapters() {
-        let (_root, log) = scratch("empty");
-        assert_eq!(list(&log, "nobody"), [] as [Value; 0]);
-    }
-
-    #[test]
     fn a_tape_with_no_markers_lists_no_chapters() {
-        let (root, log) = scratch("no-markers");
-        write_tape(
-            &root,
-            "p",
-            &[
-                json!({"kind": "user", "id": "u1", "ts": 1, "text": "hi"}),
-                json!({"kind": "agent", "id": "a1", "ts": 2, "text": "hello"}),
-            ],
-        );
+        let root = scratch("no-markers");
+        let messages = [
+            json!({"kind": "user", "id": "u1", "ts": 1, "text": "hi"}),
+            json!({"kind": "agent", "id": "a1", "ts": 2, "text": "hello"}),
+        ];
+        write_tape(&root, "p", &messages);
+        let log = Log::open(&root);
+        assert_eq!(list(&log, "missing"), [] as [Value; 0]);
+        assert_eq!(log.load(&StreamId::Tape("p".into())), messages);
         assert_eq!(list(&log, "p"), [] as [Value; 0]);
     }
 
@@ -180,7 +173,7 @@ mod tests {
 
     #[test]
     fn two_chapters_newest_first_with_message_counts() {
-        let (root, log) = scratch("two");
+        let root = scratch("two");
         write_tape(
             &root,
             "p",
@@ -207,7 +200,7 @@ mod tests {
         );
 
         assert_eq!(
-            list(&log, "p"),
+            list(&Log::open(&root), "p"),
             vec![
                 json!({
                     "id": "c2",

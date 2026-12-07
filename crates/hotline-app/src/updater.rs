@@ -925,63 +925,45 @@ mod tests {
     }
 
     #[test]
-    fn only_shipped_installer_and_architecture_pairs_are_installable() {
+    fn every_installable_target_names_the_package_the_release_ships() {
         use tauri::utils::config::BundleType::*;
-        assert_eq!(
-            target_for("linux", "x86_64", Some(Deb)).as_deref(),
-            Some("linux-x86_64-deb")
-        );
-        assert_eq!(
-            target_for("linux", "x86_64", Some(Rpm)).as_deref(),
-            Some("linux-x86_64-rpm")
-        );
-        assert_eq!(
-            target_for("linux", "x86_64", Some(AppImage)).as_deref(),
-            Some("linux-x86_64-appimage")
-        );
-        assert_eq!(
-            target_for("macos", "aarch64", Some(App)).as_deref(),
-            Some("darwin-aarch64-app")
-        );
-        assert_eq!(
-            target_for("macos", "x86_64", Some(Dmg)).as_deref(),
-            Some("darwin-x86_64-app")
-        );
-        assert_eq!(
-            target_for("linux", "aarch64", Some(Deb)).as_deref(),
-            Some("linux-aarch64-deb")
-        );
-        assert_eq!(
-            target_for("linux", "aarch64", Some(AppImage)).as_deref(),
-            Some("linux-aarch64-appimage")
-        );
+        for (os, arch, bundle, expected, suffix) in [
+            ("linux", "x86_64", Deb, "linux-x86_64-deb", ".deb"),
+            ("linux", "x86_64", Rpm, "linux-x86_64-rpm", ".rpm"),
+            (
+                "linux",
+                "x86_64",
+                AppImage,
+                "linux-x86_64-appimage",
+                ".AppImage",
+            ),
+            ("linux", "aarch64", Deb, "linux-aarch64-deb", ".deb"),
+            ("linux", "aarch64", Rpm, "linux-aarch64-rpm", ".rpm"),
+            (
+                "linux",
+                "aarch64",
+                AppImage,
+                "linux-aarch64-appimage",
+                ".AppImage",
+            ),
+            ("macos", "aarch64", App, "darwin-aarch64-app", ".app.tar.gz"),
+            ("macos", "x86_64", Dmg, "darwin-x86_64-app", ".app.tar.gz"),
+            (
+                "windows",
+                "x86_64",
+                Nsis,
+                "windows-x86_64-nsis",
+                "-setup.exe",
+            ),
+        ] {
+            let target = target_for(os, arch, Some(bundle));
+            assert_eq!(target.as_deref(), Some(expected), "{expected}");
+            assert_eq!(package_suffix(expected), Some(suffix), "{expected}");
+        }
         assert!(target_for("linux", "riscv64", Some(Deb)).is_none());
-        assert_eq!(
-            target_for("windows", "x86_64", Some(Nsis)).as_deref(),
-            Some("windows-x86_64-nsis")
-        );
         assert!(target_for("windows", "aarch64", Some(Nsis)).is_none());
         assert!(target_for("windows", "x86_64", Some(Msi)).is_none());
         assert!(target_for("linux", "x86_64", None).is_none());
-    }
-
-    #[test]
-    fn every_installable_target_names_the_package_the_release_ships() {
-        use tauri::utils::config::BundleType::*;
-        for (os, arch, bundle, suffix) in [
-            ("linux", "x86_64", Deb, ".deb"),
-            ("linux", "x86_64", Rpm, ".rpm"),
-            ("linux", "x86_64", AppImage, ".AppImage"),
-            ("linux", "aarch64", Deb, ".deb"),
-            ("linux", "aarch64", Rpm, ".rpm"),
-            ("linux", "aarch64", AppImage, ".AppImage"),
-            ("macos", "aarch64", App, ".app.tar.gz"),
-            ("macos", "x86_64", Dmg, ".app.tar.gz"),
-            ("windows", "x86_64", Nsis, "-setup.exe"),
-        ] {
-            let target = target_for(os, arch, Some(bundle)).unwrap();
-            assert_eq!(package_suffix(&target), Some(suffix), "{target}");
-        }
         assert_eq!(package_suffix("windows-x86_64-msi"), None);
         assert_eq!(package_suffix("nonsense"), None);
     }

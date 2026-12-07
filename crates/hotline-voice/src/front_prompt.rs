@@ -360,22 +360,18 @@ mod tests {
 
     #[test]
     fn the_newest_lines_survive_the_budget() {
-        let lines: Vec<Line> = ["one", "two", "three", "four", "five", "six", "seven"]
+        let mut history = vec!["Old topic"; RECENT_LINES];
+        history.extend(["Change of plan", "Use the new plan"]);
+        let lines: Vec<_> = history
             .into_iter()
             .map(|text| Line {
                 speaker: Speaker::Person,
                 text,
             })
             .collect();
-        let text = instructions(
-            &Behind::Desk,
-            &Start {
-                recent: &lines,
-                ..Start::default()
-            },
-        );
-        assert!(text.contains("Person: one"));
-        assert!(text.ends_with("Person: seven"));
+        let recent = recent_lines(&lines);
+        assert_eq!(recent.lines().count(), RECENT_LINES);
+        assert!(recent.ends_with("Person: Change of plan\nPerson: Use the new plan"));
     }
 
     #[test]

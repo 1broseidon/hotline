@@ -29,7 +29,7 @@ test("several desks list each desk's pins, then who waits on the person, then wh
 	expect(ids(order.rest)).toEqual(["grizzly/m", "grizzly/lou", "local/clementine"]);
 });
 
-test("the filter narrows the team to one desk, and the desk on screen reads its own roster", () => {
+test("the team includes all desks and reads the current roster for the desk on screen", () => {
 	const desks = [{ id: "local" }, { id: "grizzly" }];
 	const here = [entry("clementine")];
 	const elsewhere = { grizzly: [entry("lou")], local: [entry("stale")] };
@@ -37,7 +37,6 @@ test("the filter narrows the team to one desk, and the desk on screen reads its 
 		["local", ["clementine"]],
 		["grizzly", ["lou"]],
 	]);
-	expect(shownTeam(desks, "local", "grizzly", here, elsewhere).map((one) => one.deskId)).toEqual(["grizzly"]);
 	expect(shownTeam([], "", null, here, {})).toEqual([{ deskId: "", entries: here }]);
 });
 
@@ -57,7 +56,8 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 	});
 	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "unreachable")]);
 	setActiveDesk(LOCAL_DESK);
-	setDeskFilter(null);
+	// An older installation may have saved a desk filter. The rail must ignore it.
+	localStorage.setItem("hotline.rail.desk", "grizzly");
 	const picked: Array<[string, string | undefined]> = [];
 	const container = document.createElement("div");
 	document.body.append(container);
@@ -96,10 +96,6 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 			["lou", "grizzly"],
 			["clementine", undefined],
 		]);
-		// One list of every computer's teammates, as the phone's is: nothing narrows it to one
-		// computer, a choice an earlier build kept is ignored, and no selector stands over the list.
-		await act(async () => setDeskFilter("grizzly"));
-		expect(labels()).toHaveLength(3);
 		expect(container.querySelector(".account-name, [aria-label='Desks']")).toBeNull();
 	} finally {
 		await act(async () => {

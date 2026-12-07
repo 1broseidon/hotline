@@ -301,6 +301,9 @@ describe("a work thread's header", () => {
 		const loopIn = container.querySelector<HTMLButtonElement>('[aria-label="Loop in a colleague"]');
 		expect(loopIn?.textContent).toBe("Loop in…");
 		await act(async () => loopIn!.click());
+		const heading = document.querySelector('[role="menu"] .menu-card');
+		expect(heading?.querySelector(".menu-card-name")?.textContent).toBe("Loop in");
+		expect(heading?.querySelector(".menu-card-detail")?.textContent).toBe("A nudge, then one answer here");
 		const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] .menu-item')];
 		expect(items.map((one) => one.querySelector(".menu-item-text")?.textContent)).toEqual(["QuillIdle · a nudge wakes it", "HuckWorking · a thread answers"]);
 		await act(async () => items[0]!.click());

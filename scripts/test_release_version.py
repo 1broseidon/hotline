@@ -25,19 +25,11 @@ class ReleaseVersionTests(unittest.TestCase):
                    "0.49.1", "0.50.0-beta.1", "1.0.0"]
         self.assertEqual(sorted(reversed(ordered), key=lambda version: parse(version).order), ordered)
 
-    def test_a_beta_is_written_so_each_package_format_sorts_it_before_its_final(self):
-        beta = parse("0.49.0-beta.2")
-        self.assertEqual(beta.deb_version, "0.49.0~beta.2")
-        self.assertEqual(beta.rpm_release, "0.beta.2")
-        final = parse("0.49.0")
-        self.assertEqual(final.deb_version, "0.49.0")
-        self.assertEqual(final.rpm_release, "1")
-
     def test_the_step_outputs_name_the_version_and_its_package_forms(self):
         run = lambda *args: subprocess.run([sys.executable, str(ROOT / "scripts" / "release_version.py"), *args],
                                            capture_output=True, text=True)
-        self.assertEqual(run("0.49.0-beta.1").stdout,
-                         "version=0.49.0-beta.1\nbase=0.49.0\nbeta=true\ndeb_version=0.49.0~beta.1\nrpm_release=0.beta.1\n")
+        self.assertEqual(run("0.49.0-beta.2").stdout,
+                         "version=0.49.0-beta.2\nbase=0.49.0\nbeta=true\ndeb_version=0.49.0~beta.2\nrpm_release=0.beta.2\n")
         self.assertEqual(run("0.49.0").stdout,
                          "version=0.49.0\nbase=0.49.0\nbeta=false\ndeb_version=0.49.0\nrpm_release=1\n")
         refused = run("0.49.0-rc.1")

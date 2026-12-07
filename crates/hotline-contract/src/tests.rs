@@ -111,9 +111,7 @@ fn a_question_delivery_round_trips_with_and_without_its_work() {
         "text":"t",
     });
     let event: TranscriptEvent = serde_json::from_value(plain.clone()).unwrap();
-    let written = serde_json::to_value(&event).unwrap();
-    assert_eq!(written, plain);
-    assert!(written["cause"].get("work").is_none());
+    assert_eq!(serde_json::to_value(&event).unwrap(), plain);
     let mut about_work = plain;
     about_work["cause"]["work"] = json!("w");
     let event: TranscriptEvent = serde_json::from_value(about_work.clone()).unwrap();

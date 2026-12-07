@@ -15,12 +15,17 @@
 //!   route by the session that started it instead ([`super::Link::route`]).
 //! - **The connection.** A streamed request goes over the session's
 //!   WebSocket ([`super::socket`]) when it can, and over HTTP otherwise.
+//! - **The credential.** Every attempt to send a request is signed afresh
+//!   ([`Signer`]): one after the first is reauthorized against the login the
+//!   first went on, never sent for another account, and never sent at all
+//!   once that login is revoked.
 
 use super::super::outgoing::Outgoing;
-use super::socket::{self, Socket};
+use super::socket::{self, Origins, Sent, Socket};
 use bytes::Bytes;
 use rig::http_client::{self, HttpClientExt, LazyBody, MultipartForm, StreamingResponse};
 use std::sync::{Arc, OnceLock};
+use tokio_util::sync::CancellationToken;
 
 /// The header a turn's routing token comes back in and goes out in.
 pub(crate) const TURN_STATE: &str = "x-codex-turn-state";
@@ -39,6 +44,9 @@ pub(crate) struct Transport {
     /// The session's connection; none for a single answer, which goes over
     /// HTTP.
     socket: Option<Arc<Socket>>,
+    /// Where the connection may go: ChatGPT alone, or a stub on this
+    /// computer for a test or a fixture.
+    origins: Origins,
 }
 
 // The transport under it holds a login, so Debug shows none of it.
@@ -55,6 +63,7 @@ impl Transport {
         http: Outgoing,
         route: Option<&str>,
         socket: Option<Arc<Socket>>,
+        origins: Origins,
     ) -> Result<Self, String> {
         let route = route
             .map(http::HeaderValue::from_str)
@@ -65,6 +74,7 @@ impl Transport {
             turn_state: Arc::new(OnceLock::new()),
             route,
             socket,
+            origins,
         })
     }
 
@@ -141,13 +151,103 @@ impl HttpClientExt for Transport {
             self.keep_turn_state(response.headers());
             return Ok(response);
         };
-        let request = self.http.finished(request).await?;
-        if let Some(response) = socket.stream(&request, &self.turn_state).await {
-            return Ok(response);
-        }
-        socket.note_sent(socket::SENT_HTTP);
-        let response = self.http.stream_finished(request).await?;
+        let signer = Signer::new(&self.http, request);
+        let request = signer.sign().await?;
+        let response = match socket
+            .stream(&signer, request, &self.turn_state, self.origins)
+            .await
+        {
+            Sent::Streamed(response) => return Ok(response),
+            Sent::Failed(error) => return Err(error),
+            // Nothing reached the server, or it refused the request in a way
+            // that is safe to send again: HTTP takes it, signed again.
+            Sent::Http => {
+                socket.note_sent(socket::SENT_HTTP);
+                self.http.stream_finished(signer.sign().await?).await?
+            }
+        };
         self.keep_turn_state(response.headers());
         Ok(response)
     }
 }
+
+/// The header a signed ChatGPT request names its account in.
+const ACCOUNT: &str = "chatgpt-account-id";
+
+/// What a request is refused with once the login it was signed with is
+/// revoked or deleted.
+pub(crate) const REVOKED: &str =
+    "This sign-in is no longer live. Sign in again under Settings → Providers.";
+
+/// What a request is refused with when its login now signs for another
+/// account than the one its first attempt went on.
+const ANOTHER_ACCOUNT: &str = "This sign-in now belongs to another ChatGPT account, so the request was not sent again. Send another message to go on with it.";
+
+pub(crate) fn refused(message: &str) -> http_client::Error {
+    http_client::Error::Instance(Box::new(std::io::Error::other(message.to_string())))
+}
+
+/// One request of a turn, as Rig wrote it and routed, signed afresh for each
+/// attempt to send it. The first signing names the account; every later one
+/// must name the same account and the login must still be live, or the
+/// attempt is refused before anything is sent.
+pub(crate) struct Signer {
+    http: Outgoing,
+    parts: http::request::Parts,
+    body: Bytes,
+    revoked: Option<CancellationToken>,
+    /// The account the first attempt was signed for.
+    account: OnceLock<Option<http::HeaderValue>>,
+}
+
+impl Signer {
+    pub(crate) fn new(http: &Outgoing, request: http::Request<Bytes>) -> Self {
+        let (parts, body) = request.into_parts();
+        Self {
+            revoked: http.revocation(),
+            http: http.clone(),
+            parts,
+            body,
+            account: OnceLock::new(),
+        }
+    }
+
+    /// What is cancelled when the request's login is revoked.
+    pub(crate) fn revocation(&self) -> Option<CancellationToken> {
+        self.revoked.clone()
+    }
+
+    pub(crate) fn is_revoked(&self) -> bool {
+        self.revoked
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+
+    /// The request, signed with the login's live token.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig's transport error is what a transport fails with"
+    )]
+    pub(crate) async fn sign(&self) -> http_client::Result<http::Request<Bytes>> {
+        if self.is_revoked() {
+            return Err(refused(REVOKED));
+        }
+        let mut request = http::Request::new(self.body.clone());
+        *request.method_mut() = self.parts.method.clone();
+        *request.uri_mut() = self.parts.uri.clone();
+        *request.version_mut() = self.parts.version;
+        *request.headers_mut() = self.parts.headers.clone();
+        let signed = self.http.finished(request).await?;
+        if self.is_revoked() {
+            return Err(refused(REVOKED));
+        }
+        let account = signed.headers().get(ACCOUNT).cloned();
+        if *self.account.get_or_init(|| account.clone()) != account {
+            return Err(refused(ANOTHER_ACCOUNT));
+        }
+        Ok(signed)
+    }
+}
+
+#[cfg(test)]
+mod tests;

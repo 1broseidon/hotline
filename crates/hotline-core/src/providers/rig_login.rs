@@ -266,23 +266,30 @@ fn shared(dir: &Path, make: impl FnOnce() -> Authenticator) -> Login {
         .or_insert_with(|| Login {
             dir: dir.to_path_buf(),
             auth: Arc::new(Mutex::new(Some(make()))),
+            revoked: tokio_util::sync::CancellationToken::new(),
         })
         .clone()
 }
 
 /// Retained transports lose their authenticator as well as the registry.
 /// Rig exposes forget for ChatGPT; Copilot's cache dies with its last clone.
+/// Whatever holds a request or a connection signed with it hears so
+/// ([`Login::revoked`]) and lets it go.
 pub(crate) fn forget(dir: &Path) {
-    if let Some(login) = SHARED
+    let Some(login) = SHARED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(dir)
-        && let Some(Authenticator::ChatGpt(auth)) = login
-            .auth
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-    {
+    else {
+        return;
+    };
+    let auth = login
+        .auth
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    login.revoked.cancel();
+    if let Some(Authenticator::ChatGpt(auth)) = auth {
         auth.forget();
     }
 }
@@ -370,9 +377,18 @@ enum Authenticator {
 pub(crate) struct Login {
     dir: PathBuf,
     auth: Arc<Mutex<Option<Authenticator>>>,
+    /// Cancelled when the login is forgotten (revoked or deleted): a
+    /// request signed with it and still waiting, or a connection opened
+    /// with its token, ends there and is not sent again.
+    revoked: tokio_util::sync::CancellationToken,
 }
 
 impl Login {
+    /// What is cancelled the moment this login is revoked or deleted.
+    pub(crate) fn revoked(&self) -> tokio_util::sync::CancellationToken {
+        self.revoked.clone()
+    }
+
     fn authenticator(&self) -> Result<Authenticator, String> {
         self.auth
             .lock()

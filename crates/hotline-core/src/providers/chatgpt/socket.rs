@@ -38,29 +38,63 @@
 //!   are retried in full on a new connection; a connection that sent any
 //!   error is not used again.
 //!
-//! Anything this cannot send, or a connection that fails before the reply
-//! begins, sends that request over HTTP instead; after [`FAILURES_FOR_HTTP`]
-//! failures in a row the session stays on HTTP. A reply the connection
-//! loses part-way ends short, which the turn tries again as it does an HTTP
-//! stream that was cut.
+//! What may be sent again, and how (Shield's review of the first cut):
+//!
+//! - A request is sent again, over a new connection or over HTTP, only when
+//!   it provably never reached the server (the connection would not open,
+//!   or its writer was gone before it took the message) or the server
+//!   refused it in a way that says it did nothing with it
+//!   (`previous_response_not_found`, `websocket_connection_limit_reached`, a
+//!   bare invalid request to a continuation). After the message went out
+//!   with no reply, the request fails as delivery unknown
+//!   ([`crate::driver::failure::DELIVERY_UNKNOWN`]) and the turn says so;
+//!   any other error the server sends (a refused sign-in, a usage or rate
+//!   limit) is handed to the turn as the HTTP route would hand it, and never
+//!   sent again here. Every attempt after the first is signed again
+//!   ([`super::transport::Signer`]).
+//! - A login revoked or deleted while a request waits ends the request and
+//!   closes every connection opened with it.
+//! - A proxy that applies to ChatGPT (the decision the HTTP client makes:
+//!   its environment, and the system's settings where the HTTP client reads
+//!   them) puts the session on HTTP before any connection is dialled, so the
+//!   socket never goes around it.
+//! - A signed request connects to `wss://chatgpt.com` alone; a stub on this
+//!   computer in the clear is for tests and fixtures ([`Origins`]).
+//! - What the connection hears is bounded: [`MAX_MESSAGE`] for one message
+//!   or frame, [`QUEUED`] bytes waiting to be read, and [`KEPT_OUTPUT`] bytes
+//!   of a response kept for a continuation. Between replies nobody asked for
+//!   anything, so a connection that sends anything then is closed.
+//! - A reply that makes no progress for [`PROGRESS_TIMEOUT`] (the backend's
+//!   own bookkeeping does not count) is taken for lost; a write the server
+//!   does not take within [`WRITE_STALL`] closes the connection. The task
+//!   that owns the connection stops the moment the connection is dropped (a
+//!   turn stopped, a session gone), mid-write or not.
+//! - What the server says in an error is passed on as its `code`, `type`
+//!   and `message`, nothing else.
 
+use super::transport::{REVOKED, Signer, refused};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
-use rig::http_client::{BoxedStream, StreamingResponse};
+use rig::http_client::{self, BoxedStream, StreamingResponse};
 use serde_json::{Map, Value};
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
-use tokio::sync::{OwnedMutexGuard, mpsc};
+use std::time::Duration;
+use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{
     self, Message,
     client::IntoClientRequest,
-    protocol::frame::{
-        Frame,
-        coding::{Data, OpCode},
+    protocol::{
+        WebSocketConfig,
+        frame::{
+            Frame,
+            coding::{Data, OpCode},
+        },
     },
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// The switch for the transport: `http` (or `sse`) sends every ChatGPT
 /// request over HTTP as before; unset or anything else uses the WebSocket.
@@ -77,13 +111,22 @@ pub(crate) fn websocket_on(setting: Option<&str>) -> bool {
 /// (`RESPONSES_WEBSOCKETS_V2_BETA_HEADER_VALUE` in `core/src/client.rs`).
 const BETA: &str = "responses_websockets=2026-02-06";
 
+/// The one host a signed request's connection goes to.
+const CHATGPT_HOST: &str = "chatgpt.com";
+
 /// How long a connection may take to open (`DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS`
 /// in `model-provider-info/src/lib.rs`).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long a reply may go without an event before it is taken for lost
+/// How long a reply may go without useful progress (an event of the reply
+/// itself, not the backend's bookkeeping) before it is taken for lost
 /// (`DEFAULT_STREAM_IDLE_TIMEOUT_MS`, the same file).
-const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+const PROGRESS_TIMEOUT: Duration = Duration::from_mins(5);
+
+/// How long one frame of a message, or a flush, may take to go out. A
+/// fragment is [`FRAGMENT`], so this asks for about 17 KB/s at the least:
+/// slower than that, the server is not reading.
+const WRITE_STALL: Duration = Duration::from_mins(1);
 
 /// How old a connection may be when a request starts on it. The server
 /// closes one at 60 minutes, mid-response or not.
@@ -91,6 +134,24 @@ const MAX_AGE: Duration = Duration::from_mins(45);
 
 /// The largest frame a message goes out in.
 const FRAGMENT: usize = 1024 * 1024;
+
+/// The largest message, and frame, the connection takes in. The largest
+/// event a reply sends is its `response.completed`, which repeats every item
+/// the reply put out: at the 128k-token output ceiling of the largest models
+/// that is about half a megabyte of text, and the encrypted reasoning beside
+/// it a few hundred kilobytes more, so 16 MiB is many times the largest reply
+/// and still a quarter of the library's 64 MiB.
+const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+
+/// How many bytes the connection may hold that nobody has read yet: two of
+/// the largest messages. When it is full the connection stops reading until
+/// the reply is read, and the server waits on TCP.
+const QUEUED: usize = 2 * MAX_MESSAGE;
+
+/// How many bytes of a response's output items are kept for the next
+/// request to continue from. A response that put out more is not continued:
+/// the next request goes in full.
+const KEPT_OUTPUT: usize = MAX_MESSAGE;
 
 /// How many failures of the connection in a row put the session on HTTP.
 const FAILURES_FOR_HTTP: u32 = 2;
@@ -124,6 +185,16 @@ pub(crate) const SENT_HTTP: &str = "http";
 pub(crate) const SENT_FULL: &str = "websocket full";
 pub(crate) const SENT_INCREMENTAL: &str = "websocket incremental";
 
+/// Where a connection may go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origins {
+    /// `wss://chatgpt.com` alone: every signed request.
+    ChatGpt,
+    /// ChatGPT, or a stub on this computer, in the clear: a test's or a
+    /// fixture's.
+    Loopback,
+}
+
 /// One session's connection, and whether it still uses one.
 pub(crate) struct Socket {
     held: Arc<tokio::sync::Mutex<Option<Conn>>>,
@@ -132,6 +203,13 @@ pub(crate) struct Socket {
     sent: Mutex<Option<&'static str>>,
     /// Where to connect in place of the request's own URL: a test's server.
     url: Option<String>,
+    /// How long a reply may go without progress: [`PROGRESS_TIMEOUT`] but
+    /// in a test.
+    progress: Duration,
+    /// The proxies the HTTP client would use, read once.
+    proxies: OnceLock<hyper_util::client::proxy::matcher::Matcher>,
+    /// How many connections' tasks are running.
+    pumps: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for Socket {
@@ -150,6 +228,9 @@ impl Default for Socket {
             http_only: AtomicBool::new(false),
             sent: Mutex::new(None),
             url: None,
+            progress: PROGRESS_TIMEOUT,
+            proxies: OnceLock::new(),
+            pumps: Arc::default(),
         }
     }
 }
@@ -157,17 +238,24 @@ impl Default for Socket {
 /// An open connection: a task that owns the socket, answers its pings and
 /// hands on what it hears, and what the connection last finished.
 struct Conn {
-    out: mpsc::UnboundedSender<Message>,
+    out: mpsc::UnboundedSender<String>,
     inbox: mpsc::UnboundedReceiver<Heard>,
+    /// Whether a request is out on it: only then is anything it hears a
+    /// reply.
+    busy: Arc<AtomicBool>,
     /// The handshake's URL and headers, hashed: a request that would open
     /// with others needs another connection.
     key: u64,
     opened: Instant,
     last: Option<Last>,
+    /// Stops the connection's task when the connection is dropped, whatever
+    /// the task is waiting on.
+    _stop: DropGuard,
 }
 
 enum Heard {
-    Text(String),
+    /// A message, and the room it takes until it is read.
+    Text(String, OwnedSemaphorePermit),
     Closed,
 }
 
@@ -188,12 +276,26 @@ struct Planned {
     input: Vec<Value>,
 }
 
-/// Why a connection could not be used for a request.
+/// Why a connection could not be opened. Nothing was sent on it.
 enum Refused {
     /// The server will not upgrade: this session stays on HTTP.
     Upgrade,
     /// It failed; HTTP takes this request.
     Failed,
+    /// The login was revoked while it opened.
+    Revoked,
+}
+
+/// What became of a request given to the connection.
+pub(crate) enum Sent {
+    /// The reply, or the server's refusal as the HTTP route would give it.
+    Streamed(StreamingResponse),
+    /// Nothing reached the server, or it refused the request in a way that
+    /// is safe to send again: HTTP takes it.
+    Http,
+    /// The request ends here, not sent again: its login was revoked, or it
+    /// went out and no reply came.
+    Failed(http_client::Error),
 }
 
 impl Socket {
@@ -214,6 +316,27 @@ impl Socket {
         socket
     }
 
+    /// This socket, a reply on it taken for lost after `progress` without
+    /// any.
+    #[cfg(test)]
+    pub(crate) fn with_progress(mut self, progress: Duration) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    /// This socket, deciding by `proxies` in place of the HTTP client's own.
+    #[cfg(test)]
+    pub(crate) fn with_proxies(self, proxies: hyper_util::client::proxy::matcher::Matcher) -> Self {
+        let _ = self.proxies.set(proxies);
+        self
+    }
+
+    /// How many connections' tasks are running.
+    #[cfg(test)]
+    pub(crate) fn pumps(&self) -> usize {
+        self.pumps.load(Ordering::SeqCst)
+    }
+
     /// Whether the next request should try the connection.
     pub(crate) fn wanted(&self) -> bool {
         !self.http_only.load(Ordering::Relaxed)
@@ -232,13 +355,13 @@ impl Socket {
     fn failed(&self) {
         let failures = self.failures.fetch_add(1, Ordering::Relaxed) + 1;
         if failures >= FAILURES_FOR_HTTP {
-            self.go_http();
+            self.go_http("the WebSocket keeps failing");
         }
     }
 
-    fn go_http(&self) {
+    fn go_http(&self, why: &str) {
         if !self.http_only.swap(true, Ordering::Relaxed) {
-            eprintln!("[chatgpt] the WebSocket keeps failing; this session goes over HTTP");
+            eprintln!("[chatgpt] {why}; this session goes over HTTP");
         }
     }
 
@@ -246,44 +369,82 @@ impl Socket {
         self.failures.store(0, Ordering::Relaxed);
     }
 
-    /// `request`, a finished Responses request, streamed over the
-    /// connection: `None` when HTTP should take it instead. The turn's
-    /// routing token is sent from and kept in `turn_state`.
+    /// Whether the HTTP client would send a request to `uri` through a
+    /// proxy: the same matcher it builds by default, from the environment
+    /// and, where it reads them, the system's settings.
+    fn proxied(&self, uri: &http::Uri) -> bool {
+        self.proxies
+            .get_or_init(hyper_util::client::proxy::matcher::Matcher::from_system)
+            .intercept(uri)
+            .is_some()
+    }
+
+    /// `request`, a finished Responses request [`Signer`] signed, streamed
+    /// over the connection, or what else becomes of it. The turn's routing
+    /// token is sent from and kept in `turn_state`.
     pub(crate) async fn stream(
         self: &Arc<Self>,
-        request: &http::Request<Bytes>,
+        signer: &Signer,
+        request: http::Request<Bytes>,
         turn_state: &Arc<OnceLock<String>>,
-    ) -> Option<StreamingResponse> {
+        origins: Origins,
+    ) -> Sent {
         // A connection busy with another reply of this session is left to it.
-        let mut held = self.held.clone().try_lock_owned().ok()?;
+        let Ok(mut held) = self.held.clone().try_lock_owned() else {
+            return Sent::Http;
+        };
         let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(request.body()) else {
-            return None;
+            return Sent::Http;
         };
         if body.get("stream") != Some(&Value::Bool(true)) {
-            return None;
+            return Sent::Http;
         }
-        let url = self.url.clone().or_else(|| websocket_url(request.uri()))?;
-        let headers = handshake_headers(request.headers());
-        let key = connection_key(&url, &headers);
-        if held.as_mut().is_some_and(|conn| !conn.usable(key)) {
+        if self.proxied(request.uri()) {
             *held = None;
+            self.go_http("a proxy applies to ChatGPT");
+            return Sent::Http;
         }
+        let Some(url) = self
+            .url
+            .clone()
+            .or_else(|| websocket_url(request.uri(), origins))
+        else {
+            return Sent::Http;
+        };
+        let revoked = signer.revocation();
+        let mut request = request;
         let mut incremental_allowed = true;
         // A first attempt, and one more in full on a new connection when the
         // server lost what the first continued or wants a new connection.
-        for _ in 0..2 {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                request = match signer.sign().await {
+                    Ok(request) => request,
+                    Err(error) => return Sent::Failed(error),
+                };
+            }
+            if signer.is_revoked() {
+                *held = None;
+                return Sent::Failed(refused(REVOKED));
+            }
+            let headers = handshake_headers(request.headers());
+            let key = connection_key(&url, &headers);
+            if held.as_mut().is_some_and(|conn| !conn.usable(key)) {
+                *held = None;
+            }
             let mut conn = match held.take() {
                 Some(conn) => conn,
-                None => match open(&url, &headers, key).await {
+                None => match self.open(&url, &headers, key, revoked.clone()).await {
                     Ok(conn) => conn,
                     Err(Refused::Upgrade) => {
-                        self.go_http();
-                        return None;
+                        self.go_http("the server will not open a WebSocket");
+                        return Sent::Http;
                     }
                     Err(Refused::Failed) => {
                         self.failed();
-                        return None;
+                        return Sent::Http;
                     }
+                    Err(Refused::Revoked) => return Sent::Failed(refused(REVOKED)),
                 },
             };
             let last = if incremental_allowed {
@@ -293,34 +454,109 @@ impl Socket {
             };
             conn.last = None;
             let planned = plan(&body, last.as_ref(), turn_state.get().map(String::as_str));
-            if conn
-                .out
-                .send(Message::Text(planned.message.clone().into()))
-                .is_err()
-            {
+            let incremental = planned.incremental;
+            if !conn.send(planned.message.clone()) {
+                // Its writer was gone before it took the message: nothing
+                // went out.
                 self.failed();
-                return None;
+                return Sent::Http;
             }
-            let Some(first) = next_heard(&mut conn).await else {
-                self.failed();
-                return None;
+            let mut reply = Live::new(self.clone(), conn, planned, turn_state, revoked.clone());
+            let first = match reply.useful().await {
+                Next::Event(event, _) => event,
+                Next::Revoked => return Sent::Failed(refused(REVOKED)),
+                Next::Lost => {
+                    self.failed();
+                    return Sent::Failed(refused(crate::driver::failure::DELIVERY_UNKNOWN));
+                }
             };
-            match first_event(&first, planned.incremental) {
+            match first_event(&first, incremental) {
                 First::Go => {
-                    self.note_sent(if planned.incremental {
+                    self.note_sent(if incremental {
                         SENT_INCREMENTAL
                     } else {
                         SENT_FULL
                     });
-                    return Some(live(self.clone(), held, conn, first, planned, turn_state));
+                    reply.pending = Some(first);
+                    return Sent::Streamed(reply.into_response(held));
                 }
                 // The connection is spent after an error; the next attempt
                 // opens another and sends in full.
                 First::Again => incremental_allowed = false,
-                First::Http => return None,
+                First::Refused(response) => return Sent::Streamed(response),
             }
         }
-        None
+        // Refused twice as safe to send again.
+        Sent::Http
+    }
+
+    /// A new connection to `url`, its handshake carrying `headers`.
+    async fn open(
+        &self,
+        url: &str,
+        headers: &http::HeaderMap,
+        key: u64,
+        revoked: Option<CancellationToken>,
+    ) -> Result<Conn, Refused> {
+        let mut request = url.into_client_request().map_err(|_| Refused::Failed)?;
+        request.headers_mut().extend(headers.clone());
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
+        let connecting = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            tokio_tungstenite::connect_async_with_config(request, Some(config), true),
+        );
+        let connected = tokio::select! {
+            biased;
+            () = cancelled(revoked.as_ref()) => return Err(Refused::Revoked),
+            connected = connecting => connected,
+        };
+        let socket = match connected {
+            Ok(Ok((socket, _))) => socket,
+            Ok(Err(tungstenite::Error::Http(response)))
+                if response.status() == http::StatusCode::UPGRADE_REQUIRED =>
+            {
+                return Err(Refused::Upgrade);
+            }
+            Ok(Err(error)) => {
+                eprintln!(
+                    "[chatgpt] the WebSocket would not open: {}",
+                    described(&error)
+                );
+                return Err(Refused::Failed);
+            }
+            Err(_) => {
+                eprintln!("[chatgpt] the WebSocket took too long to open");
+                return Err(Refused::Failed);
+            }
+        };
+        let (out, outgoing) = mpsc::unbounded_channel();
+        let (heard, inbox) = mpsc::unbounded_channel();
+        let busy = Arc::new(AtomicBool::new(false));
+        let stop = CancellationToken::new();
+        self.pumps.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(pump(
+            socket,
+            Pump {
+                outgoing,
+                heard,
+                busy: busy.clone(),
+                room: Arc::new(Semaphore::new(QUEUED)),
+                stop: stop.clone(),
+                revoked,
+                _running: Running(self.pumps.clone()),
+            },
+        ));
+        Ok(Conn {
+            out,
+            inbox,
+            busy,
+            key,
+            opened: Instant::now(),
+            last: None,
+            _stop: stop.drop_guard(),
+        })
     }
 }
 
@@ -336,58 +572,139 @@ impl Conn {
             Ok(_) | Err(mpsc::error::TryRecvError::Disconnected)
         )
     }
+
+    /// Hands `message` to the connection's writer: false when the writer
+    /// was already gone and took nothing.
+    fn send(&mut self, message: String) -> bool {
+        self.busy.store(true, Ordering::SeqCst);
+        self.out.send(message).is_ok()
+    }
 }
 
-/// The next thing the connection heard, or `None` when it closed or went
-/// quiet for [`IDLE_TIMEOUT`].
-async fn next_heard(conn: &mut Conn) -> Option<String> {
-    match tokio::time::timeout(IDLE_TIMEOUT, conn.inbox.recv()).await {
-        Ok(Some(Heard::Text(text))) => Some(text),
-        Ok(Some(Heard::Closed) | None) | Err(_) => None,
+/// Waits until `token` is cancelled, or forever without one.
+async fn cancelled(token: Option<&CancellationToken>) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending().await,
     }
 }
 
 enum First {
     /// The reply has begun.
     Go,
-    /// Send it again in full on a new connection.
+    /// Send it again in full on a new connection: the server says it did
+    /// nothing with it.
     Again,
-    /// Send it over HTTP, which answers with the error's own status.
-    Http,
+    /// The server refused it: the refusal goes to the turn as the HTTP
+    /// route would give it, and the request is not sent again.
+    Refused(StreamingResponse),
 }
 
 /// What the first event of a reply to a request (`incremental` or in full)
 /// means for it.
-fn first_event(text: &str, incremental: bool) -> First {
-    let Ok(event) = serde_json::from_str::<Value>(text) else {
-        return First::Go;
-    };
+fn first_event(event: &Value, incremental: bool) -> First {
     let kind = event["type"].as_str().unwrap_or_default();
     if kind != "error" && kind != "response.failed" {
         return First::Go;
     }
-    let error = if kind == "error" {
-        event
-            .get("error")
-            .filter(|error| error.is_object())
-            .unwrap_or(&event)
-    } else {
-        &event["response"]["error"]
-    };
+    let error = error_of(event);
     match error["code"].as_str() {
         Some("previous_response_not_found" | "websocket_connection_limit_reached") => First::Again,
         // A stale continuation is sometimes refused as a bare invalid
-        // request (opencode `open-responses-continuation.ts`); in full it
-        // is either answered or refused with its real reason.
+        // request (opencode `open-responses-continuation.ts`): a refusal
+        // before any work, so in full it is either answered or refused with
+        // its real reason.
         None if incremental
-            && (error["type"] == "invalid_request_error"
-                || event["status"] == 400
-                || event["status_code"] == 400) =>
+            && (error["type"] == "invalid_request_error" || status_of(event) == Some(400)) =>
         {
             First::Again
         }
-        _ => First::Http,
+        _ => First::Refused(refusal(event)),
     }
+}
+
+/// The error an `error` or `response.failed` event carries.
+fn error_of(event: &Value) -> &Value {
+    if event["type"] == "error" {
+        event
+            .get("error")
+            .filter(|error| error.is_object())
+            .unwrap_or(event)
+    } else {
+        &event["response"]["error"]
+    }
+}
+
+/// The HTTP status an `error` event names, when it names one.
+fn status_of(event: &Value) -> Option<u16> {
+    event["status"]
+        .as_u64()
+        .or_else(|| event["status_code"].as_u64())
+        .and_then(|status| u16::try_from(status).ok())
+        .filter(|status| (400..600).contains(status))
+}
+
+/// An error as it is passed on: its `code`, `type` and `message`, and
+/// nothing else the server put beside them (its headers, the routing values
+/// it echoes).
+fn kept_error(error: &Value) -> Value {
+    let kept: Map<String, Value> = ["code", "type", "message"]
+        .into_iter()
+        .filter_map(|field| {
+            error
+                .get(field)
+                .filter(|value| value.is_string())
+                .map(|value| (field.to_string(), value.clone()))
+        })
+        .collect();
+    Value::Object(kept)
+}
+
+/// An `error` or `response.failed` event with only what [`kept_error`]
+/// keeps of its error.
+fn sanitized(event: &Value) -> Value {
+    let error = kept_error(error_of(event));
+    if event["type"] == "response.failed" {
+        let mut response = Map::new();
+        if let Some(id) = event["response"]["id"].as_str() {
+            response.insert("id".into(), Value::String(id.into()));
+        }
+        response.insert("status".into(), Value::String("failed".into()));
+        response.insert("error".into(), error);
+        serde_json::json!({"type": "response.failed", "response": response})
+    } else {
+        serde_json::json!({"type": "error", "error": error})
+    }
+}
+
+/// The server's refusal of a request as the HTTP route gives one: an
+/// `error` that names its status as a reply with that status, anything else
+/// as a stream of the one event.
+fn refusal(event: &Value) -> StreamingResponse {
+    let sanitized = sanitized(event);
+    let (status, content_type, body) = match status_of(event).filter(|_| event["type"] == "error") {
+        Some(status) => (
+            http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST),
+            "application/json",
+            Bytes::from(serde_json::json!({"error": sanitized["error"]}).to_string()),
+        ),
+        None => (http::StatusCode::OK, "text/event-stream", sse(&sanitized)),
+    };
+    let chunk: http_client::Result<Bytes> = Ok(body);
+    let body: BoxedStream = Box::pin(futures_util::stream::iter([chunk]));
+    let mut response = http::Response::new(body);
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static(content_type),
+    );
+    response
+}
+
+/// `event` as the server-sent event Rig reads from the HTTP route.
+fn sse(event: &Value) -> Bytes {
+    let kind = event["type"].as_str().unwrap_or_default();
+    Bytes::from(format!("event: {kind}\ndata: {event}\n\n"))
 }
 
 /// The request as a `response.create` message: in full, or continuing
@@ -521,157 +838,246 @@ fn comparable(item: &Value) -> Value {
     }
 }
 
-/// The reply on `conn`, whose first event is `first`, as the server-sent
-/// events Rig reads from the HTTP route. The connection goes back to the
-/// session when the reply ends whole, with what a continuation needs; one
-/// that errs, closes or is dropped part-way goes with it.
-fn live(
-    socket: Arc<Socket>,
-    held: OwnedMutexGuard<Option<Conn>>,
-    conn: Conn,
-    first: String,
-    planned: Planned,
-    turn_state: &Arc<OnceLock<String>>,
-) -> StreamingResponse {
-    let state = Live {
-        socket,
-        held,
-        conn: Some(conn),
-        first: Some(first),
-        compared: planned.compared,
-        input: planned.input,
-        response_id: None,
-        output: Vec::new(),
-        turn_state: turn_state.clone(),
-        ended: false,
-    };
-    let body: BoxedStream = Box::pin(futures_util::stream::unfold(
-        state,
-        |mut state| async move {
-            let event = state.next_event().await?;
-            Some((Ok(event), state))
-        },
-    ));
-    let mut response = http::Response::new(body);
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::HeaderValue::from_static("text/event-stream"),
-    );
-    response
+/// What the connection gave next.
+enum Next {
+    /// An event of the reply, and its size as it came.
+    Event(Value, usize),
+    /// The login was revoked.
+    Revoked,
+    /// The connection closed, or the reply made no progress in time.
+    Lost,
 }
 
+/// A reply on a connection, read as the server-sent events Rig reads from
+/// the HTTP route. The connection goes back to the session when the reply
+/// ends whole, with what a continuation needs; one that errs, closes or is
+/// dropped part-way goes with it, and its task with it.
 struct Live {
     socket: Arc<Socket>,
-    held: OwnedMutexGuard<Option<Conn>>,
+    held: Option<OwnedMutexGuard<Option<Conn>>>,
     conn: Option<Conn>,
-    first: Option<String>,
+    /// An event read but not yet handed on: the first.
+    pending: Option<Value>,
     compared: Map<String, Value>,
     input: Vec<Value>,
     response_id: Option<String>,
     output: Vec<Value>,
+    /// The size of what `output` holds, as it came; `None` once it passed
+    /// [`KEPT_OUTPUT`] and is no longer kept.
+    kept: Option<usize>,
     turn_state: Arc<OnceLock<String>>,
+    revoked: Option<CancellationToken>,
+    /// When the reply is taken for lost unless it makes progress first.
+    deadline: Instant,
     ended: bool,
 }
 
 impl Live {
-    /// The next event Rig reads, or `None` when the reply has ended.
-    async fn next_event(&mut self) -> Option<Bytes> {
+    fn new(
+        socket: Arc<Socket>,
+        conn: Conn,
+        planned: Planned,
+        turn_state: &Arc<OnceLock<String>>,
+        revoked: Option<CancellationToken>,
+    ) -> Self {
+        Self {
+            deadline: Instant::now() + socket.progress,
+            socket,
+            held: None,
+            conn: Some(conn),
+            pending: None,
+            compared: planned.compared,
+            input: planned.input,
+            response_id: None,
+            output: Vec::new(),
+            kept: Some(0),
+            turn_state: turn_state.clone(),
+            revoked,
+            ended: false,
+        }
+    }
+
+    /// The reply as the body of a response, the connection going back
+    /// into `held` when it ends whole.
+    fn into_response(mut self, held: OwnedMutexGuard<Option<Conn>>) -> StreamingResponse {
+        self.held = Some(held);
+        let body: BoxedStream =
+            Box::pin(futures_util::stream::unfold(self, |mut state| async move {
+                let event = state.next_event().await?;
+                Some((event, state))
+            }));
+        let mut response = http::Response::new(body);
+        response.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("text/event-stream"),
+        );
+        response
+    }
+
+    /// The next event of the reply itself. The backend's bookkeeping (its
+    /// routing token, rate limits, timings, keepalives) is taken in and
+    /// passed over, and is not progress: only an event of the reply moves
+    /// the deadline.
+    async fn useful(&mut self) -> Next {
         loop {
-            if self.ended {
-                return None;
-            }
-            let heard = match self.first.take() {
-                Some(text) => Some(text),
-                None => next_heard(self.conn.as_mut()?).await,
+            let Some(conn) = self.conn.as_mut() else {
+                return Next::Lost;
             };
-            let Some(text) = heard else {
-                // Lost part-way: the stream ends short, which Rig reads as
-                // a cut stream and the turn tries again.
-                self.conn = None;
-                self.ended = true;
-                self.socket.failed();
-                return None;
+            let text = tokio::select! {
+                biased;
+                () = cancelled(self.revoked.as_ref()) => return Next::Revoked,
+                heard = tokio::time::timeout_at(self.deadline, conn.inbox.recv()) => match heard {
+                    Ok(Some(Heard::Text(text, _room))) => text,
+                    Ok(Some(Heard::Closed) | None) | Err(_) => return Next::Lost,
+                },
             };
-            let Ok(mut event) = serde_json::from_str::<Value>(&text) else {
+            let Ok(event) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
-            let kind = event["type"].as_str().unwrap_or_default().to_string();
-            match kind.as_str() {
-                "response.metadata" => {
-                    if let Some(state) = event["headers"]
-                        .as_object()
-                        .and_then(|headers| {
-                            headers.iter().find(|(name, _)| {
-                                name.eq_ignore_ascii_case(super::transport::TURN_STATE)
-                            })
+            let kind = event["type"].as_str().unwrap_or_default();
+            if kind == "response.metadata" {
+                if let Some(state) = event["headers"]
+                    .as_object()
+                    .and_then(|headers| {
+                        headers.iter().find(|(name, _)| {
+                            name.eq_ignore_ascii_case(super::transport::TURN_STATE)
                         })
-                        .and_then(|(_, value)| value.as_str())
-                        .filter(|state| !state.is_empty())
-                    {
-                        let _ = self.turn_state.set(state.to_string());
-                    }
-                    continue;
+                    })
+                    .and_then(|(_, value)| value.as_str())
+                    .filter(|state| !state.is_empty())
+                {
+                    let _ = self.turn_state.set(state.to_string());
                 }
-                "response.created" => {
-                    self.response_id = event["response"]["id"].as_str().map(str::to_string);
-                }
-                "response.output_item.done" => {
-                    self.output.push(event["item"].clone());
-                }
-                "response.completed" | "response.done" => {
-                    // pi reads `response.done` as the same end.
-                    event["type"] = Value::String("response.completed".into());
-                    let response_id = event["response"]["id"]
-                        .as_str()
-                        .map(str::to_string)
-                        .or_else(|| self.response_id.take())
-                        .unwrap_or_default();
-                    let last = Last {
-                        compared: std::mem::take(&mut self.compared),
-                        input: std::mem::take(&mut self.input),
-                        response_id,
-                        output: std::mem::take(&mut self.output),
-                    };
-                    self.finish(Some(last));
-                }
-                "response.incomplete" => self.finish(None),
-                "response.failed" | "error" => {
-                    // The backend answers nothing more on a connection
-                    // that sent an error.
+                continue;
+            }
+            if kind == "error" || kind.starts_with("response.") {
+                self.deadline = Instant::now() + self.socket.progress;
+                return Next::Event(event, text.len());
+            }
+        }
+    }
+
+    /// The next event Rig reads, or `None` when the reply has ended.
+    async fn next_event(&mut self) -> Option<http_client::Result<Bytes>> {
+        if self.ended {
+            return None;
+        }
+        let (mut event, size) = match self.pending.take() {
+            Some(event) => (event, 0),
+            None => match self.useful().await {
+                Next::Event(event, size) => (event, size),
+                Next::Revoked => {
                     self.conn = None;
                     self.ended = true;
+                    return Some(Err(refused(REVOKED)));
                 }
-                other if other.starts_with("response.") => {}
-                // The backend's own bookkeeping (`codex.rate_limits`,
-                // timings, keepalives) is not part of the reply.
-                _ => continue,
+                // Lost part-way: the stream ends short, which Rig reads as
+                // a cut stream and the turn tries again, as it does an HTTP
+                // stream that was cut.
+                Next::Lost => {
+                    self.conn = None;
+                    self.ended = true;
+                    self.socket.failed();
+                    return None;
+                }
+            },
+        };
+        match event["type"].as_str().unwrap_or_default() {
+            "response.created" => {
+                self.response_id = event["response"]["id"].as_str().map(str::to_string);
             }
-            let kind = event["type"].as_str().unwrap_or_default().to_string();
-            return Some(Bytes::from(format!("event: {kind}\ndata: {event}\n\n")));
+            "response.output_item.done" => self.keep(event["item"].clone(), size),
+            "response.completed" | "response.done" => {
+                // pi reads `response.done` as the same end.
+                event["type"] = Value::String("response.completed".into());
+                let response_id = event["response"]["id"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| self.response_id.take())
+                    .unwrap_or_default();
+                let last = self.kept.map(|_| Last {
+                    compared: std::mem::take(&mut self.compared),
+                    input: std::mem::take(&mut self.input),
+                    response_id,
+                    output: std::mem::take(&mut self.output),
+                });
+                self.finish(last);
+            }
+            "response.incomplete" => self.finish(None),
+            "response.failed" | "error" => {
+                // The backend answers nothing more on a connection that sent
+                // an error.
+                self.conn = None;
+                self.ended = true;
+                event = sanitized(&event);
+            }
+            _ => {}
+        }
+        Some(Ok(sse(&event)))
+    }
+
+    /// Keeps `item`, which came in an event of `size` bytes, for the next
+    /// request to continue from, while what is kept stays under
+    /// [`KEPT_OUTPUT`].
+    fn keep(&mut self, item: Value, size: usize) {
+        match self.kept.map(|kept| kept + size) {
+            Some(kept) if kept <= KEPT_OUTPUT => {
+                self.output.push(item);
+                self.kept = Some(kept);
+            }
+            _ => {
+                self.output = Vec::new();
+                self.kept = None;
+            }
         }
     }
 
     /// The reply ended whole: the connection goes back to the session.
     fn finish(&mut self, last: Option<Last>) {
-        if let Some(mut conn) = self.conn.take() {
+        if let (Some(mut conn), Some(held)) = (self.conn.take(), self.held.as_mut()) {
+            conn.busy.store(false, Ordering::SeqCst);
             conn.last = last;
-            *self.held = Some(conn);
+            **held = Some(conn);
         }
         self.socket.succeeded();
         self.ended = true;
     }
 }
 
-/// The WebSocket URL for an HTTP request's.
-fn websocket_url(uri: &http::Uri) -> Option<String> {
-    let scheme = match uri.scheme_str()? {
-        "https" => "wss",
-        "http" => "ws",
-        _ => return None,
-    };
-    let rest = uri.to_string();
-    let rest = rest.split_once("://")?.1;
-    Some(format!("{scheme}://{rest}"))
+/// The WebSocket URL for an HTTP request's, where `origins` lets it go:
+/// `wss://chatgpt.com` for ChatGPT's own HTTPS route, and in the clear only
+/// to this computer, for a test or a fixture.
+fn websocket_url(uri: &http::Uri, origins: Origins) -> Option<String> {
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let host = authority.host();
+    let path = uri
+        .path_and_query()
+        .map_or("/", http::uri::PathAndQuery::as_str);
+    match uri.scheme_str()? {
+        "https"
+            if host.eq_ignore_ascii_case(CHATGPT_HOST)
+                && matches!(authority.port_u16(), None | Some(443)) =>
+        {
+            Some(format!("wss://{CHATGPT_HOST}{path}"))
+        }
+        scheme @ ("http" | "https") if origins == Origins::Loopback && loopback(host) => {
+            let scheme = if scheme == "https" { "wss" } else { "ws" };
+            Some(format!("{scheme}://{authority}{path}"))
+        }
+        _ => None,
+    }
+}
+
+fn loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 fn handshake_headers(headers: &http::HeaderMap) -> http::HeaderMap {
@@ -695,46 +1101,6 @@ fn connection_key(url: &str, headers: &http::HeaderMap) -> u64 {
     hasher.finish()
 }
 
-/// A new connection to `url`, its handshake carrying `headers`.
-async fn open(url: &str, headers: &http::HeaderMap, key: u64) -> Result<Conn, Refused> {
-    let mut request = url.into_client_request().map_err(|_| Refused::Failed)?;
-    request.headers_mut().extend(headers.clone());
-    let connected = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(request, None, true),
-    )
-    .await;
-    let socket = match connected {
-        Ok(Ok((socket, _))) => socket,
-        Ok(Err(tungstenite::Error::Http(response)))
-            if response.status() == http::StatusCode::UPGRADE_REQUIRED =>
-        {
-            return Err(Refused::Upgrade);
-        }
-        Ok(Err(error)) => {
-            eprintln!(
-                "[chatgpt] the WebSocket would not open: {}",
-                described(&error)
-            );
-            return Err(Refused::Failed);
-        }
-        Err(_) => {
-            eprintln!("[chatgpt] the WebSocket took too long to open");
-            return Err(Refused::Failed);
-        }
-    };
-    let (out, outgoing) = mpsc::unbounded_channel();
-    let (heard, inbox) = mpsc::unbounded_channel();
-    tokio::spawn(pump(socket, outgoing, heard));
-    Ok(Conn {
-        out,
-        inbox,
-        key,
-        opened: Instant::now(),
-        last: None,
-    })
-}
-
 /// What went wrong opening a connection, without anything the server sent
 /// back in its body.
 fn described(error: &tungstenite::Error) -> String {
@@ -747,61 +1113,96 @@ fn described(error: &tungstenite::Error) -> String {
 type Stream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// What a connection's task works with besides the socket.
+struct Pump {
+    outgoing: mpsc::UnboundedReceiver<String>,
+    heard: mpsc::UnboundedSender<Heard>,
+    busy: Arc<AtomicBool>,
+    /// Room for what was heard and not yet read, in bytes.
+    room: Arc<Semaphore>,
+    /// Cancelled when the connection is dropped.
+    stop: CancellationToken,
+    /// Cancelled when the login it was opened with is revoked.
+    revoked: Option<CancellationToken>,
+    _running: Running,
+}
+
+/// Counts a connection's task for as long as it runs.
+struct Running(Arc<AtomicUsize>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Owns the socket: sends what it is given, answers pings while nobody
 /// reads (the gap between two rounds can be minutes), and hands on what it
-/// hears. It closes the socket when its connection is dropped.
-async fn pump(
-    mut socket: Stream,
-    mut outgoing: mpsc::UnboundedReceiver<Message>,
-    heard: mpsc::UnboundedSender<Heard>,
-) {
+/// hears. Whatever it is waiting on (a write, a flush, room for what it
+/// heard), it stops when its connection is dropped or its login revoked,
+/// and the socket closes with it.
+async fn pump(mut socket: Stream, mut pump: Pump) {
+    let stop = pump.stop.clone();
+    let revoked = pump.revoked.clone();
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => {}
+        () = cancelled(revoked.as_ref()) => {}
+        () = serve(&mut socket, &mut pump) => {}
+    }
+    let _ = pump.heard.send(Heard::Closed);
+}
+
+async fn serve(socket: &mut Stream, pump: &mut Pump) {
     loop {
         tokio::select! {
-            sending = outgoing.recv() => match sending {
-                Some(Message::Text(text)) => {
-                    if send_text(&mut socket, text).await.is_err() {
-                        let _ = heard.send(Heard::Closed);
-                        break;
-                    }
+            sending = pump.outgoing.recv() => {
+                let Some(text) = sending else { return };
+                if send_text(socket, text).await.is_err() {
+                    return;
                 }
-                Some(other) => {
-                    if socket.send(other).await.is_err() {
-                        let _ = heard.send(Heard::Closed);
-                        break;
-                    }
-                }
-                None => {
-                    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close(None)).await;
-                    break;
-                }
-            },
+            }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
-                    if heard.send(Heard::Text(text.to_string())).is_err() {
-                        break;
+                    // Nobody asked for anything: a connection that talks
+                    // between replies is retired.
+                    if !pump.busy.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let size = u32::try_from(text.len().clamp(1, QUEUED)).unwrap_or(u32::MAX);
+                    let Ok(room) = pump.room.clone().acquire_many_owned(size).await else {
+                        return;
+                    };
+                    if pump.heard.send(Heard::Text(text.to_string(), room)).is_err() {
+                        return;
                     }
                 }
                 // Tungstenite queues the pong; flushing sends it now.
                 Some(Ok(Message::Ping(_))) => {
-                    let _ = socket.flush().await;
+                    if written(socket.flush()).await.is_err() {
+                        return;
+                    }
                 }
                 Some(Ok(Message::Pong(_) | Message::Frame(_))) => {}
-                Some(Ok(Message::Binary(_) | Message::Close(_)) | Err(_)) | None => {
-                    let _ = heard.send(Heard::Closed);
-                    break;
-                }
+                Some(Ok(Message::Binary(_) | Message::Close(_)) | Err(_)) | None => return,
             },
         }
     }
 }
 
+/// A write that fails, or that the server does not take within
+/// [`WRITE_STALL`], is an error.
+async fn written(write: impl Future<Output = Result<(), tungstenite::Error>>) -> Result<(), ()> {
+    match tokio::time::timeout(WRITE_STALL, write).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(()),
+    }
+}
+
 /// `text` as one message, in frames of at most [`FRAGMENT`] bytes.
-async fn send_text(
-    socket: &mut Stream,
-    text: tungstenite::Utf8Bytes,
-) -> Result<(), tungstenite::Error> {
+async fn send_text(socket: &mut Stream, text: String) -> Result<(), ()> {
     if text.len() <= FRAGMENT {
-        return socket.send(Message::Text(text)).await;
+        return written(socket.send(Message::Text(text.into()))).await;
     }
     let chunks: Vec<&[u8]> = text.as_bytes().chunks(FRAGMENT).collect();
     let last = chunks.len() - 1;
@@ -811,15 +1212,14 @@ async fn send_text(
         } else {
             OpCode::Data(Data::Continue)
         };
-        socket
-            .feed(Message::Frame(Frame::message(
-                Bytes::copy_from_slice(chunk),
-                opcode,
-                index == last,
-            )))
-            .await?;
+        written(socket.feed(Message::Frame(Frame::message(
+            Bytes::copy_from_slice(chunk),
+            opcode,
+            index == last,
+        ))))
+        .await?;
     }
-    socket.flush().await
+    written(socket.flush()).await
 }
 
 #[cfg(test)]

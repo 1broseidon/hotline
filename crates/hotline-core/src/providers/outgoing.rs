@@ -67,6 +67,13 @@ impl Outgoing {
         self
     }
 
+    /// What is cancelled when the login these requests are signed with is
+    /// revoked or deleted; none for a request that carries Rig's own
+    /// credential.
+    pub(crate) fn revocation(&self) -> Option<tokio_util::sync::CancellationToken> {
+        self.login.as_ref().map(Login::revoked)
+    }
+
     /// A streamed reply read through `mend` on its way back to Rig.
     pub(crate) fn mending_streams(mut self, mend: fn(BoxedStream) -> BoxedStream) -> Self {
         self.mend_stream = mend;

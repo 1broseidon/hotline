@@ -1,0 +1,162 @@
+//! A signed request and the login under it: what a revocation, or another
+//! account, does to an attempt still to be made.
+
+use super::*;
+use crate::providers::chatgpt::socket::tests::{Reply, WsStub};
+use crate::providers::rig_login;
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+/// A ChatGPT sign-in on a desk of its own, its token live for an hour and
+/// kept in memory.
+struct SignedIn {
+    _root: tempfile::TempDir,
+    vault: crate::vault::Vault,
+    id: String,
+    dir: PathBuf,
+}
+
+fn signed_in() -> SignedIn {
+    let root = tempfile::tempdir().unwrap();
+    let log = crate::log::Log::open(root.path());
+    let vault = crate::vault::Vault::open_with_store(
+        root.path(),
+        log,
+        Arc::new(crate::credentials::MemoryStore::default()),
+    )
+    .unwrap();
+    let (id, dir) = vault.begin_login().unwrap();
+    let expires = chrono::Utc::now().timestamp() + 3600;
+    let claims = json!({"exp": expires,
+        "https://api.openai.com/auth": {"chatgpt_account_id": "account-1"}});
+    let access = format!(
+        "e30.{}.signature",
+        BASE64_URL_SAFE_NO_PAD.encode(claims.to_string())
+    );
+    let record = json!({"access_token": access, "refresh_token": "refresh-1",
+        "id_token": null, "expires_at": expires, "account_id": "account-1"});
+    std::fs::write(
+        dir.join(rig_login::CHATGPT_RECORD),
+        record.to_string().as_bytes(),
+    )
+    .unwrap();
+    vault.finish_login(&id, "openai-codex", "ChatGPT").unwrap();
+    SignedIn {
+        _root: root,
+        vault,
+        id,
+        dir,
+    }
+}
+
+/// A server that answers nothing and counts every connection made to it:
+/// the HTTP route, for a test in which it must never be reached.
+async fn counting() -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let reached = Arc::new(AtomicUsize::new(0));
+    let counted = reached.clone();
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((tcp, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            held.push(tcp);
+        }
+    });
+    (url, reached, server)
+}
+
+fn responses_request(base: &str) -> http::Request<Bytes> {
+    let body = json!({"model": "gpt-test", "stream": true, "store": false,
+        "input": [{"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": "Hi."}]}]});
+    http::Request::post(format!("{base}/responses"))
+        .header("content-type", "application/json")
+        .body(Bytes::from(body.to_string()))
+        .unwrap()
+}
+
+async fn soon(done: impl Fn() -> bool) -> bool {
+    for _ in 0..200 {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    done()
+}
+
+/// A login revoked while its request waits for the first event ends the
+/// request there: the connection opened with it closes, and neither the
+/// socket nor HTTP is sent anything more, then or on the turn's next
+/// request.
+#[tokio::test]
+async fn a_login_revoked_while_its_request_waits_sends_nothing_more() {
+    let account = signed_in();
+    let ws = WsStub::serve(vec![Reply::Silence]).await;
+    let (http, reached, server) = counting().await;
+    let socket = Arc::new(Socket::at(&ws.url));
+    let outgoing =
+        Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity).unwrap();
+    let transport =
+        Transport::new(outgoing, None, Some(socket.clone()), Origins::Loopback).unwrap();
+    let sending = tokio::spawn({
+        let transport = transport.clone();
+        let request = responses_request(&http);
+        async move { transport.send_streaming(request).await }
+    });
+    assert!(
+        soon(|| ws.messages().len() == 1).await,
+        "the request went out"
+    );
+    assert_eq!(
+        ws.handshakes()[0]["chatgpt-account-id"],
+        "account-1",
+        "signed for the account"
+    );
+
+    account.vault.revoke(&account.id).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), sending)
+        .await
+        .expect("the request ended when the login was revoked")
+        .unwrap();
+    let Err(error) = result else {
+        panic!("a revoked request must fail");
+    };
+    assert!(error.to_string().contains(REVOKED), "{error}");
+    assert!(soon(|| ws.closed() == 1).await, "its connection closed");
+    assert!(soon(|| socket.pumps() == 0).await);
+
+    // The turn's next request is refused before anything is sent.
+    let again = transport.send_streaming(responses_request(&http)).await;
+    assert!(again.is_err());
+    assert_eq!(ws.messages().len(), 1, "nothing more over the socket");
+    assert_eq!(ws.handshakes().len(), 1, "no other connection");
+    assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing over HTTP");
+    server.abort();
+}
+
+/// An attempt after the first goes on the account the first went on, or
+/// not at all.
+#[tokio::test]
+async fn a_later_attempt_never_goes_on_another_account() {
+    let account = signed_in();
+    let outgoing =
+        Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity).unwrap();
+    let signer = Signer::new(&outgoing, responses_request("http://127.0.0.1:9"));
+    let first = signer.sign().await.unwrap();
+    assert_eq!(first.headers()[ACCOUNT], "account-1");
+    assert!(signer.sign().await.is_ok(), "the same account again");
+
+    let elsewhere = Signer::new(&outgoing, responses_request("http://127.0.0.1:9"));
+    elsewhere
+        .account
+        .set(Some(http::HeaderValue::from_static("account-0")))
+        .unwrap();
+    let error = elsewhere.sign().await.unwrap_err();
+    assert!(error.to_string().contains(ANOTHER_ACCOUNT), "{error}");
+}

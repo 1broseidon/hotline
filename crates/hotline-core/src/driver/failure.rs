@@ -65,12 +65,21 @@ pub(crate) enum Kind {
     /// lost its secret. The teammate does not run on another account of the
     /// provider until the person picks one.
     AccountGone,
+    /// A request went out and no reply came back: the provider may have
+    /// taken it, so it was not sent again. Another message tries again.
+    DeliveryUnknown,
     Unknown,
 }
 
 /// How Rig names a failure of the store a sign-in's tokens are kept in
 /// (`AuthError::Store`): for ChatGPT and Copilot, the OS keychain.
 const KEYCHAIN_FAILED: &str = "token store failed";
+
+/// What a request reads as when it went out over a connection and no reply
+/// came back: it may or may not have been taken, so it is not sent again,
+/// and the turn says so ([`Kind::DeliveryUnknown`]).
+pub(crate) const DELIVERY_UNKNOWN: &str =
+    "The request reached the provider but no reply came back, so it was not sent again.";
 
 /// What a stream the provider never finished reads as.
 pub(crate) const TRUNCATED: &str = "The model stream ended without a complete response.";
@@ -121,10 +130,11 @@ impl Failure {
         let mut failure = Self::classify(&body, status, phase);
         // A sign-in's tokens are read as the request is signed, so a keychain
         // that refuses them fails the request before it leaves: no reply, but
-        // nothing another try past a locked keychain gets through either.
+        // nothing another try past a locked keychain gets through either. A
+        // request whose delivery is unknown is not tried again by itself.
         if status.is_none()
             && matches!(error, ProviderError::Http(_))
-            && failure.kind != Kind::Keychain
+            && !matches!(failure.kind, Kind::Keychain | Kind::DeliveryUnknown)
         {
             failure.set_kind(Kind::Transport);
         }
@@ -170,6 +180,8 @@ impl Failure {
                 });
         let kind = if contains(&[KEYCHAIN_FAILED]) {
             Kind::Keychain
+        } else if status.is_none() && body.contains(DELIVERY_UNKNOWN) {
+            Kind::DeliveryUnknown
         } else if contains(&[
             "insufficient_quota",
             "quota_exceeded",
@@ -564,6 +576,10 @@ impl Failure {
             Kind::Transport => (
                 "Provider connection interrupted",
                 "The request could not complete over the network.",
+            ),
+            Kind::DeliveryUnknown => (
+                "Reply never arrived",
+                "The provider may have taken the request, so Hotline did not send it again on its own.",
             ),
             Kind::Provider => (
                 "Provider unavailable",

@@ -287,15 +287,19 @@ pub(crate) fn model(
     }
     let config =
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "");
+    // A signed request's connection goes to ChatGPT alone; a fixture's
+    // origin, on this computer, exists only in a test build.
+    let origins = socket::Origins::ChatGpt;
     #[cfg(feature = "test-support")]
-    let config = match crate::provider_fixture::origin(&token_dir.to_string_lossy()) {
-        Some(origin) => config.with_base_url(origin),
-        None => config,
+    let (config, origins) = match crate::provider_fixture::origin(&token_dir.to_string_lossy()) {
+        Some(origin) => (config.with_base_url(origin), socket::Origins::Loopback),
+        None => (config, origins),
     };
     let transport = transport::Transport::new(
         outgoing,
         link.map(|link| link.route.as_str()),
         link.map(|link| link.socket.clone()),
+        origins,
     )?;
     Ok(connect(config, transport, model))
 }
@@ -329,6 +333,7 @@ pub(crate) fn unsigned_model(
         outgoing,
         link.map(|link| link.route.as_str()),
         link.map(|link| link.socket.clone()),
+        socket::Origins::Loopback,
     )
     .unwrap();
     connect(config, transport, model)

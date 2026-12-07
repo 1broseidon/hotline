@@ -2006,12 +2006,12 @@ async fn rig_pin_chatgpt_falls_back_to_http_when_the_socket_will_not_open() {
 }
 
 /// A reply the connection loses part-way ends short, the turn tries the
-/// round again, and a new connection takes it in full. A connection that
-/// closes before the reply begins (a message too big, a server going away)
-/// sends that request over HTTP, in full. One failure at a time does not
-/// put the session on HTTP.
+/// round again, and a new connection takes it in full, as it would an HTTP
+/// stream that was cut. A request that went out and heard nothing back
+/// (the connection closed on it) is not sent again, over the socket or
+/// over HTTP: the turn fails as delivery unknown and says so.
 #[tokio::test]
-async fn rig_pin_chatgpt_over_the_socket_survives_a_closed_connection() {
+async fn rig_pin_chatgpt_over_the_socket_never_resends_a_request_it_lost() {
     let mut started = reply("resp_x", &[], 0);
     started.truncate(1);
     let ws = WsStub::serve(vec![
@@ -2020,29 +2020,42 @@ async fn rig_pin_chatgpt_over_the_socket_survives_a_closed_connection() {
         Reply::Close,
     ])
     .await;
-    let mut http = Stub::serve(vec![responses_round(vec![socket_message("msg_2")])]).await;
+    let http = Stub::serve(Vec::new()).await;
     let scratch = tempfile::tempdir().unwrap();
     let turn = socket_turn(&ws.url, scratch.path());
     let (result, _) = socket_round(&http.url, &turn).await;
-    result.unwrap();
+    let failure = result.expect_err("the lost request ends the turn");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::DeliveryUnknown);
+    assert!(failure.retry_delay(0).is_none(), "never retried by itself");
     let sent = ws.messages();
     assert_eq!(sent.len(), 3);
     assert_eq!(sent[0]["input"], sent[1]["input"], "the same round again");
     assert!(sent[1].get("previous_response_id").is_none(), "in full");
     assert_eq!(sent[2]["previous_response_id"], "resp_1");
-    let bodies = http.bodies();
-    assert_eq!(bodies.len(), 1, "the closed request went over HTTP");
-    assert!(bodies[0].1.get("previous_response_id").is_none());
-    assert_eq!(
-        bodies[0].1["input"].as_array().unwrap().len(),
-        sent[1]["input"].as_array().unwrap().len() + 2,
-        "in full: the call and its result after the round before"
-    );
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
     assert_eq!(
         ws.handshakes().len(),
         2,
         "the lost connection, and the one that closed on the third"
     );
-    assert_eq!(turn.chatgpt.socket.sent(), Some("http"));
     assert!(turn.chatgpt.socket.wanted(), "one failure at a time");
+}
+
+/// The server's own refusal (a sign-in it will not take, a usage limit) is
+/// the turn's failure exactly as the HTTP route's status would make it, and
+/// nothing is sent again.
+#[tokio::test]
+async fn rig_pin_chatgpt_over_the_socket_passes_a_refusal_through() {
+    let refused = json!({"type": "error", "status": 401, "error": {"type": "invalid_request_error",
+        "code": "token_expired", "message": "Provided authentication token is expired."}});
+    let ws = WsStub::serve(vec![Reply::Events(vec![refused])]).await;
+    let http = Stub::serve(Vec::new()).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = socket_turn(&ws.url, scratch.path());
+    let (result, _) = socket_round(&http.url, &turn).await;
+    let failure = result.expect_err("refused");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::Auth);
+    assert_eq!(failure.status, Some(401));
+    assert_eq!(ws.messages().len(), 1);
+    assert!(lock(&http.raw).is_empty(), "nothing went over HTTP");
 }

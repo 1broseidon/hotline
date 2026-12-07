@@ -108,6 +108,14 @@ impl Log {
     }
 
     fn append(&self, line: &str) -> std::io::Result<()> {
+        // A line the file could never hold is refused whole, not written
+        // past the cap.
+        if line.len() as u64 > CAP {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("a line of {} bytes is larger than the log", line.len()),
+            ));
+        }
         if let Some(parent) = self.path.parent()
             && !parent.is_dir()
         {
@@ -116,6 +124,15 @@ impl Log {
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
             folder.create(parent)?;
+        }
+        // A file found readable by others is put right before anything
+        // else, so it is not moved aside to `.1` as it was.
+        #[cfg(unix)]
+        if let Ok(seen) = std::fs::symlink_metadata(&self.path) {
+            use std::os::unix::fs::PermissionsExt;
+            if seen.is_file() && seen.permissions().mode() & 0o777 != 0o600 {
+                std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600))?;
+            }
         }
         if std::fs::metadata(&self.path).is_ok_and(|seen| seen.len() + line.len() as u64 > CAP) {
             let mut previous = self.path.clone().into_os_string();
@@ -302,5 +319,42 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         Log::new(path.clone(), "ada").write(&round("t"));
         assert_eq!(mode(&path), 0o600);
+    }
+
+    /// A full file found readable by others is put right before it is moved
+    /// aside, so `rounds.jsonl.1` is the owner's alone too.
+    #[cfg(unix)]
+    #[test]
+    fn a_permissive_full_file_is_put_right_before_it_is_moved_aside() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rounds.jsonl");
+        std::fs::write(&path, vec![b'x'; CAP as usize]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Log::new(path, "ada").write(&round("t"));
+        let previous = dir.path().join("rounds.jsonl.1");
+        assert_eq!(std::fs::metadata(&previous).unwrap().len(), CAP);
+        assert_eq!(
+            std::fs::metadata(&previous).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    /// A single record larger than the cap is refused whole: nothing is
+    /// written, and the file is not moved aside for it.
+    #[test]
+    fn a_record_larger_than_the_cap_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rounds.jsonl");
+        let log = Log::new(path.clone(), "ada");
+        log.write(&round("t"));
+        let before = std::fs::read(&path).unwrap();
+        let huge = "m".repeat(CAP as usize);
+        log.write(&Round {
+            model: &huge,
+            ..round("t")
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!dir.path().join("rounds.jsonl.1").exists());
     }
 }

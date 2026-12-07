@@ -328,7 +328,7 @@ jobs:
         with:
           tool: cargo-machete@0.9.2,cargo-deny@0.20.2,cargo-nextest@0.9.152
       - name: Compare with the original isolation suite during rollout
-        if: vars.CI_SELECTIVE != 'true'
+        if: github.event_name == 'workflow_dispatch' || vars.CI_SELECTIVE != 'true'
         run: make check
       - name: Verify tools in the installed runtime environment
         run: cargo nextest run --locked -p hotline-tools --lib --no-tests fail

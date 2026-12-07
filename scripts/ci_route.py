@@ -27,7 +27,7 @@ def classify(paths):
                     for p in paths)
     # These test inputs are outside the shipped release build. Unknown inputs
     # must still compile in release mode even if the dependency cache hits.
-    warm_only = all(p.startswith("ui/tests/") or PurePosixPath(p).match("scripts/test_*.py")
+    warm_only = all(p.startswith("ui/tests/") or (PurePosixPath(p).parent == PurePosixPath("scripts") and PurePosixPath(p).match("test_*.py"))
                     or (p.startswith("crates/") and len(p.split("/")) > 3 and p.split("/")[2] == "tests")
                     for p in full)
     return dict(desktop=bool(full), site=site, isolation=isolation, candidate=candidate, warm_only=warm_only)

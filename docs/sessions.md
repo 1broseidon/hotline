@@ -321,29 +321,48 @@ with each turn's model:
   (`delivery_unknown`), which the card offers to run again, because the
   backend may have taken it. Any other error the server sends (a refused
   sign-in, a usage or rate limit) reaches the turn as the HTTP route's
-  status would, and is never resent by the socket. A reply lost part-way
-  ends short and the turn tries the round again, as it does an HTTP stream
-  that was cut. Every attempt after the first is signed again, must name
-  the same account as the first, and is refused once the login is revoked.
+  status would, and is never resent by the socket; a 401 or 403 is always
+  the turn's, whatever else the error says. A reply lost part-way ends
+  short and the turn tries the round again, as it does an HTTP stream that
+  was cut.
+- **One account per turn.** Every attempt to send a request is signed
+  again, and every request of a turn, a round the turn tries again
+  included, must name the account the turn's first request went on. A
+  sign-in that now names another account ends the turn (*Account changed*,
+  not tried again), and that account is sent nothing.
 - **A revoked login lets go at once.** Revoking or deleting a ChatGPT
-  sign-in cancels every request of it still waiting for a reply and closes
-  every connection opened with its token; nothing more is sent over the
-  socket or HTTP.
-- **A proxy keeps the session on HTTP.** When a proxy applies to ChatGPT, as
-  the HTTP client decides it (the environment's `HTTPS_PROXY`, `ALL_PROXY`
-  and `NO_PROXY`, and the system's settings where the HTTP client reads
-  them), the session goes over HTTP before any connection is dialled. The
-  socket does not speak to proxies itself; HTTP through the proxy is the
-  simple, correct route.
+  sign-in ends every request of it: one not yet sent is refused, one waiting
+  for its answer (over the socket or HTTP) ends, and a reply streaming over
+  either ends with the revocation as its error. Every connection opened
+  with its token closes. The turn ends (*Account no longer connected*, not
+  tried again), and nothing more is sent.
+- **Only ChatGPT's address.** A request whose address is not
+  `https://chatgpt.com` (or, in a test build, a provider fixture on this
+  computer) is refused before it is signed, over either transport, so a
+  socket refusing an address never means HTTP sends there.
+- **A proxy sends the request over HTTP.** Each turn's HTTP client decides
+  whether a proxy applies to ChatGPT (the environment's `HTTPS_PROXY`,
+  `ALL_PROXY` and `NO_PROXY`, and the system's settings where the HTTP
+  client reads them), and that decision is the socket's too: when a proxy
+  applies, the request goes over HTTP before any connection is dialled or
+  reused, and a connection the session opened straight to the server before
+  the proxy applied is closed. The socket does not speak to proxies itself;
+  HTTP through the proxy is the simple, correct route.
 - **Bounded.** A message or frame from the server may be at most 16 MiB (the
   largest reply's `response.completed` is a few megabytes at most); 32 MiB
-  may wait unread before the connection stops reading; 16 MiB of a
-  response's items are kept for a continuation, beyond which the next
-  request goes in full. Anything the server sends between replies closes
-  the connection. A reply with no event of its own for five minutes (the
-  backend's keepalives and rate-limit notes do not count) is taken for
-  lost, and a write the server does not take for a minute closes the
-  connection. The task that owns a connection stops with it, mid-write or
+  or 4096 messages may wait unread before the connection stops reading;
+  one reply may send 64 MiB in all (about three times what the largest
+  output, its deltas included, comes to), past which the turn fails with
+  *Reply too large*, not tried again; 16 MiB of a response's items are
+  kept for a continuation, beyond which the next request goes in full.
+  Anything the server sends between replies closes the connection. A reply
+  with no event that carries it for five minutes is taken for lost: the
+  backend's keepalives, rate-limit notes, lifecycle notes
+  (`response.queued`, `response.in_progress`) and events Hotline does not
+  know do not count. A write the server does not take for a minute closes
+  the connection. A held connection idle for 30 seconds or more is pinged
+  with a payload of its own before it is used; only a pong carrying that
+  payload counts. The task that owns a connection stops with it, mid-write or
   not, when the turn stops or the session goes.
 - **Nothing of the wire is logged.** An error the server sends is passed on
   as its `code`, `type` and `message` only. Hotline installs no `log`
@@ -362,8 +381,10 @@ to the turn's record on the tape. The file never holds more than 5 MB: a
 line that would take it past moves it to `rounds.jsonl.1` first (one
 previous file is kept). Every teammate's log in the desk process shares one
 writer, so lines never interleave and rotations never race; another process
-writing the same file is not guarded. On Unix the file is 0600 (put right if
-found otherwise) and `logs/` is 0700 when the rounds log is what makes it.
+writing the same file is not guarded. A single line larger than the cap is
+refused, not written. On Unix the file is 0600 (put right if found
+otherwise, before it is ever moved aside) and `logs/` is 0700 when the
+rounds log is what makes it.
 It is never backed up.
 
 | Switch | Values | Default |

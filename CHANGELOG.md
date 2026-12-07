@@ -20,11 +20,16 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   sent again: the turn fails with *Reply never arrived*, which the card
   offers to run again. The server's own refusals (a sign-in it will not
   take, a usage or rate limit) reach the turn as over HTTP and are not
-  resent. Revoking or deleting the sign-in ends a request still waiting and
-  closes its connections; a proxy that applies to ChatGPT keeps the session
-  on HTTP; a signed request connects to `wss://chatgpt.com` alone; what the
-  connection takes in is bounded, and a reply that makes no progress for
-  five minutes is taken for lost. A connection idle for 30 seconds or more
+  resent. Every request of a turn, a round tried again included, must name
+  the account the turn's first request went on, or the turn ends with
+  *Account changed*. Revoking or deleting the sign-in ends its requests and
+  replies over either transport and closes its connections, and the turn
+  ends. A proxy that applies to ChatGPT, as each turn's HTTP client decides
+  it, sends the request over HTTP and closes a direct connection; a request
+  goes to `chatgpt.com` alone, checked before it is signed; what the
+  connection takes in is bounded, a reply past 64 MiB fails with *Reply too
+  large*, and a reply that makes no progress for five minutes is taken for
+  lost. A connection idle for 30 seconds or more
   is pinged before it is used again, and one that does not answer within
   5 seconds is replaced before the request is written, so a long turn's wait
   on its helpers never ends in a five-minute hang. `HOTLINE_CHATGPT_TRANSPORT=http` sends

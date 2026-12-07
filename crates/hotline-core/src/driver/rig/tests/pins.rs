@@ -27,6 +27,15 @@ struct Answer {
     content_type: &'static str,
     retry_after: Option<&'static str>,
     body: Body,
+    /// Headers the answer carries besides its content type.
+    headers: Vec<(&'static str, &'static str)>,
+}
+
+impl Answer {
+    fn with_header(mut self, name: &'static str, value: &'static str) -> Self {
+        self.headers.push((name, value));
+        self
+    }
 }
 
 /// A provider's server-sent events, `event:` lines included when the
@@ -44,6 +53,7 @@ fn events(named: bool, events: &[Value]) -> Answer {
     }
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "text/event-stream",
         retry_after: None,
         body: body.into(),
@@ -53,6 +63,7 @@ fn events(named: bool, events: &[Value]) -> Answer {
 fn refusal(status: u16, retry_after: Option<&'static str>, body: &str) -> Answer {
     Answer {
         status: StatusCode::from_u16(status).unwrap(),
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after,
         body: Body::from(body.to_owned()),
@@ -68,6 +79,8 @@ struct Stub {
     sessions: Arc<Mutex<Vec<String>>>,
     /// Each request's body exactly as it was sent, in order.
     raw: Arc<Mutex<Vec<Bytes>>>,
+    /// Each request's headers, in order.
+    headers: Arc<Mutex<Vec<HeaderMap>>>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -79,13 +92,17 @@ impl Stub {
         let heard = sessions.clone();
         let raw = Arc::new(Mutex::new(Vec::new()));
         let sent = raw.clone();
+        let all_headers = Arc::new(Mutex::new(Vec::new()));
+        let headed = all_headers.clone();
         let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
             let seen = seen.clone();
             let answers = answers.clone();
             let heard = heard.clone();
             let sent = sent.clone();
+            let headed = headed.clone();
             async move {
                 lock(&sent).push(body.clone());
+                lock(&headed).push(headers.clone());
                 let session = headers.get("session-id").and_then(|id| id.to_str().ok());
                 lock(&heard).push(session.unwrap_or_default().to_owned());
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -104,6 +121,9 @@ impl Stub {
                         .headers_mut()
                         .insert("retry-after", seconds.parse().unwrap());
                 }
+                for (name, value) in answer.headers {
+                    response.headers_mut().insert(name, value.parse().unwrap());
+                }
                 response
             }
         });
@@ -117,6 +137,7 @@ impl Stub {
             requests,
             sessions,
             raw,
+            headers: all_headers,
             server,
         }
     }
@@ -175,6 +196,7 @@ fn turn_on(
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
         rounds: None,
+        chatgpt: crate::providers::chatgpt::Link::new("conversation-pin"),
     }
 }
 
@@ -502,6 +524,7 @@ async fn rig_pin_claude_cache_markers_on_a_turn_and_none_on_a_single_answer() {
 
     let mut once = Stub::serve(vec![Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after: None,
         body: json!({"id": "msg_pin", "type": "message", "role": "assistant",
@@ -678,6 +701,7 @@ async fn rig_pin_gemini_signatures_go_back_with_the_call() {
     };
     let sse = |chunk: Value| Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "text/event-stream",
         retry_after: None,
         body: format!("data: {chunk}\n\n").into(),
@@ -952,6 +976,7 @@ fn ollama_reply(message: Value, prompt_tokens: Option<u64>) -> Answer {
     let done = ollama_done(prompt_tokens);
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/x-ndjson",
         retry_after: None,
         body: format!("{delta}\n{done}\n").into(),
@@ -961,6 +986,7 @@ fn ollama_reply(message: Value, prompt_tokens: Option<u64>) -> Answer {
 fn ollama_processes(models: Value) -> Answer {
     Answer {
         status: StatusCode::OK,
+        headers: Vec::new(),
         content_type: "application/json",
         retry_after: None,
         body: json!({"models": models}).to_string().into(),
@@ -1177,6 +1203,7 @@ async fn rig_pin_ollama_streams_the_first_reply_before_usage_when_context_fits()
     let mut stub = Stub::serve(vec![
         Answer {
             status: StatusCode::OK,
+            headers: Vec::new(),
             content_type: "application/x-ndjson",
             retry_after: None,
             body: Body::from_stream(body),
@@ -1632,5 +1659,57 @@ async fn rig_pin_codex_shaped_chatgpt_requests_keep_the_prefix_and_their_ids() {
             _ => false,
         }),
         "{kinds:?}"
+    );
+}
+
+/// The `x-codex-turn-state` header of each request that reached `stub`, in
+/// order: `None` where a request carried none.
+fn turn_states(stub: &Stub) -> Vec<Option<String>> {
+    lock(&stub.headers)
+        .iter()
+        .map(|headers| {
+            headers
+                .get("x-codex-turn-state")
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+        .collect()
+}
+
+/// ChatGPT names a turn's sticky route in an `x-codex-turn-state` response
+/// header. The first one a turn is given goes back on every later request of
+/// that turn, as the Codex CLI sends it, and a later one does not replace
+/// it; the next turn starts with none.
+#[tokio::test]
+async fn rig_pin_a_chatgpt_turn_sends_its_routing_token_back_and_the_next_turn_does_not() {
+    let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": "note", "arguments": "{\"text\":\"hi\"}", "status": "completed"});
+    let message = json!({"type": "message", "id": "msg_1", "role": "assistant",
+        "status": "completed", "content": [{"type": "output_text", "text": "Noted."}]});
+    let stub = Stub::serve(vec![
+        responses_round(vec![call]).with_header("x-codex-turn-state", "route-one"),
+        responses_round(vec![message.clone()]).with_header("x-codex-turn-state", "route-later"),
+        responses_round(vec![message]).with_header("x-codex-turn-state", "route-two"),
+    ])
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Note hi.")],
+        scratch.path(),
+    );
+    // Each turn builds its model, as `Turn::run` does.
+    let first =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&first, &turn).await;
+    result.unwrap();
+    turn.history.lock().await.push(Message::user("Again."));
+    let second =
+        crate::providers::chatgpt::unsigned_model(&stub.url, "gpt-test", Some(&turn.chatgpt));
+    let (result, _) = run_on(&second, &turn).await;
+    result.unwrap();
+    assert_eq!(
+        turn_states(&stub),
+        [None, Some("route-one".to_owned()), None]
     );
 }

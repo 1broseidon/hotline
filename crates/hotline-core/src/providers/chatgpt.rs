@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
+mod transport;
+
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
 /// The header the Codex CLI names a request's model and speed tier in
@@ -174,6 +176,24 @@ pub(crate) async fn list_models_at(
     listing(&body)
 }
 
+/// What a session's ChatGPT requests share from one turn to the next.
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    /// The `session-id` the session's requests route by: the session's own
+    /// cache key, or for a helper the cache key of the session that started
+    /// it, as the Codex CLI and opencode route a subagent's requests with
+    /// its root session's id (see `Route` in `driver/rig.rs`).
+    pub(crate) route: String,
+}
+
+impl Link {
+    pub(crate) fn new(route: impl Into<String>) -> Self {
+        Self {
+            route: route.into(),
+        }
+    }
+}
+
 /// `model` on the ChatGPT login in `token_dir`. Rig's ChatGPT dialect writes
 /// the request; the transport signs it with the login's live token and
 /// account as it goes. At a speed tier each request also carries the
@@ -181,17 +201,22 @@ pub(crate) async fn list_models_at(
 /// `SPEEDS` in `driver/rig/build.rs`); Codex sends the
 /// hint with the model alone at Standard, which Hotline leaves out, so a
 /// Standard request is the one it always was.
+///
+/// Built once per turn: the turn's routing token ([`transport`]) lives in
+/// what this returns and dies with it. `link` is what the session's turns
+/// share; without one (a single answer) requests route by their own key.
 pub(crate) fn model(
     token_dir: &Path,
     model: &str,
     tier: Option<&str>,
+    link: Option<&Link>,
 ) -> Result<rig::DynModel<rig::operation::Completion>, String> {
-    let mut transport =
-        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), codex_shaped)?;
+    let mut outgoing =
+        super::outgoing::Outgoing::signed(super::rig_login::chatgpt(token_dir), body)?;
     if let Some(tier) = tier {
         let hint = http::HeaderValue::from_str(&format!("model={model};tier={tier}"))
             .map_err(|_| format!("{tier} is not a speed tier a request can carry."))?;
-        transport = transport.with_header(ROUTING_HINT, hint);
+        outgoing = outgoing.with_header(ROUTING_HINT, hint);
     }
     let config =
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "");
@@ -200,11 +225,43 @@ pub(crate) fn model(
         Some(origin) => config.with_base_url(origin),
         None => config,
     };
-    Ok(config
+    let transport = transport::Transport::new(outgoing, link.map(|link| link.route.as_str()))?;
+    Ok(connect(config, transport, model))
+}
+
+/// A ChatGPT model on `transport`.
+fn connect(
+    config: rig::providers::openai::OpenAIConfig,
+    transport: transport::Transport,
+    model: &str,
+) -> rig::DynModel<rig::operation::Completion> {
+    config
         .with_auth(rig::providers::openai::wire::Auth::OptionalBearer)
         .connect(transport)
         .completion(model)
-        .erase())
+        .erase()
+}
+
+/// A ChatGPT model at `base_url` with no sign-in, its requests finished as
+/// a signed one's are: for tests against a stub.
+#[cfg(test)]
+pub(crate) fn unsigned_model(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+) -> rig::DynModel<rig::operation::Completion> {
+    let config =
+        rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
+            .with_base_url(base_url);
+    let outgoing = super::outgoing::Outgoing::mended(body).unwrap();
+    let transport =
+        transport::Transport::new(outgoing, link.map(|link| link.route.as_str())).unwrap();
+    connect(config, transport, model)
+}
+
+/// A ChatGPT request's body on its way out.
+fn body(body: Bytes) -> Bytes {
+    codex_shaped(body)
 }
 
 /// The switch for [`codex_shape`]. Every ChatGPT request is shaped like the

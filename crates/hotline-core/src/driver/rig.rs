@@ -761,6 +761,7 @@ impl InProcess {
             reach,
             history: self.history.clone(),
             cache_key: self.cache_key.clone(),
+            chatgpt: crate::providers::chatgpt::Link::new(self.cache_key.clone()),
             stop,
             steering,
             output_dir: self.output_dir.clone(),
@@ -856,6 +857,8 @@ struct Turn {
     history: Arc<AsyncMutex<Vec<Message>>>,
     /// The session's prompt-cache key, sent with every round.
     cache_key: String,
+    /// What this session's ChatGPT requests share from turn to turn.
+    chatgpt: crate::providers::chatgpt::Link,
     stop: Arc<Stop>,
     steering: Arc<turn::Steering>,
     output_dir: PathBuf,
@@ -928,8 +931,14 @@ impl Turn {
         for tool in &self.mcp_tools {
             tools.add_dynamic_tool(tool.clone());
         }
-        let model =
-            completion_model(&self.keys, &self.model, self.tier.as_deref(), Reuse::Rounds).await?;
+        let model = completion_model(
+            &self.keys,
+            &self.model,
+            self.tier.as_deref(),
+            Reuse::Rounds,
+            Some(&self.chatgpt),
+        )
+        .await?;
         let template = turn::Template {
             tools: tools.tool_definitions(),
             settings: self.settings(self.output_limit)?,

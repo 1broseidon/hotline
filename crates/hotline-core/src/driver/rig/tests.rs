@@ -494,6 +494,7 @@ async fn a_failed_turn_keeps_the_users_line_so_a_retry_still_has_the_question() 
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
         rounds: None,
+        chatgpt: crate::providers::chatgpt::Link::new("conversation-test"),
     };
     let (sender, _receiver) = mpsc::channel(8);
     let result = turn
@@ -720,7 +721,7 @@ async fn a_responses_only_copilot_model_takes_the_responses_route() {
     );
 
     // Tools on the Responses route are strict, as on Rig's own route.
-    let model = completion_model(&keys, "github-copilot/grok-4.6", None, Reuse::Rounds)
+    let model = completion_model(&keys, "github-copilot/grok-4.6", None, Reuse::Rounds, None)
         .await
         .unwrap();
     let request = rig::completion::CompletionRequest::new("read it").tool(
@@ -1235,6 +1236,7 @@ async fn a_copilot_teammate_hears_its_own_last_reply_on_the_next_turn() {
         returns: None,
         ownership: Arc::new(Option::unwrap_or_default),
         rounds: None,
+        chatgpt: crate::providers::chatgpt::Link::new("conversation-test"),
     };
     let (sender, mut receiver) = mpsc::channel(256);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });

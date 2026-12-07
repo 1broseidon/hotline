@@ -24,6 +24,13 @@ pub(crate) struct Outgoing {
     /// Headers every request carries besides the ones Rig wrote.
     headers: http::HeaderMap,
     http: ReqwestClient,
+    /// The proxies `http` sends through: the matcher reqwest builds for a
+    /// client by default, built when this client is.
+    proxies: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
+    /// The accounts a test's requests name in turn, the last one from then
+    /// on: a login that changes its account part-way.
+    #[cfg(test)]
+    accounts: Option<std::sync::Arc<std::sync::Mutex<VecDeque<http::HeaderValue>>>>,
 }
 
 // A login holds the live token, so Debug shows none of it.
@@ -58,7 +65,40 @@ impl Outgoing {
             mend_stream: std::convert::identity,
             headers: http::HeaderMap::new(),
             http: ReqwestClient::from(http),
+            // What reqwest's builder reads for the client just built: the
+            // environment, and the system's settings where it reads them.
+            proxies: std::sync::Arc::new(hyper_util::client::proxy::matcher::Matcher::from_system()),
+            #[cfg(test)]
+            accounts: None,
         })
+    }
+
+    /// Whether this client sends a request for `uri` through a proxy.
+    pub(crate) fn proxied(&self, uri: &http::Uri) -> bool {
+        self.proxies.intercept(uri).is_some()
+    }
+
+    /// This client, deciding its proxy by `proxies`.
+    #[cfg(test)]
+    pub(crate) fn with_proxies(
+        mut self,
+        proxies: hyper_util::client::proxy::matcher::Matcher,
+    ) -> Self {
+        self.proxies = std::sync::Arc::new(proxies);
+        self
+    }
+
+    /// This client, its requests naming `accounts` in turn, the last one
+    /// from then on.
+    #[cfg(test)]
+    pub(crate) fn with_accounts(mut self, accounts: &[&'static str]) -> Self {
+        self.accounts = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            accounts
+                .iter()
+                .map(|account| http::HeaderValue::from_static(account))
+                .collect(),
+        )));
+        self
     }
 
     /// Every request carries `name: value` too.
@@ -110,6 +150,20 @@ impl Outgoing {
                     .insert("ChatGPT-Account-Id", http::HeaderValue::from_str(&account)?);
             }
         }
+        #[cfg(test)]
+        if let Some(accounts) = &self.accounts {
+            let mut accounts = accounts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let account = if accounts.len() > 1 {
+                accounts.pop_front()
+            } else {
+                accounts.front().cloned()
+            };
+            if let Some(account) = account {
+                parts.headers.insert("ChatGPT-Account-Id", account);
+            }
+        }
         Ok(http::Request::from_parts(parts, (self.mend)(body)))
     }
 }
@@ -119,6 +173,22 @@ fn refused(message: String) -> http_client::Error {
 }
 
 impl Outgoing {
+    /// A request [`Self::finished`] already made ready, sent and its reply
+    /// read as [`HttpClientExt::send`] reads one.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig's transport error is what a transport fails with"
+    )]
+    pub(crate) fn send_finished<U>(
+        &self,
+        request: http::Request<Bytes>,
+    ) -> impl Future<Output = http_client::Result<http::Response<LazyBody<U>>>> + Send + 'static
+    where
+        U: From<Bytes> + Send + 'static,
+    {
+        self.http.send(request)
+    }
+
     /// A request [`Self::finished`] already made ready, sent and its streamed
     /// reply read as [`HttpClientExt::send_streaming`] reads one.
     #[expect(

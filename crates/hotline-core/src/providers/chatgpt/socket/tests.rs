@@ -25,6 +25,12 @@ pub(crate) enum Reply {
     /// Sends these events, then goes dead without a word: it reads nothing
     /// more, answers no ping, and never closes.
     EventsThenDead(Vec<Value>),
+    /// Sends these events, then this one every 50 ms until the connection
+    /// closes.
+    EventsThenNoise(Vec<Value>, Value),
+    /// Sends these events; answers the next ping with a pong of another
+    /// payload, then goes dead.
+    EventsThenWrongPong(Vec<Value>),
 }
 
 /// A WebSocket server that records every handshake's headers and every
@@ -112,13 +118,17 @@ async fn serve_one(
     heard: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<std::collections::VecDeque<Reply>>>,
 ) {
-    let mut chatter: Option<tokio::time::Interval> = None;
+    let mut chatter: Option<(tokio::time::Interval, Value)> = None;
+    let mut wrong_pong = false;
     loop {
         let message = tokio::select! {
             message = socket.next() => message,
-            _ = async { chatter.as_mut().unwrap().tick().await }, if chatter.is_some() => {
-                let keepalive = json!({"type": "keepalive"}).to_string();
-                if socket.send(Message::Text(keepalive.into())).await.is_err() {
+            noise = async {
+                let (every, noise) = chatter.as_mut().unwrap();
+                every.tick().await;
+                noise.to_string()
+            }, if chatter.is_some() => {
+                if socket.send(Message::Text(noise.into())).await.is_err() {
                     return;
                 }
                 continue;
@@ -127,6 +137,13 @@ async fn serve_one(
         let Some(Ok(message)) = message else {
             return;
         };
+        if wrong_pong && matches!(message, Message::Ping(_)) {
+            // Takes the place of the pong tungstenite would have sent.
+            let _ = socket
+                .send(Message::Pong(Bytes::from_static(b"another")))
+                .await;
+            std::future::pending::<()>().await;
+        }
         let Message::Text(text) = message else {
             continue;
         };
@@ -141,7 +158,16 @@ async fn serve_one(
             Reply::EventsThenClose(events) => (events, true, None),
             Reply::Silence => (Vec::new(), false, None),
             Reply::EventsThenChatter(events) => {
-                chatter = Some(tokio::time::interval(Duration::from_millis(50)));
+                let every = tokio::time::interval(Duration::from_millis(50));
+                chatter = Some((every, json!({"type": "keepalive"})));
+                (events, false, None)
+            }
+            Reply::EventsThenNoise(events, noise) => {
+                chatter = Some((tokio::time::interval(Duration::from_millis(50)), noise));
+                (events, false, None)
+            }
+            Reply::EventsThenWrongPong(events) => {
+                wrong_pong = true;
                 (events, false, None)
             }
             Reply::EventsThenUnasked(events, unasked) => (events, false, Some(unasked)),
@@ -359,6 +385,16 @@ fn the_first_event_decides_what_happens_to_the_request() {
     assert!(matches!(first_event(&failed, true), First::Again));
     let created = json!({"type": "response.created", "response": {"id": "r"}});
     assert!(matches!(first_event(&created, true), First::Go));
+    // A refused sign-in stands, whatever else the error says.
+    let unsigned = json!({"type": "error", "status": 401,
+        "error": {"type": "invalid_request_error", "message": "Missing bearer."}});
+    assert!(matches!(first_event(&unsigned, true), First::Refused(_)));
+    let forbidden = json!({"type": "error", "status": 403,
+        "error": {"code": "previous_response_not_found"}});
+    assert!(matches!(first_event(&forbidden, true), First::Refused(_)));
+    let limited = json!({"type": "error", "status": 429,
+        "error": {"type": "invalid_request_error", "message": "Slow down."}});
+    assert!(matches!(first_event(&limited, true), First::Refused(_)));
 }
 
 /// A refusal that names its status reaches Rig as an HTTP reply with that
@@ -478,10 +514,10 @@ async fn send(
     state: &Arc<OnceLock<String>>,
 ) -> Sent {
     let outgoing = crate::providers::outgoing::Outgoing::mended(std::convert::identity).unwrap();
-    let signer = Signer::new(&outgoing, request);
+    let signer = Signer::new(&outgoing, request, &Arc::default());
     let request = signer.sign().await.unwrap();
     socket
-        .stream(&signer, request, state, Origins::Loopback)
+        .stream(&signer, request, state, Origins::Loopback, false)
         .await
 }
 
@@ -696,7 +732,7 @@ async fn a_message_over_the_limit_closes_the_connection() {
 #[test]
 fn a_large_output_is_not_kept_for_a_continuation() {
     let (out, _) = mpsc::unbounded_channel();
-    let (_, inbox) = mpsc::unbounded_channel();
+    let (_, inbox) = mpsc::channel(1);
     let conn = Conn {
         out,
         inbox,
@@ -746,21 +782,6 @@ async fn an_error_part_way_keeps_only_its_code_type_and_message() {
         "{events}"
     );
     assert!(!events.contains("route-secret"), "{events}");
-}
-
-/// A proxy that applies to the request's origin, as the HTTP client
-/// decides, puts the session on HTTP before anything is dialled.
-#[tokio::test]
-async fn a_proxy_for_chatgpt_keeps_the_session_on_http() {
-    let stub = WsStub::serve(Vec::new()).await;
-    let proxies = hyper_util::client::proxy::matcher::Matcher::builder()
-        .all("http://127.0.0.1:9".to_string())
-        .build();
-    let socket = Arc::new(Socket::at(&stub.url).with_proxies(proxies));
-    let sent = send(&socket, request(&[user("a")]), &Arc::new(OnceLock::new())).await;
-    assert!(matches!(sent, Sent::Http));
-    assert!(!socket.wanted(), "the session stays on HTTP");
-    assert!(stub.handshakes().is_empty(), "nothing was dialled");
 }
 
 /// Nothing below `info` is ever logged, whatever logger a build installs:
@@ -871,4 +892,154 @@ async fn a_live_connection_after_an_idle_wait_is_used_again() {
     let messages = stub.messages();
     assert_eq!(messages[1]["previous_response_id"], "resp_1", "continued");
     assert_eq!(stub.handshakes().len(), 1, "the same connection");
+}
+
+/// The queue of what was heard and not yet read is bounded in messages as
+/// well as bytes: past the bound the connection stops reading, and nothing
+/// is lost.
+#[tokio::test]
+async fn the_unread_queue_is_bounded_in_messages() {
+    let events: Vec<Value> = (0..50)
+        .map(|index| json!({"type": "response.output_text.delta", "delta": index.to_string()}))
+        .collect();
+    let stub = WsStub::serve(vec![Reply::Events(events)]).await;
+    let socket = Socket::at(&stub.url).with_limits(4, QUEUED, REPLY_LIMIT, KEPT_OUTPUT);
+    let headers = handshake_headers(&http::HeaderMap::new());
+    let Ok(mut conn) = socket.open(&stub.url, &headers, 0, None).await else {
+        panic!("the connection opened");
+    };
+    assert!(conn.send(json!({"type": "response.create"}).to_string()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(conn.inbox.len(), 4, "held at the bound");
+    let mut heard = 0;
+    while heard < 50 {
+        match tokio::time::timeout(Duration::from_secs(5), conn.inbox.recv()).await {
+            Ok(Some(Heard::Text(..))) => heard += 1,
+            _ => panic!("lost after {heard}"),
+        }
+    }
+}
+
+/// A reply that sends more than one reply may is stopped with an error the
+/// turn does not try again, not cut short: part-way, and as its first event.
+#[tokio::test]
+async fn a_reply_past_its_limit_fails_rather_than_ends_short() {
+    let items: Vec<Value> = (0..20).map(|index| socket_item(index, 200)).collect();
+    let stub = WsStub::serve(vec![
+        Reply::Events(reply("resp_1", &items, 0)),
+        Reply::Events(reply("resp_2", &[], 0)),
+    ])
+    .await;
+    let socket =
+        Arc::new(Socket::at(&stub.url).with_limits(QUEUED_EVENTS, QUEUED, 2_000, KEPT_OUTPUT));
+    let state = Arc::new(OnceLock::new());
+    let mut body = streamed(send(&socket, request(&[user("a")]), &state).await).into_body();
+    let mut ended = None;
+    while let Some(chunk) = body.next().await {
+        match chunk {
+            Ok(chunk) => assert!(
+                !std::str::from_utf8(&chunk)
+                    .unwrap()
+                    .contains("response.completed")
+            ),
+            Err(error) => ended = Some(error.to_string()),
+        }
+    }
+    let ended = ended.expect("an error, not a stream cut short");
+    assert!(
+        ended.contains(crate::driver::failure::REPLY_TOO_LARGE),
+        "{ended}"
+    );
+
+    let socket =
+        Arc::new(Socket::at(&stub.url).with_limits(QUEUED_EVENTS, QUEUED, 10, KEPT_OUTPUT));
+    let Sent::Failed(error) = send(&socket, request(&[user("a")]), &state).await else {
+        panic!("a first event past the limit fails");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains(crate::driver::failure::REPLY_TOO_LARGE)
+    );
+}
+
+fn socket_item(index: usize, size: usize) -> Value {
+    json!({"type": "message", "id": format!("msg_{index}"), "role": "assistant",
+        "status": "completed", "content": [{"type": "output_text", "text": "x".repeat(size)}]})
+}
+
+/// The first event of a reply counts toward what is kept for a
+/// continuation as every later one does: a reply whose first event alone
+/// passes the bound is not continued.
+#[tokio::test]
+async fn the_first_event_counts_toward_what_is_kept() {
+    let item = socket_item(1, 500);
+    let first = vec![
+        json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+        json!({"type": "response.completed", "response": {"id": "resp_1", "status": "completed",
+            "output": [item]}}),
+    ];
+    let stub = WsStub::serve(vec![
+        Reply::Events(first),
+        Reply::Events(reply("resp_2", &[], 0)),
+    ])
+    .await;
+    let socket =
+        Arc::new(Socket::at(&stub.url).with_limits(QUEUED_EVENTS, QUEUED, REPLY_LIMIT, 300));
+    let state = Arc::new(OnceLock::new());
+    read_all(streamed(send(&socket, request(&[user("a")]), &state).await)).await;
+    let next = [user("a"), item, user("b")];
+    read_all(streamed(send(&socket, request(&next), &state).await)).await;
+    let messages = stub.messages();
+    assert!(
+        messages[1].get("previous_response_id").is_none(),
+        "not continued: {}",
+        messages[1]
+    );
+}
+
+/// Lifecycle notes and events this does not know are not progress: a reply
+/// that sends nothing else is taken for lost on time.
+#[tokio::test]
+async fn unknown_and_lifecycle_events_are_not_progress() {
+    let mut began = reply("resp_1", &[], 0);
+    began.truncate(1);
+    let stub = WsStub::serve(vec![
+        Reply::EventsThenNoise(began.clone(), json!({"type": "response.heartbeat"})),
+        Reply::EventsThenNoise(began, json!({"type": "response.in_progress"})),
+    ])
+    .await;
+    let socket = Arc::new(Socket::at(&stub.url).with_progress(Duration::from_millis(400)));
+    let state = Arc::new(OnceLock::new());
+    for input in [[user("a")], [user("b")]] {
+        let response = streamed(send(&socket, request(&input), &state).await);
+        let events = tokio::time::timeout(Duration::from_secs(5), read_all(response))
+            .await
+            .expect("the reply was taken for lost");
+        assert!(!events.contains("response.completed"), "{events}");
+    }
+}
+
+/// A pong that does not carry the ping's own payload is no answer: the
+/// connection is retired before the request is written to it.
+#[tokio::test]
+async fn a_pong_to_another_ping_is_no_answer() {
+    let stub = WsStub::serve(vec![
+        Reply::EventsThenWrongPong(reply("resp_1", &[], 0)),
+        Reply::Events(reply("resp_2", &[], 0)),
+    ])
+    .await;
+    let socket = Arc::new(Socket::at(&stub.url).with_probe_after(Duration::from_millis(100)));
+    let state = Arc::new(OnceLock::new());
+    read_all(streamed(send(&socket, request(&[user("a")]), &state).await)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let response = tokio::time::timeout(
+        PROBE_WAIT + Duration::from_secs(5),
+        send(&socket, request(&[user("a"), user("b")]), &state),
+    )
+    .await
+    .expect("not written to the dead connection");
+    assert!(read_all(streamed(response)).await.contains("resp_2"));
+    assert_eq!(stub.messages().len(), 2);
+    assert_eq!(stub.handshakes().len(), 2, "a fresh connection");
 }

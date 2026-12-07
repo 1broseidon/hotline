@@ -68,6 +68,11 @@ pub(crate) enum Kind {
     /// A request went out and no reply came back: the provider may have
     /// taken it, so it was not sent again. Another message tries again.
     DeliveryUnknown,
+    /// The sign-in a turn went on now signs for another account. The turn
+    /// stops rather than send its conversation to that account.
+    AccountChanged,
+    /// The provider's reply passed the most Hotline takes from one reply.
+    ReplyTooLarge,
     Unknown,
 }
 
@@ -80,6 +85,45 @@ const KEYCHAIN_FAILED: &str = "token store failed";
 /// and the turn says so ([`Kind::DeliveryUnknown`]).
 pub(crate) const DELIVERY_UNKNOWN: &str =
     "The request reached the provider but no reply came back, so it was not sent again.";
+
+/// What every request of a login reads as once the login is revoked or
+/// deleted: before it is signed, while it waits, or part-way through its
+/// reply. Its first sentence is what a check of the login says however it
+/// goes on ([`Kind::AccountGone`]: not tried again).
+pub(crate) const SIGN_IN_GONE_MARK: &str = "This sign-in is no longer live.";
+pub(crate) const SIGN_IN_GONE: &str =
+    "This sign-in is no longer live. Sign in again under Settings → Providers.";
+
+/// What a request reads as when its login now signs for another account
+/// than the one the turn's first request went on ([`Kind::AccountChanged`]:
+/// not tried again, so nothing of the turn goes to the other account).
+pub(crate) const ACCOUNT_CHANGED: &str = "This sign-in now belongs to another ChatGPT account, so the turn stopped rather than send the conversation there.";
+
+/// What a reply reads as once it has sent more than Hotline takes from one
+/// reply ([`Kind::ReplyTooLarge`]: not tried again).
+pub(crate) const REPLY_TOO_LARGE: &str =
+    "The provider's reply was larger than Hotline takes from one reply, so it was stopped.";
+
+/// What a request to anywhere but the provider's own address reads as: a
+/// signed request goes nowhere else, over any transport
+/// ([`Kind::Configuration`]: not tried again).
+pub(crate) const NOT_THE_PROVIDER: &str =
+    "The request was addressed somewhere other than the provider, so it was not sent.";
+
+/// The kind a failure Hotline itself raised before or while sending says it
+/// is, by the words it was raised with: these are never a network's fault,
+/// so never a transport failure to try again.
+fn local_kind(body: &str) -> Option<Kind> {
+    [
+        (DELIVERY_UNKNOWN, Kind::DeliveryUnknown),
+        (SIGN_IN_GONE_MARK, Kind::AccountGone),
+        (ACCOUNT_CHANGED, Kind::AccountChanged),
+        (REPLY_TOO_LARGE, Kind::ReplyTooLarge),
+        (NOT_THE_PROVIDER, Kind::Configuration),
+    ]
+    .into_iter()
+    .find_map(|(words, kind)| body.contains(words).then_some(kind))
+}
 
 /// What a stream the provider never finished reads as.
 pub(crate) const TRUNCATED: &str = "The model stream ended without a complete response.";
@@ -134,7 +178,8 @@ impl Failure {
         // request whose delivery is unknown is not tried again by itself.
         if status.is_none()
             && matches!(error, ProviderError::Http(_))
-            && !matches!(failure.kind, Kind::Keychain | Kind::DeliveryUnknown)
+            && failure.kind != Kind::Keychain
+            && local_kind(&body).is_none()
         {
             failure.set_kind(Kind::Transport);
         }
@@ -180,8 +225,8 @@ impl Failure {
                 });
         let kind = if contains(&[KEYCHAIN_FAILED]) {
             Kind::Keychain
-        } else if status.is_none() && body.contains(DELIVERY_UNKNOWN) {
-            Kind::DeliveryUnknown
+        } else if let Some(kind) = local_kind(body).filter(|_| status.is_none()) {
+            kind
         } else if contains(&[
             "insufficient_quota",
             "quota_exceeded",
@@ -577,6 +622,14 @@ impl Failure {
                 "Provider connection interrupted",
                 "The request could not complete over the network.",
             ),
+            Kind::AccountChanged => (
+                "Account changed",
+                "This sign-in now belongs to another ChatGPT account, so the turn stopped rather than send the conversation there. Send another message to go on with it.",
+            ),
+            Kind::ReplyTooLarge => (
+                "Reply too large",
+                "The provider's reply passed the most Hotline takes from one reply, so it was stopped.",
+            ),
             Kind::DeliveryUnknown => (
                 "Reply never arrived",
                 "The provider may have taken the request, so Hotline did not send it again on its own.",
@@ -749,6 +802,28 @@ pub(crate) fn sanitize(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What Hotline raised itself while sending (a revoked login, another
+    /// account, a reply too large, an address that is not the provider's, a
+    /// request with no reply) is never a network failure: the turn ends and
+    /// does not send again on its own.
+    #[test]
+    fn a_failure_hotline_raised_itself_is_not_tried_again() {
+        for (words, kind) in [
+            (SIGN_IN_GONE, Kind::AccountGone),
+            (ACCOUNT_CHANGED, Kind::AccountChanged),
+            (REPLY_TOO_LARGE, Kind::ReplyTooLarge),
+            (NOT_THE_PROVIDER, Kind::Configuration),
+            (DELIVERY_UNKNOWN, Kind::DeliveryUnknown),
+        ] {
+            let error = ProviderError::from_transport_error(rig::http_client::Error::Instance(
+                Box::new(std::io::Error::other(words)),
+            ));
+            let failure = Failure::provider(error, "request");
+            assert_eq!(failure.kind, kind, "{words}");
+            assert!(failure.retry_delay(0).is_none(), "{words}");
+        }
+    }
 
     #[test]
     fn quota_auth_and_bad_settings_are_not_retried_or_mistaken_for_replay() {

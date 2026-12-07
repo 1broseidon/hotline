@@ -54,21 +54,24 @@
 //!   ([`super::transport::Signer`]).
 //! - A login revoked or deleted while a request waits ends the request and
 //!   closes every connection opened with it.
-//! - A proxy that applies to ChatGPT (the decision the HTTP client makes:
-//!   its environment, and the system's settings where the HTTP client reads
-//!   them) puts the session on HTTP before any connection is dialled, so the
-//!   socket never goes around it.
+//! - A proxy that applies to ChatGPT, as the HTTP client the turn built
+//!   decides it (its environment, and the system's settings where it reads
+//!   them), sends the request over HTTP before any connection is dialled or
+//!   reused, and retires a direct connection the session still holds.
 //! - A signed request connects to `wss://chatgpt.com` alone; a stub on this
 //!   computer in the clear is for tests and fixtures ([`Origins`]).
 //! - What the connection hears is bounded: [`MAX_MESSAGE`] for one message
-//!   or frame, [`QUEUED`] bytes waiting to be read, and [`KEPT_OUTPUT`] bytes
-//!   of a response kept for a continuation. Between replies nobody asked for
+//!   or frame, [`QUEUED`] bytes and [`QUEUED_EVENTS`] messages waiting to be
+//!   read, [`REPLY_LIMIT`] bytes for the whole of one reply (past it the
+//!   request fails, not tried again), and [`KEPT_OUTPUT`] bytes of a response
+//!   kept for a continuation. Between replies nobody asked for
 //!   anything, so a connection that sends anything then is closed.
 //! - A held connection idle for [`PROBE_AFTER`] is pinged before a request
 //!   is written to it; one that does not answer within [`PROBE_WAIT`] is
 //!   retired unsent-to, and the request goes on a fresh connection.
-//! - A reply that makes no progress for [`PROGRESS_TIMEOUT`] (the backend's
-//!   own bookkeeping does not count) is taken for lost; a write the server
+//! - A reply that makes no progress for [`PROGRESS_TIMEOUT`] (only an event
+//!   that carries the reply counts: not the backend's bookkeeping, not a
+//!   lifecycle note, not an event this does not know) is taken for lost; a write the server
 //!   does not take within [`WRITE_STALL`] closes the connection. The task
 //!   that owns the connection stops the moment the connection is dropped (a
 //!   turn stopped, a session gone), mid-write or not.
@@ -151,6 +154,20 @@ const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 /// the reply is read, and the server waits on TCP.
 const QUEUED: usize = 2 * MAX_MESSAGE;
 
+/// How many messages the connection may hold that nobody has read yet,
+/// whatever their size: a delta is a few hundred bytes, so the byte bound
+/// alone would let a flood of them grow the queue's own bookkeeping without
+/// limit. 4096 is seconds of the fastest stream, a few hundred kilobytes of
+/// small events.
+const QUEUED_EVENTS: usize = 4096;
+
+/// The most one reply may send, everything it sends counted. Its text comes
+/// three times (the deltas, the item's `done`, `response.completed`), and a
+/// delta event spends about 150 bytes of JSON on a token or two, so the
+/// 128k-token output ceiling of the largest models is about 20 MB of deltas
+/// and a few more of the rest: 64 MiB is three times that.
+const REPLY_LIMIT: usize = 64 * 1024 * 1024;
+
 /// How many bytes of a response's output items are kept for the next
 /// request to continue from. A response that put out more is not continued:
 /// the next request goes in full.
@@ -223,8 +240,8 @@ pub(crate) struct Socket {
     /// How long a reply may go without progress: [`PROGRESS_TIMEOUT`] but
     /// in a test.
     progress: Duration,
-    /// The proxies the HTTP client would use, read once.
-    proxies: OnceLock<hyper_util::client::proxy::matcher::Matcher>,
+    /// What the connection may hold and a reply may send.
+    limits: Limits,
     /// How many connections' tasks are running.
     pumps: Arc<AtomicUsize>,
     /// How long a held connection may idle before it is pinged:
@@ -249,7 +266,12 @@ impl Default for Socket {
             sent: Mutex::new(None),
             url: None,
             progress: PROGRESS_TIMEOUT,
-            proxies: OnceLock::new(),
+            limits: Limits {
+                queued_events: QUEUED_EVENTS,
+                queued_bytes: QUEUED,
+                reply_bytes: REPLY_LIMIT,
+                kept_output: KEPT_OUTPUT,
+            },
             pumps: Arc::default(),
             probe_after: PROBE_AFTER,
         }
@@ -260,7 +282,7 @@ impl Default for Socket {
 /// hands on what it hears, and what the connection last finished.
 struct Conn {
     out: mpsc::UnboundedSender<Out>,
-    inbox: mpsc::UnboundedReceiver<Heard>,
+    inbox: mpsc::Receiver<Heard>,
     /// Whether a request is out on it: only then is anything it hears a
     /// reply.
     busy: Arc<AtomicBool>,
@@ -280,8 +302,9 @@ struct Conn {
 enum Out {
     /// A request's message.
     Text(String),
-    /// A ping, and who to tell when its pong comes back.
-    Ping(oneshot::Sender<()>),
+    /// A ping with this payload, and who to tell when a pong carrying it
+    /// comes back.
+    Ping(Bytes, oneshot::Sender<()>),
 }
 
 enum Heard {
@@ -355,10 +378,23 @@ impl Socket {
         self
     }
 
-    /// This socket, deciding by `proxies` in place of the HTTP client's own.
+    /// This socket, holding at most `queued_events` messages and
+    /// `queued_bytes` bytes unread, taking at most `reply_bytes` from one
+    /// reply, and keeping at most `kept_output` of a response's items.
     #[cfg(test)]
-    pub(crate) fn with_proxies(self, proxies: hyper_util::client::proxy::matcher::Matcher) -> Self {
-        let _ = self.proxies.set(proxies);
+    pub(crate) fn with_limits(
+        mut self,
+        queued_events: usize,
+        queued_bytes: usize,
+        reply_bytes: usize,
+        kept_output: usize,
+    ) -> Self {
+        self.limits = Limits {
+            queued_events,
+            queued_bytes,
+            reply_bytes,
+            kept_output,
+        };
         self
     }
 
@@ -408,25 +444,17 @@ impl Socket {
         self.failures.store(0, Ordering::Relaxed);
     }
 
-    /// Whether the HTTP client would send a request to `uri` through a
-    /// proxy: the same matcher it builds by default, from the environment
-    /// and, where it reads them, the system's settings.
-    fn proxied(&self, uri: &http::Uri) -> bool {
-        self.proxies
-            .get_or_init(hyper_util::client::proxy::matcher::Matcher::from_system)
-            .intercept(uri)
-            .is_some()
-    }
-
     /// `request`, a finished Responses request [`Signer`] signed, streamed
     /// over the connection, or what else becomes of it. The turn's routing
-    /// token is sent from and kept in `turn_state`.
+    /// token is sent from and kept in `turn_state`. `proxied` is whether the
+    /// turn's HTTP client sends it through a proxy.
     pub(crate) async fn stream(
         self: &Arc<Self>,
         signer: &Signer,
         request: http::Request<Bytes>,
         turn_state: &Arc<OnceLock<String>>,
         origins: Origins,
+        proxied: bool,
     ) -> Sent {
         // A connection busy with another reply of this session is left to it.
         let Ok(mut held) = self.held.clone().try_lock_owned() else {
@@ -438,9 +466,10 @@ impl Socket {
         if body.get("stream") != Some(&Value::Bool(true)) {
             return Sent::Http;
         }
-        if self.proxied(request.uri()) {
+        // A proxy applies: HTTP goes through it, and a connection opened
+        // straight to the server before it applied is let go.
+        if proxied {
             *held = None;
-            self.go_http("a proxy applies to ChatGPT");
             return Sent::Http;
         }
         let Some(url) = self
@@ -521,14 +550,17 @@ impl Socket {
             }
             let mut reply = Live::new(self.clone(), conn, planned, turn_state, revoked.clone());
             let first = match reply.useful().await {
-                Next::Event(event, _) => event,
+                Next::Event(event, size) => (event, size),
                 Next::Revoked => return Sent::Failed(refused(REVOKED)),
+                Next::TooLarge => {
+                    return Sent::Failed(refused(crate::driver::failure::REPLY_TOO_LARGE));
+                }
                 Next::Lost => {
                     self.failed();
                     return Sent::Failed(refused(crate::driver::failure::DELIVERY_UNKNOWN));
                 }
             };
-            match first_event(&first, incremental) {
+            match first_event(&first.0, incremental) {
                 First::Go => {
                     self.note_sent(if incremental {
                         SENT_INCREMENTAL
@@ -590,7 +622,7 @@ impl Socket {
             }
         };
         let (out, outgoing) = mpsc::unbounded_channel();
-        let (heard, inbox) = mpsc::unbounded_channel();
+        let (heard, inbox) = mpsc::channel(self.limits.queued_events.max(1));
         let busy = Arc::new(AtomicBool::new(false));
         let stop = CancellationToken::new();
         self.pumps.fetch_add(1, Ordering::SeqCst);
@@ -600,7 +632,8 @@ impl Socket {
                 outgoing,
                 heard,
                 busy: busy.clone(),
-                room: Arc::new(Semaphore::new(QUEUED)),
+                room: Arc::new(Semaphore::new(self.limits.queued_bytes)),
+                largest: self.limits.queued_bytes,
                 stop: stop.clone(),
                 revoked,
                 _running: Running(self.pumps.clone()),
@@ -639,10 +672,12 @@ impl Conn {
         self.out.send(Out::Text(message)).is_ok()
     }
 
-    /// Whether the connection answers a ping within [`PROBE_WAIT`].
+    /// Whether the connection answers a ping within [`PROBE_WAIT`]: a pong
+    /// carrying this ping's own payload, not any pong.
     async fn answers(&mut self) -> bool {
         let (pong, answered) = oneshot::channel();
-        if self.out.send(Out::Ping(pong)).is_err() {
+        let payload = Bytes::copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        if self.out.send(Out::Ping(payload, pong)).is_err() {
             return false;
         }
         matches!(tokio::time::timeout(PROBE_WAIT, answered).await, Ok(Ok(())))
@@ -676,14 +711,21 @@ fn first_event(event: &Value, incremental: bool) -> First {
         return First::Go;
     }
     let error = error_of(event);
+    let status = status_of(event);
+    // A refused sign-in is the turn's, whatever else the error says.
+    if matches!(status, Some(401 | 403)) {
+        return First::Refused(refusal(event));
+    }
     match error["code"].as_str() {
         Some("previous_response_not_found" | "websocket_connection_limit_reached") => First::Again,
         // A stale continuation is sometimes refused as a bare invalid
         // request (opencode `open-responses-continuation.ts`): a refusal
         // before any work, so in full it is either answered or refused with
-        // its real reason.
+        // its real reason. A status other than 400 is the error's real
+        // reason, and stands.
         None if incremental
-            && (error["type"] == "invalid_request_error" || status_of(event) == Some(400)) =>
+            && status.is_none_or(|status| status == 400)
+            && (error["type"] == "invalid_request_error" || status == Some(400)) =>
         {
             First::Again
         }
@@ -914,6 +956,60 @@ enum Next {
     Revoked,
     /// The connection closed, or the reply made no progress in time.
     Lost,
+    /// The reply sent more than [`REPLY_LIMIT`].
+    TooLarge,
+}
+
+/// What a connection may hold and a reply may send.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    queued_events: usize,
+    queued_bytes: usize,
+    reply_bytes: usize,
+    kept_output: usize,
+}
+
+/// Whether an event of `kind` is progress of the reply: its content, or its
+/// start and end. Lifecycle notes (`response.queued`,
+/// `response.in_progress`) and events this does not know are passed on but
+/// do not hold the reply open.
+fn progress(kind: &str) -> bool {
+    kind == "error"
+        || kind.strip_prefix("response.").is_some_and(|event| {
+            matches!(
+                event,
+                "created"
+                    | "completed"
+                    | "done"
+                    | "incomplete"
+                    | "failed"
+                    | "output_item.added"
+                    | "output_item.done"
+                    | "content_part.added"
+                    | "content_part.done"
+                    | "output_text.delta"
+                    | "output_text.done"
+                    | "refusal.delta"
+                    | "refusal.done"
+                    | "function_call_arguments.delta"
+                    | "function_call_arguments.done"
+                    | "custom_tool_call_input.delta"
+                    | "custom_tool_call_input.done"
+                    | "reasoning_summary_part.added"
+                    | "reasoning_summary_part.done"
+                    | "reasoning_summary_text.delta"
+                    | "reasoning_summary_text.done"
+                    | "reasoning_text.delta"
+                    | "reasoning_text.done"
+            )
+        })
+}
+
+/// Whether a request for `uri` may be sent where `origins` lets requests
+/// go: ChatGPT's own HTTPS address, or for a test or a fixture a stub on
+/// this computer. Checked before a request is signed, for either transport.
+pub(crate) fn addressable(uri: &http::Uri, origins: Origins) -> bool {
+    websocket_url(uri, origins).is_some()
 }
 
 /// A reply on a connection, read as the server-sent events Rig reads from
@@ -924,8 +1020,10 @@ struct Live {
     socket: Arc<Socket>,
     held: Option<OwnedMutexGuard<Option<Conn>>>,
     conn: Option<Conn>,
-    /// An event read but not yet handed on: the first.
-    pending: Option<Value>,
+    /// An event read but not yet handed on, and its size: the first.
+    pending: Option<(Value, usize)>,
+    /// How much the reply has sent so far, everything counted.
+    received: usize,
     compared: Map<String, Value>,
     input: Vec<Value>,
     response_id: Option<String>,
@@ -954,6 +1052,7 @@ impl Live {
             held: None,
             conn: Some(conn),
             pending: None,
+            received: 0,
             compared: planned.compared,
             input: planned.input,
             response_id: None,
@@ -999,6 +1098,10 @@ impl Live {
                     Ok(Some(Heard::Closed) | None) | Err(_) => return Next::Lost,
                 },
             };
+            self.received = self.received.saturating_add(text.len());
+            if self.received > self.socket.limits.reply_bytes {
+                return Next::TooLarge;
+            }
             let Ok(event) = serde_json::from_str::<Value>(&text) else {
                 continue;
             };
@@ -1019,7 +1122,9 @@ impl Live {
                 continue;
             }
             if kind == "error" || kind.starts_with("response.") {
-                self.deadline = Instant::now() + self.socket.progress;
+                if progress(kind) {
+                    self.deadline = Instant::now() + self.socket.progress;
+                }
                 return Next::Event(event, text.len());
             }
         }
@@ -1031,13 +1136,20 @@ impl Live {
             return None;
         }
         let (mut event, size) = match self.pending.take() {
-            Some(event) => (event, 0),
+            Some(pending) => pending,
             None => match self.useful().await {
                 Next::Event(event, size) => (event, size),
                 Next::Revoked => {
                     self.conn = None;
                     self.ended = true;
                     return Some(Err(refused(REVOKED)));
+                }
+                // Past the most one reply may send: an error, not a stream
+                // cut short, so the turn does not ask for it again.
+                Next::TooLarge => {
+                    self.conn = None;
+                    self.ended = true;
+                    return Some(Err(refused(crate::driver::failure::REPLY_TOO_LARGE)));
                 }
                 // Lost part-way: the stream ends short, which Rig reads as
                 // a cut stream and the turn tries again, as it does an HTTP
@@ -1089,7 +1201,7 @@ impl Live {
     /// [`KEPT_OUTPUT`].
     fn keep(&mut self, item: Value, size: usize) {
         match self.kept.map(|kept| kept + size) {
-            Some(kept) if kept <= KEPT_OUTPUT => {
+            Some(kept) if kept <= self.socket.limits.kept_output => {
                 self.output.push(item);
                 self.kept = Some(kept);
             }
@@ -1185,10 +1297,12 @@ type Stream =
 /// What a connection's task works with besides the socket.
 struct Pump {
     outgoing: mpsc::UnboundedReceiver<Out>,
-    heard: mpsc::UnboundedSender<Heard>,
+    heard: mpsc::Sender<Heard>,
     busy: Arc<AtomicBool>,
     /// Room for what was heard and not yet read, in bytes.
     room: Arc<Semaphore>,
+    /// The most room one message takes.
+    largest: usize,
     /// Cancelled when the connection is dropped.
     stop: CancellationToken,
     /// Cancelled when the login it was opened with is revoked.
@@ -1219,12 +1333,13 @@ async fn pump(mut socket: Stream, mut pump: Pump) {
         () = cancelled(revoked.as_ref()) => {}
         () = serve(&mut socket, &mut pump) => {}
     }
-    let _ = pump.heard.send(Heard::Closed);
+    // A queue that is full hears the close when its sender is gone.
+    let _ = pump.heard.try_send(Heard::Closed);
 }
 
 async fn serve(socket: &mut Stream, pump: &mut Pump) {
-    // Who is waiting on the pong of the ping last sent.
-    let mut pinged: Option<oneshot::Sender<()>> = None;
+    // The payload of the ping last sent, and who waits on its pong.
+    let mut pinged: Option<(Bytes, oneshot::Sender<()>)> = None;
     loop {
         tokio::select! {
             sending = pump.outgoing.recv() => match sending {
@@ -1233,14 +1348,11 @@ async fn serve(socket: &mut Stream, pump: &mut Pump) {
                         return;
                     }
                 }
-                Some(Out::Ping(pong)) => {
-                    if written(socket.send(Message::Ping(Bytes::from_static(b"hotline"))))
-                        .await
-                        .is_err()
-                    {
+                Some(Out::Ping(payload, pong)) => {
+                    if written(socket.send(Message::Ping(payload.clone()))).await.is_err() {
                         return;
                     }
-                    pinged = Some(pong);
+                    pinged = Some((payload, pong));
                 }
                 None => return,
             },
@@ -1251,11 +1363,14 @@ async fn serve(socket: &mut Stream, pump: &mut Pump) {
                     if !pump.busy.load(Ordering::SeqCst) {
                         return;
                     }
-                    let size = u32::try_from(text.len().clamp(1, QUEUED)).unwrap_or(u32::MAX);
+                    let size =
+                        u32::try_from(text.len().clamp(1, pump.largest)).unwrap_or(u32::MAX);
                     let Ok(room) = pump.room.clone().acquire_many_owned(size).await else {
                         return;
                     };
-                    if pump.heard.send(Heard::Text(text.to_string(), room)).is_err() {
+                    // Waits for a free place when the queue is full: the
+                    // server waits on TCP meanwhile.
+                    if pump.heard.send(Heard::Text(text.to_string(), room)).await.is_err() {
                         return;
                     }
                 }
@@ -1265,8 +1380,10 @@ async fn serve(socket: &mut Stream, pump: &mut Pump) {
                         return;
                     }
                 }
-                Some(Ok(Message::Pong(_))) => {
-                    if let Some(pong) = pinged.take() {
+                Some(Ok(Message::Pong(payload))) => {
+                    if let Some((_, pong)) =
+                        pinged.take_if(|(asked, _)| *asked == payload)
+                    {
                         let _ = pong.send(());
                     }
                 }

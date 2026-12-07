@@ -140,23 +140,180 @@ async fn a_login_revoked_while_its_request_waits_sends_nothing_more() {
     server.abort();
 }
 
-/// An attempt after the first goes on the account the first went on, or
-/// not at all.
+/// An attempt after the first goes on the account the turn's first request
+/// went on, or not at all, whichever request of the turn it is.
 #[tokio::test]
 async fn a_later_attempt_never_goes_on_another_account() {
     let account = signed_in();
     let outgoing =
         Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity).unwrap();
-    let signer = Signer::new(&outgoing, responses_request("http://127.0.0.1:9"));
+    let pin = Arc::new(OnceLock::new());
+    let signer = Signer::new(&outgoing, responses_request("http://127.0.0.1:9"), &pin);
     let first = signer.sign().await.unwrap();
     assert_eq!(first.headers()[ACCOUNT], "account-1");
     assert!(signer.sign().await.is_ok(), "the same account again");
 
-    let elsewhere = Signer::new(&outgoing, responses_request("http://127.0.0.1:9"));
+    let elsewhere = Arc::new(OnceLock::new());
     elsewhere
-        .account
         .set(Some(http::HeaderValue::from_static("account-0")))
         .unwrap();
-    let error = elsewhere.sign().await.unwrap_err();
-    assert!(error.to_string().contains(ANOTHER_ACCOUNT), "{error}");
+    let later = Signer::new(
+        &outgoing,
+        responses_request("http://127.0.0.1:9"),
+        &elsewhere,
+    );
+    let error = later.sign().await.unwrap_err();
+    assert!(error.to_string().contains(ACCOUNT_CHANGED), "{error}");
+}
+
+/// A turn's proxy decision is its own HTTP client's: a session whose
+/// connection opened straight to the server sends the next turn's request
+/// over HTTP once a proxy applies, and lets the old connection go.
+#[tokio::test]
+async fn a_proxy_that_applies_later_retires_the_direct_connection() {
+    let ws = WsStub::serve(vec![Reply::Events(
+        crate::providers::chatgpt::socket::tests::reply("resp_1", &[], 0),
+    )])
+    .await;
+    let (http, reached, server) = counting().await;
+    let socket = Arc::new(Socket::at(&ws.url));
+    let turn = |proxies: hyper_util::client::proxy::matcher::Matcher| {
+        let outgoing = Outgoing::mended(std::convert::identity)
+            .unwrap()
+            .with_proxies(proxies);
+        Transport::new(outgoing, None, Some(socket.clone()), Origins::Loopback).unwrap()
+    };
+    let direct = turn(hyper_util::client::proxy::matcher::Matcher::builder().build());
+    let mut body = direct
+        .send_streaming(responses_request(&http))
+        .await
+        .unwrap()
+        .into_body();
+    while body.next().await.is_some() {}
+    assert_eq!(
+        ws.messages().len(),
+        1,
+        "the first turn went over the socket"
+    );
+
+    let proxied = turn(
+        hyper_util::client::proxy::matcher::Matcher::builder()
+            .all("http://127.0.0.1:9".to_string())
+            .build(),
+    );
+    let sending = tokio::spawn(async move {
+        let _ = proxied.send_streaming(responses_request(&http)).await;
+    });
+    assert!(
+        soon(|| reached.load(Ordering::SeqCst) == 1).await,
+        "over HTTP"
+    );
+    assert!(
+        soon(|| ws.closed() == 1).await,
+        "the direct connection let go"
+    );
+    assert_eq!(ws.messages().len(), 1, "nothing more over the socket");
+    assert_eq!(socket.pumps(), 0);
+    sending.abort();
+    server.abort();
+}
+
+/// A request addressed anywhere but the provider is refused before it is
+/// signed, over either transport: a socket refusing it never means HTTP
+/// takes it there.
+#[tokio::test]
+async fn a_request_to_another_address_is_refused_before_it_is_signed() {
+    let (http, reached, server) = counting().await;
+    for socket in [None, Some(Arc::new(Socket::default()))] {
+        let outgoing = Outgoing::mended(std::convert::identity).unwrap();
+        let transport = Transport::new(outgoing, None, socket, Origins::ChatGpt).unwrap();
+        let Err(error) = transport.send_streaming(responses_request(&http)).await else {
+            panic!("a streamed request elsewhere is refused");
+        };
+        assert!(error.to_string().contains(NOT_THE_PROVIDER), "{error}");
+        let Err(error) = transport.send::<_, Bytes>(responses_request(&http)).await else {
+            panic!("a request elsewhere is refused");
+        };
+        assert!(error.to_string().contains(NOT_THE_PROVIDER), "{error}");
+    }
+    assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing was sent");
+    server.abort();
+}
+
+/// An HTTP server that takes a request, answers its head and one event,
+/// and then sends nothing more; or, `silent`, answers nothing at all.
+async fn stalling(silent: bool) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let reached = Arc::new(AtomicUsize::new(0));
+    let counted = reached.clone();
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut request = vec![0; 64 * 1024];
+            let _ = tcp.read(&mut request).await;
+            if !silent {
+                let event = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r\"}}\n\n";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n",
+                    event.len()
+                );
+                let _ = tcp.write_all(head.as_bytes()).await;
+            }
+            held.push(tcp);
+        }
+    });
+    (url, reached, server)
+}
+
+/// Over HTTP too, a revoked login lets its request go: one still waiting
+/// for the server's answer, and a reply already streaming, end at once.
+#[tokio::test]
+async fn a_revoked_login_ends_its_http_request_and_reply() {
+    let account = signed_in();
+    let transport = || {
+        let outgoing =
+            Outgoing::signed(rig_login::chatgpt(&account.dir), std::convert::identity).unwrap();
+        Transport::new(outgoing, None, None, Origins::Loopback).unwrap()
+    };
+    let (streaming, _, server) = stalling(false).await;
+    let mut body = transport()
+        .send_streaming(responses_request(&streaming))
+        .await
+        .unwrap()
+        .into_body();
+    let first = body.next().await.unwrap().unwrap();
+    assert!(
+        std::str::from_utf8(&first)
+            .unwrap()
+            .contains("response.created")
+    );
+
+    let (silent, reached, quiet) = stalling(true).await;
+    let waiting = tokio::spawn({
+        let transport = transport();
+        async move {
+            transport
+                .send_streaming(responses_request(&silent))
+                .await
+                .map(drop)
+        }
+    });
+    assert!(soon(|| reached.load(Ordering::SeqCst) == 1).await);
+
+    account.vault.revoke(&account.id).unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("the reply ended when the login was revoked");
+    let error = next.unwrap().unwrap_err();
+    assert!(error.to_string().contains(REVOKED), "{error}");
+    let waited = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the request ended when the login was revoked")
+        .unwrap();
+    assert!(waited.unwrap_err().to_string().contains(REVOKED));
+    server.abort();
+    quiet.abort();
 }

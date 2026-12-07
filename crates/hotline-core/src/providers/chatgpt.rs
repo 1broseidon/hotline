@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) mod socket;
-mod transport;
+pub(crate) mod transport;
 
 const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
@@ -325,10 +325,44 @@ pub(crate) fn unsigned_model(
     model: &str,
     link: Option<&Link>,
 ) -> rig::DynModel<rig::operation::Completion> {
+    unsigned_model_on(
+        base_url,
+        model,
+        link,
+        super::outgoing::Outgoing::mended(body).unwrap(),
+    )
+}
+
+/// [`unsigned_model`], its requests naming `accounts` in turn, the last one
+/// from then on: a sign-in whose account changes part-way.
+#[cfg(test)]
+pub(crate) fn unsigned_model_as(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+    accounts: &[&'static str],
+) -> rig::DynModel<rig::operation::Completion> {
+    unsigned_model_on(
+        base_url,
+        model,
+        link,
+        super::outgoing::Outgoing::mended(body)
+            .unwrap()
+            .with_accounts(accounts),
+    )
+}
+
+/// [`unsigned_model`], its requests finished by `outgoing`.
+#[cfg(test)]
+pub(crate) fn unsigned_model_on(
+    base_url: &str,
+    model: &str,
+    link: Option<&Link>,
+    outgoing: super::outgoing::Outgoing,
+) -> rig::DynModel<rig::operation::Completion> {
     let config =
         rig::providers::openai::OpenAIConfig::with_key(&rig::providers::chatgpt::DIALECT, "token")
             .with_base_url(base_url);
-    let outgoing = super::outgoing::Outgoing::mended(body).unwrap();
     let transport = transport::Transport::new(
         outgoing,
         link.map(|link| link.route.as_str()),

@@ -322,7 +322,7 @@ fn live(dir: &Path) -> Result<(), chatgpt::auth::AuthError> {
     };
     if revoked || !dir.is_dir() {
         Err(chatgpt::auth::AuthError::Message(
-            "This sign-in is no longer live. Sign in again under Settings → Providers.".into(),
+            crate::driver::failure::SIGN_IN_GONE.into(),
         ))
     } else {
         Ok(())
@@ -394,7 +394,7 @@ impl Login {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| "This sign-in is no longer live.".into())
+            .ok_or_else(|| crate::driver::failure::SIGN_IN_GONE.into())
     }
 
     #[expect(

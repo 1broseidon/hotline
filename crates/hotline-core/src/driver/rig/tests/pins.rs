@@ -1821,6 +1821,51 @@ fn rig_pin_the_chatgpt_route_key_goes_to_chatgpt_alone() {
     }
 }
 
+/// A round the turn tries again is signed for the account the turn's first
+/// request went on, or not at all: a sign-in that now names another account
+/// ends the turn, and that account is sent nothing.
+#[tokio::test]
+async fn rig_pin_a_round_tried_again_never_goes_to_another_account() {
+    let stub = Stub::serve(vec![
+        refusal(503, None, r#"{"error":{"message":"Busy."}}"#),
+        responses_round(vec![
+            json!({"type": "message", "id": "msg_1", "role": "assistant",
+            "status": "completed", "content": [{"type": "output_text", "text": "Hi."}]}),
+        ]),
+    ])
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let turn = turn_on(
+        api_key("openai-codex"),
+        "openai-codex/gpt-test",
+        vec![Message::user("Hi.")],
+        scratch.path(),
+    );
+    let model = crate::providers::chatgpt::unsigned_model_as(
+        &stub.url,
+        "gpt-test",
+        Some(&turn.chatgpt),
+        &["account-a", "account-b"],
+    );
+    let (result, _) = run_on(&model, &turn).await;
+    let failure = result.expect_err("the turn ends");
+    assert_eq!(failure.kind, crate::driver::failure::Kind::AccountChanged);
+    assert!(failure.retry_delay(0).is_none());
+    let accounts: Vec<Option<String>> = lock(&stub.headers)
+        .iter()
+        .map(|headers| {
+            headers
+                .get("chatgpt-account-id")
+                .map(|value| value.to_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        accounts,
+        [Some("account-a".to_owned())],
+        "account B got nothing"
+    );
+}
+
 // ---- ChatGPT over its WebSocket -------------------------------------------
 
 use crate::providers::chatgpt::socket::tests::{Reply, WsStub, nowhere, reply};

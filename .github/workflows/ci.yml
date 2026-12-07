@@ -141,8 +141,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           # Keep the original job-based namespaces after merging the matrix.
-          shared-key: ${{ matrix.os == 'macos' && 'macos' || 'check' }}
-          key: ci-${{ matrix.os }}
+          shared-key: ci-${{ matrix.os }}-${{ matrix.os == 'macos' && 'macos' || 'check' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The cache keeps the speech engine's build-script output and its
@@ -281,8 +280,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: check
-          key: workspace-isolation-${{ matrix.runner }}
+          shared-key: workspace-isolation-${{ matrix.runner }}-check
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The cache keeps the speech engine's build-script output and its

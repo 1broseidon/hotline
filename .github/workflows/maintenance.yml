@@ -36,7 +36,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ci-macos
+          shared-key: ci-macos-macos
           save-if: false
 
       - name: Unpack the speech engine again

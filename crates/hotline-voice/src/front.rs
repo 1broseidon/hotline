@@ -457,6 +457,11 @@ impl Front {
                     Handoff::Failed,
                 ),
             },
+            Ok(Route::Stop(_)) if !self.fresh_words().is_some_and(asks_to_stop) => (
+                NOT_ASKED_TO_STOP.into(),
+                true,
+                Handoff::Failed,
+            ),
             Ok(Route::Stop(what)) => {
                 self.dictation_open = false;
                 match self.calls.stop_work(&self.call_id, &what).await {
@@ -564,6 +569,21 @@ impl Front {
 /// What the front is told when it hands work over with no fresh words from
 /// the person behind it ([`Front::fresh`]).
 const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything since the last result. Ask them what they want, and wait for their answer.";
+
+/// What the front is told when it calls `stop` without the person's own
+/// stop words since the last line it was given ([`asks_to_stop`]).
+const NOT_ASKED_TO_STOP: &str = "Nothing was stopped: the person has not said to stop. Work stops only when they say stop, cancel or never mind; ask them if they want it stopped.";
+
+/// Whether the person's own words ask to stop work. A stop is never the
+/// model's decision alone, on any front: a line planted in a lookup or a
+/// result could otherwise end the work the person asked for.
+pub(crate) fn asks_to_stop(heard: &str) -> bool {
+    static STOP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(stop|cancel|never\s*mind|drop it|forget it|scrap that)\b")
+            .expect("fixed stop words")
+    });
+    STOP.is_match(heard)
+}
 
 /// Why work refused for want of fresh words did not start.
 const NOT_ASKED: &str = "the person has not asked for anything since the last result.";

@@ -161,6 +161,12 @@ pub(super) struct LiveSide {
     /// Set for a helper a live call started, until its result is posted to
     /// the main chat or the person stops it ([`Room::post_home`]).
     pub(super) home: Mutex<bool>,
+    /// Set for a helper a live call started, for as long as this agent runs:
+    /// a stop said on a call reaches only these and the main conversation's
+    /// turn, never a thread the person opened at the desk or a colleague
+    /// handed over ([`Room::stop_from_call`]). Unlike `home`, posting the
+    /// result does not clear it.
+    pub(super) from_call: std::sync::atomic::AtomicBool,
     /// The helpers and background commands the agent's harness reports still
     /// running, by title: they run inside the agent, so letting go of it ends
     /// them ([`LiveSide::work_out`]).
@@ -1157,6 +1163,7 @@ impl Room {
             indexed: Mutex::new(None),
             warm: Mutex::new(None),
             home: Mutex::new(false),
+            from_call: std::sync::atomic::AtomicBool::new(false),
             helpers: Mutex::new(Vec::new()),
         });
         {

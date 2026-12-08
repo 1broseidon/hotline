@@ -844,8 +844,10 @@ impl Calls {
                 } => {
                     if front::hands_work_over(&name) || name == front::STOP {
                         // A tool can beat asynchronous transcription. Admission
-                        // needs caller words, not the model's proposed completion.
-                        // A stop withdraws what waited for them, and goes now.
+                        // needs caller words, not the model's proposed completion,
+                        // and a stop needs the person's stop words. A stop
+                        // withdraws what waited for them, then waits for those
+                        // words itself.
                         if name == front::STOP {
                             for (pending_id, _, _) in pending_work.drain(..) {
                                 let _ = input
@@ -860,7 +862,7 @@ impl Calls {
                         let awaiting = self
                             .change(id, |call| Ok(call.caller_speaking))
                             .unwrap_or(false);
-                        if awaiting && name != front::STOP {
+                        if awaiting {
                             pending_work.push((call_id, name, arguments));
                         } else {
                             work(bridge, &input, &call_id, &name, &arguments).await;

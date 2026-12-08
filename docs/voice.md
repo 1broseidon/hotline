@@ -749,7 +749,11 @@ is told whether the work started or the conversation was busy. A separate
 piece goes to `start_helper`, a work thread of the teammate's that outlives
 the hang-up and posts its result to the chat once: said on the call while the
 person is on it, pushed after. `stop` ends one helper, the main turn or all,
-only when the person says so, and `check_work` reads what runs now, which the
+only when the person's own words since the last line the voice was given ask
+to stop (stop, cancel, never mind, drop it, forget it, scrap that), on every
+front; "all" and an id (whole, or at least eight characters that fit one)
+reach only the main turn and the helpers a call started, never a thread
+opened at the desk or a colleague's handoff. `check_work` reads what runs now, which the
 front's context also carries. Work starts only on the person's fresh words:
 `tell_teammate` and `start_helper` (and a GPT-Live delegation naming either,
 or naming no tool) are refused in words the voice can say unless the person

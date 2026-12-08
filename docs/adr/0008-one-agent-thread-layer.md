@@ -592,6 +592,14 @@ Hotline Voice's local front; Gemini Live when it lands):
   that the reading may say what they pointed at but cannot add an action, a
   recipient or a destination, and to ask the person if it does. The whole
   brief stays visible in the chat.
+- A stop is the person's (Shield's slice-2 review, M3). On every front, live
+  and local, `stop` stops nothing unless the person's fresh words carry a
+  stop word (stop, cancel, never mind, drop it, forget it, scrap that); a
+  stop that beats the transcript waits for it. It reaches the main
+  conversation's turn and the helpers a call started (`LiveSide::from_call`,
+  kept after the result posts), never a thread the person opened at the desk
+  or one a colleague handed over; an id must be a helper's whole id or an
+  unambiguous piece of at least eight characters.
 - Work needs fresh speech (Shield's slice-2 review, H1). `tell_teammate` and
   `start_helper`, by a tool call or a delegation, are refused unless the
   person has spoken since the front was last given a line to say (a result,

@@ -268,6 +268,7 @@ async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
     .await;
     let boat_key = helper_key(&desk, &ada, "Boat count").unwrap();
 
+    event(&events, RealtimeEvent::Heard("Stop the other one.".into())).await;
     event(
         &events,
         tool("grok", "unknown", "stop", json!({"work":"zzzzzzzz"})),
@@ -280,6 +281,7 @@ async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
         "an id that names nothing stops nothing"
     );
 
+    event(&events, RealtimeEvent::Heard("Stop the boat count.".into())).await;
     event(
         &events,
         tool("grok", "one", "stop", json!({"work":boat_id})),
@@ -299,6 +301,7 @@ async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
         "the rest runs on: {after_one}"
     );
 
+    event(&events, RealtimeEvent::Heard("Cancel the survey.".into())).await;
     event(
         &events,
         tool("grok", "main-stop", "stop", json!({"work":"main"})),
@@ -318,6 +321,7 @@ async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
         "{after_main}"
     );
 
+    event(&events, RealtimeEvent::Heard("Stop everything.".into())).await;
     event(&events, tool("grok", "all", "stop", json!({"work":"all"}))).await;
     assert_eq!(
         result(&mut asked, "all").await,
@@ -327,6 +331,7 @@ async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
         answer.contains("- Main conversation: idle") && answer.contains("- Helpers: none running")
     })
     .await;
+    event(&events, RealtimeEvent::Heard("Stop it all.".into())).await;
     event(
         &events,
         tool("grok", "again", "stop", json!({"work":"all"})),
@@ -762,6 +767,122 @@ async fn one_request_starts_two_helpers() {
             })
             .await;
         }
+        desk.client
+            .call("voice.call_end", json!({"callId":call}))
+            .await;
+    }
+}
+
+/// M3 (Shield, slice 2): a stop on a call is the person's, never the
+/// voice's alone. `stop {all}` the front calls with no new words, or on
+/// words with no stop in them, stops nothing; one naming a thread the person
+/// opened at the desk is refused; "Stop everything." stops the main
+/// conversation's turn and the call's helper and leaves the desk's thread at
+/// work. Grok's tool call and GPT-Live's delegation alike.
+#[tokio::test]
+async fn a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_calls_work() {
+    for provider in ["grok", "gpt-live"] {
+        let (front, mut asked, events) = front(provider);
+        let mut desk = open_with_front(Some(front.clone())).await;
+        let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+        let never = desk.root.path().join("never");
+        let opened = desk
+            .client
+            .call(
+                "thread.open",
+                json!({"personaId":ada,"text":format!("Paint the shed.\nCALL list_chapters {{}}\nWAIT_FOR {}", never.display())}),
+            )
+            .await;
+        assert_eq!(opened["ok"], true, "{opened}");
+        let call = start_call(&mut desk, &ada, &front).await;
+        let boats = task("Count the boats.", &never, "Twelve.", "BOATS");
+        event(&events, RealtimeEvent::Heard(boats.clone())).await;
+        event(
+            &events,
+            tool(
+                provider,
+                "boats",
+                "start_helper",
+                json!({"title":"Boat count","words":boats}),
+            ),
+        )
+        .await;
+        assert!(result(&mut asked, "boats").await.contains("started"));
+        let survey = format!(
+            "Survey the harbour.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Done.\"",
+            never.display()
+        );
+        event(&events, RealtimeEvent::Heard(survey.clone())).await;
+        event(
+            &events,
+            tool(
+                provider,
+                "main",
+                "tell_teammate",
+                json!({ "words": survey }),
+            ),
+        )
+        .await;
+        assert!(result(&mut asked, "main").await.contains("Work accepted"));
+        let shed = helper_key(&desk, &ada, "Paint the shed.").expect("the desk's thread");
+        let boat_key = helper_key(&desk, &ada, "Boat count").unwrap();
+        let all_run = |answer: &str| {
+            answer.contains("- Main conversation: working on")
+                && answer.contains("\"Boat count\"")
+                && answer.contains("\"Paint the shed.\"")
+        };
+        check_until(&events, &mut asked, "all three run", all_run).await;
+
+        let mut stop = |id: &str, work: &str| {
+            let call = tool(provider, id, "stop", json!({ "work": work }));
+            let events = events.clone();
+            async move { event(&events, call).await }
+        };
+        // Planted: the front stops with nothing new said.
+        stop("planted", "all").await;
+        let answer = result(&mut asked, "planted").await;
+        assert!(
+            answer.starts_with("Nothing was stopped: the person has not said to stop."),
+            "{provider}: {answer}"
+        );
+        // The person speaks, but not to stop.
+        event(&events, RealtimeEvent::Heard("Thanks, keep going.".into())).await;
+        stop("no-stop-words", "all").await;
+        let answer = result(&mut asked, "no-stop-words").await;
+        assert!(
+            answer.starts_with("Nothing was stopped: the person has not said to stop."),
+            "{provider}: {answer}"
+        );
+        let after = check(&events, &mut asked, "after-refusals").await;
+        assert!(all_run(&after), "{provider}: nothing stopped: {after}");
+        // A stop said for the desk's own thread does not reach it.
+        event(&events, RealtimeEvent::Heard("Stop the shed.".into())).await;
+        stop("shed", &shed[..8]).await;
+        let answer = result(&mut asked, "shed").await;
+        assert!(
+            answer.contains("not started from a call"),
+            "{provider}: {answer}"
+        );
+        // "Stop everything.": the main turn and the call's helper.
+        event(&events, RealtimeEvent::Heard("Stop everything.".into())).await;
+        stop("all", "all").await;
+        let answer = result(&mut asked, "all").await;
+        assert!(
+            answer.starts_with("Stopped work on \"Survey the harbour")
+                && answer.contains("\"Boat count\"")
+                && !answer.contains("Paint the shed"),
+            "{provider}: {answer}"
+        );
+        let left = check_until(&events, &mut asked, "the call's work stops", |answer| {
+            answer.contains("- Main conversation: idle") && !answer.contains("Boat count")
+        })
+        .await;
+        assert!(
+            left.contains("\"Paint the shed.\""),
+            "{provider}: the desk's thread works on: {left}"
+        );
+        assert_eq!(link_state(&desk, &ada, &shed), "live", "{provider}");
+        assert!(posts_from(&desk, &ada, &boat_key).is_empty());
         desk.client
             .call("voice.call_end", json!({"callId":call}))
             .await;

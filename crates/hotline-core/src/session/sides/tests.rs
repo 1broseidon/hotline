@@ -1826,3 +1826,74 @@ async fn a_second_call_is_not_prepared_while_the_first_holds_the_slot() {
     gate.add_permits(1);
     settled(&room, &holder.key).await;
 }
+
+/// M3 (Shield, slice 2): a stop said on a call reaches only the helpers a
+/// call started. A thread the person opened at the desk and one a colleague
+/// handed over are not stopped by "all", and naming one by id is refused; a
+/// piece of an id shorter than the front is given names nothing.
+#[tokio::test]
+async fn a_stop_from_a_call_reaches_only_the_helpers_a_call_started() {
+    use hotline_voice::call_room::StopWhat;
+    let agents = Fake::new(Scripted::new(vec![say("m1", "On it."), turn()]));
+    let room = room("stop-from-call", agents);
+    let desk = room.start_side("ada", "Paint the shed").await.unwrap();
+    let (colleague, launch) = room
+        .bring_up(
+            "ada",
+            Start {
+                thread: ThreadId::side(new_id()),
+                title: "Wire the gateway".to_string(),
+                started: now_ms(),
+                opener: Some(Opener {
+                    persona_id: "mack".to_string(),
+                    name: "Mack".to_string(),
+                }),
+                fresh: true,
+                saved: None,
+                handoff: None,
+                asked: None,
+                opened_with: None,
+            },
+        )
+        .unwrap();
+    room.launch(launch);
+    let helper = room
+        .start_helper("ada", "Boat count", "Count the boats.")
+        .await
+        .unwrap();
+    let helper_side = room
+        .sides
+        .of("ada")
+        .into_iter()
+        .find(|side| side.id.starts_with(&helper.id))
+        .unwrap();
+    // Each is idle between turns with a background command still out, so
+    // each is running work.
+    for side in [&desk.side_id, &colleague.id, &helper_side.id] {
+        settled(&room, side).await;
+        room.sides
+            .get(side)
+            .unwrap()
+            .helpers_running(vec!["tail -f log".into()]);
+    }
+    assert_eq!(room.running_work("ada").helpers.len(), 3);
+
+    let short = StopWhat::Helper(helper.id[..4].to_string());
+    assert!(room.stop_from_call("ada", &short).unwrap().is_empty());
+    for other in [&desk.side_id, &colleague.id] {
+        let refused = room
+            .stop_from_call("ada", &StopWhat::Helper(other.clone()))
+            .unwrap_err();
+        assert!(refused.contains("not started from a call"), "{refused}");
+    }
+    assert_eq!(
+        room.stop_from_call("ada", &StopWhat::All).unwrap(),
+        ["Boat count"]
+    );
+    assert!(matches!(*lock(&helper_side.cut), Some(Cut::Stop)));
+    for other in [&desk.side_id, &colleague.id] {
+        let side = room.sides.get(other).unwrap();
+        assert!(lock(&side.cut).is_none(), "{other} is not stopped");
+        assert!(!side.is_ending());
+    }
+}

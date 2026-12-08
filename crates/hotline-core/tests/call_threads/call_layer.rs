@@ -516,6 +516,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         let mut desk = open_with_front(Some(front.clone())).await;
         let (ada, _) = desk.teammate("Ada", driver, false).await;
         let call = start_call(&mut desk, &ada, &front).await;
+        event(&events, RealtimeEvent::Heard("Stop.".into())).await;
         event(
             &events,
             tool("grok", "idle", "stop", json!({"work":"main"})),
@@ -541,6 +542,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
                 .any(|event| event["kind"] == "human_action")
         })
         .await;
+        event(&events, RealtimeEvent::Heard("Stop that.".into())).await;
         event(
             &events,
             tool("grok", "stop", "stop", json!({"work":"main"})),
@@ -1111,15 +1113,14 @@ async fn gpt_live_reaches_every_front_tool_by_delegating() {
 
     // A helper, then what runs, then a stop by its id.
     let gate = desk.root.path().join("live-helper");
-    provider
-        .send(json!({"type":"heard","text":"Count the boats on the side."}))
-        .unwrap();
+    let boats = format!(
+        "Count the boats.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Twelve boats.\"",
+        gate.display()
+    );
+    provider.send(json!({"type":"heard","text":boats})).unwrap();
     delegate(
         "h1",
-        json!({"tool":"start_helper","title":"Boat count","words":format!(
-            "Count the boats.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Twelve boats.\"",
-            gate.display()
-        )}),
+        json!({"tool":"start_helper","title":"Boat count","words":boats}),
     );
     delegate("c1", json!({"tool":"check_work"}));
     let running = answered(&mut wire, "c1", "Boat count").await;
@@ -1129,6 +1130,9 @@ async fn gpt_live_reaches_every_front_tool_by_delegating() {
         .and_then(|rest| rest.split(':').next())
         .unwrap_or_else(|| panic!("the helper is named by its id: {running}"))
         .to_string();
+    provider
+        .send(json!({"type":"heard","text":"Stop the boat count."}))
+        .unwrap();
     delegate("s1", json!({"tool":"stop","work":helper}));
     answered(&mut wire, "s1", "Stopped work on \"Boat count\"").await;
 

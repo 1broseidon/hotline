@@ -224,7 +224,7 @@ test("Settings › Computer has no offers switch, Sites list or Never, and reads
 	document.body.append(container);
 	const root = createRoot(container);
 	try {
-		await act(async () => root.render(<ComputerSection runtime={null} image={null} onRuntime={() => {}} onImage={() => {}} />));
+		await act(async () => root.render(<ComputerSection runtime={null} image={null} onRuntime={() => {}} onImage={async () => true} />));
 		expect(container.textContent).not.toMatch(/Offer your browser cookies|sign-in offers|Sites:|Never for this site/);
 		expect(calls.some((cmd) => cmd.startsWith("computer.cookies"))).toBe(false);
 	} finally {

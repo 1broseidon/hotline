@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { installDom } from "./dom";
 
@@ -6,6 +6,7 @@ const query = () => ({ matches: false, addEventListener() {}, removeEventListene
 Object.assign(globalThis, { window: { matchMedia: query } });
 const { App } = await import("../src/App");
 const { replaceDesks } = await import("../src/desks");
+const native = await import("../src/native");
 
 class NoResize {
 	observe() {}
@@ -45,6 +46,8 @@ const ada = {
 class FakeCore {
 	static readonly OPEN = 1;
 	static cancels: unknown[] = [];
+	/** Commands refused as a desk that is away refuses them. */
+	static away: string[] = [];
 	readyState = 1;
 	onopen: (() => void) | null = null;
 	onmessage: ((message: { data: string }) => void) | null = null;
@@ -65,6 +68,9 @@ class FakeCore {
 		}
 		if (frame["cmd"] === "client.hello") {
 			reply({ id, ok: true, result: { capabilities: ["threads", "threads2"] } });
+		} else if (FakeCore.away.includes(String(frame["cmd"]))) {
+			// As the bridge answers while the desk is away.
+			reply({ id, ok: false, error: "The desk is unreachable. Try again when it reconnects." });
 		} else if (frame["cmd"] === "session.cancel") {
 			FakeCore.cancels.push(frame["params"]);
 			reply({ id, ok: true, result: null });
@@ -84,8 +90,12 @@ let root: Root | null;
 let container: HTMLDivElement;
 let teardown: () => Promise<void>;
 
+let restores: (() => void)[] = [];
+
 beforeEach(async () => {
 	FakeCore.cancels = [];
+	FakeCore.away = [];
+	restores = [];
 	({ teardown } = installDom({
 		ResizeObserver: NoResize,
 		WebSocket: FakeCore,
@@ -105,6 +115,7 @@ afterEach(async () => {
 		root = null;
 	});
 	replaceDesks([]);
+	for (const restore of restores.reverse()) restore();
 	await teardown();
 });
 
@@ -139,4 +150,67 @@ test("the main conversation's Interrupt and Esc cut the turn as an interrupt, ne
 		{ personaId: "ada", interrupt: true },
 		{ personaId: "ada", interrupt: true },
 	]);
+});
+
+const notice = () => container.querySelector('.conversation [role="status"]')?.textContent ?? "";
+
+async function openAda() {
+	await act(async () => {
+		root!.render(<App />);
+	});
+	await settle();
+	const rail = container.querySelector<HTMLButtonElement>('[data-teammate-row][aria-label^="Ada"]')!;
+	await act(async () => {
+		rail.click();
+	});
+	await settle();
+	return rail;
+}
+
+test("a refused Interrupt is said in the conversation, so the turn going on does not look stopped", async () => {
+	FakeCore.away = ["session.cancel"];
+	await openAda();
+	const interrupt = container.querySelector<HTMLButtonElement>('button[title="Interrupt (Esc)"]');
+	if (interrupt === null) throw new Error(`No Interrupt in: ${container.textContent}`);
+	await act(async () => interrupt.click());
+	await settle();
+	expect(notice()).toContain("The desk is unreachable");
+	// Still working: the key is still Interrupt.
+	expect(container.querySelector('button[title="Interrupt (Esc)"]')).not.toBeNull();
+});
+
+test("a pin, move, lead or remove the desk refuses from the rail's menu is said in the conversation", async () => {
+	type Actions = Parameters<typeof native.popupTeammateMenu>[0];
+	let menu: Actions | null = null;
+	const popup = spyOn(native, "popupTeammateMenu").mockImplementation(async (actions) => {
+		menu = actions;
+	});
+	const confirm = spyOn(native, "confirmRemove").mockImplementation(async () => true);
+	restores.push(() => popup.mockRestore(), () => confirm.mockRestore());
+	FakeCore.away = ["persona.pin", "persona.lead", "persona.delete"];
+	const rail = await openAda();
+	const open = async () => {
+		await act(async () => {
+			rail.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+		});
+		if (menu === null) throw new Error("No menu");
+		return menu as Actions;
+	};
+	for (const [press, words] of [
+		[(actions: Actions) => actions.pin.onToggle(), "Couldn't pin teammate."],
+		[(actions: Actions) => actions.lead.onToggle(), "Couldn't change the lead."],
+		[(actions: Actions) => actions.onDelete(), "Couldn't remove Ada."],
+	] as const) {
+		const actions = await open();
+		await act(async () => press(actions));
+		await settle();
+		expect(notice()).toContain(words);
+		expect(notice()).toContain("The desk is unreachable");
+		// Nothing moved: Ada is still listed and open.
+		expect(container.querySelector('[data-teammate-row][aria-label^="Ada"]')).not.toBeNull();
+	}
+	for (const words of ["Couldn't pin teammate", "Couldn't unpin teammate", "Couldn't move teammate", "Couldn't change the lead", "Couldn't remove Ada"]) {
+		expect(words.split(" ").length).toBeGreaterThanOrEqual(3);
+		expect(words.split(" ").length).toBeLessThanOrEqual(5);
+	}
 });

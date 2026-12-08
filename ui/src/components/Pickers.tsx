@@ -92,9 +92,16 @@ export function useModelChoices({
 			throw error;
 		}
 	};
+	// A refusal is handed up and thrown on, as for the model, so the control
+	// that drew the choice puts the old one back at once.
 	const setConfig = async (configId: string, value: string) => {
 		onSaid(null);
-		await wire.command("session.set_config", { personaId, configId, value }).catch((error: Error) => onSaid(error.message));
+		try {
+			await wire.command("session.set_config", { personaId, configId, value });
+		} catch (error) {
+			onSaid((error as Error).message);
+			throw error;
+		}
 	};
 	// What a switch will land on, by the core's rules, shown dimmed until
 	// its answer says.
@@ -218,7 +225,7 @@ export function useModelChoices({
 					<div key={config.id} className="model-page-row">
 						<span className="model-page-check" />
 						<span className="model-page-name">{config.name}</span>
-						<Picker value={config.currentId ?? ""} choices={config.options} placeholder={config.name} label={config.name} onChange={(value) => void setConfig(config.id, value)} />
+						<Picker value={config.currentId ?? ""} choices={config.options} placeholder={config.name} label={config.name} onChange={(value) => void setConfig(config.id, value).catch(() => {})} />
 					</div>
 				))}
 			</div>

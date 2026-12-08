@@ -36,7 +36,8 @@ export function ConnectProvider({
 	replacing?: Credential | undefined;
 	/** The name a new account starts with: the provider's, numbered when it already has one. */
 	label?: string | undefined;
-	onConnected(made: Credential): void;
+	/** `notNamed` when the connection was made but the desk would not give it `label`: said where the person lands. */
+	onConnected(made: Credential, notNamed?: Refused): void;
 	onCancel(): void;
 }) {
 	const initial = provider.credentialKinds.length === 1 ? (provider.credentialKinds[0] ?? null) : null;
@@ -55,15 +56,21 @@ export function ConnectProvider({
 	const finish = async (created: Credential) => {
 		if (finished.current) return;
 		finished.current = true;
-		// Another account of a provider already connected starts on its own name.
+		// Another account of a provider already connected starts on its own
+		// name. The connection is made either way, so a refused name does not
+		// fail it: the account keeps the provider's name, and the caller says so.
+		let notNamed: Refused | undefined;
 		const made =
 			label !== undefined && label !== created.label
-				? await wire.command("credential.rename", { id: created.id, label }).catch(() => created)
+				? await wire.command("credential.rename", { id: created.id, label }).catch((error: unknown) => {
+						notNamed = refused("Couldn't name this account", error);
+						return created;
+					})
 				: created;
 		if (provider.modelDiscovery && made.providerId !== "ollama" && made.providerId !== "github-copilot") {
 			await wire.command("credential.refresh_models", { providerId: made.providerId }).catch(() => {});
 		}
-		onConnected(made);
+		onConnected(made, notNamed);
 		// Still mounted: the form is free again rather than busy for good.
 		finished.current = false;
 		step({ type: "reset" });

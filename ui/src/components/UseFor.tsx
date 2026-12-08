@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CapabilityJob, CapabilityOptions } from "../generated/contract";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { Picker } from "../ui/Menu";
 import { wire } from "../wire";
 import { Group } from "./settings/Group";
@@ -68,7 +68,7 @@ export function UseFor({
 	/** The options are stale: ask for them again. */
 	onChanged(): void;
 }) {
-	const { write, refusal } = useWrite(onChanged);
+	const { write, refusal } = useWrite(onChanged, CHOICE_FAILED);
 	return (
 		<>
 			<JobRow
@@ -85,28 +85,39 @@ export function UseFor({
 					label="Model for images"
 					onChange={(id) => {
 						const next = pickModel(id);
-						write({ images: next === null ? null : stored(next.provider, next.model) });
+						void write({ images: next === null ? null : stored(next.provider, next.model) });
 					}}
 				/>
 			</JobRow>
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 		</>
 	);
 }
 
+const CHOICE_FAILED = "Couldn't save the choice";
+
 /**
  * Every write is one `settings.update` of the whole setting, so the voice
  * object is merged from what the room holds and not rebuilt from the
- * options, which would drop the caps and the fallback.
+ * options, which would drop the caps and the fallback. It answers whether
+ * the desk took it, so what the window does beside it (letting go of this
+ * Mac's recognizer, leaving a page) waits for a yes. A refusal is said in
+ * `failed`, with the desk's own words behind it.
  */
-function useWrite(onChanged: () => void): { write(patch: Record<string, unknown>): void; refusal: string | null } {
-	const [refusal, setRefusal] = useState<string | null>(null);
+function useWrite(onChanged: () => void, failed: string): { write(patch: Record<string, unknown>): Promise<boolean>; refusal: Refused | null } {
+	const [refusal, setRefusal] = useState<Refused | null>(null);
 	const write = (patch: Record<string, unknown>) => {
 		setRefusal(null);
-		wire
+		return wire
 			.command("settings.update", { patch })
-			.then(onChanged)
-			.catch((error: Error) => setRefusal(error.message));
+			.then(() => {
+				onChanged();
+				return true;
+			})
+			.catch((error: unknown) => {
+				setRefusal(refused(failed, error));
+				return false;
+			});
 	};
 	return { write, refusal };
 }
@@ -143,13 +154,15 @@ export function CallSettings({
 	/** Opens the page of words the desk's models listen for. */
 	onWords?: (() => void) | undefined;
 }) {
-	const { write, refusal } = useWrite(onChanged);
+	const { write, refusal } = useWrite(onChanged, CHOICE_FAILED);
 	const live = options.live ?? [];
 	const front = callFront(voice, live);
 	const kind = callKind(front);
 	const rows = callRows(kind);
 	const chosen = chosenLive(live, front);
-	const setVoice = (job: "stt" | "tts" | "dispatcher", choice: Stored | null) => write({ voice: voicePatch(voice, job, choice) });
+	const setVoice = (job: "stt" | "tts" | "dispatcher", choice: Stored | null) => {
+		void write({ voice: voicePatch(voice, job, choice) });
+	};
 	const words = CALL_WORDS[kind];
 	const detail = kind !== "live" ? words.detail : chosen === undefined ? "Not connected" : (liveNote(chosen.front) ?? words.detail);
 	const onDesk = options.stt.options.some((one) => one.providerId === ON_THE_DESK);
@@ -166,7 +179,7 @@ export function CallSettings({
 					choices={callModelChoices(live, front)}
 					placeholder="Hotline Voice"
 					label="Model for calls"
-					onChange={(id) => write({ voice: frontPatch(voice, callModelPick(id)) })}
+					onChange={(id) => void write({ voice: frontPatch(voice, callModelPick(id)) })}
 				/>
 			</Row>
 			{rows.includes("Voice") && chosen !== undefined && (
@@ -177,7 +190,7 @@ export function CallSettings({
 						choices={chosen.voices.map((id) => ({ id, name: voiceLabel(id) }))}
 						placeholder="Voice"
 						label={`Voice for ${chosen.name}`}
-						onChange={(id) => write({ voice: frontPatch(voice, { provider: chosen.front, credential: chosen.credential, voice: { provider: chosen.front, voice: id } }) })}
+						onChange={(id) => void write({ voice: frontPatch(voice, { provider: chosen.front, credential: chosen.credential, voice: { provider: chosen.front, voice: id } }) })}
 					/>
 				</Row>
 			)}
@@ -237,14 +250,14 @@ export function CallSettings({
 					label="Acknowledge while the teammate thinks"
 					switchTip="Covers the wait"
 					checked={acknowledgeOf(voice)}
-					onChange={(on) => write({ voice: acknowledgePatch(voice, on) })}
+					onChange={(on) => void write({ voice: acknowledgePatch(voice, on) })}
 				/>
 			)}
 			{rows.includes("Interrupt") && <InterruptBySpeaking />}
 			{rows.includes("Transcription") && onDesk && onWords !== undefined && (
 				<OpenRow title="Words to listen for" value={saved.length === 0 ? "None" : saved.join(", ")} label="Words to listen for" onOpen={onWords} />
 			)}
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 		</Group>
 	);
 }
@@ -268,7 +281,7 @@ function Transcription({
 }: {
 	options: CapabilityOptions;
 	voice: unknown;
-	write(patch: Record<string, unknown>): void;
+	write(patch: Record<string, unknown>): Promise<boolean>;
 }) {
 	const hearsHere = useSpeechOnThisMac() !== null;
 	const hearHere = useHearOnThisMac() && hearsHere;
@@ -289,8 +302,11 @@ function Transcription({
 				label="Transcription"
 				onChange={(id) => {
 					if (id === ON_THIS_MAC) return setHearOnThisMac(true);
-					setHearOnThisMac(false);
-					write({ voice: voicePatch(voice, "stt", pickModel(id)) });
+					// This Mac's recognizer is let go only once the desk took the
+					// other choice: refused, the window still hears on this Mac.
+					void write({ voice: voicePatch(voice, "stt", pickModel(id)) }).then((saved) => {
+						if (saved) setHearOnThisMac(false);
+					});
 				}}
 			/>
 		</JobRow>
@@ -370,7 +386,7 @@ function withOff(choices: PickerChoice[]): PickerChoice[] {
  * nearest common word (voice.md, Hearing on the desk). A page under Voice.
  */
 export function ListenForPage({ voice, back, where, onChanged }: { voice: unknown; back: Back; where: string | undefined; onChanged(): void }) {
-	const { write, refusal } = useWrite(onChanged);
+	const { write, refusal } = useWrite(onChanged, "Couldn't save the words");
 	const saved = listenForOf(voice);
 	const [text, setText] = useState(saved.join(", "));
 	const changed = parseWords(text).join("\n") !== saved.join("\n");
@@ -379,8 +395,10 @@ export function ListenForPage({ voice, back, where, onChanged }: { voice: unknow
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();
-					write({ voice: listenForPatch(voice, parseWords(text)) });
-					back.onBack();
+					// Back only once the desk took them: refused, the page stays with the words typed and says why.
+					void write({ voice: listenForPatch(voice, parseWords(text)) }).then((saved) => {
+						if (saved) back.onBack();
+					});
 				}}
 			>
 				<Group title="Listen for">
@@ -396,7 +414,7 @@ export function ListenForPage({ voice, back, where, onChanged }: { voice: unknow
 					</PrimaryButton>
 				</FormFoot>
 			</form>
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 		</SettingsPage>
 	);
 }

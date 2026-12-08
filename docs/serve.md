@@ -627,7 +627,9 @@ hello discoveries take precedence across concurrent bridge sessions.
 The bridge exposes a watch receiver in `state`. Its wire connection reconnects
 with jittered backoff (±20%) from half a second, doubling to 30 seconds, and
 every five minutes once the desk has been away five (`remote/backoff.rs`,
-shared with the linked-desk dialer); a connection that opens starts it over.
+shared with the linked-desk dialer); a connection that stood ten seconds
+starts it over when it closes, so a desk that says hello and drops at once is
+dialled no faster than one that never answers.
 It resubscribes for fresh snapshots. The state says `connecting` for the first
 dial and after a drop, then `unreachable` once, and stays there while the desk
 is dialled again: it moves only when the desk does, so the shell's list is not

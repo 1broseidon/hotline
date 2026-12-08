@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 test("a blip shorter than the grace shows nothing, longer reconnects, settled is away, and coming back is at once", async () => {
-	const { calmState, nextMove, observe, GRACE_MS, AWAY_MS } = await import("../src/calm");
+	const { calmState, nextMove, observe, GRACE_MS, AWAY_MS, STAND_MS } = await import("../src/calm");
 	expect(GRACE_MS).toBe(8_000);
 	expect(AWAY_MS).toBe(300_000);
 	// Never up yet: starting, then the same marks.
@@ -53,9 +53,9 @@ test("a blip shorter than the grace shows nothing, longer reconnects, settled is
 	for (const [up, at] of [[false, 1_000], [true, 2_000], [false, 3_000], [false, 7_000]] as const) expect(observe("w", up, at).calm).toBe("up");
 	expect(observe("w", false, 3_000 + GRACE_MS).calm).toBe("reconnecting");
 	expect(observe("w", false, 3_000 + AWAY_MS).calm).toBe("away");
-	// Back: up at once, and the next drop starts its grace over.
+	// Back: up at once, and a drop after it has stood starts its grace over.
 	expect(observe("w", true, 3_000 + AWAY_MS + 1).calm).toBe("up");
-	expect(observe("w", false, 3_000 + AWAY_MS + 2).calm).toBe("up");
+	expect(observe("w", false, 3_000 + AWAY_MS + 1 + STAND_MS).calm).toBe("up");
 });
 
 test("the rail's one notice keeps a fixed order and one string per state", async () => {
@@ -304,5 +304,55 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 	expect(pill().dataset["reconnecting"]).toBeUndefined();
 	expect(notice()).toBe("Unpaired");
 	expect(greyed()).toBe(1);
+	await act(async () => root.unmount());
+});
+
+test("a desk that says hello and drops again at once is the same drop: up shows, but its grace and away still come", async () => {
+	const { observe, GRACE_MS, AWAY_MS, STAND_MS } = await import("../src/calm");
+	expect(STAND_MS).toBe(3_000);
+	expect(observe("flap", true, 0).calm).toBe("up");
+	expect(observe("flap", false, 10_000).calm).toBe("up");
+	// Open for a second every so often, as a desk that answers its hello then drops.
+	let at = 10_000;
+	const seen: string[] = [];
+	while (at < 10_000 + AWAY_MS + 60_000) {
+		at += 1_000;
+		expect(observe("flap", true, at).calm).toBe("up");
+		at += 1_000;
+		seen.push(observe("flap", false, at).calm);
+		at += 4_000;
+		seen.push(observe("flap", false, at).calm);
+	}
+	expect(seen.slice(0, 2)).toEqual(["up", "up"]);
+	expect(seen).toContain("reconnecting");
+	expect(seen.at(-1)).toBe("away");
+	expect(at - 10_000).toBeGreaterThan(GRACE_MS);
+	// Up long enough, it is over: the next drop has its grace again.
+	expect(observe("flap", true, at).calm).toBe("up");
+	expect(observe("flap", false, at + STAND_MS).calm).toBe("up");
+});
+
+test("the pill and the rail keep their look while a desk flaps up for a moment at a time", async () => {
+	const { act } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { useCalm } = await import("../src/calm");
+	const { conversationLine, NamePill } = await import("../src/components/NamePill");
+	function Pill({ up }: { up: boolean }) {
+		const calm = useCalm("wire:flapper", up);
+		return <NamePill entry={entry("fig")} title="Fig" line={conversationLine(up ? "open" : "closed", entry("fig"), calm)} reconnecting={calm === "reconnecting"} hint="Settings" onPress={() => {}} />;
+	}
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	await act(async () => root.render(<Pill up />));
+	await act(async () => root.render(<Pill up={false} />));
+	for (let i = 0; i < 6; i++) {
+		now += 1_000;
+		await act(async () => root.render(<Pill up />));
+		now += 1_000;
+		await act(async () => root.render(<Pill up={false} />));
+	}
+	// Twelve seconds of one-second opens: past the grace, it rings.
+	expect(container.querySelector<HTMLElement>(".name-pill")!.dataset["reconnecting"]).toBe("true");
 	await act(async () => root.unmount());
 });

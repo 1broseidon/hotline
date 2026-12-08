@@ -32,6 +32,13 @@ export function windowUp(connection: Connection, desk: DeskState | null | undefi
 export const GRACE_MS = 8_000;
 /** How long a connection is down before it reads as away: when the desk's redial slows to every five minutes. */
 export const AWAY_MS = 5 * 60_000;
+/**
+ * How long a connection must stay up for its next drop to be a new one. Up
+ * is shown at once, but a desk that says hello and drops again within this
+ * is still the same drop, or its brief opens would keep it "up" for ever
+ * (security review L2).
+ */
+export const STAND_MS = 3_000;
 
 /**
  * `up`: connected, or down for less than the grace after it was. `starting`:
@@ -40,7 +47,7 @@ export const AWAY_MS = 5 * 60_000;
  */
 export type Calm = "up" | "starting" | "reconnecting" | "away";
 
-type Seen = { downSince: number | null; everUp: boolean };
+type Seen = { downSince: number | null; upSince: number | null; everUp: boolean };
 
 /** Each connection's history, by key, kept across renders and remounts: a row drawn again is no new connection. */
 const seen = new Map<string, Seen>();
@@ -65,8 +72,15 @@ export function nextMove(downSince: number | null, now: number): number | null {
 
 /** Notes where connection `key` stands now, and answers its calm state. */
 export function observe(key: string, up: boolean, now: number = Date.now()): { calm: Calm; downSince: number | null } {
-	const was = seen.get(key) ?? { downSince: null, everUp: false };
-	const next: Seen = up ? { downSince: null, everUp: true } : { downSince: was.downSince ?? now, everUp: was.everUp };
+	const was = seen.get(key) ?? { downSince: null, upSince: null, everUp: false };
+	if (up) {
+		// Up shows at once; when the drop it ended began is kept, until it has stood.
+		seen.set(key, { downSince: was.downSince, upSince: was.upSince ?? now, everUp: true });
+		return { calm: "up", downSince: null };
+	}
+	const brief = was.upSince !== null && now - was.upSince < STAND_MS;
+	const same = was.downSince !== null && (was.upSince === null || brief);
+	const next: Seen = { downSince: same ? was.downSince : now, upSince: null, everUp: was.everUp };
 	seen.set(key, next);
 	return { calm: calmState(next.downSince, next.everUp, now), downSince: next.downSince };
 }

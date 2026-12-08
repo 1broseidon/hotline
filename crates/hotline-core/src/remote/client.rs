@@ -918,7 +918,7 @@ impl Client {
                         }));
                     }
                     state.send_replace(State::Open);
-                    backoff.reset();
+                    let stood_from = tokio::time::Instant::now();
                     if incoming.send(text.to_string()).await.is_err() {
                         return;
                     }
@@ -973,6 +973,9 @@ impl Client {
                     for id in pending {
                         if incoming.send(json!({"id":id,"ok":false,"error":"The desk disconnected. This action may have completed; check before trying again."}).to_string()).await.is_err() { return; }
                     }
+                    // Only a connection that stood a while starts the schedule
+                    // over: one that said hello and dropped keeps its place.
+                    backoff.closed_after(stood_from.elapsed());
                 }
             }
             state.send_if_modified(|now| {

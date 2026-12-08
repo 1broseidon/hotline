@@ -414,6 +414,12 @@ into something by text it read:
   quiet and queued for the call. If the voice is reconnecting when it is
   posted, or the call ends or holds before the whole result is said, the post
   is made loud and pushed as any other post. A result never goes unseen.
+  On a front, "said" means handed whole to the call's voice, not heard: the
+  desk counts the result said once the provider has the whole line, before
+  it has spoken it, and Gemini Live may still be holding it for a quiet
+  moment. A hang-up in those seconds leaves the post quiet in the main chat,
+  with no push. No provider reports which reply spoke which line, so the
+  desk cannot wait for that reply's end instead.
 
 Reads are bound to the call thread and the teammate's current capability
 lease. `validate_call_thread` checks ownership and lifecycle before work or

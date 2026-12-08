@@ -549,3 +549,121 @@ fn speech_outside_a_reply_is_counted_for_the_log() {
     heard.event(&quiet).unwrap();
     assert_eq!(heard.outside, (1, 2));
 }
+
+/// Every sideband event the log reads, with words, instructions, ids and a
+/// credential in it that must never reach the log.
+fn private_events() -> Vec<Value> {
+    let words = "PRIVATE_WORDS Bearer secret-token";
+    vec![
+        json!({"type": "delegation.created", "item": {"id": "PRIVATE_ID", "type": "delegation",
+            "target": "client", "content": [{"type": "input_text", "text": words}]}}),
+        json!({"type": "session.context.append", "channel": "commentary",
+            "content": [{"type": "input_text", "text": words}], "event_id": "PRIVATE_ID"}),
+        json!({"type": "delegation.context.append", "channel": "speakable",
+            "delegation_item_id": "PRIVATE_ID", "content": [{"type": "input_text", "text": words}]}),
+        json!({"type": "turn.done", "turn": {"id": "PRIVATE_ID", "role": "user", "transcript": words}}),
+        json!({"type": "turn.created", "turn": {"id": "PRIVATE_ID", "role": "assistant"}}),
+        json!({"type": "input_transcript.added", "item": {"id": "PRIVATE_ID", "text": words}}),
+        json!({"type": "output_transcript.added", "item": {"id": "PRIVATE_ID", "text": words}}),
+        json!({"type": "error", "error": {"code": "invalid_value", "message": words,
+            "event_id": "PRIVATE_ID"}}),
+        json!({"type": "session.started", "session": {"id": "PRIVATE_ID", "instructions": words,
+            "model": "gpt-live-1-codex", "expires_at": 1}}),
+    ]
+}
+
+#[test]
+fn each_sideband_event_is_logged_by_type_and_size_never_by_what_it_says() {
+    let lines: Vec<String> = private_events()
+        .iter()
+        .map(|event| traced(event, 5).expect("each is logged"))
+        .collect();
+    for line in &lines {
+        for private in ["PRIVATE", "secret-token", "Bearer", "gpt-live-1-codex"] {
+            assert!(!line.contains(private), "{line}");
+        }
+    }
+    let words = "PRIVATE_WORDS Bearer secret-token".len();
+    assert_eq!(
+        lines,
+        [
+            format!("event=delegation.created target=client text_bytes={words}"),
+            format!("event=session.context.append channel=commentary bytes={words}"),
+            format!("event=delegation.context.append channel=speakable bytes={words}"),
+            format!("event=turn.done role=user transcript_bytes={words}"),
+            "event=turn.created role=assistant".to_string(),
+            format!("event=input_transcript.added text_bytes={words}"),
+            format!("event=output_transcript.added text_bytes={words}"),
+            "event=error code=invalid_value".to_string(),
+            format!(
+                "event=session.started instructions={words} bytes of 5 sent fields=expires_at,id,instructions,model"
+            ),
+        ]
+    );
+    // Speech is summed up per reply, not a line per chunk.
+    assert_eq!(
+        traced(
+            &json!({"type": "output_audio.delta", "audio": pcm(&[9; 8])}),
+            5
+        ),
+        None
+    );
+    // A type the adapter does not know is logged, so the log shows what
+    // the server sends; one that is not a plain name cannot forge a line.
+    assert_eq!(
+        traced(&json!({"type": "session.created", "session": {}}), 5).as_deref(),
+        Some("event=session.created instructions=not echoed of 5 sent fields=")
+    );
+    assert_eq!(
+        traced(&json!({"type": "rate_limits.updated"}), 5).as_deref(),
+        Some("event=rate_limits.updated")
+    );
+    assert_eq!(
+        traced(&json!({"type": "x\n[voice] forged line"}), 5).as_deref(),
+        Some("event=unrecognised")
+    );
+    assert_eq!(traced(&json!({}), 5).as_deref(), Some("event=none"));
+}
+
+#[test]
+fn the_log_says_whether_the_session_holds_the_instructions_the_call_was_created_with() {
+    let instructions = "x".repeat(13_351);
+    let session = |text: &str| json!({"instructions": text, "voice": "PRIVATE"});
+    assert_eq!(
+        session_echo(&session(&instructions), instructions.len()),
+        "instructions=13351 bytes as sent fields=instructions,voice"
+    );
+    assert_eq!(
+        session_echo(&session(&instructions[..8_192]), instructions.len()),
+        "instructions=8192 bytes of 13351 sent fields=instructions,voice"
+    );
+    assert_eq!(
+        session_echo(&json!({"id": "PRIVATE"}), instructions.len()),
+        "instructions=not echoed of 13351 sent fields=id"
+    );
+}
+
+#[test]
+fn a_context_update_is_logged_as_each_piece_the_sideband_is_sent() {
+    let given = context(&["Person: Make the deck."], "Main conversation: idle", &[]);
+    let mut standing = Standing::new(&given);
+    let fresh = context(
+        &["Person: Make the deck.", &"You: Done. ".repeat(100)],
+        "Main conversation: idle",
+        &[],
+    );
+    let events = sideband_events(&mut standing, &Command::Instructions(fresh));
+    assert!(events.len() > 1, "a long update goes in pieces");
+    let mut total = 0;
+    for event in &events {
+        let line = traced(event, 0).unwrap();
+        let bytes: usize = line
+            .strip_prefix("event=session.context.append channel=commentary bytes=")
+            .unwrap_or_else(|| panic!("{line}"))
+            .parse()
+            .unwrap();
+        assert!(bytes <= CONTEXT_BYTES, "{line}");
+        total += bytes;
+    }
+    assert_eq!(total, quiet(&events).len());
+}

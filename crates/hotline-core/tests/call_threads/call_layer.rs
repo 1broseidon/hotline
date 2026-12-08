@@ -1161,3 +1161,123 @@ async fn gpt_live_reaches_every_front_tool_by_delegating() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
 }
+
+/// A provider whose delegating can be switched between calls, so two calls
+/// on one desk, one as Grok (tools of its own) and one as GPT-Live
+/// (delegating), are opened from the same room state. It keeps every
+/// config it is opened with, and each session's ends so the call stays up.
+struct Either {
+    delegates: std::sync::atomic::AtomicBool,
+    configs: Mutex<Vec<RealtimeConfig>>,
+    kept: Mutex<Vec<SessionEnds>>,
+}
+
+/// The test's ends of one scripted session: what the core asked, and where
+/// the provider's events would go.
+type SessionEnds = (
+    mpsc::Receiver<Command>,
+    mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
+);
+
+#[async_trait::async_trait]
+impl Realtime for Either {
+    fn id(&self) -> SpeechId {
+        SpeechId {
+            provider_id: "either".into(),
+            model_id: "voice".into(),
+            voice: None,
+        }
+    }
+    fn is_subscription(&self) -> bool {
+        true
+    }
+    fn delegates(&self) -> bool {
+        self.delegates.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    async fn open(&self, config: RealtimeConfig) -> Result<RealtimeSession, SpeechError> {
+        self.configs.lock().unwrap().push(config);
+        let (session, commands, events) = RealtimeSession::scripted(256);
+        self.kept.lock().unwrap().push((commands, events));
+        Ok(session)
+    }
+}
+
+/// The instructions a call is created with are the same for a model that
+/// delegates (GPT-Live) as for one with tools of its own (Grok), from the
+/// same room state, but for one block: the delegation rules, which list the
+/// tools the other is given as session tools. The main chat, the running
+/// work and the call so far are byte for byte the same, so GPT-Live is
+/// never given less context than Grok at the start of a call.
+#[tokio::test]
+async fn gpt_live_starts_a_call_with_grok_s_instructions_and_only_the_delegation_rules_added() {
+    let either = Arc::new(Either {
+        delegates: false.into(),
+        configs: Mutex::new(Vec::new()),
+        kept: Mutex::new(Vec::new()),
+    });
+    let mut desk = open_with_front(Some(either.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(
+        &mut desk,
+        &ada,
+        "I love snoozing.\nREPLY_JSON \"Then keep the snooze if you still get up on time.\"",
+    )
+    .await;
+    let mut opened = Vec::new();
+    for delegates in [false, true] {
+        either
+            .delegates
+            .store(delegates, std::sync::atomic::Ordering::SeqCst);
+        let call = uuid::Uuid::new_v4().to_string();
+        let started = desk
+            .client
+            .call(
+                "voice.call_start",
+                json!({"callId":call,"personaId":ada,"mode":"front"}),
+            )
+            .await;
+        assert_eq!(started["ok"], true, "{started}");
+        let count = opened.len() + 1;
+        crate::common::until("the front opens", || {
+            either.configs.lock().unwrap().len() >= count
+        })
+        .await;
+        opened.push(either.configs.lock().unwrap()[count - 1].clone());
+        desk.client
+            .call("voice.call_end", json!({"callId":call}))
+            .await;
+    }
+    let grok = &opened[0].instructions;
+    let live = &opened[1].instructions;
+    let start = live
+        .find("\n\nUse the protocol's client delegation to act")
+        .expect("GPT-Live is told how to delegate");
+    let end = start
+        + 2
+        + live[start + 2..]
+            .find("\n\n")
+            .expect("context follows the rules");
+    let rules = &live[start..end];
+    eprintln!(
+        "instructions at call creation: grok {} bytes, gpt-live {} bytes, delegation rules {} bytes",
+        grok.len(),
+        live.len(),
+        rules.len()
+    );
+    assert_eq!(&live.replacen(rules, "", 1), grok, "only the rules differ");
+    assert!(!grok.contains("client delegation"));
+    assert!(
+        main_chat(live).contains("You: Then keep the snooze"),
+        "{live}"
+    );
+    assert_eq!(main_chat(grok), main_chat(live));
+    // Grok gets the same tools as session tools; GPT-Live, as delegations.
+    for tool in &opened[0].tools {
+        assert!(
+            rules.contains(&format!("- {{\"tool\":\"{}\"", tool.name)),
+            "{} is a delegation: {rules}",
+            tool.name
+        );
+    }
+    assert_eq!(opened[0].tools, opened[1].tools);
+}

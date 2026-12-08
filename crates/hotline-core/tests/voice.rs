@@ -110,6 +110,7 @@ impl Dispatcher for ScriptDispatcher {
         &self,
         words: &str,
         written: &str,
+        _: &[String],
         instruction: &str,
         _: Arc<Budget>,
     ) -> Result<String, String> {

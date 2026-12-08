@@ -207,6 +207,25 @@ fn posted_from(slice: &[Value], thread: &hotline_contract::ThreadId) -> Vec<Stri
         .collect()
 }
 
+/// The newest `count` lines the call said on its thread `events`, oldest
+/// first, each as it last stood under its id.
+pub(crate) fn said_lately(events: &[Value], count: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut said: Vec<String> = events
+        .iter()
+        .rev()
+        .filter(|event| event["kind"] == "agent")
+        .filter(|event| event["id"].as_str().is_none_or(|id| seen.insert(id)))
+        .filter_map(|event| event["text"].as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .take(count)
+        .map(str::to_string)
+        .collect();
+    said.reverse();
+    said
+}
+
 /// Where a teammate line was posted from, when it was not its main
 /// conversation's own turn.
 fn posted_by(event: &Value) -> Option<&'static str> {
@@ -220,6 +239,23 @@ fn posted_by(event: &Value) -> Option<&'static str> {
 }
 
 impl Calls {
+    /// What the call said last, oldest first: the newest `count` of its own
+    /// lines on its thread, each as it last stood (a line said in pieces is
+    /// written again under its id as it grows). Empty when the call has no
+    /// thread.
+    pub(super) fn said_lately(&self, id: &str, count: usize) -> Vec<String> {
+        let Some(stream) = self
+            .change(id, |call| Ok(call.thread.clone()))
+            .ok()
+            .flatten()
+            .as_ref()
+            .and_then(StreamId::of_thread)
+        else {
+            return Vec::new();
+        };
+        self.log.read(&stream, |events| said_lately(events, count))
+    }
+
     pub(super) fn front_context(
         &self,
         id: &str,
@@ -459,5 +495,36 @@ mod tests {
         let chat = main_chat_newest(None, chat_lines_newest(&events));
         assert!(!chat.contains("OLDEST_LINE") && !chat.contains("Middle 0"));
         assert_eq!(chat, main_chat(None, &chat_lines(&events)));
+    }
+
+    /// The lines a rewrite is shown, from a call thread as it is written:
+    /// a line said in pieces stands under its id as it last stood, the
+    /// person's lines and notices are not the call's, and only the newest
+    /// are taken, oldest first.
+    #[test]
+    fn what_the_call_said_last_is_read_as_each_line_last_stood() {
+        let events = vec![
+            json!({"kind": "link", "id": "link:call:x", "title": "Call"}),
+            json!({"kind": "agent", "id": "front-x-3", "text": "I checked how short sleep "}),
+            json!({"kind": "agent", "id": "front-x-3", "text": "I checked how short sleep affects thinking."}),
+            json!({"kind": "agent", "id": "front-x-4", "text": "Attention lapses build up."}),
+            json!({"kind": "user", "id": "u1", "text": "Go on."}),
+            json!({"kind": "notice", "id": "n1", "text": "Speech interrupted."}),
+            json!({"kind": "agent", "id": "front-x-6", "text": "I checked how sleep affects measured work performance."}),
+            json!({"kind": "agent", "id": "front-x-7", "text": "  "}),
+        ];
+        assert_eq!(
+            said_lately(&events, 3),
+            [
+                "I checked how short sleep affects thinking.",
+                "Attention lapses build up.",
+                "I checked how sleep affects measured work performance.",
+            ]
+        );
+        assert_eq!(
+            said_lately(&events, 1),
+            ["I checked how sleep affects measured work performance."]
+        );
+        assert_eq!(said_lately(&[], 3), [] as [String; 0]);
     }
 }

@@ -369,23 +369,11 @@ export const TURN_BY_TURN = "turn-by-turn";
 const LIVE_NAMES: Record<string, string> = { grok: "Grok Voice", "gpt-live": "GPT-Live", openai: "GPT Realtime", gemini: "Gemini Live" };
 
 /**
- * What the Model row says under a live model that needs saying: a free
- * Gemini key's calls are used to improve Google's products, and the desk
- * cannot tell a free key from a paid one (docs/voice.md).
- */
-const LIVE_NOTES: Record<string, string> = { gemini: "Free keys train Google" };
-
-/**
  * A table's entry for `key` only when the table holds it itself: a provider
  * named `constructor` or `__proto__` is not one of these models.
  */
 function own(table: Record<string, string>, key: string): string | undefined {
 	return Object.hasOwn(table, key) ? table[key] : undefined;
-}
-
-/** The Model row's line under a live model, when it has one of its own. */
-export function liveNote(front: string): string | undefined {
-	return own(LIVE_NOTES, front);
 }
 
 /** A live model by the name the person knows it by: "GPT-Live" for `gpt-live`. */

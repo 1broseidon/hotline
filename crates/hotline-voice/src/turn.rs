@@ -863,7 +863,13 @@ impl Calls {
                     && let Ok(assistant) = self.dispatcher()
                     && let Ok(Ok(pointer)) = tokio::time::timeout(
                         REWRITE_WAIT,
-                        assistant.rewrite("", &written, &instruction, self.ledger.clone()),
+                        assistant.rewrite(
+                            "",
+                            &written,
+                            &self.said_lately(id, super::dispatcher::REWRITE_SAID_LINES),
+                            &instruction,
+                            self.ledger.clone(),
+                        ),
                     )
                     .await
                 {
@@ -970,11 +976,13 @@ impl Calls {
                 Ok((call.target.clone(), call.words.clone()))
             })
             .ok()?;
+        let said = self.said_lately(id, super::dispatcher::REWRITE_SAID_LINES);
         let rewritten = tokio::time::timeout(
             REWRITE_WAIT,
             assistant.rewrite(
                 &words,
                 written,
+                &said,
                 &self.narration_instruction(Some(id), written),
                 self.ledger.clone(),
             ),

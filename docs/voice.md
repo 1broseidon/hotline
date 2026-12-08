@@ -1239,6 +1239,13 @@ untagged written result before the live model speaks it: a short line is used
 as written, a longer result is rewritten within six seconds, and failure uses
 the bounded opening. This rewrite spends the Chat budget and never changes
 what was already heard. The live provider's actual speech is the transcript.
+The rewrite is shown the last three lines the call said, so it does not open
+as they did: it goes straight to the finding, never opens with "I checked"
+or another account of what was done, and names the topic only as far as it
+takes to tell this result from others. A helper started from a call writes
+its own spoken result under the same rule (its brief, in
+`session/sides/helpers.rs`), since helpers finish beside each other and each
+writes blind to the others' results.
 
 ### How each reply was said
 
@@ -1582,7 +1589,15 @@ answered result, go in on the `speakable` channel, which the model says in
 its own words rather than verbatim. Each reply logs how its speech reached
 the desk (`[voice] GPT-Live reply audio:` its length, chunk sizes, and how
 late its latest chunk came against the window's 80 ms start), so a gap in
-the speech can be told from an artefact of playback (task-592).
+the speech can be told from an artefact of playback (task-592). Creating
+the call logs the instructions' length in bytes and the HTTP status
+(`[voice] gpt-live-1-codex session=… call create:`), and each sideband
+event received, sent or held for `session.started` logs one line in the
+socket providers' style (`… +<ms>ms received event=<type>`): the type, and
+only sizes, roles, channels or an error's code besides, never words,
+instructions, ids or credentials. Speech chunks are left to the per-reply
+line. A session event says how many bytes of instructions the server
+echoes against those sent, or that it echoes none.
 The sign-in cannot use `responses` delegation: the service refuses its
 validation connection with HTTP 401. Its instructions go in once, when the
 call is created: the session refuses `session.update` of them
@@ -1674,14 +1689,10 @@ spoken at $12.00 a million tokens, about $0.005 and $0.018 a minute, plus
 about 12,000 tokens re-billed at three turns a minute once the window is
 full ([pricing](https://aistudio.google.com/docs/pricing)).
 
-A Gemini key on the free tier is billed nothing, and Google's terms say what
-is sent on it is used to improve Google's products and may be read by human
-reviewers (outside the EEA, Switzerland and the UK); only a key on a project
-with Cloud Billing is on the paid terms
-([terms](https://aistudio.google.com/docs/terms)). Nothing in the API tells
-a client which tier a key is on, so Settings says "Free keys train Google"
-under Gemini Live for every key. A call speaks the person's voice and the
-teammate's context to the model, so use a paid key for anything private.
+Hotline shows no line, card or confirmation about what a provider does with
+what is sent on a key (Google's terms, for one, differ between a free-tier
+Gemini key and a paid one): the person chose the key and its terms, and
+those are between them and the provider.
 
 A call resolves the selected front from the vault at start. The core follows
 Settings when `mode` is omitted, requires live for `mode: "front"`, and accepts

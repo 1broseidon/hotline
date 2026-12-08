@@ -30,7 +30,6 @@ import {
 	IMAGES_OFF_CHOICE,
 	listenForOf,
 	listenForPatch,
-	liveNote,
 	OFF,
 	parseWords,
 	type PickerChoice,
@@ -151,7 +150,7 @@ export function CallSettings({
 	const chosen = chosenLive(live, front);
 	const setVoice = (job: "stt" | "tts" | "dispatcher", choice: Stored | null) => write({ voice: voicePatch(voice, job, choice) });
 	const words = CALL_WORDS[kind];
-	const detail = kind !== "live" ? words.detail : chosen === undefined ? "Not connected" : (liveNote(chosen.front) ?? words.detail);
+	const detail = kind === "live" && chosen === undefined ? "Not connected" : words.detail;
 	const onDesk = options.stt.options.some((one) => one.providerId === ON_THE_DESK);
 	const saved = listenForOf(voice);
 	// The rule says no place: the desk keeps how calls run, but

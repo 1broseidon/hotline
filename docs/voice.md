@@ -1554,7 +1554,13 @@ same call-thread work as the other fronts. There is no intermediate call
 assistant. A line for the person goes in on the `speakable` channel, which
 the model says in its own words rather than verbatim.
 The sign-in cannot use `responses` delegation: the service refuses its
-validation connection with HTTP 401. The server stops a reply itself when the person talks; the
+validation connection with HTTP 401. Its instructions go in once, when the
+call is created: the session refuses `session.update` of them
+(`immutable_field_update`), so the call's context as it changes (the main
+chat, what runs, the call so far) goes on the quiet `commentary` channel as
+`session.context.append`, the parts of the same text that changed since the
+model was last given it, each whole or, for a long part that only gained
+lines, its first line and the new lines. The server stops a reply itself when the person talks; the
 adapter reports the person's new turn as a barge-in so the client cuts its
 playback. Lines wait for `session.started`. Creating the call is retried on
 a 5xx or an unreachable server, and a dropped sideband is joined again. A

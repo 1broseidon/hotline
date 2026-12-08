@@ -5,7 +5,7 @@
 //! [`ADAPTERS`].
 
 use super::*;
-use crate::realtime::live::{Heard, sideband_events};
+use crate::realtime::live::{Heard, Standing, sideband_events};
 use futures_util::future::BoxFuture;
 
 /// A front tool call as the call routes it: the tool's name and arguments.
@@ -208,7 +208,12 @@ fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
                 .unwrap()
         })
         .collect();
-    (events, commands.iter().map(sideband_events).collect())
+    let mut standing = Standing::new("");
+    let wire = commands
+        .iter()
+        .map(|command| sideband_events(&mut standing, command))
+        .collect();
+    (events, wire)
 }
 
 /// Gives a command through the session's own input.

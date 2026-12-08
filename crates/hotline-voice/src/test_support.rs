@@ -6,6 +6,23 @@ pub use crate::input::validate_audio;
 pub use crate::local_front::NOTHING_RUNNING;
 pub use crate::synthesis::{goodbye, own_voice, speech_ready};
 
+/// GPT-Live's own wire, for a test that plays its server: the session a
+/// call is created with, then what each command puts on the sideband.
+pub struct GptLiveWire(crate::realtime::live::Standing);
+
+impl GptLiveWire {
+    pub fn created(config: &crate::realtime::RealtimeConfig) -> (Self, serde_json::Value) {
+        (
+            Self(crate::realtime::live::Standing::new(&config.instructions)),
+            crate::realtime::live::session_settings(&config.instructions, &config.voice),
+        )
+    }
+
+    pub fn sideband(&mut self, command: &crate::realtime::Command) -> Vec<serde_json::Value> {
+        crate::realtime::live::sideband_events(&mut self.0, command)
+    }
+}
+
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     super::lock(mutex)
 }

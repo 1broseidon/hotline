@@ -861,3 +861,177 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         assert_eq!(says.len(), 1, "{says:?}");
     }
 }
+
+/// GPT-Live, as its adapter puts the call on its wire: the session the call
+/// is created with, then each command as the sideband events it becomes
+/// (`hotline_voice`'s `realtime/live.rs`). The test plays the server, and
+/// sends the model's delegations as the adapter reports them.
+struct LiveWire {
+    wire: Mutex<Option<(mpsc::UnboundedSender<Value>, mpsc::UnboundedReceiver<Value>)>>,
+}
+
+impl LiveWire {
+    fn open() -> (
+        Arc<Self>,
+        mpsc::UnboundedReceiver<Value>,
+        mpsc::UnboundedSender<Value>,
+    ) {
+        let (to_test, wire) = mpsc::unbounded_channel();
+        let (provider, from_provider) = mpsc::unbounded_channel();
+        (
+            Arc::new(Self {
+                wire: Mutex::new(Some((to_test, from_provider))),
+            }),
+            wire,
+            provider,
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl Realtime for LiveWire {
+    fn id(&self) -> SpeechId {
+        SpeechId {
+            provider_id: "openai-codex".into(),
+            model_id: "gpt-live-1-codex".into(),
+            voice: None,
+        }
+    }
+    fn is_subscription(&self) -> bool {
+        true
+    }
+    fn delegates(&self) -> bool {
+        true
+    }
+    async fn open(&self, config: RealtimeConfig) -> Result<RealtimeSession, SpeechError> {
+        let (out, mut from_provider) = self
+            .wire
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or(SpeechError::Cancelled)?;
+        let (mut wire, created) = hotline_voice::test_support::GptLiveWire::created(&config);
+        out.send(json!({"type":"call.created","session":created}))
+            .unwrap();
+        let (session, mut commands, events) = RealtimeSession::scripted(256);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                for event in wire.sideband(&command) {
+                    if out.send(event).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(message) = from_provider.recv().await {
+                let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
+                let event = match message["type"].as_str().unwrap_or_default() {
+                    "heard" => RealtimeEvent::Heard(text("text")),
+                    "delegation" => RealtimeEvent::Delegated {
+                        call_id: text("id"),
+                        text: text("text"),
+                    },
+                    _ => continue,
+                };
+                if events.send(Ok(event)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(session)
+    }
+}
+
+/// The text GPT-Live's sideband was given on one channel, gathered from the
+/// pieces it takes, until it holds `wanted`. A `session.update` never goes:
+/// the session refuses its instructions once it has started.
+async fn sideband_text(
+    wire: &mut mpsc::UnboundedReceiver<Value>,
+    kind: &str,
+    channel: &str,
+    wanted: &str,
+) -> String {
+    tokio::time::timeout(PATIENCE, async {
+        let mut text = String::new();
+        loop {
+            let event = wire.recv().await.expect("the adapter is open");
+            assert_ne!(event["type"], "session.update", "{event}");
+            if event["type"] == kind && event["channel"] == channel {
+                text.push_str(event["content"][0]["text"].as_str().unwrap());
+                if text.contains(wanted) {
+                    return text;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("GPT-Live was never given {wanted:?} on {kind} {channel}"))
+}
+
+/// GPT-Live is given the context Grok is: the main chat is in the
+/// instructions its call is created with, before any reply, and a line typed
+/// in the chat mid-call reaches it in the next context it is given, as quiet
+/// context, since its session refuses new instructions (a real call on
+/// 2026-12-07 was refused every `session.update`). The text is the context
+/// Grok gets, byte for byte.
+#[tokio::test]
+async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
+    let (live, mut wire, _provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(
+        &mut desk,
+        &ada,
+        "Make the deck.\nREPLY_JSON \"The Sleep and Performance deck is done.\"",
+    )
+    .await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let created = sent(&mut wire, "call.created", |_| true).await;
+    let instructions = created["session"]["instructions"].as_str().unwrap();
+    assert!(
+        main_chat(instructions).contains("Person: Make the deck."),
+        "{instructions}"
+    );
+    assert!(
+        main_chat(instructions).ends_with("You: The Sleep and Performance deck is done."),
+        "{instructions}"
+    );
+    assert!(created["session"].get("tools").is_none());
+    let sent_typed = desk
+        .client
+        .call(
+            "session.prompt",
+            json!({"personaId":ada,"text":"MIDCALL_TYPED"}),
+        )
+        .await;
+    assert_eq!(sent_typed["ok"], true);
+    let update = sideband_text(
+        &mut wire,
+        "session.context.append",
+        "commentary",
+        "Person: MIDCALL_TYPED",
+    )
+    .await;
+    assert!(update.starts_with("Context update"), "{update}");
+    // The chat as Grok is given it, with the typed line after the reply.
+    let chat = &update[update
+        .find("Your main conversation with the person")
+        .expect("the chat changed")..];
+    let chat = &chat[..chat.find("\n\n").unwrap_or(chat.len())];
+    assert!(
+        chat.contains("You: The Sleep and Performance deck is done.\nPerson: MIDCALL_TYPED"),
+        "{chat}"
+    );
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}

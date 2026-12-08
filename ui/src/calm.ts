@@ -22,16 +22,17 @@ export function windowUp(connection: Connection, desk: DeskState | null | undefi
  * went grey a second after the window woke, the pill swapped its line in and
  * out, the rail's notice alternated. Here a drop shows nothing for a grace
  * period, keeping the last good look. Past it the connection is
- * "reconnecting", a calm look; only once it has been down as long as the
- * desk's own redial takes to settle into its slow cadence (five minutes,
- * `remote/backoff.rs`) is it "away", where a desk's teammates go grey. Coming
+ * "reconnecting", a calm look; only once it has been down a minute is it
+ * "away", a steady look that changes no more until the desk is back, where a
+ * desk's teammates go grey. (The desk goes on redialling behind it,
+ * `remote/backoff.rs`.) Coming
  * back shows at once.
  */
 
 /** How long a drop or a connect in progress shows nothing different. */
 export const GRACE_MS = 8_000;
-/** How long a connection is down before it reads as away: when the desk's redial slows to every five minutes. */
-export const AWAY_MS = 5 * 60_000;
+/** How long a connection is down before it reads as away and stays so: a minute of the slow ring is enough. */
+export const AWAY_MS = 60_000;
 /**
  * How long a connection must stay up for its next drop to be a new one. Up
  * is shown at once, but a desk that says hello and drops again within this

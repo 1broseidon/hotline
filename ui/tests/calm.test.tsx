@@ -33,7 +33,7 @@ afterEach(async () => {
 test("a blip shorter than the grace shows nothing, longer reconnects, settled is away, and coming back is at once", async () => {
 	const { calmState, nextMove, observe, GRACE_MS, AWAY_MS, STAND_MS } = await import("../src/calm");
 	expect(GRACE_MS).toBe(8_000);
-	expect(AWAY_MS).toBe(300_000);
+	expect(AWAY_MS).toBe(60_000);
 	// Never up yet: starting, then the same marks.
 	expect(calmState(0, false, 0)).toBe("starting");
 	expect(calmState(0, false, GRACE_MS)).toBe("reconnecting");
@@ -90,7 +90,7 @@ test("the pill keeps its name through flaps inside the grace, then rings amber w
 	// Still flapping between connecting and closed, it stays exactly so.
 	const ringing = container.innerHTML;
 	for (const raw of ["closed", "connecting", "closed"] as const) {
-		now += 30_000;
+		now += 10_000;
 		await act(async () => root.render(<Pill connection={raw} />));
 		expect(container.innerHTML).toBe(ringing);
 	}

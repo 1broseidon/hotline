@@ -136,7 +136,7 @@ front on a desk call has `send` in place of `message_teammate`, for named
 work only, by the call's grant. `FrontWork` describes and checks that
 narrow `send`: named recipients, a title, the person's words, and `wants`
 fixed to `work`. It refuses broadcast aliases and fields the front is not
-shown. For a question, a note or a check the front uses `work_on_it`, whose
+shown. For a question, a note or a check the front uses `tell_teammate`, whose
 working session on the call thread holds the general `send`.
 
 `Room::deliver` keeps each colleague item once, for `send`, `update_inbox`

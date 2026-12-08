@@ -12,7 +12,8 @@
 - Amended 2026-12-07 (epic-53, slice A): a live call is a layer on the
   teammate's main conversation; work asked on a live call goes to the main
   conversation, and the clone on the call's thread is retired for live
-  calls. See [Amended 2026-12-07](#amended-2026-12-07-a-live-call-is-a-layer-on-the-main-conversation).
+  calls; slice B adds the front's tools, helpers that report home and one
+  result path. See [Amended 2026-12-07](#amended-2026-12-07-a-live-call-is-a-layer-on-the-main-conversation).
 - Builds on: [ADR 0001](0001-threads-are-a-primitive.md), whose runtime
   this finishes for pairs and calls
 - Amends: [ADR 0005](0005-front-is-a-full-agent.md)
@@ -569,12 +570,41 @@ Hotline Voice's local front; Gemini Live when it lands):
   only what is instant itself. (Hotline Voice's local front keeps its fixed,
   cached prompt for now: it takes the work route below, not this context.)
 - Work goes to the main conversation (slice A) or, in slice B, to a helper the
-  teammate owns that reports to the chat. `work_on_it {words, action: work}`
-  writes the person's words as their line in the main conversation, marked as
-  said on the call (`voice:<call>:<turn>:agent:<id>`), through the door a typed
-  line uses: steered into a running turn or queued behind it. The front is
-  told whether it started or the conversation was busy, and with what.
-  `action: stop` is the person's Stop of the main turn.
+  teammate owns that reports to the chat. `tell_teammate {words}` writes the
+  person's words as their line in the main conversation, marked as said on
+  the call (`voice:<call>:<turn>:agent:<id>`), through the door a typed line
+  uses: steered into a running turn or queued behind it. The front is told
+  whether it started or the conversation was busy, and with what.
+- Slice B (2026-12-07). `work_on_it` is gone, with no alias: no saved session
+  holds a call's front, so none can call it. The front's own tools are
+  `tell_teammate {words}`, `start_helper {title, words}`, `stop {work: helper
+  id | "all" | "main"}` (only on the person's explicit stop) and
+  `check_work {}`, beside the read tools, `remain_silent`, `set_person_name`
+  and the lead's `send`. A GPT-Live delegation names its tool in a `tool`
+  field and takes the same route.
+- What a call hands over is a brief: the person's exact words, quoted, then
+  the voice's reading of them under a line saying it is not theirs. A reading
+  that only repeats the words is the words alone, as a typed line is.
+- The front's context says what runs for the teammate now, from the room's
+  state: the main conversation's turn with what it did last, and each helper
+  by id and title. It is refreshed on the same change path as the chat, and
+  `check_work` answers the same data fresh, with how long each has run.
+- A helper is a work thread of the teammate's, counted against the three
+  live threads; a full room is answered in words the voice can say. It
+  outlives the hang-up, and nothing parks, sweeps or evicts it, or any work
+  thread, while a turn or a helper or background command of its agent's own
+  still runs. Its first finished turn posts its written result to the main
+  chat once; a helper the person stopped posts nothing.
+- One result path: a helper's result posted while the person is on the call
+  is said there once, from its spoken version, and the post is quiet (no
+  push); after the hang-up it is pushed once and nothing is said. The closing
+  note is given such results as already in the chat. It names what still
+  runs, from the room as it posts ("Still running: Boat count."), and the
+  note model's own claims about pending or running work are dropped, so with
+  nothing running it says nothing of pending work.
+- Turn by turn's `call-result:` post and the call-thread `work_result` for a
+  front-origin turn stay: both are still reached (a Turn by turn reply that
+  carries more than it says, and a line typed into a live call's thread).
 - The turn's reply is said on the call once, at the end of the turn or when it
   waits on its helpers, through `Calls::delivery`, and its written result is
   kept whole in the chat. Whatever the main conversation does by itself while
@@ -588,8 +618,11 @@ Hotline Voice's local front; Gemini Live when it lands):
   translates the neutral list, calls and results to its wire. A model with no
   tools (GPT-Live) delegates; its adapter reports the delegation's text as
   `RealtimeEvent::Delegated` and the core routes it as the same tool call. The
-  adapter contract is written in `realtime.rs` and pinned by one test that
-  any new provider passes.
+  adapter contract is written in `realtime.rs` and pinned by one
+  table-driven test (`realtime/socket/tests/contract.rs`): each front tool
+  call reaches the call as the same tool and arguments, and each command
+  (instructions, a line to say, text, a tool result) reaches the wire. A new
+  provider is one row.
 
 **What stays.** Turn by turn keeps the clone on the call's thread: there the
 clone is the voice. A line typed into a live call's thread still wakes that

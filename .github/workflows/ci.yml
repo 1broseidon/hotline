@@ -1,4 +1,5 @@
 name: Verify
+# Control for #254: this file is main's, with this line added.
 
 on:
   pull_request:

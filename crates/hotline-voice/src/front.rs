@@ -252,7 +252,8 @@ fn told(speaks: Speaks, told: &Told) -> (String, bool) {
         Told::Started => (accepted(speaks).into(), false),
         Told::Busy { with } => (
             format!(
-                "Work accepted, not started: my main conversation is busy with {with:?}. These words joined that work or wait right behind it. Tell the caller so in a few words. Do not resubmit it."
+                "Work accepted, not started: my main conversation is busy with {:?}. These words joined that work or wait right behind it. Tell the caller so in a few words. Do not resubmit it.",
+                crate::front_prompt::clip_scrubbed(with, 120)
             ),
             true,
         ),
@@ -1085,5 +1086,17 @@ mod tests {
         );
         assert!(!direct.contains("Handed to"));
         assert!(accepted(Speaks::ForDesk).contains("Nothing is done yet"));
+    }
+
+    #[test]
+    fn a_busy_answer_names_the_turn_scrubbed_and_clipped() {
+        let with = format!(
+            "Deploy with key sk-abc123 then\n\n{}",
+            "harbour ".repeat(40)
+        );
+        let (busy, _) = told(Speaks::AsTeammate, &Told::Busy { with });
+        assert!(!busy.contains("sk-abc123"), "{busy}");
+        assert!(!busy.contains('\n') && !busy.contains("\\n"), "{busy}");
+        assert!(busy.contains('…') && busy.len() < 400, "{busy}");
     }
 }

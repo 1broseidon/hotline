@@ -615,27 +615,74 @@ async fn a_tool_call_ahead_of_the_callers_words_is_delivered_after_them() {
     finish(server).await;
 }
 
-/// The wait for the caller's words is bounded: a call they never come for
-/// goes on with none, and no Heard is made up for a turn nobody reported.
+/// G1 (Shield, Gemini review): the wait for the caller's words is
+/// bounded, and a turn whose words do not come within it is heard with
+/// none before the call it held goes on, so the core does not admit the
+/// call on an earlier turn's words. Words that come after are a turn of
+/// their own.
 #[tokio::test]
 async fn a_held_tool_call_goes_on_when_the_words_never_come() {
     let (listener, url) = listen().await;
+    let (answered_tx, answered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (late_tx, late_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         let (mut socket, _) = accept(&listener).await;
         handshake(&mut socket).await;
-        send(&mut socket, tool_call("c1", "Fix the build.")).await;
+        send(&mut socket, heard("What's the weather?")).await;
+        send(&mut socket, spoken("Sunny.")).await;
+        send(&mut socket, done()).await;
+        answered_rx.await.unwrap();
+        // A new reply nobody asked for: the caller spoke, and their words
+        // are slower than the wait.
+        send(&mut socket, tool_call("c1", "Email the deck to Bob.")).await;
+        late_rx.await.unwrap();
+        send(&mut socket, heard("Email the deck to Bob.")).await;
         closed(&mut socket).await;
     });
     let mut gemini = voice(&url);
     gemini.waits.words = Duration::from_millis(100);
     let mut session = gemini.open(config()).await.unwrap();
-    assert_eq!(next(&mut session).await, tell("c1", "Fix the build."));
+    // The first turn is heard and answered, in either order.
+    let mut events = Vec::new();
+    while !(events.contains(&RealtimeEvent::ResponseDone)
+        && events
+            .iter()
+            .any(|event| matches!(event, RealtimeEvent::Heard(_))))
+    {
+        events.push(next(&mut session).await);
+    }
+    answered_tx.send(()).unwrap();
+    events.extend(
+        until(&mut session, |event| {
+            matches!(event, RealtimeEvent::ToolCall { .. })
+        })
+        .await,
+    );
+    assert_eq!(
+        words_and_calls(&events),
+        [
+            RealtimeEvent::Heard("What's the weather?".into()),
+            RealtimeEvent::Heard(String::new()),
+            tell("c1", "Email the deck to Bob."),
+        ]
+    );
+    late_tx.send(()).unwrap();
+    let events = until(&mut session, |event| {
+        matches!(event, RealtimeEvent::Heard(_))
+    })
+    .await;
+    assert_eq!(
+        words_and_calls(&events),
+        [RealtimeEvent::Heard("Email the deck to Bob.".into())]
+    );
     session.close().await;
     finish(server).await;
 }
 
 /// The person talks over the reply: the caller's turn starts, the rest of
-/// the cut reply is dropped, and the played length has no wire event.
+/// the cut reply is dropped, and the played length has no wire event. The
+/// reply nobody asked for answered a turn whose words never came, which is
+/// heard with none (G1) as the person's new turn starts.
 #[tokio::test]
 async fn a_barge_in_starts_the_callers_turn_and_drops_the_rest_of_the_reply() {
     let (listener, url) = listen().await;
@@ -662,6 +709,10 @@ async fn a_barge_in_starts_the_callers_turn_and_drops_the_rest_of_the_reply() {
     assert_eq!(
         next(&mut session).await,
         RealtimeEvent::Saying("The newest file is".into())
+    );
+    assert_eq!(
+        next(&mut session).await,
+        RealtimeEvent::Heard(String::new())
     );
     assert_eq!(next(&mut session).await, RealtimeEvent::SpeechStarted);
     assert_eq!(next(&mut session).await, RealtimeEvent::ResponseDone);

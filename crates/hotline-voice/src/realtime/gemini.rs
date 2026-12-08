@@ -31,7 +31,9 @@
 //!   [`RealtimeEvent::Heard`] per caller turn, and a tool call the model
 //!   makes before that turn's words are in is held until they are (or a
 //!   bounded wait passes), because the core admits work only on the
-//!   person's fresh words.
+//!   person's fresh words. A turn whose words do not come in that wait is
+//!   heard with none, which the core takes as a turn that asked for
+//!   nothing, so the held call is not admitted on an earlier turn's words.
 //! - **A barge-in** is `interrupted`: the caller's turn starts, and what is
 //!   left of the cut reply is dropped. Gemini keeps in its history only
 //!   what it sent, so a report of how much played has no wire event; it is
@@ -905,11 +907,15 @@ impl Driver {
             return Ok(());
         };
         let words = turn.words.split_whitespace().collect::<Vec<_>>().join(" ");
-        if turn.reported || !words.is_empty() {
-            self.trace("heard");
+        // Always heard, with no words when none came in time: the core
+        // takes a turn with none as one that asked for nothing, so a tool
+        // call held for it is not admitted on the words of a turn before.
+        // Words that come later are a turn of their own.
+        self.trace("heard");
+        if !words.is_empty() {
             self.carry.push("Caller", &words);
-            self.emit(RealtimeEvent::Heard(words.clone())).await?;
         }
+        self.emit(RealtimeEvent::Heard(words.clone())).await?;
         for answer in std::mem::take(&mut self.answers) {
             self.carry.push("You", &answer);
         }

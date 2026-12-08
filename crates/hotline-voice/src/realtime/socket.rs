@@ -607,6 +607,12 @@ impl Driver {
                 // Empty words still end the caller's turn.
                 self.emit(RealtimeEvent::Heard(words.into())).await?;
             }
+            // A transcript that failed ends the turn with no words, as an
+            // empty one does: work held for it is not admitted on the words
+            // of a turn before.
+            "conversation.item.input_audio_transcription.failed" => {
+                self.emit(RealtimeEvent::Heard(String::new())).await?;
+            }
             "response.function_call_arguments.done" => {
                 let field = |name: &str| event[name].as_str().map(str::to_string);
                 let (Some(call_id), Some(name), Some(arguments)) =

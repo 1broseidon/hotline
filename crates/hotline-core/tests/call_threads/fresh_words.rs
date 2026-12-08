@@ -354,3 +354,199 @@ async fn a_line_given_mid_turn_is_owed_across_the_words_after_it() {
         line.hang_up().await;
     }
 }
+
+/// Gemini Live's own adapter, taken as a subscription so the call asks no
+/// budget of the test's desk.
+struct Gemini(hotline_voice::realtime::GeminiLive);
+
+#[async_trait::async_trait]
+impl hotline_voice::realtime::Realtime for Gemini {
+    fn id(&self) -> hotline_voice::speech::SpeechId {
+        self.0.id()
+    }
+    fn is_subscription(&self) -> bool {
+        true
+    }
+    fn input_rate(&self) -> u32 {
+        self.0.input_rate()
+    }
+    async fn open(
+        &self,
+        config: hotline_voice::realtime::RealtimeConfig,
+    ) -> Result<hotline_voice::realtime::RealtimeSession, SpeechError> {
+        self.0.open(config).await
+    }
+}
+
+/// G1 (Shield, Gemini review), end to end through Gemini Live's adapter:
+/// the person asks for something the voice answers itself; later the model
+/// starts a helper for a turn whose words do not come within the adapter's
+/// wait. That turn is heard with no words, so the helper is refused, nothing
+/// is written, and the earlier words are not quoted. The words that come
+/// late are a turn of their own and start work quoting them.
+#[tokio::test]
+async fn on_gemini_a_tool_call_whose_words_never_came_is_refused_and_late_words_are_their_own_turn()
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gemini = Gemini(hotline_voice::realtime::GeminiLive::new(
+        hotline_voice::speech::Endpoint {
+            provider_id: "google".into(),
+            base_url: format!("http://{}", listener.local_addr().unwrap()),
+            key: Some("test-key".into()),
+        },
+    ));
+    let mut desk = open_with_front(Some(Arc::new(gemini))).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let (bob, _) = desk.teammate("Bob", Driver::HotlineAgent, false).await;
+    let stopped = desk
+        .client
+        .call("teammates.exchange_stop", json!({"a":ada,"b":bob}))
+        .await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    let never = desk.root.path().join("never");
+    let late = super::helpers::task("Email the deck to Bob.", &never, "Sent.", "SENT");
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let (refused_tx, refused_rx) = tokio::sync::oneshot::channel::<String>();
+    let (written_tx, written_rx) = tokio::sync::oneshot::channel::<()>();
+    let script = late.clone();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let send = async |socket: &mut tokio_tungstenite::WebSocketStream<_>, message: Value| {
+            socket
+                .send(Message::Text(message.to_string().into()))
+                .await
+                .unwrap();
+        };
+        // The answer to the tool call `id`, passing over everything else.
+        let answer =
+            async |socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+                   id: &str| {
+                loop {
+                    let Some(Ok(Message::Text(text))) = socket.next().await else {
+                        continue;
+                    };
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let response = &message["toolResponse"]["functionResponses"][0];
+                    if response["id"] == id {
+                        return response["response"]["output"].as_str().unwrap().to_string();
+                    }
+                }
+            };
+        let Some(Ok(Message::Text(setup))) = socket.next().await else {
+            panic!("the setup comes first");
+        };
+        assert!(setup.contains("\"setup\""), "{setup}");
+        send(&mut socket, json!({"setupComplete": {}})).await;
+        let call = |id: &str, name: &str, args: Value| json!({"toolCall": {"functionCalls": [{"id": id, "name": name, "args": args}]}});
+        let words = |text: &str| json!({"serverContent": {"inputTranscription": {"text": text}}});
+        let spoken = |text: &str| json!({"serverContent": {"outputTranscription": {"text": text}}});
+        let done = json!({"serverContent": {"turnComplete": true}});
+        let activity = |kind: &str| json!({"voiceActivity": {"type": kind}});
+
+        // The person asks something the voice answers itself.
+        send(&mut socket, words("What's the weather?")).await;
+        send(&mut socket, activity("ACTIVITY_END")).await;
+        send(&mut socket, spoken("Sunny all day.")).await;
+        send(&mut socket, done.clone()).await;
+        go_rx.await.unwrap();
+
+        // The person speaks; the model starts a helper before any of their
+        // words are in, and they do not come within the wait. No voice
+        // activity is reported either: the adapter knows of the turn only
+        // from the reply nobody asked for.
+        send(
+            &mut socket,
+            call(
+                "c1",
+                "start_helper",
+                json!({"title":"Send the deck","words":"Email the deck to Bob."}),
+            ),
+        )
+        .await;
+        refused_tx.send(answer(&mut socket, "c1").await).unwrap();
+        written_rx.await.unwrap();
+
+        // Their words come late: a turn of their own.
+        send(&mut socket, words(&script)).await;
+        send(&mut socket, activity("ACTIVITY_END")).await;
+        send(
+            &mut socket,
+            call(
+                "c2",
+                "start_helper",
+                json!({"title":"Send the deck","words":script}),
+            ),
+        )
+        .await;
+        answer(&mut socket, "c2").await
+    });
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    // The person's own words on the call reset the brakes: that is how the
+    // test knows they were heard. The brakes are set again after them.
+    crate::common::until("the person's first words are heard", || {
+        !pair_records(&desk)
+            .iter()
+            .any(|pair| pair["stopped"] == true)
+    })
+    .await;
+    let stopped = desk
+        .client
+        .call("teammates.exchange_stop", json!({"a":ada,"b":bob}))
+        .await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    let (brakes, chat) = (pair_records(&desk), handed_over(&desk, &ada));
+    go_tx.send(()).unwrap();
+    let refused = tokio::time::timeout(PATIENCE, refused_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(refused.starts_with(REFUSED), "{refused}");
+    assert_eq!(handed_over(&desk, &ada), chat, "nothing written");
+    assert_eq!(pair_records(&desk), brakes, "brakes untouched");
+    written_tx.send(()).unwrap();
+    let late_answer = tokio::time::timeout(PATIENCE, server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(late_answer.contains("started"), "{late_answer}");
+    let key = desk
+        .log
+        .load(&StreamId::Tape(ada.clone()))
+        .into_iter()
+        .find(|event| event["kind"] == "link" && event["title"] == "Send the deck")
+        .and_then(|link| link["thread"].as_str().map(str::to_string))
+        .expect("the late words started a helper");
+    // Gemini's transcript comes as pieces of one line.
+    let heard_late = late.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::common::until("the helper's first line quotes the late words", || {
+        desk.log
+            .load(&StreamId::Side(key.clone()))
+            .iter()
+            .any(|event| event["kind"] == "user" && event["text"] == heard_late.as_str())
+    })
+    .await;
+    assert!(
+        !desk
+            .log
+            .load(&StreamId::Side(key))
+            .iter()
+            .any(|event| event["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("weather"))),
+        "the earlier words are not quoted"
+    );
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}

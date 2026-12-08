@@ -814,3 +814,34 @@ async fn instructions_refresh_without_starting_speech_and_survive_reconnect() {
 
 mod barge;
 mod contract;
+
+/// G1's kin on Grok and GPT Realtime: a transcript that failed ends the
+/// caller's turn with no words, as an empty one does, so the core neither
+/// waits on it for good nor admits what waited on an earlier turn's words.
+#[tokio::test]
+async fn a_failed_transcript_ends_the_turn_with_no_words() {
+    let (listener, url) = listen().await;
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = accept(&listener).await;
+        handshake(&mut socket).await;
+        send(
+            &mut socket,
+            json!({"type": "input_audio_buffer.speech_started"}),
+        )
+        .await;
+        send(
+            &mut socket,
+            json!({"type": "conversation.item.input_audio_transcription.failed", "item_id": "i1", "error": {"message": "no speech"}}),
+        )
+        .await;
+        closed(&mut socket).await;
+    });
+    let mut session = voice(&url).open(config()).await.unwrap();
+    assert_eq!(next(&mut session).await, RealtimeEvent::SpeechStarted);
+    assert_eq!(
+        next(&mut session).await,
+        RealtimeEvent::Heard(String::new())
+    );
+    session.close().await;
+    finish(server).await;
+}

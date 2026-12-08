@@ -631,6 +631,8 @@ impl Calls {
             })
             .unwrap_or(false);
         if recovered {
+            // The reply under way, if any, ended with the old connection.
+            bridge.reply_ended();
             bridge.gives(BACK_ON_THE_CALL);
             let _ = input.say(BACK_ON_THE_CALL).await;
         }
@@ -764,20 +766,23 @@ impl Calls {
                     }
                     self.front_speaks(id, &pcm)
                 }
-                RealtimeEvent::SpeechStarted => self.change(id, |call| {
-                    call.caller_speaking = true;
-                    if call.front.as_ref().is_some_and(|front| front.responding) {
-                        call.cut_speech(Stop::CutIn, Playback::Unreported);
-                    }
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = front.responding;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    if call.state == VoiceState::Speaking {
-                        call.state(call.resting(), None);
-                    }
-                    Ok(())
-                }),
+                RealtimeEvent::SpeechStarted => {
+                    bridge.caller_speaks();
+                    self.change(id, |call| {
+                        call.caller_speaking = true;
+                        if call.front.as_ref().is_some_and(|front| front.responding) {
+                            call.cut_speech(Stop::CutIn, Playback::Unreported);
+                        }
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = front.responding;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        if call.state == VoiceState::Speaking {
+                            call.state(call.resting(), None);
+                        }
+                        Ok(())
+                    })
+                }
                 // The detector opened and no words came: nobody said anything,
                 // and nothing is coming to wait for. The turn asked for
                 // nothing, so the words before it start nothing either.
@@ -853,6 +858,7 @@ impl Calls {
                     })
                 }
                 RealtimeEvent::ResponseDone => {
+                    bridge.reply_ended();
                     let interrupted = self
                         .change(id, |call| {
                             call.keep_front_speech();
@@ -942,17 +948,21 @@ impl Calls {
                     eprintln!("[voice] the front refused a request: {code:?}");
                     Ok(())
                 }
-                RealtimeEvent::Reconnecting => self.change(id, |call| {
-                    call.reconnecting = true;
-                    call.caller_speaking = false;
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = false;
-                        front.responding = false;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    let _ = call.events.send(call.snapshot());
-                    Ok(())
-                }),
+                RealtimeEvent::Reconnecting => {
+                    // The reply under way, if any, ends with the connection.
+                    bridge.reply_ended();
+                    self.change(id, |call| {
+                        call.reconnecting = true;
+                        call.caller_speaking = false;
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = false;
+                            front.responding = false;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        let _ = call.events.send(call.snapshot());
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Renewed => {
                     eprintln!("[voice] call {id}: provider renewed or reconnected with context");
                     let recovered = self.change(id, |call| {

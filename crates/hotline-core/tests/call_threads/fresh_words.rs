@@ -133,20 +133,42 @@ impl Line {
         );
     }
 
-    /// The front starts a helper on the person's words, which waits for
-    /// a gate that never opens, so no result comes back to use them up.
-    pub(super) async fn helper_starts(&mut self, id: &str) {
+    /// A request the fake work model runs as a script: a helper started on
+    /// it waits for `gate` (one that never opens when none is given, so no
+    /// result comes back to use the words up), then says "Twelve boats.".
+    /// A hand-off quotes it whole only when the person said it whole, so
+    /// the person says the script itself.
+    pub(super) fn script(&self, id: &str, gate: Option<&std::path::Path>) -> String {
         let never = self.desk.root.path().join(format!("{id}-never"));
-        let words = super::helpers::task("Count the boats.", &never, "Twelve.", "BOATS");
+        super::helpers::task(
+            "Count the boats.",
+            gate.unwrap_or(&never),
+            "Twelve boats.",
+            "BOATS",
+        )
+    }
+
+    /// The person begins a turn and says `words`.
+    pub(super) async fn asks(&mut self, words: &str) {
+        self.send(RealtimeEvent::SpeechStarted).await;
+        self.send(RealtimeEvent::Heard(words.into())).await;
+    }
+
+    /// The front starts a helper on `words`, and it starts.
+    pub(super) async fn hands_over(&mut self, id: &str, words: &str) {
         self.send(tool(
             self.provider,
             id,
             "start_helper",
-            json!({"title":"Boat count","words":words}),
+            json!({"title":format!("Boat count {id}"),"words":words}),
         ))
         .await;
         let answer = result(&mut self.asked, id).await;
-        assert!(answer.contains("started"), "{}: {answer}", self.provider);
+        assert!(
+            answer.contains("started"),
+            "{}: {id}: {answer}",
+            self.provider
+        );
     }
 
     pub(super) async fn hang_up(mut self) {
@@ -164,11 +186,11 @@ impl Line {
 async fn the_persons_words_start_work_for_two_minutes_and_no_longer() {
     for provider in ROWS {
         let mut line = Line::open(provider).await;
-        line.send(RealtimeEvent::Heard("Count the boats.".into()))
-            .await;
+        let words = line.script("inside", None);
+        line.asks(&words).await;
         line.synced().await;
         line.desk.advance(119).await;
-        line.helper_starts("inside").await;
+        line.hands_over("inside", &words).await;
         line.desk.advance(2).await;
         line.all_refused("past").await;
         line.hang_up().await;
@@ -190,9 +212,9 @@ async fn a_reconnect_line_uses_the_persons_words_up() {
         assert_eq!(line.said().await, "We're back on the same call.");
         line.all_refused("back").await;
         // Words said after it start work again.
-        line.send(RealtimeEvent::Heard("Count the boats again.".into()))
-            .await;
-        line.helper_starts("again").await;
+        let words = line.script("again", None);
+        line.asks(&words).await;
+        line.hands_over("again", &words).await;
         line.hang_up().await;
     }
 }
@@ -252,6 +274,83 @@ async fn a_wordless_pause_inside_a_dictation_keeps_its_words() {
         .await;
         let answer = result(&mut line.asked, "dictated").await;
         assert!(answer.contains("started"), "{provider}: {answer}");
+        line.hang_up().await;
+    }
+}
+
+/// H1's accepted rule (Shield, deviation 1), (i) and (ii): a result given
+/// to the voice while its reply to the person's words is under way leaves
+/// that reply free to hand over what the person asked; once the reply
+/// ends, the words are used up.
+#[tokio::test]
+async fn a_line_given_mid_reply_leaves_that_reply_its_words_until_it_ends() {
+    for provider in ROWS {
+        let mut line = Line::open(provider).await;
+        let gate = line.desk.root.path().join("boats-finish");
+        std::fs::write(&gate, "finish").unwrap();
+        let words = line.script("boats", Some(&gate));
+        line.asks(&words).await;
+        line.hands_over("boats", &words).await;
+        line.send(RealtimeEvent::Saying("Counting them.".into()))
+            .await;
+        assert_eq!(line.said().await, "Twelve boats.", "{provider}");
+        // (i) The same reply hands over a second piece of the request.
+        line.hands_over("lens", &words).await;
+        // (ii) That reply ends: the words are used up.
+        line.send(RealtimeEvent::ResponseDone).await;
+        line.all_refused("after-reply").await;
+        line.hang_up().await;
+    }
+}
+
+/// (iii): a result said after the reply to the person's words ended, with
+/// nobody speaking, cannot start a helper on those words: no loop from a
+/// result to a helper and back.
+#[tokio::test]
+async fn a_result_said_after_the_reply_cannot_start_a_helper() {
+    for provider in ROWS {
+        let mut line = Line::open(provider).await;
+        let gate = line.desk.root.path().join("boats-finish");
+        let words = line.script("boats", Some(&gate));
+        line.asks(&words).await;
+        line.hands_over("boats", &words).await;
+        line.send(RealtimeEvent::ResponseDone).await;
+        line.synced().await;
+        std::fs::write(&gate, "finish").unwrap();
+        assert_eq!(line.said().await, "Twelve boats.", "{provider}");
+        line.all_refused("loop").await;
+        line.hang_up().await;
+    }
+}
+
+/// G2 (Shield, Gemini review): a result given while the person is still
+/// talking stays owed across their words. The reply to their words ends,
+/// the voice then says the result, and the reply to it cannot start work on
+/// the words. Gemini holds every line until the call is quiet, so this is
+/// its usual order; the row is the order of events the core is given.
+#[tokio::test]
+async fn a_line_given_mid_turn_is_owed_across_the_words_after_it() {
+    for provider in ROWS {
+        let mut line = Line::open(provider).await;
+        let gate = line.desk.root.path().join("boats-finish");
+        let words = line.script("boats", Some(&gate));
+        line.asks(&words).await;
+        line.hands_over("boats", &words).await;
+        line.send(RealtimeEvent::ResponseDone).await;
+        // The person talks again, and the result is given meanwhile.
+        line.send(RealtimeEvent::SpeechStarted).await;
+        line.synced().await;
+        std::fs::write(&gate, "finish").unwrap();
+        assert_eq!(line.said().await, "Twelve boats.", "{provider}");
+        line.send(RealtimeEvent::Heard("Thanks, what's next?".into()))
+            .await;
+        line.send(RealtimeEvent::Saying("Nothing else yet.".into()))
+            .await;
+        line.send(RealtimeEvent::ResponseDone).await;
+        // The voice says the result now, and its reply hands over.
+        line.send(RealtimeEvent::Saying("Twelve boats.".into()))
+            .await;
+        line.all_refused("owed").await;
         line.hang_up().await;
     }
 }

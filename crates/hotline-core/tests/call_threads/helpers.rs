@@ -718,6 +718,10 @@ async fn work_starts_only_on_words_the_person_said_since_the_last_line_given_to_
         )
         .await;
         assert!(result(&mut asked, "boats").await.contains("started"));
+        // The voice's reply to the request ends; a result given while it
+        // was under way uses the words up as it ends, one given after it at
+        // once (`fresh_words.rs` pins both).
+        event(&events, RealtimeEvent::ResponseDone).await;
         assert_eq!(
             super::call_layer::said(&mut asked).await,
             "Twelve boats.",

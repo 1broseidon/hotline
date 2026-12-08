@@ -853,7 +853,7 @@ async fn a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_call
         };
         check_until(&events, &mut asked, "all three run", all_run).await;
 
-        let mut stop = |id: &str, work: &str| {
+        let stop = |id: &str, work: &str| {
             let call = tool(provider, id, "stop", json!({ "work": work }));
             let events = events.clone();
             async move { event(&events, call).await }
@@ -902,7 +902,7 @@ async fn a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_call
             "{provider}: the desk's thread works on: {left}"
         );
         assert_eq!(link_state(&desk, &ada, &shed), "live", "{provider}");
-        assert!(posts_from(&desk, &ada, &boat_key).is_empty());
+        assert_eq!(posts_from(&desk, &ada, &boat_key), Vec::<Value>::new());
         desk.client
             .call("voice.call_end", json!({"callId":call}))
             .await;

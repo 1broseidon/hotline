@@ -1879,7 +1879,10 @@ async fn a_stop_from_a_call_reaches_only_the_helpers_a_call_started() {
     assert_eq!(room.running_work("ada").helpers.len(), 3);
 
     let short = StopWhat::Helper(helper.id[..4].to_string());
-    assert!(room.stop_from_call("ada", &short).unwrap().is_empty());
+    assert_eq!(
+        room.stop_from_call("ada", &short).unwrap(),
+        Vec::<String>::new()
+    );
     for other in [&desk.side_id, &colleague.id] {
         let refused = room
             .stop_from_call("ada", &StopWhat::Helper(other.clone()))

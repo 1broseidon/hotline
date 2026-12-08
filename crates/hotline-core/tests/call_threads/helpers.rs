@@ -529,6 +529,22 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
         RealtimeEvent::Heard("PENDING_CLAIM Count the boats.".into()),
     )
     .await;
+    // A thread the person opened at the desk posts to the chat meanwhile:
+    // not this call's work (L6a).
+    let opened = desk
+        .client
+        .call(
+            "thread.open",
+            json!({"personaId":ada,"text":"CALL post_to_chat {\"text\":\"DESK_THREAD_POST\"}"}),
+        )
+        .await;
+    assert_eq!(opened["ok"], true, "{opened}");
+    crate::common::until("the desk's thread posts", || {
+        desk.chat(&ada)
+            .iter()
+            .any(|event| event["text"] == "DESK_THREAD_POST")
+    })
+    .await;
     let gate = desk.root.path().join("boats-finish");
     std::fs::write(&gate, "finish").unwrap();
     start_helper(
@@ -570,6 +586,10 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
         asked_for_note.contains("Already delivered to the person's chat")
             && asked_for_note.contains("BOATS_DELIVERED: twelve."),
         "{asked_for_note}"
+    );
+    assert!(
+        !asked_for_note.contains("DESK_THREAD_POST"),
+        "only what the call's own helpers posted counts as delivered by it: {asked_for_note}"
     );
 }
 

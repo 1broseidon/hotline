@@ -13,6 +13,10 @@ pub(super) struct CallClosing {
     ticket: String,
     threads: Vec<ThreadId>,
     posted_after: usize,
+    /// The work threads these calls started as helpers, by key: what they
+    /// post in the interval is this call's, unlike what any other work
+    /// thread of the teammate's posts meanwhile.
+    helpers: Vec<String>,
 }
 
 const SUMMARY_CURSOR: &str = "call-closing-note";
@@ -64,6 +68,7 @@ impl Room {
                 ticket: new_id(),
                 threads: Vec::new(),
                 posted_after: self.tape(persona).len(),
+                helpers: Vec::new(),
             });
         closing.ticket = new_id();
         if !closing.threads.contains(thread) {
@@ -92,6 +97,14 @@ impl Room {
             run_kind: None,
             from_item: None,
         });
+    }
+
+    /// A live call to `persona` started the helper `thread`: what it posts
+    /// before the closing note is that call's work, delivered.
+    pub(super) fn call_started_helper(&self, persona: &str, thread: &ThreadId) {
+        if let Some(closing) = lock(&self.call_closings).get_mut(persona) {
+            closing.helpers.push(thread.key.clone());
+        }
     }
 
     pub(crate) fn call_spoken(
@@ -288,10 +301,15 @@ impl Room {
             .into_iter()
             .skip(closing.posted_after)
             // A helper started on the call posts from its work thread: what it
-            // posted, and was said on the call, is in the chat already.
+            // posted, and was said on the call, is in the chat already. Any
+            // other work thread's post is not this call's.
             .filter(|event| {
                 event["kind"] == "agent"
-                    && (event["from"]["kind"] == ThreadKind::Side.name()
+                    && ((event["from"]["kind"] == ThreadKind::Side.name()
+                        && closing
+                            .helpers
+                            .iter()
+                            .any(|key| event["from"]["thread"] == key.as_str()))
                         || closing.threads.iter().any(|thread| {
                             event["from"]["thread"] == thread.key
                                 && event["from"]["kind"] == thread.kind.name()

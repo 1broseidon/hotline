@@ -81,6 +81,7 @@ impl Room {
             })?;
         *lock(&live.home) = true;
         live.from_call.store(true, Ordering::SeqCst);
+        self.call_started_helper(persona_id, &live.thread);
         self.heard_from_person(persona_id);
         self.say_in_side(&live, text, None, None, Some(&helper_note()));
         self.launch(launch);

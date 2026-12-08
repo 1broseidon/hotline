@@ -270,3 +270,19 @@ async fn scripted_front_gpt_live() {
     )
     .await;
 }
+
+/// The deck's microphone is 24 kHz; Gemini takes it as labelled and
+/// resamples it, where a call hands it 16 kHz.
+#[tokio::test]
+#[ignore = "runs the spoken deck on Gemini Live; needs HOTLINE_LIVE_GOOGLE_KEY"]
+async fn scripted_front_gemini() {
+    deck(
+        &GeminiLive::new(Endpoint {
+            provider_id: "google".into(),
+            base_url: "https://generativelanguage.googleapis.com".into(),
+            key: Some(std::env::var("HOTLINE_LIVE_GOOGLE_KEY").expect("HOTLINE_LIVE_GOOGLE_KEY")),
+        }),
+        "Sulafat",
+    )
+    .await;
+}

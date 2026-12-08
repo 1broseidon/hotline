@@ -13,7 +13,7 @@ use super::local::{self, Installed, Local, LocalVoice};
 use super::ollama;
 use super::xai::{self, Xai};
 use super::{AudioFormat, Endpoint, OpenAiShape, Speech, SpeechOutput, SpeechSet, TurnClock};
-use crate::realtime::{GptLive, Realtime, RealtimeSocket, live};
+use crate::realtime::{GeminiLive, GptLive, Realtime, RealtimeSocket, live};
 use hotline_contract::{CapabilityLiveModel, CapabilityModel, CapabilityPick, CapabilityProvider};
 use hotline_room::provider_auth::ProviderAuth;
 use hotline_room::voice::ledger;
@@ -711,6 +711,7 @@ fn logins(front: FrontProvider) -> &'static [(&'static str, &'static str)] {
         ],
         FrontProvider::GptLive => &[(live::PROVIDER_ID, "ChatGPT")],
         FrontProvider::OpenAi => &[(OPENAI, "OpenAI")],
+        FrontProvider::Gemini => &[(google::PROVIDER_ID, "Google")],
     }
 }
 
@@ -732,6 +733,11 @@ fn front_from(connections: &[Connection], settings: &VoiceSettings) -> Option<Ar
         // A ChatGPT sign-in is a different provider id; only a key runs it.
         connection.key.as_ref()?;
         return Some(Arc::new(RealtimeSocket::openai(connection.endpoint())));
+    }
+    if front.provider == FrontProvider::Gemini {
+        // The Live API takes a Gemini API key, nothing else.
+        connection.key.as_ref()?;
+        return Some(Arc::new(GeminiLive::new(connection.endpoint())));
     }
     let voice = RealtimeSocket::grok(connection.endpoint());
     Some(Arc::new(match &connection.login {
@@ -1283,6 +1289,28 @@ mod tests {
     }
 
     #[test]
+    fn gemini_live_runs_on_a_google_key_and_nothing_else() {
+        use hotline_room::voice::settings::{FrontChoice, FrontProvider};
+        let gemini = VoiceSettings {
+            front: Some(FrontChoice {
+                provider: FrontProvider::Gemini,
+                credential: None,
+                voice: None,
+            }),
+            ..VoiceSettings::default()
+        };
+        let front = front_from(&[connected("openai"), connected("google")], &gemini).unwrap();
+        assert_eq!(front.id().provider_id, "google");
+        assert_eq!(front.id().model_id, crate::realtime::gemini::MODEL);
+        assert!(!front.is_subscription());
+        assert_eq!(front.input_rate(), 16_000);
+        assert!(front_from(&[connected("openai")], &gemini).is_none());
+        let mut keyless = connected("google");
+        keyless.key = None;
+        assert!(front_from(&[keyless], &gemini).is_none());
+    }
+
+    #[test]
     fn subscription_voice_is_offered_but_requires_an_explicit_choice() {
         let dir = tempfile::tempdir().unwrap();
         let connections = [subscription(dir.path())];
@@ -1606,6 +1634,7 @@ mod tests {
         );
         let everything = listed(&connected(vec![
             ("openai", key("sk")),
+            ("google", key("AIza")),
             ("xai", ProviderAuth::StoredLogin { tokens }),
             (
                 "openai-codex",
@@ -1630,6 +1659,7 @@ mod tests {
                     crate::realtime::socket::OPENAI_MODEL,
                     "OpenAI"
                 ),
+                row("gemini", "google", crate::realtime::gemini::MODEL, "Google"),
             ]
         );
         // Grok Voice on an xAI key is listed as that key; a key under the
@@ -1649,6 +1679,9 @@ mod tests {
         let grok = live_models(&connected(vec![("xai", key("xai-key"))])).remove(0);
         assert_eq!(grok.name, "Grok Voice");
         assert_eq!(grok.voices[0], "eve");
+        let gemini = live_models(&connected(vec![("google", key("AIza"))])).remove(0);
+        assert_eq!(gemini.name, "Gemini Live");
+        assert_eq!(gemini.voices.len(), 30);
     }
 
     #[test]

@@ -340,6 +340,9 @@ impl Calls {
                 Some(FrontProvider::OpenAi) => {
                     "The realtime voice needs an OpenAI API key in Settings."
                 }
+                Some(FrontProvider::Gemini) => {
+                    "The realtime voice needs a Google API key in Settings."
+                }
                 _ => "The realtime voice needs an xAI sign-in or API key in Settings.",
             }
             .to_string()

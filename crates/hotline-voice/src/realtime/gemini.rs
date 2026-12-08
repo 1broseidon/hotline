@@ -71,7 +71,7 @@ const OUTPUT_RATE: u32 = 24_000;
 /// The context, in tokens, past which Gemini drops the oldest turns down to
 /// half of it. Audio is about 25 tokens a second and every retained token is
 /// billed again on every turn, with no caching, so the window is kept tight:
-/// about five minutes of talk. The documented default is 80% of 131,072.
+/// about ten minutes of one voice. The documented default is 80% of 131,072.
 const COMPRESS_AT_TOKENS: u32 = 16_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);

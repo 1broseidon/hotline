@@ -1,9 +1,8 @@
-import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, Persona, TranscriptEvent } from "../generated/contract";
+import { type ReactNode, type ComponentProps, memo, useCallback, useEffect, useMemo, useState } from "react";
+import type { Attachment, TranscriptEvent } from "../generated/contract";
 import { type Activity, awaitingSubagents, isWorking, shownState } from "../activity";
 import { openComputer, useComputerViewer } from "../computer";
 import { WarningIcon } from "../icons";
-import { type Call as CallSession, useCall, useCallSnapshot } from "../voice/call";
 import { carry } from "../serverFiles";
 import { sends, unlanded, useReturned, useSends } from "../sends";
 import { dmOf, notUpdating, useThread } from "../tape";
@@ -11,13 +10,11 @@ import { useAsides, withAsides } from "../asides";
 import { inboxWork, itemsOf, useInbox } from "../inbox";
 import { usePeople } from "../avatars";
 import { glowOf } from "../bubbles";
-import { Avatar } from "../ui/Avatar";
 import { Band } from "../ui/Band";
 import { wire, type RosterEntry } from "../wire";
 import { useBackgroundRosters } from "../deskWatch";
 import { useActiveDesk } from "../desks";
 import { BrowserPip } from "./BrowserPip";
-import { CallStatus } from "./Call";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
@@ -285,7 +282,7 @@ export function Conversation({
 		<section className="conversation pane" data-glow={glowOf(persona.bubble, persona.id)} aria-label={`Conversation with ${persona.name}`}>
 			{/* The band floats over the conversation, which scrolls under its keys, and a refusal hangs under it. */}
 			<div className={callBar === undefined ? "float-head" : "contents"}>
-				<ConversationBand {...{ entry, roster, callBar, pill }} />
+				<ConversationBand {...{ callBar, pill }} />
 				{notice !== null && (
 					<p role="status" className="flex shrink-0 items-center gap-2 bg-danger-soft px-4 py-1.5 text-sm text-ink">
 						<WarningIcon className="shrink-0 text-danger" />
@@ -374,18 +371,11 @@ export function Conversation({
  * missed, in the phone's shape, with the count key that opens the
  * conversation's menu standing over its right end (MenuKey). On a call the
  * band keeps the window's top line, the pill and the key on it as at rest,
- * and the call's card hangs under it, never over the key (owner
- * 2026-12-08: "up and out of the talking box"). On a call to this teammate
- * the card leads with their face. It follows room state, independently of
- * streamed body changes.
+ * and the call's line hangs under it (owner 2026-12-08: "up and out of the
+ * talking box"). It follows room state, independently of streamed body
+ * changes.
  */
-export const ConversationBand = memo(function ConversationBand({
-	entry, roster, callBar, pill,
-}: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "pill">) {
-	const { persona } = entry;
-	// The call on the line, when it is to this teammate: its face then leads the call card.
-	const liveCall = useCall();
-	const ourCall = callBar !== undefined && liveCall !== null && liveCall.target?.personaId === persona.id ? liveCall : null;
+export const ConversationBand = memo(function ConversationBand({ callBar, pill }: Pick<ComponentProps<typeof Conversation>, "callBar" | "pill">) {
 	const band = (
 		<Band floating>
 			<PillRow pill={pill} />
@@ -395,34 +385,7 @@ export const ConversationBand = memo(function ConversationBand({
 	return (
 		<>
 			{band}
-			<div className="call-head" data-face={ourCall !== null ? "" : undefined}>
-				{/* On a call to this teammate its face grows to the card's full height, ringed, the call's status beside it. */}
-				{ourCall !== null && <CallFace call={ourCall} persona={persona} />}
-				{ourCall !== null && (
-					<Band>
-						<CallStatus call={ourCall} roster={roster} />
-					</Band>
-				)}
-				{callBar}
-			</div>
+			{callBar}
 		</>
 	);
 });
-
-/**
- * On a call to this teammate its face fills the call card's height beside
- * the name and the call's row, ringed green while the line is live and
- * swelling with the voice (dim while held or ending), so nothing else on the
- * card needs to show who it is. The level is set straight from the call,
- * sixty times a second, without re-rendering.
- */
-function CallFace({ call, persona }: { call: CallSession; persona: Persona }) {
-	const phase = useCallSnapshot(call).phase;
-	const ring = useRef<HTMLSpanElement>(null);
-	useEffect(() => call.watchLevel((level) => ring.current?.style.setProperty("--level", level.toFixed(3))), [call]);
-	return (
-		<span ref={ring} className="call-face" data-phase={phase}>
-			<Avatar id={persona.id} name={persona.name} size={56} hash={persona.avatar?.hash} />
-		</span>
-	);
-}

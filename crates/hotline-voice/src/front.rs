@@ -155,30 +155,72 @@ pub(crate) fn route(name: &str, arguments: &str) -> Result<Route, String> {
     }
 }
 
-/// How a model with no tools of its own is told to reach the front's routes,
+/// How a model with no tools of its own is told to reach the front's tools,
 /// appended to its instructions by the core ([`crate::realtime::Realtime::delegates`]).
-pub(crate) fn delegation_rules() -> String {
+/// When to use which is the rules every front is given; this says only how
+/// to name a tool in a delegation, and lists each tool from the very
+/// definitions a model with tools is given: its name, description and
+/// arguments.
+pub(crate) fn delegation_rules(tools: &[Tool]) -> String {
+    let listed: Vec<String> = tools.iter().map(delegation_of).collect();
     format!(
-        "Use the protocol's client delegation to act. \
-         This is your own action: never describe sending or handing work to someone else. \
-         Work starts immediately in your main conversation with the person; keep listening while it runs. \
-         The main conversation in your instructions is what the person is talking about: use it to understand \
-         \"that\", \"it\", \"the last one\", \"redo\" or \"continue\" without asking and without a lookup, and name the thing you resolved \
-         in the words you hand over, such as \"redo the deck you just delivered\". A lookup is for checking current state or facts \
-         before you assert them, never for working out what the person is referring to; for one, delegate too. \
-         Briefly name the lookup while it runs. Its result comes back for you to say. Put a JSON object in the delegation text: \
-         {{\"tool\":\"{TELL_TEAMMATE}\",\"words\":\"the task or correction, naming what it refers to\"}} by default; \
-         {{\"tool\":\"{START_HELPER}\",\"title\":\"a short name\",\"words\":\"...\"}} for a separate or parallel piece of work, or when the main conversation is busy with something else; \
-         {{\"tool\":\"{CHECK_WORK}\"}} for what is running; \
-         {{\"tool\":\"{STOP}\",\"work\":\"main, all, or a helper's id\"}} only when the person explicitly says to stop or drop work. \
-         Send only this object, without a code fence."
+        "Use the protocol's client delegation to act: each delegation is one of your tools. \
+         It is your own action: never describe sending or handing anything to someone else. \
+         Wherever these instructions say to use a tool, delegate it: put one JSON object in the delegation text, \
+         naming the tool in \"tool\" with its arguments, and nothing else, without a code fence. \
+         A lookup's result comes back for you to say; work keeps running while you listen. \
+         A delegation that names no tool goes to {TELL_TEAMMATE}.\n\
+         Your tools, as delegations:\n{}",
+        listed.join("\n")
     )
 }
 
+/// One tool as the delegation that calls it: the JSON object to send, then
+/// its description and each argument's, as a model with tools reads them.
+fn delegation_of(tool: &Tool) -> String {
+    let properties = tool.parameters["properties"].as_object();
+    let required: Vec<&str> = tool.parameters["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut object = format!("{{\"tool\":{}", json!(tool.name));
+    let mut notes = Vec::new();
+    for (key, schema) in properties.into_iter().flatten() {
+        let example = match schema["type"].as_str() {
+            Some("integer" | "number") => "0",
+            Some("boolean") => "true",
+            Some("array") => "[]",
+            Some("object") => "{}",
+            _ => "\"...\"",
+        };
+        object.push_str(&format!(",{}:{example}", json!(key)));
+        let optional = if required.contains(&key.as_str()) {
+            ""
+        } else {
+            " (optional)"
+        };
+        match schema["description"].as_str() {
+            Some(description) => notes.push(format!("{key}{optional}: {description}")),
+            None if !optional.is_empty() => notes.push(format!("{key}{optional}")),
+            None => {}
+        }
+    }
+    object.push('}');
+    let mut line = format!("- {object} {}", tool.description);
+    if !notes.is_empty() {
+        line.push_str(&format!(" [{}]", notes.join(" ")));
+    }
+    line
+}
+
 /// A delegation's text as the tool call it stands for: the JSON object the
-/// rules ask for, naming one of the front's routes (the work route when it
-/// names none), or, when the model sent prose, the prose as the words.
-pub(crate) fn delegated(text: &str) -> (String, String) {
+/// rules ask for, naming one of `known`, the tools this front holds, with its
+/// arguments. One that names no tool or one the front does not hold, or that
+/// is prose, is the work route, never dropped: an object's `words` when it
+/// has them, else the whole text.
+pub(crate) fn delegated(text: &str, known: &[String]) -> (String, String) {
     let Some(mut arguments) = serde_json::from_str::<Value>(text)
         .ok()
         .filter(Value::is_object)
@@ -187,14 +229,18 @@ pub(crate) fn delegated(text: &str) -> (String, String) {
     };
     let named = arguments["tool"]
         .as_str()
-        .filter(|tool| [TELL_TEAMMATE, START_HELPER, STOP, CHECK_WORK].contains(tool))
+        .filter(|tool| known.iter().any(|known| known == tool))
         .map(str::to_string);
-    if let Some(object) = arguments.as_object_mut() {
-        object.remove("tool");
-    }
     match named {
-        Some(tool) => (tool, arguments.to_string()),
-        None if arguments["words"].is_string() => (TELL_TEAMMATE.into(), arguments.to_string()),
+        Some(tool) => {
+            if let Some(object) = arguments.as_object_mut() {
+                object.remove("tool");
+            }
+            (tool, arguments.to_string())
+        }
+        None if arguments["words"].is_string() && arguments.get("tool").is_none() => {
+            (TELL_TEAMMATE.into(), arguments.to_string())
+        }
         None => (TELL_TEAMMATE.into(), json!({ "words": text }).to_string()),
     }
 }
@@ -732,7 +778,7 @@ mod tests {
             assert_eq!(route(name, &arguments.to_string()), Ok(expected), "{name}");
             let mut text = arguments.clone();
             text["tool"] = json!(name);
-            let (named, delegated) = delegated(&text.to_string());
+            let (named, delegated) = delegated(&text.to_string(), &names(Speaks::AsTeammate));
             assert_eq!(named, name);
             assert_eq!(
                 route(&named, &delegated),
@@ -753,9 +799,74 @@ mod tests {
         // A delegation that names no tool is the work route, in the
         // person's words whether it sent the object or prose.
         for text in [r#"{"words":"fix it"}"#, "fix it"] {
-            let (name, arguments) = delegated(text);
+            let (name, arguments) = delegated(text, &names(Speaks::AsTeammate));
             assert_eq!(route(&name, &arguments), Ok(Route::Tell("fix it".into())));
         }
+    }
+
+    fn names(speaks: Speaks) -> Vec<String> {
+        tools(speaks).into_iter().map(|tool| tool.name).collect()
+    }
+
+    /// A delegation names any tool the front holds, a read tool as much as
+    /// a work tool, and is that tool's call with its arguments. One naming
+    /// a tool the front does not hold, or none, is the work route in the
+    /// model's words, never dropped.
+    #[test]
+    fn a_delegation_is_the_call_of_the_tool_it_names_or_else_the_work_route() {
+        let mut known = names(Speaks::AsTeammate);
+        known.push("search_thread".into());
+        let (name, arguments) = delegated(
+            r#"{"tool":"search_thread","query":"the deck","limit":5}"#,
+            &known,
+        );
+        assert_eq!(name, "search_thread");
+        assert_eq!(
+            serde_json::from_str::<Value>(&arguments).unwrap(),
+            json!({"query":"the deck","limit":5})
+        );
+        let (name, arguments) = delegated(r#"{"tool":"remain_silent"}"#, &known);
+        assert_eq!((name.as_str(), arguments.as_str()), (REMAIN_SILENT, "{}"));
+        // Not a tool this front holds: the work route, with the whole text.
+        let unknown = r#"{"tool":"send_file","path":"deck.pdf"}"#;
+        let (name, arguments) = delegated(unknown, &known);
+        assert_eq!(route(&name, &arguments), Ok(Route::Tell(unknown.into())));
+        let (name, arguments) = delegated(
+            r#"{"tool":"search_thread","query":"x"}"#,
+            &names(Speaks::AsTeammate),
+        );
+        assert_eq!(name, TELL_TEAMMATE, "not held without the desk's tools");
+        assert!(arguments.contains("search_thread"), "{arguments}");
+    }
+
+    /// The delegation rules list every tool the front holds from the same
+    /// definitions a model with tools is given, and add no rule of their own
+    /// about when to use one: that is the rules every front reads.
+    #[test]
+    fn the_delegation_rules_list_each_tool_from_its_definition() {
+        let mut held = tools(Speaks::AsTeammate);
+        held.push(Tool {
+            name: "search_thread".into(),
+            description: "Search this conversation.".into(),
+            parameters: json!({"type":"object","properties":{
+                "query":{"type":"string","description":"What to look for."},
+                "limit":{"type":"integer"}},"required":["query"]}),
+        });
+        let rules = delegation_rules(&held);
+        for tool in &held {
+            assert!(
+                rules.contains(&format!("{{\"tool\":\"{}\"", tool.name)),
+                "{}",
+                tool.name
+            );
+            assert!(rules.contains(&tool.description), "{}", tool.name);
+        }
+        assert!(
+            rules.contains(r#"- {"tool":"search_thread","query":"...","limit":0} Search this conversation. [query: What to look for. limit (optional)]"#),
+            "{rules}"
+        );
+        assert!(rules.contains(WORDS));
+        assert!(!rules.contains("without asking and without a lookup"));
     }
 
     /// The brief opens with what the person said, quoted, and sets the

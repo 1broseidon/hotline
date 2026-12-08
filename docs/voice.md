@@ -765,7 +765,12 @@ pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live), and
 `tests/call_threads/call_layer.rs` runs one scripted call against a fake
 adapter that keeps only that contract, with tools and delegating. GPT-Live
 has no tools: each delegation names its tool in a `tool` field, its adapter
-reports the delegation's text, and the core routes it as that tool's call.
+reports the delegation's text, and the core routes it as that tool's call,
+whichever tool the front holds: a read tool runs on the desk through the
+same desk-side tools as Grok's call to it (time limit, size cap, lease), and
+one naming no tool, or a tool the front does not hold, is `tell_teammate`
+with the whole text. Its delegation rules are generated from the same tool
+definitions a model with tools is given, and say only how to name one.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation
@@ -1549,10 +1554,11 @@ the person's audio up as Opus over RTP, 20 ms packets at 48 kHz paced by
 the adapter and filled with silence when the microphone is quiet or held;
 the model's speech (24 kHz PCM, the front's own rate), what each side said
 and its work requests come back on the sideband. It takes no tools on the
-session: client `delegation` invokes the bridge's `tell_teammate`, which runs the
-same call-thread work as the other fronts. There is no intermediate call
-assistant. A line for the person goes in on the `speakable` channel, which
-the model says in its own words rather than verbatim.
+session: each client `delegation` names one of the front's tools and takes
+that tool's route, as another front's tool call does. There is no
+intermediate call assistant. A line for the person, and a delegation's
+answered result, go in on the `speakable` channel, which the model says in
+its own words rather than verbatim.
 The sign-in cannot use `responses` delegation: the service refuses its
 validation connection with HTTP 401. Its instructions go in once, when the
 call is created: the session refuses `session.update` of them

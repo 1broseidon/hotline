@@ -125,6 +125,129 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
     assert_eq!(desk.log.load(&tape).len(), turns);
 }
 
+/// GPT-Live takes the same path as a model with tools: a delegation naming
+/// a read tool runs that tool on the desk through the same desk-side tools
+/// another model's call to it does (its line on the call's thread, its time
+/// limit and size cap, the teammate's lease), and its answer comes back for
+/// the front to speak; nothing is sent to the teammate. A delegation naming
+/// a tool the front does not hold is work for the main conversation, never
+/// dropped, and a revoked grant refuses the next lookup as it refuses Grok's.
+#[tokio::test]
+async fn a_gpt_live_delegation_naming_a_read_tool_runs_it_on_the_desk() {
+    let mut desk = front_desk_with(true, 64, true).await;
+    let root = desk.root.path().to_path_buf();
+    let socket = &mut desk.socket;
+    let (provider, _requests) = provider_seeing(TAGGED_REPLY).await;
+    let saved = answer(socket, 90, json!({"cmd":"credential.custom_save","params":{"draft":{"name":"Front fixture","baseUrl":provider,"api":"chat_completions","models":["test"],"secret":"fixture-key"}}})).await;
+    assert_eq!(saved["ok"], true);
+    let persona = answer(socket, 91, json!({"cmd":"persona.create","params":{"draft":{"name":"Mack","goal":"Check the PR.","cwd":root.to_str().unwrap()}}})).await["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let started = answer(
+        socket,
+        92,
+        json!({"cmd":"session.start","params":{"personaId":persona}}),
+    )
+    .await;
+    assert_eq!(started["ok"], true);
+    let typed = answer(socket, 93, json!({"cmd":"session.prompt","params":{"personaId":persona,"text":"we fixed the zebracrossing scheduler bug"}})).await;
+    assert_eq!(typed["ok"], true, "{typed}");
+    let tape = hotline_core::log::StreamId::Tape(persona.clone());
+    common::until("the teammate's turn ends", || {
+        desk.log
+            .load(&tape)
+            .iter()
+            .any(|event| event["kind"] == "turn")
+    })
+    .await;
+    let call = Uuid::new_v4().to_string();
+    let started = answer(
+        socket,
+        1,
+        json!({"cmd":"voice.call_start","params":{"callId":call,"personaId":persona,"mode":"front"}}),
+    )
+    .await;
+    assert_eq!(started["ok"], true, "{started}");
+    common::until("the front is opened", || {
+        desk.front.config.lock().unwrap().is_some()
+    })
+    .await;
+    let instructions = desk
+        .front
+        .config
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .instructions
+        .clone();
+    assert!(
+        instructions.contains(r#"- {"tool":"search_thread""#),
+        "the delegation rules name the read tools: {instructions}"
+    );
+    let turns = desk.log.load(&tape).len();
+    let delegate = |call_id: &'static str, text: Value| {
+        let events = desk.events.clone();
+        async move {
+            events
+                .send(Ok(RealtimeEvent::Delegated {
+                    call_id: call_id.into(),
+                    text: text.to_string(),
+                }))
+                .await
+                .unwrap();
+        }
+    };
+
+    delegate(
+        "s1",
+        json!({"tool":"search_thread","query":"zebracrossing scheduler"}),
+    )
+    .await;
+    let Asked::ToolResult {
+        call_id,
+        output,
+        reply,
+    } = next_asked(&mut desk.asked).await
+    else {
+        panic!("the lookup went unanswered")
+    };
+    assert_eq!(call_id, "s1");
+    assert!(output.contains("zebracrossing"), "{output}");
+    assert!(reply, "the front speaks once it has the result");
+    assert_eq!(
+        desk.log.load(&tape).len(),
+        turns,
+        "a lookup sends nothing to the teammate and posts nothing"
+    );
+    let lines = desk
+        .log
+        .load(&hotline_core::log::StreamId::Call(call.clone()));
+    assert!(
+        lines.iter().any(|line| line["kind"] == "tool"
+            && line["title"] == "search_thread"
+            && line["status"] == "completed"
+            && line["output"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("zebracrossing"))),
+        "the desk-side tool kept its line on the call: {lines:?}"
+    );
+
+    // The teammate's lease governs a delegated lookup as it does Grok's.
+    let patched = answer(socket, 94, json!({"cmd":"persona.update","params":{"id":persona,"patch":{"mcpPolicy":{"mode":"all","serverIds":[]}}}})).await;
+    assert_eq!(patched["ok"], true, "{patched}");
+    delegate(
+        "s2",
+        json!({"tool":"search_thread","query":"zebracrossing"}),
+    )
+    .await;
+    let Asked::ToolResult { output, .. } = next_asked(&mut desk.asked).await else {
+        panic!("the revoked lookup went unanswered")
+    };
+    assert!(output.contains("revoked"), "{output}");
+}
+
 /// A front that runs no tools itself (GPT-Live) delegates everything: the
 /// adapter reports the delegation's text as it came, and the core routes it
 /// exactly as another model's `tell_teammate`, into the main conversation as the

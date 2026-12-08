@@ -383,9 +383,11 @@ mod tests {
             assert!(text.contains(rule), "missing {rule}");
         }
         assert!(!text.contains("use lookup tools every time"));
-        let rules = crate::front::delegation_rules();
-        assert!(rules.contains("without asking and without a lookup"));
-        assert!(rules.contains("redo the deck you just delivered"));
+        // A model that delegates reads these same rules; its delegation
+        // rules only say how to name a tool, and keep no copy of them.
+        let rules =
+            crate::front::delegation_rules(&crate::front::tools(crate::front::Speaks::AsTeammate));
+        assert!(!rules.contains("without asking and without a lookup"));
         assert!(!rules.contains("never answer from memory"));
     }
 

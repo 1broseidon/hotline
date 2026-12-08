@@ -36,6 +36,14 @@ const ADAPTERS: [Row; 3] = [
     },
 ];
 
+/// Every tool a teammate's front holds of its own, by name.
+fn held() -> Vec<String> {
+    crate::front::tools(crate::front::Speaks::AsTeammate)
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect()
+}
+
 /// Every hand-off tool the front has, with arguments as a model sends them.
 fn front_calls() -> Vec<Invoked> {
     use crate::front::{CHECK_WORK, START_HELPER, STOP, TELL_TEAMMATE};
@@ -89,7 +97,7 @@ fn invoked(event: &RealtimeEvent) -> (String, Invoked) {
             (name.clone(), serde_json::from_str(arguments).unwrap()),
         ),
         RealtimeEvent::Delegated { call_id, text } => {
-            let (name, arguments) = crate::front::delegated(text);
+            let (name, arguments) = crate::front::delegated(text, &held());
             (
                 call_id.clone(),
                 (name, serde_json::from_str(&arguments).unwrap()),

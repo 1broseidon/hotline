@@ -15,6 +15,14 @@ fn signed_in(token_dir: &Path) -> BoxFuture<'_, Result<Login, String>> {
     })
 }
 
+/// The tools a teammate's front holds, by name.
+fn held() -> Vec<String> {
+    crate::front::tools(crate::front::Speaks::AsTeammate)
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect()
+}
+
 fn pcm(samples: &[i16]) -> String {
     let bytes: Vec<u8> = samples
         .iter()
@@ -72,7 +80,7 @@ fn a_delegation_invokes_work_in_the_persons_words() {
         }]
     );
     assert_eq!(
-        crate::front::delegated("check whether the build passed"),
+        crate::front::delegated("check whether the build passed", &held()),
         (
             crate::front::TELL_TEAMMATE.to_string(),
             json!({"words": "check whether the build passed"}).to_string()
@@ -98,7 +106,7 @@ fn a_delegation_can_stop_work_through_the_same_tool() {
             text: arguments.to_string()
         }]
     );
-    let (name, routed) = crate::front::delegated(&arguments.to_string());
+    let (name, routed) = crate::front::delegated(&arguments.to_string(), &held());
     assert_eq!(
         crate::front::route(&name, &routed),
         Ok(crate::front::Route::Stop(crate::call_room::StopWhat::Main))
@@ -281,7 +289,7 @@ async fn a_live_call_says_a_line_hands_over_what_it_hears_and_says_the_answer() 
                 RealtimeEvent::Saying(piece) => saying.push_str(&piece),
                 RealtimeEvent::Audio(pcm) => audio += pcm.len(),
                 RealtimeEvent::Delegated { call_id, text } => {
-                    let (name, arguments) = crate::front::delegated(&text);
+                    let (name, arguments) = crate::front::delegated(&text, &held());
                     handed = Some((call_id, name, arguments));
                 }
                 _ => {}

@@ -668,8 +668,11 @@ pub(crate) fn sideband_events(standing: &mut Standing, command: &Command) -> Vec
         // A text turn from the caller is context for the model, not
         // something to say aloud.
         Command::Text(text) => append("session.context.append", None, "commentary", text),
-        // What a delegation found, or a refusal, goes back as commentary
-        // on it; a plain hand-off the model already acknowledged does not.
+        // What a delegation found, or a refusal, goes back on it as
+        // speakable context, which the model says in its own words, as
+        // Codex sends a delegation's answer (no channel is speakable); a
+        // plain hand-off the model already acknowledged goes back as
+        // nothing.
         Command::ToolResult {
             call_id,
             output,
@@ -681,7 +684,7 @@ pub(crate) fn sideband_events(standing: &mut Standing, command: &Command) -> Vec
             append(
                 "delegation.context.append",
                 Some(call_id),
-                "commentary",
+                "speakable",
                 output,
             )
         }

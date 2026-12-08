@@ -115,8 +115,9 @@ async fn deck(model: &dyn Realtime, voice: &str) {
     );
     if model.delegates() {
         base.push_str("\n\n");
-        base.push_str(&crate::front::delegation_rules());
+        base.push_str(&crate::front::delegation_rules(&tools));
     }
+    let known: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     let mut session = model
         .open(RealtimeConfig {
             instructions: base.clone(),
@@ -159,7 +160,7 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             loop {
                 let event = match session.events.recv().await.expect("live call ended").expect("live provider failed") {
                     RealtimeEvent::Delegated { call_id, text } => {
-                        let (name, arguments) = crate::front::delegated(&text);
+                        let (name, arguments) = crate::front::delegated(&text, &known);
                         RealtimeEvent::ToolCall { call_id, name, arguments }
                     }
                     event => event,

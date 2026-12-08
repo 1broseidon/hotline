@@ -1035,3 +1035,131 @@ async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
 }
+
+/// What GPT-Live's sideband was given back on one delegation, as speakable
+/// context the model says in its own words, gathered until it holds
+/// `wanted`.
+async fn answered(wire: &mut mpsc::UnboundedReceiver<Value>, id: &str, wanted: &str) -> String {
+    tokio::time::timeout(PATIENCE, async {
+        let mut text = String::new();
+        loop {
+            let event = wire.recv().await.expect("the adapter is open");
+            assert_ne!(event["type"], "session.update", "{event}");
+            if event["type"] == "delegation.context.append" && event["delegation_item_id"] == id {
+                assert_eq!(event["channel"], "speakable", "{event}");
+                text.push_str(event["content"][0]["text"].as_str().unwrap());
+                if text.contains(wanted) {
+                    return text;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("delegation {id} was never answered with {wanted:?}"))
+}
+
+/// GPT-Live, delegating on its own wire, reaches every route Grok's tool
+/// calls take: a read tool runs on the desk and its answer comes back to be
+/// said; `check_work`, `start_helper` and `stop` take the work routes; and
+/// a delegation naming a tool it does not hold is work for the main
+/// conversation, never dropped.
+#[tokio::test]
+async fn gpt_live_reaches_every_front_tool_by_delegating() {
+    let (live, mut wire, provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(&mut desk, &ada, "We fixed the zebracrossing scheduler bug.").await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let created = sent(&mut wire, "call.created", |_| true).await;
+    let instructions = created["session"]["instructions"].as_str().unwrap();
+    for tool in [
+        "tell_teammate",
+        "start_helper",
+        "stop",
+        "check_work",
+        "remain_silent",
+        "search_thread",
+        "read_thread",
+        "list_chapters",
+        "list_schedules",
+        "web_search",
+        "list_teammates",
+        "set_person_name",
+    ] {
+        assert!(
+            instructions.contains(&format!("- {{\"tool\":\"{tool}\"")),
+            "{tool} is named in the delegation rules: {instructions}"
+        );
+    }
+    let tape = StreamId::Tape(ada.clone());
+    let lines = desk.log.load(&tape).len();
+    let delegate = |id: &str, text: Value| {
+        provider
+            .send(json!({"type":"delegation","id":id,"text":text.to_string()}))
+            .unwrap();
+    };
+
+    // A read tool, run on the desk, its answer said.
+    delegate(
+        "r1",
+        json!({"tool":"search_thread","query":"zebracrossing scheduler"}),
+    );
+    answered(&mut wire, "r1", "zebracrossing").await;
+    assert_eq!(desk.log.load(&tape).len(), lines, "a lookup is not work");
+
+    // A helper, then what runs, then a stop by its id.
+    let gate = desk.root.path().join("live-helper");
+    provider
+        .send(json!({"type":"heard","text":"Count the boats on the side."}))
+        .unwrap();
+    delegate(
+        "h1",
+        json!({"tool":"start_helper","title":"Boat count","words":format!(
+            "Count the boats.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Twelve boats.\"",
+            gate.display()
+        )}),
+    );
+    delegate("c1", json!({"tool":"check_work"}));
+    let running = answered(&mut wire, "c1", "Boat count").await;
+    let helper = running
+        .split("Helper ")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_else(|| panic!("the helper is named by its id: {running}"))
+        .to_string();
+    delegate("s1", json!({"tool":"stop","work":helper}));
+    answered(&mut wire, "s1", "Stopped work on \"Boat count\"").await;
+
+    // A tool it does not hold: the main conversation's work, in its words.
+    provider
+        .send(json!({"type":"heard","text":"File the deck."}))
+        .unwrap();
+    delegate("u1", json!({"tool":"file_deck","words":"File the deck."}));
+    crate::common::until(
+        "the unknown delegation is the main conversation's work",
+        || {
+            desk.log.load(&tape).iter().any(|event| {
+                event["kind"] == "user"
+                    && event["text"].as_str().is_some_and(|text| {
+                        text.starts_with("\"File the deck.\"") && text.contains("file_deck")
+                    })
+                    && event["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
+            })
+        },
+    )
+    .await;
+    std::fs::write(&gate, "finish").unwrap();
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}

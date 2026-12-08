@@ -1,53 +1,93 @@
 //! The adapter contract a live call's front rests on, one row per adapter:
-//! every front tool call the provider's wire carries reaches the call as
-//! the same tool and arguments, and every command the call gives becomes a
-//! wire event that carries it. A new provider is one more row in
-//! [`ADAPTERS`].
+//! every front tool the provider's wire can call, work and read tools alike,
+//! reaches the call as the same tool and arguments; the standing context is
+//! on the wire when the session starts and again when it changes, never in a
+//! form the provider refuses; a tool's answered result asks the model to
+//! speak, as does a line to say, once; and every command becomes a wire
+//! event that carries it. A new provider is one more row in [`ADAPTERS`].
 
 use super::*;
-use crate::realtime::live::{Heard, Standing, sideband_events};
+use crate::realtime::live::{Heard, Standing, session_settings, sideband_events};
 use futures_util::future::BoxFuture;
 
 /// A front tool call as the call routes it: the tool's name and arguments.
 type Invoked = (String, Value);
 
 /// What an adapter made of a call: the events it emitted for the tool calls
-/// its provider's wire carried, and the wire events each command became.
-type Carried = (Vec<RealtimeEvent>, Vec<Vec<Value>>);
+/// its provider's wire carried, the standing context it opened the session
+/// with, and the wire events each command became.
+struct Carried {
+    events: Vec<RealtimeEvent>,
+    start: Value,
+    wire: Vec<Vec<Value>>,
+}
 
 /// One adapter, run on the tool calls and commands it is given.
 struct Row {
     name: &'static str,
     run: fn(Vec<Invoked>, Vec<Command>) -> BoxFuture<'static, Carried>,
+    /// Where the session's opening context is in what opens it.
+    start: fn(&Value) -> &Value,
+    /// A wire event that asks the model to speak.
+    speaks: fn(&Value) -> bool,
+    /// Wire events the provider refuses once the session runs.
+    refused: &'static [&'static str],
 }
 
 const ADAPTERS: [Row; 3] = [
     Row {
         name: "grok",
         run: |calls, commands| Box::pin(socket_row(voice, 16_000, calls, commands)),
+        start: |session| &session["instructions"],
+        speaks: |event| event["type"] == "response.create",
+        refused: &[],
     },
     Row {
         name: "openai",
         run: |calls, commands| Box::pin(socket_row(openai, 24_000, calls, commands)),
+        start: |session| &session["instructions"],
+        speaks: |event| event["type"] == "response.create",
+        refused: &[],
     },
     Row {
         name: "gpt-live",
         run: |calls, commands| Box::pin(async move { live_row(&calls, &commands) }),
+        start: |session| &session["instructions"],
+        speaks: |event| event["channel"] == "speakable",
+        // "Instructions cannot be updated after initialization."
+        refused: &["session.update"],
     },
 ];
 
-/// Every tool a teammate's front holds of its own, by name.
+/// What opens every row's session, as its standing context.
+const START: &str = "CONTRACT_START";
+
+/// The desk-side tools a teammate's front holds beside its own: the reads,
+/// the person's name and the lead's `send` (`FRONT_TOOLS` in the core).
+const DESK_TOOLS: [&str; 8] = [
+    "search_thread",
+    "read_thread",
+    "list_chapters",
+    "list_schedules",
+    "web_search",
+    "list_teammates",
+    "set_person_name",
+    "send",
+];
+
+/// Every tool a teammate's front holds, by name.
 fn held() -> Vec<String> {
     crate::front::tools(crate::front::Speaks::AsTeammate)
         .into_iter()
         .map(|tool| tool.name)
+        .chain(DESK_TOOLS.map(String::from))
         .collect()
 }
 
-/// Every hand-off tool the front has, with arguments as a model sends them.
+/// Every tool the front holds, with arguments as a model sends them.
 fn front_calls() -> Vec<Invoked> {
-    use crate::front::{CHECK_WORK, START_HELPER, STOP, TELL_TEAMMATE};
-    vec![
+    use crate::front::{CHECK_WORK, REMAIN_SILENT, START_HELPER, STOP, TELL_TEAMMATE};
+    let calls: Vec<Invoked> = vec![
         (TELL_TEAMMATE.into(), json!({"words":"Fix the build."})),
         (
             START_HELPER.into(),
@@ -56,7 +96,27 @@ fn front_calls() -> Vec<Invoked> {
         (STOP.into(), json!({"work":"a1b2c3d4"})),
         (STOP.into(), json!({"work":"all"})),
         (CHECK_WORK.into(), json!({})),
-    ]
+        (REMAIN_SILENT.into(), json!({})),
+        (
+            "search_thread".into(),
+            json!({"query":"the deck","limit":5}),
+        ),
+        ("read_thread".into(), json!({"thread":"call:1","limit":30})),
+        ("list_chapters".into(), json!({})),
+        ("list_schedules".into(), json!({})),
+        ("web_search".into(), json!({"query":"harbour tides"})),
+        ("list_teammates".into(), json!({})),
+        ("set_person_name".into(), json!({"name":"George"})),
+        (
+            "send".into(),
+            json!({"to":"Ada","title":"Deck","message":"Redo it.","wants":"work"}),
+        ),
+    ];
+    let named: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
+    for tool in held() {
+        assert!(named.contains(&tool.as_str()), "{tool} is called here");
+    }
+    calls
 }
 
 /// Every command a call gives a front, each with a payload of its own.
@@ -66,7 +126,7 @@ fn commands() -> Vec<Command> {
         Command::Say("CONTRACT_SAY".into()),
         Command::Text("CONTRACT_TEXT".into()),
         Command::ToolResult {
-            call_id: "c0".into(),
+            call_id: "c6".into(),
             output: "CONTRACT_RESULT".into(),
             reply: true,
         },
@@ -111,7 +171,12 @@ fn invoked(event: &RealtimeEvent) -> (String, Invoked) {
 async fn every_adapter_carries_the_front_tools_and_the_calls_commands_alike() {
     let calls = front_calls();
     for row in &ADAPTERS {
-        let (events, wire) = (row.run)(calls.clone(), commands()).await;
+        let Carried {
+            events,
+            start,
+            wire,
+        } = (row.run)(calls.clone(), commands()).await;
+        // Every tool the front holds is reachable, as itself.
         let routed: Vec<_> = events.iter().map(invoked).collect();
         let expected: Vec<_> = calls
             .iter()
@@ -119,6 +184,13 @@ async fn every_adapter_carries_the_front_tools_and_the_calls_commands_alike() {
             .map(|(at, call)| (format!("c{at}"), call.clone()))
             .collect();
         assert_eq!(routed, expected, "{}: the same tools, in order", row.name);
+        // The standing context opens the session.
+        assert_eq!(
+            (row.start)(&start),
+            START,
+            "{}: the context at the start",
+            row.name
+        );
         for (command, events) in commands().iter().zip(&wire) {
             assert!(
                 !events.is_empty(),
@@ -132,6 +204,28 @@ async fn every_adapter_carries_the_front_tools_and_the_calls_commands_alike() {
                     "{}: {command:?} carries {piece:?}: {sent}",
                     row.name
                 );
+            }
+            for event in events {
+                let kind = event["type"].as_str().unwrap_or_default();
+                assert!(
+                    !row.refused.contains(&kind),
+                    "{}: {command:?} sent {kind}, which the provider refuses",
+                    row.name
+                );
+            }
+            let speaks = events.iter().filter(|event| (row.speaks)(event)).count();
+            match command {
+                // A new context changes what the model knows, and says nothing.
+                Command::Instructions(_) => assert_eq!(speaks, 0, "{}: {sent}", row.name),
+                // A line to say, and a result to speak, are spoken once.
+                Command::Say(_) | Command::ToolResult { reply: true, .. } => {
+                    assert_eq!(
+                        speaks, 1,
+                        "{}: {command:?} is spoken once: {sent}",
+                        row.name
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -150,7 +244,7 @@ async fn socket_row(
     let sent = calls.clone();
     let server = tokio::spawn(async move {
         let (mut socket, _) = accept(&listener).await;
-        handshake(&mut socket).await;
+        let start = handshake(&mut socket).await;
         for (at, (name, arguments)) in sent.iter().enumerate() {
             send(
                 &mut socket,
@@ -168,14 +262,25 @@ async fn socket_row(
                 if event["session"]["instructions"] == mark {
                     break;
                 }
+                if event["type"] == "response.create" {
+                    // The reply asked for ends before the next command, so
+                    // that one's reply is asked for at once, not queued.
+                    send(&mut socket, json!({"type":"response.created"})).await;
+                    send(
+                        &mut socket,
+                        json!({"type":"response.done", "response":{"status":"completed"}}),
+                    )
+                    .await;
+                }
                 events.push(event);
             }
             wire.push(events);
         }
         closed(&mut socket).await;
-        wire
+        (start, wire)
     });
     let mut config = config();
+    config.instructions = START.into();
     config.input_rate = rate;
     let mut session = adapter(&url).open(config).await.unwrap();
     let mut events = Vec::new();
@@ -183,7 +288,12 @@ async fn socket_row(
         events.push(next(&mut session).await);
     }
     for (at, command) in commands.into_iter().enumerate() {
+        let spoken = matches!(
+            command,
+            Command::Say(_) | Command::ToolResult { reply: true, .. }
+        );
         give(&session.input, command).await;
+        while spoken && next(&mut session).await != RealtimeEvent::ResponseDone {}
         session
             .input
             .instructions(&format!("CONTRACT_MARK {at}"))
@@ -191,15 +301,20 @@ async fn socket_row(
             .unwrap();
     }
     session.close().await;
-    let wire = timeout(Duration::from_secs(5), server)
+    let (start, wire) = timeout(Duration::from_secs(5), server)
         .await
         .unwrap()
         .unwrap();
-    (events, wire)
+    Carried {
+        events,
+        start,
+        wire,
+    }
 }
 
-/// GPT-Live: a delegation names its tool in its text, as the front's
-/// delegation rules ask, and each command goes on the sideband.
+/// GPT-Live: the call is created with the standing context; a delegation
+/// names its tool in its text, as the front's delegation rules ask; and
+/// each command goes on the sideband.
 fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
     let mut heard = Heard::default();
     let events = calls
@@ -216,12 +331,16 @@ fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
                 .unwrap()
         })
         .collect();
-    let mut standing = Standing::new("");
+    let mut standing = Standing::new(START);
     let wire = commands
         .iter()
         .map(|command| sideband_events(&mut standing, command))
         .collect();
-    (events, wire)
+    Carried {
+        events,
+        start: session_settings(START, "cove"),
+        wire,
+    }
 }
 
 /// Gives a command through the session's own input.

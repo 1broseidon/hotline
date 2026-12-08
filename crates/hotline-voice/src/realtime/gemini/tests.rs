@@ -680,6 +680,41 @@ async fn a_barge_in_starts_the_callers_turn_and_drops_the_rest_of_the_reply() {
     finish(server).await;
 }
 
+/// What a cut reply was and how much of it played reach a fresh session.
+#[tokio::test]
+async fn a_cut_reply_and_how_much_of_it_played_reach_a_fresh_session() {
+    let (listener, url) = listen().await;
+    let server = tokio::spawn(async move {
+        let (mut first, _) = accept(&listener).await;
+        handshake(&mut first).await;
+        send(&mut first, spoken("The newest file is")).await;
+        send(&mut first, json!({"serverContent": {"interrupted": true}})).await;
+        send(&mut first, done()).await;
+        assert!(receive(&mut first).await["realtimeInput"]["audio"].is_object());
+        drop(first);
+        let (mut second, _) = accept(&listener).await;
+        let setup = handshake(&mut second).await;
+        assert_eq!(setup["sessionResumption"], json!({}));
+        let instructions = setup["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            instructions.ends_with(
+                "\nYou: [Interrupted speech; not heard to the end] The newest file is\nPlayback: The caller interrupted the last reply at 400 ms. It was not heard to the end. Answer the interruption instead of continuing it."
+            ),
+            "{instructions}"
+        );
+        closed(&mut second).await;
+    });
+    let mut session = voice(&url).open(config()).await.unwrap();
+    until(&mut session, |event| *event == RealtimeEvent::ResponseDone).await;
+    session.input.truncate(400).await.unwrap();
+    session.input.push_audio(vec![0, 0]).await.unwrap();
+    until(&mut session, |event| *event == RealtimeEvent::Renewed).await;
+    session.close().await;
+    finish(server).await;
+}
+
 #[tokio::test]
 async fn the_microphone_paused_ends_the_audio_stream() {
     let (listener, url) = listen().await;

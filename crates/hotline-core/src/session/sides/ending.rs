@@ -58,7 +58,7 @@ impl Room {
     /// commands running is not idle while they hold it
     /// ([`LiveSide::holds_work_out`]): letting go of the agent would end
     /// them. Once they no longer hold it, the park ends them and says so in
-    /// the thread.
+    /// the thread, and, for a helper a call started, in the main chat.
     pub(in crate::session) fn park_if_idle(
         &self,
         side: &Arc<LiveSide>,
@@ -102,6 +102,24 @@ impl Room {
                     ),
                 },
             );
+            // A helper a call started reports to the main chat, where the
+            // person heard of it: they learn there what its park ended.
+            if side.from_call.load(std::sync::atomic::Ordering::SeqCst) {
+                self.write(
+                    &side.persona_id,
+                    &TranscriptEvent::Notice {
+                        id: new_id(),
+                        ts: now_ms(),
+                        level: NoticeLevel::Info,
+                        text: format!(
+                            "Parked the helper {:?} after {} hours with no turn. That ended: {}.",
+                            lock(&side.title).as_str(),
+                            SIDE_IDLE_MS / 3_600_000,
+                            ended.join(", ")
+                        ),
+                    },
+                );
+            }
         }
         self.carry_out(side, Ending::Park);
         true

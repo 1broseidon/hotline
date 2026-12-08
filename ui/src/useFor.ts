@@ -366,7 +366,19 @@ export const TURN_BY_TURN = "turn-by-turn";
  * gives each, with the name it shows while its provider is not connected
  * (the desk's `capabilities.options.live` names the connected ones).
  */
-const LIVE_NAMES: Record<string, string> = { grok: "Grok Voice", "gpt-live": "GPT-Live", openai: "GPT Realtime" };
+const LIVE_NAMES: Record<string, string> = { grok: "Grok Voice", "gpt-live": "GPT-Live", openai: "GPT Realtime", gemini: "Gemini Live" };
+
+/**
+ * What the Model row says under a live model that needs saying: a free
+ * Gemini key's calls are used to improve Google's products, and the desk
+ * cannot tell a free key from a paid one (docs/voice.md).
+ */
+const LIVE_NOTES: Record<string, string> = { gemini: "Free keys train Google" };
+
+/** The Model row's line under a live model, when it has one of its own. */
+export function liveNote(front: string): string | undefined {
+	return LIVE_NOTES[front];
+}
 
 /** A live model by the name the person knows it by: "GPT-Live" for `gpt-live`. */
 export function liveName(providerId: string): string {
@@ -377,10 +389,12 @@ export type FrontSetting = { provider: string; credential?: string; voices: Reco
 
 /**
  * The call model `settings.voice` holds. Without one, Grok Voice fronts
- * calls; `off` offers no calls; `turn-by-turn`, `legacy`, or a model this
- * window does not know, is Turn by turn, as the desk reads it.
+ * calls; `off` offers no calls; `turn-by-turn`, `legacy`, or a model neither
+ * this window nor the desk's `live` list knows, is Turn by turn, as the desk
+ * reads it. A model the desk lists is taken as it is, so a desk newer than
+ * this window can offer a live model this window has no name for.
  */
-export function frontOf(voice: unknown): FrontSetting {
+export function frontOf(voice: unknown, live: CapabilityLiveModel[] = []): FrontSetting {
 	const fallback: FrontSetting = { provider: "grok", voices: {} };
 	if (voice === null || typeof voice !== "object" || Array.isArray(voice)) return fallback;
 	const front = (voice as Record<string, unknown>)["front"];
@@ -393,7 +407,7 @@ export function frontOf(voice: unknown): FrontSetting {
 	const known =
 		typeof provider !== "string" || provider === "grok"
 			? "grok"
-			: provider === OFF || provider in LIVE_NAMES
+			: provider === OFF || provider in LIVE_NAMES || live.some((one) => one.front === provider)
 				? provider
 				: TURN_BY_TURN;
 	return { provider: known, ...(typeof credential === "string" ? { credential } : {}), voices: named };
@@ -409,7 +423,7 @@ export function frontOf(voice: unknown): FrontSetting {
  * cannot answer.
  */
 export function callFront(voice: unknown, live: CapabilityLiveModel[]): FrontSetting {
-	const front = frontOf(voice);
+	const front = frontOf(voice, live);
 	const chose =
 		voice !== null && typeof voice === "object" && !Array.isArray(voice) && (voice as Record<string, unknown>)["front"] !== undefined;
 	if (chose || live.some((one) => one.front === front.provider)) return front;

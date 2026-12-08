@@ -1589,17 +1589,28 @@ created at `chatgpt.com/backend-api/codex/realtime/calls` with the login's
 bearer and account, joined by a sideband socket at
 `wss://api.openai.com/v1/live/<call id>`. The desk is the peer and sends
 the person's audio up as Opus over RTP, 20 ms packets at 48 kHz paced by
-the adapter and filled with silence when the microphone is quiet or held;
-the model's speech (24 kHz PCM, the front's own rate), what each side said
-and its work requests come back on the sideband. It takes no tools on the
+the adapter and filled with silence when the microphone is quiet or held.
+The model's speech comes back on the same peer's `sendrecv` Opus track and
+is played as the Codex app plays it: reordered by a small jitter buffer
+(40 ms at most for a missing packet), decoded straight to 24 kHz mono (the
+front's own rate) with packet-loss concealment, and sent to the window in
+pieces of up to 60 ms; quiet between replies is dropped, and a reply's end
+waits for the rest of its speech on the track. The sideband carries a PCM
+copy of the speech, played only when no RTP comes on the track within 3 s
+(the log says which source a call uses and the codec negotiated); what
+each side said and the model's work requests come back on the sideband.
+It takes no tools on the
 session: each client `delegation` names one of the front's tools and takes
 that tool's route, as another front's tool call does. There is no
 intermediate call assistant. A line for the person, and a delegation's
 answered result, go in on the `speakable` channel, which the model says in
 its own words rather than verbatim. Each reply logs how its speech reached
-the desk (`[voice] GPT-Live reply audio:` its length, chunk sizes, and how
-late its latest chunk came against the window's 80 ms start), so a gap in
-the speech can be told from an artefact of playback (task-592). Creating
+the desk (`[voice] GPT-Live reply audio:` its source, length, frames or
+chunk sizes, the largest gap between track frames, packets lost, concealed,
+late or repeated, and how late its latest piece came against the window's
+80 ms start), so a gap in the speech can be told from an artefact of
+playback (task-592). `HOTLINE_VOICE_DUMP=<dir>` writes each GPT-Live call's
+track and sideband speech there as two 24 kHz mono WAVs, to compare. Creating
 the call logs the instructions' length in bytes and the HTTP status
 (`[voice] gpt-live-1-codex session=… call create:`), and each sideband
 event received, sent or held for `session.started` logs one line in the

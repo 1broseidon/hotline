@@ -136,7 +136,7 @@ impl Room {
                         (
                             // A line from a call is titled by the person's
                             // words, not the head over the voice's reading.
-                            title_of(&crate::session::index::asked(hotline_voice::briefed(
+                            title_of(crate::session::index::asked(hotline_voice::briefed(
                                 tape[at]["text"].as_str().unwrap_or_default(),
                             ))),
                             tape[at]["ts"].as_i64().unwrap_or_else(now_ms),

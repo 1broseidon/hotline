@@ -540,7 +540,7 @@ pub(crate) fn running_now(work: &RunningWork, now: Option<i64>) -> String {
             ));
         }
         if !notes.is_empty() {
-            line.push_str(&format!(" ({})", notes.join("; ")));
+            line = format!("{line} ({})", notes.join("; "));
         }
         line
     };

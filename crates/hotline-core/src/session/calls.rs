@@ -400,17 +400,17 @@ fn without_work_claims(note: &str) -> String {
 /// title, when anything does. With nothing running it says nothing of
 /// pending work.
 fn with_running(note: &str, running: &hotline_voice::call_room::RunningWork) -> String {
-    let mut note = note.to_string();
     let titles: Vec<&str> = running
         .main
         .iter()
         .chain(&running.helpers)
         .map(|item| item.title.trim().trim_end_matches(['.', '!', '?']))
         .collect();
-    if !titles.is_empty() {
-        note.push_str(&format!("\n\nStill running: {}.", titles.join(", ")));
+    if titles.is_empty() {
+        note.to_string()
+    } else {
+        format!("{note}\n\nStill running: {}.", titles.join(", "))
     }
-    note
 }
 
 /// The sentences of `text`, each with its own end, cut after a stop that a

@@ -1013,7 +1013,7 @@ impl Driver {
             Command::Instructions(text) => self.config.instructions.clone_from(text),
             Command::Audio(pcm) => self.mic.push(pcm),
             Command::Truncate { played_ms } => {
-                self.carry.push("Playback", &interrupted(*played_ms))
+                self.carry.push("Playback", &interrupted(*played_ms));
             }
             Command::Say(_) | Command::Text(_) | Command::ToolResult { .. } => {}
         }

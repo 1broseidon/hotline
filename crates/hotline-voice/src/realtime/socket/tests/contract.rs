@@ -11,12 +11,14 @@ use futures_util::future::BoxFuture;
 /// A front tool call as the call routes it: the tool's name and arguments.
 type Invoked = (String, Value);
 
-/// One adapter: the events it emits for the tool calls its provider's wire
-/// carries, and the wire events each command became.
+/// What an adapter made of a call: the events it emitted for the tool calls
+/// its provider's wire carried, and the wire events each command became.
+type Carried = (Vec<RealtimeEvent>, Vec<Vec<Value>>);
+
+/// One adapter, run on the tool calls and commands it is given.
 struct Row {
     name: &'static str,
-    run:
-        fn(Vec<Invoked>, Vec<Command>) -> BoxFuture<'static, (Vec<RealtimeEvent>, Vec<Vec<Value>>)>,
+    run: fn(Vec<Invoked>, Vec<Command>) -> BoxFuture<'static, Carried>,
 }
 
 const ADAPTERS: [Row; 3] = [
@@ -134,7 +136,7 @@ async fn socket_row(
     rate: u32,
     calls: Vec<Invoked>,
     commands: Vec<Command>,
-) -> (Vec<RealtimeEvent>, Vec<Vec<Value>>) {
+) -> Carried {
     let (listener, url) = listen().await;
     let given = commands.len();
     let sent = calls.clone();
@@ -190,7 +192,7 @@ async fn socket_row(
 
 /// GPT-Live: a delegation names its tool in its text, as the front's
 /// delegation rules ask, and each command goes on the sideband.
-fn live_row(calls: &[Invoked], commands: &[Command]) -> (Vec<RealtimeEvent>, Vec<Vec<Value>>) {
+fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
     let mut heard = Heard::default();
     let events = calls
         .iter()

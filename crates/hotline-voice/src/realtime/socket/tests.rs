@@ -813,3 +813,4 @@ async fn instructions_refresh_without_starting_speech_and_survive_reconnect() {
 }
 
 mod barge;
+mod contract;

@@ -436,7 +436,7 @@ fn silent(pcm: &[u8]) -> bool {
 
 /// What the sideband says, turned into the call's events.
 #[derive(Default)]
-struct Heard {
+pub(super) struct Heard {
     /// The model is in a reply, so its silence is part of it.
     speaking: bool,
     /// The person has started a turn the caller was told of.
@@ -444,7 +444,7 @@ struct Heard {
 }
 
 impl Heard {
-    fn event(&mut self, event: &Value) -> Result<Vec<RealtimeEvent>, ()> {
+    pub(super) fn event(&mut self, event: &Value) -> Result<Vec<RealtimeEvent>, ()> {
         let text = |value: &Value| value.as_str().map(str::to_string).ok_or(());
         Ok(match event["type"].as_str().ok_or(())? {
             "session.output_audio.delta" | "output_audio.delta" => {
@@ -521,6 +521,70 @@ impl Heard {
             _ => Vec::new(),
         })
     }
+}
+
+/// What a command puts on the sideband, in the order it is sent: the one
+/// place a [`Command`] becomes GPT-Live's wire, which the adapter contract
+/// test reads. The person's audio goes to the peer, not here.
+pub(super) fn sideband_events(command: &Command) -> Vec<Value> {
+    let append = |kind: &str, delegation: Option<&str>, channel: &str, text: &str| {
+        context_pieces(text)
+            .into_iter()
+            .map(|piece| {
+                let mut event = json!({
+                    "type": kind,
+                    "channel": channel,
+                    "content": [{"type": "input_text", "text": piece}],
+                });
+                if let Some(id) = delegation {
+                    event["delegation_item_id"] = json!(id);
+                }
+                event
+            })
+            .collect()
+    };
+    match command {
+        Command::Instructions(text) => vec![json!({"type":"session.update", "session": {
+            "instructions": text
+        }})],
+        Command::Audio(_) => Vec::new(),
+        Command::Say(line) => append("session.context.append", None, "speakable", line),
+        // A text turn from the caller is context for the model, not
+        // something to say aloud.
+        Command::Text(text) => append("session.context.append", None, "commentary", text),
+        // What a delegation found, or a refusal, goes back as commentary
+        // on it; a plain hand-off the model already acknowledged does not.
+        Command::ToolResult {
+            call_id,
+            output,
+            reply,
+        } => {
+            if !reply || output.is_empty() {
+                return Vec::new();
+            }
+            append(
+                "delegation.context.append",
+                Some(call_id),
+                "commentary",
+                output,
+            )
+        }
+        // The server handles spoken barge-in. A tap also needs to tell
+        // its context that generated speech was not heard to the end.
+        Command::Truncate { played_ms } => append(
+            "session.context.append",
+            None,
+            "commentary",
+            &interrupted(*played_ms),
+        ),
+    }
+}
+
+/// What the model is told of a reply the caller cut by a tap.
+fn interrupted(played_ms: u32) -> String {
+    format!(
+        "The caller interrupted playback at {played_ms} ms. The last reply was not heard to the end. Answer the interruption; do not resume the unfinished speech."
+    )
 }
 
 /// The person's audio waiting for the pacer, at 48 kHz.
@@ -945,89 +1009,15 @@ impl Driver {
         sideband: &mut Sideband,
         command: Command,
     ) -> Result<(), SpeechError> {
-        match command {
-            Command::Instructions(text) => {
-                self.config.instructions = text;
-                let update = json!({"type":"session.update", "session": {
-                    "instructions": self.config.instructions
-                }});
-                self.send(sideband, update).await
-            }
-            Command::Audio(pcm) => {
-                self.mic.push(&pcm);
-                Ok(())
-            }
-            Command::Say(line) => {
-                self.append(sideband, "session.context.append", None, "speakable", &line)
-                    .await
-            }
-            // A text turn from the caller is context for the model, not
-            // something to say aloud.
-            Command::Text(text) => {
-                self.append(
-                    sideband,
-                    "session.context.append",
-                    None,
-                    "commentary",
-                    &text,
-                )
-                .await
-            }
-            // What a delegation found, or a refusal, goes back as commentary
-            // on it; a plain hand-off the model already acknowledged does not.
-            Command::ToolResult {
-                call_id,
-                output,
-                reply,
-            } => {
-                if !reply || output.is_empty() {
-                    return Ok(());
-                }
-                self.append(
-                    sideband,
-                    "delegation.context.append",
-                    Some(&call_id),
-                    "commentary",
-                    &output,
-                )
-                .await
-            }
-            // The server handles spoken barge-in. A tap also needs to tell
-            // its context that generated speech was not heard to the end.
+        match &command {
+            Command::Instructions(text) => self.config.instructions.clone_from(text),
+            Command::Audio(pcm) => self.mic.push(pcm),
             Command::Truncate { played_ms } => {
-                let note = format!(
-                    "The caller interrupted playback at {played_ms} ms. The last reply was not heard to the end. Answer the interruption; do not resume the unfinished speech."
-                );
-                self.carry.push("Playback", &note);
-                self.append(
-                    sideband,
-                    "session.context.append",
-                    None,
-                    "commentary",
-                    &note,
-                )
-                .await
+                self.carry.push("Playback", &interrupted(*played_ms))
             }
+            Command::Say(_) | Command::Text(_) | Command::ToolResult { .. } => {}
         }
-    }
-
-    async fn append(
-        &mut self,
-        sideband: &mut Sideband,
-        kind: &str,
-        delegation: Option<&str>,
-        channel: &str,
-        text: &str,
-    ) -> Result<(), SpeechError> {
-        for piece in context_pieces(text) {
-            let mut event = json!({
-                "type": kind,
-                "channel": channel,
-                "content": [{"type": "input_text", "text": piece}],
-            });
-            if let Some(id) = delegation {
-                event["delegation_item_id"] = json!(id);
-            }
+        for event in sideband_events(&command) {
             self.send(sideband, event).await?;
         }
         Ok(())

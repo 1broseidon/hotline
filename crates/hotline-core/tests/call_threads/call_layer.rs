@@ -1403,3 +1403,160 @@ async fn gpt_live_routes_a_delegation_in_plain_words() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
 }
+
+/// GPT-Live starts its reply before the caller's turn closes: on the
+/// 2026-12-08 call "Sure." came 200 ms before it, and the call's record had
+/// " Sure." above the caller's question and the whole reply again below
+/// it, under the same id. A reply begun while the caller was speaking is
+/// kept once, after the line it answers; one the caller cut into is still
+/// kept before what they said.
+#[tokio::test]
+async fn a_reply_begun_before_the_caller_finished_is_kept_once_after_their_line() {
+    let (front, _asked, events) = front("gpt-live");
+    let mut desk = open_with_front(Some(front.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let call = start_call(&mut desk, &ada, &front).await;
+    let stream = StreamId::Call(call.clone());
+    let lines = |desk: &Desk| -> Vec<(String, String)> {
+        desk.log
+            .load(&stream)
+            .iter()
+            .filter(|line| line["kind"] == "user" || line["kind"] == "agent")
+            .map(|line| {
+                (
+                    line["kind"].as_str().unwrap().to_string(),
+                    line["text"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    };
+    event(&events, RealtimeEvent::SpeechStarted).await;
+    event(&events, RealtimeEvent::Saying(" Sure.".into())).await;
+    event(
+        &events,
+        RealtimeEvent::Heard("What did the studies say".into()),
+    )
+    .await;
+    event(&events, RealtimeEvent::Saying(" Three showed harm.".into())).await;
+    event(&events, RealtimeEvent::ResponseDone).await;
+    crate::common::until("the reply is kept", || {
+        lines(&desk)
+            .iter()
+            .any(|(_, text)| text == " Sure. Three showed harm.")
+    })
+    .await;
+    assert_eq!(
+        lines(&desk),
+        [
+            ("user".to_string(), "What did the studies say".to_string()),
+            ("agent".to_string(), " Sure. Three showed harm.".to_string()),
+        ]
+    );
+
+    // A reply under way when the caller starts: what it said by then is
+    // kept before their line.
+    event(&events, RealtimeEvent::Saying(" The deck has".into())).await;
+    event(&events, RealtimeEvent::SpeechStarted).await;
+    event(&events, RealtimeEvent::Heard("Wait, which deck?".into())).await;
+    crate::common::until("the caller's line is kept", || {
+        lines(&desk)
+            .iter()
+            .any(|(_, text)| text == "Wait, which deck?")
+    })
+    .await;
+    let kept = lines(&desk);
+    assert_eq!(kept[2].0, "agent", "{kept:?}");
+    assert!(kept[2].1.contains("The deck has"), "{kept:?}");
+    assert_eq!(kept[3].1, "Wait, which deck?", "{kept:?}");
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}
+
+/// While work runs, GPT-Live is told that it started and nothing of its
+/// steps: on the 2026-12-08 call every tool the teammate ran changed its
+/// context (44 updates in two and a half minutes, each with the last step
+/// and the turn's tools so far), and the model narrated them ("Building the
+/// updated deck now." a second after the step `shell node
+/// build-update.cjs`).
+#[tokio::test]
+async fn gpt_live_is_told_work_started_and_none_of_its_steps() {
+    let (live, mut wire, _provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::Acp, false).await;
+    typed(&mut desk, &ada, "I love snoozing.").await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    sent(&mut wire, "call.created", |_| true).await;
+    let gate = desk.root.path().join("steps");
+    let step = |title: &str| json!({"title": title, "kind": "execute", "output": "done"});
+    let text = format!(
+        "Rebuild the deck.\nSTEP {}\nSTEP {}\nWAIT_FOR {}\nREPLY_JSON \"Rebuilt.\"",
+        step("STEP_ONE"),
+        step("STEP_TWO"),
+        gate.display()
+    );
+    let prompted = desk
+        .client
+        .call("session.prompt", json!({"personaId":ada,"text":text}))
+        .await;
+    assert_eq!(prompted["ok"], true, "{prompted}");
+    // The typed line and the work it started reach the model; then nothing
+    // while the steps run.
+    let mut updates = Vec::new();
+    tokio::time::timeout(PATIENCE, async {
+        while !updates
+            .iter()
+            .any(|update: &String| update.contains("working on"))
+        {
+            let event = wire.recv().await.expect("the adapter is open");
+            if event["channel"] == "commentary" {
+                updates.push(event["content"][0]["text"].as_str().unwrap().to_string());
+            }
+        }
+    })
+    .await
+    .expect("told the work started");
+    let tape = StreamId::Tape(ada.clone());
+    crate::common::until("the steps ran", || {
+        desk.log
+            .load(&tape)
+            .iter()
+            .filter(|event| event["kind"] == "tool")
+            .count()
+            >= 2
+    })
+    .await;
+    // The context is read again twice a second.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    while let Ok(event) = wire.try_recv() {
+        if event["channel"] == "commentary" {
+            updates.push(event["content"][0]["text"].as_str().unwrap().to_string());
+        }
+    }
+    // Pieces of one update are its text cut at 500 bytes.
+    let told = updates.concat();
+    for step in ["last:", "(tools:", "[no words]"] {
+        assert!(!told.contains(step), "{step} is not told: {told}");
+    }
+    // Each step's title is in the typed line, once, and nowhere else.
+    for title in ["STEP_ONE", "STEP_TWO"] {
+        assert_eq!(told.matches(title).count(), 1, "{title}: {told}");
+    }
+    eprintln!(
+        "quiet context while the steps ran: {} pieces, {} bytes",
+        updates.len(),
+        told.len()
+    );
+    std::fs::write(&gate, "finish").unwrap();
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}

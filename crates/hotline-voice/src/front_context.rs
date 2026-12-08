@@ -158,11 +158,16 @@ fn tools_line(tools: Vec<(String, usize)>) -> ChatLine {
 }
 
 fn person_line(event: &Value, text: &str) -> ChatLine {
+    // A line said on a call is kept under `voice:<call>:<turn>:…`.
+    let said_on = event["id"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("voice:"));
     ChatLine {
         speaker: Some(Speaker::Person),
-        on_call: event["id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("voice:")),
+        on_call: said_on.is_some(),
+        call: said_on
+            .and_then(|rest| rest.split_once(':'))
+            .map(|(call, _)| call.to_string()),
         text: text.to_string(),
         files: files(event),
         ..ChatLine::default()
@@ -172,12 +177,55 @@ fn person_line(event: &Value, text: &str) -> ChatLine {
 fn teammate_line(event: &Value, text: &str, tools: Vec<(String, usize)>) -> ChatLine {
     ChatLine {
         speaker: Some(Speaker::Teammate),
-        on_call: false,
         from: posted_by(event),
         text: crate::spoken::versions(text).written,
         files: files(event),
         tools,
+        ..ChatLine::default()
     }
+}
+
+/// The messages `newest` first, without what the call `call` itself
+/// carried: the person's lines said on it and the teammate's lines and
+/// tools that answer them (said on the call as they came), and without the
+/// tools of a turn that has said nothing yet (the running work names it).
+/// What is left changes only when something reaches the chat that the call
+/// did not carry: a typed line, a reply to one, a post from elsewhere.
+fn not_carried_by(
+    newest: impl Iterator<Item = ChatLine>,
+    call: &str,
+) -> impl Iterator<Item = ChatLine> {
+    let mut newest = newest.peekable();
+    if newest
+        .peek()
+        .is_some_and(|line| line.text.is_empty() && line.files.is_empty())
+    {
+        newest.next();
+    }
+    // The teammate's lines newer than the next line of the person's, held
+    // until that line says whether they answer this call.
+    let mut held: std::collections::VecDeque<ChatLine> = std::collections::VecDeque::new();
+    let mut ready: std::collections::VecDeque<ChatLine> = std::collections::VecDeque::new();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some(line) = ready.pop_front() {
+                return Some(line);
+            }
+            let Some(line) = newest.next() else {
+                return held.pop_front();
+            };
+            if line.speaker != Some(Speaker::Person) {
+                held.push_back(line);
+                continue;
+            }
+            if line.call.as_deref() == Some(call) {
+                held.clear();
+                continue;
+            }
+            ready.extend(held.drain(..));
+            ready.push_back(line);
+        }
+    })
 }
 
 /// The names of the files a message carries.
@@ -279,11 +327,17 @@ impl Calls {
         &self,
         target: Option<&String>,
         thread: Option<&hotline_contract::ThreadId>,
+        not_carried: Option<&str>,
     ) -> (String, Option<Vec<String>>) {
         target.map_or_else(Default::default, |target| {
             self.log.read(&StreamId::Tape(target.clone()), |tape| {
                 let (slice, handoff) = chapter(tape);
-                let chat = main_chat_newest(handoff, chat_lines_newest(slice));
+                let chat = match not_carried {
+                    Some(call) => {
+                        main_chat_newest(handoff, not_carried_by(chat_lines_newest(slice), call))
+                    }
+                    None => main_chat_newest(handoff, chat_lines_newest(slice)),
+                };
                 let posts = thread.map(|thread| posted_from(slice, thread));
                 (chat, posts)
             })
@@ -315,6 +369,21 @@ impl Calls {
         }
     }
 
+    /// What runs, for a model that delegates: what each piece is and not
+    /// its latest step, so the part changes only when work starts or ends
+    /// and never feeds the model a step to narrate (on the 2026-12-08 call
+    /// GPT-Live said "Building the updated deck now." a second after a
+    /// context update whose last step was `shell node build-update.cjs`).
+    /// A desk call has none: the work on it is what the model delegated, and
+    /// its results come back on the delegation.
+    fn work_part(&self, target: &str) -> String {
+        let mut work = self.room.running_work(target);
+        for item in work.main.iter_mut().chain(work.helpers.iter_mut()) {
+            item.last = None;
+        }
+        crate::front::running_now(&work, None)
+    }
+
     /// The context of a model that delegates, in the shape its own client
     /// gives it (Codex's `realtime_conversation.rs`: the prompt, then
     /// `<startup_context>`): the instructions, then what the desk knows,
@@ -324,8 +393,13 @@ impl Calls {
     /// conversation items. Mid-call ([`Shape::Update`]) the call so far is
     /// left out, and so are the lines the call said and the conversational
     /// pacing note the whole context carries: the model holds its own turns.
-    /// What is left changes only when the chat, the running work or the
-    /// call's posts do.
+    /// In both, the chat leaves out what this call carried and the running
+    /// work names each piece without its steps ([`not_carried_by`],
+    /// [`Self::work_part`]), so what is left changes only when something
+    /// reaches the chat from elsewhere, work starts or ends, or the call
+    /// posts: on the 2026-12-08 call it changed with every tool the
+    /// teammate ran, 44 updates in two and a half minutes, and the model
+    /// narrated them.
     fn delegating_context(
         &self,
         id: &str,
@@ -333,26 +407,19 @@ impl Calls {
         carry: Option<&crate::realtime::socket::Carry>,
         shape: Shape,
     ) -> String {
-        let Ok((thread, target, running, words)) = self.change(id, |call| {
-            Ok((
-                call.thread.clone(),
-                call.target.clone(),
-                call.answering.is_some() || call.utterance_pending,
-                call.words.clone(),
-            ))
-        }) else {
+        let Ok((thread, target)) =
+            self.change(id, |call| Ok((call.thread.clone(), call.target.clone())))
+        else {
             return base.into();
         };
-        let (chat, posts) = self.chat_and_posts(target.as_ref(), thread.as_ref());
+        let (chat, posts) = self.chat_and_posts(target.as_ref(), thread.as_ref(), Some(id));
         let mut text = format!("{base}\n\n{STARTUP_OPEN}");
         if !chat.is_empty() {
             let _ = write!(text, "\n\n{chat}");
         }
-        let _ = write!(
-            text,
-            "\n\n{}",
-            self.running_part(target.as_ref(), running, &words)
-        );
+        if let Some(target) = &target {
+            let _ = write!(text, "\n\n{}", self.work_part(target));
+        }
         if let Some(posts) = posts {
             let _ = write!(text, "\n\n{}", Self::posts_part(posts));
         }
@@ -392,7 +459,7 @@ impl Calls {
             return base.into();
         };
         let mut text = base.to_string();
-        let (chat, posts) = self.chat_and_posts(target.as_ref(), thread.as_ref());
+        let (chat, posts) = self.chat_and_posts(target.as_ref(), thread.as_ref(), None);
         if !chat.is_empty() {
             text.push_str("\n\n");
             text.push_str(&chat);
@@ -570,6 +637,65 @@ mod tests {
             );
         }
         assert_eq!(chat_lines_newest(&[]).count(), 0);
+    }
+
+    /// The chat a delegating model is kept up to date with leaves out what
+    /// its call carried, so a turn of the call changes nothing in it: the
+    /// 2026-12-08 call sent the teammate's written reply as context a
+    /// moment after its spoken version, and GPT-Live read details of both.
+    /// Lines from another call, typed lines and their replies stay, and a
+    /// turn still at work, with no words yet, is left to the running work.
+    #[test]
+    fn a_delegating_models_chat_leaves_out_what_its_call_carried() {
+        let tool = |title: &str| json!({"kind": "tool", "id": title, "title": title});
+        let person = |id: &str, text: &str| json!({"kind": "user", "id": id, "text": text});
+        let agent = |id: &str, text: &str| json!({"kind": "agent", "id": id, "text": text});
+        let before = vec![
+            person("t1", "make the deck"),
+            tool("write"),
+            agent("a1", "The deck is done."),
+            person("voice:old:1:agent:x", "and the notes?"),
+            agent("a2", "Notes are in the chat."),
+        ];
+        let read = |events: &[Value]| {
+            main_chat_newest(None, not_carried_by(chat_lines_newest(events), "c1"))
+        };
+        let opening = read(&before);
+        assert!(opening.contains("Person: make the deck"), "{opening}");
+        assert!(opening.contains("Person (said on a call): and the notes?"));
+        assert!(opening.contains("You: Notes are in the chat."));
+
+        let mut during = before;
+        during.extend([
+            person("voice:c1:1:agent:y", "what did the studies say"),
+            tool("web_search"),
+            agent(
+                "a3",
+                "<spoken>Three showed harm.</spoken><written>Three of seven.</written>",
+            ),
+            person("voice:c1:2:agent:z", "update the deck"),
+            tool("ls sleep-performance"),
+            tool("shell node build-update.cjs"),
+        ]);
+        assert_eq!(
+            read(&during),
+            opening,
+            "the call's own turns change nothing"
+        );
+
+        during.extend([person("t2", "typed: use the blue theme"), tool("edit")]);
+        let typed = read(&during);
+        assert!(
+            typed.ends_with("Person: typed: use the blue theme"),
+            "{typed}"
+        );
+        assert!(!typed.contains("build-update") && !typed.contains("Three"));
+
+        during.push(agent("a4", "Blue it is."));
+        assert!(
+            read(&during)
+                .ends_with("Person: typed: use the blue theme\nYou: Blue it is.\n  (tools: edit)")
+        );
     }
 
     /// N3 (Shield, slice 2 verify): the call's posts are read from the

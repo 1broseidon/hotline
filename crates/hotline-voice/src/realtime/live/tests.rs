@@ -504,3 +504,48 @@ fn a_new_context_goes_in_as_quiet_context_never_as_a_session_update() {
         "{told}"
     );
 }
+
+/// The log says how a reply's speech arrived: a chunk that came after the
+/// speech before it had played out, against the window's 80 ms start, is
+/// late by that much, which is a gap the person hears (task-592).
+#[test]
+fn a_replys_speech_is_logged_with_how_late_its_latest_chunk_came() {
+    let start = Instant::now();
+    let chunk = |ms: u64| ms as usize * RATE as usize / 1000 * 2;
+    let mut arrival = Arrival::default();
+    assert_eq!(arrival.line((0, 0)), None, "no speech, no line");
+    // 100 ms chunks every 100 ms keep 80 ms ahead of the player.
+    for n in 0..5 {
+        arrival.chunk(start + Duration::from_millis(100 * n), chunk(100));
+    }
+    assert_eq!(
+        arrival.line((3, 0)).unwrap(),
+        "[voice] GPT-Live reply audio: 500 ms in 5 chunks of 100-100 ms, latest 0 ms late against a 80 ms start; outside a reply 3 quiet chunks dropped, 0 audible kept"
+    );
+    // One that comes 250 ms after the last: the player ran dry 70 ms before it.
+    arrival.chunk(start + Duration::from_millis(650), chunk(20));
+    assert!(
+        arrival
+            .line((0, 1))
+            .unwrap()
+            .contains("520 ms in 6 chunks of 20-100 ms, latest 70 ms late"),
+        "{:?}",
+        arrival.line((0, 1))
+    );
+}
+
+/// Speech outside a reply is counted: quiet chunks dropped, audible kept.
+#[test]
+fn speech_outside_a_reply_is_counted_for_the_log() {
+    let mut heard = Heard::default();
+    let quiet = json!({"type": "session.output_audio.delta", "delta": pcm(&[0, 3])});
+    let loud = json!({"type": "session.output_audio.delta", "delta": pcm(&[4000, -4000])});
+    heard.event(&quiet).unwrap();
+    heard.event(&loud).unwrap();
+    heard.event(&loud).unwrap();
+    heard
+        .event(&json!({"type": "output_transcript.added", "item": {"text": " Hi"}}))
+        .unwrap();
+    heard.event(&quiet).unwrap();
+    assert_eq!(heard.outside, (1, 2));
+}

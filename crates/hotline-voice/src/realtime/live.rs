@@ -375,6 +375,7 @@ impl Realtime for GptLive {
             start_by: now + START_WAIT,
             carry: Carry::default(),
             standing: Standing::new(&instructions),
+            arrival: Arrival::default(),
             saying: String::new(),
             renew_at: now + self.renew_after,
             placing: None,
@@ -541,6 +542,58 @@ fn context_pieces(text: &str) -> Vec<String> {
     pieces
 }
 
+/// How soon after a reply's first chunk the window starts playing it
+/// (`PCM_LEAD_S` in `ui/src/voice/player.ts`).
+const PLAYER_LEAD: Duration = Duration::from_millis(80);
+
+/// How one reply's speech reached the desk, for the log: its chunks, their
+/// sizes, and how late the latest one came against a player that starts the
+/// reply [`PLAYER_LEAD`] after its first chunk and plays the rest back to
+/// back. Late means the player ran dry before it, a gap in the speech
+/// before any transport to the window adds its own (task-592).
+#[derive(Default)]
+pub(super) struct Arrival {
+    first: Option<Instant>,
+    played: Duration,
+    chunks: u32,
+    smallest: Option<Duration>,
+    largest: Duration,
+    late: Duration,
+}
+
+impl Arrival {
+    pub(super) fn chunk(&mut self, at: Instant, bytes: usize) {
+        let length = Duration::from_secs_f64(bytes as f64 / 2.0 / f64::from(RATE));
+        let first = *self.first.get_or_insert(at);
+        let due = first + PLAYER_LEAD + self.played;
+        self.late = self.late.max(at.saturating_duration_since(due));
+        self.played += length;
+        self.chunks += 1;
+        self.smallest = Some(
+            self.smallest
+                .map_or(length, |smallest| smallest.min(length)),
+        );
+        self.largest = self.largest.max(length);
+    }
+
+    /// The reply's line, with what came outside a reply since the last one;
+    /// `None` when the reply had no speech.
+    pub(super) fn line(&self, outside: (u32, u32)) -> Option<String> {
+        self.first?;
+        Some(format!(
+            "[voice] GPT-Live reply audio: {} ms in {} chunks of {}-{} ms, latest {} ms late against a {} ms start; outside a reply {} quiet chunks dropped, {} audible kept",
+            self.played.as_millis(),
+            self.chunks,
+            self.smallest.unwrap_or_default().as_millis(),
+            self.largest.as_millis(),
+            self.late.as_millis(),
+            PLAYER_LEAD.as_millis(),
+            outside.0,
+            outside.1,
+        ))
+    }
+}
+
 fn silent(pcm: &[u8]) -> bool {
     pcm.as_chunks::<2>()
         .0
@@ -555,6 +608,9 @@ pub(super) struct Heard {
     speaking: bool,
     /// The person has started a turn the caller was told of.
     person: bool,
+    /// Speech chunks that came outside a reply: quiet ones, dropped, and
+    /// audible ones, kept. Counted for the log ([`Arrival`]).
+    outside: (u32, u32),
 }
 
 impl Heard {
@@ -570,7 +626,18 @@ impl Heard {
                 if !pcm.len().is_multiple_of(2) {
                     return Err(());
                 }
-                if pcm.is_empty() || (!self.speaking && silent(&pcm)) {
+                if pcm.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let quiet = silent(&pcm);
+                if !self.speaking {
+                    if quiet {
+                        self.outside.0 += 1;
+                    } else {
+                        self.outside.1 += 1;
+                    }
+                }
+                if !self.speaking && quiet {
                     Vec::new()
                 } else {
                     vec![RealtimeEvent::Audio(pcm)]
@@ -940,6 +1007,8 @@ struct Driver {
     carry: Carry,
     /// The standing context the model holds.
     standing: Standing,
+    /// How the current reply's speech is arriving, for the log.
+    arrival: Arrival,
     /// The model's current reply so far.
     saying: String,
     renew_at: Instant,
@@ -1021,6 +1090,7 @@ impl Driver {
                         .map_err(|()| self.live.malformed())?;
                     for event in events {
                         self.note(&event);
+                        self.tally(&event);
                         self.emit(event).await?;
                     }
                 }
@@ -1072,6 +1142,21 @@ impl Driver {
                 self.carry.push("You", &words);
             }
             RealtimeEvent::Heard(words) if !words.is_empty() => self.carry.push("Caller", words),
+            _ => {}
+        }
+    }
+
+    /// How a reply's speech arrived, logged as it ends.
+    fn tally(&mut self, event: &RealtimeEvent) {
+        match event {
+            RealtimeEvent::Audio(pcm) => self.arrival.chunk(Instant::now(), pcm.len()),
+            RealtimeEvent::ResponseDone => {
+                if let Some(line) = self.arrival.line(self.heard.outside) {
+                    eprintln!("{line}");
+                    self.heard.outside = (0, 0);
+                }
+                self.arrival = Arrival::default();
+            }
             _ => {}
         }
     }

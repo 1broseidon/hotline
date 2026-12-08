@@ -1558,7 +1558,10 @@ session: each client `delegation` names one of the front's tools and takes
 that tool's route, as another front's tool call does. There is no
 intermediate call assistant. A line for the person, and a delegation's
 answered result, go in on the `speakable` channel, which the model says in
-its own words rather than verbatim.
+its own words rather than verbatim. Each reply logs how its speech reached
+the desk (`[voice] GPT-Live reply audio:` its length, chunk sizes, and how
+late its latest chunk came against the window's 80 ms start), so a gap in
+the speech can be told from an artefact of playback (task-592).
 The sign-in cannot use `responses` delegation: the service refuses its
 validation connection with HTTP 401. Its instructions go in once, when the
 call is created: the session refuses `session.update` of them

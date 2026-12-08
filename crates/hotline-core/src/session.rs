@@ -1592,6 +1592,38 @@ impl Room {
         true
     }
 
+    /// A result posted quiet as `event_id` to be said on a live call that
+    /// was not said there: the post is made loud and pushed, as one posted
+    /// with no call is ([`Room::post`]). Once: a post already loud is left as
+    /// it is, so the call dropping it and the post finding the call gone do
+    /// not push it twice. Says whether the post was found.
+    pub(crate) fn posted_unsaid(&self, persona_id: &str, event_id: &str) -> bool {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _one = lock(&ONE_AT_A_TIME);
+        let tape = self.tape(persona_id);
+        let Some(post) = tape
+            .iter()
+            .rev()
+            .find(|event| event["id"] == event_id && event["kind"] == "agent")
+        else {
+            return false;
+        };
+        if post["silent"] != true {
+            return true;
+        }
+        let mut post = post.clone();
+        if let Some(fields) = post.as_object_mut() {
+            fields.remove("silent");
+        }
+        self.write_value(persona_id, &post);
+        let name = self
+            .persona(persona_id)
+            .map_or_else(|_| "Hotline".to_string(), |persona| persona.name);
+        self.push
+            .notify(&name, &crate::sent::message_text(&post), persona_id, None);
+        true
+    }
+
     pub(crate) fn voice_push(&self, persona_id: &str, name: &str, text: &str) {
         self.push.notify(name, text, persona_id, None);
     }

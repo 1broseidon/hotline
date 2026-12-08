@@ -624,7 +624,12 @@ Hotline Voice's local front; Gemini Live when it lands):
   chat once; a helper the person stopped posts nothing.
 - One result path: a helper's result posted while the person is on the call
   is said there once, from its spoken version, and the post is quiet (no
-  push); after the hang-up it is pushed once and nothing is said. The closing
+  push); after the hang-up it is pushed once and nothing is said. Said or
+  pushed, never neither (Shield's slice-2 review, M5): the post is written
+  quiet only when a live call would say it (up, not held, its transport and
+  voice connected, as for a card), and a result the call takes but does not
+  say whole (a hang-up or a hold before its turn, its sentence cut) is made
+  loud in the chat and pushed once (`Room::posted_unsaid`). The closing
   note is given such results as already in the chat. It names what still
   runs, from the room as it posts ("Still running: Boat count."), and the
   note model's own claims about pending or running work are dropped, so with

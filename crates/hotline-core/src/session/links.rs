@@ -155,9 +155,16 @@ impl Room {
     /// and they go to linked desks only once the person lets them work. To
     /// `desk_id` it publishes nobody either while either side of "Allow cross
     /// desk communications" is off: nothing of this desk goes to that desk
-    /// then, and nothing of it would be read there.
+    /// then, and nothing of it would be read there. Nor to a desk this one
+    /// is not linked with: a channel can outlive its link for a moment (an
+    /// unlink between the record's check and the channel's token, or
+    /// between the record going and the channel being told), and is shown
+    /// nobody then (security review L4).
     pub(crate) fn federation_roster_entries(&self, desk_id: &str) -> Vec<LinkedTeammate> {
-        if self.held_after_restore() || self.comms_shut(desk_id).is_some() {
+        let Some(record) = linked::record(&self.log, desk_id) else {
+            return Vec::new();
+        };
+        if self.held_after_restore() || self.shut_by(&record).is_some() {
             return Vec::new();
         }
         let roster = room::roster(&self.log);

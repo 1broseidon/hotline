@@ -139,8 +139,9 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
                 .await;
             }
         }
-        // Stop bypasses the listening guard and withdraws any work whose
-        // transcript has not arrived, so it cannot revive on the next Heard.
+        // Stop withdraws any work whose transcript has not arrived, so it
+        // cannot revive on the next Heard, and waits for the person's words
+        // itself: only their own stop words stop anything.
         event(&events, RealtimeEvent::SpeechStarted).await;
         event(
             &events,
@@ -161,8 +162,10 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
         )
         .await;
         assert!(result(&mut asked, "withdrawn").await.contains("withdrawn"));
+        event(&events, RealtimeEvent::Heard("Stop.".into())).await;
         let stopped = result(&mut asked, "stop").await;
         assert!(!stopped.contains("dictation is unfinished"), "{stopped}");
+        assert!(!stopped.contains("has not said to stop"), "{stopped}");
         event(&events, RealtimeEvent::Heard(first.into())).await;
         let complete = format!("{first} {last}");
         event(&events, RealtimeEvent::SpeechStarted).await;

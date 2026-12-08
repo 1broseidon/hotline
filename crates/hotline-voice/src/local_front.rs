@@ -34,7 +34,7 @@ mod units;
 
 pub(crate) use speculate::Speculated;
 
-use super::front::{self, Handoff, REMAIN_SILENT, STOP, Speaks, TELL_TEAMMATE};
+use super::front::{self, Handoff, REMAIN_SILENT, STOP, Speaks, TELL_TEAMMATE, asks_to_stop};
 use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
 use super::record::Speaker;
@@ -575,17 +575,6 @@ async fn unit_out(
     let _ = units.send(unit).await;
 }
 
-/// Whether the person's own words ask to stop work. A stop is never the
-/// model's decision alone: a line planted in a lookup or a result could
-/// otherwise end the work the person asked for.
-fn asks_to_stop(heard: &str) -> bool {
-    static STOP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(stop|cancel|never\s*mind|drop it|forget it|scrap that)\b")
-            .expect("fixed stop words")
-    });
-    STOP.is_match(heard)
-}
-
 /// What a hand-off asks: the model's `stop` only when the person said one.
 fn handed_action(arguments: &Value, heard: &str) -> &'static str {
     if arguments["action"] == "stop" && asks_to_stop(heard) {
@@ -714,6 +703,13 @@ impl Calls {
             );
             return None;
         };
+        // The person's words, before anything is done on them: the desk's
+        // own stop below is held to them as the model's would be.
+        {
+            let mut bridge = ready.bridge.lock().await;
+            bridge.heard(text);
+            bridge.at_turn(seq);
+        }
         let desk = match route {
             Route::Stop { running } => Some(self.desk_stop(&ready, id, text, running).await),
             Route::Front | Route::Core => None,
@@ -769,11 +765,6 @@ impl Calls {
     ) -> Turn {
         if let Err(error) = self.ready_for(id) {
             return Turn::Done(Err(error));
-        }
-        {
-            let mut bridge = ready.bridge.lock().await;
-            bridge.heard(text);
-            bridge.at_turn(seq);
         }
         let mut draft = self.local_words(ready, id, text);
         if let Some(desk) = desk {

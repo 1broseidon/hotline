@@ -397,21 +397,26 @@ impl Calls {
             .map(|tools| tools.definitions())
             .unwrap_or_default();
         let mut instructions = self.front_instructions(persona.as_ref(), &desk_definitions);
-        // A model with no tools of its own reaches the same routes by
-        // delegating: the core tells it how, never its adapter.
+        let lead = desk_definitions.iter().any(|tool| tool.name == "send");
+        let tools: Vec<front::Tool> = front::tools(speaks)
+            .into_iter()
+            .chain(desk_definitions)
+            .collect();
+        // A model with no tools of its own reaches the same tools by
+        // delegating: the core tells it how, from the same definitions,
+        // never its adapter.
         if realtime.delegates() {
             instructions.push_str("\n\n");
-            instructions.push_str(&front::delegation_rules());
+            instructions.push_str(&front::delegation_rules(&tools));
         }
-        if desk_definitions.iter().any(|tool| tool.name == "send") {
+        if lead {
             instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to tell_teammate and to not mentioning handoffs: never send named work through tell_teammate. A question, a note or a check for a teammate is not work and is not sent from the call: use tell_teammate with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
         }
         let config = RealtimeConfig {
             instructions: self.front_context(&id, &instructions, None),
             voice: self.front_voice(persona.as_ref()),
-            tools: front::tools(speaks)
+            tools: tools
                 .into_iter()
-                .chain(desk_definitions)
                 .map(|tool| RealtimeTool {
                     name: tool.name,
                     description: tool.description,
@@ -436,6 +441,7 @@ impl Calls {
         };
         let mut kept = Kept {
             base: instructions,
+            tools: config.tools.iter().map(|tool| tool.name.clone()).collect(),
             ..Kept::default()
         };
         let mut session = session;
@@ -552,6 +558,7 @@ impl Calls {
             carry,
             heard,
             replies,
+            tools,
         } = kept;
         let RealtimeSession { input, mut events } = session;
         let connected = self.change(id, |call| {
@@ -602,6 +609,7 @@ impl Calls {
                 () = cancel.cancelled() => return FrontEnd::Call,
                 _ = refresh.tick() => {
                     if let Some(text) = self.next_card(id) {
+                        bridge.gives(&text);
                         let _ = input.say(&text).await;
                     }
                     let state = self.change(id, |call| Ok((call.answering, call.utterance_pending)));
@@ -640,9 +648,11 @@ impl Calls {
                 event = events.recv() => event,
             };
             let event = match event {
-                // A delegation is the work route's tool call by another way.
+                // A delegation is the call of the tool it names, by another
+                // way: from here it takes that tool's path, a read tool's
+                // beside the call as another model's call to it does.
                 Some(Ok(RealtimeEvent::Delegated { call_id, text })) => {
-                    let (name, arguments) = front::delegated(&text);
+                    let (name, arguments) = front::delegated(&text, tools);
                     RealtimeEvent::ToolCall {
                         call_id,
                         name,
@@ -750,6 +760,7 @@ impl Calls {
                         Ok(())
                     });
                     if let Some(answer) = self.answer_card_words(id, &text).await {
+                        bridge.words_answered_a_card();
                         let _ = self.change(id, |call| {
                             if let Some(front) = &mut call.front {
                                 front.responding = true;
@@ -833,8 +844,10 @@ impl Calls {
                 } => {
                     if front::hands_work_over(&name) || name == front::STOP {
                         // A tool can beat asynchronous transcription. Admission
-                        // needs caller words, not the model's proposed completion.
-                        // A stop withdraws what waited for them, and goes now.
+                        // needs caller words, not the model's proposed completion,
+                        // and a stop needs the person's stop words. A stop
+                        // withdraws what waited for them, then waits for those
+                        // words itself.
                         if name == front::STOP {
                             for (pending_id, _, _) in pending_work.drain(..) {
                                 let _ = input
@@ -849,7 +862,7 @@ impl Calls {
                         let awaiting = self
                             .change(id, |call| Ok(call.caller_speaking))
                             .unwrap_or(false);
-                        if awaiting && name != front::STOP {
+                        if awaiting {
                             pending_work.push((call_id, name, arguments));
                         } else {
                             work(bridge, &input, &call_id, &name, &arguments).await;
@@ -954,6 +967,8 @@ struct Kept {
     carry: realtime::socket::Carry,
     heard: u32,
     replies: u32,
+    /// The names of the tools the front holds, which a delegation may name.
+    tools: Vec<String>,
 }
 
 /// Admit or stop work and answer the provider without waiting for a model turn.

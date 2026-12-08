@@ -225,19 +225,13 @@ impl Calls {
         if stopped.is_empty() {
             return Ok(match what {
                 StopWhat::Helper(helper) => format!(
-                    "No running helper has the id {helper:?}, so nothing was stopped. Check the running work before you say anything about it."
+                    "No running helper has the id {:?}, so nothing was stopped. Check the running work before you say anything about it.",
+                    crate::front_prompt::clip_scrubbed(helper, 40)
                 ),
                 StopWhat::Main | StopWhat::All => NOTHING_STOPPED.into(),
             });
         }
-        let names: Vec<String> = stopped
-            .iter()
-            .map(|title| format!("{:?}", hotline_room::text::clip(title, 120)))
-            .collect();
-        Ok(format!(
-            "Stopped work on {}. Anything not yet completed is left unfinished.",
-            names.join(", ")
-        ))
+        Ok(stopped_line(&stopped))
     }
 
     /// What runs for the call's teammate now, fresh from the room: the main
@@ -792,4 +786,37 @@ pub(super) fn mp4_duration(bytes: &[u8], depth: u8) -> Result<Option<u32>, Strin
         offset = end;
     }
     Ok(duration)
+}
+
+/// What a stop answers with the titles it stopped: each scrubbed and clipped,
+/// since a title is the model's own words and goes back into the front.
+fn stopped_line(stopped: &[String]) -> String {
+    let names: Vec<String> = stopped
+        .iter()
+        .map(|title| format!("{:?}", crate::front_prompt::clip_scrubbed(title, 120)))
+        .collect();
+    format!(
+        "Stopped work on {}. Anything not yet completed is left unfinished.",
+        names.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stopped_line;
+
+    #[test]
+    fn a_stopped_title_is_said_scrubbed_and_clipped() {
+        let line = stopped_line(&[
+            "Boat count".into(),
+            format!("Push with sk-abc123\n\n{}", "harbour ".repeat(40)),
+        ]);
+        assert!(
+            line.starts_with("Stopped work on \"Boat count\", \"Push with"),
+            "{line}"
+        );
+        assert!(!line.contains("sk-abc123"), "{line}");
+        assert!(!line.contains("\\n"), "{line}");
+        assert!(line.contains('…') && line.len() < 400, "{line}");
+    }
 }

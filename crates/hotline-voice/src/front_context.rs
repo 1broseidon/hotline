@@ -9,7 +9,7 @@
 //! changes on every turn of the call comes last.
 
 use crate::Calls;
-use crate::front_prompt::{ChatLine, Line, Speaker, clip, main_chat, recent_lines, scrub};
+use crate::front_prompt::{ChatLine, Line, Speaker, clip, main_chat_newest, recent_lines, scrub};
 use hotline_store::chapters;
 use hotline_store::log::StreamId;
 use serde_json::Value;
@@ -40,63 +40,144 @@ pub(crate) fn chapter(tape: &[Value]) -> (&[Value], Option<&str>) {
 /// teammate's words, each teammate line carrying the titles of the tools used
 /// since the message before it. Tools with no line after them yet (a turn
 /// still working, or one that ended without words) stand as a line of their
-/// own.
+/// own. Read whole, oldest first: the reference [`chat_lines_newest`] keeps.
+#[cfg(test)]
 pub(crate) fn chat_lines(slice: &[Value]) -> Vec<ChatLine> {
     let mut lines = Vec::new();
     let mut tools: Vec<(String, usize)> = Vec::new();
     let flush = |lines: &mut Vec<ChatLine>, tools: &mut Vec<(String, usize)>| {
         if !tools.is_empty() {
-            lines.push(ChatLine {
-                speaker: Some(Speaker::Teammate),
-                tools: std::mem::take(tools),
-                ..ChatLine::default()
-            });
+            lines.push(tools_line(std::mem::take(tools)));
         }
     };
     for event in slice {
         match event["kind"].as_str() {
             Some("tool") => {
-                let Some(title) = event["title"].as_str().filter(|title| !title.is_empty()) else {
+                let Some(title) = tool_title(event) else {
                     continue;
                 };
-                match tools.iter_mut().find(|(seen, _)| seen == title) {
-                    Some((_, count)) => *count += 1,
-                    None => tools.push((title.to_string(), 1)),
-                }
+                count_tool(&mut tools, title);
             }
             Some("user") => {
                 flush(&mut lines, &mut tools);
                 let Some(text) = event["text"].as_str() else {
                     continue;
                 };
-                lines.push(ChatLine {
-                    speaker: Some(Speaker::Person),
-                    on_call: event["id"]
-                        .as_str()
-                        .is_some_and(|id| id.starts_with("voice:")),
-                    text: text.to_string(),
-                    files: files(event),
-                    ..ChatLine::default()
-                });
+                lines.push(person_line(event, text));
             }
             Some("agent") => {
                 let Some(text) = event["text"].as_str() else {
                     continue;
                 };
-                lines.push(ChatLine {
-                    speaker: Some(Speaker::Teammate),
-                    on_call: false,
-                    from: posted_from(event),
-                    text: crate::spoken::versions(text).written,
-                    files: files(event),
-                    tools: std::mem::take(&mut tools),
-                });
+                lines.push(teammate_line(event, text, std::mem::take(&mut tools)));
             }
             _ => {}
         }
     }
     flush(&mut lines, &mut tools);
     lines
+}
+
+/// The messages of a chapter as [`chat_lines`] reads them, newest first and
+/// only as far back as they are taken: the front reads the newest few on
+/// every change to the tape, and a long chapter is not walked to its start.
+pub(crate) fn chat_lines_newest(slice: &[Value]) -> impl Iterator<Item = ChatLine> + '_ {
+    let (tools, mut boundary) = tools_before(slice, slice.len());
+    // Taken from the end: what is pushed last is the newer line.
+    let mut queued: Vec<ChatLine> = Vec::new();
+    if !tools.is_empty() {
+        queued.push(tools_line(tools));
+    }
+    std::iter::from_fn(move || {
+        loop {
+            if let Some(line) = queued.pop() {
+                return Some(line);
+            }
+            let at = boundary?;
+            let event = &slice[at];
+            let (tools, before) = tools_before(slice, at);
+            boundary = before;
+            let text = event["text"].as_str();
+            if event["kind"] == "agent" {
+                queued.push(teammate_line(event, text.unwrap_or_default(), tools));
+            } else {
+                if !tools.is_empty() {
+                    queued.push(tools_line(tools));
+                }
+                if let Some(text) = text {
+                    queued.push(person_line(event, text));
+                }
+            }
+        }
+    })
+}
+
+/// The tools used between the message before `end` and `end`, each once
+/// with its count in the order first used, and where that message is: a
+/// line of the person's, or one of the teammate's that has words.
+fn tools_before(slice: &[Value], end: usize) -> (Vec<(String, usize)>, Option<usize>) {
+    let mut titles = Vec::new();
+    let mut at = end;
+    let boundary = loop {
+        if at == 0 {
+            break None;
+        }
+        at -= 1;
+        let event = &slice[at];
+        match event["kind"].as_str() {
+            Some("tool") => titles.extend(tool_title(event)),
+            Some("user") => break Some(at),
+            Some("agent") if event["text"].as_str().is_some() => break Some(at),
+            _ => {}
+        }
+    };
+    let mut tools = Vec::new();
+    for title in titles.into_iter().rev() {
+        count_tool(&mut tools, title);
+    }
+    (tools, boundary)
+}
+
+fn tool_title(event: &Value) -> Option<&str> {
+    event["title"].as_str().filter(|title| !title.is_empty())
+}
+
+fn count_tool(tools: &mut Vec<(String, usize)>, title: &str) {
+    match tools.iter_mut().find(|(seen, _)| seen == title) {
+        Some((_, count)) => *count += 1,
+        None => tools.push((title.to_string(), 1)),
+    }
+}
+
+fn tools_line(tools: Vec<(String, usize)>) -> ChatLine {
+    ChatLine {
+        speaker: Some(Speaker::Teammate),
+        tools,
+        ..ChatLine::default()
+    }
+}
+
+fn person_line(event: &Value, text: &str) -> ChatLine {
+    ChatLine {
+        speaker: Some(Speaker::Person),
+        on_call: event["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("voice:")),
+        text: text.to_string(),
+        files: files(event),
+        ..ChatLine::default()
+    }
+}
+
+fn teammate_line(event: &Value, text: &str, tools: Vec<(String, usize)>) -> ChatLine {
+    ChatLine {
+        speaker: Some(Speaker::Teammate),
+        on_call: false,
+        from: posted_from(event),
+        text: crate::spoken::versions(text).written,
+        files: files(event),
+        tools,
+    }
 }
 
 /// The names of the files a message carries.
@@ -140,17 +221,31 @@ impl Calls {
             return base.into();
         };
         let mut text = base.to_string();
-        let tape = target
-            .as_ref()
-            .map(|target| self.log.load(&StreamId::Tape(target.clone())))
-            .unwrap_or_default();
-        if target.is_some() {
-            let (slice, handoff) = chapter(&tape);
-            let chat = main_chat(handoff, &chat_lines(slice));
-            if !chat.is_empty() {
-                text.push_str("\n\n");
-                text.push_str(&chat);
-            }
+        // Read in place under the log's lock, newest first and only as far
+        // as is taken: this runs on every change to the tape while the call
+        // is up, so a long tape is neither copied nor walked whole for it.
+        let (chat, posts) = target.as_ref().map_or_else(Default::default, |target| {
+            self.log.read(&StreamId::Tape(target.clone()), |tape| {
+                let (slice, handoff) = chapter(tape);
+                let chat = main_chat_newest(handoff, chat_lines_newest(slice));
+                let posts = thread.as_ref().map(|thread| {
+                    let kind = serde_json::json!(thread.kind);
+                    tape.iter()
+                        .rev()
+                        .filter(|event| {
+                            event["from"]["thread"] == thread.key && event["from"]["kind"] == kind
+                        })
+                        .filter_map(|event| event["text"].as_str())
+                        .take(8)
+                        .map(|post| clip(&scrub(post), 600))
+                        .collect::<Vec<_>>()
+                });
+                (chat, posts)
+            })
+        });
+        if !chat.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&chat);
         }
         if let Ok(state) = self.change(id, |call| Ok(call.conversation.instruction(false))) {
             text.push_str("\n\nFor your own conversational replies (core-provided speech is said as supplied):\n");
@@ -184,51 +279,41 @@ impl Calls {
         let Some(stream) = StreamId::of_thread(&thread) else {
             return text;
         };
-        let events = self.log.load(&stream);
-        let lines: Vec<_> = events
-            .iter()
-            .filter_map(|event| {
-                let speaker = match event["kind"].as_str()? {
-                    "user" => Speaker::Person,
-                    "agent" => Speaker::Teammate,
-                    "notice" => Speaker::Context,
-                    _ => return None,
-                };
-                Some(Line {
-                    speaker,
-                    text: event["text"].as_str()?,
+        let (recent, said) = self.log.read(&stream, |events| {
+            let lines: Vec<_> = events
+                .iter()
+                .filter_map(|event| {
+                    let speaker = match event["kind"].as_str()? {
+                        "user" => Speaker::Person,
+                        "agent" => Speaker::Teammate,
+                        "notice" => Speaker::Context,
+                        _ => return None,
+                    };
+                    Some(Line {
+                        speaker,
+                        text: event["text"].as_str()?,
+                    })
                 })
-            })
-            .collect();
+                .collect();
+            let said: Vec<_> = lines
+                .iter()
+                .filter(|line| line.speaker == Speaker::Teammate)
+                .rev()
+                .take(8)
+                .map(|line| clip(&scrub(line.text), 400))
+                .collect();
+            (recent_lines(&lines), said)
+        });
         let _ = write!(
             text,
-            "\n\nCall so far (generated speech is not proof of what was heard; heed interruption notices):\n{}",
-            recent_lines(&lines)
+            "\n\nCall so far (generated speech is not proof of what was heard; heed interruption notices):\n{recent}"
         );
-        let said: Vec<_> = lines
-            .iter()
-            .filter(|line| line.speaker == Speaker::Teammate)
-            .rev()
-            .take(8)
-            .map(|line| clip(&scrub(line.text), 400))
-            .collect();
         let _ = write!(
             text,
             "\n\nAlready said (including acknowledgements; never reuse an acknowledgement):\n{}",
             said.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
-        if target.is_some() {
-            let kind = serde_json::json!(thread.kind);
-            let posts: Vec<_> = tape
-                .iter()
-                .filter(|event| {
-                    event["from"]["thread"] == thread.key && event["from"]["kind"] == kind
-                })
-                .filter_map(|event| event["text"].as_str())
-                .rev()
-                .take(8)
-                .map(|post| clip(&scrub(post), 600))
-                .collect();
+        if let Some(posts) = posts {
             let _ = write!(
                 text,
                 "\n\nActually posted to chat from this call (do not repeat a pointer already said):\n{}",
@@ -240,5 +325,98 @@ impl Calls {
             );
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::front_prompt::main_chat;
+    use serde_json::json;
+
+    /// A tape of `len` events drawn from every kind the chat reads (lines
+    /// with and without words, files, call ids and posted-from marks; tools
+    /// with and without titles; kinds it skips), from `seed`.
+    fn tape(seed: u64, len: usize) -> Vec<Value> {
+        let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let mut next = |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+        (0..len)
+            .map(|at| {
+                let id = if next(4) == 0 {
+                    format!("voice:{at}")
+                } else {
+                    format!("e{at}")
+                };
+                let text = match next(5) {
+                    0 => None,
+                    1 => Some(String::new()),
+                    2 => Some(format!(
+                        "<spoken>Said {at}.</spoken><written>Wrote {at}.</written>"
+                    )),
+                    _ => Some(format!("Line {at}")),
+                };
+                let mut event = match next(7) {
+                    0..=2 => {
+                        let title = ["", "Read", "Edit", "Run"][next(4) as usize];
+                        json!({"kind": "tool", "id": id, "title": title})
+                    }
+                    3 => json!({"kind": "user", "id": id}),
+                    4 | 5 => json!({"kind": "agent", "id": id}),
+                    _ => {
+                        let kind = ["notice", "thinking"][next(2) as usize];
+                        json!({"kind": kind, "id": id, "text": "skipped"})
+                    }
+                };
+                if let Some(text) = text
+                    && event["kind"] != "tool"
+                {
+                    event["text"] = json!(text);
+                }
+                if next(6) == 0 {
+                    event["attachments"] = json!([{"name": format!("file{at}.md")}]);
+                }
+                if event["kind"] == "agent" && next(4) == 0 {
+                    let from = ["call", "side", "job", "pair"][next(4) as usize];
+                    event["from"] = json!({"kind": from});
+                }
+                event
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reading_the_chat_newest_first_matches_reading_it_whole() {
+        for seed in 0..400 {
+            let events = tape(seed, (seed as usize % 90) + 1);
+            let whole = chat_lines(&events);
+            let mut newest: Vec<ChatLine> = chat_lines_newest(&events).collect();
+            newest.reverse();
+            assert_eq!(newest, whole, "seed {seed}");
+            assert_eq!(
+                main_chat_newest(Some("Note."), chat_lines_newest(&events)),
+                main_chat(Some("Note."), &whole),
+                "seed {seed}"
+            );
+        }
+        assert_eq!(chat_lines_newest(&[]).count(), 0);
+    }
+
+    #[test]
+    fn the_newest_lines_of_a_long_chapter_are_read_without_walking_it_whole() {
+        let mut events = tape(7, 50);
+        // An old line no newest read of a fitting chat should reach.
+        events.insert(
+            0,
+            json!({"kind": "user", "id": "old", "text": "OLDEST_LINE"}),
+        );
+        events.splice(1..1, (0..20_000).map(|at| json!({"kind": "agent", "id": format!("a{at}"), "text": format!("Middle {at}")})));
+        let chat = main_chat_newest(None, chat_lines_newest(&events));
+        assert!(!chat.contains("OLDEST_LINE") && !chat.contains("Middle 0"));
+        assert_eq!(chat, main_chat(None, &chat_lines(&events)));
     }
 }

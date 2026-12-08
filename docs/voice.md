@@ -749,8 +749,18 @@ is told whether the work started or the conversation was busy. A separate
 piece goes to `start_helper`, a work thread of the teammate's that outlives
 the hang-up and posts its result to the chat once: said on the call while the
 person is on it, pushed after. `stop` ends one helper, the main turn or all,
-only when the person says so, and `check_work` reads what runs now, which the
-front's context also carries. The turn's reply is said on the call once, when
+only when the person's own words since the last line the voice was given ask
+to stop (stop, cancel, never mind, drop it, forget it, scrap that), on every
+front; "all" and an id (whole, or at least eight characters that fit one)
+reach only the main turn and the helpers a call started, never a thread
+opened at the desk or a colleague's handoff. `check_work` reads what runs now, which the
+front's context also carries. Work starts only on the person's fresh words:
+`tell_teammate` and `start_helper` (and a GPT-Live delegation naming either,
+or naming no tool) are refused in words the voice can say unless the person
+has spoken since the front was last given a line to say (a result, a card)
+and since a card took their words as its answer. A hand-off does not use the
+words up, so one request can start two pieces of work; a refused one writes
+nothing and resets none of the runaway brakes. The turn's reply is said on the call once, when
 the turn ends or waits on its helpers, and its written result stays whole in
 the chat. Hang-up ends the audio and the front; the work and its helpers run
 on and report in the chat. Both sides' speech and the front's own tool calls
@@ -765,7 +775,12 @@ pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live), and
 `tests/call_threads/call_layer.rs` runs one scripted call against a fake
 adapter that keeps only that contract, with tools and delegating. GPT-Live
 has no tools: each delegation names its tool in a `tool` field, its adapter
-reports the delegation's text, and the core routes it as that tool's call.
+reports the delegation's text, and the core routes it as that tool's call,
+whichever tool the front holds: a read tool runs on the desk through the
+same desk-side tools as Grok's call to it (time limit, size cap, lease), and
+one naming no tool, or a tool the front does not hold, is `tell_teammate`
+with the whole text. Its delegation rules are generated from the same tool
+definitions a model with tools is given, and say only how to name one.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation
@@ -1549,12 +1564,22 @@ the person's audio up as Opus over RTP, 20 ms packets at 48 kHz paced by
 the adapter and filled with silence when the microphone is quiet or held;
 the model's speech (24 kHz PCM, the front's own rate), what each side said
 and its work requests come back on the sideband. It takes no tools on the
-session: client `delegation` invokes the bridge's `tell_teammate`, which runs the
-same call-thread work as the other fronts. There is no intermediate call
-assistant. A line for the person goes in on the `speakable` channel, which
-the model says in its own words rather than verbatim.
+session: each client `delegation` names one of the front's tools and takes
+that tool's route, as another front's tool call does. There is no
+intermediate call assistant. A line for the person, and a delegation's
+answered result, go in on the `speakable` channel, which the model says in
+its own words rather than verbatim. Each reply logs how its speech reached
+the desk (`[voice] GPT-Live reply audio:` its length, chunk sizes, and how
+late its latest chunk came against the window's 80 ms start), so a gap in
+the speech can be told from an artefact of playback (task-592).
 The sign-in cannot use `responses` delegation: the service refuses its
-validation connection with HTTP 401. The server stops a reply itself when the person talks; the
+validation connection with HTTP 401. Its instructions go in once, when the
+call is created: the session refuses `session.update` of them
+(`immutable_field_update`), so the call's context as it changes (the main
+chat, what runs, the call so far) goes on the quiet `commentary` channel as
+`session.context.append`, the parts of the same text that changed since the
+model was last given it, each whole or, for a long part that only gained
+lines, its first line and the new lines. The server stops a reply itself when the person talks; the
 adapter reports the person's new turn as a barge-in so the client cuts its
 playback. Lines wait for `session.started`. Creating the call is retried on
 a 5xx or an unreachable server, and a dropped sideband is joined again. A

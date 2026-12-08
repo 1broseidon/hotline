@@ -79,7 +79,8 @@ impl Calls {
             .change(id, |call| Ok(call.conversation.instruction(false)))
             .unwrap_or_default();
         format!(
-            "[Said on a live call with you; the person may hang up while you work, and you keep going either way. Your reply is said on the call while it is up and stays in this chat. The call's transcript is thread call:{id}: read it with read_thread when these words point at something said on the call.]\n{}\n{recent}",
+            "[Said on a live call with you; the person may hang up while you work, and you keep going either way. {} Your reply is said on the call while it is up and stays in this chat. The call's transcript is thread call:{id}: read it with read_thread when these words point at something said on the call.]\n{}\n{recent}",
+            super::front::BRIEF_RULE,
             spoken::ACKNOWLEDGED_CONTRACT
         )
     }
@@ -285,10 +286,18 @@ impl Calls {
                     event,
                     chunks,
                     speech,
+                    posted,
                 } => {
                     let chunks = lock(chunks).take().expect("one answer consumer");
-                    self.answer(&id, event, chunks, speech, &context.cancel)
-                        .await
+                    let said = self
+                        .answer(&id, event, chunks, speech, &context.cancel)
+                        .await;
+                    // Said whole: a posted result is done. Anything less and
+                    // it is pushed as it is dropped (`Posted`).
+                    if let (Ok(true), Some(posted)) = (&said, posted) {
+                        posted.said();
+                    }
+                    said.map(|_| ())
                 }
                 Work::TurnOver(seq) => self.turn_over(&id, *seq, &context.cancel).await,
             };
@@ -757,7 +766,8 @@ impl Calls {
     /// as its own prose on Turn by turn; live work may use [`Self::unspoken`].
     /// Speaking over it stops it at once, so the call is free for what the person says; the chat has the
     /// written version in any case. A reply that reaches its end is counted
-    /// by how it was said ([`Self::count`]).
+    /// by how it was said ([`Self::count`]). Answers whether it was said
+    /// whole: every sentence handed to the call's voice, nothing cut.
     pub(super) async fn answer(
         &self,
         id: &str,
@@ -765,9 +775,9 @@ impl Calls {
         mut chunks: mpsc::UnboundedReceiver<String>,
         speech: &CancellationToken,
         ended: &CancellationToken,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if speech.is_cancelled() {
-            return Ok(());
+            return Ok(false);
         }
         let turn_by_turn = !self.fronted(id);
         let (sentences, mut said) = mpsc::channel(8);
@@ -868,11 +878,12 @@ impl Calls {
         };
         let reply = Mutex::new(Reply::default());
         let say = self.say_reply(id, &mut said, &reply, speech, ended);
-        let result = tokio::select! {
-            () = speech.cancelled() => Ok(()),
-            () = ended.cancelled() => Ok(()),
-            ((), said) = async { tokio::join!(split, say) } => said,
+        let (result, whole) = tokio::select! {
+            () = speech.cancelled() => (Ok(()), false),
+            () = ended.cancelled() => (Ok(()), false),
+            ((), said) = async { tokio::join!(split, say) } => (said, true),
         };
+        let whole = whole && !speech.is_cancelled() && !ended.is_cancelled();
         let reply = std::mem::take(&mut *lock(&reply));
         let _ = self.change(id, |call| {
             call.streams.remove(event);
@@ -896,7 +907,7 @@ impl Calls {
             self.keep_spoken(&persona, thread, event, &reply.text);
         }
         let kept = self.keep_reply(id, reply);
-        result.and(kept)
+        result.and(kept).map(|()| whole)
     }
 
     /// What is said of a teammate's whole reply that wrote no spoken version.

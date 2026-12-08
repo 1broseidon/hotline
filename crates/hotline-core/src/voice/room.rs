@@ -155,6 +155,11 @@ impl CallRoom for RoomSide {
             .upgrade()
             .is_some_and(|room| room.voice_spoken(persona, event, spoken))
     }
+    fn voice_unsaid(&self, persona: &str, event: &str) {
+        if let Ok(room) = self.room() {
+            room.posted_unsaid(persona, event);
+        }
+    }
     fn voice_push(&self, persona: &str, name: &str, text: &str) {
         if let Ok(room) = self.room() {
             room.voice_push(persona, name, text);

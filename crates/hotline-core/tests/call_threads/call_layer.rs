@@ -206,16 +206,14 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             )
             .unwrap();
             let call = start_call(&mut desk, &ada, &front).await;
-            event(
-                &events,
-                RealtimeEvent::Heard("Write the beacon plan down.".into()),
-            )
-            .await;
+            // The person's words carry the scripted model's lines, so they
+            // reach it whole: the voice's reading is one fenced line.
             let words = format!(
                 "Write the beacon plan down.\nCALL send_file {}\nREPLY_JSON {}",
                 json!({"source":"workspace","path":"harbour-plan.txt","caption":"Harbour beacon plan"}),
                 serde_json::to_string("<spoken>The harbour beacon plan is in the chat.</spoken><written>The harbour beacon plan specifies a blue lens.</written>").unwrap()
             );
+            event(&events, RealtimeEvent::Heard(words.clone())).await;
             event(&events, work(provider, "work", json!({"words":words}))).await;
             let answer = result(&mut asked, "work").await;
             assert!(
@@ -271,8 +269,8 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             assert_eq!(users.len(), 1, "{dm:?}");
             assert_eq!(
                 users[0]["text"],
-                brief(Some("Write the beacon plan down."), &words),
-                "the person's words, quoted, then the voice's reading"
+                brief(&words, &words),
+                "the person's words, as a typed line is"
             );
             assert!(
                 users[0]["id"]
@@ -348,11 +346,7 @@ async fn hanging_up_leaves_the_main_work_and_its_helper_running() {
         "Count the boats in the harbour.\nCALL subagent {}\nREPLY_JSON \"<spoken>Counting now.</spoken>\"",
         json!({"task":task,"title":"Boat count"})
     );
-    event(
-        &events,
-        RealtimeEvent::Heard("Count the boats in the harbour.".into()),
-    )
-    .await;
+    event(&events, RealtimeEvent::Heard(words.clone())).await;
     event(&events, work("grok", "work", json!({"words":words}))).await;
     assert!(result(&mut asked, "work").await.contains("Work accepted"));
     let tape = StreamId::Tape(ada.clone());
@@ -485,7 +479,7 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
             "{output}"
         );
         assert!(reply, "the voice says so rather than going quiet");
-        let asked = brief(Some("Also check the lens."), "Also check the lens.");
+        let asked = brief("Also check the lens.", "Also check the lens.");
         crate::common::until("the line is in the main conversation", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
@@ -522,6 +516,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         let mut desk = open_with_front(Some(front.clone())).await;
         let (ada, _) = desk.teammate("Ada", driver, false).await;
         let call = start_call(&mut desk, &ada, &front).await;
+        event(&events, RealtimeEvent::Heard("Stop.".into())).await;
         event(
             &events,
             tool("grok", "idle", "stop", json!({"work":"main"})),
@@ -547,6 +542,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
                 .any(|event| event["kind"] == "human_action")
         })
         .await;
+        event(&events, RealtimeEvent::Heard("Stop that.".into())).await;
         event(
             &events,
             tool("grok", "stop", "stop", json!({"work":"main"})),
@@ -778,9 +774,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             gate.display(),
             serde_json::to_string("<spoken>The deck is redone.</spoken><written>REDONE: the Sleep and Performance deck.</written>").unwrap()
         );
-        provider
-            .send(json!({"type":"heard","text":"Redo that."}))
-            .unwrap();
+        provider.send(json!({"type":"heard","text":words})).unwrap();
         let arguments = json!({"words":words});
         provider
             .send(if delegates {
@@ -800,7 +794,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         crate::common::until("the request is the main conversation's", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == brief(Some("Redo that."), &words)
+                    && event["text"] == brief(&words, &words)
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
@@ -824,6 +818,8 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             "Then file the deck.\nCALL read {{\"path\":\"deck.txt\"}}\nWAIT_FOR {}\nREPLY_JSON \"FILED: the deck.\"",
             late_gate.display()
         );
+        // The person asks again: work after a result needs new words.
+        provider.send(json!({"type":"heard","text":late})).unwrap();
         let arguments = json!({"words":late});
         provider
             .send(if delegates {
@@ -837,7 +833,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             desk.log
                 .load(&tape)
                 .iter()
-                .any(|event| event["text"] == brief(Some("Redo that."), &late))
+                .any(|event| event["text"] == brief(&late, &late))
         })
         .await;
         desk.client
@@ -860,4 +856,308 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         }
         assert_eq!(says.len(), 1, "{says:?}");
     }
+}
+
+/// GPT-Live, as its adapter puts the call on its wire: the session the call
+/// is created with, then each command as the sideband events it becomes
+/// (`hotline_voice`'s `realtime/live.rs`). The test plays the server, and
+/// sends the model's delegations as the adapter reports them.
+struct LiveWire {
+    wire: Mutex<Option<(mpsc::UnboundedSender<Value>, mpsc::UnboundedReceiver<Value>)>>,
+}
+
+impl LiveWire {
+    fn open() -> (
+        Arc<Self>,
+        mpsc::UnboundedReceiver<Value>,
+        mpsc::UnboundedSender<Value>,
+    ) {
+        let (to_test, wire) = mpsc::unbounded_channel();
+        let (provider, from_provider) = mpsc::unbounded_channel();
+        (
+            Arc::new(Self {
+                wire: Mutex::new(Some((to_test, from_provider))),
+            }),
+            wire,
+            provider,
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl Realtime for LiveWire {
+    fn id(&self) -> SpeechId {
+        SpeechId {
+            provider_id: "openai-codex".into(),
+            model_id: "gpt-live-1-codex".into(),
+            voice: None,
+        }
+    }
+    fn is_subscription(&self) -> bool {
+        true
+    }
+    fn delegates(&self) -> bool {
+        true
+    }
+    async fn open(&self, config: RealtimeConfig) -> Result<RealtimeSession, SpeechError> {
+        let (out, mut from_provider) = self
+            .wire
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or(SpeechError::Cancelled)?;
+        let (mut wire, created) = hotline_voice::test_support::GptLiveWire::created(&config);
+        out.send(json!({"type":"call.created","session":created}))
+            .unwrap();
+        let (session, mut commands, events) = RealtimeSession::scripted(256);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                for event in wire.sideband(&command) {
+                    if out.send(event).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(message) = from_provider.recv().await {
+                let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
+                let event = match message["type"].as_str().unwrap_or_default() {
+                    "heard" => RealtimeEvent::Heard(text("text")),
+                    "delegation" => RealtimeEvent::Delegated {
+                        call_id: text("id"),
+                        text: text("text"),
+                    },
+                    _ => continue,
+                };
+                if events.send(Ok(event)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(session)
+    }
+}
+
+/// The text GPT-Live's sideband was given on one channel, gathered from the
+/// pieces it takes, until it holds `wanted`. A `session.update` never goes:
+/// the session refuses its instructions once it has started.
+async fn sideband_text(
+    wire: &mut mpsc::UnboundedReceiver<Value>,
+    kind: &str,
+    channel: &str,
+    wanted: &str,
+) -> String {
+    tokio::time::timeout(PATIENCE, async {
+        let mut text = String::new();
+        loop {
+            let event = wire.recv().await.expect("the adapter is open");
+            assert_ne!(event["type"], "session.update", "{event}");
+            if event["type"] == kind && event["channel"] == channel {
+                text.push_str(event["content"][0]["text"].as_str().unwrap());
+                if text.contains(wanted) {
+                    return text;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("GPT-Live was never given {wanted:?} on {kind} {channel}"))
+}
+
+/// GPT-Live is given the context Grok is: the main chat is in the
+/// instructions its call is created with, before any reply, and a line typed
+/// in the chat mid-call reaches it in the next context it is given, as quiet
+/// context, since its session refuses new instructions (a real call on
+/// 2026-12-07 was refused every `session.update`). The text is the context
+/// Grok gets, byte for byte.
+#[tokio::test]
+async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
+    let (live, mut wire, _provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(
+        &mut desk,
+        &ada,
+        "Make the deck.\nREPLY_JSON \"The Sleep and Performance deck is done.\"",
+    )
+    .await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let created = sent(&mut wire, "call.created", |_| true).await;
+    let instructions = created["session"]["instructions"].as_str().unwrap();
+    assert!(
+        main_chat(instructions).contains("Person: Make the deck."),
+        "{instructions}"
+    );
+    assert!(
+        main_chat(instructions).ends_with("You: The Sleep and Performance deck is done."),
+        "{instructions}"
+    );
+    assert!(created["session"].get("tools").is_none());
+    let sent_typed = desk
+        .client
+        .call(
+            "session.prompt",
+            json!({"personaId":ada,"text":"MIDCALL_TYPED"}),
+        )
+        .await;
+    assert_eq!(sent_typed["ok"], true);
+    let update = sideband_text(
+        &mut wire,
+        "session.context.append",
+        "commentary",
+        "Person: MIDCALL_TYPED",
+    )
+    .await;
+    assert!(update.starts_with("Context update"), "{update}");
+    // The chat as Grok is given it, with the typed line after the reply.
+    let chat = &update[update
+        .find("Your main conversation with the person")
+        .expect("the chat changed")..];
+    let chat = &chat[..chat.find("\n\n").unwrap_or(chat.len())];
+    assert!(
+        chat.contains("You: The Sleep and Performance deck is done.\nPerson: MIDCALL_TYPED"),
+        "{chat}"
+    );
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}
+
+/// What GPT-Live's sideband was given back on one delegation, as speakable
+/// context the model says in its own words, gathered until it holds
+/// `wanted`.
+async fn answered(wire: &mut mpsc::UnboundedReceiver<Value>, id: &str, wanted: &str) -> String {
+    tokio::time::timeout(PATIENCE, async {
+        let mut text = String::new();
+        loop {
+            let event = wire.recv().await.expect("the adapter is open");
+            assert_ne!(event["type"], "session.update", "{event}");
+            if event["type"] == "delegation.context.append" && event["delegation_item_id"] == id {
+                assert_eq!(event["channel"], "speakable", "{event}");
+                text.push_str(event["content"][0]["text"].as_str().unwrap());
+                if text.contains(wanted) {
+                    return text;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("delegation {id} was never answered with {wanted:?}"))
+}
+
+/// GPT-Live, delegating on its own wire, reaches every route Grok's tool
+/// calls take: a read tool runs on the desk and its answer comes back to be
+/// said; `check_work`, `start_helper` and `stop` take the work routes; and
+/// a delegation naming a tool it does not hold is work for the main
+/// conversation, never dropped.
+#[tokio::test]
+async fn gpt_live_reaches_every_front_tool_by_delegating() {
+    let (live, mut wire, provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(&mut desk, &ada, "We fixed the zebracrossing scheduler bug.").await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    let created = sent(&mut wire, "call.created", |_| true).await;
+    let instructions = created["session"]["instructions"].as_str().unwrap();
+    for tool in [
+        "tell_teammate",
+        "start_helper",
+        "stop",
+        "check_work",
+        "remain_silent",
+        "search_thread",
+        "read_thread",
+        "list_chapters",
+        "list_schedules",
+        "web_search",
+        "list_teammates",
+        "set_person_name",
+    ] {
+        assert!(
+            instructions.contains(&format!("- {{\"tool\":\"{tool}\"")),
+            "{tool} is named in the delegation rules: {instructions}"
+        );
+    }
+    let tape = StreamId::Tape(ada.clone());
+    let lines = desk.log.load(&tape).len();
+    let delegate = |id: &str, text: Value| {
+        provider
+            .send(json!({"type":"delegation","id":id,"text":text.to_string()}))
+            .unwrap();
+    };
+
+    // A read tool, run on the desk, its answer said.
+    delegate(
+        "r1",
+        json!({"tool":"search_thread","query":"zebracrossing scheduler"}),
+    );
+    answered(&mut wire, "r1", "zebracrossing").await;
+    assert_eq!(desk.log.load(&tape).len(), lines, "a lookup is not work");
+
+    // A helper, then what runs, then a stop by its id.
+    let gate = desk.root.path().join("live-helper");
+    let boats = format!(
+        "Count the boats.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Twelve boats.\"",
+        gate.display()
+    );
+    provider.send(json!({"type":"heard","text":boats})).unwrap();
+    delegate(
+        "h1",
+        json!({"tool":"start_helper","title":"Boat count","words":boats}),
+    );
+    delegate("c1", json!({"tool":"check_work"}));
+    let running = answered(&mut wire, "c1", "Boat count").await;
+    let helper = running
+        .split("Helper ")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_else(|| panic!("the helper is named by its id: {running}"))
+        .to_string();
+    provider
+        .send(json!({"type":"heard","text":"Stop the boat count."}))
+        .unwrap();
+    delegate("s1", json!({"tool":"stop","work":helper}));
+    answered(&mut wire, "s1", "Stopped work on \"Boat count\"").await;
+
+    // A tool it does not hold: the main conversation's work, in its words.
+    provider
+        .send(json!({"type":"heard","text":"File the deck."}))
+        .unwrap();
+    delegate("u1", json!({"tool":"file_deck","words":"File the deck."}));
+    crate::common::until(
+        "the unknown delegation is the main conversation's work",
+        || {
+            desk.log.load(&tape).iter().any(|event| {
+                event["kind"] == "user"
+                    && event["text"].as_str().is_some_and(|text| {
+                        text.starts_with("\"File the deck.\"") && text.contains("file_deck")
+                    })
+                    && event["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
+            })
+        },
+    )
+    .await;
+    std::fs::write(&gate, "finish").unwrap();
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
 }

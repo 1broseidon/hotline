@@ -16,15 +16,22 @@ use hotline_voice::call_room::{Helper, RunningWork, StopWhat, WorkItem};
 /// How many characters of a helper's id the front names it by.
 const HELPER_ID_CHARS: usize = 8;
 
-/// The shortest piece of an id a stop is matched by.
-const HELPER_ID_MIN: usize = 4;
+/// The shortest piece of an id a stop is matched by: as much as the front
+/// is given ([`HELPER_ID_CHARS`]).
+const HELPER_ID_MIN: usize = HELPER_ID_CHARS;
 
 /// How much of a line or a tool's title says what a piece of work did last.
 const LAST_CHARS: usize = 80;
 
 /// What a helper's agent is told after the person's words, and they are not
-/// shown: where its result goes, and how to write it.
-const HELPER_NOTE: &str = "[You are a helper your main conversation started from a call with the person, for this piece of work alone. When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]";
+/// shown: whose words are whose ([`hotline_voice::BRIEF_RULE`]), where its
+/// result goes, and how to write it.
+fn helper_note() -> String {
+    format!(
+        "[You are a helper your main conversation started from a call with the person, for this piece of work alone. {} When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]",
+        hotline_voice::BRIEF_RULE
+    )
+}
 
 impl Room {
     /// Starts a helper for `persona` from a live call: a work thread titled
@@ -73,8 +80,10 @@ impl Room {
                 }
             })?;
         *lock(&live.home) = true;
+        live.from_call.store(true, Ordering::SeqCst);
+        self.call_started_helper(persona_id, &live.thread);
         self.heard_from_person(persona_id);
-        self.say_in_side(&live, text, None, None, Some(HELPER_NOTE));
+        self.say_in_side(&live, text, None, None, Some(&helper_note()));
         self.launch(launch);
         Ok(Helper {
             id: short_id(&live.id),
@@ -83,12 +92,44 @@ impl Room {
     }
 
     /// The person's explicit stop, said on a call, and the titles of what
-    /// was running and is stopped now.
+    /// was running and is stopped now. It reaches the main conversation's
+    /// turn and the helpers a call started, never a thread the person opened
+    /// at the desk or one a colleague handed over: those are stopped there.
+    /// An id names a helper by its whole id or a piece of at least
+    /// [`HELPER_ID_MIN`] characters that fits no other.
     pub(crate) fn stop_from_call(
         self: &Arc<Self>,
         persona_id: &str,
         what: &StopWhat,
     ) -> Result<Vec<String>, String> {
+        let helpers: Vec<Arc<LiveSide>> = match what {
+            StopWhat::Main => Vec::new(),
+            StopWhat::All => self.call_helpers(persona_id),
+            StopWhat::Helper(id) => {
+                let id = id.trim();
+                let fits = |side: &Arc<LiveSide>| {
+                    side.id == id
+                        || (id.chars().count() >= HELPER_ID_MIN && side.id.starts_with(id))
+                };
+                let named: Vec<_> = self
+                    .call_helpers(persona_id)
+                    .into_iter()
+                    .filter(|side| fits(side))
+                    .collect();
+                if named.len() > 1 {
+                    return Err(format!(
+                        "{id:?} fits more than one helper. Check the running work and name one by its id."
+                    ));
+                }
+                if named.is_empty() && self.running_helpers(persona_id).iter().any(fits) {
+                    return Err(
+                        "That work was not started from a call: the person stops it in its thread at the desk."
+                            .into(),
+                    );
+                }
+                named
+            }
+        };
         let mut stopped = Vec::new();
         if matches!(what, StopWhat::Main | StopWhat::All)
             && let Some(main) = self.running_work(persona_id).main
@@ -96,22 +137,6 @@ impl Room {
         {
             stopped.push(main.title);
         }
-        let helpers: Vec<Arc<LiveSide>> = match what {
-            StopWhat::Main => Vec::new(),
-            StopWhat::All => self.running_helpers(persona_id),
-            StopWhat::Helper(id) => {
-                let id = id.trim();
-                if id.chars().count() < HELPER_ID_MIN {
-                    Vec::new()
-                } else {
-                    self.running_helpers(persona_id)
-                        .into_iter()
-                        .filter(|side| side.id.starts_with(id))
-                        .take(1)
-                        .collect()
-                }
-            }
-        };
         for side in helpers {
             self.cancel_side(&side.id)?;
             stopped.push(lock(&side.title).clone());
@@ -169,6 +194,15 @@ impl Room {
             })
             .collect();
         RunningWork { main, helpers }
+    }
+
+    /// The running helpers a call started ([`LiveSide::from_call`]), oldest
+    /// first.
+    fn call_helpers(&self, persona_id: &str) -> Vec<Arc<LiveSide>> {
+        self.running_helpers(persona_id)
+            .into_iter()
+            .filter(|side| side.from_call.load(Ordering::SeqCst))
+            .collect()
     }
 
     /// The teammate's work threads with a turn in flight or helpers of their

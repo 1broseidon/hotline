@@ -88,7 +88,7 @@ impl Room {
             ThreadKind::Call,
             ThreadKind::Job,
         ] {
-            let quiets = self.quiet(kind);
+            let quiets = self.quiet(kind, now);
             self.sides.at("swept");
             for quiet in quiets {
                 if quiet.working {
@@ -96,7 +96,7 @@ impl Room {
                 }
                 match Policy::of(kind).idle {
                     Idle::Park(after) if now - quiet.since >= after => {
-                        self.park_when_quiet(&quiet.thread, now - after);
+                        self.park_when_quiet(&quiet.thread, now - after, now);
                     }
                     Idle::Park(_) | Idle::Chapters | Idle::Never => {}
                 }
@@ -107,7 +107,7 @@ impl Room {
         self.tidy_grants();
     }
 
-    fn quiet(&self, kind: ThreadKind) -> Vec<Quiet> {
+    fn quiet(&self, kind: ThreadKind, now: i64) -> Vec<Quiet> {
         match kind {
             ThreadKind::Side => self
                 .sides
@@ -119,7 +119,7 @@ impl Room {
                 .map(|side| Quiet {
                     thread: side.thread.clone(),
                     since: side.last_used(),
-                    working: side.busy(),
+                    working: side.busy_at(now),
                 })
                 .collect(),
             ThreadKind::Run => lock(&self.subagents)
@@ -151,11 +151,11 @@ impl Room {
     /// Lets go of a live thread's agent when nothing has been said in it since
     /// `cutoff` and no turn runs: the look the sweep took is old by the time it
     /// acts, so this looks again where it acts.
-    fn park_when_quiet(&self, thread: &ThreadId, cutoff: i64) {
+    fn park_when_quiet(&self, thread: &ThreadId, cutoff: i64, now: i64) {
         match thread.kind {
             ThreadKind::Side | ThreadKind::Call => {
                 if let Some(side) = self.sides.get(&thread.key) {
-                    self.park_if_idle(&side, Some(cutoff));
+                    self.park_idle_at(&side, Some(cutoff), now);
                 }
             }
             ThreadKind::Job | ThreadKind::Run | ThreadKind::Dm | ThreadKind::Pair => {
@@ -615,9 +615,12 @@ mod tests {
 
     /// The regression for call:8ae473d9's second half: a thread whose agent
     /// still has helpers of its own running is not idle, though its turn
-    /// ended, so the sweep and a park keep its agent, and the helpers.
+    /// ended, so a park keeps its agent, and the helpers, while they run.
+    /// M4 (Shield, slice 2): not for good. Background work holds the thread
+    /// for at most [`SIDE_IDLE_MS`] past its last turn; then the sweep parks
+    /// it as an idle one, and the thread says what that ended.
     #[tokio::test]
-    async fn a_side_whose_helpers_still_run_is_not_parked_until_they_settle() {
+    async fn a_side_whose_helpers_still_run_is_held_for_its_idle_then_parked_saying_what_ended() {
         let log = scratch("sweep-helpers");
         enrol(&log, &persona("ada"));
         let room = room_on(log, quiet_agents());
@@ -625,24 +628,63 @@ mod tests {
         let side = ThreadId::side(&summary.side_id);
         idle(&room, &side).await;
         let live = room.sides.get(&side.key).unwrap();
-        live.helpers_running(vec!["Count the boats".into()]);
+        live.helpers_running(vec!["Count the boats".into(), "npm run dev".into()]);
+        let since = live.last_used();
         assert!(live.busy() && !live.working());
+        assert!(!room.park_if_idle(&live, None), "it is not parked by hand");
+        assert!(live.busy_at(since + SIDE_IDLE_MS - 1), "held to its idle");
+        assert!(!live.busy_at(since + SIDE_IDLE_MS), "and no longer");
 
         let mut looked_again = HashMap::new();
-        room.sweep(now_ms() + SIDE_IDLE_MS + 60_000, &mut looked_again)
+        room.sweep(since + SIDE_IDLE_MS - 60_000, &mut looked_again)
             .await;
         assert!(
             room.sides.get(&side.key).is_some(),
-            "its helper still runs, so its agent is kept"
+            "its helpers still run, so its agent is kept"
         );
-        assert!(!room.park_if_idle(&live, None), "nor is it parked by hand");
-
-        live.helpers_running(Vec::new());
-        room.sweep(now_ms() + SIDE_IDLE_MS + 60_000, &mut looked_again)
+        room.sweep(since + SIDE_IDLE_MS + 60_000, &mut looked_again)
             .await;
         assert!(
             room.sides.get(&side.key).is_none(),
-            "settled, it is let go of"
+            "past its idle, its agent is let go of"
+        );
+        assert_eq!(room.link_of(&side).unwrap().state, ThreadState::Parked);
+        let notices: Vec<String> = stored(&room, StreamId::of_thread(&side).unwrap())
+            .into_iter()
+            .filter(|event| event["kind"] == "notice")
+            .filter_map(|event| event["text"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                "Parked: no turn for 3 hours. That ended what it still ran: Count the boats, npm run dev."
+            ],
+            "the thread says what was ended"
+        );
+    }
+
+    /// A side whose background work settled before its idle parks as any
+    /// idle one does, with no notice.
+    #[tokio::test]
+    async fn a_side_whose_helpers_settled_parks_with_no_notice() {
+        let log = scratch("sweep-helpers-settled");
+        enrol(&log, &persona("ada"));
+        let room = room_on(log, quiet_agents());
+        let summary = room.start_side("ada", "Look at the winch").await.unwrap();
+        let side = ThreadId::side(&summary.side_id);
+        idle(&room, &side).await;
+        let live = room.sides.get(&side.key).unwrap();
+        live.helpers_running(vec!["Count the boats".into()]);
+        live.helpers_running(Vec::new());
+        let mut looked_again = HashMap::new();
+        room.sweep(now_ms() + SIDE_IDLE_MS + 60_000, &mut looked_again)
+            .await;
+        assert!(room.sides.get(&side.key).is_none(), "let go of");
+        assert!(
+            !stored(&room, StreamId::of_thread(&side).unwrap())
+                .iter()
+                .any(|event| event["kind"] == "notice"),
+            "nothing was running to end"
         );
     }
 

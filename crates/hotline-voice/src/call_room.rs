@@ -160,6 +160,9 @@ pub trait CallRoom: Send + Sync {
     /// Keeps a Turn by turn reply's spoken version on its own thread.
     fn call_spoken(&self, persona: &str, thread: &ThreadId, event: &str, spoken: &str) -> bool;
     fn voice_spoken(&self, persona: &str, event: &str, spoken: &str) -> bool;
+    /// A result posted quiet to `persona`'s main chat as `event`, to be said
+    /// on a live call, was not said: it is made loud and pushed, once.
+    fn voice_unsaid(&self, persona: &str, event: &str);
     /// The no-lead fallback may narrate a completed handoff after hang-up.
     fn voice_push(&self, persona: &str, name: &str, text: &str);
     /// Tools bound to the call and the teammate's authority.

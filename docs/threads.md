@@ -441,7 +441,10 @@ Where this differs from the design above:
   persona, and each fires on a job thread of its own.
 - **Cap.** `MAX_LIVE` is 3 live work threads per teammate, operator- and
   teammate-opened together; parked ones do not count. At the cap the idlest
-  non-working thread parks. A handoff arriving at a teammate whose places are
+  non-working thread parks. Helpers or background commands an agent left
+  running hold its thread as working for at most `SIDE_IDLE_MS` (three hours)
+  past its last turn (`LiveSide::holds_work_out`); after that the sweep parks
+  it like any idle thread and writes a notice in it naming what was ended. A handoff arriving at a teammate whose places are
   all mid-turn stays `Queued` (`Sides::has_room`, polled by the exchange
   worker): nothing is interrupted or refused, and a person's thread is never
   parked for a colleague's request while it is working.

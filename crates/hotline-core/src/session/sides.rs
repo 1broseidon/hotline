@@ -70,7 +70,7 @@ use crate::contract::{
 use crate::contract::{End, ThreadId, ThreadKind};
 use crate::driver::{CapabilityLease, Driver};
 use crate::log::StreamId;
-use crate::thread::{AgentBinding, Link, Opener, ThreadState};
+use crate::thread::{AgentBinding, Link, Opener, SIDE_IDLE_MS, ThreadState};
 pub(super) use brief::{OpenedBy, work_preamble};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -161,6 +161,12 @@ pub(super) struct LiveSide {
     /// Set for a helper a live call started, until its result is posted to
     /// the main chat or the person stops it ([`Room::post_home`]).
     pub(super) home: Mutex<bool>,
+    /// Set for a helper a live call started, for as long as this agent runs:
+    /// a stop said on a call reaches only these and the main conversation's
+    /// turn, never a thread the person opened at the desk or a colleague
+    /// handed over ([`Room::stop_from_call`]). Unlike `home`, posting the
+    /// result does not clear it.
+    pub(super) from_call: std::sync::atomic::AtomicBool,
     /// The helpers and background commands the agent's harness reports still
     /// running, by title: they run inside the agent, so letting go of it ends
     /// them ([`LiveSide::work_out`]).
@@ -283,10 +289,19 @@ impl LiveSide {
 
     /// Whether work the agent sent off between its turns still runs: helpers
     /// or background commands its harness reported, or the processes Hotline
-    /// Agent's turns left. They live and die with the agent, so a thread with
-    /// any is not parked, evicted or swept until they settle.
+    /// Agent's turns left. They live and die with the agent.
     pub(super) fn work_out(&self) -> bool {
         !self.running_work().is_empty()
+    }
+
+    /// Whether the work the agent sent off still holds the thread at `now`:
+    /// it runs, and the thread's last turn was less than [`SIDE_IDLE_MS`]
+    /// ago. Within that a thread with any is not parked, evicted or swept;
+    /// past it, a dev server or a `tail -f` left up does not hold one of the
+    /// teammate's places for good, and the thread parks as an idle one does,
+    /// saying what that ended ([`Room::park_if_idle`]).
+    pub(super) fn holds_work_out(&self, now: i64) -> bool {
+        now - self.last_used() < SIDE_IDLE_MS && self.work_out()
     }
 
     /// What of [`LiveSide::work_out`] runs, each by its title or command as
@@ -313,9 +328,15 @@ impl LiveSide {
     }
 
     /// Whether letting go of the agent now would cut work short: a turn is in
-    /// flight or claimed, or work it sent off still runs.
+    /// flight or claimed, or work it sent off still holds it
+    /// ([`LiveSide::holds_work_out`]).
     pub(super) fn busy(&self) -> bool {
-        self.working() || self.work_out()
+        self.busy_at(now_ms())
+    }
+
+    /// [`LiveSide::busy`] as of `now`, as the sweep reads it.
+    pub(super) fn busy_at(&self, now: i64) -> bool {
+        self.working() || self.holds_work_out(now)
     }
 
     /// Whether a turn runs, as the person is shown it: one is in flight, or
@@ -1157,6 +1178,7 @@ impl Room {
             indexed: Mutex::new(None),
             warm: Mutex::new(None),
             home: Mutex::new(false),
+            from_call: std::sync::atomic::AtomicBool::new(false),
             helpers: Mutex::new(Vec::new()),
         });
         {

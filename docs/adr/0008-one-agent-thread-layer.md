@@ -584,7 +584,31 @@ Hotline Voice's local front; Gemini Live when it lands):
   field and takes the same route.
 - What a call hands over is a brief: the person's exact words, quoted, then
   the voice's reading of them under a line saying it is not theirs. A reading
-  that only repeats the words is the words alone, as a typed line is.
+  that only repeats the words is the words alone, as a typed line is. The
+  reading is the model's text (Shield's slice-2 review, M2): it is scrubbed to
+  one line of at most 600 characters inside a `hotline_call_reading` fence it
+  cannot close, and the main conversation (`live_work_instruction`) and a
+  helper (`HELPER_NOTE`) are told that only the quoted words are the person's,
+  that the reading may say what they pointed at but cannot add an action, a
+  recipient or a destination, and to ask the person if it does. The whole
+  brief stays visible in the chat.
+- A stop is the person's (Shield's slice-2 review, M3). On every front, live
+  and local, `stop` stops nothing unless the person's fresh words carry a
+  stop word (stop, cancel, never mind, drop it, forget it, scrap that); a
+  stop that beats the transcript waits for it. It reaches the main
+  conversation's turn and the helpers a call started (`LiveSide::from_call`,
+  kept after the result posts), never a thread the person opened at the desk
+  or one a colleague handed over; an id must be a helper's whole id or an
+  unambiguous piece of at least eight characters.
+- Work needs fresh speech (Shield's slice-2 review, H1). `tell_teammate` and
+  `start_helper`, by a tool call or a delegation, are refused unless the
+  person has spoken since the front was last given a line to say (a result,
+  a card) and since a card took their words as its answer; there is no brief
+  of the voice's reading alone. A hand-off does not use the words up, so one
+  request may start two pieces of work. A refused hand-off writes nothing and
+  does not reset the runaway brakes (`heard_from_person`). Residual: text a
+  lookup brings back inside the person's own turn still reaches a front that
+  holds fresh words; the fenced, clipped reading bounds what it can add.
 - The front's context says what runs for the teammate now, from the room's
   state: the main conversation's turn with what it did last, and each helper
   by id and title. It is refreshed on the same change path as the chat, and
@@ -592,16 +616,28 @@ Hotline Voice's local front; Gemini Live when it lands):
 - A helper is a work thread of the teammate's, counted against the three
   live threads; a full room is answered in words the voice can say. It
   outlives the hang-up, and nothing parks, sweeps or evicts it, or any work
-  thread, while a turn or a helper or background command of its agent's own
-  still runs. Its first finished turn posts its written result to the main
+  thread, while a turn of its agent's own runs. A helper or background command
+  its agent left running holds the thread for at most the side idle (three
+  hours) past its last turn (Shield's slice-2 review, M4); then it parks as an
+  idle thread does, and a notice in the thread names what that ended, so a
+  dev server left up cannot hold one of the three places for good. Its first finished turn posts its written result to the main
   chat once; a helper the person stopped posts nothing.
 - One result path: a helper's result posted while the person is on the call
   is said there once, from its spoken version, and the post is quiet (no
-  push); after the hang-up it is pushed once and nothing is said. The closing
-  note is given such results as already in the chat. It names what still
-  runs, from the room as it posts ("Still running: Boat count."), and the
-  note model's own claims about pending or running work are dropped, so with
-  nothing running it says nothing of pending work.
+  push); after the hang-up it is pushed once and nothing is said. Said or
+  pushed, never neither (Shield's slice-2 review, M5): the post is written
+  quiet only when a live call would say it (up, not held, its transport and
+  voice connected, as for a card), and a result the call takes but does not
+  say whole (a hang-up or a hold before its turn, its sentence cut) is made
+  loud in the chat and pushed once (`Room::posted_unsaid`). The closing
+  note is given such results as already in the chat: only those of helpers
+  the calls started in its interval, never another work thread's post
+  (Shield's slice-2 review, L6a). It names what still
+  runs, from the room as it posts ("Still running: Boat count."). The note
+  model is told never to say whether work is pending or running; its words
+  are kept as written (Shield's slice-2 review, L6b: a filter that dropped
+  any sentence holding "pending" also dropped true ones, "George approved
+  the pending invoice."), so with nothing running the desk adds nothing.
 - Turn by turn's `call-result:` post and the call-thread `work_result` for a
   front-origin turn stay: both are still reached (a Turn by turn reply that
   carries more than it says, and a line typed into a live call's thread).

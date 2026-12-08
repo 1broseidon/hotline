@@ -385,13 +385,18 @@ impl Room {
     pub(crate) fn post(&self, persona_id: &str, from: &ThreadId, post: Post) -> Result<(), String> {
         let elsewhere = from.kind != ThreadKind::Dm;
         // Said on the live call, a result is not pushed as well: the person
-        // hears it once. It is queued to be said before the line is written,
-        // so the line is written knowing whether it is quiet.
-        let quiet = self.on_the_call(from)
-            || post.said.as_deref().is_some_and(|said| {
-                self.calls()
-                    .is_some_and(|calls| calls.say_posted(persona_id, &post.id, said))
-            });
+        // hears it once. It is written quiet when a live call would say it,
+        // then queued to be said there; a call that does not take it after
+        // all, or drops it unsaid, makes it loud and pushes it once
+        // ([`Room::posted_unsaid`]): said or pushed, never neither.
+        let to_say = post
+            .said
+            .clone()
+            .filter(|_| !self.on_the_call(from))
+            .zip(self.calls())
+            .filter(|(_, calls)| calls.takes_posted(persona_id));
+        let quiet = self.on_the_call(from) || to_say.is_some();
+        let post_id = post.id.clone();
         // A quiet turn's post says which item woke it; a loud one is the
         // person's own conversation and names none.
         let from_item = self.prompted_by(from);
@@ -421,6 +426,11 @@ impl Room {
         let event = serde_json::to_value(&event).map_err(|error| error.to_string())?;
         self.try_write_value(persona_id, &event)
             .map_err(|error| format!("The chat could not be written to: {error}"))?;
+        if let Some((said, calls)) = to_say
+            && !calls.say_posted(persona_id, &post_id, &said)
+        {
+            self.posted_unsaid(persona_id, &post_id);
+        }
         if let Some(attachments) = event["attachments"]
             .as_array()
             .filter(|items| !items.is_empty())

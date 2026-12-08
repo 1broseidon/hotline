@@ -12,7 +12,7 @@ use hotline_voice::test_support::brief;
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
-fn front(
+pub(super) fn front(
     provider: &'static str,
 ) -> (
     Arc<Front>,
@@ -50,7 +50,7 @@ async fn typed(desk: &mut Desk, persona: &str, text: &str) {
     crate::common::until("the typed turn finishes", || turns(desk) > before).await;
 }
 
-async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
+pub(super) async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
     *front.config.lock().unwrap() = None;
     let call = uuid::Uuid::new_v4().to_string();
     let started = desk
@@ -66,7 +66,7 @@ async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
 }
 
 /// The next standing prompt the front is given that holds `wanted`.
-async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> String {
+pub(super) async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> String {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if let Some(Command::Instructions(text)) = asked.recv().await
@@ -81,7 +81,7 @@ async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> Stri
 }
 
 /// The next line the front is given to say.
-async fn said(asked: &mut mpsc::Receiver<Command>) -> String {
+pub(super) async fn said(asked: &mut mpsc::Receiver<Command>) -> String {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if let Some(Command::Say(text)) = asked.recv().await {
@@ -166,7 +166,7 @@ async fn the_front_reads_the_current_chapter_of_the_main_chat_live() {
 
 /// A front tool call, as each provider's adapter delivers it: a tool call,
 /// or for GPT-Live a delegation's text naming the tool.
-fn tool(provider: &str, id: &str, name: &str, arguments: Value) -> RealtimeEvent {
+pub(super) fn tool(provider: &str, id: &str, name: &str, arguments: Value) -> RealtimeEvent {
     if provider == "gpt-live" {
         let mut text = arguments;
         text["tool"] = json!(name);

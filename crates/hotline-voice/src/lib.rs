@@ -55,6 +55,7 @@ pub use call::CallRequest;
 use call_room::CallRoom;
 use dispatcher::{Dispatcher, ProviderDispatcher};
 use duplex::Front;
+pub use front::briefed;
 use hotline_contract::{
     BudgetKind, SpeechModel, VoiceBudget, VoiceEndReason, VoiceEvent, VoiceFront, VoiceInputMode,
     VoiceModel, VoiceState, VoiceStatus,

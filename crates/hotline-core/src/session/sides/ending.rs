@@ -54,7 +54,8 @@ impl Room {
     /// first is never cut by a park decided on a look taken before it, and
     /// one that comes after finds the thread ending and reopens it
     /// ([`Room::queue_in_side`]). `quiet_since` also refuses a thread said to
-    /// since that time.
+    /// since that time. A thread whose agent still has helpers or background
+    /// commands running is not idle: letting go of the agent would end them.
     pub(in crate::session) fn park_if_idle(
         &self,
         side: &Arc<LiveSide>,
@@ -62,7 +63,7 @@ impl Room {
     ) -> bool {
         {
             let turns = lock(&side.turns);
-            if turns.running {
+            if turns.running || side.work_out() {
                 return false;
             }
             if quiet_since.is_some_and(|cutoff| side.last_used() > cutoff) {

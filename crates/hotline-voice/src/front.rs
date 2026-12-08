@@ -501,6 +501,22 @@ pub fn brief(said: Option<&str>, reading: &str) -> String {
     }
 }
 
+/// What a [`brief`] asks, for a title: the person's words where it quotes
+/// them, else the voice's reading. Any other line is itself.
+pub fn briefed(text: &str) -> &str {
+    let text = text.trim();
+    if let Some(said) = text
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once(&format!("\"\n\n{READING}\n")))
+        .map(|(said, _)| said)
+    {
+        return said;
+    }
+    text.strip_prefix(READING)
+        .and_then(|rest| rest.strip_prefix('\n'))
+        .unwrap_or(text)
+}
+
 /// What runs for the teammate, as the front reads it (data, not
 /// instructions). With `now`, in milliseconds, each piece says how long it
 /// has run and every helper what it did last, for `check_work`; without, it
@@ -765,6 +781,16 @@ mod tests {
             brief(Some("  "), "Count the boats."),
             brief(None, "Count the boats.")
         );
+        // A title reads the person's words, else the reading.
+        assert_eq!(
+            briefed(&brief(Some("Redo that."), "Redo the deck in blue.")),
+            "Redo that."
+        );
+        assert_eq!(
+            briefed(&brief(None, "Count the boats.\nTwice.")),
+            "Count the boats.\nTwice."
+        );
+        assert_eq!(briefed("Fix the build."), "Fix the build.");
     }
 
     /// A dictation that runs over several turns is quoted whole; a new

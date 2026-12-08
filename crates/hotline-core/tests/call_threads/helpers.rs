@@ -1,0 +1,379 @@
+//! Helpers a live call starts (ADR 0008, amended 2026-12-07): work threads
+//! of the teammate's that run beside the main conversation, outlive the
+//! hang-up, post their written result to the main chat once, and are
+//! stopped only by name.
+
+use super::super::*;
+use super::call_layer::{front, instructions, start_call, tool};
+use super::live_work::{event, result};
+use hotline_voice::realtime::{Command, RealtimeEvent};
+use hotline_voice::speech::SpeechError;
+use tokio::sync::mpsc;
+
+/// A helper's first line: it calls a tool, waits for `gate` (Hotline
+/// Agent's model holds only after a tool), then ends its turn with `spoken`
+/// and `written`.
+fn task(ask: &str, gate: &std::path::Path, spoken: &str, written: &str) -> String {
+    format!(
+        "{ask}\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON {}",
+        gate.display(),
+        serde_json::to_string(&format!(
+            "<spoken>{spoken}</spoken><written>{written}</written>"
+        ))
+        .unwrap()
+    )
+}
+
+/// Starts a helper from the call and answers the id it was given.
+async fn start_helper(
+    events: &mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
+    asked: &mut mpsc::Receiver<Command>,
+    call_id: &str,
+    title: &str,
+    words: &str,
+) -> String {
+    event(
+        events,
+        tool(
+            "grok",
+            call_id,
+            "start_helper",
+            json!({"title":title,"words":words}),
+        ),
+    )
+    .await;
+    let answer = result(asked, call_id).await;
+    assert!(
+        answer.contains("started") && answer.contains(title),
+        "{answer}"
+    );
+    answer
+        .strip_prefix("Helper ")
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("the answer names the helper: {answer}"))
+        .to_string()
+}
+
+/// What `check_work` answers now.
+async fn check(
+    events: &mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
+    asked: &mut mpsc::Receiver<Command>,
+    call_id: &str,
+) -> String {
+    event(events, tool("grok", call_id, "check_work", json!({}))).await;
+    result(asked, call_id).await
+}
+
+/// Asks `check_work` until its answer satisfies `wanted`.
+async fn check_until(
+    events: &mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
+    asked: &mut mpsc::Receiver<Command>,
+    what: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> String {
+    for n in 0.. {
+        let answer = check(events, asked, &format!("check-{what}-{n}")).await;
+        if wanted(&answer) {
+            return answer;
+        }
+        assert!(n < 600, "never: {what}: {answer}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    unreachable!()
+}
+
+/// The main chat's posts from the work thread `key`.
+fn posts_from(desk: &Desk, persona: &str, key: &str) -> Vec<Value> {
+    desk.chat(persona)
+        .into_iter()
+        .filter(|event| event["from"]["kind"] == "side" && event["from"]["thread"] == key)
+        .collect()
+}
+
+/// The work thread whose link carries `title`, by its key.
+fn helper_key(desk: &Desk, persona: &str, title: &str) -> Option<String> {
+    desk.log
+        .load(&StreamId::Tape(persona.to_string()))
+        .into_iter()
+        .find(|event| {
+            event["kind"] == "link" && event["threadKind"] == "side" && event["title"] == title
+        })
+        .and_then(|link| link["thread"].as_str().map(str::to_string))
+}
+
+/// The state its link on the main chat gives the work thread `key`.
+fn link_state(desk: &Desk, persona: &str, key: &str) -> Value {
+    desk.log
+        .load(&StreamId::Tape(persona.to_string()))
+        .into_iter()
+        .rev()
+        .find(|event| event["kind"] == "link" && event["thread"] == key)
+        .map(|link| link["state"].clone())
+        .unwrap_or_default()
+}
+
+/// The regression for call:8ae473d9, where a hang-up killed two helpers:
+/// two helpers started on a call run on past the hang-up and the closing
+/// note, nothing parks them while they work, and each posts its written
+/// result to the main chat once. Both drivers.
+#[tokio::test]
+async fn two_helpers_outlive_the_hang_up_and_each_posts_its_result_once() {
+    for driver in [Driver::HotlineAgent, Driver::Acp] {
+        let (front, mut asked, events) = front("grok");
+        let mut desk = open_with_front(Some(front.clone())).await;
+        let (ada, tape_sub) = desk.teammate("Ada", driver, false).await;
+        let call = start_call(&mut desk, &ada, &front).await;
+        let boats = desk.root.path().join("boats-finish");
+        let lens = desk.root.path().join("lens-finish");
+        event(
+            &events,
+            RealtimeEvent::Heard("Count the boats and check the lens.".into()),
+        )
+        .await;
+        let boat_id = start_helper(
+            &events,
+            &mut asked,
+            "boats",
+            "Boat count",
+            &task(
+                "Count the boats.",
+                &boats,
+                "Twelve boats.",
+                "BOATS: twelve in the harbour.",
+            ),
+        )
+        .await;
+        let lens_id = start_helper(
+            &events,
+            &mut asked,
+            "lens",
+            "Lens check",
+            &task(
+                "Check the lens.",
+                &lens,
+                "The lens is fine.",
+                "LENS: clean and blue.",
+            ),
+        )
+        .await;
+        assert_ne!(boat_id, lens_id);
+        let both = check_until(&events, &mut asked, "both helpers run", |answer| {
+            answer.contains(&format!("- Helper {boat_id}: \"Boat count\""))
+                && answer.contains(&format!("- Helper {lens_id}: \"Lens check\""))
+        })
+        .await;
+        assert!(both.contains("- Main conversation: idle"), "{both}");
+        let boat_key = helper_key(&desk, &ada, "Boat count").expect("its link is in the chat");
+        let lens_key = helper_key(&desk, &ada, "Lens check").expect("its link is in the chat");
+        desk.client
+            .call("voice.call_end", json!({"callId":call}))
+            .await;
+        desk.advance(121).await;
+        desk.closing(tape_sub).await;
+        for key in [&boat_key, &lens_key] {
+            assert_eq!(
+                link_state(&desk, &ada, key),
+                "live",
+                "the hang-up and the closing note leave it working"
+            );
+            assert!(posts_from(&desk, &ada, key).is_empty(), "nothing yet");
+        }
+        std::fs::write(&boats, "finish").unwrap();
+        crate::common::until("the boat count posts home", || {
+            !posts_from(&desk, &ada, &boat_key).is_empty()
+        })
+        .await;
+        assert_eq!(
+            link_state(&desk, &ada, &lens_key),
+            "live",
+            "the other runs on"
+        );
+        std::fs::write(&lens, "finish").unwrap();
+        crate::common::until("the lens check posts home", || {
+            !posts_from(&desk, &ada, &lens_key).is_empty()
+        })
+        .await;
+        for (key, written) in [
+            (&boat_key, "BOATS: twelve in the harbour."),
+            (&lens_key, "LENS: clean and blue."),
+        ] {
+            let side = StreamId::Side(key.clone());
+            crate::common::until("its turn is on its thread", || {
+                desk.log
+                    .load(&side)
+                    .iter()
+                    .any(|event| event["kind"] == "turn")
+            })
+            .await;
+            let posts = posts_from(&desk, &ada, key);
+            assert_eq!(posts.len(), 1, "posted once: {posts:?}");
+            assert_eq!(posts[0]["text"], written, "the written version, whole");
+            assert!(
+                posts[0].get("silent").is_none(),
+                "after the hang-up it wakes the person"
+            );
+        }
+    }
+}
+
+/// `stop` names what it stops: one helper by its id, the main
+/// conversation, or all of it. A helper stopped posts nothing home.
+#[tokio::test]
+async fn stop_on_the_call_stops_one_helper_the_main_conversation_or_all() {
+    let (front, mut asked, events) = front("grok");
+    let mut desk = open_with_front(Some(front.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let call = start_call(&mut desk, &ada, &front).await;
+    let never = desk.root.path().join("never");
+    let boat_id = start_helper(
+        &events,
+        &mut asked,
+        "boats",
+        "Boat count",
+        &task("Count the boats.", &never, "Twelve.", "BOATS"),
+    )
+    .await;
+    let lens_id = start_helper(
+        &events,
+        &mut asked,
+        "lens",
+        "Lens check",
+        &task("Check the lens.", &never, "Fine.", "LENS"),
+    )
+    .await;
+    event(
+        &events,
+        tool(
+            "grok",
+            "main",
+            "tell_teammate",
+            json!({"words":format!("Survey the harbour.\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON \"Done.\"", never.display())}),
+        ),
+    )
+    .await;
+    assert!(result(&mut asked, "main").await.contains("Work accepted"));
+    check_until(&events, &mut asked, "all three run", |answer| {
+        answer.contains("- Main conversation: working on")
+            && answer.contains(&format!("- Helper {boat_id}:"))
+            && answer.contains(&format!("- Helper {lens_id}:"))
+    })
+    .await;
+    let boat_key = helper_key(&desk, &ada, "Boat count").unwrap();
+
+    event(
+        &events,
+        tool("grok", "unknown", "stop", json!({"work":"zzzzzzzz"})),
+    )
+    .await;
+    assert!(
+        result(&mut asked, "unknown")
+            .await
+            .contains("No running helper has the id"),
+        "an id that names nothing stops nothing"
+    );
+
+    event(
+        &events,
+        tool("grok", "one", "stop", json!({"work":boat_id})),
+    )
+    .await;
+    assert_eq!(
+        result(&mut asked, "one").await,
+        "Stopped work on \"Boat count\". Anything not yet completed is left unfinished."
+    );
+    let after_one = check_until(&events, &mut asked, "the boat count stops", |answer| {
+        !answer.contains("Boat count")
+    })
+    .await;
+    assert!(
+        after_one.contains("- Main conversation: working on")
+            && after_one.contains(&format!("- Helper {lens_id}:")),
+        "the rest runs on: {after_one}"
+    );
+
+    event(
+        &events,
+        tool("grok", "main-stop", "stop", json!({"work":"main"})),
+    )
+    .await;
+    let stopped = result(&mut asked, "main-stop").await;
+    assert!(
+        stopped.starts_with("Stopped work on \"Survey the harbour"),
+        "{stopped}"
+    );
+    let after_main = check_until(&events, &mut asked, "the main turn stops", |answer| {
+        answer.contains("- Main conversation: idle")
+    })
+    .await;
+    assert!(
+        after_main.contains(&format!("- Helper {lens_id}:")),
+        "{after_main}"
+    );
+
+    event(&events, tool("grok", "all", "stop", json!({"work":"all"}))).await;
+    assert_eq!(
+        result(&mut asked, "all").await,
+        "Stopped work on \"Lens check\". Anything not yet completed is left unfinished."
+    );
+    check_until(&events, &mut asked, "nothing runs", |answer| {
+        answer.contains("- Main conversation: idle") && answer.contains("- Helpers: none running")
+    })
+    .await;
+    event(
+        &events,
+        tool("grok", "again", "stop", json!({"work":"all"})),
+    )
+    .await;
+    assert!(
+        result(&mut asked, "again")
+            .await
+            .contains("nothing running for me to stop"),
+        "a second stop finds nothing"
+    );
+    assert!(
+        posts_from(&desk, &ada, &boat_key).is_empty(),
+        "a stopped helper posts nothing home"
+    );
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}
+
+/// The front's standing context and `check_work` read the same state: both
+/// name a running helper, and both drop it once it has ended.
+#[tokio::test]
+async fn check_work_and_the_fronts_context_agree_once_a_helper_ends() {
+    let (front, mut asked, events) = front("grok");
+    let mut desk = open_with_front(Some(front.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let call = start_call(&mut desk, &ada, &front).await;
+    let gate = desk.root.path().join("boats-finish");
+    let id = start_helper(
+        &events,
+        &mut asked,
+        "boats",
+        "Boat count",
+        &task("Count the boats.", &gate, "Twelve.", "BOATS: twelve."),
+    )
+    .await;
+    let named = format!("- Helper {id}: \"Boat count\"");
+    instructions(&mut asked, &named).await;
+    let running = check(&events, &mut asked, "running").await;
+    assert!(running.contains(&format!("{named} (running ")), "{running}");
+    std::fs::write(&gate, "finish").unwrap();
+    let ended = instructions(&mut asked, "- Helpers: none running").await;
+    assert!(!ended.contains(&named), "{ended}");
+    let checked = check(&events, &mut asked, "ended").await;
+    assert!(
+        checked.contains("- Helpers: none running") && !checked.contains("Boat count"),
+        "{checked}"
+    );
+    let key = helper_key(&desk, &ada, "Boat count").unwrap();
+    crate::common::until("its result is home", || {
+        !posts_from(&desk, &ada, &key).is_empty()
+    })
+    .await;
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+}

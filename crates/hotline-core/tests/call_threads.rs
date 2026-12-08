@@ -3,6 +3,7 @@ mod call_threads {
     mod cards;
     mod closing;
     mod files;
+    mod helpers;
     mod live_work;
     mod local_front;
     mod new_teammate;

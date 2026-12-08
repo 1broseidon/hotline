@@ -489,17 +489,32 @@ impl Room {
         self: &Arc<Self>,
         persona_id: String,
         thread: ThreadId,
+        reports: mpsc::UnboundedReceiver<SubagentReport>,
+    ) {
+        self.watch_subagents_then(persona_id, thread, reports, |_| {});
+    }
+
+    /// [`Room::watch_subagents`], telling `after` once each report is written
+    /// which of the harness's subagents still run, by title, and that none
+    /// run once the reports stop.
+    pub(super) fn watch_subagents_then(
+        self: &Arc<Self>,
+        persona_id: String,
+        thread: ThreadId,
         mut reports: mpsc::UnboundedReceiver<SubagentReport>,
+        mut after: impl FnMut(Vec<String>) + Send + 'static,
     ) {
         let room = Arc::downgrade(self);
         tokio::spawn(async move {
-            let mut runs = HashMap::new();
+            let mut runs: HashMap<String, HarnessRun> = HashMap::new();
             while let Some(report) = reports.recv().await {
                 let Some(room) = room.upgrade() else {
                     break;
                 };
                 room.harness_report(&persona_id, &thread, &mut runs, report);
+                after(runs.values().map(|run| run.running.title.clone()).collect());
             }
+            after(Vec::new());
         });
     }
 

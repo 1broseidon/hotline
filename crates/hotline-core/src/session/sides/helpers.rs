@@ -4,8 +4,12 @@
 //!
 //! A helper is the teammate's, not the call's: it is a work thread like one
 //! the person opens, so a hang-up leaves it running, and it is stopped only
-//! by name.
+//! by name. Unlike a thread the person opens, it reports home: the written
+//! result of its first finished turn is posted to the main chat, once
+//! ([`Room::post_home`]). Nothing parks it while a turn or a helper of its
+//! own runs ([`LiveSide::busy`]).
 
+use super::super::Post;
 use super::*;
 use hotline_voice::call_room::{Helper, RunningWork, StopWhat, WorkItem};
 
@@ -17,6 +21,10 @@ const HELPER_ID_MIN: usize = 4;
 
 /// How much of a line or a tool's title says what a piece of work did last.
 const LAST_CHARS: usize = 80;
+
+/// What a helper's agent is told after the person's words, and they are not
+/// shown: where its result goes, and how to write it.
+const HELPER_NOTE: &str = "[You are a helper your main conversation started from a call with the person, for this piece of work alone. When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]";
 
 impl Room {
     /// Starts a helper for `persona` from a live call: a work thread titled
@@ -64,8 +72,9 @@ impl Room {
                     error
                 }
             })?;
+        *lock(&live.home) = true;
         self.heard_from_person(persona_id);
-        self.say_in_side(&live, text, None, None);
+        self.say_in_side(&live, text, None, None, Some(HELPER_NOTE));
         self.launch(launch);
         Ok(Helper {
             id: short_id(&live.id),
@@ -125,9 +134,11 @@ impl Room {
                     || ("its current turn".to_string(), now_ms()),
                     |at| {
                         (
-                            title_of(&crate::session::index::asked(
+                            // A line from a call is titled by the person's
+                            // words, not the head over the voice's reading.
+                            title_of(&crate::session::index::asked(hotline_voice::briefed(
                                 tape[at]["text"].as_str().unwrap_or_default(),
-                            )),
+                            ))),
                             tape[at]["ts"].as_i64().unwrap_or_else(now_ms),
                         )
                     },
@@ -142,27 +153,73 @@ impl Room {
         let helpers = self
             .running_helpers(persona_id)
             .into_iter()
-            .map(|side| WorkItem {
-                id: short_id(&side.id),
-                title: lock(&side.title).clone(),
-                started_ms: side.started,
-                last: StreamId::of_thread(&side.thread)
-                    .and_then(|stream| last_step(&self.log.load(&stream))),
+            .map(|side| {
+                let helpers = side.running_work();
+                WorkItem {
+                    id: short_id(&side.id),
+                    title: lock(&side.title).clone(),
+                    started_ms: side.started,
+                    last: if helpers.is_empty() {
+                        StreamId::of_thread(&side.thread)
+                            .and_then(|stream| last_step(&self.log.load(&stream)))
+                    } else {
+                        Some(format!("its own helpers running: {}", helpers.join(", ")))
+                    },
+                }
             })
             .collect();
         RunningWork { main, helpers }
     }
 
-    /// The teammate's work threads with a turn in flight, oldest first.
+    /// The teammate's work threads with a turn in flight or helpers of their
+    /// own running, oldest first.
     fn running_helpers(&self, persona_id: &str) -> Vec<Arc<LiveSide>> {
         self.sides
             .of(persona_id)
             .into_iter()
-            .filter(|side| {
-                side.thread.kind == ThreadKind::Side && !side.is_ending() && side.working()
-            })
+            .filter(|side| side.thread.kind == ThreadKind::Side && !side.is_ending() && side.busy())
             .collect()
     }
+
+    /// A helper's turn has ended: its written result goes to the main chat,
+    /// once. A turn the person stopped posts nothing and the helper no longer
+    /// reports home; one they cut to say something carries the work into the
+    /// turn their line starts, which reports instead.
+    pub(super) fn post_home(&self, side: &LiveSide, driven: &Driven, cut: Option<Cut>) {
+        if cut == Some(Cut::Interrupt) {
+            return;
+        }
+        if !std::mem::take(&mut *lock(&side.home)) {
+            return;
+        }
+        let stopped = cut == Some(Cut::Stop)
+            || driven.cancelled
+            || driven.stop_reason.as_deref().is_some_and(|reason| {
+                matches!(reason, "cancelled" | "canceled" | "aborted" | "revoked")
+            });
+        if stopped {
+            return;
+        }
+        let title = lock(&side.title).clone();
+        let said = if driven.last_words.is_empty() {
+            driven.replies.last().cloned().unwrap_or_default()
+        } else {
+            driven.last_words.join("\n\n")
+        };
+        let text = match &driven.failure {
+            Some(failure) => format!("{title} failed: {}", cut_line(failure)),
+            None if said.trim().is_empty() => format!("{title}: finished, with nothing written."),
+            None => crate::voice::spoken::versions(&said).written,
+        };
+        if let Err(error) = self.post(&side.persona_id, &side.thread, Post::words(&text)) {
+            eprintln!("[voice] a helper's result was not posted: {error}");
+        }
+    }
+}
+
+/// A failure as one line of a post.
+fn cut_line(text: &str) -> String {
+    cut(text, RESULT_CHARS)
 }
 
 /// The part of a thread's id the front names it by.

@@ -379,7 +379,22 @@ async fn hanging_up_leaves_the_main_work_and_its_helper_running() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
     desk.advance(121).await;
-    desk.closing(tape_sub).await;
+    // The note says the work still runs, from the room as it posts.
+    let note = desk
+        .event(tape_sub, |event| {
+            event["kind"] == "agent"
+                && event["text"].as_str().is_some_and(|text| {
+                    text.starts_with("Harbour plan: agreed on the beacon repair.")
+                })
+        })
+        .await;
+    assert!(
+        note["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("\n\nStill running: Count the boats in the harbour."),
+        "{note}"
+    );
     std::fs::write(&helper_gate, "finish").unwrap();
     crate::common::until("the helper finishes", || {
         desk.log

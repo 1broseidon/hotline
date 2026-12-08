@@ -169,7 +169,12 @@ async fn two_helpers_outlive_the_hang_up_and_each_posts_its_result_once() {
             .call("voice.call_end", json!({"callId":call}))
             .await;
         desk.advance(121).await;
-        desk.closing(tape_sub).await;
+        desk.event(tape_sub, |event| {
+            event["kind"] == "agent"
+                && event["text"]
+                    == "Harbour plan: agreed on the beacon repair.\n\nStill running: Boat count, Lens check."
+        })
+        .await;
         for key in [&boat_key, &lens_key] {
             assert_eq!(
                 link_state(&desk, &ada, key),
@@ -451,4 +456,110 @@ async fn a_helper_finishing_mid_call_is_said_once_and_its_post_is_quiet() {
             "{provider}: heard on the call, not pushed"
         );
     }
+}
+
+/// The closing note, after the hang-up.
+async fn closing_note(desk: &mut Desk, persona: &str) -> String {
+    desk.advance(121).await;
+    let mut note = None;
+    crate::common::until("the closing note posts", || {
+        note = desk
+            .chat(persona)
+            .into_iter()
+            .find(|event| event["from"]["kind"] == "call")
+            .and_then(|event| event["text"].as_str().map(str::to_string));
+        note.is_some()
+    })
+    .await;
+    note.unwrap()
+}
+
+/// The closing note says what still runs from the room's state as it posts,
+/// whatever the note's model claimed; with nothing running it says nothing
+/// of pending work; and a result already said on the call is given to it as
+/// in the chat, not to be repeated.
+#[tokio::test]
+async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_runs() {
+    // A helper still at work as the note posts.
+    let (front, mut asked, events) = front("grok");
+    let mut desk = open_with_front(Some(front.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let call = start_call(&mut desk, &ada, &front).await;
+    event(
+        &events,
+        RealtimeEvent::Heard("PENDING_CLAIM Count the boats.".into()),
+    )
+    .await;
+    let gate = desk.root.path().join("boats-finish");
+    start_helper(
+        &events,
+        &mut asked,
+        "boats",
+        "Boat count",
+        &task("Count the boats.", &gate, "Twelve.", "BOATS: twelve."),
+    )
+    .await;
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+    let note = closing_note(&mut desk, &ada).await;
+    assert_eq!(
+        note,
+        "Harbour plan: agreed on the beacon repair.\n\nStill running: Boat count."
+    );
+    std::fs::write(&gate, "finish").unwrap();
+
+    // Nothing running: the model's claim is dropped and nothing is added;
+    // the result said on the call is marked as delivered for the note.
+    let (front, mut asked, events) = super::call_layer::front("grok");
+    let mut desk = open_with_front(Some(front.clone())).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    let call = start_call(&mut desk, &ada, &front).await;
+    event(
+        &events,
+        RealtimeEvent::Heard("PENDING_CLAIM Count the boats.".into()),
+    )
+    .await;
+    let gate = desk.root.path().join("boats-finish");
+    std::fs::write(&gate, "finish").unwrap();
+    start_helper(
+        &events,
+        &mut asked,
+        "boats",
+        "Boat count",
+        &task(
+            "Count the boats.",
+            &gate,
+            "Twelve.",
+            "BOATS_DELIVERED: twelve.",
+        ),
+    )
+    .await;
+    let key = helper_key(&desk, &ada, "Boat count").unwrap();
+    crate::common::until("its result is home", || {
+        !posts_from(&desk, &ada, &key).is_empty()
+    })
+    .await;
+    check_until(&events, &mut asked, "the helper is over", |answer| {
+        answer.contains("- Helpers: none running")
+    })
+    .await;
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
+    let note = closing_note(&mut desk, &ada).await;
+    assert_eq!(note, "Harbour plan: agreed on the beacon repair.");
+    let asked_for_note = desk
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Value::to_string)
+        .find(|request| request.contains("Summarise these calls together"))
+        .expect("the note was asked for");
+    assert!(
+        asked_for_note.contains("Already delivered to the person's chat")
+            && asked_for_note.contains("BOATS_DELIVERED: twelve."),
+        "{asked_for_note}"
+    );
 }

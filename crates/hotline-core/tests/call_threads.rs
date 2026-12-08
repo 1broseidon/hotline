@@ -181,6 +181,8 @@ async fn open_with(
                         if request.to_string().contains("REFUSE_REPLY_SUMMARY") { json!({"note":"too long ".repeat(200)}) } else { json!({"note":"Eddystone lighthouse history: the account covers the successive towers and how each design improved resistance to the sea."}) }
                     } else if request.to_string().contains("qa.sonnet.txt") {
                         json!({"title":"Sonnet", "note":"The work summary was cut off, so check the file for the full text."})
+                    } else if request.to_string().contains("PENDING_CLAIM") {
+                        json!({"title":"Harbour plan", "note":"Harbour plan: agreed on the beacon repair. The boat count is still running in the background."})
                     } else {
                         json!({"title":"Harbour plan", "note":"Harbour plan: agreed on the beacon repair."})
                     }.to_string();

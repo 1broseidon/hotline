@@ -722,8 +722,6 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             instructions.contains("You: The Sleep and Performance deck is done."),
             "{instructions}"
         );
-        assert!(instructions.contains("without asking and without a lookup"));
-        assert!(instructions.contains("redo the deck you just delivered"));
         let tools: Vec<_> = session["tools"]
             .as_array()
             .unwrap()
@@ -731,15 +729,23 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             .filter_map(|tool| tool["name"].as_str())
             .collect();
         if delegates {
+            // Told to delegate in its own client's words, and to read what
+            // "that" means off the earlier conversation; named no tool.
             assert_eq!(tools, [] as [&str; 0]);
-            assert!(instructions.contains("client delegation to act"));
-            assert!(!instructions.contains("never answer from memory"));
+            assert!(instructions.contains("## Backend use"));
+            assert!(
+                instructions
+                    .contains("Use the earlier conversation to understand what the person means")
+            );
+            assert!(!instructions.contains("tell_teammate"));
         } else {
             assert!(
                 tools.contains(&"tell_teammate") && tools.contains(&"remain_silent"),
                 "{tools:?}"
             );
-            assert!(!instructions.contains("client delegation"));
+            assert!(instructions.contains("without asking and without a lookup"));
+            assert!(instructions.contains("redo the deck you just delivered"));
+            assert!(!instructions.contains("backend"));
         }
         // A line typed in the chat mid-call reaches the front.
         let sent_typed = desk
@@ -965,15 +971,31 @@ async fn sideband_text(
     .unwrap_or_else(|_| panic!("GPT-Live was never given {wanted:?} on {kind} {channel}"))
 }
 
-/// GPT-Live is given the context Grok is: the main chat is in the
-/// instructions its call is created with, before any reply, and a line typed
-/// in the chat mid-call reaches it in the next context it is given, as quiet
-/// context, since its session refuses new instructions (a real call on
-/// 2026-12-07 was refused every `session.update`). The text is the context
-/// Grok gets, byte for byte.
+/// The text of each initial item GPT-Live's call was created with, by role.
+fn items(session: &Value) -> Vec<(String, String)> {
+    session["initial_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            (
+                item["role"].as_str().unwrap().to_string(),
+                item["content"][0]["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// GPT-Live is given the main chat when its call is created, as the
+/// session's initial items, each message by who said it, as Codex gives a
+/// call its history; not again in its instructions. A line typed in the chat
+/// mid-call reaches it in the next context it is given, as quiet context,
+/// since its session refuses new instructions (a real call on 2026-12-07
+/// was refused every `session.update`); that context carries no line the
+/// call said, which the model already holds.
 #[tokio::test]
 async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
-    let (live, mut wire, _provider) = LiveWire::open();
+    let (live, mut wire, provider) = LiveWire::open();
     let mut desk = open_with_front(Some(live)).await;
     let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
     typed(
@@ -992,16 +1014,32 @@ async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
         .await;
     assert_eq!(started["ok"], true, "{started}");
     let created = sent(&mut wire, "call.created", |_| true).await;
-    let instructions = created["session"]["instructions"].as_str().unwrap();
+    let session = &created["session"];
+    let instructions = session["instructions"].as_str().unwrap();
+    let given = items(session);
     assert!(
-        main_chat(instructions).contains("Person: Make the deck."),
-        "{instructions}"
+        given
+            .iter()
+            .any(|(role, text)| role == "user" && text.starts_with("Make the deck.")),
+        "{given:?}"
     );
     assert!(
-        main_chat(instructions).ends_with("You: The Sleep and Performance deck is done."),
-        "{instructions}"
+        given
+            .iter()
+            .any(|(role, text)| role == "assistant"
+                && text == "The Sleep and Performance deck is done."),
+        "{given:?}"
     );
-    assert!(created["session"].get("tools").is_none());
+    assert!(
+        !instructions.contains("Make the deck.")
+            && !instructions.contains("The Sleep and Performance deck is done."),
+        "the chat is not sent twice: {instructions}"
+    );
+    assert!(session.get("tools").is_none());
+    // The person talks and the model answers: none of it comes back to it.
+    provider
+        .send(json!({"type":"heard","text":"How are you today?"}))
+        .unwrap();
     let sent_typed = desk
         .client
         .call(
@@ -1018,15 +1056,15 @@ async fn gpt_live_is_given_the_main_chat_at_the_start_and_as_it_changes() {
     )
     .await;
     assert!(update.starts_with("Context update"), "{update}");
-    // The chat as Grok is given it, with the typed line after the reply.
-    let chat = &update[update
-        .find("Your main conversation with the person")
-        .expect("the chat changed")..];
-    let chat = &chat[..chat.find("\n\n").unwrap_or(chat.len())];
-    assert!(
-        chat.contains("You: The Sleep and Performance deck is done.\nPerson: MIDCALL_TYPED"),
-        "{chat}"
-    );
+    for held in [
+        "Call so far",
+        "Already said",
+        "For your own conversational replies",
+        "How are you today?",
+        "## Backend use",
+    ] {
+        assert!(!update.contains(held), "{held} is not sent again: {update}");
+    }
     desk.client
         .call("voice.call_end", json!({"callId":call}))
         .await;
@@ -1055,8 +1093,8 @@ async fn answered(wire: &mut mpsc::UnboundedReceiver<Value>, id: &str, wanted: &
 }
 
 /// GPT-Live, delegating on its own wire, reaches every route Grok's tool
-/// calls take: a read tool runs on the desk and its answer comes back to be
-/// said; `check_work`, `start_helper` and `stop` take the work routes; and
+/// calls take when a delegation names the tool as a JSON object: a read
+/// tool runs on the desk and its answer comes back to be said; `check_work`, `start_helper` and `stop` take the work routes; and
 /// a delegation naming a tool it does not hold is work for the main
 /// conversation, never dropped.
 #[tokio::test]
@@ -1076,24 +1114,11 @@ async fn gpt_live_reaches_every_front_tool_by_delegating() {
     assert_eq!(started["ok"], true, "{started}");
     let created = sent(&mut wire, "call.created", |_| true).await;
     let instructions = created["session"]["instructions"].as_str().unwrap();
-    for tool in [
-        "tell_teammate",
-        "start_helper",
-        "stop",
-        "check_work",
-        "remain_silent",
-        "search_thread",
-        "read_thread",
-        "list_chapters",
-        "list_schedules",
-        "web_search",
-        "list_teammates",
-        "set_person_name",
-    ] {
-        assert!(
-            instructions.contains(&format!("- {{\"tool\":\"{tool}\"")),
-            "{tool} is named in the delegation rules: {instructions}"
-        );
+    // It is told to delegate in plain words and named no tool; a delegation
+    // that names one as a JSON object, as it was once told to, still takes
+    // that tool's route.
+    for tool in ["tell_teammate", "search_thread", "web_search", "check_work"] {
+        assert!(!instructions.contains(tool), "{tool}: {instructions}");
     }
     let tape = StreamId::Tape(ada.clone());
     let lines = desk.log.load(&tape).len();
@@ -1202,14 +1227,15 @@ impl Realtime for Either {
     }
 }
 
-/// The instructions a call is created with are the same for a model that
-/// delegates (GPT-Live) as for one with tools of its own (Grok), from the
-/// same room state, but for one block: the delegation rules, which list the
-/// tools the other is given as session tools. The main chat, the running
-/// work and the call so far are byte for byte the same, so GPT-Live is
-/// never given less context than Grok at the start of a call.
+/// A call is created for a model that delegates (GPT-Live) from the same
+/// room state as for one with tools of its own (Grok), with the same chat
+/// and the same tools, but in the shape its own client gives it: rules that
+/// tell it to delegate everything but small talk to its backend, then the
+/// startup context, fenced; and on its wire the chat goes as initial items,
+/// every message Grok reads, and not again in the instructions. Grok's
+/// instructions keep their rules and carry no part of the delegating shape.
 #[tokio::test]
-async fn gpt_live_starts_a_call_with_grok_s_instructions_and_only_the_delegation_rules_added() {
+async fn gpt_live_starts_a_call_with_the_chat_as_items_and_its_own_clients_rules() {
     let either = Arc::new(Either {
         delegates: false.into(),
         configs: Mutex::new(Vec::new()),
@@ -1249,35 +1275,131 @@ async fn gpt_live_starts_a_call_with_grok_s_instructions_and_only_the_delegation
     }
     let grok = &opened[0].instructions;
     let live = &opened[1].instructions;
-    let start = live
-        .find("\n\nUse the protocol's client delegation to act")
-        .expect("GPT-Live is told how to delegate");
-    let end = start
-        + 2
-        + live[start + 2..]
-            .find("\n\n")
-            .expect("context follows the rules");
-    let rules = &live[start..end];
-    eprintln!(
-        "instructions at call creation: grok {} bytes, gpt-live {} bytes, delegation rules {} bytes",
-        grok.len(),
-        live.len(),
-        rules.len()
-    );
-    assert_eq!(&live.replacen(rules, "", 1), grok, "only the rules differ");
-    assert!(!grok.contains("client delegation"));
+    // Grok: its own rules and the whole context as prose, as before.
+    assert!(grok.contains("without asking and without a lookup"));
+    assert!(grok.contains("Already said") && grok.contains("For your own conversational replies"));
+    for shape in ["backend", "<startup_context>", "## Identity"] {
+        assert!(!grok.contains(shape), "{shape}: {grok}");
+    }
+    // GPT-Live: Codex's order, the rules and then the startup context.
+    assert!(live.starts_with("## Identity and role"), "{live}");
+    let rules = live.find("## Backend use").expect("told how to delegate");
+    let context = live.find("<startup_context>").expect("the startup context");
     assert!(
-        main_chat(live).contains("You: Then keep the snooze"),
+        rules < context && live.ends_with("</startup_context>"),
         "{live}"
     );
+    assert!(!live.contains("without asking and without a lookup"));
+    assert!(
+        !live.contains("Already said") && !live.contains("For your own conversational replies")
+    );
+    // The same chat at the desk; on GPT-Live's wire, every message of it an
+    // item, and no line of it in the instructions.
     assert_eq!(main_chat(grok), main_chat(live));
-    // Grok gets the same tools as session tools; GPT-Live, as delegations.
-    for tool in &opened[0].tools {
+    let (_, created) = hotline_voice::test_support::GptLiveWire::created(&opened[1]);
+    let sent_instructions = created["instructions"].as_str().unwrap();
+    let given = items(&created);
+    let messages: Vec<&str> = main_chat(grok).lines().skip(1).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    for message in &messages {
+        let (who, words) = message.split_once(": ").unwrap();
+        let role = if who == "You" { "assistant" } else { "user" };
         assert!(
-            rules.contains(&format!("- {{\"tool\":\"{}\"", tool.name)),
-            "{} is a delegation: {rules}",
-            tool.name
+            given
+                .iter()
+                .any(|(given_role, text)| given_role == role && text == words),
+            "{message} is an item: {given:?}"
         );
+        assert!(!sent_instructions.contains(words), "{words} sent twice");
     }
+    assert!(sent_instructions.contains("Running now for you"));
+    assert!(sent_instructions.ends_with("</startup_context>"));
+    eprintln!(
+        "instructions at call creation: grok {} bytes; gpt-live {} bytes and {} initial items",
+        grok.len(),
+        sent_instructions.len(),
+        given.len()
+    );
     assert_eq!(opened[0].tools, opened[1].tools);
+}
+
+/// A delegation in plain words, as GPT-Live is now told to make one, is
+/// routed on the desk: a request or a question about the chat is the main
+/// conversation's, in the person's words with the model's reading; a stop on
+/// the person's stop words stops the running turn; a question about what
+/// runs, while something runs, is answered on the call from the desk. What a
+/// delegation found goes back on that delegation, to be said.
+#[tokio::test]
+async fn gpt_live_routes_a_delegation_in_plain_words() {
+    let (live, mut wire, provider) = LiveWire::open();
+    let mut desk = open_with_front(Some(live)).await;
+    let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+    typed(&mut desk, &ada, "I love snoozing.").await;
+    let call = uuid::Uuid::new_v4().to_string();
+    let started = desk
+        .client
+        .call(
+            "voice.call_start",
+            json!({"callId":call,"personaId":ada,"mode":"front"}),
+        )
+        .await;
+    assert_eq!(started["ok"], true, "{started}");
+    sent(&mut wire, "call.created", |_| true).await;
+    let tape = StreamId::Tape(ada.clone());
+    let voice_line = |desk: &Desk, wanted: &str| {
+        desk.log.load(&tape).iter().any(|event| {
+            event["kind"] == "user"
+                && event["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(wanted))
+                && event["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
+        })
+    };
+
+    // A request that keeps running: the main conversation's work.
+    let gate = desk.root.path().join("plain-words");
+    let words = format!(
+        "See what we discussed about it in the chat.\nCALL request_human {{\"reason\":\"Wait for the recap\"}}\nWAIT_FOR {}\nThanks.",
+        gate.display()
+    );
+    provider.send(json!({"type":"heard","text":words})).unwrap();
+    provider
+        .send(json!({"type":"delegation","id":"p1","text":"Recap what we discussed about snoozing in the chat."}))
+        .unwrap();
+    crate::common::until("the plain words are the main conversation's work", || {
+        voice_line(&desk, "Recap what we discussed about snoozing")
+            && voice_line(&desk, "See what we discussed about it in the chat.")
+    })
+    .await;
+    crate::common::until("the main turn is at work", || {
+        desk.log
+            .load(&tape)
+            .iter()
+            .any(|event| event["kind"] == "human_action")
+    })
+    .await;
+
+    // What runs, asked while it runs: answered from the desk, on the call.
+    provider
+        .send(json!({"type":"heard","text":"What are you working on?"}))
+        .unwrap();
+    provider
+        .send(json!({"type":"delegation","id":"c1","text":"Tell the person what you are working on right now."}))
+        .unwrap();
+    answered(&mut wire, "c1", "Main conversation: working on").await;
+
+    // A stop, on the person's stop words: the running turn stops.
+    provider
+        .send(json!({"type":"heard","text":"Never mind, stop that."}))
+        .unwrap();
+    provider
+        .send(json!({"type":"delegation","id":"s1","text":"Stop the current work."}))
+        .unwrap();
+    answered(&mut wire, "s1", "Stopped work on").await;
+    std::fs::write(&gate, "finish").unwrap();
+    desk.client
+        .call("voice.call_end", json!({"callId":call}))
+        .await;
 }

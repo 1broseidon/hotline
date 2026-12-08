@@ -633,9 +633,11 @@ Hotline Voice's local front; Gemini Live when it lands):
   note is given such results as already in the chat: only those of helpers
   the calls started in its interval, never another work thread's post
   (Shield's slice-2 review, L6a). It names what still
-  runs, from the room as it posts ("Still running: Boat count."), and the
-  note model's own claims about pending or running work are dropped, so with
-  nothing running it says nothing of pending work.
+  runs, from the room as it posts ("Still running: Boat count."). The note
+  model is told never to say whether work is pending or running; its words
+  are kept as written (Shield's slice-2 review, L6b: a filter that dropped
+  any sentence holding "pending" also dropped true ones, "George approved
+  the pending invoice."), so with nothing running the desk adds nothing.
 - Turn by turn's `call-result:` post and the call-thread `work_result` for a
   front-origin turn stay: both are still reached (a Turn by turn reply that
   carries more than it says, and a line typed into a live call's thread).

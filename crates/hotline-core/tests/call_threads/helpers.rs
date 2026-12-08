@@ -483,10 +483,11 @@ async fn closing_note(desk: &mut Desk, persona: &str) -> String {
     note.unwrap()
 }
 
-/// The closing note says what still runs from the room's state as it posts,
-/// whatever the note's model claimed; with nothing running it says nothing
-/// of pending work; and a result already said on the call is given to it as
-/// in the chat, not to be repeated.
+/// The closing note says what still runs from the room's state as it posts;
+/// with nothing running it adds nothing, and the note model, told to say
+/// nothing of work still going, keeps its own words: a true sentence that
+/// mentions "pending" survives (L6b). A result already said on the call is
+/// given to it as in the chat, not to be repeated.
 #[tokio::test]
 async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_runs() {
     // A helper still at work as the note posts.
@@ -496,7 +497,7 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
     let call = start_call(&mut desk, &ada, &front).await;
     event(
         &events,
-        RealtimeEvent::Heard("PENDING_CLAIM Count the boats.".into()),
+        RealtimeEvent::Heard("PENDING_INVOICE Count the boats.".into()),
     )
     .await;
     let gate = desk.root.path().join("boats-finish");
@@ -514,19 +515,19 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
     let note = closing_note(&mut desk, &ada).await;
     assert_eq!(
         note,
-        "Harbour plan: agreed on the beacon repair.\n\nStill running: Boat count."
+        "Harbour plan: agreed on the beacon repair. George approved the pending invoice.\n\nStill running: Boat count."
     );
     std::fs::write(&gate, "finish").unwrap();
 
-    // Nothing running: the model's claim is dropped and nothing is added;
-    // the result said on the call is marked as delivered for the note.
+    // Nothing running: nothing is added to the model's words; the result
+    // said on the call is marked as delivered for the note.
     let (front, mut asked, events) = super::call_layer::front("grok");
     let mut desk = open_with_front(Some(front.clone())).await;
     let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
     let call = start_call(&mut desk, &ada, &front).await;
     event(
         &events,
-        RealtimeEvent::Heard("PENDING_CLAIM Count the boats.".into()),
+        RealtimeEvent::Heard("PENDING_INVOICE Count the boats.".into()),
     )
     .await;
     // A thread the person opened at the desk posts to the chat meanwhile:
@@ -573,7 +574,10 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
         .call("voice.call_end", json!({"callId":call}))
         .await;
     let note = closing_note(&mut desk, &ada).await;
-    assert_eq!(note, "Harbour plan: agreed on the beacon repair.");
+    assert_eq!(
+        note,
+        "Harbour plan: agreed on the beacon repair. George approved the pending invoice."
+    );
     let asked_for_note = desk
         .requests
         .lock()
@@ -582,6 +586,10 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
         .map(Value::to_string)
         .find(|request| request.contains("Summarise these calls together"))
         .expect("the note was asked for");
+    assert!(
+        asked_for_note.contains("Never say whether any work is pending"),
+        "the note model is told the rule the desk relies on: {asked_for_note}"
+    );
     assert!(
         asked_for_note.contains("Already delivered to the person's chat")
             && asked_for_note.contains("BOATS_DELIVERED: twelve."),

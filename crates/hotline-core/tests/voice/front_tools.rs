@@ -232,7 +232,10 @@ async fn gpt_live_delegation_reaches_the_main_conversation_through_the_same_rout
     let dm = desk.log.load(&tape);
     let line = dm
         .iter()
-        .find(|event| event["kind"] == "user" && event["text"] == "what did we fix?")
+        .find(|event| {
+            event["kind"] == "user"
+                && event["text"] == hotline_voice::test_support::brief(None, "what did we fix?")
+        })
         .expect("the person's line is in the main conversation");
     assert!(
         line["id"]

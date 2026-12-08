@@ -271,6 +271,9 @@ pub struct Front {
     /// The teammate's desk-side tools, on a direct call.
     desk_tools: Option<Arc<FrontTools>>,
     dictation_open: bool,
+    /// What the person said last, as heard: their latest turn, or every turn
+    /// of a dictation that ran over several. Work handed over quotes it.
+    heard: Option<String>,
     /// The person's turn this work is for, when the call numbers its turns
     /// itself (the local front on Turn by turn), rather than the front.
     turn: Option<u32>,
@@ -290,6 +293,7 @@ impl Front {
             notes: std::collections::VecDeque::new(),
             desk_tools: None,
             dictation_open: false,
+            heard: None,
             turn: None,
         })
     }
@@ -308,6 +312,7 @@ impl Front {
     /// Provider turn boundaries are not sentence boundaries. Only caller words
     /// can close an unfinished dictation, never the front's invented completion.
     pub(crate) fn heard(&mut self, text: &str) {
+        self.heard = heard_so_far(self.heard.take(), text, self.dictation_open);
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
     }
 
@@ -403,9 +408,10 @@ impl Front {
     async fn tell(&mut self, words: &str) -> Result<Told, String> {
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
         let seq = self.turn.unwrap_or(self.seq + 1);
+        let brief = brief(self.heard.as_deref(), words);
         let told = self
             .calls
-            .tell_teammate(&self.call_id, seq, words, capability)
+            .tell_teammate(&self.call_id, seq, &brief, capability)
             .await?;
         self.seq = seq;
         Ok(told)
@@ -414,8 +420,9 @@ impl Front {
     /// A helper of the teammate's for a separate piece of work.
     async fn helper(&mut self, title: &str, words: &str) -> Result<Helper, String> {
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
+        let brief = brief(self.heard.as_deref(), words);
         self.calls
-            .start_helper(&self.call_id, title, words, capability)
+            .start_helper(&self.call_id, title, &brief, capability)
             .await
     }
 
@@ -466,6 +473,31 @@ impl Front {
         }
         self.notes.push_back(note.trim().to_string());
         Some(note)
+    }
+}
+
+/// The head of the part of a brief the voice inferred.
+pub const READING: &str = "Read from the chat by the call's voice, not said by the person:";
+
+/// What reaches the teammate from a call, for its main conversation or a
+/// helper: the person's exact words as the call heard them, quoted, then,
+/// set apart under [`READING`], what the voice made of them from the chat
+/// (what "that" or "it" was, and any shape it proposes). The teammate can
+/// always tell which part the person said. A reading that only repeats the
+/// words leaves the person's words alone, as a typed line is; with no words
+/// heard, the reading stands alone under its head.
+pub fn brief(said: Option<&str>, reading: &str) -> String {
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let reading = reading.trim();
+    match said.map(str::trim).filter(|said| !said.is_empty()) {
+        Some(said) if plain(said) == plain(reading) => said.to_string(),
+        Some(said) => format!("\"{said}\"\n\n{READING}\n{reading}"),
+        None => format!("{READING}\n{reading}"),
     }
 }
 
@@ -539,6 +571,20 @@ fn helper_started(helper: &Helper) -> String {
         "Helper {} started on {:?}. It runs beside my main conversation, keeps running if the call ends, and posts its result to the chat. Nothing is done yet: say nothing of its result until you are given it, and do not acknowledge it again.",
         helper.id, helper.title
     )
+}
+
+/// What the person has said, as a brief quotes it, once they said `text`:
+/// that turn alone, or, while a dictation is open, the dictation so far with
+/// it. A turn with no words changes nothing.
+fn heard_so_far(before: Option<String>, text: &str, dictating: bool) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return before;
+    }
+    Some(match before {
+        Some(before) if dictating => format!("{before} {text}"),
+        _ => text.to_string(),
+    })
 }
 
 fn unfinished_dictation(text: &str, already_open: bool) -> bool {
@@ -694,6 +740,55 @@ mod tests {
             let (name, arguments) = delegated(text);
             assert_eq!(route(&name, &arguments), Ok(Route::Tell("fix it".into())));
         }
+    }
+
+    /// The brief opens with what the person said, quoted, and sets the
+    /// voice's reading apart under a line saying it is not theirs.
+    #[test]
+    fn a_brief_quotes_the_person_then_sets_the_voices_reading_apart() {
+        assert_eq!(
+            brief(
+                Some("Redo that."),
+                "Redo the Sleep and Performance deck you just delivered, in blue."
+            ),
+            "\"Redo that.\"\n\nRead from the chat by the call's voice, not said by the person:\nRedo the Sleep and Performance deck you just delivered, in blue."
+        );
+        assert_eq!(
+            brief(Some(" Fix the build. "), "fix the build"),
+            "Fix the build."
+        );
+        assert_eq!(
+            brief(None, "Count the boats."),
+            "Read from the chat by the call's voice, not said by the person:\nCount the boats."
+        );
+        assert_eq!(
+            brief(Some("  "), "Count the boats."),
+            brief(None, "Count the boats.")
+        );
+    }
+
+    /// A dictation that runs over several turns is quoted whole; a new
+    /// request after it is quoted alone, and a turn with no words keeps the
+    /// last one.
+    #[test]
+    fn the_words_quoted_are_the_persons_last_turn_or_their_whole_dictation() {
+        let mut heard = None;
+        let mut dictating = false;
+        for text in [
+            "Draft a message saying that",
+            "the fog horn is tested on Friday.",
+        ] {
+            heard = heard_so_far(heard, text, dictating);
+            dictating = unfinished_dictation(text, dictating);
+        }
+        assert_eq!(
+            heard.as_deref(),
+            Some("Draft a message saying that the fog horn is tested on Friday.")
+        );
+        heard = heard_so_far(heard, "Now check the lens.", dictating);
+        assert_eq!(heard.as_deref(), Some("Now check the lens."));
+        heard = heard_so_far(heard, "  ", false);
+        assert_eq!(heard.as_deref(), Some("Now check the lens."));
     }
 
     #[test]

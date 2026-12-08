@@ -8,6 +8,7 @@ use super::super::*;
 use super::live_work::{Front, event, result};
 use hotline_voice::realtime::{Command, Realtime, RealtimeConfig, RealtimeEvent, RealtimeSession};
 use hotline_voice::speech::{SpeechError, SpeechId};
+use hotline_voice::test_support::brief;
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
@@ -268,7 +269,11 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             let dm = desk.log.load(&tape);
             let users: Vec<_> = dm.iter().filter(|event| event["kind"] == "user").collect();
             assert_eq!(users.len(), 1, "{dm:?}");
-            assert_eq!(users[0]["text"], words);
+            assert_eq!(
+                users[0]["text"],
+                brief(Some("Write the beacon plan down."), &words),
+                "the person's words, quoted, then the voice's reading"
+            );
             assert!(
                 users[0]["id"]
                     .as_str()
@@ -465,10 +470,11 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
             "{output}"
         );
         assert!(reply, "the voice says so rather than going quiet");
+        let asked = brief(Some("Also check the lens."), "Also check the lens.");
         crate::common::until("the line is in the main conversation", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == "Also check the lens."
+                    && event["text"] == asked
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with("voice:"))
@@ -478,15 +484,12 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
         std::fs::write(&gate, "finish").unwrap();
         crate::common::until("the main conversation finishes", || {
             let dm = desk.log.load(&tape);
-            let line = dm
-                .iter()
-                .position(|event| event["text"] == "Also check the lens.")
-                .unwrap();
+            let line = dm.iter().position(|event| event["text"] == asked).unwrap();
             let last_turn = dm.iter().rposition(|event| event["kind"] == "turn");
             last_turn.is_some_and(|turn| turn > line)
                 && !dm[line..]
                     .iter()
-                    .any(|event| event["kind"] == "user" && event["text"] != "Also check the lens.")
+                    .any(|event| event["kind"] == "user" && event["text"] != asked)
         })
         .await;
         desk.client
@@ -782,7 +785,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         crate::common::until("the request is the main conversation's", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == words
+                    && event["text"] == brief(Some("Redo that."), &words)
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
@@ -819,7 +822,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             desk.log
                 .load(&tape)
                 .iter()
-                .any(|event| event["text"] == late)
+                .any(|event| event["text"] == brief(Some("Redo that."), &late))
         })
         .await;
         desk.client

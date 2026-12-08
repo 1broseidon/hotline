@@ -664,7 +664,7 @@ impl Call {
 
     /// What the desk routes a turn on a call with a local front by
     /// ([`routing::route`]). Work is running when the call waits on a turn
-    /// of the teammate's ([`Call::answering`], which `work_on_it` and its
+    /// of the teammate's ([`Call::answering`], which `tell_teammate` and its
     /// steering set): what [`Calls::stop_work`] ends. `card` is read by the caller before the
     /// person's words could settle it.
     fn route_facts(&self, card: bool) -> routing::Facts {

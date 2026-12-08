@@ -1979,6 +1979,7 @@ pub(super) fn waiting_on(events: &[Value]) -> bool {
 mod activity;
 mod brief;
 mod ending;
+mod helpers;
 mod input;
 mod listing;
 

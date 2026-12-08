@@ -404,12 +404,12 @@ impl Calls {
             instructions.push_str(&front::delegation_rules());
         }
         if desk_definitions.iter().any(|tool| tool.name == "send") {
-            instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to work_on_it and to not mentioning handoffs: never send named work through work_on_it. A question, a note or a check for a teammate is not work and is not sent from the call: use work_on_it with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
+            instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to tell_teammate and to not mentioning handoffs: never send named work through tell_teammate. A question, a note or a check for a teammate is not work and is not sent from the call: use tell_teammate with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
         }
         let config = RealtimeConfig {
             instructions: self.front_context(&id, &instructions, None),
             voice: self.front_voice(persona.as_ref()),
-            tools: front::tools()
+            tools: front::tools(speaks)
                 .into_iter()
                 .chain(desk_definitions)
                 .map(|tool| RealtimeTool {
@@ -575,7 +575,7 @@ impl Calls {
             let _ = input.say("We're back on the same call.").await;
         }
         let mut saying = String::new();
-        let mut pending_work = Vec::<(String, String)>::new();
+        let mut pending_work = Vec::<(String, String, String)>::new();
         // Subscribe before reading, so a post racing the snapshot is refreshed.
         // Idle calls must not parse the whole home tape twice a second.
         let mut context_events = self
@@ -758,8 +758,8 @@ impl Calls {
                         });
                         let _ = input.say(&answer).await;
                     }
-                    for (call_id, arguments) in pending_work.drain(..) {
-                        work(bridge, &input, &call_id, &arguments).await;
+                    for (call_id, name, arguments) in pending_work.drain(..) {
+                        work(bridge, &input, &call_id, &name, &arguments).await;
                     }
                     self.change(id, |call| {
                         call.activity = Instant::now();
@@ -831,11 +831,12 @@ impl Calls {
                     name,
                     arguments,
                 } => {
-                    if name == front::WORK_ON_IT {
+                    if front::hands_work_over(&name) || name == front::STOP {
                         // A tool can beat asynchronous transcription. Admission
                         // needs caller words, not the model's proposed completion.
-                        if front::stops_work(&arguments) {
-                            for (pending_id, _) in pending_work.drain(..) {
+                        // A stop withdraws what waited for them, and goes now.
+                        if name == front::STOP {
+                            for (pending_id, _, _) in pending_work.drain(..) {
                                 let _ = input
                                     .tool_result(
                                         &pending_id,
@@ -848,10 +849,10 @@ impl Calls {
                         let awaiting = self
                             .change(id, |call| Ok(call.caller_speaking))
                             .unwrap_or(false);
-                        if awaiting && !front::stops_work(&arguments) {
-                            pending_work.push((call_id, arguments));
+                        if awaiting && name != front::STOP {
+                            pending_work.push((call_id, name, arguments));
                         } else {
-                            work(bridge, &input, &call_id, &arguments).await;
+                            work(bridge, &input, &call_id, &name, &arguments).await;
                         }
                     } else {
                         let (output, reply) = bridge.tool_call(&name, &arguments).await;
@@ -897,8 +898,8 @@ impl Calls {
                     .change(id, |call| Ok(call.caller_speaking))
                     .unwrap_or(false)
             {
-                for (call_id, arguments) in pending_work.drain(..) {
-                    work(bridge, &input, &call_id, &arguments).await;
+                for (call_id, name, arguments) in pending_work.drain(..) {
+                    work(bridge, &input, &call_id, &name, &arguments).await;
                 }
             }
             if refresh_now {
@@ -956,8 +957,14 @@ struct Kept {
 }
 
 /// Admit or stop work and answer the provider without waiting for a model turn.
-async fn work(bridge: &mut front::Front, input: &RealtimeInput, call_id: &str, arguments: &str) {
-    let (output, reply) = bridge.tool_call(front::WORK_ON_IT, arguments).await;
+async fn work(
+    bridge: &mut front::Front,
+    input: &RealtimeInput,
+    call_id: &str,
+    name: &str,
+    arguments: &str,
+) {
+    let (output, reply) = bridge.tool_call(name, arguments).await;
     let _ = input.tool_result(call_id, &output, reply).await;
 }
 

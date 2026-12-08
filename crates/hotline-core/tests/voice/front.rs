@@ -388,7 +388,7 @@ async fn a_front_that_is_behind_refuses_audio_instead_of_stalling_the_wire() {
 }
 
 /// The front wired end to end, against a scripted provider: it opens with
-/// the teammate's prompt and the bridge's two tools; its `work_on_it`
+/// the teammate's prompt and the bridge's own tools; its `tell_teammate`
 /// hands the words to the teammate's own session unrephrased, as a typed
 /// message would go (its open chapter, the call's origin on the line), told
 /// they are a transcript, and is answered; the call
@@ -454,7 +454,10 @@ async fn a_front_call_works_in_the_main_conversation_and_says_its_spoken_line() 
     assert_eq!(
         tools,
         [
-            "work_on_it",
+            "tell_teammate",
+            "start_helper",
+            "stop",
+            "check_work",
             "remain_silent",
             "search_thread",
             "read_thread",
@@ -478,7 +481,7 @@ async fn a_front_call_works_in_the_main_conversation_and_says_its_spoken_line() 
     desk.events
         .send(Ok(RealtimeEvent::ToolCall {
             call_id: "c1".into(),
-            name: "work_on_it".into(),
+            name: "tell_teammate".into(),
             arguments: json!({ "words": words }).to_string(),
         }))
         .await
@@ -544,7 +547,7 @@ async fn a_front_call_works_in_the_main_conversation_and_says_its_spoken_line() 
     desk.events
         .send(Ok(RealtimeEvent::ToolCall {
             call_id: "c2".into(),
-            name: "work_on_it".into(),
+            name: "tell_teammate".into(),
             arguments: json!({ "words": said }).to_string(),
         }))
         .await
@@ -643,7 +646,7 @@ async fn a_front_call_works_in_the_main_conversation_and_says_its_spoken_line() 
             .is_some_and(|id| id.starts_with(&format!("voice:{call}:1:agent:")))
     );
     let tools: Vec<_> = record.iter().filter(|v| v["kind"] == "tool").collect();
-    assert!(tools.iter().any(|v| v["title"] == "work_on_it"));
+    assert!(tools.iter().any(|v| v["title"] == "tell_teammate"));
     for line in &record {
         if line["kind"] == "tool" {
             serde_json::from_value::<hotline_core::contract::TranscriptEvent>(line.clone())
@@ -736,7 +739,7 @@ async fn speak_into(socket: &mut Socket, call: &str, seq: &mut u32, pcm: &[u8]) 
 
 /// The wired front against Grok Voice itself, with a scripted teammate:
 /// the person's 16 kHz speech is heard and transcribed, the front calls
-/// `work_on_it`, the teammate's spoken line comes back as 24 kHz
+/// `tell_teammate`, the teammate's spoken line comes back as 24 kHz
 /// speech, and speaking over it is a barge-in. Needs an xAI API key in
 /// `HOTLINE_LIVE_XAI_KEY` and is charged by the minute;
 /// `cargo test -p hotline-core --test voice live -- --ignored --nocapture`.
@@ -858,7 +861,7 @@ async fn live_a_grok_front_relays_to_the_teammate_and_yields_the_floor() {
     );
     let heard = heard.expect("the person's speech was transcribed");
     assert!(heard.to_lowercase().contains("mac"), "{heard}");
-    assert!(!handed.is_empty(), "the front called work_on_it");
+    assert!(!handed.is_empty(), "the front called tell_teammate");
     assert!(frames > 0, "the front spoke");
     assert_eq!(longest, 4_800, "100 ms frames of 24 kHz PCM16");
     relayed.expect("the teammate's spoken line was said by the front");

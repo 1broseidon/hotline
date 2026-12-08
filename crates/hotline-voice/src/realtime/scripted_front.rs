@@ -3,7 +3,7 @@
 //! alarm, not a runtime filter or a guarantee about future model replies.
 
 use super::*;
-use crate::front::WORK_ON_IT;
+use crate::front::{START_HELPER, TELL_TEAMMATE};
 use crate::front_prompt::{Behind, Start, instructions};
 use crate::speech::Endpoint;
 use std::collections::HashSet;
@@ -97,7 +97,7 @@ fn pcm(wav: &[u8]) -> &[u8] {
 }
 
 async fn deck(model: &dyn Realtime, voice: &str) {
-    let mut tools = crate::front::tools();
+    let mut tools = crate::front::tools(crate::front::Speaks::AsTeammate);
     tools.push(crate::front::Tool {
         name: "read_thread".into(),
         description: "Look up the current call work, test results and recent conversation.".into(),
@@ -168,7 +168,7 @@ async fn deck(model: &dyn Realtime, voice: &str) {
                     RealtimeEvent::Heard(_) => heard = true,
                     RealtimeEvent::Saying(piece) if heard => said.push_str(&piece),
                     RealtimeEvent::ToolCall { call_id, name, .. } => {
-                        work |= name == WORK_ON_IT;
+                        work |= name == TELL_TEAMMATE || name == START_HELPER;
                         let (output, reply) = if name == "read_thread" {
                             ("Current lookup: one parser test fails; beacon tests pass. No changes or posts yet.", true)
                         } else {

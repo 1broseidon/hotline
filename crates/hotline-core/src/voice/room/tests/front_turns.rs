@@ -81,7 +81,7 @@ impl Rig {
 fn work(call_id: &str) -> RealtimeEvent {
     RealtimeEvent::ToolCall {
         call_id: call_id.into(),
-        name: "work_on_it".into(),
+        name: "tell_teammate".into(),
         arguments: json!({"words": "Fix the build."}).to_string(),
     }
 }

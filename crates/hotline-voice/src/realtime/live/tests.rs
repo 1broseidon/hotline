@@ -74,7 +74,7 @@ fn a_delegation_invokes_work_in_the_persons_words() {
     assert_eq!(
         crate::front::delegated("check whether the build passed"),
         (
-            crate::front::WORK_ON_IT.to_string(),
+            crate::front::TELL_TEAMMATE.to_string(),
             json!({"words": "check whether the build passed"}).to_string()
         )
     );
@@ -86,7 +86,7 @@ fn a_delegation_invokes_work_in_the_persons_words() {
 #[test]
 fn a_delegation_can_stop_work_through_the_same_tool() {
     let mut heard = Heard::default();
-    let arguments = json!({"words":"Never mind, drop it.","action":"stop"});
+    let arguments = json!({"tool":"stop","work":"main"});
     let events = heard.event(&json!({
         "type":"delegation.created",
         "item":{"id":"stop", "target":"client", "content":[{"type":"input_text", "text":arguments.to_string()}]}
@@ -98,12 +98,10 @@ fn a_delegation_can_stop_work_through_the_same_tool() {
             text: arguments.to_string()
         }]
     );
+    let (name, routed) = crate::front::delegated(&arguments.to_string());
     assert_eq!(
-        crate::front::route(
-            &crate::front::delegated(&arguments.to_string()).0,
-            &arguments.to_string()
-        ),
-        Ok(crate::front::Route::Stop("Never mind, drop it.".into()))
+        crate::front::route(&name, &routed),
+        Ok(crate::front::Route::Stop(crate::call_room::StopWhat::Main))
     );
 }
 
@@ -297,7 +295,7 @@ async fn a_live_call_says_a_line_hands_over_what_it_hears_and_says_the_answer() 
         "a second of speech came back: {audio} bytes"
     );
     let (call_id, name, arguments) = handed.expect("the ask was handed over");
-    assert_eq!(name, crate::front::WORK_ON_IT);
+    assert_eq!(name, crate::front::TELL_TEAMMATE);
     assert!(arguments.contains("laptop"), "{arguments}");
 
     // What the desk found for the delegation is said.

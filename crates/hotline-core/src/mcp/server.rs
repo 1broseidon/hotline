@@ -211,9 +211,10 @@ const JOB_WITHOUT: [&str; 8] = [
 /// conversation (ADR 0008, amended 2026-12-07): the front may look things up
 /// in that conversation, its threads, its schedules and the web, and nothing
 /// that writes, wakes, messages or moves a chapter. Work goes through the
-/// front's own work route (`work_on_it`, defined in `hotline-voice`'s
-/// `front.rs`, not here) into the main conversation as the person's line, and
-/// keeps running after the call; slice B adds helpers the teammate owns. The
+/// front's own routes (`tell_teammate` and `start_helper`, defined in
+/// `hotline-voice`'s `front.rs`, not here) into the main conversation as the
+/// person's line, or into a helper the teammate owns, and keeps running after
+/// the call. The
 /// current lead on a live desk call also gets `send`, to put named work in a
 /// teammate's inbox, checked separately at use. A front can also propose
 /// `set_person_name`; only the person answering its card writes it.
@@ -430,12 +431,12 @@ struct FrontWork;
 impl FrontWork {
     const FIELDS: [&str; 4] = ["to", "title", "message", "wants"];
     const WANTS: InboxWants = InboxWants::Work;
-    const REFUSAL: &str = "Nothing was sent: from a call only a job goes to a teammate, with a title and wants work. For a question, a note or a check for a colleague, use work_on_it so your own session asks them or passes it on, and never turn a question into a work item to get it through.";
+    const REFUSAL: &str = "Nothing was sent: from a call only a job goes to a teammate, with a title and wants work. For a question, a note or a check for a colleague, use tell_teammate so your own session asks them or passes it on, and never turn a question into a work item to get it through.";
 
     fn descriptor() -> Tool {
         Tool::new(
             SEND,
-            "Hand a named teammate a job from this call: it lands in their inbox as work for them to do. Give a short title and the person's words unchanged as the message. Nothing else is sent from a call: a question, a note or a check for a colleague goes through work_on_it instead.",
+            "Hand a named teammate a job from this call: it lands in their inbox as work for them to do. Give a short title and the person's words unchanged as the message. Nothing else is sent from a call: a question, a note or a check for a colleague goes through tell_teammate instead.",
             schema(json!({
                 "type": "object",
                 "properties": {

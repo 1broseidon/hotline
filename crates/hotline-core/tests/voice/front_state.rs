@@ -61,7 +61,7 @@ async fn live_state_tracks_running_work_and_the_main_chat_it_posts_to() {
     desk.events
         .send(Ok(RealtimeEvent::ToolCall {
             call_id: "work".into(),
-            name: "work_on_it".into(),
+            name: "tell_teammate".into(),
             arguments: json!({"words":"Write the parser report."}).to_string(),
         }))
         .await

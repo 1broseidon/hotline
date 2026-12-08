@@ -96,7 +96,7 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
         "{output}"
     );
 
-    // All writes use work_on_it; a front cannot bypass the clone to post.
+    // All writes go through the work routes; a front cannot post itself.
     tool_result("p1", "post_to_chat", json!({"text":"not written"})).await;
     let Asked::ToolResult { output, .. } = next_asked(&mut desk.asked).await else {
         panic!("no refusal")
@@ -110,7 +110,7 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
         panic!("the revoked search went unanswered")
     };
     assert!(output.contains("revoked"), "{output}");
-    tool_result("w2", "work_on_it", json!({"words":"Write a plan."})).await;
+    tool_result("w2", "tell_teammate", json!({"words":"Write a plan."})).await;
     let Asked::ToolResult { output, .. } = next_asked(&mut desk.asked).await else {
         panic!("the revoked work went unanswered")
     };
@@ -127,7 +127,7 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
 
 /// A front that runs no tools itself (GPT-Live) delegates everything: the
 /// adapter reports the delegation's text as it came, and the core routes it
-/// exactly as another model's `work_on_it`, into the main conversation as the
+/// exactly as another model's `tell_teammate`, into the main conversation as the
 /// person's line said on the call. The reply is said on the call once and is
 /// written to the chat as the conversation's own reply. Changed from pinning
 /// the call-thread clone (ADR 0008, amended 2026-12-07).
@@ -319,7 +319,7 @@ async fn a_front_call_posts_one_summary_to_the_dm_and_not_its_turns() {
             desk.events
                 .send(Ok(RealtimeEvent::ToolCall {
                     call_id: "h1".into(),
-                    name: "work_on_it".into(),
+                    name: "tell_teammate".into(),
                     arguments: json!({ "words": handoff }).to_string(),
                 }))
                 .await

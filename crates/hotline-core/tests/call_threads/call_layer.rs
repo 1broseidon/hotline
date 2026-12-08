@@ -163,21 +163,28 @@ async fn the_front_reads_the_current_chapter_of_the_main_chat_live() {
         .await;
 }
 
-/// The work route, as each provider's adapter delivers it: a tool call, or
-/// for GPT-Live a delegation's text.
-fn work(provider: &str, id: &str, arguments: Value) -> RealtimeEvent {
+/// A front tool call, as each provider's adapter delivers it: a tool call,
+/// or for GPT-Live a delegation's text naming the tool.
+fn tool(provider: &str, id: &str, name: &str, arguments: Value) -> RealtimeEvent {
     if provider == "gpt-live" {
+        let mut text = arguments;
+        text["tool"] = json!(name);
         RealtimeEvent::Delegated {
             call_id: id.into(),
-            text: arguments.to_string(),
+            text: text.to_string(),
         }
     } else {
         RealtimeEvent::ToolCall {
             call_id: id.into(),
-            name: "work_on_it".into(),
+            name: name.into(),
             arguments: arguments.to_string(),
         }
     }
+}
+
+/// The work route, as each provider's adapter delivers it.
+fn work(provider: &str, id: &str, arguments: Value) -> RealtimeEvent {
+    tool(provider, id, "tell_teammate", arguments)
 }
 
 /// A2: work asked on a live call is the person's line in the main
@@ -499,11 +506,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         let call = start_call(&mut desk, &ada, &front).await;
         event(
             &events,
-            work(
-                "grok",
-                "idle",
-                json!({"words":"Never mind.","action":"stop"}),
-            ),
+            tool("grok", "idle", "stop", json!({"work":"main"})),
         )
         .await;
         assert!(
@@ -528,11 +531,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         .await;
         event(
             &events,
-            work(
-                "grok",
-                "stop",
-                json!({"words":"Never mind, drop it.","action":"stop"}),
-            ),
+            tool("grok", "stop", "stop", json!({"work":"main"})),
         )
         .await;
         let stopped = result(&mut asked, "stop").await;
@@ -719,11 +718,11 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             .collect();
         if delegates {
             assert_eq!(tools, [] as [&str; 0]);
-            assert!(instructions.contains("client delegation to invoke work_on_it"));
+            assert!(instructions.contains("client delegation to act"));
             assert!(!instructions.contains("never answer from memory"));
         } else {
             assert!(
-                tools.contains(&"work_on_it") && tools.contains(&"remain_silent"),
+                tools.contains(&"tell_teammate") && tools.contains(&"remain_silent"),
                 "{tools:?}"
             );
             assert!(!instructions.contains("client delegation"));
@@ -764,12 +763,12 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         provider
             .send(json!({"type":"heard","text":"Redo that."}))
             .unwrap();
-        let arguments = json!({"words":words,"action":"work"});
+        let arguments = json!({"words":words});
         provider
             .send(if delegates {
                 json!({"type":"delegation","id":"w1","text":arguments.to_string()})
             } else {
-                json!({"type":"tool_call","id":"w1","name":"work_on_it","arguments":arguments})
+                json!({"type":"tool_call","id":"w1","name":"tell_teammate","arguments":arguments})
             })
             .unwrap();
         let answer = sent(&mut wire, "result", |message| message["id"] == "w1").await;
@@ -812,7 +811,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             .send(if delegates {
                 json!({"type":"delegation","id":"w2","text":arguments.to_string()})
             } else {
-                json!({"type":"tool_call","id":"w2","name":"work_on_it","arguments":arguments})
+                json!({"type":"tool_call","id":"w2","name":"tell_teammate","arguments":arguments})
             })
             .unwrap();
         sent(&mut wire, "result", |message| message["id"] == "w2").await;

@@ -140,7 +140,6 @@ test("a pinned face that blinks has a steady dot, and one with no eyes-shut pict
 					entries={[row("a", { state: "thinking", shut: true }), { ...row("b", { state: "thinking" }), pin: 1 } as RosterEntry]}
 					selectedId={null}
 					seen={{}}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}

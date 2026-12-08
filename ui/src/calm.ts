@@ -127,16 +127,3 @@ export function useCalmAll(connections: readonly { key: string; up: boolean }[])
 	}, [soonest]);
 	return shown;
 }
-
-/**
- * The one line under the rail's keys about the window's own connection, by
- * a fixed order: a core that confirmed it is too old for this window, then a
- * desk away, then one reconnecting. One state, one string, until it moves.
- */
-export function connectionNotice(connection: Connection, calm: Calm, desk?: DeskState | null): string | null {
-	if (connection === "outdated") return "Needs a newer Hotline";
-	if (desk?.kind === "remote" && desk.state === "revoked") return "Unpaired";
-	if (calm === "away") return "Can't reach desk";
-	if (calm === "reconnecting") return "Reconnecting";
-	return null;
-}

@@ -58,29 +58,6 @@ test("a blip shorter than the grace shows nothing, longer reconnects, settled is
 	expect(observe("w", false, 3_000 + AWAY_MS + 1 + STAND_MS).calm).toBe("up");
 });
 
-test("the rail's one notice keeps a fixed order and one string per state", async () => {
-	const { connectionNotice } = await import("../src/calm");
-	// A core that said it is too old wins, whatever else.
-	for (const calm of ["up", "starting", "reconnecting", "away"] as const) expect(connectionNotice("outdated", calm)).toBe("Needs a newer Hotline");
-	// Up says nothing.
-	expect(connectionNotice("open", "up")).toBeNull();
-	// A remote desk's socket to the bridge stays open while the desk is away: the calm state, read
-	// with the desk's own (windowUp), says it.
-	expect(connectionNotice("open", "reconnecting")).toBe("Reconnecting");
-	expect(connectionNotice("open", "away")).toBe("Can't reach desk");
-	// A desk that no longer pairs with this computer says so at once, whatever the grace.
-	expect(connectionNotice("open", "up", { kind: "remote", state: "revoked" })).toBe("Unpaired");
-	expect(connectionNotice("outdated", "up", { kind: "remote", state: "revoked" })).toBe("Needs a newer Hotline");
-	// Down: nothing in the grace, then one word, then away. Connecting and closed read alike.
-	for (const raw of ["connecting", "closed"] as const) {
-		expect(connectionNotice(raw, "up")).toBeNull();
-		expect(connectionNotice(raw, "starting")).toBeNull();
-		expect(connectionNotice(raw, "reconnecting")).toBe("Reconnecting");
-		expect(connectionNotice(raw, "away")).toBe("Can't reach desk");
-	}
-	for (const words of ["Needs a newer Hotline", "Reconnecting", "Can't reach desk"]) expect(words.split(" ").length).toBeLessThanOrEqual(5);
-});
-
 const entry = (id: string) =>
 	({ persona: { id, name: id === "fig" ? "Fig" : id, goal: "" }, session: { personaId: id, state: "idle" }, waiting: false, drawing: false, latest: 1 }) as unknown as RosterEntry;
 
@@ -139,13 +116,12 @@ test("a linked desk's teammates stay their colour through flaps and the grace, a
 	];
 	replaceDesks(list("open"));
 	setActiveDesk(LOCAL_DESK);
-	const rail = (connection: "open" | "connecting") => (
+	const rail = () => (
 		<Rail
 			entries={[entry("clementine")]}
 			elsewhere={{ grizzly: [entry("fig")] }}
 			selectedId="clementine"
 			seen={{ clementine: 1 }}
-			connection={connection}
 			onSelect={() => {}}
 			onEdit={() => {}}
 			onDelete={() => {}}
@@ -161,38 +137,38 @@ test("a linked desk's teammates stay their colour through flaps and the grace, a
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
-	await act(async () => root.render(rail("open")));
+	await act(async () => root.render(rail()));
 	const calm = container.innerHTML;
 	const greyed = () => container.querySelectorAll("[data-offline]").length;
-	// The window's own desk and the linked one both flap inside the grace: nothing moves.
-	for (const [desk, own] of [["connecting", "connecting"], ["unreachable", "open"], ["open", "connecting"], ["unreachable", "connecting"], ["connecting", "connecting"]] as const) {
+	// The linked desk flaps inside the grace: nothing moves.
+	for (const desk of ["connecting", "unreachable", "open", "unreachable", "connecting"] as const) {
 		now += 1_000;
 		await act(async () => {
 			replaceDesks(list(desk));
-			root.render(rail(own));
+			root.render(rail());
 		});
 		expect(container.innerHTML).toBe(calm);
 	}
-	// Past the grace: the window's own desk says Reconnecting under the keys; the linked teammate keeps its colour.
+	// Past the grace: the linked teammate keeps its colour, and the rail has no line of its own.
 	now += 9_000;
 	await act(async () => {
 		replaceDesks(list("unreachable"));
-		root.render(rail("connecting"));
+		root.render(rail());
 	});
-	expect(container.querySelector('[role="status"]')?.textContent).toBe("Reconnecting");
+	expect(container.querySelector('[role="status"]')).toBeNull();
 	expect(greyed()).toBe(0);
-	// Away: grey, and the line says so, once.
+	// Away: grey, still no line.
 	now += 300_000;
 	await act(async () => {
 		replaceDesks(list("unreachable"));
-		root.render(rail("connecting"));
+		root.render(rail());
 	});
 	expect(greyed()).toBe(1);
-	expect(container.querySelector('[role="status"]')?.textContent).toBe("Can't reach desk");
+	expect(container.querySelector('[role="status"]')).toBeNull();
 	// Back: at once.
 	await act(async () => {
 		replaceDesks(list("open"));
-		root.render(rail("open"));
+		root.render(rail());
 	});
 	expect(container.innerHTML).toBe(calm);
 	await act(async () => root.unmount());
@@ -246,7 +222,7 @@ test("Settings › Desks keeps one word per desk through flaps, reconnects past 
 	await act(async () => root.unmount());
 });
 
-test("a remote desk on screen whose bridge socket stays open while the desk is away rings, then says so, then greys; unpaired says so at once", async () => {
+test("a remote desk on screen whose bridge socket stays open while the desk is away rings, then says so, then greys; unpaired says so at once; the pill is the one notice", async () => {
 	const { act } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { replaceDesks, setActiveDesk, useActiveDesk, LOCAL_DESK } = await import("../src/desks");
@@ -267,7 +243,7 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 		return (
 			<>
 				<NamePill entry={entry("fig")} title="Fig" line={conversationLine("open", entry("fig"), calm, unpaired)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={() => {}} />
-				<Rail entries={[entry("fig")]} selectedId="fig" seen={{ fig: 1 }} connection="open" onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} onPin={() => {}} onArrange={() => {}} onLead={() => {}} onNew={() => {}} settings={null} search={null} deskKey={null} />
+				<Rail entries={[entry("fig")]} selectedId="fig" seen={{ fig: 1 }} onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} onPin={() => {}} onArrange={() => {}} onLead={() => {}} onNew={() => {}} settings={null} search={null} deskKey={null} />
 			</>
 		);
 	}
@@ -286,13 +262,13 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 	now += 8_000;
 	await act(async () => replaceDesks(list("unreachable")));
 	expect(pill().dataset["reconnecting"]).toBe("true");
-	expect(notice()).toBe("Reconnecting");
+	expect(notice()).toBeNull();
 	expect(greyed()).toBe(0);
 	now += 300_000;
 	await act(async () => replaceDesks(list("unreachable")));
 	expect(pill().dataset["reconnecting"]).toBeUndefined();
 	expect(container.querySelector(".name-pill-line")?.textContent).toBe("Can't reach desk");
-	expect(notice()).toBe("Can't reach desk");
+	expect(notice()).toBeNull();
 	expect(greyed()).toBe(1);
 	// Back, at once.
 	await act(async () => replaceDesks(list("open")));
@@ -302,7 +278,7 @@ test("a remote desk on screen whose bridge socket stays open while the desk is a
 	await act(async () => replaceDesks(list("revoked")));
 	expect(container.querySelector(".name-pill-line")?.textContent).toBe("Unpaired");
 	expect(pill().dataset["reconnecting"]).toBeUndefined();
-	expect(notice()).toBe("Unpaired");
+	expect(notice()).toBeNull();
 	expect(greyed()).toBe(1);
 	await act(async () => root.unmount());
 });

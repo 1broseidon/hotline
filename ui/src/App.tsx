@@ -27,7 +27,6 @@ import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
 import { LeadPrompt } from "./components/LeadPrompt";
-import { DeskBand, PairAgain } from "./components/DeskBand";
 import { confirmRemove, listenToastClicks, platform, setBadge, watchWindowShape } from "./native";
 import { watchLooking } from "./looking";
 import { noticeRoster, setWindowTitle, toastTarget } from "./notify";
@@ -687,7 +686,6 @@ export function App() {
 				loaded={rosterLoaded}
 				selectedId={selectedId}
 				seen={seen}
-				connection={connection}
 				onSelect={select}
 				elsewhere={elsewhere}
 				onEdit={(id, deskId) => {
@@ -716,8 +714,6 @@ export function App() {
 			{!narrow && railShown && <RailEdge size={railSize} onSize={setRailSize} />}
 
 			<main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col gap-0">
-				<PairAgain.Provider value={() => togglePane("add-desk")}>
-				<DeskBand place="pane" />
 				{rosterLoaded && (
 					<LeadPrompt deskId={desk?.id ?? ""} roster={roster} deskCalling={deskCalling} onLead={(id) => void leadTeammate(id, true)} />
 				)}
@@ -869,7 +865,6 @@ export function App() {
 				</div>
 				</OpenFull.Provider>
 				</Speakers.Provider>
-				</PairAgain.Provider>
 			</main>
 			</div>
 			)}

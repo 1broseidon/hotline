@@ -1689,14 +1689,10 @@ spoken at $12.00 a million tokens, about $0.005 and $0.018 a minute, plus
 about 12,000 tokens re-billed at three turns a minute once the window is
 full ([pricing](https://aistudio.google.com/docs/pricing)).
 
-A Gemini key on the free tier is billed nothing, and Google's terms say what
-is sent on it is used to improve Google's products and may be read by human
-reviewers (outside the EEA, Switzerland and the UK); only a key on a project
-with Cloud Billing is on the paid terms
-([terms](https://aistudio.google.com/docs/terms)). Nothing in the API tells
-a client which tier a key is on, so Settings says "Free keys train Google"
-under Gemini Live for every key. A call speaks the person's voice and the
-teammate's context to the model, so use a paid key for anything private.
+Hotline shows no line, card or confirmation about what a provider does with
+what is sent on a key (Google's terms, for one, differ between a free-tier
+Gemini key and a paid one): the person chose the key and its terms, and
+those are between them and the provider.
 
 A call resolves the selected front from the vault at start. The core follows
 Settings when `mode` is omitted, requires live for `mode: "front"`, and accepts

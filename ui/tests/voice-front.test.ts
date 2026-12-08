@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CapabilityLiveModel } from "../src/generated/contract";
-import { CALL_WORDS, OFF, TURN_BY_TURN, callKind, callModelChoices, callModelId, callModelPick, callRows, frontOf, frontPatch, liveName, liveNote } from "../src/useFor";
+import { CALL_WORDS, OFF, TURN_BY_TURN, callKind, callModelChoices, callModelId, callModelPick, callRows, frontOf, frontPatch, liveName } from "../src/useFor";
 
 describe("the call model setting", () => {
 	test("is Grok Voice until another live model or Turn by turn is picked", () => {
@@ -14,17 +14,14 @@ describe("the call model setting", () => {
 		expect(frontOf({ front: { provider: "gemini", credential: "google", voices: { gemini: "Kore" } } })).toEqual({ provider: "gemini", credential: "google", voices: { gemini: "Kore" } });
 	});
 
-	test("Gemini Live is named, and its Model row says free keys train Google", () => {
+	test("Gemini Live is named", () => {
 		expect(liveName("gemini")).toBe("Gemini Live");
-		expect(liveNote("gemini")).toBe("Free keys train Google");
-		expect(liveNote("grok")).toBeUndefined();
 	});
 
 	test("a provider named after an object's own keys is no live model", () => {
 		for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
 			expect(frontOf({ front: { provider: name } }).provider).toBe(TURN_BY_TURN);
 			expect(liveName(name)).toBe(name);
-			expect(liveNote(name)).toBeUndefined();
 		}
 	});
 

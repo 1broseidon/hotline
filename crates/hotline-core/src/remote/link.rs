@@ -10,7 +10,8 @@
 //! permits its roster, its messages and nothing else.
 //!
 //! The channel is durable by being dialed again: a dial that fails waits
-//! with jittered backoff and tries again, for as long as the link exists.
+//! with jittered backoff and tries again, for as long as the link exists,
+//! every five minutes once the other desk has been away five (`backoff.rs`).
 //! Messages meanwhile wait in each desk's exchange queue. An authenticated
 //! refusal from the other desk means it ended the link, and this side ends
 //! it too.
@@ -324,7 +325,7 @@ impl Remote {
             let Ok(Agents { log, room, .. }) = remote.agents() else {
                 return;
             };
-            let mut tries = 0u32;
+            let mut backoff = super::backoff::Backoff::default();
             loop {
                 if !linked::record(log, &desk_id).is_some_and(|record| record.dials) {
                     return;
@@ -341,7 +342,7 @@ impl Remote {
                         // A channel that stood a while starts the backoff over;
                         // one closed at once is a desk refusing, and waits longer.
                         if opened.elapsed() > STEP_WITHIN {
-                            tries = 0;
+                            backoff.reset();
                         }
                     }
                     // Only the pinned desk can say this, and it says it when
@@ -370,12 +371,9 @@ impl Remote {
                         links.closed(&desk_id, None, Some(error.to_string()));
                     }
                 }
-                let wait = Duration::from_millis((500u64 << tries.min(6)).min(30_000));
-                tries = tries.saturating_add(1);
-                let jitter = 0.8 + (f64::from(Uuid::new_v4().as_bytes()[0]) / 255.0) * 0.4;
                 tokio::select! {
                     () = cancel.cancelled() => return,
-                    () = tokio::time::sleep(wait.mul_f64(jitter)) => {}
+                    () = tokio::time::sleep(backoff.failed()) => {}
                 }
             }
         });

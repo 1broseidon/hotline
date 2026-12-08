@@ -459,7 +459,7 @@ async fn a_reconnect_tells_the_desk_the_seat_hello_and_waits_for_its_answer_befo
         std::collections::BTreeMap::from([(9, json!({"id":9,"sub":{"roster":true}}).to_string())]);
     let (incoming, mut seen) = tokio::sync::mpsc::channel(8);
     let replay = tokio::spawn(async move {
-        client::replay(&mut client_side, Some(&hello), &subs, &incoming).await
+        client::replay(&mut client_side, Some(&hello), false, &subs, &incoming).await
     });
     let first = desk_side
         .next()

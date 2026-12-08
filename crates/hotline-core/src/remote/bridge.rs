@@ -346,7 +346,10 @@ async fn serve(
         tokio::select! {
             changed = remote.state.changed() => {
                 if changed.is_err() { break; }
-                state.send_replace(*remote.state.borrow_and_update());
+                // Said to the shell only when it moved: each saying is a new
+                // list for the window, and its Desks rows drawn again.
+                let now = *remote.state.borrow_and_update();
+                state.send_if_modified(|shown| std::mem::replace(shown, now) != now);
             }
             changed = remote.discovery.changed() => {
                 if changed.is_err() { break; }
@@ -367,7 +370,8 @@ async fn serve(
     }
     // The incoming queue and state watch can close together on revocation.
     // Publish the terminal state even if select! observed the queue first.
-    state.send_replace(*remote.state.borrow());
+    let last = *remote.state.borrow();
+    state.send_if_modified(|shown| std::mem::replace(shown, last) != last);
     // The state and queue can close before the watch is selected. Its final
     // authenticated snapshot remains safe; the shared stamp rejects stale ones.
     if let Some(discovery) = remote.discovery.borrow().as_ref() {

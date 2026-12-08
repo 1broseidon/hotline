@@ -1527,7 +1527,8 @@ A link trusts the other desk's own Noise key, not a device key, and its
 channel is answered under the link seat: a linked desk publishes its
 teammates and delivers messages, and every other command and subscription
 is refused before it runs. The desk that made the link dials the other's
-`/v2/link`, directly or through its relay, and redials until the link ends;
+`/v2/link`, directly or through its relay, and redials until the link ends
+(quickly at first, every five minutes once the other desk has been away five);
 the channel then carries both directions, so a laptop behind NAT is never
 dialled.
 

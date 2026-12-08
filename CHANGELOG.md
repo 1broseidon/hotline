@@ -10,6 +10,14 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- A desk that can't be reached is no longer dialled a few times a second.
+  The window took the bridge's "unreachable" answer to its hello for a core
+  too old to talk to, closed the socket and opened another a quarter of a
+  second later, and every new socket started the desk's redial from the
+  start. The hello now waits for the desk, and the redial (a paired desk's
+  and a linked desk's alike) goes from half a second up to thirty, then every
+  five minutes once the desk has been away five, never giving up: one that
+  comes back reconnects by itself.
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began

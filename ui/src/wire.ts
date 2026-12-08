@@ -508,7 +508,6 @@ export class Wire {
 		this.socket = socket;
 
 		socket.onopen = () => {
-			this.failures = 0;
 			this.said = null;
 			this.told = null;
 			this.granted = [];
@@ -517,6 +516,11 @@ export class Wire {
 			// so it is made, and answered, before anything subscribes.
 			const ready = () => {
 				if (this.socket !== socket) return;
+				// A socket counts as a connection once the desk has answered its hello. Opening is
+				// not enough: the shell's bridge to a remote desk always opens, and a window that
+				// started over at the first wait each time it did dialled a desk that was gone a few
+				// times a second (owner, 2026-12-08).
+				this.failures = 0;
 				this.outdated = false;
 				// A subscription belongs to the window, not to the socket that
 				// happened to carry it: everything still on screen is asked for

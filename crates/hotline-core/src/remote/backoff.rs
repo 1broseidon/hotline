@@ -1,0 +1,151 @@
+//! How long a desk that could not be reached waits before it is dialled
+//! again: a paired desk's owner session (`client.rs`) and a linked desk's
+//! channel (`link.rs`) both keep to it.
+//!
+//! The first tries come quickly, half a second and then twice as long each
+//! time, up to thirty seconds, so a desk that only restarted is back at
+//! once. A desk still away after five minutes is likely gone for a while (a
+//! server switched off, a tunnel closed): it is dialled every five minutes
+//! from then on, never given up on, so one that comes back reconnects by
+//! itself. Each wait is jittered by a fifth either way, so desks and windows
+//! that lost the same server do not all dial it at the same moment. A dial
+//! that opens starts the schedule over.
+use std::time::Duration;
+// Tokio's clock, so a test can pause it and walk the schedule at once.
+use tokio::time::Instant;
+
+/// The first wait after a failed dial.
+pub(super) const FIRST: Duration = Duration::from_millis(500);
+/// The longest wait while the desk has been away only a little while.
+pub(super) const FAST_MOST: Duration = Duration::from_secs(30);
+/// How long a desk fails continuously before it is dialled slowly.
+pub(super) const SETTLE_AFTER: Duration = Duration::from_mins(5);
+/// The wait once it has settled.
+pub(super) const SLOW: Duration = Duration::from_mins(5);
+
+/// One desk's schedule of dials, from its first failure until a dial opens.
+#[derive(Debug, Default)]
+pub(super) struct Backoff {
+    tries: u32,
+    failing_since: Option<Instant>,
+}
+
+impl Backoff {
+    /// A dial failed now: how long to wait before the next, at a random
+    /// point of the jitter.
+    pub(super) fn failed(&mut self) -> Duration {
+        let roll = f64::from(uuid::Uuid::new_v4().as_bytes()[0]) / 255.0;
+        self.failed_at(Instant::now(), roll)
+    }
+
+    /// A dial failed at `now`: how long to wait before the next, `roll`
+    /// (0 to 1) placing it in the jitter, a fifth either side of the plan.
+    pub(super) fn failed_at(&mut self, now: Instant, roll: f64) -> Duration {
+        let since = *self.failing_since.get_or_insert(now);
+        let planned = if now.saturating_duration_since(since) >= SETTLE_AFTER {
+            SLOW
+        } else {
+            FIRST
+                .saturating_mul(1u32 << self.tries.min(10))
+                .min(FAST_MOST)
+        };
+        self.tries = self.tries.saturating_add(1);
+        planned.mul_f64(0.8 + 0.4 * roll.clamp(0.0, 1.0))
+    }
+
+    /// Whether the desk has been away long enough to be dialled slowly.
+    #[cfg(test)]
+    fn settled(&self, now: Instant) -> bool {
+        self.failing_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= SETTLE_AFTER)
+    }
+
+    /// A dial opened: the next failure starts the schedule over.
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Walks the schedule on a paused clock, failing at once each time:
+    /// every wait, and the clock when it was planned.
+    fn walk(
+        backoff: &mut Backoff,
+        start: Instant,
+        roll: f64,
+        for_: Duration,
+    ) -> Vec<(Duration, Duration)> {
+        let mut now = start;
+        let mut waits = Vec::new();
+        while now.saturating_duration_since(start) < for_ {
+            let wait = backoff.failed_at(now, roll);
+            waits.push((now.saturating_duration_since(start), wait));
+            now += wait;
+        }
+        waits
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quick_at_first_then_every_thirty_seconds_then_every_five_minutes_after_five_minutes_away()
+     {
+        let start = Instant::now();
+        let mut backoff = Backoff::default();
+        let waits = walk(&mut backoff, start, 0.5, Duration::from_hours(1));
+        let secs: Vec<f64> = waits.iter().map(|(_, wait)| wait.as_secs_f64()).collect();
+        // Doubling from half a second to thirty.
+        assert_eq!(&secs[..8], &[0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]);
+        // Thirty seconds apart until the desk has been away five minutes...
+        let fast: Vec<_> = waits.iter().filter(|(at, _)| *at < SETTLE_AFTER).collect();
+        assert!(fast.iter().all(|(_, wait)| *wait <= FAST_MOST));
+        assert_eq!(fast.len(), 15, "{waits:?}");
+        // ...then five minutes apart, for as long as it stays away.
+        let slow: Vec<_> = waits.iter().filter(|(at, _)| *at >= SETTLE_AFTER).collect();
+        assert!(slow.iter().all(|(_, wait)| *wait == SLOW), "{slow:?}");
+        // An hour away is 26 dials, not the 120 of a dial every thirty seconds.
+        assert_eq!(waits.len(), 26);
+        assert!(backoff.settled(start + Duration::from_hours(1)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_wait_is_jittered_a_fifth_either_way_and_never_stops() {
+        let start = Instant::now();
+        for roll in [0.0, 0.25, 1.0] {
+            let mut backoff = Backoff::default();
+            let waits = walk(&mut backoff, start, roll, Duration::from_hours(24));
+            let (first, last) = (waits[0].1, waits.last().unwrap().1);
+            assert_eq!(first, FIRST.mul_f64(0.8 + 0.4 * roll));
+            assert_eq!(last, SLOW.mul_f64(0.8 + 0.4 * roll));
+            // Never more than six minutes between two dials, a day on.
+            assert!(
+                waits
+                    .iter()
+                    .all(|(_, wait)| *wait <= Duration::from_mins(6))
+            );
+        }
+        // A roll from outside the range stays inside the jitter.
+        assert_eq!(Backoff::default().failed_at(start, 7.0), FIRST.mul_f64(1.2));
+        // The real roll lands between the two ends.
+        let wait = Backoff::default().failed();
+        assert!(
+            wait >= FIRST.mul_f64(0.8) && wait <= FIRST.mul_f64(1.2),
+            "{wait:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dial_that_opens_starts_it_over() {
+        let start = Instant::now();
+        let mut backoff = Backoff::default();
+        walk(&mut backoff, start, 0.5, Duration::from_mins(20));
+        let now = start + Duration::from_mins(20);
+        assert!(backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), SLOW);
+        backoff.reset();
+        assert!(!backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), FIRST);
+        assert_eq!(backoff.failed_at(now + FIRST, 0.5), FIRST * 2);
+    }
+}

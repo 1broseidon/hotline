@@ -621,7 +621,6 @@ export function App() {
 			roster={roster}
 			onOpenTeammate={(personaId) => select(personaId, call.deskId ?? undefined)}
 			bare={conversationShown && call.target?.personaId === selected?.persona.id}
-			alone={!conversationShown}
 		/>
 	);
 	const deskCallKey = (className?: string) => (

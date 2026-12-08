@@ -5502,7 +5502,7 @@
 		}
 	}
 	/* On a call the key stays where it rests, on the band's line: the call's
-	 * card hangs under the band (ConversationBand), never over the key. */
+	 * line hangs under the band (ConversationBand), never over the key. */
 	/* Open, its lines fold into an X: the first and last turn to meet on the
 	 * middle one, which fades, and the last grows to the first's length.
 	 * The count folds away, gap and all, and the amber mark fades, the menu
@@ -6767,14 +6767,14 @@
 }
 /* The conversation's first line starts under the floating band, and what
  * scrolls past thins out under its keys rather than at a hard edge. */
-.conversation:not(:has(.call-head)) .tape-column {
+.conversation:not(:has(.call-strip)) .tape-column {
 	padding-top: 64px;
 }
 /* Solid under the band's 40px line, so nothing reads under the pill and the
  * keys, then fading to nothing over the next 24px: what scrolls goes under
  * the band rather than touching it. The pane's own colour, under the
  * teammate's light, which lies over it (.conversation[data-glow]::before). */
-.conversation:not(:has(.call-head)) .scroller::before {
+.conversation:not(:has(.call-strip)) .scroller::before {
 	height: 64px;
 	margin-bottom: -64px;
 	background: linear-gradient(to bottom, var(--canvas) 0, var(--canvas) 40px, transparent);
@@ -6850,66 +6850,258 @@
 		font-size: var(--text-sm);
 		color: var(--ink-2);
 	}
-	/* The call strip (Call.tsx CallBar). Under a conversation's band it is a
-	 * card (`.call-head`) hanging 5px in from the pane, under the band's line
-	 * and the menu's key on it, raised a step off the canvas with a soft
-	 * shadow beneath, lifting out from under the band as a call starts and
-	 * fading when one ends. Inside, one margin holds all round: 10px from the
-	 * card's edge to the face on the left, to the call's keys on the right,
-	 * and under the call's row. Atop a pane with no band it is a card of its
-	 * own with the same margin. */
-	.call-head {
+	/* The call's line (Call.tsx CallBar, owner 2026-12-08): one 40px line
+	 * under the conversation's band, a hairline under it, no box and no
+	 * shadow, a layer on the chat rather than a card over it. Its words stand
+	 * on the conversation's text edge, as "From the call" does (the column:
+	 * 46rem, 24px in), its mark hung in the gutter 14px left of them, as
+	 * Settings hangs its glyphs, and its keys end on the column's right edge.
+	 * What was said opens under the line and pushes the conversation down. */
+	.call-strip {
 		position: relative;
 		z-index: 1;
-		display: flex;
 		flex-shrink: 0;
-		flex-direction: column;
-		/* Under the band's line, which keeps the menu's key (ConversationBand). */
-		margin: 0 5px;
-		border-radius: calc(var(--radius-pane) - 5px);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line),
-			0 14px 28px -18px oklch(0% 0 0 / 0.6);
-		animation: call-head-lift var(--dur-open) var(--ease-out) both;
-		transition: opacity var(--dur-open) var(--ease-out);
+		border-bottom: var(--hairline) solid var(--line);
+		animation: call-strip-open var(--dur-open) var(--ease-out) both;
 	}
-	/* As the strip folds away the card fades with it. */
-	.call-head:has(> .call-bar[data-folding]) {
-		opacity: 0;
+	.call-strip[data-folding] {
+		overflow: hidden;
+		animation: call-strip-fold var(--dur-open) var(--ease-out) both;
 	}
-	@keyframes call-head-lift {
+	@keyframes call-strip-open {
 		from {
-			margin: 0;
-			border-radius: 0;
-			background: var(--canvas);
-			box-shadow: none;
+			opacity: 0;
 		}
 	}
-	.call-head > .band .band-row {
-		padding: 0 10px;
+	@keyframes call-strip-fold {
+		to {
+			opacity: 0;
+		}
 	}
-	.band-row {
-		transition: padding var(--dur-open) var(--ease-out);
-	}
-	.call-bar {
-		--level: 0;
+	.call-strip-row {
+		position: relative;
 		display: flex;
-		height: 46px;
-		flex-shrink: 0;
+		width: 100%;
+		max-width: 46rem;
+		height: 40px;
 		align-items: center;
+		gap: 10px;
+		margin: 0 auto;
+		padding: 0 24px;
+	}
+	/* Narrow, the gaps give 2px each before a waiting name gives way (callStrip.ts). */
+	.call-strip-row[data-tight] {
 		gap: 8px;
-		padding: 0 10px 10px;
+	}
+	/* The call's mark, in Settings' glyph grammar (settings.css .set-glyph) at
+	 * 6px: live is the accent, held a ring, ended on trouble a red cross.
+	 * What is under way breathes, as a running thread's mark does. */
+	.call-glyph {
+		position: absolute;
+		top: calc(50% - 3px);
+		left: calc(24px - 14px - 3px);
+		box-sizing: border-box;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
+	}
+	.call-glyph[data-state="off"] {
+		border: 1.5px solid var(--ink-3);
+		background: transparent;
+	}
+	.call-glyph[data-state="broken"] {
+		border-radius: 0;
+		background: transparent;
+	}
+	.call-glyph[data-state="broken"]::before,
+	.call-glyph[data-state="broken"]::after {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: -1px;
+		width: 8px;
+		height: 1.5px;
+		border-radius: 1px;
+		background: var(--danger);
+		transform: translateY(-50%) rotate(45deg);
+	}
+	.call-glyph[data-state="broken"]::after {
+		transform: translateY(-50%) rotate(-45deg);
+	}
+	.call-glyph[data-breath] {
+		animation: beat var(--dur-breath) steps(6, jump-none) infinite;
+	}
+	/* What the call is doing, then Working and its clock, parted by small
+	 * dots: the state in ink, Working and the clock a step and two down, the
+	 * dots quieter still, so the line reads in one glance. */
+	.call-bar-status {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 7px;
 		overflow: hidden;
-		animation: call-bar-open var(--dur-open) var(--ease-out) both;
+	}
+	.call-strip .call-bar-status {
+		flex: none;
+		overflow: visible;
+		white-space: nowrap;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+	}
+	.call-bar-dot {
+		width: 3px;
+		height: 3px;
+		flex-shrink: 0;
+		border-radius: 50%;
+		background: var(--ink-4);
+	}
+	.call-strip .call-bar-dot {
+		background: color-mix(in oklch, var(--ink) 47%, transparent);
+	}
+	.call-bar-clock {
+		color: var(--ink-3);
+		font-variant-numeric: tabular-nums;
+	}
+	.call-strip .call-bar-clock {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		letter-spacing: 0.02em;
+		color: color-mix(in oklch, var(--ink) 72%, transparent);
+	}
+	.call-strip-working {
+		color: color-mix(in oklch, var(--ink) 79%, transparent);
+	}
+	.call-strip-word {
+		font-weight: 500;
+		color: var(--ink);
+	}
+	.call-strip-word[aria-disabled="true"] {
+		cursor: default;
+	}
+	.call-bar-name {
+		color: var(--ink);
+		font-weight: 500;
+		transition: color var(--dur-press) var(--ease-out);
+	}
+	button.call-bar-name:hover {
+		color: var(--accent-ink);
+	}
+	/* The voice on the line, after the clock. */
+	.call-voice {
+		display: block;
+		flex: none;
+		width: 64px;
+		height: 11px;
+	}
+	.call-voice path {
+		fill: none;
+		stroke: var(--accent);
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.call-voice[data-still] path {
+		stroke: var(--ink-4);
+	}
+	/* On the right, in one group that never moves the keys: whoever needs
+	 * you, Cut in while the teammate speaks, then the call's keys. */
+	.call-strip-right {
+		display: flex;
+		min-width: 0;
+		flex: none;
+		align-items: center;
+		gap: inherit;
+		margin-left: auto;
+	}
+	.call-strip-row[data-squeeze] .call-strip-right {
+		flex: 0 1 auto;
+	}
+	.call-keys {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+	}
+	/* Someone waiting on the person, and Cut in: pills of the keys' quiet
+	 * surface, 32 tall. A waiting one carries an amber dot and its words in
+	 * the warning ink; the name gives way first, "needs you" never does. */
+	.call-needs,
+	.call-cut {
+		display: inline-flex;
+		height: 32px;
+		flex: none;
+		align-items: center;
+		border-radius: 16px;
+		background: var(--raised);
+		box-shadow: var(--top-light);
+		font-size: var(--text-md);
+		font-weight: 500;
+		white-space: nowrap;
+		transition: background-color var(--dur-press) var(--ease-out);
+	}
+	.call-needs:hover,
+	.call-cut:hover {
+		background: var(--pop);
+	}
+	.call-needs {
+		min-width: 0;
+		padding: 0 12px 0 11px;
+		color: var(--warn-ink);
+	}
+	.call-strip-row[data-squeeze] .call-needs {
+		flex: 0 1 auto;
+	}
+	.call-needs::before {
+		content: "";
+		width: 6px;
+		height: 6px;
+		flex: none;
+		margin-right: 7px;
+		border-radius: 50%;
+		background: var(--warn);
+	}
+	.call-needs-who {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.call-needs-words {
+		flex: none;
+		padding-left: 0.28em;
+	}
+	.call-cut {
+		padding: 0 14px;
+		color: var(--ink);
+	}
+	/* What was said, under the line, on the conversation's edges, under a
+	 * quiet label set as "From the call" is (.said-name). */
+	.call-said {
+		max-width: 46rem;
+		margin: 0 auto;
+		padding: 0 24px 12px;
+		animation: call-transcript-open var(--dur-open) var(--ease-out) both;
+	}
+	.call-said-label {
+		margin: 2px 0 6px;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		color: var(--ink-3);
+	}
+	.call-said > .call-transcript {
+		max-height: 200px;
+		padding: 0;
+		border-top: none;
+		animation: none;
 	}
 	.call-live-failure {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		padding: 0 10px 10px;
+		max-width: 46rem;
+		margin: 0 auto;
+		padding: 0 24px 10px;
 		font-size: 13px;
 	}
 	.call-live-failure p {
@@ -6923,141 +7115,9 @@
 	.desk-call .call-live-failure {
 		padding: 0;
 	}
-	.call-bar[data-bare] {
-		padding-left: 38px;
-	}
-	/* On a call to someone else the card is the strip alone, under the band
-	 * that names this conversation: the same margin over its row as under it. */
-	.call-head:not([data-face]) > .call-bar {
-		height: 56px;
-		padding-top: 10px;
-	}
-	.call-bar-alone {
-		height: 52px;
-		margin-bottom: 8px;
-		padding-bottom: 0;
-		border-radius: var(--radius-pane);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
-	}
-	.call-bar[data-folding] {
-		animation: call-bar-fold var(--dur-open) var(--ease-out) both;
-	}
-	.call-bar[data-phase="ended"]:not([data-folding]) {
-		overflow: visible;
-	}
-	@keyframes call-bar-open {
-		from {
-			height: 0;
-			padding-bottom: 0;
-			opacity: 0;
-		}
-	}
-	@keyframes call-bar-fold {
-		to {
-			height: 0;
-			padding-top: 0;
-			padding-bottom: 0;
-			opacity: 0;
-		}
-	}
-	/* What the call is doing, then its clock: the band's type a step down,
-	 * parted by small dots rather than the instrument face's middots. */
-	.call-bar-status {
-		display: flex;
-		min-width: 0;
-		align-items: center;
-		gap: 7px;
-		overflow: hidden;
-	}
-	.call-bar-status:has(.call-trouble) {
-		overflow: visible;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-2);
-	}
-	.call-bar-dot {
-		width: 3px;
-		height: 3px;
-		flex-shrink: 0;
-		border-radius: 50%;
-		background: var(--ink-4);
-	}
-	.call-bar-clock {
-		color: var(--ink-3);
-		font-variant-numeric: tabular-nums;
-	}
-	.call-bar[data-phase="hearing"] .call-bar-status > [aria-live],
-	.call-bar[data-phase="speaking"] .call-bar-status > [aria-live] {
-		color: var(--ink);
-	}
-	/* On a call to the teammate whose conversation this is, the card leads
-	 * with its face at the card's full height less the margin (10 + 56 + 10:
-	 * a 36px name row over a 40px row for the call's keys), the name with the
-	 * call's status beside it to its right, the keys under them. The face
-	 * rings green while the line is live and swells with `--level`; dim while
-	 * held or ending. */
-	.call-head[data-face] {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		grid-template-rows: 36px auto;
-	}
-	.call-head[data-face] > .band {
-		grid-column: 2;
-		height: 36px;
-	}
-	.call-head[data-face] > .band .band-row {
-		padding-left: 12px;
-	}
-	.call-head[data-face] > .call-bar {
-		grid-column: 2;
-		height: 40px;
-		padding: 0 10px 8px 12px;
-	}
-	.call-face {
-		--level: 0;
-		grid-row: 1 / span 2;
-		align-self: center;
-		display: grid;
-		place-items: center;
-		margin: 10px 0 10px 10px;
-		border-radius: 50%;
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 calc(2px + var(--level) * 6px) color-mix(in oklch, var(--accent) 28%, transparent);
-		animation: call-face-grow var(--dur-open) var(--ease-out) both;
-	}
-	.call-face[data-phase="connecting"] {
-		animation:
-			call-face-grow var(--dur-open) var(--ease-out) both,
-			call-breathe 1200ms var(--ease-out) infinite;
-	}
-	.call-face[data-phase="held"],
-	.call-face[data-phase="ended"] {
-		box-shadow: 0 0 0 2px var(--ink-4);
-	}
-	.call-head:has(> .call-bar[data-folding]) > .call-face {
-		animation: call-face-shrink var(--dur-open) var(--ease-out) both;
-	}
-	@keyframes call-face-grow {
-		from {
-			opacity: 0;
-			transform: scale(0.36);
-		}
-	}
-	@keyframes call-face-shrink {
-		to {
-			opacity: 0;
-			transform: scale(0.36);
-		}
-	}
-	/* What was said on the call, opened under the card's rows from its
-	 * transcript key: the card grows down to hold it, across its whole width,
-	 * and scrolls on its own. Your words sit right in a quiet fill, what was
-	 * said back sits left in plain type, as the conversation does. */
+	/* What was said on the call: your words sit right in a quiet fill, what
+	 * was said back sits left in plain type, as the conversation does. It
+	 * scrolls on its own. */
 	.call-transcript {
 		display: flex;
 		max-height: 240px;
@@ -7071,21 +7131,6 @@
 		line-height: var(--text-sm--line-height);
 		border-top: var(--hairline) solid var(--line);
 		animation: call-transcript-open var(--dur-open) var(--ease-out) both;
-	}
-	.call-head[data-face] > .call-transcript {
-		grid-column: 1 / -1;
-	}
-	.call-head:has(> .call-bar[data-folding]) > .call-transcript {
-		display: none;
-	}
-	.call-transcript-alone {
-		margin-bottom: 8px;
-		border-top: none;
-		border-radius: var(--radius-pane);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line);
 	}
 	@keyframes call-transcript-open {
 		from {
@@ -7110,117 +7155,10 @@
 		align-self: center;
 		color: var(--ink-3);
 	}
-	/* The voice on the line, centred along the bottom of the call card (of
-	 * the strip, when it stands alone), on the keys' row. */
-	.call-voice {
-		position: absolute;
-		bottom: 14px;
-		left: 50%;
-		width: 120px;
-		height: 20px;
-		transform: translateX(-50%);
-		pointer-events: none;
-	}
-	.call-voice path {
-		fill: none;
-		stroke: var(--accent);
-		stroke-width: 2;
-		stroke-linecap: round;
-	}
-	.call-voice[data-still] path {
-		stroke: var(--ink-4);
-	}
-	/* On the call's row, measured from the card's top, so a transcript
-	 * opened under it does not carry the bars down with it. */
-	.call-head .call-voice {
-		top: 18px;
-		bottom: auto;
-	}
-	.call-head[data-face] .call-voice {
-		top: 52px;
-	}
-	/* The bars stand at the card's middle, which in a narrow card is under
-	 * its keys (three of 36px, 8px apart, 10px in: 134px from the right).
-	 * There they stand in the middle of what the keys, and the face where
-	 * there is one, leave, and are no wider than it. */
-	.call-head {
-		container: call-head / inline-size;
-	}
-	@container call-head (max-width: 430px) {
-		.call-voice {
-			left: calc((100% - 142px) / 2);
-			width: min(120px, calc(100% - 142px - 24px));
-		}
-		.call-head[data-face] .call-voice {
-			left: calc(86px + (100% - 86px - 142px) / 2);
-			width: min(120px, calc(100% - 86px - 142px - 16px));
-		}
-	}
-	/* Where what is left is too little to read as a voice (under about
-	 * 48px), there are no bars: the face's ring still swells with it. */
-	@container call-head (max-width: 292px) {
-		.call-head[data-face] .call-voice {
-			display: none;
-		}
-	}
-	@container call-head (max-width: 214px) {
-		.call-voice {
-			display: none;
-		}
-	}
-	.call-bar-alone {
-		position: relative;
-	}
-	.call-bar-alone .call-voice {
-		bottom: 16px;
-	}
-	/* Beside the name, the status sits on its line in the band's quieter type.
-	.band-row > .call-bar-status {
-		margin-left: 2px;
-	}
-	.call-bar-mark {
-		display: grid;
-		flex-shrink: 0;
-		place-items: center;
-		border-radius: 50%;
-		box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 calc(1.5px + var(--level) * 4px) color-mix(in oklch, var(--accent) 30%, transparent);
-	}
-	.call-bar[data-phase="connecting"] .call-bar-mark {
-		animation: call-breathe 1200ms var(--ease-out) infinite;
-	}
-	.call-bar[data-phase="held"] .call-bar-mark,
-	.call-bar[data-phase="ended"] .call-bar-mark {
-		box-shadow: 0 0 0 1.5px var(--ink-4);
-		opacity: 0.7;
-	}
-	.call-bar-mark[aria-disabled="false"] {
-		cursor: pointer;
-	}
-	.call-bar-name {
-		color: var(--ink);
-		font-weight: 600;
-		transition: color var(--dur-press) var(--ease-out);
-	}
-	.call-bar-name:hover {
-		color: var(--accent-ink);
-	}
 	@keyframes call-breathe {
 		50% {
 			opacity: 0.6;
 		}
-	}
-	.call-card {
-		display: flex;
-		flex-shrink: 0;
-		align-items: center;
-		padding: 2px 10px;
-		border-radius: var(--radius-control);
-		background: var(--raised);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--accent);
-		font-size: var(--text-sm);
-		text-align: left;
 	}
 	/* A call's trouble in two or three words, its info key opening the whole
 	 * sentence on the menus' surface beside it. */
@@ -7233,6 +7171,13 @@
 		color: var(--ink-2);
 		font-size: var(--text-sm);
 		white-space: nowrap;
+	}
+	/* Ended on trouble, its words lead the line where the call's state stood. */
+	.call-strip .call-trouble {
+		flex: none;
+		color: var(--ink);
+		font-size: var(--text-md);
+		font-weight: 500;
 	}
 	.call-trouble-info {
 		display: grid;
@@ -7265,34 +7210,65 @@
 		color: var(--ink-2);
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
+		font-weight: 400;
 		white-space: normal;
 	}
-	/* On the raised card the call's keys are filled a step lighter, with no
-	 * outline: hold in the pop fill, hang-up in red. */
-	.call-bar .call-button,
+	/* The call's keys: 32px rounds. On the line, What was said and Hold on
+	 * the quiet raised surface, no edge; pressed (what was said open, on
+	 * hold) a step brighter with the glyph in the accent, as a quiet select's
+	 * chosen row is. Hang up red, Call again the accent. */
+	.call-strip .call-button,
 	.desk-call .call-button {
 		width: 32px;
 		height: 32px;
+	}
+	.call-strip .call-button {
+		box-shadow: var(--top-light);
+	}
+	.call-strip .call-button:hover:not(:disabled) {
+		background: var(--pop);
+		color: var(--ink);
+	}
+	.call-strip .call-button[aria-pressed="true"] {
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 32px var(--fill-active);
+		color: var(--accent);
+	}
+	.call-strip .call-button-end,
+	.call-strip .call-button-end:hover:not(:disabled) {
+		background: var(--hang-up);
+		box-shadow: none;
+		color: white;
+	}
+	.call-strip .call-button-start,
+	.call-strip .call-button-start:hover:not(:disabled) {
+		background: var(--accent);
+		box-shadow: none;
+		color: var(--on-accent);
+	}
+	.call-strip .call-button-plain,
+	.call-strip .call-button-plain:hover:not(:disabled) {
+		background: none;
+		box-shadow: none;
+	}
+	.desk-call .call-button {
 		background: var(--pop);
 		box-shadow: var(--top-light);
 	}
-	.call-bar .call-button:hover:not(:disabled),
 	.desk-call .call-button:hover:not(:disabled) {
 		filter: brightness(1.15);
 	}
-	.call-bar .call-button-end,
-	.call-bar .call-button-end:hover:not(:disabled),
 	.desk-call .call-button-end,
 	.desk-call .call-button-end:hover:not(:disabled) {
 		background: var(--hang-up);
 	}
-	.call-bar .call-button-start,
-	.call-bar .call-button-start:hover:not(:disabled),
 	.desk-call .call-button-start,
 	.desk-call .call-button-start:hover:not(:disabled) {
 		background: var(--accent);
 	}
-	.call-button[aria-pressed="true"] {
+	.desk-call .call-button[aria-pressed="true"] {
 		color: var(--ink);
 		background: var(--fill-active);
 	}
@@ -7377,10 +7353,8 @@
 		font-weight: 600;
 	}
 	.desk-call .call-voice {
-		position: static;
 		width: 72px;
 		height: 20px;
-		transform: none;
 	}
 	.desk-call-keys {
 		display: flex;
@@ -7436,15 +7410,12 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.desk-call-mark,
-		.call-bar-mark,
-		.call-face,
-		.call-face[data-phase],
-		.call-head {
+		.call-glyph[data-breath] {
 			animation: none;
 			transition: none;
 		}
-		/* Still folds, at once, so the strip still closes when it ends. */
-		.call-bar,
+		/* Still folds, at once, so the line still closes when it ends. */
+		.call-strip,
 		.desk-call {
 			animation-duration: 1ms;
 		}

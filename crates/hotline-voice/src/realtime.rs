@@ -46,9 +46,11 @@
 //! with tools and delegating: a new provider passes that test.
 
 mod diagnostics;
+pub mod gemini;
 pub mod live;
 pub mod socket;
 
+pub use gemini::GeminiLive;
 pub use live::GptLive;
 pub use socket::RealtimeSocket;
 

@@ -227,14 +227,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ci-server-browser
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The cache lacks the speech engine's unpacked library; see above.
-      - name: Unpack the speech engine again
-        run: rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys-* target/*/*/build/sherpa-onnx-sys* target/*/*/.fingerprint/sherpa-onnx-sys-*
+      # No cache: it is not the longest job, and its 1.3 GB kept the repository
+      # past the 10 GB GitHub allows.
 
       # The server build's libraries, WebKitGTK's headers, and the packages
       # `install --server --browser` puts on a server.

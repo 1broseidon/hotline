@@ -244,6 +244,9 @@ A change to `Cargo.lock` saves every cache again under a new name and leaves the
 old ones, so after main's Verify the `prune-caches` job (`scripts/prune_caches.py`)
 deletes all but the newest cache of each job and system on main, so a new
 Rust stable retires the old toolchain's caches as well.
+The server browser keeps no cache (it is not the longest job). What is left is
+Windows 2.1 GB, Linux 1.7, macOS 1.3 and the four release builds 4.3, about
+9.4 GB.
 
 
 **Maintenance** can be dispatched for a shell probe, to warm main's four

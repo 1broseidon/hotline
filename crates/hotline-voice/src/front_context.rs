@@ -173,7 +173,7 @@ fn teammate_line(event: &Value, text: &str, tools: Vec<(String, usize)>) -> Chat
     ChatLine {
         speaker: Some(Speaker::Teammate),
         on_call: false,
-        from: posted_from(event),
+        from: posted_by(event),
         text: crate::spoken::versions(text).written,
         files: files(event),
         tools,
@@ -191,9 +191,25 @@ fn files(event: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The newest posts to the main chat from the call's own `thread`, newest
+/// first, at most eight, each scrubbed and clipped: read from the chapter
+/// the front reads, `slice`, so a call that has posted less than eight times
+/// does not walk the whole tape on every change to it.
+fn posted_from(slice: &[Value], thread: &hotline_contract::ThreadId) -> Vec<String> {
+    let kind = serde_json::json!(thread.kind);
+    slice
+        .iter()
+        .rev()
+        .filter(|event| event["from"]["thread"] == thread.key && event["from"]["kind"] == kind)
+        .filter_map(|event| event["text"].as_str())
+        .take(8)
+        .map(|post| clip(&scrub(post), 600))
+        .collect()
+}
+
 /// Where a teammate line was posted from, when it was not its main
 /// conversation's own turn.
-fn posted_from(event: &Value) -> Option<&'static str> {
+fn posted_by(event: &Value) -> Option<&'static str> {
     Some(match event["from"]["kind"].as_str()? {
         "call" => "a call",
         "side" => "a work thread",
@@ -228,18 +244,7 @@ impl Calls {
             self.log.read(&StreamId::Tape(target.clone()), |tape| {
                 let (slice, handoff) = chapter(tape);
                 let chat = main_chat_newest(handoff, chat_lines_newest(slice));
-                let posts = thread.as_ref().map(|thread| {
-                    let kind = serde_json::json!(thread.kind);
-                    tape.iter()
-                        .rev()
-                        .filter(|event| {
-                            event["from"]["thread"] == thread.key && event["from"]["kind"] == kind
-                        })
-                        .filter_map(|event| event["text"].as_str())
-                        .take(8)
-                        .map(|post| clip(&scrub(post), 600))
-                        .collect::<Vec<_>>()
-                });
+                let posts = thread.as_ref().map(|thread| posted_from(slice, thread));
                 (chat, posts)
             })
         });
@@ -404,6 +409,42 @@ mod tests {
             );
         }
         assert_eq!(chat_lines_newest(&[]).count(), 0);
+    }
+
+    /// N3 (Shield, slice 2 verify): the call's posts are read from the
+    /// chapter the front reads, not the whole tape, and read the same when
+    /// the call posted in that chapter, so the context's posts part, made
+    /// from them alone, is unchanged.
+    #[test]
+    fn the_calls_posts_read_from_the_chapter_as_from_the_whole_tape() {
+        let thread = hotline_contract::ThreadId::call("c1");
+        let other = hotline_contract::ThreadId::call("c2");
+        let post = |thread: &hotline_contract::ThreadId, at: u64| {
+            json!({"kind": "agent", "id": format!("p{at}"),
+                "text": format!("Posted {at}\nwith the key sk-abc123"),
+                "from": {"kind": thread.kind, "thread": thread.key}})
+        };
+        for seed in 0..200 {
+            let mut events = tape(seed, 40);
+            events.push(json!({"kind": "chapter", "id": "chapter-2", "startedAt": 1}));
+            let mut chapter_events = tape(seed + 1_000, 30);
+            for at in 0..seed % 12 {
+                let place = (at as usize * 7) % (chapter_events.len() + 1);
+                let from = if at % 3 == 0 { &other } else { &thread };
+                chapter_events.insert(place, post(from, seed * 100 + at));
+            }
+            events.extend(chapter_events);
+            let (slice, _) = chapter(&events);
+            assert!(slice.len() < events.len());
+            let whole = posted_from(&events, &thread);
+            assert_eq!(posted_from(slice, &thread), whole, "seed {seed}");
+            assert!(whole.len() <= 8);
+            assert!(
+                whole
+                    .iter()
+                    .all(|post| !post.contains("sk-abc123") && !post.contains('\n'))
+            );
+        }
     }
 
     #[test]

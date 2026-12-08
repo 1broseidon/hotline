@@ -28,10 +28,19 @@ const LAST_CHARS: usize = 80;
 /// result goes, and how to write it.
 fn helper_note() -> String {
     format!(
-        "[You are a helper your main conversation started from a call with the person, for this piece of work alone. {} When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]",
-        hotline_voice::BRIEF_RULE
+        "[You are a helper your main conversation started from a call with the person, for this piece of work alone. {} When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>{}</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]",
+        hotline_voice::BRIEF_RULE,
+        HELPER_SPOKEN
     )
 }
+
+/// What a helper's spoken result is to say. Other results, from helpers
+/// started beside it, may be said on the call just before it, each written
+/// without seeing the others: a result that opens by naming its work ("I
+/// checked how short sleep affects thinking.") makes every one of them open
+/// the same way. So it leads with what came of it, and names its topic only
+/// when the finding alone would not show which work it answers.
+const HELPER_SPOKEN: &str = "one or two plain sentences that go straight to what came of it, failures and uncertainty included. Other results may be said on the call just before yours, so if the finding alone would not show which piece of work it answers, open with its topic in a few words, as in \"On shift schedules: ...\", then the finding. Never open with I checked, I looked at, I looked into, I researched or any other account of what you did";
 
 impl Room {
     /// Starts a helper for `persona` from a live call: a work thread titled
@@ -296,4 +305,35 @@ fn last_step(events: &[Value]) -> Option<String> {
         let text = text.trim();
         (!text.is_empty()).then(|| cut(text, LAST_CHARS))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three helpers' results said one after another on a call (the
+    /// 2026-12-08 Gemini call) all opened "I checked..." or "I looked at...":
+    /// each helper is told to name its work. A helper's spoken result leads
+    /// with the finding, names its topic only to tell it from the others, and
+    /// never opens with an account of what it did.
+    #[test]
+    fn a_helpers_spoken_result_leads_with_the_finding_not_with_what_it_checked() {
+        let note = helper_note();
+        let spoken = &note[note.find("<spoken>").unwrap()..note.find("</spoken>").unwrap()];
+        assert!(!spoken.contains("naming the work"), "{spoken}");
+        assert!(
+            spoken.contains("go straight to what came of it"),
+            "{spoken}"
+        );
+        assert!(spoken.contains("failures and uncertainty"), "{spoken}");
+        assert!(spoken.contains("Other results may be said on the call just before yours"));
+        assert!(spoken.contains("\"On shift schedules: ...\""), "{spoken}");
+        for frame in ["I checked", "I looked at", "I looked into"] {
+            assert!(
+                spoken.contains(frame),
+                "{frame} is named as a frame to avoid"
+            );
+        }
+        assert!(note.contains("<written>the result in full</written>"));
+    }
 }

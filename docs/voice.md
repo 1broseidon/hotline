@@ -1239,6 +1239,13 @@ untagged written result before the live model speaks it: a short line is used
 as written, a longer result is rewritten within six seconds, and failure uses
 the bounded opening. This rewrite spends the Chat budget and never changes
 what was already heard. The live provider's actual speech is the transcript.
+The rewrite is shown the last three lines the call said, so it does not open
+as they did: it goes straight to the finding, never opens with "I checked"
+or another account of what was done, and names the topic only as far as it
+takes to tell this result from others. A helper started from a call writes
+its own spoken result under the same rule (its brief, in
+`session/sides/helpers.rs`), since helpers finish beside each other and each
+writes blind to the others' results.
 
 ### How each reply was said
 

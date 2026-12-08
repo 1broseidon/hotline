@@ -58,7 +58,14 @@ impl Dispatcher for Acknowledger {
     async fn narrate(&self, _: &str, _: &str, _: &str, _: Arc<Budget>) -> Result<String, String> {
         unreachable!("a call to a teammate narrates nothing")
     }
-    async fn rewrite(&self, _: &str, _: &str, _: &str, _: Arc<Budget>) -> Result<String, String> {
+    async fn rewrite(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: &str,
+        _: Arc<Budget>,
+    ) -> Result<String, String> {
         Err("No rewrite here.".into())
     }
     async fn acknowledge(&self, name: &str, words: &str, _: Arc<Budget>) -> Result<String, String> {

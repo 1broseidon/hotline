@@ -782,9 +782,13 @@ impl Drop for Session {
 /// What a reconnected socket is told before the app speaks again: the seat's
 /// `client.hello`, and only once the desk has answered it, the subscriptions.
 /// False when the socket failed or the desk did not answer in time.
+///
+/// `awaited` is a hello the app sent while the desk was away and is still
+/// waiting on: its answer is passed on, as the answer to that question.
 pub(super) async fn replay<S, E>(
     socket: &mut S,
     hello: Option<&(i64, String)>,
+    awaited: bool,
     subscriptions: &std::collections::BTreeMap<i64, String>,
     incoming: &tokio::sync::mpsc::Sender<String>,
 ) -> bool
@@ -796,12 +800,13 @@ where
             return false;
         }
         // The answer is the desk's, to a question the app asked long ago:
-        // it settles the seat's modes and is not passed on.
+        // it settles the seat's modes and is not passed on, unless the app
+        // asked it while the desk was away and waits on it still.
         let answered = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(Ok(Message::Text(text))) = socket.next().await {
                 if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["id"].as_i64() == Some(*id))
                 {
-                    return true;
+                    return !awaited || incoming.send(text.to_string()).await.is_ok();
                 }
                 if incoming.send(text.to_string()).await.is_err() {
                     return false;
@@ -861,9 +866,24 @@ impl Client {
         // The last `client.hello` the app sent: it decides what shape the desk
         // streams in, so every new socket is told it before anything is replayed.
         let mut hello_frame: Option<(i64, String)> = None;
-        let mut delay = Duration::from_millis(250);
+        // A hello the app sent while the desk was away. It is held, not
+        // refused: a window told "unreachable" took it for a core too old to
+        // talk to, closed the socket and opened another at once, and every
+        // new socket was a new session dialling from the start of its
+        // schedule, a few times a second for as long as the desk was gone.
+        let mut awaited = false;
+        let mut backoff = super::backoff::Backoff::default();
         loop {
-            state.send_replace(State::Connecting);
+            // Connecting is said for the first dial and after the desk
+            // dropped; a desk already unreachable stays so while it is
+            // dialled again, rather than flickering with every try.
+            state.send_if_modified(|now| {
+                let moved = *now != State::Unreachable && *now != State::Connecting;
+                if moved {
+                    *now = State::Connecting;
+                }
+                moved
+            });
             let opened = match self.open(&desk, None).await {
                 Err(OpenError::Revoked) => {
                     state.send_replace(State::Revoked);
@@ -898,12 +918,20 @@ impl Client {
                         }));
                     }
                     state.send_replace(State::Open);
-                    delay = Duration::from_millis(250);
+                    backoff.reset();
                     if incoming.send(text.to_string()).await.is_err() {
                         return;
                     }
-                    let replayed =
-                        replay(&mut socket, hello_frame.as_ref(), &subscriptions, &incoming).await;
+                    let replayed = replay(
+                        &mut socket,
+                        hello_frame.as_ref(),
+                        awaited,
+                        &subscriptions,
+                        &incoming,
+                    )
+                    .await;
+                    // Until the desk has answered it, the app still waits.
+                    awaited &= !replayed;
                     let mut pending = std::collections::BTreeSet::new();
                     // The subscriptions the desk has opened on this socket.
                     // A refusal forgets a subscription only when its id is not
@@ -947,8 +975,12 @@ impl Client {
                     }
                 }
             }
-            state.send_replace(State::Unreachable);
-            let sleep = tokio::time::sleep(delay);
+            state.send_if_modified(|now| {
+                let moved = *now != State::Unreachable;
+                *now = State::Unreachable;
+                moved
+            });
+            let sleep = tokio::time::sleep(backoff.failed());
             tokio::pin!(sleep);
             loop {
                 tokio::select! {
@@ -965,13 +997,16 @@ impl Client {
                             if let Some(id) = value["id"].as_i64() {
                                 if watch {
                                     subscriptions.insert(id, frame);
+                                } else if value["cmd"] == "client.hello" {
+                                    // Answered by the desk when it returns.
+                                    hello_frame = Some((id, frame));
+                                    awaited = true;
                                 } else if incoming.send(json!({"id":id,"ok":false,"error":"The desk is unreachable. Try again when it reconnects."}).to_string()).await.is_err() { return; }
                             }
                         }
                     }
                 }
             }
-            delay = (delay * 2).min(Duration::from_secs(30));
         }
     }
 }

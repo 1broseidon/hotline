@@ -15,6 +15,7 @@ import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
 import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
+import { connectionNotice, useCalm, useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 
@@ -95,7 +96,6 @@ export function Rail({
 	updates?: ReactNode;
 }) {
 	const [tip, setTip] = useState<Tip | null>(null);
-	const words = connection === "outdated" ? "This window needs a newer Hotline core" : "Reconnecting";
 	/* A pin moves along its desk's pins and a row along its desk's list (railDrag.ts). */
 	const list = useRef<HTMLDivElement>(null);
 	const dragOf = useRailDrag(list, () => setTip(null));
@@ -104,6 +104,10 @@ export function Rail({
 	const active = useActiveDesk();
 	const filter = useDeskFilter();
 	const here = active?.id ?? "";
+	/* Read calmly (calm.ts): the window's own desk says nothing for a blip, and a desk's
+	 * teammates go grey only once it is away, not a second after the window woke. */
+	const words = connectionNotice(connection, useCalm(`wire:${here}`, connection === "open"));
+	const calms = useCalmAll(desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: `desk:${desk.id}`, up: desk.state === "open" })));
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
 	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its
 	 * computer only when it is not the one on screen: "This computer" on every row said nothing. */
@@ -112,7 +116,8 @@ export function Rail({
 	const shownDesk = (row: TeamRow) => (desks.length > 1 && row.deskId !== here ? deskTagName(deskOf(row), linkNames) : undefined);
 	const offline = (row: TeamRow) => {
 		const desk = deskOf(row);
-		return desk?.kind === "remote" && desk.state !== undefined && desk.state !== "open";
+		if (desk?.kind !== "remote" || desk.state === undefined || desk.state === "open") return false;
+		return desk.state === "revoked" || calms[`desk:${desk.id}`] === "away";
 	};
 	const onDesk = (row: TeamRow) => row.deskId === here;
 	const unread = (row: TeamRow) =>
@@ -245,13 +250,13 @@ export function Rail({
 				{search}
 				{deskKey}
 			</footer>
-			{connection !== "open" && (
+			{words !== null && (
 				<p
 					role="status"
 					className={`instrument flex min-w-0 shrink-0 items-center gap-1.5 truncate ${compact ? "h-6 justify-center" : "px-3.5 pb-2"}`}
-					title={compact || connection === "outdated" ? words : undefined}
+					title={compact ? words : undefined}
 				>
-					<span aria-hidden="true" className="beat h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--warn)" }} />
+					<span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--warn)" }} />
 					{compact ? <span className="sr-only">{words}</span> : words}
 				</p>
 			)}

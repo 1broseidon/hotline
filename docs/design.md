@@ -1527,7 +1527,8 @@ A link trusts the other desk's own Noise key, not a device key, and its
 channel is answered under the link seat: a linked desk publishes its
 teammates and delivers messages, and every other command and subscription
 is refused before it runs. The desk that made the link dials the other's
-`/v2/link`, directly or through its relay, and redials until the link ends;
+`/v2/link`, directly or through its relay, and redials until the link ends
+(quickly at first, every five minutes once the other desk has been away five);
 the channel then carries both directions, so a laptop behind NAT is never
 dialled.
 
@@ -1593,7 +1594,11 @@ where it had a switcher. The screen follows the teammate: opening one on
 another desk makes that desk the one the window talks to, so its settings,
 computer and files are that desk's, and nothing is switched by hand. A desk
 that cannot be reached keeps its teammates listed, dimmed, as they last
-were.
+were, once it has been away five minutes; a drop shows nothing for eight
+seconds, then reads as reconnecting: the rail's one line says so for the
+window's own desk, and the conversation's name pill keeps its name with a
+slow amber arc going round it (`ui/src/calm.ts`). Nothing flips for a blip,
+and coming back shows at once.
 
 ### Cards use the call without moving their authority into the model
 

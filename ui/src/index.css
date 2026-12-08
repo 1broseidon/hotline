@@ -23,6 +23,18 @@
  * type scale is six sizes with fixed leading so rows line up across panes.
  * ------------------------------------------------------------------------- */
 
+/* The angle the reconnecting pill's arc stands at (index.css .name-pill[data-reconnecting]). */
+@property --pill-arc {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 0deg;
+}
+@keyframes pill-arc {
+	to {
+		--pill-arc: 360deg;
+	}
+}
+
 @layer base {
 	html,
 	body,
@@ -4282,6 +4294,36 @@
 	}
 	.name-pill:not(:has(.name-pill-face)) {
 		padding-left: 12px;
+	}
+	/* The desk is reconnecting, past the grace (calm.ts): the pill keeps its name and words,
+	 * and a short amber arc goes slowly round its edge, a lap every five seconds. Still with
+	 * reduced motion: a faint amber ring. Nothing flips in or out (owner, 2026-12-08). */
+	.name-pill[data-reconnecting] {
+		position: relative;
+	}
+	.name-pill[data-reconnecting]::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		padding: 1.5px;
+		border-radius: inherit;
+		background: conic-gradient(
+			from var(--pill-arc),
+			transparent 0deg 250deg,
+			color-mix(in oklab, var(--warn) 70%, transparent) 320deg,
+			transparent 360deg
+		);
+		mask:
+			linear-gradient(#000 0 0) content-box exclude,
+			linear-gradient(#000 0 0);
+		pointer-events: none;
+		animation: pill-arc 5s linear infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.name-pill[data-reconnecting]::after {
+			animation: none;
+			background: color-mix(in oklab, var(--warn) 45%, transparent);
+		}
 	}
 	.name-pill-face {
 		position: relative;

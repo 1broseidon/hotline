@@ -10,6 +10,28 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ### Fixed
 
+- A desk that can't be reached is no longer dialled a few times a second.
+  The window took the bridge's "unreachable" answer to its hello for a core
+  too old to talk to, closed the socket and opened another a quarter of a
+  second later, and every new socket started the desk's redial from the
+  start. The hello now waits for the desk, and the redial (a paired desk's
+  and a linked desk's alike) goes from half a second up to thirty, then every
+  five minutes once the desk has been away five, never giving up: one that
+  comes back reconnects by itself.
+- Settings › Desks keeps a desk's "…" menu open, with Unlink and Forget to
+  press, while the desk reconnects. Its rows were keyed by place, and a desk
+  that moved to the top while it needed the person and back while it
+  connected was drawn anew each time, closing the menu under the pointer.
+  Unlinking while a dial is opening drops that dial and nothing brings the
+  link back.
+- "Needs a newer Hotline" shows only when a core says so. Any hello that
+  failed, a remote desk unreachable among them, was read as a core too old
+  for the window.
+- Connection state no longer flickers. A drop shows nothing for eight
+  seconds; past that the conversation's name pill keeps its name and a slow
+  amber arc goes round it, and the rail says "Reconnecting" once. A desk's
+  teammates go grey, and Settings › Desks says "Can't reach", only after five
+  minutes away, when its redial slows down. Coming back shows at once.
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began

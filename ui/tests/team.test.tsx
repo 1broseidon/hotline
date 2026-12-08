@@ -56,6 +56,9 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 	});
 	replaceDesks([desk(LOCAL_DESK, "This computer", "local"), desk("grizzly", "grizzly", "remote", "open"), desk("lab", "lab", "remote", "unreachable")]);
 	setActiveDesk(LOCAL_DESK);
+	// Lab has been out of reach longer than its redial takes to slow down (calm.ts): away, so dimmed.
+	const { observe, AWAY_MS } = await import("../src/calm");
+	observe("desk:lab", false, Date.now() - AWAY_MS);
 	// An older installation may have saved a desk filter. The rail must ignore it.
 	localStorage.setItem("hotline.rail.desk", "grizzly");
 	const picked: Array<[string, string | undefined]> = [];

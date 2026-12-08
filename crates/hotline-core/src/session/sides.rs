@@ -70,7 +70,7 @@ use crate::contract::{
 use crate::contract::{End, ThreadId, ThreadKind};
 use crate::driver::{CapabilityLease, Driver};
 use crate::log::StreamId;
-use crate::thread::{AgentBinding, Link, Opener, ThreadState};
+use crate::thread::{AgentBinding, Link, Opener, SIDE_IDLE_MS, ThreadState};
 pub(super) use brief::{OpenedBy, work_preamble};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -289,10 +289,19 @@ impl LiveSide {
 
     /// Whether work the agent sent off between its turns still runs: helpers
     /// or background commands its harness reported, or the processes Hotline
-    /// Agent's turns left. They live and die with the agent, so a thread with
-    /// any is not parked, evicted or swept until they settle.
+    /// Agent's turns left. They live and die with the agent.
     pub(super) fn work_out(&self) -> bool {
         !self.running_work().is_empty()
+    }
+
+    /// Whether the work the agent sent off still holds the thread at `now`:
+    /// it runs, and the thread's last turn was less than [`SIDE_IDLE_MS`]
+    /// ago. Within that a thread with any is not parked, evicted or swept;
+    /// past it, a dev server or a `tail -f` left up does not hold one of the
+    /// teammate's places for good, and the thread parks as an idle one does,
+    /// saying what that ended ([`Room::park_if_idle`]).
+    pub(super) fn holds_work_out(&self, now: i64) -> bool {
+        now - self.last_used() < SIDE_IDLE_MS && self.work_out()
     }
 
     /// What of [`LiveSide::work_out`] runs, each by its title or command as
@@ -319,9 +328,15 @@ impl LiveSide {
     }
 
     /// Whether letting go of the agent now would cut work short: a turn is in
-    /// flight or claimed, or work it sent off still runs.
+    /// flight or claimed, or work it sent off still holds it
+    /// ([`LiveSide::holds_work_out`]).
     pub(super) fn busy(&self) -> bool {
-        self.working() || self.work_out()
+        self.busy_at(now_ms())
+    }
+
+    /// [`LiveSide::busy`] as of `now`, as the sweep reads it.
+    pub(super) fn busy_at(&self, now: i64) -> bool {
+        self.working() || self.holds_work_out(now)
     }
 
     /// Whether a turn runs, as the person is shown it: one is in flight, or

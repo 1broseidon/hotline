@@ -616,8 +616,11 @@ Hotline Voice's local front; Gemini Live when it lands):
 - A helper is a work thread of the teammate's, counted against the three
   live threads; a full room is answered in words the voice can say. It
   outlives the hang-up, and nothing parks, sweeps or evicts it, or any work
-  thread, while a turn or a helper or background command of its agent's own
-  still runs. Its first finished turn posts its written result to the main
+  thread, while a turn of its agent's own runs. A helper or background command
+  its agent left running holds the thread for at most the side idle (three
+  hours) past its last turn (Shield's slice-2 review, M4); then it parks as an
+  idle thread does, and a notice in the thread names what that ended, so a
+  dev server left up cannot hold one of the three places for good. Its first finished turn posts its written result to the main
   chat once; a helper the person stopped posts nothing.
 - One result path: a helper's result posted while the person is on the call
   is said there once, from its spoken version, and the post is quiet (no

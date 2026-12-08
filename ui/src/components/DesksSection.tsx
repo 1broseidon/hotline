@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, type Desk } from "../desks";
+import { type Calm, useCalmAll } from "../calm";
 import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
 import type { DeskLink } from "../generated/contract";
 import { Refusal } from "../ui/Refusal";
@@ -33,6 +34,15 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	const [linking, setLinking] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const local = desks.some((desk) => desk.kind === "local");
+	/* Each desk and link read calmly (calm.ts): a blip changes no word, no dot and no place in
+	 * the list; past the grace it reconnects, and only once it is away does it need the person. */
+	const calms = useCalmAll([
+		...desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: `desk:${desk.id}`, up: desk.state === "open" })),
+		...links.map((link) => ({ key: `link:${link.deskId}`, up: link.state === "connected" })),
+	]);
+	const calmOf = (desk: Desk): Calm => calms[`desk:${desk.id}`] ?? "up";
+	const shown = (desk: Desk) => shownState(desk, calmOf(desk));
+	const linkCalm = (link: DeskLink): Calm => calms[`link:${link.deskId}`] ?? "up";
 
 	const act = async (deskId: string, action: () => Promise<void>) => {
 		setRefusal(null);
@@ -52,8 +62,8 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 	const elsewhere = links.filter((link) => !desks.some((desk) => desk.id === link.deskId));
 	// A desk that needs the person (out of reach, unpaired) stands first.
 	const asksHere = (desk: Desk) => linkOf(desk)?.asked === true && linkOf(desk)?.takesMessages === false;
-	const ordered = [...desks].sort((a, b) => Number(needsYou(b) || asksHere(b)) - Number(needsYou(a) || asksHere(a)));
-	const away = desks.filter((desk) => desk.kind === "remote" && desk.state === "unreachable").length;
+	const ordered = [...desks].sort((a, b) => Number(needsYou(shown(b)) || asksHere(b)) - Number(needsYou(shown(a)) || asksHere(a)));
+	const away = desks.filter((desk) => shown(desk) === "away").length;
 	const unpaired = desks.filter((desk) => desk.kind === "remote" && desk.state === "revoked").length;
 	const problems = [away > 0 ? `${away} unreachable` : "", unpaired > 0 ? `${unpaired} unpaired` : ""].filter(Boolean);
 	const meta = problems.length === 2 ? problems.join(" · ") : [count(desks.length, "desk"), ...problems].join(" · ");
@@ -147,13 +157,13 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 		return unit(desk.id, link, [
 			<Row
 				key={desk.id}
-				glyph={<Glyph state={glyphOf(desk)} label={stateWords(desk)} />}
+				glyph={<Glyph state={glyphOf(shown(desk))} label={stateWords(shown(desk))} />}
 				title={name}
-				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(desk), link === undefined ? undefined : linkState(link)]
+				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(shown(desk)), link === undefined ? undefined : linkState(link, linkCalm(link), shown(desk))]
 					.filter(Boolean)
 					.join(" · ")}
-				tip={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-				tone={desk.kind === "remote" && desk.state === "revoked" ? "danger" : needsYou(desk) ? "warn" : undefined}
+				tip={[link?.ownName, detail(desk, shown(desk)), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+				tone={shown(desk) === "revoked" ? "danger" : needsYou(shown(desk)) ? "warn" : undefined}
 			>
 				{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
 			</Row>,
@@ -176,7 +186,7 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 					key={link.deskId}
 					glyph={<Glyph state="off" label="Not in this window" />}
 					title={link.name}
-					detail={[linkState(link), "not in this window"].join(" · ")}
+					detail={[linkState(link, linkCalm(link)), "not in this window"].join(" · ")}
 					tip={[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}
 				>
 					<MoreKey
@@ -209,17 +219,30 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 
 }
 
-/** A desk out of reach or no longer paired needs the person. */
-function needsYou(desk: Desk): boolean {
-	return desk.kind === "remote" && (desk.state === "unreachable" || desk.state === "revoked");
+/** Where a desk stands as the row shows it: its raw state read calmly (calm.ts). */
+type Shown = "local" | "connected" | "connecting" | "reconnecting" | "away" | "revoked";
+
+function shownState(desk: Desk, calm: Calm): Shown {
+	if (desk.kind === "local") return "local";
+	if (desk.state === "revoked") return "revoked";
+	if (desk.state === "open" || desk.state === undefined) return "connected";
+	if (calm === "up") return "connected";
+	if (calm === "starting") return "connecting";
+	return calm;
 }
 
-function glyphOf(desk: Desk): GlyphState {
-	if (desk.kind === "local") return "on";
-	switch (desk.state) {
-		case "unreachable":
-		case "connecting":
+/** A desk out of reach for a while, or no longer paired, needs the person. */
+function needsYou(shown: Shown): boolean {
+	return shown === "away" || shown === "revoked";
+}
+
+function glyphOf(shown: Shown): GlyphState {
+	switch (shown) {
+		case "reconnecting":
+		case "away":
 			return "warn";
+		case "connecting":
+			return "off";
 		case "revoked":
 			return "broken";
 		default:
@@ -227,13 +250,16 @@ function glyphOf(desk: Desk): GlyphState {
 	}
 }
 
-/** Two words for where a desk stands; the whole of it is the row's tooltip. */
-function stateWords(desk: Desk): string {
-	if (desk.kind === "local") return "Local desk";
-	switch (desk.state) {
+/** One or two words for where a desk stands, one per state; the whole of it is the row's tooltip. */
+function stateWords(shown: Shown): string {
+	switch (shown) {
+		case "local":
+			return "Local desk";
 		case "connecting":
 			return "Connecting…";
-		case "unreachable":
+		case "reconnecting":
+			return "Reconnecting";
+		case "away":
 			return "Can't reach";
 		case "revoked":
 			return "Unpaired";
@@ -242,9 +268,13 @@ function stateWords(desk: Desk): string {
 	}
 }
 
-/** A link in a word or two: its long words go to the tooltip. */
-function linkState(link: DeskLink): string {
-	if (link.state === "connected") return "Linked";
+/**
+ * A link in a word or two, read calmly: a channel that dropped a moment ago is still "Linked",
+ * and so is one whose desk's own word already says it is down ("Reconnecting · Linked").
+ */
+function linkState(link: DeskLink, calm: Calm, desk?: Shown): string {
+	if (link.state === "connected" || calm === "up" || calm === "starting") return "Linked";
+	if (desk === "reconnecting" || desk === "away") return "Linked";
 	return link.dials ? "Linked · reconnecting" : "Linked · asleep";
 }
 
@@ -287,18 +317,19 @@ function RenameRow({ link, busy, onSave, onCancel }: { link: DeskLink; busy: boo
 	);
 }
 
-function detail(desk: Desk): string {
-	if (desk.kind === "local") return "Where this window runs";
-	switch (desk.state) {
-		case "open":
+function detail(desk: Desk, shown: Shown): string {
+	switch (shown) {
+		case "local":
+			return "Where this window runs";
+		case "connected":
 			return "Connected, as owner";
 		case "connecting":
 			return "Connecting…";
-		case "unreachable":
+		case "reconnecting":
+			return "Reconnecting";
+		case "away":
 			return desk.error ? `Can't reach it: ${desk.error}` : "Can't reach it right now";
 		case "revoked":
 			return "No longer recognises this computer";
-		default:
-			return "Remote";
 	}
 }

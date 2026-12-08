@@ -27,6 +27,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - "Needs a newer Hotline" shows only when a core says so. Any hello that
   failed, a remote desk unreachable among them, was read as a core too old
   for the window.
+- Connection state no longer flickers. A drop shows nothing for eight
+  seconds; past that the conversation's name pill keeps its name and a slow
+  amber arc goes round it, and the rail says "Reconnecting" once. A desk's
+  teammates go grey, and Settings › Desks says "Can't reach", only after five
+  minutes away, when its redial slows down. Coming back shows at once.
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began

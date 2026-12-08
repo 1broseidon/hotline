@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useCommitOnLeave } from "../commitOnLeave";
 import type { BudgetKind, CapabilityOptions, SpendingBudget, SpendingKind } from "../generated/contract";
 import { budgetsPatch, limitText, limitsOf, type Limits } from "../budgets";
-import { Refusal } from "../ui/Refusal";
+import { Refusal, refused, type Refused } from "../ui/Refusal";
 import { parseCap, usd } from "../useFor";
 import { wire } from "../wire";
 import { Group } from "./settings/Group";
@@ -77,13 +77,23 @@ export function BudgetPage({
 	onBack(): void;
 	onChanged(): void;
 }) {
-	const [refusal, setRefusal] = useState<string | null>(null);
-	const write = (kind: BudgetKind, next: Limits) => {
+	const [refusal, setRefusal] = useState<Refused | null>(null);
+	// Answers whether the desk took the limit, so the box can put back the
+	// one it still has. A limit committed as the page closes has no page to
+	// say a refusal on; the budget's row reads the desk's limits, which only
+	// a write that landed reloads, so it never shows the refused one.
+	const write = (kind: BudgetKind, next: Limits): Promise<boolean> => {
 		setRefusal(null);
-		wire
+		return wire
 			.command("settings.update", { patch: { spending: budgetsPatch(spending, kind, next) } })
-			.then(onChanged)
-			.catch((error: Error) => setRefusal(error.message));
+			.then(() => {
+				onChanged();
+				return true;
+			})
+			.catch((error: unknown) => {
+				setRefusal(refused("Couldn't save the limit", error));
+				return false;
+			});
 	};
 	const name = BUDGETS[budget.kind];
 	return (
@@ -113,7 +123,7 @@ export function BudgetPage({
 				<Footnote>{spending.unavailable === undefined ? "Empty is no limit · 0 is off" : "Some spending unread · totals low"}</Footnote>
 			</Group>
 			<Footnote>Counts per-use keys only</Footnote>
-			{refusal !== null && <Refusal message={refusal} />}
+			{refusal !== null && <Refusal {...refusal} />}
 		</SettingsPage>
 	);
 }
@@ -122,8 +132,13 @@ function shown(amount: number | null): string {
 	return amount === null ? "" : amount.toFixed(2);
 }
 
-/** A limit typed in, saved on Enter or when you leave it. Empty is no limit; 0 turns paid use off. */
-function Cap({ label, value, onCommit }: { label: string; value: number | null; onCommit(usd: number | null): void }) {
+/**
+ * A limit typed in, saved on Enter or when you leave it. Empty is no limit;
+ * 0 turns paid use off. A limit the desk refused goes back to the one it
+ * has, unless something else has been typed since: the budget's own value
+ * did not move, so the effect that follows it never would.
+ */
+function Cap({ label, value, onCommit }: { label: string; value: number | null; onCommit(usd: number | null): Promise<boolean> }) {
 	const [text, setText] = useState(shown(value));
 
 	useEffect(() => {
@@ -137,7 +152,10 @@ function Cap({ label, value, onCommit }: { label: string; value: number | null; 
 			return;
 		}
 		setText(shown(next));
-		if (next !== value) onCommit(next);
+		if (next === value) return;
+		void onCommit(next).then((saved) => {
+			if (!saved) setText((now) => (now === shown(next) ? shown(value) : now));
+		});
 	};
 	useCommitOnLeave(commit);
 

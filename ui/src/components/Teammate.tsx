@@ -137,21 +137,30 @@ export function Teammate({
 		? asksOnceLine(pausedSenders(always).map(nameOf), persona.reach === "machine" ? "With Whole machine on" : "With Whole machine off", persona.name)
 		: null;
 
+	// A name or goal the desk refused goes back to the teammate's own, unless
+	// something else has been typed since; the refusal is said at the foot.
 	const saveName = () => {
 		const trimmed = name.trim();
 		if (!trimmed || trimmed === persona.name) {
 			setName(persona.name);
 			return;
 		}
-		save({ name: trimmed });
+		const was = persona.name;
+		void save({ name: trimmed }).then((saved) => {
+			if (!saved) setName((now) => (now.trim() === trimmed ? was : now));
+		});
 	};
 
 	const removePicture = async () => {
-		if (await confirmRemovePicture(persona.name)) save({ avatar: null } as unknown as Partial<Persona>);
+		if (await confirmRemovePicture(persona.name)) void save({ avatar: null } as unknown as Partial<Persona>);
 	};
 
 	const saveGoal = () => {
-		if (goal !== persona.goal) save({ goal });
+		if (goal === persona.goal) return;
+		const was = persona.goal;
+		void save({ goal }).then((saved) => {
+			if (!saved) setGoal((now) => (now === goal ? was : now));
+		});
 	};
 	// Leaving for one of its pages, or the menu, keeps what was typed.
 	useCommitOnLeave(saveName);
@@ -295,8 +304,11 @@ export function Teammate({
 									checked={persona.reach === "machine"}
 									disabled={busy}
 									onChange={(on) => {
-										setMachineMoved(true);
-										save({ reach: on ? "machine" : "workspace" });
+										// Who will ask once is said only once the desk has moved it.
+										setMachineMoved(false);
+										void save({ reach: on ? "machine" : "workspace" }).then((saved) => {
+											if (saved) setMachineMoved(true);
+										});
 									}}
 								/>
 								{/* Moved on or off Whole machine, who will ask once there, under the switch that moved it. */}

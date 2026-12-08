@@ -40,17 +40,17 @@ async function mount(personName: string) {
 		root.render(
 			<GeneralSection
 				personName={personName}
-				onPersonName={(name) => saved.push(name)}
+				onPersonName={async (name) => saved.push(name) > 0}
 				accent="mint"
 				onAccent={() => {}}
 				idleHours={24}
 				defaultBackendId="hotline"
 				defaultModelId={null}
-				onIdleHours={() => {}}
+				onIdleHours={async () => true}
 				keepDays={30}
-				onKeepDays={(days) => kept.push(days)}
+				onKeepDays={async (days) => kept.push(days) > 0}
 				quietTurns={20}
-				onQuietTurns={(turns) => limits.push(turns)}
+				onQuietTurns={async (turns) => limits.push(turns) > 0}
 				linkPreviews
 				onLinkPreviews={() => {}}
 				onBackend={() => {}}

@@ -413,39 +413,52 @@ export function App() {
 		[works, closeWork],
 	);
 
-	/* A refusal here is a race — the pane and the menu both stop at three —
-	 * so the next roster event is the whole answer. */
+	/* The rail's menu has no room for a sentence, so a refused pin, move, lead or
+	 * remove is said where the model picker's refusal is: by the conversation, or
+	 * the thread, on screen. The roster's next rows carry each place, pin and lead,
+	 * so nothing moved and nothing needs undoing; what was refused is said, so a
+	 * press on a desk that is away does not look as if it did nothing. */
+	const sayRefused = useCallback((words: string) => (error: unknown) => setSaid(`${words}. ${error instanceof Error ? error.message : String(error)}`), []);
+
 	/* A teammate on another desk is pinned and removed on its own desk. */
-	const pinTeammate = useCallback(async (personaId: string, slot: number | null, deskId?: string) => {
-		const params = slot === null ? { id: personaId } : { id: personaId, slot };
-		try {
-			if (deskId === undefined) await wire.command("persona.pin", params);
-			else await wireFor(deskId).command("persona.pin", params);
-		} catch {
-			// Nothing to undo: the roster never moved.
-		}
-	}, []);
+	const pinTeammate = useCallback(
+		async (personaId: string, slot: number | null, deskId?: string) => {
+			const params = slot === null ? { id: personaId } : { id: personaId, slot };
+			try {
+				if (deskId === undefined) await wire.command("persona.pin", params);
+				else await wireFor(deskId).command("persona.pin", params);
+			} catch (error) {
+				sayRefused(slot === null ? "Couldn't unpin teammate" : "Couldn't pin teammate")(error);
+			}
+		},
+		[sayRefused],
+	);
 
-	/* The roster's next rows carry each place, so a refusal leaves nothing to undo. */
-	const arrangeTeam = useCallback(async (personaIds: string[], deskId?: string) => {
-		try {
-			if (deskId === undefined) await wire.command("persona.arrange", { ids: personaIds });
-			else await wireFor(deskId).command("persona.arrange", { ids: personaIds });
-		} catch {
-			// A desk whose core predates the order refuses it; the list stays as it was.
-		}
-	}, []);
+	const arrangeTeam = useCallback(
+		async (personaIds: string[], deskId?: string) => {
+			try {
+				if (deskId === undefined) await wire.command("persona.arrange", { ids: personaIds });
+				else await wireFor(deskId).command("persona.arrange", { ids: personaIds });
+			} catch (error) {
+				// A desk whose core predates the order refuses it too; the list stays as it was.
+				sayRefused("Couldn't move teammate")(error);
+			}
+		},
+		[sayRefused],
+	);
 
-	/* The roster's next rows carry the lead, so a refusal leaves nothing to undo. */
-	const leadTeammate = useCallback(async (personaId: string, lead: boolean, deskId?: string) => {
-		const params = lead ? { id: personaId } : {};
-		try {
-			if (deskId === undefined) await wire.command("persona.lead", params);
-			else await wireFor(deskId).command("persona.lead", params);
-		} catch {
-			// Clearing the lead of a desk of one is refused; the menu does not offer it.
-		}
-	}, []);
+	const leadTeammate = useCallback(
+		async (personaId: string, lead: boolean, deskId?: string) => {
+			const params = lead ? { id: personaId } : {};
+			try {
+				if (deskId === undefined) await wire.command("persona.lead", params);
+				else await wireFor(deskId).command("persona.lead", params);
+			} catch (error) {
+				sayRefused("Couldn't change the lead")(error);
+			}
+		},
+		[sayRefused],
+	);
 
 	const removeTeammate = useCallback(
 		async (personaId: string, name: string, deskId?: string) => {
@@ -461,11 +474,12 @@ export function App() {
 				// Whoever is open by the answer, not whoever was open when asked.
 				setSelectedId((open) => (open === personaId ? null : open));
 				setSpaces(({ [personaId]: _, ...rest }) => rest);
-			} catch {
-				// The inspector's own Remove reports a refusal if this fails.
+			} catch (error) {
+				// The rail's Remove has no page to say it on; the teammate stays listed.
+				sayRefused(`Couldn't remove ${name}`)(error);
 			}
 		},
-		[setSelectedId, setSpaces],
+		[setSelectedId, setSpaces, sayRefused],
 	);
 
 	/* Right-clicking chrome should not offer Reload. Fields and a live
@@ -764,6 +778,7 @@ export function App() {
 							onOpen={openThread}
 							onBack={backToConversation}
 							onOpenInboxItem={openInboxItem}
+							said={said}
 						/>
 					</ThreadPlace.Provider>
 				) : selected ? (

@@ -213,7 +213,11 @@ export function Conversation({
 		[personaId, startThen],
 	);
 	// The composer's Interrupt and Esc redirect the turn; they are never the person's Stop of a colleague's answer.
-	const cancel = useCallback(() => void wire.command("session.cancel", { personaId, interrupt: true }), [personaId]);
+	// A refused stop is said as a refused send is: the turn goes on, and it must not look stopped.
+	const cancel = useCallback(
+		() => void wire.command("session.cancel", { personaId, interrupt: true }).catch((error: unknown) => setRefused(error instanceof Error ? error.message : String(error))),
+		[personaId],
+	);
 	/* The first conversation, before a word: what the starter card reads.
 	 * A line on its way (`saying`) already ends it. */
 	const fresh = loaded && !saying && untouched(events, olderOnDesk);

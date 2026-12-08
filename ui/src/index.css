@@ -5501,28 +5501,8 @@
 			min-width: var(--lead-room, 0px);
 		}
 	}
-	/* On a call the conversation's band is the call card's top row, 5px in
-	 * from the pane (lower under the window's lead: `--chrome-drop`), and
-	 * the key stands at its right, 10px in from the card's edge, as it
-	 * stood in that row; as the card settles back into the band, so does it. */
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head) > .menu-key {
-		top: calc(10px + var(--chrome-drop, 0px));
-		right: 15px;
-	}
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head[data-face]) > .menu-key {
-		/* The card's top row is 36px there, the key centred on it. */
-		top: calc(8px + var(--chrome-drop, 0px));
-	}
-	.menu-key-host:not([data-menu-open]):has(> .conversation .call-head > .call-bar[data-folding]) > .menu-key {
-		top: 5px;
-		right: 8px;
-	}
-	.menu-key-host:not([data-menu-open]) .conversation .call-head > .band .band-row {
-		padding-right: calc(10px + var(--menu-key-room, 0px));
-	}
-	.menu-key-host:not([data-menu-open]) .conversation .call-head:has(> .call-bar[data-folding]) > .band .band-row {
-		padding-right: calc(8px + var(--menu-key-room, 0px));
-	}
+	/* On a call the key stays where it rests, on the band's line: the call's
+	 * card hangs under the band (ConversationBand), never over the key. */
 	/* Open, its lines fold into an X: the first and last turn to meet on the
 	 * middle one, which fades, and the last grows to the first's length.
 	 * The count folds away, gap and all, and the amber mark fades, the menu
@@ -6870,24 +6850,22 @@
 		font-size: var(--text-sm);
 		color: var(--ink-2);
 	}
-	/* The call strip (Call.tsx CallBar). Under a conversation's band the two
-	 * become one card (`.call-head`) floating 5px in from the pane, raised a
-	 * step off the canvas with a soft shadow beneath, lifting out of the band
-	 * as a call starts and settling back into it when one ends. Inside, one
-	 * margin holds all round: 10px from the card's edge to the face on the
-	 * left, to the band's keys and the call's keys on the right, and under
-	 * the call's row. Under the called teammate's own band the status is the
-	 * name's second line, on the name's left edge (38px: the margin, the
-	 * 20px face and its 8px gap). Atop a pane with no band it is a card of
-	 * its own with the same margin. */
+	/* The call strip (Call.tsx CallBar). Under a conversation's band it is a
+	 * card (`.call-head`) hanging 5px in from the pane, under the band's line
+	 * and the menu's key on it, raised a step off the canvas with a soft
+	 * shadow beneath, lifting out from under the band as a call starts and
+	 * fading when one ends. Inside, one margin holds all round: 10px from the
+	 * card's edge to the face on the left, to the call's keys on the right,
+	 * and under the call's row. Atop a pane with no band it is a card of its
+	 * own with the same margin. */
 	.call-head {
 		position: relative;
 		z-index: 1;
 		display: flex;
 		flex-shrink: 0;
 		flex-direction: column;
-		/* Under the window's lead or controls it drops below the top bar (Titlebar.tsx). */
-		margin: calc(5px + var(--chrome-drop, 0px)) 5px 0;
+		/* Under the band's line, which keeps the menu's key (ConversationBand). */
+		margin: 0 5px;
 		border-radius: calc(var(--radius-pane) - 5px);
 		background: var(--raised);
 		box-shadow:
@@ -6895,22 +6873,15 @@
 			0 0 0 var(--hairline) var(--line),
 			0 14px 28px -18px oklch(0% 0 0 / 0.6);
 		animation: call-head-lift var(--dur-open) var(--ease-out) both;
-		transition:
-			margin var(--dur-open) var(--ease-out),
-			border-radius var(--dur-open) var(--ease-out),
-			background var(--dur-open) var(--ease-out),
-			box-shadow var(--dur-open) var(--ease-out);
+		transition: opacity var(--dur-open) var(--ease-out);
 	}
-	/* As the strip folds away the card settles back into the resting band. */
+	/* As the strip folds away the card fades with it. */
 	.call-head:has(> .call-bar[data-folding]) {
-		margin: 0;
-		border-radius: 0;
-		background: var(--canvas);
-		box-shadow: none;
+		opacity: 0;
 	}
 	@keyframes call-head-lift {
 		from {
-			margin: var(--chrome-drop, 0px) 0 0;
+			margin: 0;
 			border-radius: 0;
 			background: var(--canvas);
 			box-shadow: none;
@@ -6918,9 +6889,6 @@
 	}
 	.call-head > .band .band-row {
 		padding: 0 10px;
-	}
-	.call-head:has(> .call-bar[data-folding]) > .band .band-row {
-		padding: 0 8px;
 	}
 	.band-row {
 		transition: padding var(--dur-open) var(--ease-out);
@@ -6958,6 +6926,12 @@
 	.call-bar[data-bare] {
 		padding-left: 38px;
 	}
+	/* On a call to someone else the card is the strip alone, under the band
+	 * that names this conversation: the same margin over its row as under it. */
+	.call-head:not([data-face]) > .call-bar {
+		height: 56px;
+		padding-top: 10px;
+	}
 	.call-bar-alone {
 		height: 52px;
 		margin-bottom: 8px;
@@ -6984,6 +6958,7 @@
 	@keyframes call-bar-fold {
 		to {
 			height: 0;
+			padding-top: 0;
 			padding-bottom: 0;
 			opacity: 0;
 		}
@@ -7158,7 +7133,7 @@
 	/* On the call's row, measured from the card's top, so a transcript
 	 * opened under it does not carry the bars down with it. */
 	.call-head .call-voice {
-		top: 48px;
+		top: 18px;
 		bottom: auto;
 	}
 	.call-head[data-face] .call-voice {

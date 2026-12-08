@@ -372,33 +372,40 @@ export function Conversation({
  * The conversation's band, floating over it (owner, 2026-11-29): the pill
  * centred over the column, the teammate's face and name and what must not be
  * missed, in the phone's shape, with the count key that opens the
- * conversation's menu standing over its right end (MenuKey). On a call to
- * this teammate the call's card stands there in their place, its face
- * leading it, and the key stands at the right of the band under it. It
- * follows room state, independently of streamed body changes.
+ * conversation's menu standing over its right end (MenuKey). On a call the
+ * band keeps the window's top line, the pill and the key on it as at rest,
+ * and the call's card hangs under it, never over the key (owner
+ * 2026-12-08: "up and out of the talking box"). On a call to this teammate
+ * the card leads with their face. It follows room state, independently of
+ * streamed body changes.
  */
-const ConversationBand = memo(function ConversationBand({
+export const ConversationBand = memo(function ConversationBand({
 	entry, roster, callBar, pill,
 }: Pick<ComponentProps<typeof Conversation>, "entry" | "roster" | "callBar" | "pill">) {
 	const { persona } = entry;
 	// The call on the line, when it is to this teammate: its face then leads the call card.
 	const liveCall = useCall();
 	const ourCall = callBar !== undefined && liveCall !== null && liveCall.target?.personaId === persona.id ? liveCall : null;
-	if (ourCall === null && callBar === undefined)
-		return (
-			<Band floating>
-				<PillRow pill={pill} />
-			</Band>
-		);
+	const band = (
+		<Band floating>
+			<PillRow pill={pill} />
+		</Band>
+	);
+	if (callBar === undefined) return band;
 	return (
+		<>
+			{band}
 			<div className="call-head" data-face={ourCall !== null ? "" : undefined}>
-				{/* On a call to this teammate its face grows to the card's full height, ringed. */}
+				{/* On a call to this teammate its face grows to the card's full height, ringed, the call's status beside it. */}
 				{ourCall !== null && <CallFace call={ourCall} persona={persona} />}
-				<Band>
-					{ourCall !== null ? <CallStatus call={ourCall} roster={roster} /> : pill}
-				</Band>
+				{ourCall !== null && (
+					<Band>
+						<CallStatus call={ourCall} roster={roster} />
+					</Band>
+				)}
 				{callBar}
 			</div>
+		</>
 	);
 });
 

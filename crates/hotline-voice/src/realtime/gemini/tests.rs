@@ -1065,3 +1065,120 @@ async fn live_gemini_answers_a_text_turn_with_speech_and_its_transcript() {
     assert!(audio > 0, "no speech came back");
     session.close().await;
 }
+
+/// G3 (Shield, Gemini review): a session resumed by its handle still waits
+/// for the result of a call it made before the connection went, and is sent
+/// it there; the same call sent again by the resumed session is taken once.
+#[tokio::test]
+async fn a_resumed_session_gets_its_calls_results_and_a_call_sent_again_is_taken_once() {
+    let (listener, url) = listen().await;
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let (mut first, _) = accept(&listener).await;
+        handshake(&mut first).await;
+        send(
+            &mut first,
+            json!({"sessionResumptionUpdate": {"newHandle": "handle-1", "resumable": true}}),
+        )
+        .await;
+        send(&mut first, tool_call("c1", "Fix the build.")).await;
+        seen_rx.await.unwrap();
+        drop(first);
+        let (mut second, _) = accept(&listener).await;
+        let setup = handshake(&mut second).await;
+        assert_eq!(setup["sessionResumption"], json!({"handle": "handle-1"}));
+        // The resumed session sends the unanswered call again, then a new one.
+        send(&mut second, tool_call("c1", "Fix the build.")).await;
+        send(&mut second, tool_call("c2", "Check the docs.")).await;
+        let result = receive(&mut second).await;
+        let response = &result["toolResponse"]["functionResponses"][0];
+        assert_eq!(response["id"], "c1", "{result}");
+        assert_eq!(response["response"]["output"], "Work accepted.");
+        closed(&mut second).await;
+    });
+    let mut gemini = voice(&url);
+    gemini.waits.words = Duration::from_millis(100);
+    let mut session = gemini.open(config()).await.unwrap();
+    let events = until(&mut session, |event| {
+        matches!(event, RealtimeEvent::ToolCall { .. })
+    })
+    .await;
+    assert_eq!(
+        events.last(),
+        Some(&tell("c1", "Fix the build.")),
+        "{events:?}"
+    );
+    seen_tx.send(()).unwrap();
+    let events = until(
+        &mut session,
+        |event| matches!(event, RealtimeEvent::ToolCall { call_id, .. } if call_id == "c2"),
+    )
+    .await;
+    assert!(events.contains(&RealtimeEvent::Renewed), "{events:?}");
+    assert!(
+        !events.contains(&tell("c1", "Fix the build.")),
+        "taken once: {events:?}"
+    );
+    session
+        .input
+        .tool_result("c1", "Work accepted.", false)
+        .await
+        .unwrap();
+    session.close().await;
+    finish(server).await;
+}
+
+/// G3: a fresh session, when the handle is refused, knows none of the old
+/// session's calls: its transcript says each one still unanswered was
+/// taken, so the model does not make it again.
+#[tokio::test]
+async fn a_fresh_session_is_told_the_calls_the_old_one_made() {
+    let (listener, url) = listen().await;
+    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let (mut first, _) = accept(&listener).await;
+        handshake(&mut first).await;
+        send(
+            &mut first,
+            json!({"sessionResumptionUpdate": {"newHandle": "handle-1", "resumable": true}}),
+        )
+        .await;
+        send(&mut first, tool_call("c1", "Fix the build.")).await;
+        seen_rx.await.unwrap();
+        drop(first);
+        let (mut second, _) = accept(&listener).await;
+        receive(&mut second).await;
+        second
+            .close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "session not found".into(),
+            }))
+            .await
+            .unwrap();
+        let (mut third, _) = accept(&listener).await;
+        let setup = handshake(&mut third).await;
+        let instructions = setup["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            instructions
+                .matches("You: [Called tell_teammate; the desk took the call.")
+                .count(),
+            1,
+            "{instructions}"
+        );
+        closed(&mut third).await;
+    });
+    let mut gemini = voice(&url);
+    gemini.waits.words = Duration::from_millis(100);
+    let mut session = gemini.open(config()).await.unwrap();
+    until(&mut session, |event| {
+        matches!(event, RealtimeEvent::ToolCall { .. })
+    })
+    .await;
+    seen_tx.send(()).unwrap();
+    until(&mut session, |event| *event == RealtimeEvent::Renewed).await;
+    session.close().await;
+    finish(server).await;
+}

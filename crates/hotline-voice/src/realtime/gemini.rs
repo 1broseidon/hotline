@@ -22,7 +22,11 @@
 //! - **A result** is a `toolResponse` that names the call it answers. One
 //!   the model should speak after is scheduled `WHEN_IDLE`, one it should not
 //!   `SILENT`, so no reply is asked for at all. A result for a call the
-//!   server cancelled, or one from before a reconnect, is not sent.
+//!   server cancelled is not sent. A session resumed by its handle still
+//!   waits for its calls' results and is sent them; a fresh session knows
+//!   none of the old one's calls, so it is told in its transcript that each
+//!   was taken, and their results are not sent. A call a resumed session
+//!   sends again is taken once.
 //! - **A line to say, or a text turn,** is a `clientContent` user turn, which
 //!   cuts off any reply in progress, so it waits until the model and the
 //!   caller are both quiet and goes one at a time, each once.
@@ -428,6 +432,9 @@ struct Driver {
     /// names both.
     calls: HashMap<String, String>,
     cancelled: HashSet<String>,
+    /// Every tool call taken on this call, by id, whatever connection it
+    /// came on: one a resumed session sends again is not taken twice.
+    taken: HashSet<String>,
     caller: Option<CallerTurn>,
     /// Tool calls waiting for the caller turn they answer to be heard.
     held: Vec<RealtimeEvent>,
@@ -472,6 +479,7 @@ impl Driver {
             handle: None,
             calls: HashMap::new(),
             cancelled: HashSet::new(),
+            taken: HashSet::new(),
             caller: None,
             held: Vec::new(),
             lines: VecDeque::new(),
@@ -584,8 +592,8 @@ impl Driver {
             && self.owed.is_none();
         if self.leave_by.is_some_and(|by| quiet || now >= by) {
             self.wind_down().await?;
-            let fresh = self.resume().await?;
-            self.replace(socket, fresh).await;
+            let (fresh, resumed) = self.resume().await?;
+            self.replace(socket, fresh, resumed).await;
             self.emit(RealtimeEvent::Renewed).await?;
             return Box::pin(self.tend(socket)).await;
         }
@@ -690,6 +698,10 @@ impl Driver {
                 else {
                     return Err(self.voice.malformed());
                 };
+                if !self.taken.insert(call_id.into()) {
+                    self.trace("toolCall again");
+                    continue;
+                }
                 let arguments = match &call["args"] {
                     Value::Null => "{}".to_string(),
                     args => args.to_string(),
@@ -957,17 +969,18 @@ impl Driver {
             .map_err(|error| self.voice.socket_error(error))
     }
 
-    /// A new connection carrying the session on: resumed from the latest
-    /// handle, else, or when the server refuses it, a fresh session told
-    /// the conversation so far.
-    async fn resume(&mut self) -> Result<Socket, SpeechError> {
+    /// A new connection carrying the session on, and whether it resumed
+    /// it: resumed from the latest handle, else, or when the server refuses
+    /// it, a fresh session told the conversation so far, with each call it
+    /// made that the desk took and whose answer it can no longer be sent.
+    async fn resume(&mut self) -> Result<(Socket, bool), SpeechError> {
         if let Some(handle) = self.handle.clone() {
             match self
                 .voice
                 .connect(&self.config, &self.config.instructions, Some(&handle))
                 .await
             {
-                Ok(socket) => return Ok(socket),
+                Ok(socket) => return Ok((socket, true)),
                 Err(SpeechError::Malformed { .. }) => {
                     eprintln!(
                         "[voice] {MODEL}: the session could not be resumed; starting a fresh one with the transcript"
@@ -977,8 +990,22 @@ impl Driver {
                 Err(error) => return Err(error),
             }
         }
+        // A fresh session knows no call of the old one's, so their answers
+        // cannot reach it: it is told they were taken, once.
+        let mut owed: Vec<String> = std::mem::take(&mut self.calls).into_values().collect();
+        owed.sort();
+        for name in owed {
+            self.carry.push(
+                "You",
+                &format!("[Called {name}; the desk took the call. Its answer did not reach this session, so do not call it again for the same request.]"),
+            );
+        }
         let instructions = self.carry.instructions(&self.config.instructions);
-        self.voice.connect(&self.config, &instructions, None).await
+        let socket = self
+            .voice
+            .connect(&self.config, &instructions, None)
+            .await?;
+        Ok((socket, false))
     }
 
     /// Only an unreachable server is retried: a refused key or a rejected
@@ -991,8 +1018,8 @@ impl Driver {
         let mut attempt = 0;
         loop {
             match self.resume().await {
-                Ok(fresh) => {
-                    self.replace(socket, fresh).await;
+                Ok((fresh, resumed)) => {
+                    self.replace(socket, fresh, resumed).await;
                     return self.emit(RealtimeEvent::Renewed).await;
                 }
                 Err(error @ SpeechError::Unreachable { .. }) => {
@@ -1018,13 +1045,16 @@ impl Driver {
         Ok(())
     }
 
-    /// Moves the call onto `fresh`. A result still owed on the old
-    /// connection is not sent here.
-    async fn replace(&mut self, socket: &mut Socket, fresh: Socket) {
+    /// Moves the call onto `fresh`. A session resumed by its handle still
+    /// waits for the results of the calls it made, which go to it there; a
+    /// fresh session knows none of them, so a result for one is not sent.
+    async fn replace(&mut self, socket: &mut Socket, fresh: Socket, resumed: bool) {
         let mut old = std::mem::replace(socket, fresh);
         let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
-        self.calls.clear();
-        self.cancelled.clear();
+        if !resumed {
+            self.calls.clear();
+            self.cancelled.clear();
+        }
         self.responding = false;
         self.asked = None;
         self.asked_after = false;

@@ -234,6 +234,7 @@ impl Room {
             attachments: Some(vec![attachment]),
             scheduled: None,
             sources: Vec::new(),
+            said: None,
         };
         let taken = (from.kind == ThreadKind::Job
             || (from.kind == ThreadKind::Dm && self.is_quiet(&from)))

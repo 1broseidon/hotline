@@ -377,3 +377,78 @@ async fn check_work_and_the_fronts_context_agree_once_a_helper_ends() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
 }
+
+/// A helper that finishes while the person is on the call: its spoken
+/// version is said there once, and its post is quiet, so the person is not
+/// pushed what they just heard. Every provider.
+#[tokio::test]
+async fn a_helper_finishing_mid_call_is_said_once_and_its_post_is_quiet() {
+    for provider in ["grok", "openai", "gpt-live"] {
+        let (front, mut asked, events) = front(provider);
+        let mut desk = open_with_front(Some(front.clone())).await;
+        let (ada, _) = desk.teammate("Ada", Driver::HotlineAgent, false).await;
+        let call = start_call(&mut desk, &ada, &front).await;
+        let gate = desk.root.path().join("boats-finish");
+        let words = task(
+            "Count the boats.",
+            &gate,
+            "Twelve boats.",
+            "BOATS: twelve in the harbour.",
+        );
+        event(
+            &events,
+            tool(
+                provider,
+                "boats",
+                "start_helper",
+                json!({"title":"Boat count","words":words}),
+            ),
+        )
+        .await;
+        assert!(result(&mut asked, "boats").await.contains("started"));
+        let key = helper_key(&desk, &ada, "Boat count").expect("its link is in the chat");
+        std::fs::write(&gate, "finish").unwrap();
+        let mut says = Vec::new();
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                if let Some(Command::Say(text)) = asked.recv().await {
+                    says.push(text);
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the result is said on the call");
+        assert_eq!(says, ["Twelve boats."], "{provider}: its spoken version");
+        crate::common::until("its result is home", || {
+            !posts_from(&desk, &ada, &key).is_empty()
+        })
+        .await;
+        let side = StreamId::Side(key.clone());
+        crate::common::until("its turn is over", || {
+            desk.log
+                .load(&side)
+                .iter()
+                .any(|event| event["kind"] == "turn")
+        })
+        .await;
+        desk.client
+            .call("voice.call_end", json!({"callId":call}))
+            .await;
+        while let Ok(Some(command)) =
+            tokio::time::timeout(Duration::from_millis(200), asked.recv()).await
+        {
+            if let Command::Say(text) = command {
+                says.push(text);
+            }
+        }
+        assert_eq!(says, ["Twelve boats."], "{provider}: said once");
+        let posts = posts_from(&desk, &ada, &key);
+        assert_eq!(posts.len(), 1, "{provider}: posted once: {posts:?}");
+        assert_eq!(posts[0]["text"], "BOATS: twelve in the harbour.");
+        assert_eq!(
+            posts[0]["silent"], true,
+            "{provider}: heard on the call, not pushed"
+        );
+    }
+}

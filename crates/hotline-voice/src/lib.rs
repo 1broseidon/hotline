@@ -1369,6 +1369,33 @@ impl Calls {
         })
     }
 
+    /// Says `text`, a result the teammate's work posts to the main chat as
+    /// `event`, on the live call to `persona`, once. True when the call took
+    /// it: the post is then quiet, as the person hears it here. False with no
+    /// live call or one on hold, and the post wakes the person instead. It is
+    /// not an answer to any line of theirs, so an interruption of the
+    /// conversation's turn does not drop it.
+    pub fn say_posted(&self, persona: &str, event: &str, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        let mut calls = lock(&self.calls);
+        let Some(call) = calls.iter_mut().rev().find(|call| {
+            call.state != VoiceState::Ended
+                && call.front.is_some()
+                && call.target.as_deref() == Some(persona)
+        }) else {
+            return false;
+        };
+        if call.spoken_events.iter().any(|id| id == event) {
+            return true;
+        }
+        if call.state == VoiceState::Held {
+            return false;
+        }
+        begin_answer(call, event).is_some_and(|said| said.send(text.into()).is_ok())
+    }
+
     /// The teammate's session finished a turn said on a call to it, left it
     /// open only for its subagents, or dropped it unrun: once what it said is
     /// said, the call listens.

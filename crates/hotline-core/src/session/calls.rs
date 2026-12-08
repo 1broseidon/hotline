@@ -279,12 +279,15 @@ impl Room {
         self.tape(persona)
             .into_iter()
             .skip(closing.posted_after)
+            // A helper started on the call posts from its work thread: what it
+            // posted, and was said on the call, is in the chat already.
             .filter(|event| {
                 event["kind"] == "agent"
-                    && closing.threads.iter().any(|thread| {
-                        event["from"]["thread"] == thread.key
-                            && event["from"]["kind"] == thread.kind.name()
-                    })
+                    && (event["from"]["kind"] == ThreadKind::Side.name()
+                        || closing.threads.iter().any(|thread| {
+                            event["from"]["thread"] == thread.key
+                                && event["from"]["kind"] == thread.kind.name()
+                        }))
             })
             .collect()
     }

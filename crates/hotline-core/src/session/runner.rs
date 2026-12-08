@@ -64,6 +64,10 @@ pub(super) struct Driven {
     /// The agent lines since the last tool card: what it said once the work
     /// was done, which is the report.
     pub last_words: Vec<String>,
+    /// The version written to be heard of each of those lines that wrote
+    /// one: what a helper's result is said as on a live call, which the
+    /// written line no longer carries off a call ([`Room::post_home`]).
+    pub last_spoken: Vec<String>,
     /// The error the turn ended on, when it ended on one.
     pub failure: Option<String>,
     /// Whether the agent raised a permission card.
@@ -239,6 +243,15 @@ pub(super) async fn drive_updates(
             if let Update::Message { id, .. } = &update {
                 shown.remove(id);
             }
+            if let Update::Message {
+                kind: MessageKind::Agent,
+                text,
+                ..
+            } = &update
+                && let Some(spoken) = crate::voice::spoken::versions(text).spoken
+            {
+                driven.last_spoken.push(spoken);
+            }
             let asked = matches!(update, Update::Permission { .. });
             driven.asked |= asked;
             for event in event_of(
@@ -252,7 +265,10 @@ pub(super) async fn drive_updates(
                         driven.replies.push(text.clone());
                         driven.last_words.push(text.clone());
                     }
-                    TranscriptEvent::Tool { .. } => driven.last_words.clear(),
+                    TranscriptEvent::Tool { .. } => {
+                        driven.last_words.clear();
+                        driven.last_spoken.clear();
+                    }
                     TranscriptEvent::Notice {
                         level: NoticeLevel::Error,
                         text,

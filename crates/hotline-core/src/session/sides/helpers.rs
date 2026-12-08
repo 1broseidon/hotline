@@ -206,12 +206,35 @@ impl Room {
         } else {
             driven.last_words.join("\n\n")
         };
-        let text = match &driven.failure {
-            Some(failure) => format!("{title} failed: {}", cut_line(failure)),
-            None if said.trim().is_empty() => format!("{title}: finished, with nothing written."),
-            None => crate::voice::spoken::versions(&said).written,
+        let (text, spoken) = match &driven.failure {
+            Some(failure) => {
+                let text = format!("{title} failed: {}", cut_line(failure));
+                (text.clone(), text)
+            }
+            None if said.trim().is_empty() => {
+                let text = format!("{title}: finished, with nothing written.");
+                (text.clone(), text)
+            }
+            None => {
+                let written = crate::voice::spoken::versions(&said).written;
+                let spoken = if driven.last_spoken.is_empty() {
+                    written.clone()
+                } else {
+                    format!(
+                        "<spoken>{}</spoken><written>{written}</written>",
+                        driven.last_spoken.join(" ")
+                    )
+                };
+                (written, spoken)
+            }
         };
-        if let Err(error) = self.post(&side.persona_id, &side.thread, Post::words(&text)) {
+        // On a live call it is said there, its spoken version, and not
+        // pushed; after the hang-up it is pushed and nothing is said.
+        let post = Post {
+            said: Some(spoken),
+            ..Post::words(&text)
+        };
+        if let Err(error) = self.post(&side.persona_id, &side.thread, post) {
             eprintln!("[voice] a helper's result was not posted: {error}");
         }
     }

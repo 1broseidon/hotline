@@ -1182,3 +1182,14 @@ async fn a_fresh_session_is_told_the_calls_the_old_one_made() {
     session.close().await;
     finish(server).await;
 }
+
+/// G4 (Shield, Gemini review): the key goes only over TLS. A plain `http`
+/// base opens only where tests allow it; the product, built without the
+/// test support, refuses it.
+#[test]
+fn the_key_goes_in_the_clear_only_to_a_tests_server() {
+    assert_eq!(socket_scheme("https", false), Some("wss"));
+    assert_eq!(socket_scheme("http", false), None);
+    assert_eq!(socket_scheme("ftp", true), None);
+    assert_eq!(socket_scheme("http", true), Some("ws"));
+}

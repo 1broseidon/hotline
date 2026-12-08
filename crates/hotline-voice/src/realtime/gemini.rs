@@ -121,6 +121,20 @@ const WAITS: Waits = Waits {
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// Whether a plain `http` base may be opened: only in tests, whose server
+/// is on this machine. The product never sends the key in the clear.
+const PLAIN_ALLOWED: bool = cfg!(any(test, feature = "test-support"));
+
+/// The WebSocket scheme for a base URL's scheme, or `None` when the key
+/// may not go there: `https` always, `http` only when `plain` allows it.
+fn socket_scheme(scheme: &str, plain: bool) -> Option<&'static str> {
+    match scheme {
+        "https" => Some("wss"),
+        "http" if plain => Some("ws"),
+        _ => None,
+    }
+}
+
 #[derive(Clone)]
 pub struct GeminiLive {
     endpoint: Endpoint,
@@ -185,11 +199,7 @@ impl GeminiLive {
             self.endpoint.base_url.trim_end_matches('/')
         ))
         .map_err(|_| self.malformed())?;
-        let scheme = match url.scheme() {
-            "https" => "wss",
-            "http" => "ws",
-            _ => return Err(self.malformed()),
-        };
+        let scheme = socket_scheme(url.scheme(), PLAIN_ALLOWED).ok_or_else(|| self.malformed())?;
         url.set_scheme(scheme).map_err(|()| self.malformed())?;
         hotline_room::tls::install_crypto_provider();
         let mut request = url

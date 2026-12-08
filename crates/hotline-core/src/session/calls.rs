@@ -237,10 +237,18 @@ impl Room {
                     }
                     closings.remove(&persona);
                 }
+                // The model's claims about work still going are dropped: it
+                // read a transcript that is old by now. What runs is said
+                // from the room as the note posts, in the chat alone; the
+                // link and the call keep the note, which does not go stale.
+                let note = note.map(|mut note| {
+                    note.note = without_work_claims(&note.note);
+                    note
+                });
                 if let Some(note) = &note {
                     let post = Post {
                         sources: closing.threads.clone(),
-                        ..Post::words(&note.note)
+                        ..Post::words(&with_running(&note.note, &room.running_work(&persona)))
                     };
                     if room.post(&persona, &thread, post).is_err() {
                         return;
@@ -279,12 +287,15 @@ impl Room {
         self.tape(persona)
             .into_iter()
             .skip(closing.posted_after)
+            // A helper started on the call posts from its work thread: what it
+            // posted, and was said on the call, is in the chat already.
             .filter(|event| {
                 event["kind"] == "agent"
-                    && closing.threads.iter().any(|thread| {
-                        event["from"]["thread"] == thread.key
-                            && event["from"]["kind"] == thread.kind.name()
-                    })
+                    && (event["from"]["kind"] == ThreadKind::Side.name()
+                        || closing.threads.iter().any(|thread| {
+                            event["from"]["thread"] == thread.key
+                                && event["from"]["kind"] == thread.kind.name()
+                        }))
             })
             .collect()
     }
@@ -363,6 +374,90 @@ impl Room {
     }
 }
 
+/// A closing note without the model's own claims about work still going,
+/// its lines kept as they were.
+fn without_work_claims(note: &str) -> String {
+    let kept = note
+        .lines()
+        .map(|line| {
+            sentences(line)
+                .into_iter()
+                .filter(|sentence| !claims_work_state(sentence))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let kept = kept.trim();
+    if kept.is_empty() {
+        "The call ended.".to_string()
+    } else {
+        kept.to_string()
+    }
+}
+
+/// A closing note as it posts: with what runs for the teammate now, by
+/// title, when anything does. With nothing running it says nothing of
+/// pending work.
+fn with_running(note: &str, running: &hotline_voice::call_room::RunningWork) -> String {
+    let titles: Vec<&str> = running
+        .main
+        .iter()
+        .chain(&running.helpers)
+        .map(|item| item.title.trim().trim_end_matches(['.', '!', '?']))
+        .collect();
+    if titles.is_empty() {
+        note.to_string()
+    } else {
+        format!("{note}\n\nStill running: {}.", titles.join(", "))
+    }
+}
+
+/// The sentences of `text`, each with its own end, cut after a stop that a
+/// space or a line follows.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|(_, next)| next.is_whitespace())
+        {
+            let end = at + c.len_utf8();
+            let sentence = text[start..end].trim();
+            if !sentence.is_empty() {
+                out.push(sentence);
+            }
+            start = end;
+        }
+    }
+    let rest = text[start..].trim();
+    if !rest.is_empty() {
+        out.push(rest);
+    }
+    out
+}
+
+/// Whether a sentence of a closing note says work is still going.
+fn claims_work_state(sentence: &str) -> bool {
+    let lower = sentence.to_lowercase();
+    [
+        "pending",
+        "still running",
+        "still working",
+        "in progress",
+        "underway",
+        "under way",
+        "assigned",
+        "awaiting",
+        "is running",
+        "are running",
+        "will post",
+        "will report",
+    ]
+    .iter()
+    .any(|claim| lower.contains(claim))
+}
+
 /// Three short paragraphs fit in chat; longer answers belong behind the link.
 fn short_call_post(text: &str) -> bool {
     text.chars().count() <= 900
@@ -394,4 +489,42 @@ fn claims_missing_result(note: &str) -> bool {
     ]
     .iter()
     .any(|claim| lower.contains(claim))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hotline_voice::call_room::{RunningWork, WorkItem};
+
+    fn item(title: &str) -> WorkItem {
+        WorkItem {
+            id: "a1b2c3d4".into(),
+            title: title.into(),
+            started_ms: 0,
+            last: None,
+        }
+    }
+
+    /// A closing note says what runs from the room alone: the model's own
+    /// claims are dropped, and with nothing running nothing is added.
+    #[test]
+    fn a_closing_note_names_what_runs_and_drops_the_models_claims() {
+        let note = without_work_claims(
+            "Harbour plan: agreed on the beacon repair. The boat count is still running in the background.\nThe lens was cleaned.",
+        );
+        assert_eq!(
+            note,
+            "Harbour plan: agreed on the beacon repair.\nThe lens was cleaned."
+        );
+        assert_eq!(with_running(&note, &RunningWork::default()), note);
+        let running = RunningWork {
+            main: Some(item("Survey the harbour")),
+            helpers: vec![item("Boat count")],
+        };
+        assert_eq!(
+            with_running("Agreed.", &running),
+            "Agreed.\n\nStill running: Survey the harbour, Boat count."
+        );
+        assert_eq!(without_work_claims("Work is pending."), "The call ended.");
+    }
 }

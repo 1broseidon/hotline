@@ -1394,7 +1394,7 @@ async fn a_line_that_reaches_a_thread_as_it_parks_reopens_it_and_is_heard() {
     let ending = end_apart(&room, side.clone(), Ending::Park);
     held.entered();
 
-    room.say_in_side(&side, "a late line", None, None);
+    room.say_in_side(&side, "a late line", None, None, None);
     held.release();
     ending.join().unwrap();
     until("the late line is heard by an agent again", || {

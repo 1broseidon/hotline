@@ -8,10 +8,11 @@ use super::super::*;
 use super::live_work::{Front, event, result};
 use hotline_voice::realtime::{Command, Realtime, RealtimeConfig, RealtimeEvent, RealtimeSession};
 use hotline_voice::speech::{SpeechError, SpeechId};
+use hotline_voice::test_support::brief;
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
-fn front(
+pub(super) fn front(
     provider: &'static str,
 ) -> (
     Arc<Front>,
@@ -49,7 +50,7 @@ async fn typed(desk: &mut Desk, persona: &str, text: &str) {
     crate::common::until("the typed turn finishes", || turns(desk) > before).await;
 }
 
-async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
+pub(super) async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
     *front.config.lock().unwrap() = None;
     let call = uuid::Uuid::new_v4().to_string();
     let started = desk
@@ -65,7 +66,7 @@ async fn start_call(desk: &mut Desk, persona: &str, front: &Front) -> String {
 }
 
 /// The next standing prompt the front is given that holds `wanted`.
-async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> String {
+pub(super) async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> String {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if let Some(Command::Instructions(text)) = asked.recv().await
@@ -80,7 +81,7 @@ async fn instructions(asked: &mut mpsc::Receiver<Command>, wanted: &str) -> Stri
 }
 
 /// The next line the front is given to say.
-async fn said(asked: &mut mpsc::Receiver<Command>) -> String {
+pub(super) async fn said(asked: &mut mpsc::Receiver<Command>) -> String {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if let Some(Command::Say(text)) = asked.recv().await {
@@ -163,21 +164,28 @@ async fn the_front_reads_the_current_chapter_of_the_main_chat_live() {
         .await;
 }
 
-/// The work route, as each provider's adapter delivers it: a tool call, or
-/// for GPT-Live a delegation's text.
-fn work(provider: &str, id: &str, arguments: Value) -> RealtimeEvent {
+/// A front tool call, as each provider's adapter delivers it: a tool call,
+/// or for GPT-Live a delegation's text naming the tool.
+pub(super) fn tool(provider: &str, id: &str, name: &str, arguments: Value) -> RealtimeEvent {
     if provider == "gpt-live" {
+        let mut text = arguments;
+        text["tool"] = json!(name);
         RealtimeEvent::Delegated {
             call_id: id.into(),
-            text: arguments.to_string(),
+            text: text.to_string(),
         }
     } else {
         RealtimeEvent::ToolCall {
             call_id: id.into(),
-            name: "work_on_it".into(),
+            name: name.into(),
             arguments: arguments.to_string(),
         }
     }
+}
+
+/// The work route, as each provider's adapter delivers it.
+fn work(provider: &str, id: &str, arguments: Value) -> RealtimeEvent {
+    tool(provider, id, "tell_teammate", arguments)
 }
 
 /// A2: work asked on a live call is the person's line in the main
@@ -261,7 +269,11 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             let dm = desk.log.load(&tape);
             let users: Vec<_> = dm.iter().filter(|event| event["kind"] == "user").collect();
             assert_eq!(users.len(), 1, "{dm:?}");
-            assert_eq!(users[0]["text"], words);
+            assert_eq!(
+                users[0]["text"],
+                brief(Some("Write the beacon plan down."), &words),
+                "the person's words, quoted, then the voice's reading"
+            );
             assert!(
                 users[0]["id"]
                     .as_str()
@@ -367,7 +379,22 @@ async fn hanging_up_leaves_the_main_work_and_its_helper_running() {
         .call("voice.call_end", json!({"callId":call}))
         .await;
     desk.advance(121).await;
-    desk.closing(tape_sub).await;
+    // The note says the work still runs, from the room as it posts.
+    let note = desk
+        .event(tape_sub, |event| {
+            event["kind"] == "agent"
+                && event["text"].as_str().is_some_and(|text| {
+                    text.starts_with("Harbour plan: agreed on the beacon repair.")
+                })
+        })
+        .await;
+    assert!(
+        note["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("\n\nStill running: Count the boats in the harbour."),
+        "{note}"
+    );
     std::fs::write(&helper_gate, "finish").unwrap();
     crate::common::until("the helper finishes", || {
         desk.log
@@ -458,10 +485,11 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
             "{output}"
         );
         assert!(reply, "the voice says so rather than going quiet");
+        let asked = brief(Some("Also check the lens."), "Also check the lens.");
         crate::common::until("the line is in the main conversation", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == "Also check the lens."
+                    && event["text"] == asked
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with("voice:"))
@@ -471,15 +499,12 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
         std::fs::write(&gate, "finish").unwrap();
         crate::common::until("the main conversation finishes", || {
             let dm = desk.log.load(&tape);
-            let line = dm
-                .iter()
-                .position(|event| event["text"] == "Also check the lens.")
-                .unwrap();
+            let line = dm.iter().position(|event| event["text"] == asked).unwrap();
             let last_turn = dm.iter().rposition(|event| event["kind"] == "turn");
             last_turn.is_some_and(|turn| turn > line)
                 && !dm[line..]
                     .iter()
-                    .any(|event| event["kind"] == "user" && event["text"] != "Also check the lens.")
+                    .any(|event| event["kind"] == "user" && event["text"] != asked)
         })
         .await;
         desk.client
@@ -499,11 +524,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         let call = start_call(&mut desk, &ada, &front).await;
         event(
             &events,
-            work(
-                "grok",
-                "idle",
-                json!({"words":"Never mind.","action":"stop"}),
-            ),
+            tool("grok", "idle", "stop", json!({"work":"main"})),
         )
         .await;
         assert!(
@@ -528,11 +549,7 @@ async fn stop_on_the_call_stops_the_main_turn() {
         .await;
         event(
             &events,
-            work(
-                "grok",
-                "stop",
-                json!({"words":"Never mind, drop it.","action":"stop"}),
-            ),
+            tool("grok", "stop", "stop", json!({"work":"main"})),
         )
         .await;
         let stopped = result(&mut asked, "stop").await;
@@ -719,11 +736,11 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             .collect();
         if delegates {
             assert_eq!(tools, [] as [&str; 0]);
-            assert!(instructions.contains("client delegation to invoke work_on_it"));
+            assert!(instructions.contains("client delegation to act"));
             assert!(!instructions.contains("never answer from memory"));
         } else {
             assert!(
-                tools.contains(&"work_on_it") && tools.contains(&"remain_silent"),
+                tools.contains(&"tell_teammate") && tools.contains(&"remain_silent"),
                 "{tools:?}"
             );
             assert!(!instructions.contains("client delegation"));
@@ -764,12 +781,12 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         provider
             .send(json!({"type":"heard","text":"Redo that."}))
             .unwrap();
-        let arguments = json!({"words":words,"action":"work"});
+        let arguments = json!({"words":words});
         provider
             .send(if delegates {
                 json!({"type":"delegation","id":"w1","text":arguments.to_string()})
             } else {
-                json!({"type":"tool_call","id":"w1","name":"work_on_it","arguments":arguments})
+                json!({"type":"tool_call","id":"w1","name":"tell_teammate","arguments":arguments})
             })
             .unwrap();
         let answer = sent(&mut wire, "result", |message| message["id"] == "w1").await;
@@ -783,7 +800,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         crate::common::until("the request is the main conversation's", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == words
+                    && event["text"] == brief(Some("Redo that."), &words)
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
@@ -812,7 +829,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             .send(if delegates {
                 json!({"type":"delegation","id":"w2","text":arguments.to_string()})
             } else {
-                json!({"type":"tool_call","id":"w2","name":"work_on_it","arguments":arguments})
+                json!({"type":"tool_call","id":"w2","name":"tell_teammate","arguments":arguments})
             })
             .unwrap();
         sent(&mut wire, "result", |message| message["id"] == "w2").await;
@@ -820,7 +837,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             desk.log
                 .load(&tape)
                 .iter()
-                .any(|event| event["text"] == late)
+                .any(|event| event["text"] == brief(Some("Redo that."), &late))
         })
         .await;
         desk.client

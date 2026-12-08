@@ -46,6 +46,47 @@ pub enum Told {
     Busy { with: String },
 }
 
+/// A helper a live call started for the teammate: a work thread of its own
+/// that belongs to the teammate, not to the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Helper {
+    /// The short id the front names it by when it checks on it or stops it.
+    pub id: String,
+    pub title: String,
+}
+
+/// What the person asked a live call to stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopWhat {
+    /// The main conversation's turn.
+    Main,
+    /// One helper, by the id the front was given.
+    Helper(String),
+    /// The main conversation's turn and every helper.
+    All,
+}
+
+/// What runs for a teammate now, read from the room's own state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunningWork {
+    /// The main conversation's turn, when one runs.
+    pub main: Option<WorkItem>,
+    /// Each work thread of the teammate's with a turn in flight, or helpers
+    /// of its own still running, oldest first.
+    pub helpers: Vec<WorkItem>,
+}
+
+/// One piece of running work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkItem {
+    pub id: String,
+    pub title: String,
+    /// When it started, in milliseconds since the epoch.
+    pub started_ms: i64,
+    /// What it did last: a tool's title or the start of a line it said.
+    pub last: Option<String>,
+}
+
 #[async_trait]
 pub trait CallRoom: Send + Sync {
     /// Hold the live room for one operation; calls themselves do not own it.
@@ -99,9 +140,16 @@ pub trait CallRoom: Send + Sync {
         origin: &crate::Origin,
         instruction: &str,
     ) -> Result<Told, String>;
-    /// The person's Stop of the main conversation's turn, said on a call.
-    /// Says whether a turn was running.
-    async fn stop_teammate(&self, persona: &str) -> Result<bool, String>;
+    /// A helper of the teammate's for a separate piece of work the person
+    /// asked for on a call: a work thread with `text` as its first line,
+    /// titled `title`. It is the teammate's, so a hang-up leaves it running.
+    async fn start_helper(&self, persona: &str, title: &str, text: &str) -> Result<Helper, String>;
+    /// The person's explicit stop, said on a call: the main conversation's
+    /// turn, one helper, or both kinds. Answers the titles of what was
+    /// running and is now stopped.
+    async fn stop_work(&self, persona: &str, what: &StopWhat) -> Result<Vec<String>, String>;
+    /// What runs for the teammate now, from the room's state.
+    fn running_work(&self, persona: &str) -> RunningWork;
     /// Nudges a direct call's teammate turn once when it has stayed silent
     /// far beyond a normal tool run after speaking its opening scope.
     fn nudge_overrun(&self, _persona: &str, _thread: &ThreadId) -> bool {

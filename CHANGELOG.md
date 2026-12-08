@@ -46,6 +46,12 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   teammate on the call's own thread, and the closing note could end its
   helpers. Applies to Grok Voice, GPT Realtime, GPT-Live and Hotline Voice's
   local front; Turn by turn is unchanged (ADR 0008, amended 2026-12-07).
+- On a live call the voice can start a helper for a separate piece of work,
+  stop one helper, the main work or all of it when you say so, and check
+  what is running. A helper keeps going after you hang up and posts its
+  result to the chat once: said on the call if you are still on it, pushed
+  to your phone if not, never both. The note after a call says what is
+  still running, and nothing about pending work when nothing is.
 
 ## [0.51.1] - 2026-12-07
 

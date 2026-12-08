@@ -5,7 +5,7 @@
 //! The person's finalized words go to the local model, not to the teammate's
 //! session. It answers conversation itself, looks things up with read-only
 //! tools under the teammate's lease, and hands real work over with
-//! `work_on_it`, which goes to the teammate with the person's own words.
+//! `tell_teammate`, which goes to the teammate with the person's own words.
 //! Its reply is cut into units as it streams and each is spoken by the call's
 //! voice as it completes ([`Calls::say_reply`]). The teammate's results are
 //! said as the teammate wrote them, by the call's usual path, never through
@@ -34,8 +34,7 @@ mod units;
 
 pub(crate) use speculate::Speculated;
 
-use super::front::WORK_ON_IT;
-use super::front::{self, Handoff, REMAIN_SILENT, Speaks};
+use super::front::{self, Handoff, REMAIN_SILENT, STOP, Speaks, TELL_TEAMMATE};
 use super::front_prompt::{local_instructions, scrub};
 use super::front_tools::FrontTools;
 use super::record::Speaker;
@@ -281,7 +280,7 @@ fn schema(tools: &FrontTools) -> Value {
 fn schema_for(has: impl Fn(&str) -> bool) -> Value {
     let mut listed = vec![
         function(
-            WORK_ON_IT,
+            TELL_TEAMMATE,
             "Do real work: anything that writes, changes, fixes, runs, drafts, sends or saves. Also corrections to that work, and stop.",
             json!({"type": "object", "properties": {
                 "words": {"type": "string", "description": "What to do, in a few words."},
@@ -364,7 +363,7 @@ fn written_tool(text: &str) -> Option<&'static str> {
         .trim()
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '_')
         .to_lowercase();
-    [WORK_ON_IT, REMAIN_SILENT]
+    [TELL_TEAMMATE, REMAIN_SILENT]
         .into_iter()
         .chain(LOOKUPS.iter().map(|(name, _)| *name))
         .find(|name| bare == *name || bare.starts_with(&format!("{name}(")))
@@ -434,7 +433,7 @@ pub(crate) fn opens_with_a_promise(said: &str) -> bool {
 
 impl Written {
     /// A reply that promised work ([`opens_with_a_promise`]) and called no
-    /// tool, nor named one: it is taken as a call to `work_on_it`, so the
+    /// tool, nor named one: it is taken as a call to `tell_teammate`, so the
     /// desk hands the person's words over and the promise is kept. Its line
     /// is already said; a hand-off that is refused or queued is answered to
     /// the model, which says so.
@@ -446,7 +445,7 @@ impl Written {
             return false;
         }
         self.calls
-            .push(json!({"function": {"name": WORK_ON_IT, "arguments": {}}}));
+            .push(json!({"function": {"name": TELL_TEAMMATE, "arguments": {}}}));
         true
     }
 
@@ -467,7 +466,7 @@ impl Written {
 /// A reply read as it streams: its words cut into units, and which of them
 /// may be said. A unit that is leaked reasoning, or that names a tool, is
 /// not said, and neither is anything after it in the reply: the rest is
-/// reasoning or a call's arguments (`work_on_it(words="fix it. Then deploy")`).
+/// reasoning or a call's arguments (`tell_teammate(words="fix it. Then deploy")`).
 #[derive(Default)]
 struct Reading {
     cutter: Units,
@@ -618,9 +617,9 @@ impl DeskStop {
             messages: vec![
                 context::assistant(
                     "",
-                    &[json!({"function": {"name": WORK_ON_IT, "arguments": arguments}})],
+                    &[json!({"function": {"name": TELL_TEAMMATE, "arguments": arguments}})],
                 ),
-                context::tool(WORK_ON_IT, &answer),
+                context::tool(TELL_TEAMMATE, &answer),
             ],
             answer,
             running: true,
@@ -885,7 +884,7 @@ impl Calls {
                     log.tools.push(name.to_string());
                     // Only work the call took is handed over: a hand-off
                     // that was refused may be asked again, and is said.
-                    let (output, more) = if name == WORK_ON_IT && handed {
+                    let (output, more) = if name == TELL_TEAMMATE && handed {
                         let again = desk.map_or(HANDED_ALREADY, |desk| desk.answer.as_str());
                         (again.to_string(), false)
                     } else {
@@ -1019,7 +1018,7 @@ impl Calls {
     }
 
     /// A bare stop, sent by the desk before the model sees the turn: with
-    /// work running, through the call's own `work_on_it` as the model would
+    /// work running, through the call's own `tell_teammate` as the model would
     /// send it; with none, nothing is sent and the model is told so. The
     /// person's words go on the call first, so the stop follows them there.
     async fn desk_stop(&self, ready: &Ready, id: &str, text: &str, running: bool) -> DeskStop {
@@ -1027,12 +1026,11 @@ impl Calls {
         if !running {
             return DeskStop::nothing_running();
         }
-        let handed = json!({"words": text, "action": "stop"}).to_string();
         let (answer, _, handoff) = ready
             .bridge
             .lock()
             .await
-            .answer_tool(WORK_ON_IT, &handed)
+            .answer_tool(STOP, &json!({"work": "main"}).to_string())
             .await;
         DeskStop::sent(text, answer, handoff == Handoff::Took)
     }
@@ -1050,16 +1048,22 @@ impl Calls {
         ended: &CancellationToken,
     ) -> (String, bool, Handoff) {
         match name {
-            WORK_ON_IT => {
+            TELL_TEAMMATE => {
                 // The teammate works from what the person said, never from
-                // the small model's account of it; only the action is its.
+                // the small model's account of it; only the action is its,
+                // and a stop is the front's stop of the main conversation's
+                // turn, routed as any front's is.
                 let action = handed_action(arguments, heard);
-                let handed = json!({"words": heard, "action": action}).to_string();
+                let (tool, handed) = if action == "stop" {
+                    (STOP, json!({"work": "main"}))
+                } else {
+                    (TELL_TEAMMATE, json!({"words": heard}))
+                };
                 let (output, reply, handoff) = ready
                     .bridge
                     .lock()
                     .await
-                    .answer_tool(WORK_ON_IT, &handed)
+                    .answer_tool(tool, &handed.to_string())
                     .await;
                 if !spoke && action == "work" && output.starts_with("Work accepted") {
                     return (format!("{output} {SAY_A_LINE}"), true, handoff);
@@ -1222,12 +1226,12 @@ mod tests {
     /// before it are said, and the model's message keeps only those.
     #[test]
     fn a_tool_named_after_the_words_is_called_and_never_said() {
-        let (said, mut written) = read(&["I'll do it. ", "work_on_it"]);
+        let (said, mut written) = read(&["I'll do it. ", "tell_teammate"]);
         assert_eq!(said, ["I'll do it."]);
-        assert_eq!(written.named, Some(WORK_ON_IT));
+        assert_eq!(written.named, Some(TELL_TEAMMATE));
         let message = written.message();
         assert_eq!(message["content"], "I'll do it.");
-        assert_eq!(message["tool_calls"][0]["function"]["name"], WORK_ON_IT);
+        assert_eq!(message["tool_calls"][0]["function"]["name"], TELL_TEAMMATE);
         let (said, written) = read(&["remain_silent"]);
         assert_eq!(said, [] as [String; 0]);
         assert_eq!(written.named, Some(REMAIN_SILENT));
@@ -1237,9 +1241,9 @@ mod tests {
     /// is the call's arguments, not speech.
     #[test]
     fn nothing_after_a_named_tool_is_said() {
-        let (said, written) = read(&["work_on_it(words=\"fix it. ", "Then deploy\")"]);
+        let (said, written) = read(&["tell_teammate(words=\"fix it. ", "Then deploy\")"]);
         assert!(said.is_empty(), "{said:?}");
-        assert_eq!(written.named, Some(WORK_ON_IT));
+        assert_eq!(written.named, Some(TELL_TEAMMATE));
         let (said, _) = read(&["Sure thing. ", "thought: the user wants. ", "More here."]);
         assert_eq!(said, ["Sure thing."]);
     }
@@ -1319,8 +1323,8 @@ mod tests {
             message["content"].as_str().map(str::trim),
             Some("I'll book that car.")
         );
-        assert_eq!(message["tool_calls"][0]["function"]["name"], WORK_ON_IT);
-        let (_, mut named) = read(&["I'll do it. ", "work_on_it"]);
+        assert_eq!(message["tool_calls"][0]["function"]["name"], TELL_TEAMMATE);
+        let (_, mut named) = read(&["I'll do it. ", "tell_teammate"]);
         assert!(!named.promise_as_work());
         let (_, mut called) = read(&["I'll look. "]);
         called
@@ -1382,7 +1386,10 @@ mod tests {
     fn a_tool_name_written_as_words_is_never_spoken() {
         assert_eq!(written_tool("remain_silent"), Some(REMAIN_SILENT));
         assert_eq!(written_tool(" `remain_silent` "), Some(REMAIN_SILENT));
-        assert_eq!(written_tool("work_on_it(words=\"fix\")"), Some(WORK_ON_IT));
+        assert_eq!(
+            written_tool("tell_teammate(words=\"fix\")"),
+            Some(TELL_TEAMMATE)
+        );
         assert_eq!(written_tool("I'll stay quiet."), None);
         assert_eq!(written_tool("Let me search the thread."), None);
     }

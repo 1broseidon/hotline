@@ -108,6 +108,10 @@ pub(crate) struct Post {
     /// The job, when a job posted it.
     pub scheduled: Option<ScheduledRun>,
     pub sources: Vec<ThreadId>,
+    /// The result as it is said, tagged as a reply is: posted while the
+    /// person is on a live call to the teammate, it is said there and the
+    /// post is quiet, as they hear it on the call ([`Room::post`]).
+    pub said: Option<String>,
 }
 
 impl Post {
@@ -118,6 +122,7 @@ impl Post {
             attachments: None,
             scheduled: None,
             sources: Vec::new(),
+            said: None,
         }
     }
 }
@@ -367,7 +372,8 @@ impl Room {
     /// Writes `post` to the teammate's DM as the teammate's own message,
     /// `from` the thread it was said on, and says whether it landed.
     ///
-    /// It wakes the person as a reply does, except from a call they are on.
+    /// It wakes the person as a reply does, except from a call they are on,
+    /// or when it carries words to say and is said on their live call.
     /// It does not wake the home agent: a post the person asked for (they
     /// placed the call, opened the work thread, scheduled the job) is for
     /// them, and only a thread that asks to wake it, through
@@ -378,6 +384,14 @@ impl Room {
     /// the DM's own, are noted on the job for its listing.
     pub(crate) fn post(&self, persona_id: &str, from: &ThreadId, post: Post) -> Result<(), String> {
         let elsewhere = from.kind != ThreadKind::Dm;
+        // Said on the live call, a result is not pushed as well: the person
+        // hears it once. It is queued to be said before the line is written,
+        // so the line is written knowing whether it is quiet.
+        let quiet = self.on_the_call(from)
+            || post.said.as_deref().is_some_and(|said| {
+                self.calls()
+                    .is_some_and(|calls| calls.say_posted(persona_id, &post.id, said))
+            });
         // A quiet turn's post says which item woke it; a loud one is the
         // person's own conversation and names none.
         let from_item = self.prompted_by(from);
@@ -392,7 +406,7 @@ impl Room {
             ring: None,
             receipt: None,
             spoken: None,
-            silent: self.on_the_call(from).then_some(true),
+            silent: quiet.then_some(true),
             from: elsewhere.then(|| {
                 let mut source = DeliveryFrom::new(from, None);
                 source.sources = (!post.sources.is_empty()).then_some(post.sources);
@@ -431,7 +445,7 @@ impl Room {
             let mut posts = lock(&session.pending_posts);
             posts.push(format!("{origin}: {said}"));
         }
-        if !self.on_the_call(from) {
+        if !quiet {
             let name = self
                 .persona(persona_id)
                 .map_or_else(|_| "Hotline".to_string(), |persona| persona.name);

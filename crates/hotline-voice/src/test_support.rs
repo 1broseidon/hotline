@@ -1,6 +1,7 @@
 //! Inspection and setup used by the real-room call regression tests.
 use super::*;
 pub use crate::dispatcher::meter::Meter;
+pub use crate::front::brief;
 pub use crate::input::validate_audio;
 pub use crate::local_front::NOTHING_RUNNING;
 pub use crate::synthesis::{goodbye, own_voice, speech_ready};

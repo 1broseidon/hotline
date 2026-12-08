@@ -81,7 +81,7 @@ impl Rig {
 fn work(call_id: &str) -> RealtimeEvent {
     RealtimeEvent::ToolCall {
         call_id: call_id.into(),
-        name: "work_on_it".into(),
+        name: "tell_teammate".into(),
         arguments: json!({"words": "Fix the build."}).to_string(),
     }
 }
@@ -146,4 +146,90 @@ async fn a_replaced_front_keeps_the_line_it_was_saying_once() {
         Some(Some(("line-1".into(), "The build is green".into())))
     );
     assert_eq!(rig.calls.test_replace(&rig.id), None);
+}
+
+/// One result path for work that posts home from a live call: a result
+/// posted while the person is on the call is said there once and pushes
+/// nothing; one posted after the hang-up pushes once and says nothing.
+#[tokio::test]
+async fn a_result_posted_home_is_said_on_the_call_or_pushed_after_it_never_both() {
+    let (session, mut asked, _provider) = realtime::RealtimeSession::scripted(64);
+    let mut services = with_fake(Arc::new(Fake::default()));
+    services.realtime = Some(Arc::new(Scripted(Mutex::new(Some(session)))));
+    let (_root, desk, calls) = desk(services);
+    std::fs::write(desk.log.root().join("remote.json"), json!({"desktopId":"desk", "host":"desk.local", "enabled":true, "grants":[{"device":{"id":"phone","name":"Phone","pairedAt":0,"publicKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"},"push":{"token":"ExponentPushToken[phone]","platform":"ios"}}]}).to_string()).unwrap();
+    let persona = mack(&desk).await;
+    let room = desk.test_room();
+    let id = Uuid::new_v4().to_string();
+    calls
+        .start_call(
+            &id,
+            CallRequest {
+                thread: None,
+                target: Some(persona.clone()),
+                stream_audio: true,
+                input_mode: VoiceInputMode::Audio,
+                mode: VoiceCallMode::Front,
+                mic_rate: Some(48_000),
+                endpoint: false,
+                locale: None,
+            },
+            desk.clone(),
+        )
+        .unwrap();
+    let helper = crate::contract::ThreadId::side("helper");
+    let post = |text: &str, spoken: &str| crate::session::Post {
+        said: Some(spoken.to_string()),
+        ..crate::session::Post::words(text)
+    };
+    let posted = |text: &str| {
+        desk.log
+            .load(&StreamId::Tape(persona.clone()))
+            .into_iter()
+            .find(|event| event["kind"] == "agent" && event["text"] == text)
+            .unwrap()
+    };
+    room.post(
+        &persona,
+        &helper,
+        post(
+            "BOATS: twelve in the harbour.",
+            "<spoken>Twelve boats.</spoken><written>BOATS: twelve in the harbour.</written>",
+        ),
+    )
+    .unwrap();
+    let said = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(realtime::Command::Say(text)) = asked.recv().await {
+                return text;
+            }
+        }
+    })
+    .await
+    .expect("said on the call");
+    assert_eq!(said, "Twelve boats.");
+    assert_eq!(posted("BOATS: twelve in the harbour.")["silent"], true);
+    assert!(room.sent_voice_pushes().is_empty(), "heard once: no push");
+
+    calls.end(&id).unwrap();
+    until("the call is over", || calls.on_call(&persona).is_none()).await;
+    room.post(
+        &persona,
+        &helper,
+        post(
+            "LENS: clean.",
+            "<spoken>The lens is clean.</spoken><written>LENS: clean.</written>",
+        ),
+    )
+    .unwrap();
+    assert!(posted("LENS: clean.").get("silent").is_none());
+    let pushes = room.sent_voice_pushes();
+    assert_eq!(pushes.len(), 1, "{pushes:?}");
+    assert!(pushes[0]["body"].as_str().unwrap().contains("LENS: clean."));
+    while let Ok(command) = asked.try_recv() {
+        assert!(
+            !matches!(command, realtime::Command::Say(_)),
+            "nothing is said after the hang-up: {command:?}"
+        );
+    }
 }

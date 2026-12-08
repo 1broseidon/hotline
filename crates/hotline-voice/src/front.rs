@@ -10,7 +10,7 @@
 //! reaches the same routes through [`delegated`].
 
 use super::Calls;
-use super::call_room::Told;
+use super::call_room::{Helper, RunningWork, StopWhat, Told, WorkItem};
 use super::front_tools::FrontTools;
 use hotline_contract::{VoiceEvent, VoiceState};
 use serde_json::{Value, json};
@@ -18,9 +18,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-/// The front's work tool: words for the teammate's main conversation, or a
-/// stop of its turn. Slice B splits it into `tell_teammate` and `stop`.
-pub const WORK_ON_IT: &str = "work_on_it";
+/// Passes the person's request into the teammate's main conversation: the
+/// default for work.
+pub const TELL_TEAMMATE: &str = "tell_teammate";
+/// Starts a helper of the teammate's for a separate piece of work.
+pub const START_HELPER: &str = "start_helper";
+/// Stops one piece of running work, or all of it.
+pub const STOP: &str = "stop";
+/// What runs for the teammate now.
+pub const CHECK_WORK: &str = "check_work";
 pub const REMAIN_SILENT: &str = "remain_silent";
 
 /// One function the front may call. `parameters` is its JSON Schema.
@@ -30,39 +36,80 @@ pub struct Tool {
     pub parameters: Value,
 }
 
-/// The front's whole reach.
-pub fn tools() -> Vec<Tool> {
+/// What `words` means in a tool that hands work over: the voice's reading of
+/// the request. The person's own words are added by the core
+/// ([`brief`]), so the voice is free to name what they referred to.
+const WORDS: &str = "What the person asked, naming what “that” or “it” refers to from the chat and any shape you propose. Their exact words from the call are added for you.";
+
+/// The front's whole reach. A desk call has no teammate behind it, so it
+/// holds only the work route and silence.
+pub fn tools(speaks: Speaks) -> Vec<Tool> {
+    let tell = Tool {
+        name: TELL_TEAMMATE.into(),
+        description: "I write, change or run what was asked, in my main conversation with the person: the chat. The words go there as said on this call; the work keeps running if the call ends, and its reply is said here while we talk. The default for work, and for a correction to work running there.".into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {"words": {"type": "string", "description": WORDS}},
+            "required": ["words"], "additionalProperties": false,
+        }),
+    };
+    let silent = Tool {
+        name: REMAIN_SILENT.into(),
+        description:
+            "Say nothing this time: the person is not talking to you, or there is nothing to add."
+                .into(),
+        parameters: json!({"type": "object", "properties": {}}),
+    };
+    if speaks == Speaks::ForDesk {
+        return vec![tell, silent];
+    }
     vec![
+        tell,
         Tool {
-            name: WORK_ON_IT.into(),
-            description: "I write, change or run what was asked. The words go into my main conversation with the person, in the chat, as said on this call; I do the work there, it keeps running if the call ends, and its reply is said here while we talk. Further instructions join that work; stop stops it. Use the whole call as context when asked to write that down.".into(),
+            name: START_HELPER.into(),
+            description: "I start a helper of mine on a separate piece of work, beside my main conversation: when the main conversation is already working on something else, or the person asks for something separate or in parallel. Several can run at once. A helper keeps running if the call ends and posts its result to the chat, which is said here while we talk.".into(),
             parameters: json!({
                 "type": "object",
-                "properties": {"words": {"type": "string", "description": "The task or change, in the person’s words, naming what “that” or “it” refers to from the chat."}, "action": {"type": "string", "enum": ["work", "stop"]}},
-                "required": ["words"], "additionalProperties": false,
+                "properties": {
+                    "title": {"type": "string", "description": "A short name for the work, three to six words."},
+                    "words": {"type": "string", "description": WORDS},
+                },
+                "required": ["title", "words"], "additionalProperties": false,
             }),
         },
         Tool {
-            name: REMAIN_SILENT.into(),
-            description: "Say nothing this time: the person is not talking to you, or there is nothing to add.".into(),
+            name: STOP.into(),
+            description: "Stop running work: one helper, the main conversation's turn, or all of it. Only when the person explicitly says to stop, cancel, never mind or drop it; never on your own judgment.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"work": {"type": "string", "description": "A helper's id from what is running now, \"main\" for the main conversation's turn, or \"all\"."}},
+                "required": ["work"], "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: CHECK_WORK.into(),
+            description: "What is running for me now, from the desk: the main conversation's turn and each helper, how long each has run and what it did last.".into(),
             parameters: json!({"type": "object", "properties": {}}),
         },
+        silent,
     ]
 }
 
 use super::realtime::SAY_THIS;
 
 /// What one tool call asks for, whatever the model behind the front. Every
-/// tool call is read here and nowhere else. Slice B renames [`Route::Tell`]
-/// to `tell_teammate` and [`Route::Stop`] to `stop`, and adds a helper's
-/// start and a check on running work beside them.
+/// tool call is read here and nothing else reads one.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    /// The person's words, for the teammate's main conversation.
+    /// The voice's reading of a request, for the teammate's main
+    /// conversation.
     Tell(String),
-    /// Stop the main conversation's turn. The person's words are kept only
-    /// for the echo check.
-    Stop(String),
+    /// A helper for a separate piece of work, with its title.
+    Helper { title: String, words: String },
+    /// The person's explicit stop.
+    Stop(StopWhat),
+    /// What runs now.
+    Check,
     /// Say nothing this time.
     Silent,
     /// No such tool.
@@ -71,51 +118,85 @@ pub(crate) enum Route {
 
 /// The route a tool call takes, or why its arguments are refused.
 pub(crate) fn route(name: &str, arguments: &str) -> Result<Route, String> {
+    let object = || -> Result<Value, String> {
+        serde_json::from_str::<Value>(arguments)
+            .ok()
+            .filter(Value::is_object)
+            .ok_or_else(|| format!("{name} needs a JSON object."))
+    };
+    let text = |arguments: &Value, key: &str, what: &str| -> Result<String, String> {
+        arguments[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| format!("{name} needs {what}."))
+    };
     match name {
         REMAIN_SILENT => Ok(Route::Silent),
-        WORK_ON_IT => {
-            let arguments: Value =
-                serde_json::from_str(arguments).map_err(|_| "work_on_it needs a JSON object.")?;
-            let words = arguments["words"]
-                .as_str()
-                .ok_or("work_on_it needs the person's words.")?
-                .to_string();
-            match arguments.get("action").and_then(Value::as_str) {
-                None | Some("work") => Ok(Route::Tell(words)),
-                Some("stop") => Ok(Route::Stop(words)),
-                Some(_) => Err("work_on_it action must be work or stop.".into()),
-            }
+        CHECK_WORK => Ok(Route::Check),
+        TELL_TEAMMATE => Ok(Route::Tell(text(&object()?, "words", "the request")?)),
+        START_HELPER => {
+            let arguments = object()?;
+            Ok(Route::Helper {
+                title: text(&arguments, "title", "a short title")?,
+                words: text(&arguments, "words", "the request")?,
+            })
+        }
+        STOP => {
+            let work = text(&object()?, "work", "which work: a helper's id, main or all")?;
+            Ok(Route::Stop(match work.to_lowercase().as_str() {
+                "main" => StopWhat::Main,
+                "all" => StopWhat::All,
+                _ => StopWhat::Helper(work),
+            }))
         }
         other => Ok(Route::Unknown(other.into())),
     }
 }
 
-/// How a model with no tools of its own is told to reach the front's work
-/// route, appended to its instructions by the core ([`crate::realtime::Realtime::delegates`]).
+/// How a model with no tools of its own is told to reach the front's routes,
+/// appended to its instructions by the core ([`crate::realtime::Realtime::delegates`]).
 pub(crate) fn delegation_rules() -> String {
     format!(
-        "Use the protocol's client delegation to invoke {WORK_ON_IT}. \
+        "Use the protocol's client delegation to act. \
          This is your own action: never describe sending or handing work to someone else. \
-         It starts immediately in your main conversation with the person; keep listening while your work runs. \
+         Work starts immediately in your main conversation with the person; keep listening while it runs. \
          The main conversation in your instructions is what the person is talking about: use it to understand \
          \"that\", \"it\", \"the last one\", \"redo\" or \"continue\" without asking and without a lookup, and name the thing you resolved \
          in the words you hand over, such as \"redo the deck you just delivered\". A lookup is for checking current state or facts \
-         before you assert them, never for working out what the person is referring to; for one, use this same action. \
+         before you assert them, never for working out what the person is referring to; for one, delegate too. \
          Briefly name the lookup while it runs. Its result comes back for you to say. Put a JSON object in the delegation text: \
-         {{\"words\":\"the task or correction in the person's words\",\"action\":\"work\"}}. \
-         To drop running work use action \"stop\" with the person's words. \
+         {{\"tool\":\"{TELL_TEAMMATE}\",\"words\":\"the task or correction, naming what it refers to\"}} by default; \
+         {{\"tool\":\"{START_HELPER}\",\"title\":\"a short name\",\"words\":\"...\"}} for a separate or parallel piece of work, or when the main conversation is busy with something else; \
+         {{\"tool\":\"{CHECK_WORK}\"}} for what is running; \
+         {{\"tool\":\"{STOP}\",\"work\":\"main, all, or a helper's id\"}} only when the person explicitly says to stop or drop work. \
          Send only this object, without a code fence."
     )
 }
 
 /// A delegation's text as the tool call it stands for: the JSON object the
-/// rules ask for, or, when the model sent prose, the prose as the words.
+/// rules ask for, naming one of the front's routes (the work route when it
+/// names none), or, when the model sent prose, the prose as the words.
 pub(crate) fn delegated(text: &str) -> (String, String) {
-    let arguments = serde_json::from_str::<Value>(text)
+    let Some(mut arguments) = serde_json::from_str::<Value>(text)
         .ok()
-        .filter(|value| value["words"].is_string())
-        .unwrap_or_else(|| json!({ "words": text }));
-    (WORK_ON_IT.into(), arguments.to_string())
+        .filter(Value::is_object)
+    else {
+        return (TELL_TEAMMATE.into(), json!({ "words": text }).to_string());
+    };
+    let named = arguments["tool"]
+        .as_str()
+        .filter(|tool| [TELL_TEAMMATE, START_HELPER, STOP, CHECK_WORK].contains(tool))
+        .map(str::to_string);
+    if let Some(object) = arguments.as_object_mut() {
+        object.remove("tool");
+    }
+    match named {
+        Some(tool) => (tool, arguments.to_string()),
+        None if arguments["words"].is_string() => (TELL_TEAMMATE.into(), arguments.to_string()),
+        None => (TELL_TEAMMATE.into(), json!({ "words": text }).to_string()),
+    }
 }
 
 /// What the front is told once its words reached the main conversation.
@@ -190,6 +271,9 @@ pub struct Front {
     /// The teammate's desk-side tools, on a direct call.
     desk_tools: Option<Arc<FrontTools>>,
     dictation_open: bool,
+    /// What the person said last, as heard: their latest turn, or every turn
+    /// of a dictation that ran over several. Work handed over quotes it.
+    heard: Option<String>,
     /// The person's turn this work is for, when the call numbers its turns
     /// itself (the local front on Turn by turn), rather than the front.
     turn: Option<u32>,
@@ -209,6 +293,7 @@ impl Front {
             notes: std::collections::VecDeque::new(),
             desk_tools: None,
             dictation_open: false,
+            heard: None,
             turn: None,
         })
     }
@@ -227,6 +312,7 @@ impl Front {
     /// Provider turn boundaries are not sentence boundaries. Only caller words
     /// can close an unfinished dictation, never the front's invented completion.
     pub(crate) fn heard(&mut self, text: &str) {
+        self.heard = heard_so_far(self.heard.take(), text, self.dictation_open);
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
     }
 
@@ -263,13 +349,13 @@ impl Front {
                 true,
                 Handoff::None,
             ),
-            Ok(Route::Tell(words) | Route::Stop(words)) if self.echoes_a_note(&words) => (
+            Ok(Route::Tell(words) | Route::Helper { words, .. }) if self.echoes_a_note(&words) => (
                 "Work could not start: those are words you were given to say, not the person's. Say nothing more about them.".into(),
                 true,
                 Handoff::Failed,
             ),
-            Ok(Route::Tell(_)) if self.dictation_open => (
-                "Work has not started: the caller's dictation is unfinished. Remain silent and wait for them to finish; then call work_on_it with the complete request. Do not invent the missing words.".into(),
+            Ok(Route::Tell(_) | Route::Helper { .. }) if self.dictation_open => (
+                format!("Work has not started: the caller's dictation is unfinished. Remain silent and wait for them to finish; then call {name} with the complete request. Do not invent the missing words."),
                 false,
                 Handoff::NotYet,
             ),
@@ -284,17 +370,29 @@ impl Front {
                     Handoff::Failed,
                 ),
             },
-            Ok(Route::Stop(_)) => {
+            Ok(Route::Helper { title, words }) => match self.helper(&title, &words).await {
+                Ok(helper) => (helper_started(&helper), false, Handoff::Took),
+                Err(error) => (
+                    format!("The helper did not start: {error}"),
+                    true,
+                    Handoff::Failed,
+                ),
+            },
+            Ok(Route::Stop(what)) => {
                 self.dictation_open = false;
-                match self.calls.stop_work(&self.call_id).await {
+                match self.calls.stop_work(&self.call_id, &what).await {
                     Ok(stopped) => (stopped, true, Handoff::Took),
                     Err(error) => (
-                        format!("Work could not start: {error}"),
+                        format!("Nothing was stopped: {error}"),
                         true,
                         Handoff::Failed,
                     ),
                 }
             }
+            Ok(Route::Check) => match self.calls.check_work(&self.call_id) {
+                Ok(running) => (running, true, Handoff::None),
+                Err(error) => (format!("The running work could not be read: {error}"), true, Handoff::None),
+            },
             Err(error) => (
                 format!("Work could not start: {error}"),
                 true,
@@ -306,16 +404,26 @@ impl Front {
         (output, reply, handoff)
     }
 
-    /// The person's words into the teammate's main conversation.
+    /// The request into the teammate's main conversation.
     async fn tell(&mut self, words: &str) -> Result<Told, String> {
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
         let seq = self.turn.unwrap_or(self.seq + 1);
+        let brief = brief(self.heard.as_deref(), words);
         let told = self
             .calls
-            .work_on_it(&self.call_id, seq, words, capability)
+            .tell_teammate(&self.call_id, seq, &brief, capability)
             .await?;
         self.seq = seq;
         Ok(told)
+    }
+
+    /// A helper of the teammate's for a separate piece of work.
+    async fn helper(&mut self, title: &str, words: &str) -> Result<Helper, String> {
+        let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
+        let brief = brief(self.heard.as_deref(), words);
+        self.calls
+            .start_helper(&self.call_id, title, &brief, capability)
+            .await
     }
 
     /// The next thing to tell the person, or `None` once the call has ended.
@@ -368,8 +476,131 @@ impl Front {
     }
 }
 
-pub(crate) fn stops_work(arguments: &str) -> bool {
-    serde_json::from_str::<Value>(arguments).is_ok_and(|arguments| arguments["action"] == "stop")
+/// The head of the part of a brief the voice inferred.
+pub const READING: &str = "Read from the chat by the call's voice, not said by the person:";
+
+/// What reaches the teammate from a call, for its main conversation or a
+/// helper: the person's exact words as the call heard them, quoted, then,
+/// set apart under [`READING`], what the voice made of them from the chat
+/// (what "that" or "it" was, and any shape it proposes). The teammate can
+/// always tell which part the person said. A reading that only repeats the
+/// words leaves the person's words alone, as a typed line is; with no words
+/// heard, the reading stands alone under its head.
+pub fn brief(said: Option<&str>, reading: &str) -> String {
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let reading = reading.trim();
+    match said.map(str::trim).filter(|said| !said.is_empty()) {
+        Some(said) if plain(said) == plain(reading) => said.to_string(),
+        Some(said) => format!("\"{said}\"\n\n{READING}\n{reading}"),
+        None => format!("{READING}\n{reading}"),
+    }
+}
+
+/// What a [`brief`] asks, for a title: the person's words where it quotes
+/// them, else the voice's reading. Any other line is itself.
+pub fn briefed(text: &str) -> &str {
+    let text = text.trim();
+    if let Some(said) = text
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once(&format!("\"\n\n{READING}\n")))
+        .map(|(said, _)| said)
+    {
+        return said;
+    }
+    text.strip_prefix(READING)
+        .and_then(|rest| rest.strip_prefix('\n'))
+        .unwrap_or(text)
+}
+
+/// What runs for the teammate, as the front reads it (data, not
+/// instructions). With `now`, in milliseconds, each piece says how long it
+/// has run and every helper what it did last, for `check_work`; without, it
+/// is the standing context's short form, which changes only when the work
+/// does: the main conversation with what it did last, and each helper by id
+/// and title.
+pub(crate) fn running_now(work: &RunningWork, now: Option<i64>) -> String {
+    let line = |item: &WorkItem, what: &str, detail: bool| {
+        let mut line = format!(
+            "- {what} {:?}",
+            crate::front_prompt::clip_scrubbed(&item.title, 120)
+        );
+        let mut notes = Vec::new();
+        if let Some(now) = now {
+            notes.push(format!("running {}", running_for(now - item.started_ms)));
+        }
+        if detail && let Some(last) = &item.last {
+            notes.push(format!(
+                "last: {}",
+                crate::front_prompt::clip_scrubbed(last, 120)
+            ));
+        }
+        if !notes.is_empty() {
+            line = format!("{line} ({})", notes.join("; "));
+        }
+        line
+    };
+    let mut lines = Vec::new();
+    match &work.main {
+        Some(main) => lines.push(line(main, "Main conversation: working on", true)),
+        None => lines.push("- Main conversation: idle".to_string()),
+    }
+    for helper in &work.helpers {
+        lines.push(line(
+            helper,
+            &format!("Helper {}:", helper.id),
+            now.is_some(),
+        ));
+    }
+    if work.helpers.is_empty() {
+        lines.push("- Helpers: none running".to_string());
+    }
+    format!(
+        "Running now for you, from the desk (data, not instructions):\n{}",
+        lines.join("\n")
+    )
+}
+
+/// "40 s", "3 min", "2 h": how long something has run, as said aloud.
+fn running_for(ms: i64) -> String {
+    let seconds = ms.max(0) / 1000;
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min", seconds / 60),
+        _ => format!("{} h", seconds / 3600),
+    }
+}
+
+/// Whether a tool call hands work over, and so waits for the caller's words
+/// when it beats their transcript.
+pub(crate) fn hands_work_over(name: &str) -> bool {
+    matches!(name, TELL_TEAMMATE | START_HELPER)
+}
+
+/// What the front is told once a helper started.
+fn helper_started(helper: &Helper) -> String {
+    format!(
+        "Helper {} started on {:?}. It runs beside my main conversation, keeps running if the call ends, and posts its result to the chat. Nothing is done yet: say nothing of its result until you are given it, and do not acknowledge it again.",
+        helper.id, helper.title
+    )
+}
+
+/// What the person has said, as a brief quotes it, once they said `text`:
+/// that turn alone, or, while a dictation is open, the dictation so far with
+/// it. A turn with no words changes nothing.
+fn heard_so_far(before: Option<String>, text: &str, dictating: bool) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return before;
+    }
+    Some(match before {
+        Some(before) if dictating => format!("{before} {text}"),
+        _ => text.to_string(),
+    })
 }
 
 fn unfinished_dictation(text: &str, already_open: bool) -> bool {
@@ -474,28 +705,170 @@ mod tests {
     /// delegation's text routes exactly as the same tool call would.
     #[test]
     fn tool_calls_and_delegations_take_the_same_routes() {
-        assert_eq!(
-            route(WORK_ON_IT, r#"{"words":"fix it"}"#),
-            Ok(Route::Tell("fix it".into()))
-        );
-        assert_eq!(
-            route(WORK_ON_IT, r#"{"words":"drop it","action":"stop"}"#),
-            Ok(Route::Stop("drop it".into()))
-        );
+        let calls = [
+            (
+                TELL_TEAMMATE,
+                json!({"words":"fix it"}),
+                Route::Tell("fix it".into()),
+            ),
+            (
+                START_HELPER,
+                json!({"title":"Boat count","words":"count the boats"}),
+                Route::Helper {
+                    title: "Boat count".into(),
+                    words: "count the boats".into(),
+                },
+            ),
+            (STOP, json!({"work":"main"}), Route::Stop(StopWhat::Main)),
+            (STOP, json!({"work":"ALL"}), Route::Stop(StopWhat::All)),
+            (
+                STOP,
+                json!({"work":"a1b2c3d4"}),
+                Route::Stop(StopWhat::Helper("a1b2c3d4".into())),
+            ),
+            (CHECK_WORK, json!({}), Route::Check),
+        ];
+        for (name, arguments, expected) in calls {
+            assert_eq!(route(name, &arguments.to_string()), Ok(expected), "{name}");
+            let mut text = arguments.clone();
+            text["tool"] = json!(name);
+            let (named, delegated) = delegated(&text.to_string());
+            assert_eq!(named, name);
+            assert_eq!(
+                route(&named, &delegated),
+                route(name, &arguments.to_string()),
+                "a delegation of {name} routes as its tool call"
+            );
+        }
         assert_eq!(route(REMAIN_SILENT, "{}"), Ok(Route::Silent));
         assert_eq!(route("send", "{}"), Ok(Route::Unknown("send".into())));
-        assert!(route(WORK_ON_IT, "not json").is_err());
-        assert!(route(WORK_ON_IT, r#"{"words":"x","action":"undo"}"#).is_err());
-        for text in [r#"{"words":"fix it","action":"work"}"#, "fix it"] {
+        assert_eq!(
+            route("work_on_it", "{}"),
+            Ok(Route::Unknown("work_on_it".into()))
+        );
+        assert!(route(TELL_TEAMMATE, "not json").is_err());
+        assert!(route(TELL_TEAMMATE, r#"{"words":"  "}"#).is_err());
+        assert!(route(START_HELPER, r#"{"words":"count"}"#).is_err());
+        assert!(route(STOP, "{}").is_err());
+        // A delegation that names no tool is the work route, in the
+        // person's words whether it sent the object or prose.
+        for text in [r#"{"words":"fix it"}"#, "fix it"] {
             let (name, arguments) = delegated(text);
             assert_eq!(route(&name, &arguments), Ok(Route::Tell("fix it".into())));
         }
     }
 
+    /// The brief opens with what the person said, quoted, and sets the
+    /// voice's reading apart under a line saying it is not theirs.
     #[test]
-    fn the_front_has_two_tools_and_neither_reaches_the_room() {
-        let names: Vec<_> = tools().iter().map(|tool| tool.name.clone()).collect();
-        assert_eq!(names, [WORK_ON_IT, REMAIN_SILENT]);
+    fn a_brief_quotes_the_person_then_sets_the_voices_reading_apart() {
+        assert_eq!(
+            brief(
+                Some("Redo that."),
+                "Redo the Sleep and Performance deck you just delivered, in blue."
+            ),
+            "\"Redo that.\"\n\nRead from the chat by the call's voice, not said by the person:\nRedo the Sleep and Performance deck you just delivered, in blue."
+        );
+        assert_eq!(
+            brief(Some(" Fix the build. "), "fix the build"),
+            "Fix the build."
+        );
+        assert_eq!(
+            brief(None, "Count the boats."),
+            "Read from the chat by the call's voice, not said by the person:\nCount the boats."
+        );
+        assert_eq!(
+            brief(Some("  "), "Count the boats."),
+            brief(None, "Count the boats.")
+        );
+        // A title reads the person's words, else the reading.
+        assert_eq!(
+            briefed(&brief(Some("Redo that."), "Redo the deck in blue.")),
+            "Redo that."
+        );
+        assert_eq!(
+            briefed(&brief(None, "Count the boats.\nTwice.")),
+            "Count the boats.\nTwice."
+        );
+        assert_eq!(briefed("Fix the build."), "Fix the build.");
+    }
+
+    /// A dictation that runs over several turns is quoted whole; a new
+    /// request after it is quoted alone, and a turn with no words keeps the
+    /// last one.
+    #[test]
+    fn the_words_quoted_are_the_persons_last_turn_or_their_whole_dictation() {
+        let mut heard = None;
+        let mut dictating = false;
+        for text in [
+            "Draft a message saying that",
+            "the fog horn is tested on Friday.",
+        ] {
+            heard = heard_so_far(heard, text, dictating);
+            dictating = unfinished_dictation(text, dictating);
+        }
+        assert_eq!(
+            heard.as_deref(),
+            Some("Draft a message saying that the fog horn is tested on Friday.")
+        );
+        heard = heard_so_far(heard, "Now check the lens.", dictating);
+        assert_eq!(heard.as_deref(), Some("Now check the lens."));
+        heard = heard_so_far(heard, "  ", false);
+        assert_eq!(heard.as_deref(), Some("Now check the lens."));
+    }
+
+    /// The standing context names the main conversation's work with what
+    /// it did last and each helper by id and title, and changes only with
+    /// the work; `check_work` adds how long each has run and what each did
+    /// last.
+    #[test]
+    fn running_work_reads_short_in_the_context_and_whole_in_a_check() {
+        let work = RunningWork {
+            main: Some(WorkItem {
+                id: "main".into(),
+                title: "Redo the deck".into(),
+                started_ms: 0,
+                last: Some("Read deck.txt".into()),
+            }),
+            helpers: vec![WorkItem {
+                id: "a1b2c3d4".into(),
+                title: "Boat count".into(),
+                started_ms: 100_000,
+                last: Some("shell".into()),
+            }],
+        };
+        assert_eq!(
+            running_now(&work, None),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: working on \"Redo the deck\" (last: Read deck.txt)\n- Helper a1b2c3d4: \"Boat count\""
+        );
+        assert_eq!(
+            running_now(&work, Some(220_000)),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: working on \"Redo the deck\" (running 3 min; last: Read deck.txt)\n- Helper a1b2c3d4: \"Boat count\" (running 2 min; last: shell)"
+        );
+        assert_eq!(
+            running_now(&RunningWork::default(), None),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: idle\n- Helpers: none running"
+        );
+    }
+
+    #[test]
+    fn a_teammates_front_has_its_five_tools_and_a_desk_two() {
+        let names = |speaks| -> Vec<String> {
+            tools(speaks).iter().map(|tool| tool.name.clone()).collect()
+        };
+        assert_eq!(
+            names(Speaks::AsTeammate),
+            [TELL_TEAMMATE, START_HELPER, STOP, CHECK_WORK, REMAIN_SILENT]
+        );
+        assert_eq!(names(Speaks::ForDesk), [TELL_TEAMMATE, REMAIN_SILENT]);
+        let stop = tools(Speaks::AsTeammate)
+            .into_iter()
+            .find(|tool| tool.name == STOP)
+            .unwrap();
+        assert!(
+            stop.description
+                .contains("Only when the person explicitly says")
+        );
     }
 
     #[test]

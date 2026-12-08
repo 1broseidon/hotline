@@ -1,7 +1,7 @@
 //! What a call hears: typed words, utterances and audio, checked before any of
 //! it is paid for.
 
-use super::call_room::Told;
+use super::call_room::{Helper, StopWhat, Told};
 use super::ledger::{self, Kind};
 use super::listen::Final;
 use super::settings::VoiceSettings;
@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// What a stop answers when nothing was running on the call.
-pub(crate) const NOTHING_STOPPED: &str = "There's nothing running in my main conversation to stop, so nothing was stopped. Tell the person there was nothing to stop.";
+pub(crate) const NOTHING_STOPPED: &str = "There's nothing running for me to stop, so nothing was stopped. Tell the person there was nothing to stop.";
 
 impl Calls {
     pub fn input_state(&self, id: &str, speaking: bool) -> Result<(), String> {
@@ -95,13 +95,13 @@ impl Calls {
         }
     }
 
-    /// The front's work route: on a call to a teammate, the person's words
-    /// go into the teammate's main conversation as their line said on this
-    /// call ([`CallRoom::tell_teammate`](super::call_room::CallRoom::tell_teammate)),
+    /// The front's work route: on a call to a teammate, the request goes
+    /// into the teammate's main conversation as the person's line said on
+    /// this call ([`CallRoom::tell_teammate`](super::call_room::CallRoom::tell_teammate)),
     /// and the call thinks until that turn ends. Its replies are said here
     /// through [`Calls::delivery`] while the call is up; the turn keeps
     /// running after it. On a desk call the words go to the call assistant.
-    pub(crate) async fn work_on_it(
+    pub(crate) async fn tell_teammate(
         &self,
         id: &str,
         seq: u32,
@@ -165,32 +165,95 @@ impl Calls {
         result
     }
 
-    /// Stops the main conversation's turn, as the person's Stop does. What it
-    /// answers says whether anything was running: a stop answered as done
-    /// when nothing ran was said as "I've stopped." on the voice bench.
-    pub(crate) async fn stop_work(&self, id: &str) -> Result<String, String> {
-        let (persona, unfinished) = self.change(id, |call| {
+    /// A helper of the teammate's for a separate piece of work, started from
+    /// this call: the teammate's, not the call's, so the call does not wait
+    /// on it and a hang-up leaves it running.
+    pub(crate) async fn start_helper(
+        &self,
+        id: &str,
+        title: &str,
+        words: &str,
+        capability: Option<&hotline_tools::capability::CapabilityLease>,
+    ) -> Result<Helper, String> {
+        if words.trim().is_empty() || words.chars().count() > 8_000 {
+            return Err("Work needs between 1 and 8,000 characters.".into());
+        }
+        let persona = self.change(id, |call| {
+            if call.cards.answered {
+                return Err(
+                    "The caller's answer was already recorded for the card. No work was requested."
+                        .into(),
+                );
+            }
             if call.state == VoiceState::Held {
                 return Err("Resume the call first.".into());
             }
-            Ok((
-                call.target.clone().ok_or("Choose a teammate first.")?,
-                call.words.clone(),
-            ))
+            let persona = call
+                .target
+                .clone()
+                .ok_or("A desk call has no helpers: use tell_teammate.")?;
+            capability
+                .ok_or("This call has no teammate lease.")?
+                .check()?;
+            call.activity = Instant::now();
+            Ok(persona)
         })?;
-        let running = self.room.stop_teammate(&persona).await?;
-        self.change(id, |call| {
-            call.answering = None;
-            call.state(call.resting(), None);
-            Ok(if running {
-                format!(
-                    "Stopped work on {}. Anything not yet completed is left unfinished.",
-                    hotline_room::text::clip(&unfinished, 180)
-                )
-            } else {
-                NOTHING_STOPPED.into()
-            })
-        })
+        self.room.start_helper(&persona, title, words).await
+    }
+
+    /// The person's explicit stop: the main conversation's turn, one helper,
+    /// or all of it. What it answers says what was running and is stopped:
+    /// a stop answered as done when nothing ran was said as "I've stopped."
+    /// on the voice bench.
+    pub(crate) async fn stop_work(&self, id: &str, what: &StopWhat) -> Result<String, String> {
+        let persona = self.change(id, |call| {
+            if call.state == VoiceState::Held {
+                return Err("Resume the call first.".into());
+            }
+            call.target
+                .clone()
+                .ok_or_else(|| "Choose a teammate first.".to_string())
+        })?;
+        let stopped = self.room.stop_work(&persona, what).await?;
+        if matches!(what, StopWhat::Main | StopWhat::All) {
+            self.change(id, |call| {
+                call.answering = None;
+                call.state(call.resting(), None);
+                Ok(())
+            })?;
+        }
+        if stopped.is_empty() {
+            return Ok(match what {
+                StopWhat::Helper(helper) => format!(
+                    "No running helper has the id {helper:?}, so nothing was stopped. Check the running work before you say anything about it."
+                ),
+                StopWhat::Main | StopWhat::All => NOTHING_STOPPED.into(),
+            });
+        }
+        let names: Vec<String> = stopped
+            .iter()
+            .map(|title| format!("{:?}", hotline_room::text::clip(title, 120)))
+            .collect();
+        Ok(format!(
+            "Stopped work on {}. Anything not yet completed is left unfinished.",
+            names.join(", ")
+        ))
+    }
+
+    /// What runs for the call's teammate now, fresh from the room: the main
+    /// conversation's turn and each helper, how long each has run and what
+    /// it did last.
+    pub(crate) fn check_work(&self, id: &str) -> Result<String, String> {
+        let persona = self.change(id, |call| {
+            call.target
+                .clone()
+                .ok_or_else(|| "A desk call has no running work of its own.".to_string())
+        })?;
+        let running = self.room.running_work(&persona);
+        Ok(super::front::running_now(
+            &running,
+            Some(chrono::Local::now().timestamp_millis()),
+        ))
     }
 
     pub(crate) fn record_tool(

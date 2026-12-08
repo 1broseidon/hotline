@@ -7,7 +7,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use hotline_voice::{
-    call_room::{CallRoom, Handed, Told},
+    call_room::{CallRoom, Handed, Helper, RunningWork, StopWhat, Told},
     front_tools::{DeskTools, FrontReach},
 };
 use serde_json::{Map, Value};
@@ -127,8 +127,17 @@ impl CallRoom for RoomSide {
             .say_from_call(persona, text, origin, instruction)
             .await
     }
-    async fn stop_teammate(&self, persona: &str) -> Result<bool, String> {
-        self.room()?.stop_from_call(persona)
+    async fn start_helper(&self, persona: &str, title: &str, text: &str) -> Result<Helper, String> {
+        self.room()?.start_helper(persona, title, text).await
+    }
+    async fn stop_work(&self, persona: &str, what: &StopWhat) -> Result<Vec<String>, String> {
+        self.room()?.stop_from_call(persona, what)
+    }
+    fn running_work(&self, persona: &str) -> RunningWork {
+        self.room
+            .upgrade()
+            .map(|room| room.running_work(persona))
+            .unwrap_or_default()
     }
     fn nudge_overrun(&self, persona: &str, thread: &ThreadId) -> bool {
         self.room()

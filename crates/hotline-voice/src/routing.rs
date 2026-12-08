@@ -11,7 +11,7 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Facts {
     /// Work is running for this call's teammate: the turn the call waits on
-    /// (`Call::answering`, which `work_on_it` sets and its steering keeps)
+    /// (`Call::answering`, which `tell_teammate` sets and its steering keeps)
     /// or work queued behind another call. What a stop would end.
     pub working: bool,
     /// A card was said on the call and waits for the person's answer.

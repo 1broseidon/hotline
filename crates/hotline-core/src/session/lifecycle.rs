@@ -41,7 +41,7 @@ struct Quiet {
     thread: ThreadId,
     /// When anyone last spoke in it, or it started.
     since: i64,
-    /// A turn is running in it.
+    /// A turn is running in it, or work its agent sent off.
     working: bool,
 }
 
@@ -119,7 +119,7 @@ impl Room {
                 .map(|side| Quiet {
                     thread: side.thread.clone(),
                     since: side.last_used(),
-                    working: side.working(),
+                    working: side.busy(),
                 })
                 .collect(),
             ThreadKind::Run => lock(&self.subagents)
@@ -610,6 +610,39 @@ mod tests {
                 .state,
             ThreadState::Live,
             "and the DM is not a thread the sweep parks"
+        );
+    }
+
+    /// The regression for call:8ae473d9's second half: a thread whose agent
+    /// still has helpers of its own running is not idle, though its turn
+    /// ended, so the sweep and a park keep its agent, and the helpers.
+    #[tokio::test]
+    async fn a_side_whose_helpers_still_run_is_not_parked_until_they_settle() {
+        let log = scratch("sweep-helpers");
+        enrol(&log, &persona("ada"));
+        let room = room_on(log, quiet_agents());
+        let summary = room.start_side("ada", "Look at the winch").await.unwrap();
+        let side = ThreadId::side(&summary.side_id);
+        idle(&room, &side).await;
+        let live = room.sides.get(&side.key).unwrap();
+        live.helpers_running(vec!["Count the boats".into()]);
+        assert!(live.busy() && !live.working());
+
+        let mut looked_again = HashMap::new();
+        room.sweep(now_ms() + SIDE_IDLE_MS + 60_000, &mut looked_again)
+            .await;
+        assert!(
+            room.sides.get(&side.key).is_some(),
+            "its helper still runs, so its agent is kept"
+        );
+        assert!(!room.park_if_idle(&live, None), "nor is it parked by hand");
+
+        live.helpers_running(Vec::new());
+        room.sweep(now_ms() + SIDE_IDLE_MS + 60_000, &mut looked_again)
+            .await;
+        assert!(
+            room.sides.get(&side.key).is_none(),
+            "settled, it is let go of"
         );
     }
 

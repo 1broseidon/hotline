@@ -94,7 +94,7 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
             &events,
             RealtimeEvent::ToolCall {
                 call_id: "premature".into(),
-                name: "work_on_it".into(),
+                name: "tell_teammate".into(),
                 arguments: json!({"words":invented}).to_string(),
             },
         )
@@ -132,7 +132,7 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
                     &events,
                     RealtimeEvent::ToolCall {
                         call_id: "retry".into(),
-                        name: "work_on_it".into(),
+                        name: "tell_teammate".into(),
                         arguments: json!({"words":invented}).to_string(),
                     },
                 )
@@ -146,7 +146,7 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
             &events,
             RealtimeEvent::ToolCall {
                 call_id: "withdrawn".into(),
-                name: "work_on_it".into(),
+                name: "tell_teammate".into(),
                 arguments: json!({"words":invented}).to_string(),
             },
         )
@@ -155,8 +155,8 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
             &events,
             RealtimeEvent::ToolCall {
                 call_id: "stop".into(),
-                name: "work_on_it".into(),
-                arguments: json!({"words":"Never mind", "action":"stop"}).to_string(),
+                name: "stop".into(),
+                arguments: json!({"work":"main"}).to_string(),
             },
         )
         .await;
@@ -170,7 +170,7 @@ async fn paused_dictation_waits_for_the_callers_complete_phrase() {
             &events,
             RealtimeEvent::ToolCall {
                 call_id: "complete".into(),
-                name: "work_on_it".into(),
+                name: "tell_teammate".into(),
                 arguments: json!({"words":complete}).to_string(),
             },
         )

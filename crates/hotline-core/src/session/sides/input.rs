@@ -222,7 +222,7 @@ impl Room {
         // The person's line in any thread of a teammate's is the person
         // writing to it, as one in its main conversation is.
         self.heard_from_person(&side.persona_id);
-        let waits = self.say_in_side(&side, text, reply_to, attachments);
+        let waits = self.say_in_side(&side, text, reply_to, attachments, None);
         if let Some(launch) = launch {
             self.launch(launch);
         }

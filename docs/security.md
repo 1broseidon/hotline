@@ -382,13 +382,13 @@ GPT-Live the login's bearer goes to `chatgpt.com` to create the call and to
 media is a WebRTC peer the desk opens with host candidates only). Turn by
 turn turns it off, and a client asks for it per call. The Grok login is
 only ever sent to xAI's voice origin, and GPT Realtime refuses it. GPT-Live
-uses client delegation to invoke the same `work_on_it` handler as the other
+uses client delegation to invoke the same `tell_teammate` handler as the other
 fronts. The front holds read-only lookups and one work tool. The core binds
 reads to the call thread and the teammate's current capability lease; writes,
 MCP calls and shell work run on the call's independently leased clone. The
 front has no direct posting or raw MCP tools. A policy change revokes both
 paths. `validate_call_thread` checks ownership and lifecycle before work or
-cancellation; `work_on_it` refuses a held or non-live call. Live work waiting
+cancellation; `tell_teammate` refuses a held or non-live call. Live work waiting
 on another call thread reserves no occupant and keeps its original capability
 generation. Admission rechecks the thread and lease under the same gate that
 starts a call thread; hold, hang-up and Stop withdraw work not yet admitted. The clone uses the

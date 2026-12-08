@@ -346,7 +346,7 @@ impl Room {
 
     /// The person's Stop of the main conversation's turn, said on a call:
     /// [`Room::cancel`]. Says whether a turn was running.
-    pub(crate) fn stop_from_call(&self, persona_id: &str) -> Result<bool, String> {
+    pub(crate) fn stop_main_from_call(&self, persona_id: &str) -> Result<bool, String> {
         let Ok(session) = self.session(persona_id) else {
             return Ok(false);
         };

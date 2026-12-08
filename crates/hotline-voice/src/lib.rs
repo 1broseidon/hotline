@@ -55,6 +55,7 @@ pub use call::CallRequest;
 use call_room::CallRoom;
 use dispatcher::{Dispatcher, ProviderDispatcher};
 use duplex::Front;
+pub use front::briefed;
 use hotline_contract::{
     BudgetKind, SpeechModel, VoiceBudget, VoiceEndReason, VoiceEvent, VoiceFront, VoiceInputMode,
     VoiceModel, VoiceState, VoiceStatus,
@@ -664,7 +665,7 @@ impl Call {
 
     /// What the desk routes a turn on a call with a local front by
     /// ([`routing::route`]). Work is running when the call waits on a turn
-    /// of the teammate's ([`Call::answering`], which `work_on_it` and its
+    /// of the teammate's ([`Call::answering`], which `tell_teammate` and its
     /// steering set): what [`Calls::stop_work`] ends. `card` is read by the caller before the
     /// person's words could settle it.
     fn route_facts(&self, card: bool) -> routing::Facts {
@@ -1366,6 +1367,33 @@ impl Calls {
             direct: true,
             front: call.front.is_some(),
         })
+    }
+
+    /// Says `text`, a result the teammate's work posts to the main chat as
+    /// `event`, on the live call to `persona`, once. True when the call took
+    /// it: the post is then quiet, as the person hears it here. False with no
+    /// live call or one on hold, and the post wakes the person instead. It is
+    /// not an answer to any line of theirs, so an interruption of the
+    /// conversation's turn does not drop it.
+    pub fn say_posted(&self, persona: &str, event: &str, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        let mut calls = lock(&self.calls);
+        let Some(call) = calls.iter_mut().rev().find(|call| {
+            call.state != VoiceState::Ended
+                && call.front.is_some()
+                && call.target.as_deref() == Some(persona)
+        }) else {
+            return false;
+        };
+        if call.spoken_events.iter().any(|id| id == event) {
+            return true;
+        }
+        if call.state == VoiceState::Held {
+            return false;
+        }
+        begin_answer(call, event).is_some_and(|said| said.send(text.into()).is_ok())
     }
 
     /// The teammate's session finished a turn said on a call to it, left it

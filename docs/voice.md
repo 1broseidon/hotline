@@ -8,7 +8,7 @@ and their ledger.
 
 ## What a call keeps
 
-A call is a thread. Live voice handles conversation and lookups; `work_on_it`
+A call is a thread. Live voice handles conversation and lookups; `tell_teammate`
 starts or steers one clone using the teammate's own model, driver and grants.
 Turn by turn feeds that same thread directly. Neither interrupts the home chat.
 Results posted or sent from the thread reach chat; merely writing a file does
@@ -742,11 +742,15 @@ The live voice reads that conversation as it goes: the current chapter's newest
 20 messages, each teammate turn with the titles of the tools it used, file
 names and where a posted line came from, and the chapter's handoff note,
 rebuilt whenever the tape changes. It answers conversation and read-only
-lookups itself and uses `work_on_it` for writes, changes, commands and
+lookups itself and uses `tell_teammate` for writes, changes, commands and
 anything slow. That puts the person's words into the main conversation as
 their line said on the call, steered or queued as a typed line is; the front
-is told whether the work started or the conversation was busy. Stop is the
-person's Stop of that turn. The turn's reply is said on the call once, when
+is told whether the work started or the conversation was busy. A separate
+piece goes to `start_helper`, a work thread of the teammate's that outlives
+the hang-up and posts its result to the chat once: said on the call while the
+person is on it, pushed after. `stop` ends one helper, the main turn or all,
+only when the person says so, and `check_work` reads what runs now, which the
+front's context also carries. The turn's reply is said on the call once, when
 the turn ends or waits on its helpers, and its written result stays whole in
 the chat. Hang-up ends the audio and the front; the work and its helpers run
 on and report in the chat. Both sides' speech and the front's own tool calls
@@ -756,10 +760,12 @@ The front's tools are defined and routed once, in `front.rs`, for every live
 model and the local front. An adapter translates them to its wire and nothing
 more: the contract it must keep (declare tools, deliver a call, take a result,
 take a mid-session context update, take a say-this line, report the caller's
-speech) is written in `realtime.rs`, and `tests/call_threads/call_layer.rs`
-runs one scripted call against a fake adapter that keeps only that contract,
-with tools and delegating. GPT-Live has no tools: its adapter reports each
-delegation's text, and the core routes it exactly as a `work_on_it` call.
+speech) is written in `realtime.rs`. `realtime/socket/tests/contract.rs`
+pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live), and
+`tests/call_threads/call_layer.rs` runs one scripted call against a fake
+adapter that keeps only that contract, with tools and delegating. GPT-Live
+has no tools: each delegation names its tool in a `tool` field, its adapter
+reports the delegation's text, and the core routes it as that tool's call.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation
@@ -996,7 +1002,7 @@ The person's finalized words go to the local model instead of the
 teammate's session, because the session takes seconds to its first words
 and the local model a fraction of one. It is the second driver of the
 front's seam (`front.rs`): it talks, it looks things up, and it hands work
-over with `work_on_it`. Its tools are `work_on_it`, `remain_silent` and four
+over with `tell_teammate`. Its tools are `tell_teammate`, `remain_silent` and four
 read-only lookups (`search_thread`, `list_chapters`, `list_schedules`,
 `list_teammates`) under the teammate's lease; anything else it asks for is
 refused by the desk, so it never writes, sends or changes a setting. Work
@@ -1543,7 +1549,7 @@ the person's audio up as Opus over RTP, 20 ms packets at 48 kHz paced by
 the adapter and filled with silence when the microphone is quiet or held;
 the model's speech (24 kHz PCM, the front's own rate), what each side said
 and its work requests come back on the sideband. It takes no tools on the
-session: client `delegation` invokes the bridge's `work_on_it`, which runs the
+session: client `delegation` invokes the bridge's `tell_teammate`, which runs the
 same call-thread work as the other fronts. There is no intermediate call
 assistant. A line for the person goes in on the `speakable` channel, which
 the model says in its own words rather than verbatim.

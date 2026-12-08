@@ -15,6 +15,7 @@
 //! Messages meanwhile wait in each desk's exchange queue. An authenticated
 //! refusal from the other desk means it ended the link, and this side ends
 //! it too.
+use super::backoff::Dialled;
 use super::client::{Client, OpenError};
 use super::server::Seat;
 use super::*;
@@ -325,26 +326,28 @@ impl Remote {
             let Ok(Agents { log, room, .. }) = remote.agents() else {
                 return;
             };
-            let mut backoff = super::backoff::Backoff::default();
-            loop {
-                if !linked::record(log, &desk_id).is_some_and(|record| record.dials) {
-                    return;
+            // Waits out the schedule between dials, or until this computer's
+            // owner session reaches that desk, which says it is back.
+            super::backoff::keep_dialing(&desk_id, &cancel, || {
+                // Each dial borrows what the task owns.
+                let (remote, desk_id, cancel, links) = (&remote, &desk_id, &cancel, &links);
+                async move {
+                if !linked::record(log, desk_id).is_some_and(|record| record.dials) {
+                    return Dialled::Stop;
                 }
                 let opened = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return,
-                    opened = remote.open_link(&desk_id) => opened,
+                    () = cancel.cancelled() => return Dialled::Stop,
+                    opened = remote.open_link(desk_id) => opened,
                 };
                 match opened {
                     // Unlinked while this dial was opening: the channel is
                     // dropped unused, and nothing of the link is made again.
-                    Ok(_) if cancel.is_cancelled() => return,
+                    Ok(_) if cancel.is_cancelled() => Dialled::Stop,
                     Ok(channel) => {
                         let opened = tokio::time::Instant::now();
                         session(remote.clone(), channel, desk_id.clone(), cancel.clone()).await;
-                        // A channel that stood a while starts the backoff over;
-                        // one closed at once is a desk refusing, and waits longer.
-                        backoff.closed_after(opened.elapsed());
+                        Dialled::Stood(opened.elapsed())
                     }
                     // Only the pinned desk can say this, and it says it when
                     // its link record is gone: it ended the link.
@@ -352,35 +355,31 @@ impl Remote {
                     // loop goes on, and the next refusal tries again.
                     Err(OpenError::Revoked) => {
                         if cancel.is_cancelled() {
-                            return;
+                            return Dialled::Stop;
                         }
-                        match room.unlinked(&desk_id).await {
-                            Ok(()) => return,
+                        match room.unlinked(desk_id).await {
+                            Ok(()) => Dialled::Stop,
                             Err(error) => {
                                 eprintln!("[link] {desk_id} could not be ended here: {error}");
                                 links.closed(
-                                    &desk_id,
+                                    desk_id,
                                     None,
                                     Some(format!(
                                         "That desk ended the link, and this desk could not end it too: {error}"
                                     )),
                                 );
+                                Dialled::Failed
                             }
                         }
                     }
                     Err(error) => {
-                        links.closed(&desk_id, None, Some(error.to_string()));
+                        links.closed(desk_id, None, Some(error.to_string()));
+                        Dialled::Failed
                     }
                 }
-                // Waits out the schedule, or until this computer's owner
-                // session reaches that desk, which says it is back.
-                let mut reach = super::backoff::Reach::watch();
-                tokio::select! {
-                    () = cancel.cancelled() => return,
-                    () = tokio::time::sleep(backoff.failed()) => {}
-                    () = reach.reached(&desk_id) => {}
                 }
-            }
+            })
+            .await;
         });
     }
 

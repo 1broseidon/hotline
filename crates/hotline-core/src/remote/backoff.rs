@@ -65,6 +65,50 @@ impl Reach {
     }
 }
 
+/// How one dial of [`keep_dialing`] ended.
+pub(super) enum Dialled {
+    /// The dialer is done: the link ended, or nothing is left to dial.
+    Stop,
+    /// It opened, and closed after standing this long.
+    Stood(Duration),
+    /// It failed.
+    Failed,
+}
+
+/// Dials `desk_id` with `dial` for as long as it says to go on, waiting out
+/// the schedule between dials. A wait ends early when an owner session
+/// reaches the same desk, counting one that did so while the dial before it
+/// was still failing (a dial to a down desk can take half a minute to fail).
+pub(super) async fn keep_dialing<F>(
+    desk_id: &str,
+    cancel: &tokio_util::sync::CancellationToken,
+    mut dial: impl FnMut() -> F,
+) where
+    F: Future<Output = Dialled>,
+{
+    let mut backoff = Backoff::default();
+    loop {
+        // Taken before the dial, so a reach while it is in flight counts.
+        let mut reach = Reach::watch();
+        match dial().await {
+            Dialled::Stop => return,
+            // One that stood a while starts the backoff over; one closed at
+            // once is a desk refusing, and waits longer. A reach while it
+            // stood is old news: only one after it closed counts.
+            Dialled::Stood(open_for) => {
+                backoff.closed_after(open_for);
+                reach = Reach::watch();
+            }
+            Dialled::Failed => {}
+        }
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            () = tokio::time::sleep(backoff.failed()) => {}
+            () = reach.reached(desk_id) => {}
+        }
+    }
+}
+
 /// One desk's schedule of dials, from its first failure until a dial opens.
 #[derive(Debug, Default)]
 pub(super) struct Backoff {
@@ -244,5 +288,53 @@ mod tests {
         reached("grizzly");
         assert!(waiting.await.unwrap(), "woken by the reach, not the timer");
         assert!(start.elapsed() < SLOW);
+    }
+
+    /// Review N1: a link to a desk long down, whose dial takes twenty seconds
+    /// to fail. The owner session reaches the desk ten seconds into that
+    /// dial: the link dials again as soon as its dial has failed, not after
+    /// its five-minute wait.
+    #[tokio::test(start_paused = true)]
+    async fn an_owner_session_that_reaches_the_desk_while_the_links_dial_is_failing_has_it_dial_again_at_once()
+     {
+        use std::sync::{Arc, Mutex};
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let start = Instant::now();
+        let dials: Arc<Mutex<Vec<Duration>>> = Arc::default();
+        let seen = dials.clone();
+        let dialer = tokio::spawn({
+            let cancel = cancel.clone();
+            async move {
+                keep_dialing("grizzly", &cancel, || {
+                    seen.lock().unwrap().push(start.elapsed());
+                    async {
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        Dialled::Failed
+                    }
+                })
+                .await;
+            }
+        });
+        // Away an hour: well into the five-minute cadence.
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        let before = dials.lock().unwrap().len();
+        // The next dial starts, and ten seconds into it the owner session opens.
+        while dials.lock().unwrap().len() == before {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let in_flight = *dials.lock().unwrap().last().unwrap();
+        tokio::time::sleep_until(start + in_flight + Duration::from_secs(10)).await;
+        reached("grizzly");
+        // It fails at twenty seconds, and the next dial follows at once.
+        tokio::time::sleep_until(start + in_flight + Duration::from_secs(21)).await;
+        let after = *dials.lock().unwrap().last().unwrap();
+        assert_eq!(
+            after.saturating_sub(in_flight),
+            Duration::from_secs(20),
+            "the next dial follows the failed one at once (started {:?} after it)",
+            after.saturating_sub(in_flight)
+        );
+        cancel.cancel();
+        dialer.await.unwrap();
     }
 }

@@ -375,14 +375,22 @@ const LIVE_NAMES: Record<string, string> = { grok: "Grok Voice", "gpt-live": "GP
  */
 const LIVE_NOTES: Record<string, string> = { gemini: "Free keys train Google" };
 
+/**
+ * A table's entry for `key` only when the table holds it itself: a provider
+ * named `constructor` or `__proto__` is not one of these models.
+ */
+function own(table: Record<string, string>, key: string): string | undefined {
+	return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** The Model row's line under a live model, when it has one of its own. */
 export function liveNote(front: string): string | undefined {
-	return LIVE_NOTES[front];
+	return own(LIVE_NOTES, front);
 }
 
 /** A live model by the name the person knows it by: "GPT-Live" for `gpt-live`. */
 export function liveName(providerId: string): string {
-	return LIVE_NAMES[providerId] ?? providerId;
+	return own(LIVE_NAMES, providerId) ?? providerId;
 }
 
 export type FrontSetting = { provider: string; credential?: string; voices: Record<string, string> };
@@ -407,7 +415,7 @@ export function frontOf(voice: unknown, live: CapabilityLiveModel[] = []): Front
 	const known =
 		typeof provider !== "string" || provider === "grok"
 			? "grok"
-			: provider === OFF || provider in LIVE_NAMES || live.some((one) => one.front === provider)
+			: provider === OFF || Object.hasOwn(LIVE_NAMES, provider) || live.some((one) => one.front === provider)
 				? provider
 				: TURN_BY_TURN;
 	return { provider: known, ...(typeof credential === "string" ? { credential } : {}), voices: named };
@@ -481,7 +489,7 @@ export function chosenLive(live: CapabilityLiveModel[], front: FrontSetting): Ca
 export function callModelChoices(live: CapabilityLiveModel[], front: FrontSetting): PickerChoice[] {
 	const choices: PickerChoice[] = live.map((one) => ({ id: liveId(one.front, one.credential), name: one.name, detail: one.providerName, group: "Realtime" }));
 	if (callKind(front) === "live" && chosenLive(live, front) === undefined) {
-		choices.push({ id: liveId(front.provider, front.credential ?? ""), name: LIVE_NAMES[front.provider] ?? front.provider, detail: "Not connected", group: "Realtime" });
+		choices.push({ id: liveId(front.provider, front.credential ?? ""), name: liveName(front.provider), detail: "Not connected", group: "Realtime" });
 	}
 	choices.push({ id: TURN_BY_TURN, name: "Hotline Voice", detail: "your models", group: "Hotline" });
 	choices.push({ id: OFF, name: "Off", detail: "No calls", group: "No calls" });

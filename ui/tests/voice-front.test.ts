@@ -20,6 +20,14 @@ describe("the call model setting", () => {
 		expect(liveNote("grok")).toBeUndefined();
 	});
 
+	test("a provider named after an object's own keys is no live model", () => {
+		for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+			expect(frontOf({ front: { provider: name } }).provider).toBe(TURN_BY_TURN);
+			expect(liveName(name)).toBe(name);
+			expect(liveNote(name)).toBeUndefined();
+		}
+	});
+
 	test("a live model the desk lists is kept even when this window has no name for it", () => {
 		const newer: CapabilityLiveModel = { front: "newer-live", credential: "newer", modelId: "m", name: "Newer Live", providerName: "Newer", voices: ["a"] };
 		const voice = { front: { provider: "newer-live", credential: "newer", voices: {} } };

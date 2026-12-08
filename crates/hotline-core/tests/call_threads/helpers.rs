@@ -667,16 +667,17 @@ async fn work_starts_only_on_words_the_person_said_since_the_last_line_given_to_
         assert_eq!(pair_records(&desk), brakes, "{provider}: brakes untouched");
 
         // The person asks; one request starts work, and its result is said.
-        event(&events, RealtimeEvent::Heard("Count the boats.".into())).await;
         let gate = desk.root.path().join("boats-finish");
         std::fs::write(&gate, "finish").unwrap();
+        let boats = task("Count the boats.", &gate, "Twelve boats.", "BOATS");
+        event(&events, RealtimeEvent::Heard(boats.clone())).await;
         event(
             &events,
             tool(
                 provider,
                 "boats",
                 "start_helper",
-                json!({"title":"Boat count","words":task("Count the boats.", &gate, "Twelve boats.", "BOATS")}),
+                json!({"title":"Boat count","words":boats}),
             ),
         )
         .await;
@@ -743,16 +744,21 @@ async fn one_request_starts_two_helpers() {
                 "{provider}: {answer}"
             );
             let key = helper_key(&desk, &ada, title).expect("its link is in the chat");
+            // Each quotes the request, with the voice's reading for it
+            // fenced as one line under it (M2).
+            let brief = hotline_voice::test_support::brief(asked_for, words);
+            assert!(
+                brief.starts_with(&format!("\"{asked_for}\"\n\n"))
+                    && brief.ends_with(&format!(
+                        "\n<hotline_call_reading>\n{words}\n</hotline_call_reading>"
+                    )),
+                "{brief}"
+            );
             crate::common::until("its first line is on its thread", || {
                 desk.log
                     .load(&StreamId::Side(key.clone()))
                     .iter()
-                    .any(|event| {
-                        event["kind"] == "user"
-                            && event["text"]
-                                .as_str()
-                                .is_some_and(|text| text.starts_with(&format!("\"{asked_for}\"")))
-                    })
+                    .any(|event| event["kind"] == "user" && event["text"] == brief)
             })
             .await;
         }

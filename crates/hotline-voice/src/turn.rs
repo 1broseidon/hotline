@@ -79,7 +79,8 @@ impl Calls {
             .change(id, |call| Ok(call.conversation.instruction(false)))
             .unwrap_or_default();
         format!(
-            "[Said on a live call with you; the person may hang up while you work, and you keep going either way. Your reply is said on the call while it is up and stays in this chat. The call's transcript is thread call:{id}: read it with read_thread when these words point at something said on the call.]\n{}\n{recent}",
+            "[Said on a live call with you; the person may hang up while you work, and you keep going either way. {} Your reply is said on the call while it is up and stays in this chat. The call's transcript is thread call:{id}: read it with read_thread when these words point at something said on the call.]\n{}\n{recent}",
+            super::front::BRIEF_RULE,
             spoken::ACKNOWLEDGED_CONTRACT
         )
     }

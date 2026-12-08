@@ -23,8 +23,14 @@ const HELPER_ID_MIN: usize = 4;
 const LAST_CHARS: usize = 80;
 
 /// What a helper's agent is told after the person's words, and they are not
-/// shown: where its result goes, and how to write it.
-const HELPER_NOTE: &str = "[You are a helper your main conversation started from a call with the person, for this piece of work alone. When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]";
+/// shown: whose words are whose ([`hotline_voice::BRIEF_RULE`]), where its
+/// result goes, and how to write it.
+fn helper_note() -> String {
+    format!(
+        "[You are a helper your main conversation started from a call with the person, for this piece of work alone. {} When you finish, end your turn with the result: your last message is posted to the person's main chat as it is, and if they are still on the call it is said there. Open it with <spoken>one or two plain sentences naming the work and what came of it</spoken>, then <written>the result in full</written>. Do not post it yourself and do not call archive_thread.]",
+        hotline_voice::BRIEF_RULE
+    )
+}
 
 impl Room {
     /// Starts a helper for `persona` from a live call: a work thread titled
@@ -74,7 +80,7 @@ impl Room {
             })?;
         *lock(&live.home) = true;
         self.heard_from_person(persona_id);
-        self.say_in_side(&live, text, None, None, Some(HELPER_NOTE));
+        self.say_in_side(&live, text, None, None, Some(&helper_note()));
         self.launch(launch);
         Ok(Helper {
             id: short_id(&live.id),

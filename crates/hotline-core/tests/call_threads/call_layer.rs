@@ -206,16 +206,14 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             )
             .unwrap();
             let call = start_call(&mut desk, &ada, &front).await;
-            event(
-                &events,
-                RealtimeEvent::Heard("Write the beacon plan down.".into()),
-            )
-            .await;
+            // The person's words carry the scripted model's lines, so they
+            // reach it whole: the voice's reading is one fenced line.
             let words = format!(
                 "Write the beacon plan down.\nCALL send_file {}\nREPLY_JSON {}",
                 json!({"source":"workspace","path":"harbour-plan.txt","caption":"Harbour beacon plan"}),
                 serde_json::to_string("<spoken>The harbour beacon plan is in the chat.</spoken><written>The harbour beacon plan specifies a blue lens.</written>").unwrap()
             );
+            event(&events, RealtimeEvent::Heard(words.clone())).await;
             event(&events, work(provider, "work", json!({"words":words}))).await;
             let answer = result(&mut asked, "work").await;
             assert!(
@@ -271,8 +269,8 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             assert_eq!(users.len(), 1, "{dm:?}");
             assert_eq!(
                 users[0]["text"],
-                brief("Write the beacon plan down.", &words),
-                "the person's words, quoted, then the voice's reading"
+                brief(&words, &words),
+                "the person's words, as a typed line is"
             );
             assert!(
                 users[0]["id"]
@@ -348,11 +346,7 @@ async fn hanging_up_leaves_the_main_work_and_its_helper_running() {
         "Count the boats in the harbour.\nCALL subagent {}\nREPLY_JSON \"<spoken>Counting now.</spoken>\"",
         json!({"task":task,"title":"Boat count"})
     );
-    event(
-        &events,
-        RealtimeEvent::Heard("Count the boats in the harbour.".into()),
-    )
-    .await;
+    event(&events, RealtimeEvent::Heard(words.clone())).await;
     event(&events, work("grok", "work", json!({"words":words}))).await;
     assert!(result(&mut asked, "work").await.contains("Work accepted"));
     let tape = StreamId::Tape(ada.clone());
@@ -778,9 +772,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             gate.display(),
             serde_json::to_string("<spoken>The deck is redone.</spoken><written>REDONE: the Sleep and Performance deck.</written>").unwrap()
         );
-        provider
-            .send(json!({"type":"heard","text":"Redo that."}))
-            .unwrap();
+        provider.send(json!({"type":"heard","text":words})).unwrap();
         let arguments = json!({"words":words});
         provider
             .send(if delegates {
@@ -800,7 +792,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         crate::common::until("the request is the main conversation's", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == brief("Redo that.", &words)
+                    && event["text"] == brief(&words, &words)
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))

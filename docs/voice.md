@@ -749,16 +749,23 @@ is told whether the work started or the conversation was busy. A separate
 piece goes to `start_helper`, a work thread of the teammate's that outlives
 the hang-up and posts its result to the chat once: said on the call while the
 person is on it, pushed after. `stop` ends one helper, the main turn or all,
-only when the person's own words since the last line the voice was given ask
+only when the person's fresh words ask
 to stop (stop, cancel, never mind, drop it, forget it, scrap that), on every
 front; "all" and an id (whole, or at least eight characters that fit one)
 reach only the main turn and the helpers a call started, never a thread
 opened at the desk or a colleague's handoff. `check_work` reads what runs now, which the
 front's context also carries. Work starts only on the person's fresh words:
 `tell_teammate` and `start_helper` (and a GPT-Live delegation naming either,
-or naming no tool) are refused in words the voice can say unless the person
-has spoken since the front was last given a line to say (a result, a card)
-and since a card took their words as its answer. A hand-off does not use the
+or naming no tool) are refused in words the voice can say unless the person's words are fresh:
+of their latest turn (a turn with no words, unless a dictation is open, asked
+for nothing), heard at most two minutes ago, and not used up by a card that
+took them as its answer or by a line given to the voice to say (a result, a
+card, a notice, the desk's own lines such as "We're back on the same
+call."). A line given while the reply to those words is under way uses them
+up when that reply ends, and never more than 15 s past the later of the line
+and the words; one given at any other time uses them up at once. The rule is
+written once, in `front.rs` (`Words`), and in full in
+[security.md](security.md). A hand-off does not use the
 words up, so one request can start two pieces of work; a refused one writes
 nothing and resets none of the runaway brakes. The turn's reply is said on the call once, when
 the turn ends or waits on its helpers, and its written result stays whole in
@@ -1631,7 +1638,10 @@ resampled; it speaks 24 kHz. What the protocol leaves to the client:
   of nothing), at most 1.5 s after it ended. A tool call the model makes
   before that turn is heard waits for it, so the core's fresh-words gate
   sees the words first; output nobody asked for opens such a turn too, so a
-  call that comes before any transcription waits the same bounded 1.5 s.
+  call that comes before any transcription waits the same bounded 1.5 s. A
+  turn always ends in a `Heard`, an empty one when no words came in time, so
+  a held call goes on with the words before it already spent and is refused;
+  words that come later are their own `Heard`.
 - `interrupted`, or a `voiceActivity` start, is the caller's barge-in:
   `SpeechStarted` once, and the rest of the cut reply is dropped until its
   `turnComplete`. Gemini keeps only what it sent, so the played length has no
@@ -1643,9 +1653,17 @@ resampled; it speaks 24 kHz. What the protocol leaves to the client:
   gives), resumed from the latest resumable `sessionResumptionUpdate`
   handle; that is a `Renewed` with no `Reconnecting`. A lost connection
   reports `Reconnecting`, resumes the same way, three tries a doubling wait
-  apart, then `Renewed`. A refused handle, or none, opens a fresh session
+  apart, then `Renewed`. A resumed session keeps the tool calls still
+  waiting for a result, so a result that comes after the resume is sent,
+  and a call id already delivered is not delivered again if the server
+  sends it once more. A refused handle, or none, opens a fresh session
   whose instructions carry the conversation so far, as the other fronts'
-  renewals do.
+  renewals do, with a line for each call the old session left waiting:
+  the desk took it, its answer did not reach this session, do not call it
+  again.
+- The socket is `wss` only; a plain `ws` address is taken only by the
+  tests' own server (`cfg(test)` or the `test-support` feature), so the key
+  never crosses the network in the clear.
 
 The context window is held tight in one constant: past 16,000 tokens Gemini
 drops the oldest turns down to 8,000. Every turn bills the whole retained

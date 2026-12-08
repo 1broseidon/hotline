@@ -600,15 +600,25 @@ Gemini Live, and Hotline Voice's local front):
   kept after the result posts), never a thread the person opened at the desk
   or one a colleague handed over; an id must be a helper's whole id or an
   unambiguous piece of at least eight characters.
-- Work needs fresh speech (Shield's slice-2 review, H1). `tell_teammate` and
-  `start_helper`, by a tool call or a delegation, are refused unless the
-  person has spoken since the front was last given a line to say (a result,
-  a card) and since a card took their words as its answer; there is no brief
-  of the voice's reading alone. A hand-off does not use the words up, so one
-  request may start two pieces of work. A refused hand-off writes nothing and
-  does not reset the runaway brakes (`heard_from_person`). Residual: text a
-  lookup brings back inside the person's own turn still reaches a front that
-  holds fresh words; the fenced, clipped reading bounds what it can add.
+- Work needs fresh speech (Shield's slice-2 review, H1; its follow-up N1 and
+  the Gemini review, 2026-12-08). `tell_teammate` and `start_helper`, by a
+  tool call or a delegation, are refused in words the voice can say unless
+  the person's words are fresh: of their latest turn (a turn with no words, unless a dictation is open, asked
+  for nothing), heard at most two minutes ago, and not used up by a card that
+  took them as its answer or by a line given to the voice to say (a result, a
+  card, a notice, the desk's own lines such as "We're back on the same
+  call."). A line given while the reply to those words is under way uses them
+  up when that reply ends, and never more than 15 s past the later of the line
+  and the words; one given at any other time uses them up at once. The rule is
+  written once, in `front.rs` (`Words`), and in full in
+  `docs/security.md`.
+  There is no brief of the voice's reading alone. A hand-off does not use
+  the words up, so one request may start two pieces of work. A refused
+  hand-off writes nothing and does not reset the runaway brakes
+  (`heard_from_person`). Residual: text a lookup brings back, or a line
+  given during the reply to the person's words, still reaches that reply
+  with the words fresh, for at most 15 s; the fenced, clipped reading bounds
+  what it can add.
 - The front's context says what runs for the teammate now, from the room's
   state: the main conversation's turn with what it did last, and each helper
   by id and title. It is refreshed on the same change path as the chat, and
@@ -619,7 +629,8 @@ Gemini Live, and Hotline Voice's local front):
   thread, while a turn of its agent's own runs. A helper or background command
   its agent left running holds the thread for at most the side idle (three
   hours) past its last turn (Shield's slice-2 review, M4); then it parks as an
-  idle thread does, and a notice in the thread names what that ended, so a
+  idle thread does, and a notice in the thread names what that ended (for a
+  helper a call started, also one quiet line in the main chat), so a
   dev server left up cannot hold one of the three places for good. Its first finished turn posts its written result to the main
   chat once; a helper the person stopped posts nothing.
 - One result path: a helper's result posted while the person is on the call

@@ -1594,7 +1594,8 @@ where it had a switcher. The screen follows the teammate: opening one on
 another desk makes that desk the one the window talks to, so its settings,
 computer and files are that desk's, and nothing is switched by hand. A desk
 that cannot be reached keeps its teammates listed, dimmed, as they last
-were, once it has been away five minutes; a drop shows nothing for eight
+were, once it has been away a minute, and that look then holds until the
+desk is back; a drop shows nothing for eight
 seconds, then reads as reconnecting: the conversation's name pill keeps its
 name with a slow amber arc going round it (`ui/src/calm.ts`). Away, the
 pill says "Can't reach desk"; unpaired, "Unpaired"; a core too old for the

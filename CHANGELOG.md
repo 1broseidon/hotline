@@ -30,8 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Connection state no longer flickers. A drop shows nothing for eight
   seconds; past that the conversation's name pill keeps its name and a slow
   amber arc goes round it. A desk's teammates go grey, the pill says "Can't
-  reach desk", and Settings › Desks says "Can't reach", only after five
-  minutes away, when its redial slows down. Coming back shows at once.
+  reach desk", and Settings › Desks says "Can't reach", only after a
+  minute away, and then nothing more changes until it is back. Coming back
+  shows at once.
 - The name pill is the one place a connection problem shows. The line under
   the rail's keys and the bar over the message box are gone, so an unreachable
   or unpaired desk no longer says so three times. Pair an unpaired desk again

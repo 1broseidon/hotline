@@ -27,6 +27,44 @@ pub(super) const SLOW: Duration = Duration::from_mins(5);
 /// over: one that opens and drops at once is a desk failing, not returning.
 pub(super) const STOOD: Duration = Duration::from_secs(10);
 
+/// The desks this process has just reached, by id: an owner session that
+/// opened says so here, and a link dialer waiting out its slow cadence to
+/// the same desk dials now instead (security review L5). Only a wait is cut
+/// short; nothing is dialled that was not going to be.
+fn reached_desks() -> &'static tokio::sync::broadcast::Sender<String> {
+    static REACHED: std::sync::OnceLock<tokio::sync::broadcast::Sender<String>> =
+        std::sync::OnceLock::new();
+    REACHED.get_or_init(|| tokio::sync::broadcast::channel(16).0)
+}
+
+/// An owner session reached `desk_id`.
+pub(super) fn reached(desk_id: &str) {
+    let _ = reached_desks().send(desk_id.to_string());
+}
+
+/// Whoever waits to dial `desk_id`: [`Self::reached`] ends when another
+/// session reaches it. Taken before the wait, so a reach during it counts.
+pub(super) struct Reach(tokio::sync::broadcast::Receiver<String>);
+
+impl Reach {
+    pub(super) fn watch() -> Self {
+        Self(reached_desks().subscribe())
+    }
+
+    /// Ends when `desk_id` is reached; never, if nothing can say so.
+    pub(super) async fn reached(&mut self, desk_id: &str) {
+        loop {
+            match self.0.recv().await {
+                Ok(id) if id == desk_id => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
+}
+
 /// One desk's schedule of dials, from its first failure until a dial opens.
 #[derive(Debug, Default)]
 pub(super) struct Backoff {
@@ -184,5 +222,27 @@ mod tests {
         }
         assert!(dials <= 26, "{dials} dials in an hour");
         assert!(backoff.settled(tokio::time::Instant::now()));
+    }
+
+    /// Security review L5: a link dialer waiting out five minutes dials as
+    /// soon as an owner session reaches the same desk; another desk's reach
+    /// does not wake it.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_when_an_owner_session_reaches_that_desk() {
+        let mut reach = Reach::watch();
+        let start = tokio::time::Instant::now();
+        let waiting = tokio::spawn(async move {
+            tokio::select! {
+                () = tokio::time::sleep(SLOW) => false,
+                () = reach.reached("grizzly") => true,
+            }
+        });
+        tokio::time::advance(Duration::from_secs(60)).await;
+        reached("attic");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(!waiting.is_finished());
+        reached("grizzly");
+        assert!(waiting.await.unwrap(), "woken by the reach, not the timer");
+        assert!(start.elapsed() < SLOW);
     }
 }

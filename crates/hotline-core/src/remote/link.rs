@@ -372,9 +372,13 @@ impl Remote {
                         links.closed(&desk_id, None, Some(error.to_string()));
                     }
                 }
+                // Waits out the schedule, or until this computer's owner
+                // session reaches that desk, which says it is back.
+                let mut reach = super::backoff::Reach::watch();
                 tokio::select! {
                     () = cancel.cancelled() => return,
                     () = tokio::time::sleep(backoff.failed()) => {}
+                    () = reach.reached(&desk_id) => {}
                 }
             }
         });

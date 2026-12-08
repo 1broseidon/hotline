@@ -943,6 +943,8 @@ impl Client {
                         }));
                     }
                     state.send_replace(State::Open);
+                    // A link to this desk waiting out its slow redial dials now.
+                    super::backoff::reached(&desk.desk_id);
                     let stood_from = tokio::time::Instant::now();
                     if incoming.send(text.to_string()).await.is_err() {
                         return;

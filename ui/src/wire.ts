@@ -454,6 +454,9 @@ const THREADS2 = "threads2";
 /** A core from before `client.hello` refuses it as a command it cannot read (`wire/commands.rs`). */
 const TOO_OLD = /unknown (variant|command) `?client\.hello/;
 
+/** How long to wait before asking a core that said it is too old again: as long as a desk's slow redial (`remote/backoff.rs`). */
+const OUTDATED_RETRY_MS = 5 * 60_000;
+
 /** How long to wait before dialling again, growing with each failure. */
 const BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
 
@@ -727,7 +730,9 @@ export class Wire {
 		}
 		this.pending.clear();
 		if (this.closed || this.retry !== null) return;
-		const wait = BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] ?? 8_000;
+		// A core that said it is too old for this window stays so until it is updated: it is
+		// asked again every few minutes, not every few seconds (security review L3).
+		const wait = this.outdated ? OUTDATED_RETRY_MS : (BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] ?? 8_000);
 		this.failures++;
 		this.retry = setTimeout(() => {
 			this.retry = null;

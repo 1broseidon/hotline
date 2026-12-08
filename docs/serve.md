@@ -633,8 +633,9 @@ dialled no faster than one that never answers.
 It resubscribes for fresh snapshots. The state says `connecting` for the first
 dial and after a drop, then `unreachable` once, and stays there while the desk
 is dialled again: it moves only when the desk does, so the shell's list is not
-sent again for every try. A `client.hello` sent while the desk is away is held,
-not refused, and answered by the desk when it returns; other commands are told
+sent again for every try. A `client.hello` sent while the desk is away, or caught
+unanswered by a drop, is held, not refused, and answered once by the desk
+when it returns; other commands are told
 at once that the desk is unreachable.
 An interrupted command returns an uncertain-outcome error and is never replayed.
 The shell should use the state to disable actions while the desk is unreachable.

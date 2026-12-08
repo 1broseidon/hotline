@@ -784,11 +784,13 @@ impl Drop for Session {
 /// False when the socket failed or the desk did not answer in time.
 ///
 /// `awaited` is a hello the app sent while the desk was away and is still
-/// waiting on: its answer is passed on, as the answer to that question.
+/// waiting on: its answer is passed on, as the answer to that question, and
+/// `awaited` is cleared then, so it is never answered twice whatever fails
+/// after it.
 pub(super) async fn replay<S, E>(
     socket: &mut S,
     hello: Option<&(i64, String)>,
-    awaited: bool,
+    awaited: &mut bool,
     subscriptions: &std::collections::BTreeMap<i64, String>,
     incoming: &tokio::sync::mpsc::Sender<String>,
 ) -> bool
@@ -806,7 +808,11 @@ where
             while let Some(Ok(Message::Text(text))) = socket.next().await {
                 if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["id"].as_i64() == Some(*id))
                 {
-                    return !awaited || incoming.send(text.to_string()).await.is_ok();
+                    if !*awaited {
+                        return true;
+                    }
+                    *awaited = false;
+                    return incoming.send(text.to_string()).await.is_ok();
                 }
                 if incoming.send(text.to_string()).await.is_err() {
                     return false;
@@ -825,6 +831,25 @@ where
         }
     }
     true
+}
+/// What the app is told of the commands it was waiting on when the desk
+/// dropped: each failed, as it may or may not have run, except its hello.
+/// A hello caught by the drop is held, as one sent while the desk was away
+/// is, and answered when the desk returns: failed, the window redialled
+/// from the start of its waits (security review L3). Answers the frames to
+/// send and whether the hello now waits.
+pub(super) fn settle_at_drop(
+    pending: std::collections::BTreeSet<i64>,
+    hello: Option<&(i64, String)>,
+) -> (Vec<String>, bool) {
+    let hello = hello.map(|(id, _)| *id);
+    let waits = hello.is_some_and(|id| pending.contains(&id));
+    let failed = pending
+        .into_iter()
+        .filter(|id| Some(*id) != hello)
+        .map(|id| json!({"id":id,"ok":false,"error":"The desk disconnected. This action may have completed; check before trying again."}).to_string())
+        .collect();
+    (failed, waits)
 }
 impl Client {
     pub fn connect(&self, desk: &PairedDesk) -> Session {
@@ -925,13 +950,11 @@ impl Client {
                     let replayed = replay(
                         &mut socket,
                         hello_frame.as_ref(),
-                        awaited,
+                        &mut awaited,
                         &subscriptions,
                         &incoming,
                     )
                     .await;
-                    // Until the desk has answered it, the app still waits.
-                    awaited &= !replayed;
                     let mut pending = std::collections::BTreeSet::new();
                     // The subscriptions the desk has opened on this socket.
                     // A refusal forgets a subscription only when its id is not
@@ -970,8 +993,12 @@ impl Client {
                             }
                         }
                     }
-                    for id in pending {
-                        if incoming.send(json!({"id":id,"ok":false,"error":"The desk disconnected. This action may have completed; check before trying again."}).to_string()).await.is_err() { return; }
+                    let (failed, hello_waits) = settle_at_drop(pending, hello_frame.as_ref());
+                    awaited |= hello_waits;
+                    for frame in failed {
+                        if incoming.send(frame).await.is_err() {
+                            return;
+                        }
                     }
                     // Only a connection that stood a while starts the schedule
                     // over: one that said hello and dropped keeps its place.

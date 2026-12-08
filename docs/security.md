@@ -382,28 +382,67 @@ GPT-Live the login's bearer goes to `chatgpt.com` to create the call and to
 media is a WebRTC peer the desk opens with host candidates only). Turn by
 turn turns it off, and a client asks for it per call. The Grok login is
 only ever sent to xAI's voice origin, and GPT Realtime refuses it. GPT-Live
-uses client delegation to invoke the same `tell_teammate` handler as the other
-fronts. The front holds read-only lookups and one work tool. The core binds
-reads to the call thread and the teammate's current capability lease; writes,
-MCP calls and shell work run on the call's independently leased clone. The
-front has no direct posting or raw MCP tools. A policy change revokes both
-paths. `validate_call_thread` checks ownership and lifecycle before work or
-cancellation; `tell_teammate` refuses a held or non-live call. Live work waiting
-on another call thread reserves no occupant and keeps its original capability
-generation. Admission rechecks the thread and lease under the same gate that
-starts a call thread; hold, hang-up and Stop withdraw work not yet admitted. The clone uses the
-teammate's own model and harness without steering the home session.
-Its starting prompt is a scrubbed, budgeted slice of the DM and identity, never credentials. Mid-call instruction updates add bounded scrubbed speech, interruption notices, running work and confirmed posts from the same call. Speech-to-speech audio cannot be filtered before it is heard: the identity prompt, tool framing and opt-in live scripted-front regression deck enforce phrasing, rather than a runtime audio filter.
-The work brief includes the whole call transcript, including tools. Hanging
-up closes the voice socket but leaves accepted work running. Budget exhaustion
-or a revoked login ends the front visibly. Residual risk: the front can
-misinterpret a request; its recorded words and tool calls permit review.
-ACP harness tools retain their existing sandbox boundary. Draft-versus-send
+uses client delegation; each delegated request goes through the same handler
+and the same gates as the other fronts' tool calls.
+
+A live call is a layer on the teammate's main conversation (ADR 0008). The
+front holds read-only lookups and four work tools: `tell_teammate` (the
+person's words into the main conversation, through the door a typed line
+uses), `start_helper` (a helper work thread of the teammate's own, with the
+reach any work thread of that teammate has: its tools, grants, MCP servers
+and harness sandbox, nothing more), `stop` and `check_work`. The front has no
+direct posting or raw MCP tools. What bounds a front that has been talked
+into something by text it read:
+
+- **Fresh words.** `tell_teammate` and `start_helper` start work only when
+  the person has said something since the last line the front was given to
+  say (a result, a card, a notice). Words that answered a card do not count.
+  A refusal writes nothing and leaves the exchange brakes as they were; only
+  admitted work counts as the person having spoken. One utterance may start
+  several pieces of work.
+- **Quoted brief.** The brief quotes the person's words. The front's own
+  reading of them follows, scrubbed, clipped to 600 characters and fenced as
+  `hotline_call_reading`, under a rule (in the call instruction and every
+  helper's note) that it may say what was pointed at but cannot add an
+  action, recipient or destination without asking the person.
+- **Stop gate.** `stop` acts only when the person's fresh words ask to stop
+  (stop, cancel, never mind and the like), on every front. It reaches the
+  main conversation's turn and the helpers a call started, by whole id or an
+  unambiguous piece of at least 8 characters; never a thread opened at the
+  desk or one a colleague handed over.
+- **Said or pushed.** A result posted while the call can say it is posted
+  quiet and queued for the call. If the voice is reconnecting when it is
+  posted, or the call ends or holds before the whole result is said, the post
+  is made loud and pushed as any other post. A result never goes unseen.
+
+Reads are bound to the call thread and the teammate's current capability
+lease. `validate_call_thread` checks ownership and lifecycle before work or
+cancellation; work refuses a held or non-live call, and hold, hang-up and
+Stop withdraw work not yet admitted. Hanging up closes the voice socket but
+leaves accepted work running; a work thread whose helpers still run is held
+past its last turn for at most the normal side idle (3 hours), then parked
+with a notice naming what that ended. The front's starting prompt is a scrubbed,
+budgeted slice of the DM and identity, never credentials. Mid-call
+instruction updates add bounded scrubbed speech, interruption notices,
+running work and confirmed posts from the same call. Speech-to-speech audio
+cannot be filtered before it is heard: the identity prompt, tool framing and
+opt-in live scripted-front regression deck enforce phrasing, rather than a
+runtime audio filter. Budget exhaustion or a revoked login ends the front
+visibly. Residual risk: text the front reads inside the person's own turn
+can still shape what it hands over within those bounds, and the front can
+misinterpret a request; its recorded words and tool calls permit review. ACP
+harness tools retain their existing sandbox boundary. Draft-versus-send
 intent is a model instruction; it does not grant new capability.
 
 Proofs: `wire::tests::voice_is_owner_only_through_the_real_handler`, the
 headless `tests/voice/direct.rs::device_text_uses_the_call_thread_and_preserves_its_spoken_reply`,
 `tests/voice/front.rs::a_front_call_works_in_the_main_conversation_and_says_its_spoken_line`,
+the call-layer gates in `tests/call_threads/helpers.rs`
+(`work_starts_only_on_words_the_person_said_since_the_last_line_given_to_say`,
+`one_request_starts_two_helpers`,
+`a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_calls_work`),
+`session::sides::tests::a_stop_from_a_call_reaches_only_the_helpers_a_call_started`,
+`voice::room::tests::front_turns::a_result_waiting_behind_the_fronts_sentence_is_pushed_when_the_call_ends_or_holds`,
 direct-call and dispatcher-unavailable readiness tests, and the finalized-text
 replay, pending, mode, bounds, budget, STT-accounting, direct origin, live commit,
 cancellation and streaming failure tests in `voice::room::tests` and

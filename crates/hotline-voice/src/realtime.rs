@@ -284,6 +284,12 @@ pub trait Realtime: Send + Sync {
     fn delegates(&self) -> bool {
         false
     }
+    /// The rate the model hears at: the desk opens the session at it and
+    /// resamples the person's microphone to it, so a model that hears at
+    /// 16 kHz takes a 16 kHz microphone as it came, not resampled up and down.
+    fn input_rate(&self) -> u32 {
+        24_000
+    }
     /// Connects and applies `config`. Fails, without a session, when the
     /// provider is unreachable, refuses the login or rejects the config.
     async fn open(&self, config: RealtimeConfig) -> Result<RealtimeSession, SpeechError>;

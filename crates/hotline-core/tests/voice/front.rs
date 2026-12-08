@@ -163,6 +163,48 @@ async fn a_front_call_carries_pcm_both_ways_and_truncates_on_barge_in() {
     .expect("the front outlived its call");
 }
 
+/// A front that hears at 16 kHz, as Gemini Live does, is opened at 16 kHz
+/// and handed a 16 kHz microphone byte for byte, never resampled to 24 kHz
+/// and back; its speech still comes back at 24 kHz.
+#[tokio::test]
+async fn a_front_that_hears_at_16_khz_takes_the_microphone_as_it_came() {
+    let mut desk = front_desk(true, 64).await;
+    desk.front
+        .input_rate
+        .store(16_000, std::sync::atomic::Ordering::SeqCst);
+    let socket = &mut desk.socket;
+    let call = Uuid::new_v4().to_string();
+    let started = answer(
+        socket,
+        1,
+        json!({"cmd":"voice.call_start","params":{"callId":call,"mode":"front","inputRate":16000}}),
+    )
+    .await;
+    assert_eq!(
+        started["result"]["front"],
+        json!({"inputRate":16000,"outputRate":24000})
+    );
+    let samples = [0, 3000, 6000, 9000];
+    for _ in 0..50 {
+        let sent = answer(socket, 2, json!({"cmd":"voice.front_audio","params":{"callId":call,"seq":0,"data":pcm(&samples)}})).await;
+        if sent["ok"] == true {
+            break;
+        }
+        assert_eq!(sent["error"], "The front is still connecting.");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Asked::Audio(heard) = next_asked(&mut desk.asked).await else {
+        panic!("the front was not handed audio")
+    };
+    assert_eq!(
+        STANDARD.encode(&heard),
+        pcm(&samples),
+        "the same bytes the microphone sent"
+    );
+    let config = desk.front.config.lock().unwrap().clone().unwrap();
+    assert_eq!((config.input_rate, config.output_rate), (16_000, 24_000));
+}
+
 /// Scenario: When the live voice goes away.
 #[tokio::test]
 async fn a_desk_without_a_front_refuses_live_and_only_starts_turn_by_turn_explicitly() {

@@ -38,6 +38,8 @@ pub(super) struct Front {
     /// Absent while the provider is connecting.
     input: Option<RealtimeInput>,
     mic_rate: u32,
+    /// The rate the front's model hears at ([`Realtime::input_rate`]).
+    heard_rate: u32,
     mic_seq: Option<u32>,
     out_seq: u32,
     interrupted: bool,
@@ -51,6 +53,7 @@ impl Front {
             mic_rate: asked_rate
                 .filter(|rate| MIC_RATES.contains(rate))
                 .unwrap_or(FRONT_RATE),
+            heard_rate: FRONT_RATE,
             mic_seq: None,
             out_seq: 0,
             interrupted: false,
@@ -63,6 +66,16 @@ impl Front {
             input_rate: self.mic_rate,
             output_rate: FRONT_RATE,
         }
+    }
+}
+
+/// The person's microphone audio at the rate the front's model hears: as it
+/// came when the two match, else resampled.
+fn to_front(pcm: Vec<u8>, mic_rate: u32, heard_rate: u32) -> Vec<u8> {
+    if mic_rate == heard_rate {
+        pcm
+    } else {
+        resample(&pcm, mic_rate, heard_rate)
     }
 }
 
@@ -218,7 +231,7 @@ impl Calls {
         if bytes.is_empty() || bytes.len() > CHUNK_LIMIT || bytes.len() % 2 != 0 {
             return Err("Send at most 32 KiB of PCM16 per chunk.".into());
         }
-        let (input, rate) = self.change(id, |call| {
+        let (input, mic_rate, heard_rate) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call before speaking.".into());
             }
@@ -231,13 +244,9 @@ impl Calls {
                 .input
                 .clone()
                 .ok_or("The front is still connecting.")?;
-            Ok((input, front.mic_rate))
+            Ok((input, front.mic_rate, front.heard_rate))
         })?;
-        let pcm = if rate == FRONT_RATE {
-            bytes
-        } else {
-            resample(&bytes, rate, FRONT_RATE)
-        };
+        let pcm = to_front(bytes, mic_rate, heard_rate);
         input
             .try_push_audio(pcm)
             .map_err(|_| "The front is behind. Drop this audio and send the next.".to_string())
@@ -423,7 +432,7 @@ impl Calls {
                     parameters: tool.parameters,
                 })
                 .collect(),
-            input_rate: FRONT_RATE,
+            input_rate: realtime.input_rate(),
             output_rate: FRONT_RATE,
         };
         let mut bridge = bridge.with_desk_tools(desk_tools);
@@ -564,7 +573,10 @@ impl Calls {
         let connected = self.change(id, |call| {
             call.front
                 .as_mut()
-                .map(|front| front.input = Some(input.clone()))
+                .map(|front| {
+                    front.input = Some(input.clone());
+                    front.heard_rate = realtime.input_rate();
+                })
                 .ok_or_else(|| "No front.".to_string())
         });
         if connected.is_err() {
@@ -992,4 +1004,69 @@ enum FrontEnd {
     Lost,
     /// The Voice budget cannot pay for another minute: the call ends.
     Budget,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realtime::{GptLive, RealtimeSocket, live};
+    use crate::speech::Endpoint;
+
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect()
+    }
+
+    /// Grok Voice, GPT Realtime and GPT-Live hear at 24 kHz, so their
+    /// microphone audio is exactly what it was before a front had a rate of
+    /// its own: 24 kHz as it came, 16 kHz resampled to 24 kHz.
+    #[test]
+    fn a_24_khz_front_hears_the_microphone_byte_for_byte_as_before() {
+        fn no_login(
+            _: &std::path::Path,
+        ) -> futures_util::future::BoxFuture<'_, Result<live::Login, String>> {
+            Box::pin(async { Err("none".to_string()) })
+        }
+        let endpoint = |provider_id: &str| Endpoint {
+            provider_id: provider_id.into(),
+            base_url: "https://example.com/v1".into(),
+            key: Some("key".into()),
+        };
+        let fronts: [Box<dyn Realtime>; 3] = [
+            Box::new(RealtimeSocket::grok(endpoint("xai"))),
+            Box::new(RealtimeSocket::openai(endpoint("openai"))),
+            Box::new(GptLive::new("/nowhere".into(), no_login)),
+        ];
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000, -4_000, 12]);
+        let twenty_four = pcm(&[5, -5, 1_000, 2_000]);
+        for front in fronts {
+            assert_eq!(front.input_rate(), FRONT_RATE, "{}", front.id().model_id);
+            // The path the desk took before: resampled to the front's rate.
+            assert_eq!(
+                to_front(sixteen.clone(), 16_000, front.input_rate()),
+                resample(&sixteen, 16_000, FRONT_RATE)
+            );
+            assert_eq!(
+                to_front(twenty_four.clone(), FRONT_RATE, front.input_rate()),
+                twenty_four
+            );
+        }
+        assert_eq!(resample(&sixteen, 16_000, FRONT_RATE).len(), 18);
+    }
+
+    /// A front that hears at 16 kHz takes a 16 kHz microphone untouched, and
+    /// a 24 kHz one resampled down to it.
+    #[test]
+    fn a_16_khz_front_takes_a_16_khz_microphone_as_it_came() {
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000]);
+        assert_eq!(to_front(sixteen.clone(), 16_000, 16_000), sixteen);
+        let twenty_four = pcm(&[0, 300, 600, 900, 1_200, 1_500]);
+        assert_eq!(
+            to_front(twenty_four.clone(), FRONT_RATE, 16_000),
+            resample(&twenty_four, FRONT_RATE, 16_000)
+        );
+        assert_eq!(to_front(twenty_four, FRONT_RATE, 16_000).len(), 8);
+    }
 }

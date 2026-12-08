@@ -459,7 +459,7 @@ async fn a_reconnect_tells_the_desk_the_seat_hello_and_waits_for_its_answer_befo
         std::collections::BTreeMap::from([(9, json!({"id":9,"sub":{"roster":true}}).to_string())]);
     let (incoming, mut seen) = tokio::sync::mpsc::channel(8);
     let replay = tokio::spawn(async move {
-        client::replay(&mut client_side, Some(&hello), false, &subs, &incoming).await
+        client::replay(&mut client_side, Some(&hello), &mut false, &subs, &incoming).await
     });
     let first = desk_side
         .next()
@@ -495,4 +495,80 @@ async fn a_reconnect_tells_the_desk_the_seat_hello_and_waits_for_its_answer_befo
     assert!(replay.await.unwrap());
     // The app was not told of an answer to a hello it sent long ago.
     assert!(seen.try_recv().is_err());
+}
+
+/// Security review L3: a hello the desk had not answered when it dropped is
+/// held for its return, not failed; every other command waiting is failed.
+#[test]
+fn a_hello_caught_by_a_drop_waits_for_the_desk_and_other_commands_fail() {
+    let hello = (
+        4,
+        json!({"id":4,"cmd":"client.hello","params":{}}).to_string(),
+    );
+    let (failed, waits) =
+        client::settle_at_drop(std::collections::BTreeSet::from([3, 4, 5]), Some(&hello));
+    assert!(waits);
+    let ids: Vec<i64> = failed
+        .iter()
+        .map(|frame| {
+            serde_json::from_str::<Value>(frame).unwrap()["id"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ids, [3, 5]);
+    // Answered already, it is not waited on again.
+    let (failed, waits) =
+        client::settle_at_drop(std::collections::BTreeSet::from([5]), Some(&hello));
+    assert!(!waits);
+    assert_eq!(failed.len(), 1);
+}
+
+/// Security review L3: a held hello's answer is passed on once, even when
+/// replaying the subscriptions after it fails, and not again on the next
+/// socket.
+#[tokio::test]
+async fn a_held_hellos_answer_is_passed_on_once_even_when_the_replay_after_it_fails() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let hello = (
+        7,
+        json!({"id":7,"cmd":"client.hello","params":{}}).to_string(),
+    );
+    let subs =
+        std::collections::BTreeMap::from([(9, json!({"id":9,"sub":{"roster":true}}).to_string())]);
+    let (incoming, mut seen) = tokio::sync::mpsc::channel(8);
+    let mut awaited = true;
+    for round in 0..2 {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let mut client_side = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut desk_side = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        let desk = tokio::spawn(async move {
+            let _ = desk_side.next().await;
+            desk_side
+                .send(Message::text(
+                    json!({"id":7,"ok":true,"result":{}}).to_string(),
+                ))
+                .await
+                .unwrap();
+            // The desk drops before the subscriptions are replayed.
+            drop(desk_side);
+        });
+        let _ = client::replay(
+            &mut client_side,
+            Some(&hello),
+            &mut awaited,
+            &subs,
+            &incoming,
+        )
+        .await;
+        desk.await.unwrap();
+        assert!(!awaited, "round {round}");
+    }
+    let mut answers = 0;
+    while let Ok(frame) = seen.try_recv() {
+        if serde_json::from_str::<Value>(&frame).unwrap()["id"] == 7 {
+            answers += 1;
+        }
+    }
+    assert_eq!(answers, 1);
 }

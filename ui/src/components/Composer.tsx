@@ -3,7 +3,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Attachment, SessionState } from "../generated/contract";
 import type { Refill } from "./Conversation";
 import { VoiceMeter } from "./VoiceMeter";
-import { DeskBand, useBandHere } from "./DeskBand";
 import { ArrowUpIcon, ChevronDownIcon, CloseIcon, HangUpIcon, MicIcon, PlusIcon, StopIcon, VoiceIcon } from "../icons";
 import { isWorking, type WorkMark } from "../activity";
 import { Glyph } from "../ui/Glyph";
@@ -125,9 +124,6 @@ export function Composer({
 	const working = isWorking({ state });
 	const shell = useRef<HTMLDivElement>(null);
 	const twoRows = work !== undefined;
-	// A card or the work dock standing on the box's top edge keeps that edge: the line goes over the pane then.
-	const bandHere = twoRows || above === undefined || above === null;
-	useBandHere(bandHere);
 	const blocked = work?.activity.phase === "blocked";
 	useEffect(() => {
 		if (focused) area.current?.focus();
@@ -373,7 +369,6 @@ export function Composer({
 		   positioned too and would otherwise sit on the pill's top edge. */
 		<div className="relative shrink-0 px-6 pb-4">
 			<div ref={shell} className="relative mx-auto w-full max-w-[43rem]">
-				{bandHere && <DeskBand place="composer" />}
 				{!twoRows && above}
 				<div className="composer" data-work={twoRows || undefined}>
 					{(work === undefined || work.open) && twoRows && above}

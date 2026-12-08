@@ -72,7 +72,6 @@ test("one rail lists every desk's teammates with their desk, dims an unreachable
 				elsewhere={{ grizzly: [entry("lou", { latest: 20 })], lab: [entry("wren", { latest: 5 })] }}
 				selectedId="clementine"
 				seen={{ clementine: 10 }}
-				connection="open"
 				onSelect={(id, deskId) => picked.push([id, deskId])}
 				onEdit={() => {}}
 				onDelete={() => {}}
@@ -141,7 +140,6 @@ test("a teammate of another desk has its picture read from that desk, not the on
 					elsewhere={{ grizzly: [faced("ghost", "hash-g", { pin: 0 }), faced("lou", "hash-l")] }}
 					selectedId="clementine"
 					seen={{}}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}
@@ -188,7 +186,6 @@ test("in the faces-only rail a face grows out over its own row to the right: the
 					entries={[entry("huck", { latest: 10 })]}
 					selectedId={null}
 					seen={{ huck: 10 }}
-					connection="open"
 					onSelect={() => {}}
 					onEdit={() => {}}
 					onDelete={() => {}}

@@ -344,9 +344,7 @@ impl Remote {
                         session(remote.clone(), channel, desk_id.clone(), cancel.clone()).await;
                         // A channel that stood a while starts the backoff over;
                         // one closed at once is a desk refusing, and waits longer.
-                        if opened.elapsed() > STEP_WITHIN {
-                            backoff.reset();
-                        }
+                        backoff.closed_after(opened.elapsed());
                     }
                     // Only the pinned desk can say this, and it says it when
                     // its link record is gone: it ended the link.
@@ -374,9 +372,13 @@ impl Remote {
                         links.closed(&desk_id, None, Some(error.to_string()));
                     }
                 }
+                // Waits out the schedule, or until this computer's owner
+                // session reaches that desk, which says it is back.
+                let mut reach = super::backoff::Reach::watch();
                 tokio::select! {
                     () = cancel.cancelled() => return,
                     () = tokio::time::sleep(backoff.failed()) => {}
+                    () = reach.reached(&desk_id) => {}
                 }
             }
         });

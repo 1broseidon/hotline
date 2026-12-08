@@ -27,7 +27,6 @@ import { ProcessWork, sameWork, type OpenWork } from "./components/Work";
 import type { ThreadRef } from "./components/Transcript";
 import { EmptyRoom, Welcome } from "./components/Welcome";
 import { LeadPrompt } from "./components/LeadPrompt";
-import { DeskBand, PairAgain } from "./components/DeskBand";
 import { confirmRemove, listenToastClicks, platform, setBadge, watchWindowShape } from "./native";
 import { watchLooking } from "./looking";
 import { noticeRoster, setWindowTitle, toastTarget } from "./notify";
@@ -36,7 +35,7 @@ import { applyAccent } from "./accent";
 import { Band } from "./ui/Band";
 import { wire, type Connection, type RosterEntry } from "./wire";
 import { activeDeskId, LOCAL_DESK, useActiveDesk, useDesks, wireFor } from "./desks";
-import { useCalm } from "./calm";
+import { useCalm, windowUp } from "./calm";
 import { cachedRoster, keepRoster, syncWatches, useBackgroundRosters, useBackgroundUnread } from "./deskWatch";
 import { AddDesk } from "./components/AddDesk";
 import { ServerFiles } from "./components/ServerFiles";
@@ -75,7 +74,8 @@ export function App() {
 	const desk = useActiveDesk();
 	const [connection, setConnection] = useState<Connection>("connecting");
 	// What the window shows of it: nothing for a blip (calm.ts).
-	const calm = useCalm(`wire:${desk?.id ?? ""}`, connection === "open");
+	const calm = useCalm(`wire:${desk?.id ?? ""}`, windowUp(connection, desk));
+	const unpaired = desk?.kind === "remote" && desk.state === "revoked";
 	/* The last roster this desk showed, so switching back to it draws at
 	 * once while the fresh snapshot is on its way. */
 	const [roster, setRoster] = useState<RosterEntry[]>(() => cachedRoster(activeDeskId() ?? "") ?? []);
@@ -685,7 +685,6 @@ export function App() {
 				loaded={rosterLoaded}
 				selectedId={selectedId}
 				seen={seen}
-				connection={connection}
 				onSelect={select}
 				elsewhere={elsewhere}
 				onEdit={(id, deskId) => {
@@ -714,8 +713,6 @@ export function App() {
 			{!narrow && railShown && <RailEdge size={railSize} onSize={setRailSize} />}
 
 			<main ref={mainRef} className="@container flex min-w-0 flex-1 flex-col gap-0">
-				<PairAgain.Provider value={() => togglePane("add-desk")}>
-				<DeskBand place="pane" />
 				{rosterLoaded && (
 					<LeadPrompt deskId={desk?.id ?? ""} roster={roster} deskCalling={deskCalling} onLead={(id) => void leadTeammate(id, true)} />
 				)}
@@ -786,7 +783,7 @@ export function App() {
 						onOpenWork={toggleSelectedWork}
 						workOpen={page?.kind === "path" && page.personaId === selected.persona.id ? page.blockId : undefined}
 						{...(fromPane?.personaId === selected.persona.id ? { fromPane } : {})}
-						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm)} reconnecting={connection !== "open" && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
+						pill={<NamePill entry={selected} title={selected.persona.name} line={conversationLine(connection, selected, calm, unpaired)} reconnecting={!unpaired && calm === "reconnecting"} hint="Settings" onPress={openSettingsPage} models={models} />}
 						{...(workOf !== undefined ? { dock: workCard(selected, workOf) } : {})}
 					/>
 				) : empty ? (
@@ -867,7 +864,6 @@ export function App() {
 				</div>
 				</OpenFull.Provider>
 				</Speakers.Provider>
-				</PairAgain.Provider>
 			</main>
 			</div>
 			)}

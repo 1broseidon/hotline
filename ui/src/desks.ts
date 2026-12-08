@@ -97,6 +97,9 @@ export function wireFor(deskId: string): Wire {
 		const desk = desks.find((candidate) => candidate.id === deskId);
 		if (desk === undefined) throw new Error(`No desk ${deskId} in this window.`);
 		one = new Wire({ origin: desk.origin, token: desk.token });
+		// A desk that no longer pairs with this computer refuses every dial: its connection
+		// is made closed, so nothing dials it every few seconds (security review L3).
+		if (desk.state === "revoked") one.close();
 		wires.set(deskId, one);
 	}
 	return one;
@@ -145,7 +148,8 @@ export function replaceDesks(next: Desk[]) {
 	for (const [id, one] of wires) {
 		const now = next.find((desk) => desk.id === id);
 		const before = desks.find((desk) => desk.id === id);
-		if (now === undefined || before === undefined || now.origin !== before.origin || now.token !== before.token) {
+		const unpaired = (now?.state === "revoked") !== (before?.state === "revoked");
+		if (now === undefined || before === undefined || now.origin !== before.origin || now.token !== before.token || unpaired) {
 			one.close();
 			wires.delete(id);
 		}

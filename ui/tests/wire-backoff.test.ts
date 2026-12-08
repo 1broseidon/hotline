@@ -94,3 +94,41 @@ test("a socket that opens but whose hello is turned down waits longer each time,
 	expect(waits.at(-1)).toBe(250);
 	wire.close();
 });
+
+test("a core that said it is too old is asked again in five minutes, not eight seconds", async () => {
+	const { Wire } = await import("../src/wire");
+	const wire = new Wire({ origin: "http://127.0.0.1:9", token: "t" });
+	wire.connect();
+	for (let round = 0; round < 3; round++) {
+		const socket = FakeSocket.all.at(-1)!;
+		socket.open();
+		const hello = socket.sent.find((frame) => frame["cmd"] === "client.hello")!;
+		socket.say({ id: hello["id"], ok: true, result: { capabilities: ["threads"] } });
+		await flush();
+		await flush();
+		later.shift()!();
+	}
+	expect(waits).toEqual([300_000, 300_000, 300_000]);
+	wire.close();
+});
+
+test("a desk that no longer pairs with this computer is never dialled, and one paired again is", async () => {
+	const { wireFor, replaceDesks, LOCAL_DESK } = await import("../src/desks");
+	const remote = (state: "open" | "revoked", token = "g") => ({ id: "grizzly", name: "grizzly", kind: "remote" as const, origin: "http://127.0.0.1:2", token, state });
+	const local = { id: LOCAL_DESK, name: "This computer", kind: "local" as const, origin: "http://127.0.0.1:1", token: "t" };
+	replaceDesks([local, remote("revoked")]);
+	wireFor("grizzly").connect();
+	expect(FakeSocket.all.filter((one) => one.url.includes(":2/"))).toHaveLength(0);
+	// Open while dialled, then unpaired: its connection closes for good.
+	replaceDesks([local, remote("open", "g2")]);
+	const open = wireFor("grizzly");
+	open.connect();
+	expect(FakeSocket.all.filter((one) => one.url.includes(":2/"))).toHaveLength(1);
+	replaceDesks([local, remote("revoked", "g2")]);
+	expect(wireFor("grizzly")).not.toBe(open);
+	wireFor("grizzly").connect();
+	FakeSocket.all.at(-1)!.close();
+	expect(later).toHaveLength(0);
+	expect(FakeSocket.all.filter((one) => one.url.includes(":2/"))).toHaveLength(1);
+	replaceDesks([]);
+});

@@ -105,7 +105,6 @@ async function rail(entries: RosterEntry[], run: (container: HTMLElement, act: t
 					entries={entries}
 					selectedId={null}
 					seen={{}}
-					connection="open"
 					onSelect={(id) => calls.selected.push(id)}
 					onEdit={() => {}}
 					onDelete={() => {}}

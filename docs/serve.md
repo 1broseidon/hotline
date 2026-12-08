@@ -627,12 +627,19 @@ hello discoveries take precedence across concurrent bridge sessions.
 The bridge exposes a watch receiver in `state`. Its wire connection reconnects
 with jittered backoff (±20%) from half a second, doubling to 30 seconds, and
 every five minutes once the desk has been away five (`remote/backoff.rs`,
-shared with the linked-desk dialer); a connection that opens starts it over.
+shared with the linked-desk dialer); a connection that stood ten seconds
+starts it over when it closes, so a desk that says hello and drops at once is
+dialled no faster than one that never answers. When the window's own
+connection to a desk opens, that desk's linked-desk dialer, if it is waiting,
+dials at once instead of finishing its wait. The waits run on the monotonic
+clock, which on macOS (`CLOCK_UPTIME_RAW`) stands still while the computer
+sleeps: a wait cut by sleep finishes its remainder after wake.
 It resubscribes for fresh snapshots. The state says `connecting` for the first
 dial and after a drop, then `unreachable` once, and stays there while the desk
 is dialled again: it moves only when the desk does, so the shell's list is not
-sent again for every try. A `client.hello` sent while the desk is away is held,
-not refused, and answered by the desk when it returns; other commands are told
+sent again for every try. A `client.hello` sent while the desk is away, or caught
+unanswered by a drop, is held, not refused, and answered once by the desk
+when it returns; other commands are told
 at once that the desk is unreachable.
 An interrupted command returns an uncertain-outcome error and is never replayed.
 The shell should use the state to disable actions while the desk is unreachable.

@@ -744,7 +744,7 @@ A restart settles the sender's copy of a handoff link with the target's, and
 link. The search index carries `PRAGMA user_version` and is rebuilt once when it
 is older (it backfills thread lines). The window refuses a core that cannot read the
 `client.hello` or does not list `threads2` (`Connection` is `outdated`, and the
-rail says "Needs a newer Hotline"); a hello that failed for any other reason,
+conversation's name pill says "Needs a newer Hotline"); a hello that failed for any other reason,
 such as a remote desk out of reach, is a connection that did not come up and is
 dialled again. The mobile review finding
 is another change's.

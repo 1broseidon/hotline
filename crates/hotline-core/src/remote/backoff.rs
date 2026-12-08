@@ -8,8 +8,9 @@
 //! server switched off, a tunnel closed): it is dialled every five minutes
 //! from then on, never given up on, so one that comes back reconnects by
 //! itself. Each wait is jittered by a fifth either way, so desks and windows
-//! that lost the same server do not all dial it at the same moment. A dial
-//! that opens starts the schedule over.
+//! that lost the same server do not all dial it at the same moment. A
+//! connection that stood ten seconds starts the schedule over when it closes;
+//! one that drops at once keeps its place in it.
 use std::time::Duration;
 // Tokio's clock, so a test can pause it and walk the schedule at once.
 use tokio::time::Instant;
@@ -22,6 +23,47 @@ pub(super) const FAST_MOST: Duration = Duration::from_secs(30);
 pub(super) const SETTLE_AFTER: Duration = Duration::from_mins(5);
 /// The wait once it has settled.
 pub(super) const SLOW: Duration = Duration::from_mins(5);
+/// How long a connection must stand before its closing starts the schedule
+/// over: one that opens and drops at once is a desk failing, not returning.
+pub(super) const STOOD: Duration = Duration::from_secs(10);
+
+/// The desks this process has just reached, by id: an owner session that
+/// opened says so here, and a link dialer waiting out its slow cadence to
+/// the same desk dials now instead (security review L5). Only a wait is cut
+/// short; nothing is dialled that was not going to be.
+fn reached_desks() -> &'static tokio::sync::broadcast::Sender<String> {
+    static REACHED: std::sync::OnceLock<tokio::sync::broadcast::Sender<String>> =
+        std::sync::OnceLock::new();
+    REACHED.get_or_init(|| tokio::sync::broadcast::channel(16).0)
+}
+
+/// An owner session reached `desk_id`.
+pub(super) fn reached(desk_id: &str) {
+    let _ = reached_desks().send(desk_id.to_string());
+}
+
+/// Whoever waits to dial `desk_id`: [`Self::reached`] ends when another
+/// session reaches it. Taken before the wait, so a reach during it counts.
+pub(super) struct Reach(tokio::sync::broadcast::Receiver<String>);
+
+impl Reach {
+    pub(super) fn watch() -> Self {
+        Self(reached_desks().subscribe())
+    }
+
+    /// Ends when `desk_id` is reached; never, if nothing can say so.
+    pub(super) async fn reached(&mut self, desk_id: &str) {
+        loop {
+            match self.0.recv().await {
+                Ok(id) if id == desk_id => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
+}
 
 /// One desk's schedule of dials, from its first failure until a dial opens.
 #[derive(Debug, Default)]
@@ -60,9 +102,14 @@ impl Backoff {
             .is_some_and(|since| now.saturating_duration_since(since) >= SETTLE_AFTER)
     }
 
-    /// A dial opened: the next failure starts the schedule over.
-    pub(super) fn reset(&mut self) {
-        *self = Self::default();
+    /// A connection that was open for `open_for` closed: if it stood longer
+    /// than [`STOOD`], the next failure starts the schedule over. One that
+    /// said hello and dropped at once keeps the schedule where it was, or a
+    /// desk doing that would be dialled twice a second for ever.
+    pub(super) fn closed_after(&mut self, open_for: Duration) {
+        if open_for > STOOD {
+            *self = Self::default();
+        }
     }
 }
 
@@ -143,9 +190,59 @@ mod tests {
         let now = start + Duration::from_mins(20);
         assert!(backoff.settled(now));
         assert_eq!(backoff.failed_at(now, 0.5), SLOW);
-        backoff.reset();
+        // Open for a moment and closed again: still slow.
+        backoff.closed_after(Duration::from_secs(1));
+        assert!(backoff.settled(now));
+        assert_eq!(backoff.failed_at(now, 0.5), SLOW);
+        backoff.closed_after(STOOD);
+        assert!(backoff.settled(now));
+        // Stood longer than that: over from the start.
+        backoff.closed_after(STOOD + Duration::from_millis(1));
         assert!(!backoff.settled(now));
         assert_eq!(backoff.failed_at(now, 0.5), FIRST);
         assert_eq!(backoff.failed_at(now + FIRST, 0.5), FIRST * 2);
+    }
+
+    /// Security review L2: a desk that says hello and drops at once each
+    /// time is dialled on the same schedule as one that never answers, not
+    /// twice a second.
+    #[tokio::test(start_paused = true)]
+    async fn a_desk_that_opens_and_drops_at_once_is_dialled_no_faster_than_one_that_never_answers()
+    {
+        let start = tokio::time::Instant::now();
+        let mut backoff = Backoff::default();
+        let mut dials = 0;
+        while start.elapsed() < Duration::from_hours(1) {
+            dials += 1;
+            // It opens, says hello, and is gone a second later.
+            tokio::time::advance(Duration::from_secs(1)).await;
+            backoff.closed_after(Duration::from_secs(1));
+            let wait = backoff.failed_at(tokio::time::Instant::now(), 0.5);
+            tokio::time::advance(wait).await;
+        }
+        assert!(dials <= 26, "{dials} dials in an hour");
+        assert!(backoff.settled(tokio::time::Instant::now()));
+    }
+
+    /// Security review L5: a link dialer waiting out five minutes dials as
+    /// soon as an owner session reaches the same desk; another desk's reach
+    /// does not wake it.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_when_an_owner_session_reaches_that_desk() {
+        let mut reach = Reach::watch();
+        let start = tokio::time::Instant::now();
+        let waiting = tokio::spawn(async move {
+            tokio::select! {
+                () = tokio::time::sleep(SLOW) => false,
+                () = reach.reached("grizzly") => true,
+            }
+        });
+        tokio::time::advance(Duration::from_secs(60)).await;
+        reached("attic");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(!waiting.is_finished());
+        reached("grizzly");
+        assert!(waiting.await.unwrap(), "woken by the reach, not the timer");
+        assert!(start.elapsed() < SLOW);
     }
 }

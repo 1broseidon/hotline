@@ -9,13 +9,13 @@ import { platform, popupTeammateMenu } from "../native";
 import { faceBlinks, shownState } from "../activity";
 import { glowOf } from "../bubbles";
 import type { ConfigChoice, SessionState } from "../generated/contract";
-import type { Connection, RosterEntry } from "../wire";
+import type { RosterEntry } from "../wire";
 import { Avatar } from "../ui/Avatar";
 import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
 import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
-import { connectionNotice, useCalm, useCalmAll } from "../calm";
+import { useCalmAll } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 
@@ -41,7 +41,6 @@ export function Rail({
 	loaded = true,
 	selectedId,
 	seen,
-	connection,
 	onSelect,
 	onEdit,
 	onDelete,
@@ -69,7 +68,6 @@ export function Rail({
 	selectedId: string | null;
 	/** The latest ts the window has already shown for each teammate on the desk on screen. */
 	seen: Record<string, number>;
-	connection: Connection;
 	/** A teammate picked; `deskId` names its desk when that is not the desk on screen. */
 	onSelect(personaId: string, deskId?: string): void;
 	onEdit(personaId: string, deskId?: string): void;
@@ -104,9 +102,9 @@ export function Rail({
 	const active = useActiveDesk();
 	const filter = useDeskFilter();
 	const here = active?.id ?? "";
-	/* Read calmly (calm.ts): the window's own desk says nothing for a blip, and a desk's
-	 * teammates go grey only once it is away, not a second after the window woke. */
-	const words = connectionNotice(connection, useCalm(`wire:${here}`, connection === "open"));
+	/* Read calmly (calm.ts): a desk's teammates go grey only once it is away, not a second
+	 * after the window woke. Where the window's own desk stands is said once, on the
+	 * conversation's name pill (owner, 2026-12-08: "only 1 notice not 3"). */
 	const calms = useCalmAll(desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: `desk:${desk.id}`, up: desk.state === "open" })));
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
 	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its
@@ -250,16 +248,6 @@ export function Rail({
 				{search}
 				{deskKey}
 			</footer>
-			{words !== null && (
-				<p
-					role="status"
-					className={`instrument flex min-w-0 shrink-0 items-center gap-1.5 truncate ${compact ? "h-6 justify-center" : "px-3.5 pb-2"}`}
-					title={compact ? words : undefined}
-				>
-					<span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--warn)" }} />
-					{compact ? <span className="sr-only">{words}</span> : words}
-				</p>
-			)}
 			{tip !== null && (
 				<div
 					role="tooltip"

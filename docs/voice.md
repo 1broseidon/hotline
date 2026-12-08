@@ -1611,11 +1611,17 @@ echoes against those sent, or that it echoes none.
 The sign-in cannot use `responses` delegation: the service refuses its
 validation connection with HTTP 401. Its instructions go in once, when the
 call is created: the session refuses `session.update` of them
-(`immutable_field_update`), so the call's context as it changes (the main
-chat, what runs, the call so far) goes on the quiet `commentary` channel as
-`session.context.append`, the parts of the same text that changed since the
-model was last given it, each whole or, for a long part that only gained
-lines, its first line and the new lines. The server stops a reply itself when the person talks; the
+(`immutable_field_update`), so the call's context as it changes goes on the
+quiet `commentary` channel as `session.context.append`, the parts of the
+same text that changed since the model was last given it, each whole or,
+for a long part that only gained lines, its first line and the new lines.
+That text leaves out what the call itself carried (the person's lines on
+it, the replies to them, and the tools of a turn that has said nothing
+yet) and names running work without its latest step, so it changes only
+when something reaches the chat from elsewhere, work starts or ends, or
+the call posts: when it changed with every tool the teammate ran (44
+updates in two and a half minutes on 2026-12-08), the model narrated the
+steps. The server stops a reply itself when the person talks; the
 adapter reports the person's new turn as a barge-in so the client cuts its
 playback. Lines wait for `session.started`. Creating the call is retried on
 a 5xx or an unreachable server, and a dropped sideband is joined again. A

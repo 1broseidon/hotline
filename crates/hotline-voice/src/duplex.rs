@@ -654,6 +654,13 @@ impl Calls {
             let _ = input.say(BACK_ON_THE_CALL).await;
         }
         let mut saying = String::new();
+        // The reply under way began while the caller's turn was still open:
+        // it answers the line about to be heard, so it is kept after that
+        // line, as it ends, not before it as the line arrives. GPT-Live
+        // starts replies so: "Sure." came 200 ms before the caller's turn
+        // closed, and the call's record had " Sure." above the question and
+        // the whole reply again below it.
+        let mut answering_early = false;
         let mut pending_work = Vec::<(String, String, String)>::new();
         // Subscribe before reading, so a post racing the snapshot is refreshed.
         // Idle calls must not parse the whole home tape twice a second.
@@ -760,14 +767,29 @@ impl Calls {
                     return FrontEnd::Lost;
                 }
             };
-            if matches!(
-                event,
-                RealtimeEvent::ToolCall { .. } | RealtimeEvent::Heard(_)
-            ) {
-                let _ = self.change(id, |call| {
-                    call.keep_front_speech();
-                    Ok(())
-                });
+            match &event {
+                RealtimeEvent::ToolCall { .. } => {
+                    let _ = self.change(id, |call| {
+                        call.keep_front_speech();
+                        Ok(())
+                    });
+                }
+                // Once heard, the caller's line is above the reply, and a
+                // later line of theirs comes after what it said by then.
+                RealtimeEvent::Heard(_) if std::mem::take(&mut answering_early) => {}
+                RealtimeEvent::Heard(_) => {
+                    let _ = self.change(id, |call| {
+                        call.keep_front_speech();
+                        Ok(())
+                    });
+                }
+                RealtimeEvent::Audio(_) | RealtimeEvent::Saying(_) if saying.is_empty() => {
+                    answering_early = self
+                        .change(id, |call| Ok(call.caller_speaking))
+                        .unwrap_or(false);
+                }
+                RealtimeEvent::ResponseDone => answering_early = false,
+                _ => {}
             }
             let renewed = matches!(event, RealtimeEvent::Renewed);
             let refresh_now = renewed

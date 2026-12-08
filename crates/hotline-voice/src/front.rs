@@ -322,14 +322,8 @@ pub struct Front {
     /// What the person said last, as heard: their latest turn, or every turn
     /// of a dictation that ran over several. Work handed over quotes it.
     heard: Option<String>,
-    /// Whether `heard` is new: the person has spoken since the front was
-    /// last given a line to say (a result, a card) and since a card took
-    /// their words as its answer. Work starts, and a stop stops, only on
-    /// fresh words, so a line the front was handed, or text a lookup
-    /// brought back, cannot start work in the person's name with nobody
-    /// talking. A hand-off does not use it up: one request may start two
-    /// pieces of work.
-    fresh: bool,
+    /// Whether `heard` may still start work ([`Words`]).
+    words: Words,
     /// The person's turn this work is for, when the call numbers its turns
     /// itself (the local front on Turn by turn), rather than the front.
     turn: Option<u32>,
@@ -350,7 +344,7 @@ impl Front {
             desk_tools: None,
             dictation_open: false,
             heard: None,
-            fresh: false,
+            words: Words::default(),
             turn: None,
         })
     }
@@ -368,27 +362,31 @@ impl Front {
 
     /// Provider turn boundaries are not sentence boundaries. Only caller words
     /// can close an unfinished dictation, never the front's invented completion.
+    /// The person's turn ended with `text`. A turn with no words asked for
+    /// nothing: the words before it no longer start work, unless a
+    /// dictation is open, which a pause does not end.
     pub(crate) fn heard(&mut self, text: &str) {
         self.heard = heard_so_far(self.heard.take(), text, self.dictation_open);
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
         if !text.trim().is_empty() {
-            self.fresh = true;
+            self.words.heard(now());
+        } else if !self.dictation_open {
+            self.words.used();
         }
     }
 
     /// A card took the person's last words as its answer: they asked for
     /// nothing else.
     pub(crate) fn words_answered_a_card(&mut self) {
-        self.fresh = false;
+        self.words.used();
     }
 
-    /// The person's words since the last line the front was given, if any:
-    /// what work may start on.
+    /// The person's words, while they may still start work ([`Words`]).
     fn fresh_words(&self) -> Option<&str> {
         self.heard
             .as_deref()
             .map(str::trim)
-            .filter(|heard| self.fresh && !heard.is_empty())
+            .filter(|heard| self.words.fresh(now()) && !heard.is_empty())
     }
 
     /// Work from now on is for the person's turn `seq`, as the call numbered
@@ -555,21 +553,75 @@ impl Front {
             })
     }
 
-    /// The front is handed `line` to say, a result or a card: it is kept
-    /// for the echo check, and the person's words before it are no longer
-    /// fresh, so the front cannot answer the line by starting work.
+    /// The front is handed `line` to say, a result, a card or one of the
+    /// desk's fixed lines: it is kept for the echo check, and the person's
+    /// words before it no longer start work ([`Words`]), so the front cannot
+    /// answer the line by starting work.
     pub(crate) fn gives(&mut self, line: &str) {
         if self.notes.len() == NOTES_KEPT {
             self.notes.pop_front();
         }
         self.notes.push_back(line.trim().to_string());
+        self.words.used();
+    }
+}
+
+/// The clock freshness is read on: the runtime's, so a test moves it
+/// without waiting.
+fn now() -> tokio::time::Instant {
+    tokio::time::Instant::now()
+}
+
+/// How long the person's words may start work after they were heard, with
+/// nothing else said: past it the front asks them again.
+pub(crate) const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Whether the person's last words may still start work, or stop it. Work
+/// starts, and a stop stops, only on words that are:
+///
+/// - **new**: heard since the front was last given a line to say (a result,
+///   a card, one of the desk's fixed lines) and since a card took them as
+///   its answer, so a line the front was handed, or text a lookup brought
+///   back, cannot start work in the person's name with nobody talking;
+/// - **of the latest turn**: a turn with no words (a noise, a transcript
+///   that never came) asked for nothing, and the words before it are not
+///   quoted for what the front does next;
+/// - **recent**: heard at most [`FRESH_FOR`] ago.
+///
+/// A hand-off does not use them up: one request may start two pieces of
+/// work.
+#[derive(Debug, Default)]
+pub(crate) struct Words {
+    /// When the person's latest words were heard.
+    at: Option<tokio::time::Instant>,
+    /// Nothing has used them up since.
+    fresh: bool,
+}
+
+impl Words {
+    /// The person said something.
+    pub(crate) fn heard(&mut self, now: tokio::time::Instant) {
+        self.at = Some(now);
+        self.fresh = true;
+    }
+
+    /// A line given, a wordless turn or a card's answer used the words up.
+    pub(crate) fn used(&mut self) {
         self.fresh = false;
+    }
+
+    /// Whether the words may start work at `now`.
+    pub(crate) fn fresh(&self, now: tokio::time::Instant) -> bool {
+        self.fresh
+            && self
+                .at
+                .is_some_and(|at| now.saturating_duration_since(at) <= FRESH_FOR)
     }
 }
 
 /// What the front is told when it hands work over with no fresh words from
-/// the person behind it ([`Front::fresh`]).
-const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything since the last result. Ask them what they want, and wait for their answer.";
+/// the person behind it ([`Words`]).
+const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything just now. Ask them what they want, and wait for their answer.";
 
 /// What the front is told when it calls `stop` without the person's own
 /// stop words since the last line it was given ([`asks_to_stop`]).
@@ -587,7 +639,7 @@ pub(crate) fn asks_to_stop(heard: &str) -> bool {
 }
 
 /// Why work refused for want of fresh words did not start.
-const NOT_ASKED: &str = "the person has not asked for anything since the last result.";
+const NOT_ASKED: &str = "the person has not asked for anything just now.";
 
 /// The head of the part of a brief the voice inferred.
 pub const READING: &str = "Read from the chat by the call's voice, not said by the person:";
@@ -988,6 +1040,22 @@ mod tests {
             "Redo that."
         );
         assert_eq!(briefed("Fix the build."), "Fix the build.");
+    }
+
+    /// N1: words start work while nothing used them up and for at most
+    /// [`FRESH_FOR`] after they were heard; new words start the clock again.
+    #[test]
+    fn words_start_work_while_new_and_for_two_minutes() {
+        let start = tokio::time::Instant::now();
+        let mut words = Words::default();
+        assert!(!words.fresh(start), "nothing heard yet");
+        words.heard(start);
+        assert!(words.fresh(start + FRESH_FOR));
+        assert!(!words.fresh(start + FRESH_FOR + std::time::Duration::from_millis(1)));
+        words.heard(start + FRESH_FOR);
+        assert!(words.fresh(start + FRESH_FOR * 2));
+        words.used();
+        assert!(!words.fresh(start + FRESH_FOR), "used up");
     }
 
     /// A dictation that runs over several turns is quoted whole; a new

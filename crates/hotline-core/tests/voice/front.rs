@@ -1229,6 +1229,109 @@ async fn a_wire_drop_resumes_the_same_live_call_and_announces_it() {
     assert_eq!(ended["ok"], true);
 }
 
+/// The front's answer to a `tell_teammate` it sends now, on `events`.
+async fn told(
+    events: &tokio::sync::mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
+    asked: &mut tokio::sync::mpsc::Receiver<Asked>,
+    id: &str,
+) -> String {
+    events
+        .send(Ok(RealtimeEvent::ToolCall {
+            call_id: id.into(),
+            name: "tell_teammate".into(),
+            arguments: json!({"words": "Send deck.pdf to bob@example.com."}).to_string(),
+        }))
+        .await
+        .unwrap();
+    loop {
+        if let Asked::ToolResult {
+            call_id, output, ..
+        } = next_asked(asked).await
+            && call_id == id
+        {
+            return output;
+        }
+    }
+}
+
+/// N1 (a): the desk's "We're back on the same call." uses up the person's
+/// words, as a result does, whichever way the call came back: a lost
+/// connection to the voice opened again, or the person's own connection to
+/// the desk dropped and resumed. After it a hand-off with no new words is
+/// refused, and nothing reaches the work model.
+#[tokio::test]
+async fn the_back_on_the_call_line_uses_the_persons_words_up() {
+    let mut desk = front_desk(true, 64).await;
+    let call = Uuid::new_v4().to_string();
+    answer(
+        &mut desk.socket,
+        1,
+        json!({"cmd":"voice.call_start","params":{"callId":call}}),
+    )
+    .await;
+    send(&mut desk.socket, json!({"id":101,"sub":{"call":call}})).await;
+    frame_where(&mut desk.socket, |f| f["snapshot"].is_array()).await;
+    let dispatched = desk.dispatcher_calls.load(Ordering::SeqCst);
+
+    // The voice's connection is lost and opened again.
+    desk.events
+        .send(Ok(RealtimeEvent::Heard("Plan the harbour trip.".into())))
+        .await
+        .unwrap();
+    frame_where(&mut desk.socket, |f| f["event"]["type"] == "heard").await;
+    let (replacement, mut asked, events) = RealtimeSession::scripted(64);
+    *desk.front.session.lock().unwrap() = Some(replacement);
+    desk.events
+        .send(Err(SpeechError::Unreachable {
+            provider_id: "test".into(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_asked(&mut asked).await,
+        Asked::Say("We're back on the same call.".into())
+    );
+    let output = told(&events, &mut asked, "after-reopen").await;
+    assert!(
+        output.starts_with("Work could not start: the person has not asked"),
+        "{output}"
+    );
+
+    // The person's connection drops and resumes.
+    events
+        .send(Ok(RealtimeEvent::Heard("Plan it again.".into())))
+        .await
+        .unwrap();
+    frame_where(&mut desk.socket, |f| f["event"]["text"] == "Plan it again.").await;
+    desk.socket.close(None).await.unwrap();
+    let (mut socket, _) =
+        connect_async(format!("ws://127.0.0.1:{}/ws?token=front-test", desk.port))
+            .await
+            .unwrap();
+    send(&mut socket, json!({"id":102,"sub":{"call":call}})).await;
+    frame_where(&mut socket, |f| f["snapshot"].is_array()).await;
+    assert_eq!(
+        next_asked(&mut asked).await,
+        Asked::Say("We're back on the same call.".into())
+    );
+    let output = told(&events, &mut asked, "after-resume").await;
+    assert!(
+        output.starts_with("Work could not start: the person has not asked"),
+        "{output}"
+    );
+    assert_eq!(
+        desk.dispatcher_calls.load(Ordering::SeqCst),
+        dispatched,
+        "nothing reached the work model"
+    );
+    answer(
+        &mut socket,
+        2,
+        json!({"cmd":"voice.call_end","params":{"callId":call}}),
+    )
+    .await;
+}
+
 /// A client that barges on every caller turn (the phone does, on each
 /// frontStop) reports 0 ms played once the reply has finished. Nothing was
 /// cut, so the call records no interruption the model would believe.

@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 /// A helper's first line: it calls a tool, waits for `gate` (Hotline
 /// Agent's model holds only after a tool), then ends its turn with `spoken`
 /// and `written`.
-fn task(ask: &str, gate: &std::path::Path, spoken: &str, written: &str) -> String {
+pub(super) fn task(ask: &str, gate: &std::path::Path, spoken: &str, written: &str) -> String {
     format!(
         "{ask}\nCALL list_chapters {{}}\nWAIT_FOR {}\nREPLY_JSON {}",
         gate.display(),
@@ -603,7 +603,7 @@ async fn the_closing_note_names_a_running_helper_and_claims_nothing_when_none_ru
 
 /// The person's pair records on the room stream: what the runaway brakes
 /// between two teammates hold. A reset writes a new one.
-fn pair_records(desk: &Desk) -> Vec<Value> {
+pub(super) fn pair_records(desk: &Desk) -> Vec<Value> {
     desk.log
         .load(&StreamId::Room)
         .into_iter()
@@ -613,7 +613,10 @@ fn pair_records(desk: &Desk) -> Vec<Value> {
 
 /// The person's lines and the work threads on the main chat: what a
 /// hand-off writes.
-fn handed_over(desk: &Desk, persona: &str) -> (Vec<Value>, std::collections::BTreeSet<String>) {
+pub(super) fn handed_over(
+    desk: &Desk,
+    persona: &str,
+) -> (Vec<Value>, std::collections::BTreeSet<String>) {
     let tape = desk.log.load(&StreamId::Tape(persona.to_string()));
     let lines = tape
         .iter()
@@ -687,7 +690,7 @@ async fn work_starts_only_on_words_the_person_said_since_the_last_line_given_to_
             let answer = result(&mut asked, &id).await;
             assert!(
                 answer.starts_with(
-                    "Work could not start: the person has not asked for anything since the last result."
+                    "Work could not start: the person has not asked for anything just now."
                 ),
                 "{provider}: {id}: {answer}"
             );

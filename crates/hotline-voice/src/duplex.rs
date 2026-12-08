@@ -44,7 +44,20 @@ pub(super) struct Front {
     out_seq: u32,
     interrupted: bool,
     pub(super) responding: bool,
+    /// The desk's fixed notices for the front to say, taken by the loop
+    /// that carries the front ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedSender<Notice>>,
 }
+
+/// A fixed notice for the front to say, and where to answer whether it was
+/// handed to the voice.
+type Notice = (String, tokio::sync::oneshot::Sender<Result<(), String>>);
+
+/// How long a notice waits for the front to take it before it is pushed.
+const NOTICE_WAIT: Duration = Duration::from_secs(10);
+
+/// What the front says once a lost connection is back.
+const BACK_ON_THE_CALL: &str = "We're back on the same call.";
 
 impl Front {
     pub(super) fn new(asked_rate: Option<u32>) -> Self {
@@ -58,6 +71,7 @@ impl Front {
             out_seq: 0,
             interrupted: false,
             responding: false,
+            notices: None,
         }
     }
 
@@ -112,15 +126,29 @@ impl Calls {
         }
     }
 
-    /// A fixed notice still uses the selected live voice while it is available.
+    /// A fixed notice still uses the selected live voice while it is
+    /// available. It goes through the loop that carries the front, as a
+    /// result does, so it uses up the person's words there
+    /// ([`front::Front::gives`]); one the front does not take is an error,
+    /// and pushed.
     pub(super) async fn front_notice(&self, id: &str, text: &str) -> Result<(), String> {
-        let input = self.change(id, |call| {
-            Ok(call.front.as_ref().and_then(|front| front.input.clone()))
+        let notices = self.change(id, |call| {
+            Ok(call
+                .front
+                .as_ref()
+                .filter(|front| front.input.is_some())
+                .and_then(|front| front.notices.clone()))
         })?;
-        if let Some(input) = input {
-            input.say(text).await.map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        let Some(notices) = notices else {
+            return Ok(());
+        };
+        let gone = || "The live voice is no longer on the call.".to_string();
+        let (said, taken) = tokio::sync::oneshot::channel();
+        notices.send((text.into(), said)).map_err(|_| gone())?;
+        tokio::time::timeout(NOTICE_WAIT, taken)
+            .await
+            .map_err(|_| "The live voice did not take the notice.".to_string())?
+            .map_err(|_| gone())?
     }
 
     /// Whether the login or key a front was opened with is still connected.
@@ -439,6 +467,13 @@ impl Calls {
             output_rate: FRONT_RATE,
         };
         let mut bridge = bridge.with_desk_tools(desk_tools);
+        let (notices, notices_out) = mpsc::unbounded_channel();
+        let _ = self.change(&id, |call| {
+            if let Some(front) = &mut call.front {
+                front.notices = Some(notices);
+            }
+            Ok(())
+        });
         let opened = tokio::select! {
             () = cancel.cancelled() => return,
             opened = realtime.open(config.clone()) => opened,
@@ -453,6 +488,7 @@ impl Calls {
         };
         let mut kept = Kept {
             base: instructions,
+            notices: Some(notices_out),
             tools: config.tools.iter().map(|tool| tool.name.clone()).collect(),
             ..Kept::default()
         };
@@ -571,6 +607,7 @@ impl Calls {
             heard,
             replies,
             tools,
+            notices,
         } = kept;
         let RealtimeSession { input, mut events } = session;
         let connected = self.change(id, |call| {
@@ -594,7 +631,8 @@ impl Calls {
             })
             .unwrap_or(false);
         if recovered {
-            let _ = input.say("We're back on the same call.").await;
+            bridge.gives(BACK_ON_THE_CALL);
+            let _ = input.say(BACK_ON_THE_CALL).await;
         }
         let mut saying = String::new();
         let mut pending_work = Vec::<(String, String, String)>::new();
@@ -658,6 +696,12 @@ impl Calls {
                 note = bridge.next_note() => {
                     let Some(note) = note else { return FrontEnd::Call };
                     let _ = input.say(&note).await;
+                    continue;
+                }
+                // The desk's fixed notices, given as any line is.
+                Some((line, said)) = next_notice(notices) => {
+                    bridge.gives(&line);
+                    let _ = said.send(input.say(&line).await.map_err(|error| error.to_string()));
                     continue;
                 }
                 event = events.recv() => event,
@@ -735,11 +779,15 @@ impl Calls {
                     Ok(())
                 }),
                 // The detector opened and no words came: nobody said anything,
-                // and nothing is coming to wait for.
-                RealtimeEvent::Heard(text) if text.trim().is_empty() => self.change(id, |call| {
-                    call.caller_speaking = false;
-                    Ok(())
-                }),
+                // and nothing is coming to wait for. The turn asked for
+                // nothing, so the words before it start nothing either.
+                RealtimeEvent::Heard(text) if text.trim().is_empty() => {
+                    bridge.heard("");
+                    self.change(id, |call| {
+                        call.caller_speaking = false;
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Heard(text) => {
                     bridge.heard(&text);
                     let _ = self.change(id, |call| {
@@ -914,18 +962,23 @@ impl Calls {
                         Ok(recovered)
                     });
                     if matches!(recovered, Ok(true)) {
-                        let _ = input.say("We're back on the same call.").await;
+                        bridge.gives(BACK_ON_THE_CALL);
+                        let _ = input.say(BACK_ON_THE_CALL).await;
                     }
                     recovered.map(|_| ())
                 }
             };
             // Work held back for a transcript goes on once the caller is no
             // longer mid-turn, however the turn ended: words, nothing, a hold.
+            // Words release it where they are heard, above; here the turn
+            // ended without them, so it asked for nothing and the words
+            // before it are not quoted for this work.
             if !pending_work.is_empty()
                 && !self
                     .change(id, |call| Ok(call.caller_speaking))
                     .unwrap_or(false)
             {
+                bridge.heard("");
                 for (call_id, name, arguments) in pending_work.drain(..) {
                     work(bridge, &input, &call_id, &name, &arguments).await;
                 }
@@ -984,6 +1037,16 @@ struct Kept {
     replies: u32,
     /// The names of the tools the front holds, which a delegation may name.
     tools: Vec<String>,
+    /// The desk's fixed notices for the front to say ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedReceiver<Notice>>,
+}
+
+/// The next fixed notice for the front to say.
+async fn next_notice(notices: &mut Option<mpsc::UnboundedReceiver<Notice>>) -> Option<Notice> {
+    match notices {
+        Some(notices) => notices.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Admit or stop work and answer the provider without waiting for a model turn.

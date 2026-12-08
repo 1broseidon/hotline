@@ -177,7 +177,17 @@ pub fn instructions(behind: &Behind, start: &Start) -> String {
 /// chapter's handoff note, then its newest messages that fit, oldest first,
 /// each teammate line followed by the titles of the tools its turn used.
 /// Empty when there is neither.
+#[cfg(test)]
 pub(super) fn main_chat(handoff: Option<&str>, lines: &[ChatLine]) -> String {
+    main_chat_newest(handoff, lines.iter().rev())
+}
+
+/// The main conversation as above, from its messages newest first, taking
+/// only as many as fit, so a long chapter is not read to its start.
+pub(super) fn main_chat_newest(
+    handoff: Option<&str>,
+    newest: impl IntoIterator<Item = impl std::borrow::Borrow<ChatLine>>,
+) -> String {
     let mut text = String::new();
     if let Some(note) = handoff.map(scrub).filter(|note| !note.is_empty()) {
         let _ = write!(
@@ -188,7 +198,8 @@ pub(super) fn main_chat(handoff: Option<&str>, lines: &[ChatLine]) -> String {
     }
     let mut kept = Vec::new();
     let mut used = 0;
-    for line in lines.iter().rev() {
+    for line in newest {
+        let line = line.borrow();
         let words = clip(&scrub(&line.text), LINE_CHARS);
         let tools = tool_titles(&line.tools);
         let files = file_names(&line.files);

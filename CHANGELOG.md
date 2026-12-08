@@ -24,6 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   connected was drawn anew each time, closing the menu under the pointer.
   Unlinking while a dial is opening drops that dial and nothing brings the
   link back.
+- "Needs a newer Hotline" shows only when a core says so. Any hello that
+  failed, a remote desk unreachable among them, was read as a core too old
+  for the window.
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began

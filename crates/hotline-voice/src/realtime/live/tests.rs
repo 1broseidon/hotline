@@ -425,7 +425,7 @@ fn a_new_context_goes_in_as_quiet_context_never_as_a_session_update() {
         &[],
     );
     let mut standing = Standing::new(&first);
-    let same = sideband_events(&mut standing, &Command::Instructions(first.clone()));
+    let same = sideband_events(&mut standing, &Command::Instructions(first));
     assert!(same.is_empty(), "nothing changed: {same:?}");
 
     // A line typed in the chat mid-call reaches the model in the next frame.
@@ -462,7 +462,7 @@ fn a_new_context_goes_in_as_quiet_context_never_as_a_session_update() {
     let working = context(&lines, "- Main conversation: idle", &[]);
     let told = quiet(&sideband_events(
         &mut standing,
-        &Command::Instructions(working.clone()),
+        &Command::Instructions(working),
     ));
     assert!(
         told.contains("More of: Your main conversation with the person, newest 7 messages"),

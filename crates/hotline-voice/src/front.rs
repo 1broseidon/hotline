@@ -15,6 +15,7 @@ use super::front_tools::FrontTools;
 use hotline_contract::{VoiceEvent, VoiceState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -195,7 +196,7 @@ fn delegation_of(tool: &Tool) -> String {
             Some("object") => "{}",
             _ => "\"...\"",
         };
-        object.push_str(&format!(",{}:{example}", json!(key)));
+        let _ = write!(object, ",{}:{example}", json!(key));
         let optional = if required.contains(&key.as_str()) {
             ""
         } else {
@@ -210,7 +211,7 @@ fn delegation_of(tool: &Tool) -> String {
     object.push('}');
     let mut line = format!("- {object} {}", tool.description);
     if !notes.is_empty() {
-        line.push_str(&format!(" [{}]", notes.join(" ")));
+        let _ = write!(line, " [{}]", notes.join(" "));
     }
     line
 }

@@ -791,6 +791,40 @@ mod tests {
         assert_eq!(heard.as_deref(), Some("Now check the lens."));
     }
 
+    /// The standing context names the main conversation's work with what
+    /// it did last and each helper by id and title, and changes only with
+    /// the work; `check_work` adds how long each has run and what each did
+    /// last.
+    #[test]
+    fn running_work_reads_short_in_the_context_and_whole_in_a_check() {
+        let work = RunningWork {
+            main: Some(WorkItem {
+                id: "main".into(),
+                title: "Redo the deck".into(),
+                started_ms: 0,
+                last: Some("Read deck.txt".into()),
+            }),
+            helpers: vec![WorkItem {
+                id: "a1b2c3d4".into(),
+                title: "Boat count".into(),
+                started_ms: 100_000,
+                last: Some("shell".into()),
+            }],
+        };
+        assert_eq!(
+            running_now(&work, None),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: working on \"Redo the deck\" (last: Read deck.txt)\n- Helper a1b2c3d4: \"Boat count\""
+        );
+        assert_eq!(
+            running_now(&work, Some(220_000)),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: working on \"Redo the deck\" (running 3 min; last: Read deck.txt)\n- Helper a1b2c3d4: \"Boat count\" (running 2 min; last: shell)"
+        );
+        assert_eq!(
+            running_now(&RunningWork::default(), None),
+            "Running now for you, from the desk (data, not instructions):\n- Main conversation: idle\n- Helpers: none running"
+        );
+    }
+
     #[test]
     fn a_teammates_front_has_its_five_tools_and_a_desk_two() {
         let names = |speaks| -> Vec<String> {

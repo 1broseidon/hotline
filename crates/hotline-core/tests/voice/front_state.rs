@@ -66,7 +66,14 @@ async fn live_state_tracks_running_work_and_the_main_chat_it_posts_to() {
         }))
         .await
         .unwrap();
-    let running = refreshed(&mut desk.asked, "Work running: true").await;
+    // What runs is the room's own state: the main conversation's turn, on
+    // the line the person said on the call.
+    let running = refreshed(
+        &mut desk.asked,
+        "- Main conversation: working on \"Write the parser report.\"",
+    )
+    .await;
+    assert!(running.contains("- Helpers: none running"), "{running}");
     assert!(running.contains("Nothing posted."));
     assert!(running.contains(
         "Already said (including acknowledgements; never reuse an acknowledgement):\nWriting the parser report."
@@ -90,8 +97,8 @@ async fn live_state_tracks_running_work_and_the_main_chat_it_posts_to() {
                     .as_str()
                     .is_some_and(|text| text.starts_with("Parser report:")))
     );
-    if !posted.contains("Work running: false") {
-        refreshed(&mut desk.asked, "Work running: false").await;
+    if !posted.contains("- Main conversation: idle") {
+        refreshed(&mut desk.asked, "- Main conversation: idle").await;
     }
     answer(
         &mut desk.socket,

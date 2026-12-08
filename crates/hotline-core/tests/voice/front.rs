@@ -1130,7 +1130,7 @@ async fn the_live_prompt_knows_its_identity_and_refreshes_already_said_call_cont
     .unwrap();
     assert!(updated.contains("Person: Can you hear me?"));
     assert!(updated.contains("Nothing posted."));
-    assert!(updated.contains("Work running: false"));
+    assert!(updated.contains("- Main conversation: idle"));
     assert!(
         !desk
             .log

@@ -363,3 +363,25 @@ jobs:
     uses: ./.github/workflows/maintenance.yml
     with:
       mode: ${{ github.event_name == 'push' && vars.CI_SELECTIVE == 'true' && needs.route.outputs.warm_only == 'true' && 'warm' || 'validate' }}
+
+  # A change to Cargo.lock saves each cache again under a new name and leaves the
+  # old one; past the repository's 10 GB GitHub evicts whichever was used least
+  # recently, which on 2026-12-07 was the macOS cache a pull request needed.
+  # After main has saved its caches, this keeps the newest of each name.
+  prune-caches:
+    name: Prune superseded caches
+    needs: [check, isolation, server-browser, release-build]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/prune_caches.py

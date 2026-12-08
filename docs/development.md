@@ -240,6 +240,9 @@ when the run is not a pull request (a push to main or a manual run): a pull
 request already ran every test on that system in Desktop. Its Rust cache is
 Desktop's on the same system. The repository keeps 10 GB of caches and evicts
 the least recently used past that, and two caches for one build were 4 GB of it.
+A change to `Cargo.lock` saves every cache again under a new name and leaves the
+old ones, so after main's Verify the `prune-caches` job (`scripts/prune_caches.py`)
+deletes all but the newest cache of each name on main.
 
 
 **Maintenance** can be dispatched for a shell probe, to warm main's four

@@ -320,7 +320,8 @@ async fn socket_row(
 }
 
 /// GPT-Live: the call is created with the standing context; a delegation
-/// names its tool in its text, as the front's delegation rules ask; and
+/// names its tool in its text as a JSON object (still taken, though the
+/// model is now told to delegate in plain words); and
 /// each command goes on the sideband.
 fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
     let mut heard = Heard::default();
@@ -345,7 +346,7 @@ fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
         .collect();
     Carried {
         events,
-        start: session_settings(START, "cove"),
+        start: session_settings(START, &[], "cove"),
         wire,
     }
 }

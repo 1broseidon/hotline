@@ -130,7 +130,9 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
 }
 
 /// GPT-Live takes the same path as a model with tools: a delegation naming
-/// a read tool runs that tool on the desk through the same desk-side tools
+/// a read tool (a JSON object, as GPT-Live was once told to send and is
+/// still taken; it is now told to delegate in plain words and is named no
+/// tool) runs that tool on the desk through the same desk-side tools
 /// another model's call to it does (its line on the call's thread, its time
 /// limit and size cap, the teammate's lease), and its answer comes back for
 /// the front to speak; nothing is sent to the teammate. A delegation naming
@@ -187,8 +189,8 @@ async fn a_gpt_live_delegation_naming_a_read_tool_runs_it_on_the_desk() {
         .instructions
         .clone();
     assert!(
-        instructions.contains(r#"- {"tool":"search_thread""#),
-        "the delegation rules name the read tools: {instructions}"
+        !instructions.contains("search_thread") && instructions.contains("## Backend use"),
+        "a delegating front is told to delegate, and is named no tool: {instructions}"
     );
     let turns = desk.log.load(&tape).len();
     let delegate = |call_id: &'static str, text: Value| {

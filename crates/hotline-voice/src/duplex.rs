@@ -6,6 +6,7 @@
 //! a gap is visible and nothing is queued without a bound.
 
 use super::front::{self, FRONT_LINE_PREFIX};
+use super::front_context::Shape;
 use super::front_prompt::{self, Behind, Start};
 use super::front_tools::FrontTools;
 use super::heard::{Playback, Stop};
@@ -167,13 +168,26 @@ impl Calls {
 
     /// What the front is told for the whole call: on a call to a teammate,
     /// who it is and the tools it holds; on a desk call, only how to behave.
-    /// The teammate's main conversation is not here: it changes while the
-    /// call is up, so it rides the context ([`Calls::front_context`]).
-    fn front_instructions(&self, persona: Option<&Persona>, tools: &[front::Tool]) -> String {
+    /// A model that `delegates` is told who it is and how to delegate, in the
+    /// words its own client uses, and holds no tools by name
+    /// ([`front_prompt::delegating_instructions`]). The teammate's main
+    /// conversation is not here: it changes while the call is up, so it
+    /// rides the context ([`Calls::front_context`]).
+    fn front_instructions(
+        &self,
+        persona: Option<&Persona>,
+        tools: &[front::Tool],
+        delegates: bool,
+    ) -> String {
         let settings = hotline_room::room::settings(&self.log);
         let person = settings
             .get("personName")
             .and_then(serde_json::Value::as_str);
+        let prompt = if delegates {
+            front_prompt::delegating_instructions
+        } else {
+            front_prompt::instructions
+        };
         let Some(persona) = persona else {
             let roster: Vec<_> = hotline_room::room::roster(&self.log)
                 .into_iter()
@@ -181,7 +195,7 @@ impl Calls {
                 .collect();
             return format!(
                 "{}\nRoster (data): {}",
-                front_prompt::instructions(
+                prompt(
                     &Behind::Desk,
                     &Start {
                         person,
@@ -191,7 +205,7 @@ impl Calls {
                 super::dispatcher::untrusted(&serde_json::json!(roster))
             );
         };
-        front_prompt::instructions(
+        prompt(
             &Behind::Teammate {
                 public_name: &persona.name,
                 voice: &persona.goal,
@@ -436,24 +450,22 @@ impl Calls {
             .as_ref()
             .map(|tools| tools.definitions())
             .unwrap_or_default();
-        let mut instructions = self.front_instructions(persona.as_ref(), &desk_definitions);
-        let lead = desk_definitions.iter().any(|tool| tool.name == "send");
+        // A model with no tools of its own delegates in plain words, and the
+        // core routes each delegation to the tool it stands for
+        // ([`front::Front::delegation`]); it is told so, and of no tool.
+        let delegates = realtime.delegates();
+        let mut instructions =
+            self.front_instructions(persona.as_ref(), &desk_definitions, delegates);
+        let lead = desk_definitions.iter().any(|tool| tool.name == "send") && !delegates;
         let tools: Vec<front::Tool> = front::tools(speaks)
             .into_iter()
             .chain(desk_definitions)
             .collect();
-        // A model with no tools of its own reaches the same tools by
-        // delegating: the core tells it how, from the same definitions,
-        // never its adapter.
-        if realtime.delegates() {
-            instructions.push_str("\n\n");
-            instructions.push_str(&front::delegation_rules(&tools));
-        }
         if lead {
             instructions.push_str("\nYou are answering the desk as team lead. Answer roster questions yourself with list_teammates. Keep the spoken answer short: names and what each teammate is working on, or idle. Do not recite models, tools or machine reach unless the person asks for those details. When the person names a teammate to do work, use send with wants work, a short title and their words unchanged as the message. Say whose inbox it is in once it is sent. This routing is the exception to tell_teammate and to not mentioning handoffs: never send named work through tell_teammate. A question, a note or a check for a teammate is not work and is not sent from the call: use tell_teammate with the person's words, and your own session asks them or passes it on; never turn it into a work item to get it through. If the name is ambiguous, ask which teammate. You cannot stop or reassign another teammate's work; that stays the person's choice.");
         }
         let config = RealtimeConfig {
-            instructions: self.front_context(&id, &instructions, None),
+            instructions: self.front_context(&id, &instructions, None, Shape::of(delegates, true)),
             voice: self.front_voice(persona.as_ref()),
             tools: tools
                 .into_iter()
@@ -549,7 +561,12 @@ impl Calls {
                 Ok(())
             });
             let mut replacement = config.clone();
-            replacement.instructions = self.front_context(&id, &kept.base, Some(&kept.carry));
+            replacement.instructions = self.front_context(
+                &id,
+                &kept.base,
+                Some(&kept.carry),
+                Shape::of(delegates, true),
+            );
             if let Ok(Some(cut)) = self.change(&id, |call| Ok(call.speech_line.pending.clone())) {
                 replacement.instructions.push_str("\n\n");
                 replacement
@@ -654,7 +671,10 @@ impl Calls {
             })
             .unwrap_or_default();
         let mut work_state = self.change(id, |call| Ok((call.answering, call.utterance_pending)));
-        let mut last_instructions = self.front_context(id, base, Some(carry));
+        // Mid-call, a model that delegates is given only what it cannot
+        // otherwise have ([`Shape::Update`]).
+        let update = Shape::of(realtime.delegates(), false);
+        let mut last_instructions = self.front_context(id, base, Some(carry), update);
         let mut refresh = tokio::time::interval(Duration::from_millis(500));
 
         let mut minutes =
@@ -676,7 +696,7 @@ impl Calls {
                         }
                     }
                     if !changed { continue; }
-                    let fresh = self.front_context(id, base, Some(carry));
+                    let fresh = self.front_context(id, base, Some(carry), update);
                     if fresh != last_instructions {
                         if input.instructions(&fresh).await.is_err() { return FrontEnd::Lost; }
                         last_instructions = fresh;
@@ -709,11 +729,15 @@ impl Calls {
                 event = events.recv() => event,
             };
             let event = match event {
-                // A delegation is the call of the tool it names, by another
-                // way: from here it takes that tool's path, a read tool's
-                // beside the call as another model's call to it does.
+                // A delegation is the call of the tool it stands for, by
+                // another way: from here it takes that tool's path, a read
+                // tool's beside the call as another model's call to it does.
                 Some(Ok(RealtimeEvent::Delegated { call_id, text })) => {
-                    let (name, arguments) = front::delegated(&text, tools);
+                    let (name, arguments) = bridge.delegation(&text, tools);
+                    eprintln!(
+                        "[voice] call {id}: delegation text_bytes={} routed to {name}",
+                        text.len()
+                    );
                     RealtimeEvent::ToolCall {
                         call_id,
                         name,
@@ -994,7 +1018,7 @@ impl Calls {
                 }
             }
             if refresh_now {
-                let fresh = self.front_context(id, base, Some(carry));
+                let fresh = self.front_context(id, base, Some(carry), update);
                 if renewed || fresh != last_instructions {
                     if input.instructions(&fresh).await.is_err() {
                         return FrontEnd::Lost;

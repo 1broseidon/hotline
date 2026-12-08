@@ -12,9 +12,14 @@ pub struct GptLiveWire(crate::realtime::live::Standing);
 
 impl GptLiveWire {
     pub fn created(config: &crate::realtime::RealtimeConfig) -> (Self, serde_json::Value) {
+        let opening = crate::realtime::live::opening(&config.instructions);
         (
             Self(crate::realtime::live::Standing::new(&config.instructions)),
-            crate::realtime::live::session_settings(&config.instructions, &config.voice),
+            crate::realtime::live::session_settings(
+                &opening.instructions,
+                &opening.items,
+                &config.voice,
+            ),
         )
     }
 

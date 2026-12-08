@@ -21,10 +21,11 @@
 //!
 //! - **Declare tools**: [`RealtimeConfig::tools`], sent as the provider's
 //!   function list. A provider with no tools of its own says so with
-//!   [`Realtime::delegates`]: the core then appends the delegation rules to
-//!   the instructions, and the adapter reports each delegation as
-//!   [`RealtimeEvent::Delegated`] with the model's text, which the core reads
-//!   as a call to the work route (GPT-Live).
+//!   [`Realtime::delegates`]: the core then gives it instructions that tell
+//!   it to delegate in plain words, in its own client's terms, and a context
+//!   shaped for it (`front_context::Shape`); the adapter reports each
+//!   delegation as [`RealtimeEvent::Delegated`] with the model's text, which
+//!   the core routes to the tool it stands for (GPT-Live).
 //! - **Deliver a tool call**: [`RealtimeEvent::ToolCall`] with the name and
 //!   JSON arguments as the model sent them.
 //! - **Take a tool result**: [`Command::ToolResult`], answering the call or

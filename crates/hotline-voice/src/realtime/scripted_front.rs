@@ -103,7 +103,12 @@ async fn deck(model: &dyn Realtime, voice: &str) {
         description: "Look up the current call work, test results and recent conversation.".into(),
         parameters: serde_json::json!({"type":"object", "properties":{}}),
     });
-    let mut base = instructions(
+    let prompt = if model.delegates() {
+        crate::front_prompt::delegating_instructions
+    } else {
+        instructions
+    };
+    let base = prompt(
         &Behind::Teammate {
             public_name: "Ada",
             voice: "Warm, brisk and precise.",
@@ -113,10 +118,6 @@ async fn deck(model: &dyn Realtime, voice: &str) {
             ..Start::default()
         },
     );
-    if model.delegates() {
-        base.push_str("\n\n");
-        base.push_str(&crate::front::delegation_rules(&tools));
-    }
     let known: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
     let mut session = model
         .open(RealtimeConfig {

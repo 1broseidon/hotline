@@ -782,13 +782,23 @@ pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live, Gemini
 Live), and
 `tests/call_threads/call_layer.rs` runs one scripted call against a fake
 adapter that keeps only that contract, with tools and delegating. GPT-Live
-has no tools: each delegation names its tool in a `tool` field, its adapter
-reports the delegation's text, and the core routes it as that tool's call,
-whichever tool the front holds: a read tool runs on the desk through the
-same desk-side tools as Grok's call to it (time limit, size cap, lease), and
-one naming no tool, or a tool the front does not hold, is `tell_teammate`
-with the whole text. Its delegation rules are generated from the same tool
-definitions a model with tools is given, and say only how to name one.
+has no tools and is given the session its own client (Codex) gives it: its
+instructions tell it, in Codex's backend words and order, to delegate
+everything but clearly self-contained small talk, in plain words, and never
+to claim a result that did not come back; the main chat and the call so far
+go as the session's `initial_items` (person `user`, teammate `assistant`),
+not in the instructions, and the rest of the context sits in a
+`<startup_context>` fence after the rules. Mid-call it is sent only what it
+cannot otherwise have (the chat gaining a message, what runs, what the call
+posted), never the call's own turns. Its adapter reports each delegation's
+text and the core routes it: plain words are `tell_teammate`, since the main
+conversation holds every tool and answers a lookup as it does work, except a
+stop on the person's own stop words (`stop`) and a question about what runs
+while something runs (`check_work`); a JSON object naming a tool the front
+holds is still that tool's call, a read tool running on the desk through the
+same desk-side tools as Grok's call to it (time limit, size cap, lease). A
+result goes back on its delegation as speakable context, unprefixed, as
+Codex sends one on this protocol.
 
 Each voice turn carries the spoken contract and the call's state: caller-turn
 count, last pointer turn, and three recent generated spoken lines. Conversation

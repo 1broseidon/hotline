@@ -14,16 +14,19 @@
 //! another model's tool call ([`Realtime::delegates`]). The sign-in
 //! cannot use a `responses` backend: the service refuses its validation
 //! connection (HTTP 401). The instructions go in once, when the call is
-//! created: the session refuses to have them replaced, so the call's context
-//! as it changes goes in as quiet context, the parts that changed
-//! ([`Standing`]). A line for the person
+//! created, with the earlier conversation in them (the main chat, the call
+//! so far) taken out and given as the session's `initial_items`, as Codex
+//! gives a call its history ([`opening`]): the session refuses to have them
+//! replaced, so the call's context as it changes goes in as quiet context,
+//! the parts that changed ([`Standing`]). A line for the person
 //! goes in on the `speakable` channel and is said as given, so it can never be
 //! taken for the person's words. The server stops a reply itself when the
 //! person talks; the adapter reports the person's new turn so the caller can
 //! cut what it is playing.
 //!
-//! The log has a line for the call's creation (the instructions' length and
-//! the HTTP status) and one for each sideband event, by type and size only
+//! The log has a line for the call's creation (the instructions' length, the
+//! count and bytes of initial items, and the HTTP status) and one for each
+//! sideband event, by type and size only
 //! ([`traced`]), as the socket providers trace their turns.
 //!
 //! A session lasts an hour, and a call outlives it: five minutes before the
@@ -83,6 +86,12 @@ const PACKET: Duration = Duration::from_millis(20);
 const MIC_BACKLOG: usize = OPUS_RATE as usize / 2;
 /// The sideband takes context in pieces of at most this many bytes.
 const CONTEXT_BYTES: usize = 500;
+/// The most initial items a session is created with, and the most estimated
+/// tokens (bytes over four, rounded up) they may hold together: Codex's
+/// `REALTIME_INITIAL_ITEMS_MAX_COUNT` and `REALTIME_INITIAL_ITEMS_MAX_TOKENS`
+/// (`core/src/realtime_conversation.rs`), which it checks before it sends.
+const ITEMS_MAX: usize = 128;
+const ITEMS_MAX_TOKENS: usize = 8_192;
 /// A speech chunk whose loudest sample is below this is silence; the sideband
 /// streams silence between replies, and none of it is the model speaking.
 const SILENT_PEAK: i32 = 64;
@@ -206,10 +215,10 @@ impl GptLive {
         &self,
         who: &Identity,
         offer: String,
-        instructions: &str,
+        opening: &Opening,
         voice: &str,
     ) -> Result<(String, String), SpeechError> {
-        let session = session_settings(instructions, voice);
+        let session = session_settings(&opening.instructions, &opening.items, voice);
         let http = crate::speech::http_client().map_err(|_| self.unreachable())?;
         let mut request = http
             .post(&self.calls_url)
@@ -224,9 +233,11 @@ impl GptLive {
         }
         let created = |status: &dyn std::fmt::Display| {
             eprintln!(
-                "[voice] {MODEL} session={} call create: instructions={} bytes status={status}",
+                "[voice] {MODEL} session={} call create: instructions={} bytes initial_items={} items_bytes={} status={status}",
                 who.session,
-                instructions.len()
+                opening.instructions.len(),
+                opening.items.len(),
+                items_bytes(&opening.items),
             );
         };
         let Ok(Ok(response)) = timeout(CONNECT_TIMEOUT, request.send()).await else {
@@ -249,7 +260,8 @@ impl GptLive {
     }
 
     /// Places one call with `config`, its instructions extended by the
-    /// conversation so far when it replaces an earlier one.
+    /// conversation so far when it replaces an earlier one, the earlier
+    /// conversation in them given as items ([`opening`]).
     async fn place(&self, config: &RealtimeConfig, carry: &Carry) -> Result<Placed, SpeechError> {
         let who = self.identity().await?;
         let peer = Peer::new().await.map_err(|()| self.unreachable())?;
@@ -257,14 +269,14 @@ impl GptLive {
             peer.close().await;
             return Err(self.unreachable());
         };
-        let instructions = carry.instructions(&config.instructions);
+        let opening = opening(&carry.instructions(&config.instructions));
         // A server that fails or cannot be reached is asked again, as Codex
         // does; a refused login or plan will not change.
         let mut wait = REJOIN_WAIT;
         let mut attempt = 0;
         let (answer, call) = loop {
             match self
-                .create(&who, offer.clone(), &instructions, &config.voice)
+                .create(&who, offer.clone(), &opening, &config.voice)
                 .await
             {
                 Ok(created) => break created,
@@ -292,7 +304,7 @@ impl GptLive {
                 peer,
                 sideband,
                 instructions: config.instructions.clone(),
-                sent: instructions.len(),
+                sent: opening.instructions.len(),
             }),
             Err(error) => {
                 peer.close().await;
@@ -410,14 +422,129 @@ impl Realtime for GptLive {
 }
 
 /// ChatGPT sign-ins reject a Responses backend during validation. Tools
-/// run desk-side and are answered through client delegation instead.
-pub(crate) fn session_settings(instructions: &str, voice: &str) -> Value {
-    json!({
+/// run desk-side and are answered through client delegation instead. The
+/// earlier conversation goes as `initial_items`, the field and item shape
+/// Codex's own client sends on this protocol (`codex-api`'s
+/// `methods_frameless_bidi.rs`, `session_json`), when there is any.
+pub(crate) fn session_settings(instructions: &str, items: &[Value], voice: &str) -> Value {
+    let mut session = json!({
         "model": MODEL,
         "instructions": instructions,
         "audio": {"output": {"voice": voice}},
         "delegation": {"type": "client"},
-    })
+    });
+    if !items.is_empty() {
+        session["initial_items"] = Value::Array(items.to_vec());
+    }
+    session
+}
+
+/// What a call is created with: its instructions, and the earlier
+/// conversation as items.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Opening {
+    pub(crate) instructions: String,
+    pub(crate) items: Vec<Value>,
+}
+
+/// A call's standing context as it is created: the parts of `context` that
+/// are earlier conversation (the main chat's handoff note and messages, the
+/// call so far, a renewed session's transcript;
+/// [`crate::front_prompt::earlier`]) come out of the instructions and become
+/// the session's initial items, the person's lines `user`, the teammate's
+/// `assistant` and notes `developer`, as Codex gives a call its history; the
+/// rest stays the instructions, as it was. Within Codex's limits
+/// ([`ITEMS_MAX`], [`ITEMS_MAX_TOKENS`]), the oldest lines go first, the
+/// chapter's handoff note last. A context with no earlier conversation is
+/// the instructions as given, with no items.
+pub(crate) fn opening(context: &str) -> Opening {
+    let mut kept = Vec::new();
+    let mut groups = Vec::new();
+    for part in context.split("\n\n") {
+        match crate::front_prompt::earlier(part) {
+            Some(earlier) if earlier.lines.is_empty() => {}
+            Some(earlier) => groups.push(earlier),
+            None => kept.push(part),
+        }
+    }
+    if groups.is_empty() {
+        return Opening {
+            instructions: context.to_string(),
+            items: Vec::new(),
+        };
+    }
+    let call = groups.iter().any(|group| {
+        group.heading.as_deref().is_some_and(|heading| {
+            heading.starts_with(crate::front_prompt::CALL_HEAD)
+                || heading.starts_with(crate::front_prompt::CARRY_HEAD)
+        })
+    });
+    let last = if call {
+        "That is the conversation so far. The live call goes on from here."
+    } else {
+        "That is the chat so far. The live call starts now."
+    };
+    let items = loop {
+        let items = conversation_items(&groups, last);
+        let tokens: usize = items
+            .iter()
+            .map(|item| item_text(item).len().div_ceil(4))
+            .sum();
+        if items.len() <= ITEMS_MAX && tokens <= ITEMS_MAX_TOKENS {
+            break items;
+        }
+        let oldest = groups
+            .iter()
+            .position(|group| group.heading.is_some() && !group.lines.is_empty())
+            .or_else(|| groups.iter().position(|group| !group.lines.is_empty()));
+        match oldest {
+            Some(at) => {
+                groups[at].lines.remove(0);
+            }
+            None => break items,
+        }
+    };
+    Opening {
+        instructions: kept.join("\n\n"),
+        items,
+    }
+}
+
+/// The items of the earlier conversation `groups`, each group's heading as
+/// a note before its lines, then `last`, the note that ends it.
+fn conversation_items(groups: &[crate::front_prompt::Earlier], last: &str) -> Vec<Value> {
+    use crate::front_prompt::Role;
+    let item = |role: Role, text: &str| {
+        let (role, kind) = match role {
+            Role::Developer => ("developer", "input_text"),
+            Role::User => ("user", "input_text"),
+            Role::Assistant => ("assistant", "output_text"),
+        };
+        json!({"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
+    };
+    let mut items = Vec::new();
+    for group in groups.iter().filter(|group| !group.lines.is_empty()) {
+        if let Some(heading) = &group.heading {
+            items.push(item(Role::Developer, heading));
+        }
+        for (role, text) in &group.lines {
+            items.push(item(*role, text));
+        }
+    }
+    if !items.is_empty() {
+        items.push(item(Role::Developer, last));
+    }
+    items
+}
+
+/// The text one item carries.
+fn item_text(item: &Value) -> &str {
+    item["content"][0]["text"].as_str().unwrap_or_default()
+}
+
+/// The bytes of text `items` carry, for the log.
+fn items_bytes(items: &[Value]) -> usize {
+    items.iter().map(|item| item_text(item).len()).sum()
 }
 
 /// The call's id out of the `Location` the call was created at: the last

@@ -341,8 +341,8 @@ impl Carry {
         }
         let lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
         format!(
-            "{base}\n\nThis call was already under way when this session began. \
-             The conversation so far, as transcribed:\n{}",
+            "{base}\n\n{} The conversation so far, as transcribed:\n{}",
+            crate::front_prompt::CARRY_HEAD,
             lines.join("\n")
         )
     }

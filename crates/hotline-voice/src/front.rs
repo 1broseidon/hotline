@@ -7,7 +7,7 @@
 //! each call takes ([`route`]) and what the front is told back. An adapter
 //! (`realtime/socket.rs`, `realtime/live.rs`) only carries the neutral list
 //! and the calls to and from its wire; a model with no tools of its own
-//! reaches the same routes through [`delegated`].
+//! reaches the same routes through [`Front::delegation`].
 
 use super::Calls;
 use super::call_room::{Helper, RunningWork, StopWhat, Told, WorkItem};
@@ -15,7 +15,6 @@ use super::front_tools::FrontTools;
 use hotline_contract::{VoiceEvent, VoiceState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -156,71 +155,94 @@ pub(crate) fn route(name: &str, arguments: &str) -> Result<Route, String> {
     }
 }
 
-/// How a model with no tools of its own is told to reach the front's tools,
-/// appended to its instructions by the core ([`crate::realtime::Realtime::delegates`]).
-/// When to use which is the rules every front is given; this says only how
-/// to name a tool in a delegation, and lists each tool from the very
-/// definitions a model with tools is given: its name, description and
-/// arguments.
-pub(crate) fn delegation_rules(tools: &[Tool]) -> String {
-    let listed: Vec<String> = tools.iter().map(delegation_of).collect();
-    format!(
-        "Use the protocol's client delegation to act: each delegation is one of your tools. \
-         It is your own action: never describe sending or handing anything to someone else. \
-         Wherever these instructions say to use a tool, delegate it: put one JSON object in the delegation text, \
-         naming the tool in \"tool\" with its arguments, and nothing else, without a code fence. \
-         A lookup's result comes back for you to say; work keeps running while you listen. \
-         A delegation that names no tool goes to {TELL_TEAMMATE}.\n\
-         Your tools, as delegations:\n{}",
-        listed.join("\n")
-    )
+/// What a delegation in plain words stands for, read on the desk: a model
+/// with no tools of its own delegates in prose ([`Front::delegation`]).
+/// Prose is the work route: the teammate's main conversation holds every
+/// tool and the chat, answers a question as it does work, and its reply is
+/// said on the call while it is up, as Codex hands every delegation to its
+/// one backend. Two requests act on that conversation itself, so telling it
+/// would not serve them: a stop, which must cancel its turn or a helper
+/// rather than queue behind it, and a question about what runs while
+/// something runs, which would wait behind that work. Those two take the
+/// front's own tools, when it holds them; a stop only on the person's own
+/// stop words as well as the model's (the same rule `stop` keeps).
+fn prose_route(
+    text: &str,
+    heard: Option<&str>,
+    running: Option<&RunningWork>,
+    known: &[String],
+) -> (String, String) {
+    let holds = |tool: &str| known.iter().any(|known| known == tool);
+    let tell = || {
+        (
+            TELL_TEAMMATE.to_string(),
+            json!({ "words": text }).to_string(),
+        )
+    };
+    let Some(running) = running else {
+        return tell();
+    };
+    if holds(STOP) && heard.is_some_and(asks_to_stop) && asks_to_stop(text) {
+        return match stop_target(text, running) {
+            Some(work) => (STOP.into(), json!({ "work": work }).to_string()),
+            // Several pieces run and none is named: the front hears what
+            // runs, and asks which.
+            None if holds(CHECK_WORK) => (CHECK_WORK.into(), "{}".into()),
+            None => tell(),
+        };
+    }
+    let busy = running.main.is_some() || !running.helpers.is_empty();
+    if holds(CHECK_WORK) && busy && asks_what_runs(text) {
+        return (CHECK_WORK.into(), "{}".into());
+    }
+    tell()
 }
 
-/// One tool as the delegation that calls it: the JSON object to send, then
-/// its description and each argument's, as a model with tools reads them.
-fn delegation_of(tool: &Tool) -> String {
-    let properties = tool.parameters["properties"].as_object();
-    let required: Vec<&str> = tool.parameters["required"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let mut object = format!("{{\"tool\":{}", json!(tool.name));
-    let mut notes = Vec::new();
-    for (key, schema) in properties.into_iter().flatten() {
-        let example = match schema["type"].as_str() {
-            Some("integer" | "number") => "0",
-            Some("boolean") => "true",
-            Some("array") => "[]",
-            Some("object") => "{}",
-            _ => "\"...\"",
-        };
-        let _ = write!(object, ",{}:{example}", json!(key));
-        let optional = if required.contains(&key.as_str()) {
-            ""
-        } else {
-            " (optional)"
-        };
-        match schema["description"].as_str() {
-            Some(description) => notes.push(format!("{key}{optional}: {description}")),
-            None if !optional.is_empty() => notes.push(format!("{key}{optional}")),
-            None => {}
-        }
+/// Which running work a stop in `text` means: a helper it names by id or
+/// title, everything when it says so, else the one piece that runs, the main
+/// conversation's turn first. `None` when several helpers run, the main
+/// conversation does not, and none is named.
+fn stop_target(text: &str, running: &RunningWork) -> Option<String> {
+    let lower = text.to_lowercase();
+    let named = running.helpers.iter().find(|helper| {
+        lower.contains(&helper.id.to_lowercase())
+            || (helper.title.chars().count() >= 3 && lower.contains(&helper.title.to_lowercase()))
+    });
+    if let Some(helper) = named {
+        return Some(helper.id.clone());
     }
-    object.push('}');
-    let mut line = format!("- {object} {}", tool.description);
-    if !notes.is_empty() {
-        let _ = write!(line, " [{}]", notes.join(" "));
+    static ALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(all|everything|every\s+\w+)\b").expect("fixed words")
+    });
+    if ALL.is_match(text) {
+        return Some("all".into());
     }
-    line
+    match (&running.main, running.helpers.as_slice()) {
+        (Some(_), _) | (None, []) => Some("main".into()),
+        (None, [only]) => Some(only.id.clone()),
+        (None, _) => None,
+    }
 }
 
-/// A delegation's text as the tool call it stands for: the JSON object the
-/// rules ask for, naming one of `known`, the tools this front holds, with its
-/// arguments. One that names no tool or one the front does not hold, or that
-/// is prose, is the work route, never dropped: an object's `words` when it
-/// has them, else the whole text.
+/// Whether `text` asks what runs for the teammate now: its own work, not
+/// the state of anything else ("is the build green" is a lookup).
+fn asks_what_runs(text: &str) -> bool {
+    static RUNS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(what('?s| is| are) (still )?running|what (are you|were you|you('re| are)) (working on|doing|busy with|up to)|are you (still )?(working|busy|done|finished)|anything (still )?running|still (running|working)|(your|the) (work|task|helpers?)('s)? (status|progress)|(status|progress) (of|on) (your|the) (work|task|helpers?))\b",
+        )
+        .expect("fixed words")
+    });
+    RUNS.is_match(text)
+}
+
+/// A delegation's text as the tool call it stands for, when it is a JSON
+/// object (as the delegation rules asked before GPT-Live was told to
+/// delegate in plain words; still taken): one naming one of `known`, the
+/// tools this front holds, is that tool's call with its arguments. One that
+/// names no tool or one the front does not hold, or that is prose, is the
+/// work route, never dropped: an object's `words` when it has them, else
+/// the whole text. Prose is read by [`Front::delegation`].
 pub(crate) fn delegated(text: &str, known: &[String]) -> (String, String) {
     let Some(mut arguments) = serde_json::from_str::<Value>(text)
         .ok()
@@ -403,6 +425,19 @@ impl Front {
     pub async fn tool_call(&mut self, name: &str, arguments: &str) -> (String, bool) {
         let (output, reply, _) = self.answer_tool(name, arguments).await;
         (output, reply)
+    }
+
+    /// What a model with no tools of its own delegated, as the tool call it
+    /// stands for, among `known`, the tools this front holds: a JSON object
+    /// naming one as before ([`delegated`]), or plain words, read on the
+    /// desk against the person's words and what runs now ([`prose_route`]).
+    pub(crate) fn delegation(&self, text: &str, known: &[String]) -> (String, String) {
+        let object = serde_json::from_str::<Value>(text).is_ok_and(|value| value.is_object());
+        if object {
+            return delegated(text, known);
+        }
+        let running = self.calls.running_work(&self.call_id);
+        prose_route(text, self.fresh_words(), running.as_ref(), known)
     }
 
     /// [`Self::tool_call`], and what became of a hand-off: only work the
@@ -1043,34 +1078,108 @@ mod tests {
         assert!(arguments.contains("search_thread"), "{arguments}");
     }
 
-    /// The delegation rules list every tool the front holds from the same
-    /// definitions a model with tools is given, and add no rule of their own
-    /// about when to use one: that is the rules every front reads.
-    #[test]
-    fn the_delegation_rules_list_each_tool_from_its_definition() {
-        let mut held = tools(Speaks::AsTeammate);
-        held.push(Tool {
-            name: "search_thread".into(),
-            description: "Search this conversation.".into(),
-            parameters: json!({"type":"object","properties":{
-                "query":{"type":"string","description":"What to look for."},
-                "limit":{"type":"integer"}},"required":["query"]}),
-        });
-        let rules = delegation_rules(&held);
-        for tool in &held {
-            assert!(
-                rules.contains(&format!("{{\"tool\":\"{}\"", tool.name)),
-                "{}",
-                tool.name
-            );
-            assert!(rules.contains(&tool.description), "{}", tool.name);
+    fn item(id: &str, title: &str) -> WorkItem {
+        WorkItem {
+            id: id.into(),
+            title: title.into(),
+            started_ms: 0,
+            last: None,
         }
-        assert!(
-            rules.contains(r#"- {"tool":"search_thread","query":"...","limit":0} Search this conversation. [query: What to look for. limit (optional)]"#),
-            "{rules}"
+    }
+
+    /// A delegation in plain words is the work route: the main conversation
+    /// holds every tool and the chat, and answers a lookup as it does work.
+    /// Only a stop, on the person's own stop words, and a question about what
+    /// runs while something runs take the front's own tools, since telling
+    /// the main conversation would queue them behind the work they are about.
+    #[test]
+    fn a_delegation_in_plain_words_is_work_unless_it_stops_or_asks_what_runs() {
+        let known = names(Speaks::AsTeammate);
+        let idle = RunningWork::default();
+        let main = RunningWork {
+            main: Some(item("main", "Redo the deck")),
+            helpers: Vec::new(),
+        };
+        let helpers = RunningWork {
+            main: None,
+            helpers: vec![
+                item("a1b2c3d4", "Boat count"),
+                item("e5f6a7b8", "Tide table"),
+            ],
+        };
+        let route_of = |text: &str, heard: Option<&str>, running: &RunningWork| {
+            let (name, arguments) = prose_route(text, heard, Some(running), &known);
+            route(&name, &arguments).unwrap()
+        };
+        let tell = |text: &str| Route::Tell(text.into());
+        for text in [
+            "Look up what we discussed about sleep in the chat and recap it.",
+            "Post a recap of the sleep discussion to the chat.",
+            "Search the web for the latest on the harbour project.",
+        ] {
+            assert_eq!(
+                route_of(text, Some("see what we discussed"), &idle),
+                tell(text)
+            );
+            assert_eq!(
+                route_of(text, Some("see what we discussed"), &main),
+                tell(text)
+            );
+        }
+        // A stop, on the person's words and the model's: the one piece that
+        // runs, a helper named by title or id, or everything.
+        let stop = "Stop the current work.";
+        assert_eq!(
+            route_of(stop, Some("Stop that."), &main),
+            Route::Stop(StopWhat::Main)
         );
-        assert!(rules.contains(WORDS));
-        assert!(!rules.contains("without asking and without a lookup"));
+        assert_eq!(
+            route_of(
+                "Cancel the boat count.",
+                Some("Cancel the boat count."),
+                &helpers
+            ),
+            Route::Stop(StopWhat::Helper("a1b2c3d4".into()))
+        );
+        assert_eq!(
+            route_of("Stop e5f6a7b8.", Some("never mind the tides"), &helpers),
+            Route::Stop(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        assert_eq!(
+            route_of("Stop everything.", Some("Stop it all."), &helpers),
+            Route::Stop(StopWhat::All)
+        );
+        // Several helpers, none named: the front hears what runs and asks.
+        assert_eq!(route_of(stop, Some("Stop."), &helpers), Route::Check);
+        // The model's stop without the person's words is not a stop, and
+        // the person's "never mind" over a new request stops nothing.
+        assert_eq!(route_of(stop, Some("Make it blue."), &main), tell(stop));
+        let request = "Check the weather in Leith.";
+        assert_eq!(
+            route_of(request, Some("Never mind that, what's the weather?"), &main),
+            tell(request)
+        );
+        // What runs, while something runs; when nothing does, the main
+        // conversation answers.
+        let what = "Tell the person what you are working on.";
+        assert_eq!(
+            route_of(what, Some("What are you up to?"), &main),
+            Route::Check
+        );
+        assert_eq!(
+            route_of(what, Some("What are you up to?"), &idle),
+            tell(what)
+        );
+        assert_eq!(
+            route_of("Check whether the build is green.", None, &main),
+            tell("Check whether the build is green.")
+        );
+        // A desk call holds neither tool, and has no running work of its own.
+        let desk = names(Speaks::ForDesk);
+        let (name, _) = prose_route(stop, Some("Stop."), Some(&main), &desk);
+        assert_eq!(name, TELL_TEAMMATE);
+        let (name, _) = prose_route(stop, Some("Stop."), None, &known);
+        assert_eq!(name, TELL_TEAMMATE);
     }
 
     /// The brief opens with what the person said, quoted, and sets the

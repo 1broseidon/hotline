@@ -250,6 +250,16 @@ impl Calls {
         ))
     }
 
+    /// What runs for the call's teammate now, or `None` on a desk call,
+    /// which has no running work of its own.
+    pub(crate) fn running_work(&self, id: &str) -> Option<super::call_room::RunningWork> {
+        let persona = self
+            .change(id, |call| Ok(call.target.clone()))
+            .ok()
+            .flatten()?;
+        Some(self.room.running_work(&persona))
+    }
+
     pub(crate) fn record_tool(
         &self,
         id: &str,

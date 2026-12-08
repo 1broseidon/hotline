@@ -1,6 +1,19 @@
 import { useEffect, useReducer } from "react";
 import type { Connection } from "./wire";
 
+/** What `windowUp` reads of the desk on screen (desks.ts `Desk`). */
+type DeskState = { kind: "local" | "remote"; state?: "connecting" | "open" | "unreachable" | "revoked" | undefined };
+
+/**
+ * Whether the window reaches the desk on screen. For a remote desk the
+ * window's socket goes to the shell's bridge on this computer, which stays
+ * open while the bridge redials the desk itself; the shell's state for the
+ * desk says whether that is up, so both must be (security review L1).
+ */
+export function windowUp(connection: Connection, desk: DeskState | null | undefined): boolean {
+	return connection === "open" && (desk?.kind !== "remote" || desk.state === undefined || desk.state === "open");
+}
+
 /*
  * What the window shows of a connection, calmly (owner, 2026-12-08: "we
  * should not be flickering things like this anywhere"). A connection drops
@@ -106,9 +119,9 @@ export function useCalmAll(connections: readonly { key: string; up: boolean }[])
  * a fixed order: a core that confirmed it is too old for this window, then a
  * desk away, then one reconnecting. One state, one string, until it moves.
  */
-export function connectionNotice(connection: Connection, calm: Calm): string | null {
+export function connectionNotice(connection: Connection, calm: Calm, desk?: DeskState | null): string | null {
 	if (connection === "outdated") return "Needs a newer Hotline";
-	if (connection === "open") return null;
+	if (desk?.kind === "remote" && desk.state === "revoked") return "Unpaired";
 	if (calm === "away") return "Can't reach desk";
 	if (calm === "reconnecting") return "Reconnecting";
 	return null;

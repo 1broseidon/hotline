@@ -15,7 +15,7 @@ import { AgentBadge } from "../ui/AgentBadge";
 import { ModelWords } from "./Pickers";
 import { seenOn } from "../deskWatch";
 import { useActiveDesk, useDeskFilter, useDesks } from "../desks";
-import { connectionNotice, useCalm, useCalmAll } from "../calm";
+import { connectionNotice, useCalm, useCalmAll, windowUp } from "../calm";
 import { deskTagName, useLinkNames } from "../deskLinks";
 import { useSaved } from "../useSaved";
 
@@ -106,7 +106,7 @@ export function Rail({
 	const here = active?.id ?? "";
 	/* Read calmly (calm.ts): the window's own desk says nothing for a blip, and a desk's
 	 * teammates go grey only once it is away, not a second after the window woke. */
-	const words = connectionNotice(connection, useCalm(`wire:${here}`, connection === "open"));
+	const words = connectionNotice(connection, useCalm(`wire:${here}`, windowUp(connection, active)), active);
 	const calms = useCalmAll(desks.filter((desk) => desk.kind === "remote").map((desk) => ({ key: `desk:${desk.id}`, up: desk.state === "open" })));
 	const { pinned, rest } = teamOrder(shownTeam(desks, here, filter, entries, elsewhere));
 	/* One list of every computer's teammates, as the phone's is (owner, 2026-12-01). A row says its

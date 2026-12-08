@@ -22,6 +22,10 @@
 //! person talks; the adapter reports the person's new turn so the caller can
 //! cut what it is playing.
 //!
+//! The log has a line for the call's creation (the instructions' length and
+//! the HTTP status) and one for each sideband event, by type and size only
+//! ([`traced`]), as the socket providers trace their turns.
+//!
 //! A session lasts an hour, and a call outlives it: five minutes before the
 //! end, a replacement call is placed in the background with the conversation
 //! so far in its instructions, and the driver switches to it between replies
@@ -43,6 +47,7 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -138,6 +143,9 @@ struct Placed {
     peer: Peer,
     sideband: Sideband,
     instructions: String,
+    /// The length in bytes of the instructions the call was created with,
+    /// the conversation so far included, for the log.
+    sent: usize,
 }
 
 impl GptLive {
@@ -214,11 +222,19 @@ impl GptLive {
         if let Some(account) = &who.account {
             request = request.header("ChatGPT-Account-ID", account);
         }
-        let response = timeout(CONNECT_TIMEOUT, request.send())
-            .await
-            .map_err(|_| self.unreachable())?
-            .map_err(|_| self.unreachable())?;
+        let created = |status: &dyn std::fmt::Display| {
+            eprintln!(
+                "[voice] {MODEL} session={} call create: instructions={} bytes status={status}",
+                who.session,
+                instructions.len()
+            );
+        };
+        let Ok(Ok(response)) = timeout(CONNECT_TIMEOUT, request.send()).await else {
+            created(&"unreachable");
+            return Err(self.unreachable());
+        };
         let status = response.status();
+        created(&status.as_u16());
         if !status.is_success() {
             return Err(self.status_error(status.as_u16()));
         }
@@ -276,6 +292,7 @@ impl GptLive {
                 peer,
                 sideband,
                 instructions: config.instructions.clone(),
+                sent: instructions.len(),
             }),
             Err(error) => {
                 peer.close().await;
@@ -359,10 +376,13 @@ impl Realtime for GptLive {
             peer,
             sideband,
             instructions,
+            sent,
         } = placed;
         let now = Instant::now();
         let driver = Driver {
             requests: super::diagnostics::Requests::default(),
+            opened: now,
+            sent,
             live: self.clone(),
             config,
             who,
@@ -704,6 +724,108 @@ impl Heard {
     }
 }
 
+/// One sideband event as the log reads it: its type and, for a few kinds, a
+/// size, a role, a channel or a code, never what was said, the
+/// instructions, an id or a credential. Speech chunks are left out: each
+/// reply's are summed up as it ends ([`Arrival`]). A session the server
+/// reports is compared with the `sent` bytes of instructions the call was
+/// created with ([`session_echo`]).
+pub(super) fn traced(event: &Value, sent: usize) -> Option<String> {
+    let kind = event["type"].as_str().unwrap_or("none");
+    if matches!(kind, "output_audio.delta" | "session.output_audio.delta") {
+        return None;
+    }
+    let mut line = format!("event={}", log_name(kind));
+    let bytes = |content: &Value| -> usize {
+        content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .map(str::len)
+            .sum()
+    };
+    match kind {
+        "error" => {
+            let code = event["error"]["code"].as_str().unwrap_or("none");
+            let _ = write!(line, " code={}", log_name(code));
+        }
+        "delegation.created" => {
+            let item = &event["item"];
+            let target = item["target"].as_str().unwrap_or("none");
+            let _ = write!(
+                line,
+                " target={} text_bytes={}",
+                log_name(target),
+                bytes(&item["content"])
+            );
+        }
+        "session.context.append" | "delegation.context.append" => {
+            let channel = event["channel"].as_str().unwrap_or("none");
+            let _ = write!(
+                line,
+                " channel={} bytes={}",
+                log_name(channel),
+                bytes(&event["content"])
+            );
+        }
+        "turn.created" | "turn.done" => {
+            let turn = &event["turn"];
+            let role = turn["role"].as_str().unwrap_or("none");
+            let _ = write!(line, " role={}", log_name(role));
+            if let Some(words) = turn["transcript"].as_str() {
+                let _ = write!(line, " transcript_bytes={}", words.len());
+            }
+        }
+        "input_transcript.added" | "output_transcript.added" => {
+            let words = event["item"]["text"].as_str().unwrap_or_default();
+            let _ = write!(line, " text_bytes={}", words.len());
+        }
+        _ if event["session"].is_object() => {
+            let _ = write!(line, " {}", session_echo(&event["session"], sent));
+        }
+        _ => {}
+    }
+    Some(line)
+}
+
+/// What the server reports of the session it holds, for the log: the
+/// length of the instructions it echoes against the `sent` bytes the call
+/// was created with, when it echoes them, and the names of the fields it
+/// reports, never their values.
+pub(super) fn session_echo(session: &Value, sent: usize) -> String {
+    let mut line = match session["instructions"].as_str() {
+        Some(echo) if echo.len() == sent => format!("instructions={} bytes as sent", echo.len()),
+        Some(echo) => format!("instructions={} bytes of {sent} sent", echo.len()),
+        None => format!("instructions=not echoed of {sent} sent"),
+    };
+    let mut fields: Vec<String> = session
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(field, _)| log_name(field))
+        .collect();
+    fields.sort();
+    let _ = write!(line, " fields={}", fields.join(","));
+    line
+}
+
+/// A name the server gave (an event type, a code, a channel) as the log
+/// takes it: as given when it is a short plain identifier, else a marker,
+/// so no text the server sends can forge or fill a log line.
+fn log_name(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'));
+    if plain {
+        name.to_string()
+    } else {
+        "unrecognised".to_string()
+    }
+}
+
 /// What a command puts on the sideband, in the order it is sent: the one
 /// place a [`Command`] becomes GPT-Live's wire, which the adapter contract
 /// test reads. The person's audio goes to the peer, not here. A new
@@ -990,6 +1112,10 @@ enum Next {
 /// the pacer that feeds the peer.
 struct Driver {
     requests: super::diagnostics::Requests,
+    /// When the current call was placed, for the log.
+    opened: Instant,
+    /// The bytes of instructions the current call was created with.
+    sent: usize,
     live: GptLive,
     config: RealtimeConfig,
     who: Identity,
@@ -1074,6 +1200,7 @@ impl Driver {
                 Next::Read(Some(Ok(Message::Text(text)))) => {
                     let event: Value =
                         serde_json::from_str(&text).map_err(|_| self.live.malformed())?;
+                    self.trace("received", &event);
                     if event["type"] == "error" {
                         eprintln!(
                             "[voice] GPT-Live refused: {}",
@@ -1146,6 +1273,20 @@ impl Driver {
         }
     }
 
+    /// One sideband event, received, sent or held for the session to start,
+    /// as one line in the style of the socket providers' turn traces.
+    fn trace(&self, direction: &str, event: &Value) {
+        if let Some(line) = traced(event, self.sent) {
+            eprintln!(
+                "[voice] {MODEL} session={} +{}ms {direction} {line} speaking={} person={}",
+                self.who.session,
+                self.opened.elapsed().as_millis(),
+                self.heard.speaking,
+                self.heard.person,
+            );
+        }
+    }
+
     /// How a reply's speech arrived, logged as it ends.
     fn tally(&mut self, event: &RealtimeEvent) {
         match event {
@@ -1186,6 +1327,7 @@ impl Driver {
             peer,
             sideband: fresh,
             instructions,
+            sent,
         } = *placed;
         let mut old_sideband = std::mem::replace(sideband, fresh);
         let old_peer = std::mem::replace(&mut self.peer, peer);
@@ -1196,6 +1338,12 @@ impl Driver {
             old_peer.close().await;
         });
         let now = Instant::now();
+        eprintln!(
+            "[voice] {MODEL} session={} switched to the replacement call",
+            self.who.session
+        );
+        self.opened = now;
+        self.sent = sent;
         self.heard = Heard::default();
         self.saying.clear();
         self.held = Some(Vec::new());
@@ -1246,12 +1394,16 @@ impl Driver {
     }
 
     async fn send(&mut self, sideband: &mut Sideband, event: Value) -> Result<(), SpeechError> {
+        if self.held.is_some() {
+            self.trace("held", &event);
+        }
         if let Some(held) = &mut self.held {
             held.push(event);
             return Ok(());
         }
         let mut event = event;
         self.requests.stamp(&mut event);
+        self.trace("sent", &event);
         let text = event.to_string();
         if sideband
             .send(Message::Text(text.clone().into()))
@@ -1270,6 +1422,11 @@ impl Driver {
     /// The call outlives its sideband: a dropped one is joined again. A call
     /// the server no longer knows has ended.
     async fn rejoin(&mut self, sideband: &mut Sideband) -> Result<(), SpeechError> {
+        eprintln!(
+            "[voice] {MODEL} session={} +{}ms sideband lost; rejoining",
+            self.who.session,
+            self.opened.elapsed().as_millis()
+        );
         self.emit(RealtimeEvent::Reconnecting).await?;
         let mut wait = REJOIN_WAIT;
         for _ in 0..REJOINS {

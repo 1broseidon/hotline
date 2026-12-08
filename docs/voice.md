@@ -1582,7 +1582,15 @@ answered result, go in on the `speakable` channel, which the model says in
 its own words rather than verbatim. Each reply logs how its speech reached
 the desk (`[voice] GPT-Live reply audio:` its length, chunk sizes, and how
 late its latest chunk came against the window's 80 ms start), so a gap in
-the speech can be told from an artefact of playback (task-592).
+the speech can be told from an artefact of playback (task-592). Creating
+the call logs the instructions' length in bytes and the HTTP status
+(`[voice] gpt-live-1-codex session=… call create:`), and each sideband
+event received, sent or held for `session.started` logs one line in the
+socket providers' style (`… +<ms>ms received event=<type>`): the type, and
+only sizes, roles, channels or an error's code besides, never words,
+instructions, ids or credentials. Speech chunks are left to the per-reply
+line. A session event says how many bytes of instructions the server
+echoes against those sent, or that it echoes none.
 The sign-in cannot use `responses` delegation: the service refuses its
 validation connection with HTTP 401. Its instructions go in once, when the
 call is created: the session refuses `session.update` of them

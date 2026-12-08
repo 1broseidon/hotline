@@ -38,11 +38,26 @@ pub(super) struct Front {
     /// Absent while the provider is connecting.
     input: Option<RealtimeInput>,
     mic_rate: u32,
+    /// The rate the front's model hears at ([`Realtime::input_rate`]).
+    heard_rate: u32,
     mic_seq: Option<u32>,
     out_seq: u32,
     interrupted: bool,
     pub(super) responding: bool,
+    /// The desk's fixed notices for the front to say, taken by the loop
+    /// that carries the front ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedSender<Notice>>,
 }
+
+/// A fixed notice for the front to say, and where to answer whether it was
+/// handed to the voice.
+type Notice = (String, tokio::sync::oneshot::Sender<Result<(), String>>);
+
+/// How long a notice waits for the front to take it before it is pushed.
+const NOTICE_WAIT: Duration = Duration::from_secs(10);
+
+/// What the front says once a lost connection is back.
+const BACK_ON_THE_CALL: &str = "We're back on the same call.";
 
 impl Front {
     pub(super) fn new(asked_rate: Option<u32>) -> Self {
@@ -51,10 +66,12 @@ impl Front {
             mic_rate: asked_rate
                 .filter(|rate| MIC_RATES.contains(rate))
                 .unwrap_or(FRONT_RATE),
+            heard_rate: FRONT_RATE,
             mic_seq: None,
             out_seq: 0,
             interrupted: false,
             responding: false,
+            notices: None,
         }
     }
 
@@ -63,6 +80,16 @@ impl Front {
             input_rate: self.mic_rate,
             output_rate: FRONT_RATE,
         }
+    }
+}
+
+/// The person's microphone audio at the rate the front's model hears: as it
+/// came when the two match, else resampled.
+fn to_front(pcm: Vec<u8>, mic_rate: u32, heard_rate: u32) -> Vec<u8> {
+    if mic_rate == heard_rate {
+        pcm
+    } else {
+        resample(&pcm, mic_rate, heard_rate)
     }
 }
 
@@ -99,15 +126,29 @@ impl Calls {
         }
     }
 
-    /// A fixed notice still uses the selected live voice while it is available.
+    /// A fixed notice still uses the selected live voice while it is
+    /// available. It goes through the loop that carries the front, as a
+    /// result does, so it uses up the person's words there
+    /// ([`front::Front::gives`]); one the front does not take is an error,
+    /// and pushed.
     pub(super) async fn front_notice(&self, id: &str, text: &str) -> Result<(), String> {
-        let input = self.change(id, |call| {
-            Ok(call.front.as_ref().and_then(|front| front.input.clone()))
+        let notices = self.change(id, |call| {
+            Ok(call
+                .front
+                .as_ref()
+                .filter(|front| front.input.is_some())
+                .and_then(|front| front.notices.clone()))
         })?;
-        if let Some(input) = input {
-            input.say(text).await.map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        let Some(notices) = notices else {
+            return Ok(());
+        };
+        let gone = || "The live voice is no longer on the call.".to_string();
+        let (said, taken) = tokio::sync::oneshot::channel();
+        notices.send((text.into(), said)).map_err(|_| gone())?;
+        tokio::time::timeout(NOTICE_WAIT, taken)
+            .await
+            .map_err(|_| "The live voice did not take the notice.".to_string())?
+            .map_err(|_| gone())?
     }
 
     /// Whether the login or key a front was opened with is still connected.
@@ -218,7 +259,7 @@ impl Calls {
         if bytes.is_empty() || bytes.len() > CHUNK_LIMIT || bytes.len() % 2 != 0 {
             return Err("Send at most 32 KiB of PCM16 per chunk.".into());
         }
-        let (input, rate) = self.change(id, |call| {
+        let (input, mic_rate, heard_rate) = self.change(id, |call| {
             if call.state == VoiceState::Held {
                 return Err("Resume the call before speaking.".into());
             }
@@ -231,13 +272,9 @@ impl Calls {
                 .input
                 .clone()
                 .ok_or("The front is still connecting.")?;
-            Ok((input, front.mic_rate))
+            Ok((input, front.mic_rate, front.heard_rate))
         })?;
-        let pcm = if rate == FRONT_RATE {
-            bytes
-        } else {
-            resample(&bytes, rate, FRONT_RATE)
-        };
+        let pcm = to_front(bytes, mic_rate, heard_rate);
         input
             .try_push_audio(pcm)
             .map_err(|_| "The front is behind. Drop this audio and send the next.".to_string())
@@ -331,6 +368,9 @@ impl Calls {
                 Some(FrontProvider::OpenAi) => {
                     "The realtime voice needs an OpenAI API key in Settings."
                 }
+                Some(FrontProvider::Gemini) => {
+                    "The realtime voice needs a Google API key in Settings."
+                }
                 _ => "The realtime voice needs an xAI sign-in or API key in Settings.",
             }
             .to_string()
@@ -423,10 +463,17 @@ impl Calls {
                     parameters: tool.parameters,
                 })
                 .collect(),
-            input_rate: FRONT_RATE,
+            input_rate: realtime.input_rate(),
             output_rate: FRONT_RATE,
         };
         let mut bridge = bridge.with_desk_tools(desk_tools);
+        let (notices, notices_out) = mpsc::unbounded_channel();
+        let _ = self.change(&id, |call| {
+            if let Some(front) = &mut call.front {
+                front.notices = Some(notices);
+            }
+            Ok(())
+        });
         let opened = tokio::select! {
             () = cancel.cancelled() => return,
             opened = realtime.open(config.clone()) => opened,
@@ -441,6 +488,7 @@ impl Calls {
         };
         let mut kept = Kept {
             base: instructions,
+            notices: Some(notices_out),
             tools: config.tools.iter().map(|tool| tool.name.clone()).collect(),
             ..Kept::default()
         };
@@ -559,12 +607,16 @@ impl Calls {
             heard,
             replies,
             tools,
+            notices,
         } = kept;
         let RealtimeSession { input, mut events } = session;
         let connected = self.change(id, |call| {
             call.front
                 .as_mut()
-                .map(|front| front.input = Some(input.clone()))
+                .map(|front| {
+                    front.input = Some(input.clone());
+                    front.heard_rate = realtime.input_rate();
+                })
                 .ok_or_else(|| "No front.".to_string())
         });
         if connected.is_err() {
@@ -579,7 +631,10 @@ impl Calls {
             })
             .unwrap_or(false);
         if recovered {
-            let _ = input.say("We're back on the same call.").await;
+            // The reply under way, if any, ended with the old connection.
+            bridge.reply_ended();
+            bridge.gives(BACK_ON_THE_CALL);
+            let _ = input.say(BACK_ON_THE_CALL).await;
         }
         let mut saying = String::new();
         let mut pending_work = Vec::<(String, String, String)>::new();
@@ -645,6 +700,12 @@ impl Calls {
                     let _ = input.say(&note).await;
                     continue;
                 }
+                // The desk's fixed notices, given as any line is.
+                Some((line, said)) = next_notice(notices) => {
+                    bridge.gives(&line);
+                    let _ = said.send(input.say(&line).await.map_err(|error| error.to_string()));
+                    continue;
+                }
                 event = events.recv() => event,
             };
             let event = match event {
@@ -705,26 +766,33 @@ impl Calls {
                     }
                     self.front_speaks(id, &pcm)
                 }
-                RealtimeEvent::SpeechStarted => self.change(id, |call| {
-                    call.caller_speaking = true;
-                    if call.front.as_ref().is_some_and(|front| front.responding) {
-                        call.cut_speech(Stop::CutIn, Playback::Unreported);
-                    }
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = front.responding;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    if call.state == VoiceState::Speaking {
-                        call.state(call.resting(), None);
-                    }
-                    Ok(())
-                }),
+                RealtimeEvent::SpeechStarted => {
+                    bridge.caller_speaks();
+                    self.change(id, |call| {
+                        call.caller_speaking = true;
+                        if call.front.as_ref().is_some_and(|front| front.responding) {
+                            call.cut_speech(Stop::CutIn, Playback::Unreported);
+                        }
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = front.responding;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        if call.state == VoiceState::Speaking {
+                            call.state(call.resting(), None);
+                        }
+                        Ok(())
+                    })
+                }
                 // The detector opened and no words came: nobody said anything,
-                // and nothing is coming to wait for.
-                RealtimeEvent::Heard(text) if text.trim().is_empty() => self.change(id, |call| {
-                    call.caller_speaking = false;
-                    Ok(())
-                }),
+                // and nothing is coming to wait for. The turn asked for
+                // nothing, so the words before it start nothing either.
+                RealtimeEvent::Heard(text) if text.trim().is_empty() => {
+                    bridge.heard("");
+                    self.change(id, |call| {
+                        call.caller_speaking = false;
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Heard(text) => {
                     bridge.heard(&text);
                     let _ = self.change(id, |call| {
@@ -790,6 +858,7 @@ impl Calls {
                     })
                 }
                 RealtimeEvent::ResponseDone => {
+                    bridge.reply_ended();
                     let interrupted = self
                         .change(id, |call| {
                             call.keep_front_speech();
@@ -879,17 +948,21 @@ impl Calls {
                     eprintln!("[voice] the front refused a request: {code:?}");
                     Ok(())
                 }
-                RealtimeEvent::Reconnecting => self.change(id, |call| {
-                    call.reconnecting = true;
-                    call.caller_speaking = false;
-                    if let Some(front) = &mut call.front {
-                        front.interrupted = false;
-                        front.responding = false;
-                    }
-                    let _ = call.events.send(VoiceEvent::FrontStop {});
-                    let _ = call.events.send(call.snapshot());
-                    Ok(())
-                }),
+                RealtimeEvent::Reconnecting => {
+                    // The reply under way, if any, ends with the connection.
+                    bridge.reply_ended();
+                    self.change(id, |call| {
+                        call.reconnecting = true;
+                        call.caller_speaking = false;
+                        if let Some(front) = &mut call.front {
+                            front.interrupted = false;
+                            front.responding = false;
+                        }
+                        let _ = call.events.send(VoiceEvent::FrontStop {});
+                        let _ = call.events.send(call.snapshot());
+                        Ok(())
+                    })
+                }
                 RealtimeEvent::Renewed => {
                     eprintln!("[voice] call {id}: provider renewed or reconnected with context");
                     let recovered = self.change(id, |call| {
@@ -899,18 +972,23 @@ impl Calls {
                         Ok(recovered)
                     });
                     if matches!(recovered, Ok(true)) {
-                        let _ = input.say("We're back on the same call.").await;
+                        bridge.gives(BACK_ON_THE_CALL);
+                        let _ = input.say(BACK_ON_THE_CALL).await;
                     }
                     recovered.map(|_| ())
                 }
             };
             // Work held back for a transcript goes on once the caller is no
             // longer mid-turn, however the turn ended: words, nothing, a hold.
+            // Words release it where they are heard, above; here the turn
+            // ended without them, so it asked for nothing and the words
+            // before it are not quoted for this work.
             if !pending_work.is_empty()
                 && !self
                     .change(id, |call| Ok(call.caller_speaking))
                     .unwrap_or(false)
             {
+                bridge.heard("");
                 for (call_id, name, arguments) in pending_work.drain(..) {
                     work(bridge, &input, &call_id, &name, &arguments).await;
                 }
@@ -969,6 +1047,16 @@ struct Kept {
     replies: u32,
     /// The names of the tools the front holds, which a delegation may name.
     tools: Vec<String>,
+    /// The desk's fixed notices for the front to say ([`Calls::front_notice`]).
+    notices: Option<mpsc::UnboundedReceiver<Notice>>,
+}
+
+/// The next fixed notice for the front to say.
+async fn next_notice(notices: &mut Option<mpsc::UnboundedReceiver<Notice>>) -> Option<Notice> {
+    match notices {
+        Some(notices) => notices.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Admit or stop work and answer the provider without waiting for a model turn.
@@ -992,4 +1080,69 @@ enum FrontEnd {
     Lost,
     /// The Voice budget cannot pay for another minute: the call ends.
     Budget,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realtime::{GptLive, RealtimeSocket, live};
+    use crate::speech::Endpoint;
+
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect()
+    }
+
+    /// Grok Voice, GPT Realtime and GPT-Live hear at 24 kHz, so their
+    /// microphone audio is exactly what it was before a front had a rate of
+    /// its own: 24 kHz as it came, 16 kHz resampled to 24 kHz.
+    #[test]
+    fn a_24_khz_front_hears_the_microphone_byte_for_byte_as_before() {
+        fn no_login(
+            _: &std::path::Path,
+        ) -> futures_util::future::BoxFuture<'_, Result<live::Login, String>> {
+            Box::pin(async { Err("none".to_string()) })
+        }
+        let endpoint = |provider_id: &str| Endpoint {
+            provider_id: provider_id.into(),
+            base_url: "https://example.com/v1".into(),
+            key: Some("key".into()),
+        };
+        let fronts: [Box<dyn Realtime>; 3] = [
+            Box::new(RealtimeSocket::grok(endpoint("xai"))),
+            Box::new(RealtimeSocket::openai(endpoint("openai"))),
+            Box::new(GptLive::new("/nowhere".into(), no_login)),
+        ];
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000, -4_000, 12]);
+        let twenty_four = pcm(&[5, -5, 1_000, 2_000]);
+        for front in fronts {
+            assert_eq!(front.input_rate(), FRONT_RATE, "{}", front.id().model_id);
+            // The path the desk took before: resampled to the front's rate.
+            assert_eq!(
+                to_front(sixteen.clone(), 16_000, front.input_rate()),
+                resample(&sixteen, 16_000, FRONT_RATE)
+            );
+            assert_eq!(
+                to_front(twenty_four.clone(), FRONT_RATE, front.input_rate()),
+                twenty_four
+            );
+        }
+        assert_eq!(resample(&sixteen, 16_000, FRONT_RATE).len(), 18);
+    }
+
+    /// A front that hears at 16 kHz takes a 16 kHz microphone untouched, and
+    /// a 24 kHz one resampled down to it.
+    #[test]
+    fn a_16_khz_front_takes_a_16_khz_microphone_as_it_came() {
+        let sixteen = pcm(&[0, 3_000, 6_000, 9_000]);
+        assert_eq!(to_front(sixteen.clone(), 16_000, 16_000), sixteen);
+        let twenty_four = pcm(&[0, 300, 600, 900, 1_200, 1_500]);
+        assert_eq!(
+            to_front(twenty_four.clone(), FRONT_RATE, 16_000),
+            resample(&twenty_four, FRONT_RATE, 16_000)
+        );
+        assert_eq!(to_front(twenty_four, FRONT_RATE, 16_000).len(), 8);
+    }
 }

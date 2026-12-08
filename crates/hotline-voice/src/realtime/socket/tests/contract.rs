@@ -34,7 +34,7 @@ struct Row {
     refused: &'static [&'static str],
 }
 
-const ADAPTERS: [Row; 3] = [
+const ADAPTERS: [Row; 4] = [
     Row {
         name: "grok",
         run: |calls, commands| Box::pin(socket_row(voice, 16_000, calls, commands)),
@@ -56,6 +56,13 @@ const ADAPTERS: [Row; 3] = [
         speaks: |event| event["channel"] == "speakable",
         // "Instructions cannot be updated after initialization."
         refused: &["session.update"],
+    },
+    Row {
+        name: "gemini",
+        run: |calls, commands| Box::pin(gemini_row(calls, commands)),
+        start: |setup| &setup["systemInstruction"]["parts"][0]["text"],
+        speaks: gemini_speaks,
+        refused: &[],
     },
 ];
 
@@ -339,6 +346,122 @@ fn live_row(calls: &[Invoked], commands: &[Command]) -> Carried {
     Carried {
         events,
         start: session_settings(START, "cove"),
+        wire,
+    }
+}
+
+/// A Gemini Live message that asks the model to speak: a user turn, or a
+/// result scheduled for when the model is idle.
+fn gemini_speaks(message: &Value) -> bool {
+    message.get("clientContent").is_some()
+        || message["toolResponse"]["functionResponses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|response| response["scheduling"] == "WHEN_IDLE")
+}
+
+/// Gemini Live: its fixture says the caller's words, then makes each tool
+/// call as the model does, and keeps what each command sent, up to a
+/// marker after it, answering each ask to speak with a short reply.
+async fn gemini_row(calls: Vec<Invoked>, commands: Vec<Command>) -> Carried {
+    let (listener, url) = listen().await;
+    let given = commands.len();
+    let sent = calls.clone();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = accept(&listener).await;
+        let start = receive(&mut socket).await["setup"].clone();
+        send(&mut socket, json!({"setupComplete": {}})).await;
+        send(
+            &mut socket,
+            json!({"serverContent": {"inputTranscription": {"text": "CONTRACT_HEARD"}}}),
+        )
+        .await;
+        for (at, (name, arguments)) in sent.iter().enumerate() {
+            send(
+                &mut socket,
+                json!({"toolCall": {"functionCalls": [
+                    {"id": format!("c{at}"), "name": name, "args": arguments},
+                ]}}),
+            )
+            .await;
+        }
+        send(
+            &mut socket,
+            json!({"serverContent": {"turnComplete": true}}),
+        )
+        .await;
+        let mut wire = Vec::new();
+        for at in 0..given {
+            let mark = format!("CONTRACT_MARK {at}");
+            let mut events = Vec::new();
+            loop {
+                let event = receive(&mut socket).await;
+                if event["contextUpdate"]["systemInstruction"]["parts"][0]["text"] == mark {
+                    break;
+                }
+                if gemini_speaks(&event) {
+                    send(
+                        &mut socket,
+                        json!({"serverContent": {"outputTranscription": {"text": "Done."}}}),
+                    )
+                    .await;
+                    send(
+                        &mut socket,
+                        json!({"serverContent": {"turnComplete": true}}),
+                    )
+                    .await;
+                }
+                events.push(event);
+            }
+            wire.push(events);
+        }
+        closed(&mut socket).await;
+        (start, wire)
+    });
+    let mut config = config();
+    config.instructions = START.into();
+    let mut session = crate::realtime::GeminiLive::new(Endpoint {
+        provider_id: "google".into(),
+        base_url: url,
+        key: Some("test-key".into()),
+    })
+    .open(config)
+    .await
+    .unwrap();
+    // The calls follow the caller's words they answer.
+    let mut events = Vec::new();
+    while events.len() < calls.len() {
+        match next(&mut session).await {
+            event @ RealtimeEvent::ToolCall { .. } => events.push(event),
+            RealtimeEvent::Heard(words) => {
+                assert_eq!((words, events.len()), ("CONTRACT_HEARD".into(), 0));
+            }
+            _ => {}
+        }
+    }
+    for (at, command) in commands.into_iter().enumerate() {
+        // A text turn is answered too, and the next marker waits for that reply.
+        let spoken = matches!(
+            command,
+            Command::Say(_) | Command::Text(_) | Command::ToolResult { reply: true, .. }
+        );
+        give(&session.input, command).await;
+        while spoken && next(&mut session).await != RealtimeEvent::ResponseDone {}
+        session
+            .input
+            .instructions(&format!("CONTRACT_MARK {at}"))
+            .await
+            .unwrap();
+    }
+    session.close().await;
+    let (start, wire) = timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    Carried {
+        events,
+        start,
         wire,
     }
 }

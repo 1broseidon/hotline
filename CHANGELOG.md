@@ -31,6 +31,14 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   than the column (a file's name, a path) wraps instead of running past the
   edge. A CSV or TSV file's table scrolls the same way. Tables in a
   teammate's message are unchanged.
+### Added
+
+- Gemini Live (`gemini-4-live`) as a call model, on a Google API key: pick
+  it under Settings › Voice › Calls › Model once a Google key is connected,
+  in any of Gemini's 30 voices. It is charged at $0.12 a minute against the
+  Voice budget. Calls on a free-tier key are used by Google to improve its
+  products, and Settings says so under the model (docs/voice.md).
+
 ### Changed
 
 - A live call is a layer on the teammate's main conversation. A live voice reads

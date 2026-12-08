@@ -537,12 +537,12 @@ options: Array<CapabilityProvider>, };
 export type CapabilityLiveModel = { 
 /**
  * Which live model, as `voice.front.provider` names it: `grok`,
- * `gpt-live` or `openai`.
+ * `gpt-live`, `openai` or `gemini`.
  */
 front: string, 
 /**
  * The login or key it runs on, as `voice.front.credential` names it:
- * `xai-subscription`, `xai`, `openai-codex` or `openai`.
+ * `xai-subscription`, `xai`, `openai-codex`, `openai` or `google`.
  */
 credential: string, modelId: string, 
 /**
@@ -4398,7 +4398,7 @@ outputRate: number, };
 
 /**
  * A voice front as the desk would open it: which one (`grok`, `openai`,
- * `gpt-live`), its model, the voice calls speak in when a teammate has none
+ * `gpt-live`, `gemini`), its model, the voice calls speak in when a teammate has none
  * of its own, and every voice it speaks in.
  */
 export type VoiceFrontModel = { providerId: string, modelId: string, voice: string, voices: Array<string>, };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CapabilityLiveModel } from "../src/generated/contract";
-import { CALL_WORDS, OFF, TURN_BY_TURN, callKind, callModelChoices, callModelId, callModelPick, callRows, frontOf, frontPatch } from "../src/useFor";
+import { CALL_WORDS, OFF, TURN_BY_TURN, callKind, callModelChoices, callModelId, callModelPick, callRows, frontOf, frontPatch, liveName, liveNote } from "../src/useFor";
 
 describe("the call model setting", () => {
 	test("is Grok Voice until another live model or Turn by turn is picked", () => {
@@ -11,6 +11,30 @@ describe("the call model setting", () => {
 		expect(frontOf({ front: { provider: "gemini-live" } }).provider).toBe(TURN_BY_TURN);
 		expect(frontOf({ front: { provider: "gpt-live", credential: "openai-codex", voices: { "gpt-live": "maple" } } })).toEqual({ provider: "gpt-live", credential: "openai-codex", voices: { "gpt-live": "maple" } });
 		expect(frontOf({ front: { provider: "openai", credential: "openai", voices: { openai: "cedar" } } })).toEqual({ provider: "openai", credential: "openai", voices: { openai: "cedar" } });
+		expect(frontOf({ front: { provider: "gemini", credential: "google", voices: { gemini: "Kore" } } })).toEqual({ provider: "gemini", credential: "google", voices: { gemini: "Kore" } });
+	});
+
+	test("Gemini Live is named, and its Model row says free keys train Google", () => {
+		expect(liveName("gemini")).toBe("Gemini Live");
+		expect(liveNote("gemini")).toBe("Free keys train Google");
+		expect(liveNote("grok")).toBeUndefined();
+	});
+
+	test("a provider named after an object's own keys is no live model", () => {
+		for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+			expect(frontOf({ front: { provider: name } }).provider).toBe(TURN_BY_TURN);
+			expect(liveName(name)).toBe(name);
+			expect(liveNote(name)).toBeUndefined();
+		}
+	});
+
+	test("a live model the desk lists is kept even when this window has no name for it", () => {
+		const newer: CapabilityLiveModel = { front: "newer-live", credential: "newer", modelId: "m", name: "Newer Live", providerName: "Newer", voices: ["a"] };
+		const voice = { front: { provider: "newer-live", credential: "newer", voices: {} } };
+		expect(frontOf(voice).provider).toBe(TURN_BY_TURN);
+		expect(frontOf(voice, [newer])).toEqual({ provider: "newer-live", credential: "newer", voices: {} });
+		expect(callKind(frontOf(voice, [newer]))).toBe("live");
+		expect(callModelId([newer], frontOf(voice, [newer]))).toBe(callModelChoices([newer], frontOf(voice, [newer]))[0]?.id ?? "");
 	});
 
 	test("a saved Legacy choice reads as Turn by turn, keeping its transcription, speech and voices", () => {

@@ -46,9 +46,11 @@
 //! with tools and delegating: a new provider passes that test.
 
 mod diagnostics;
+pub mod gemini;
 pub mod live;
 pub mod socket;
 
+pub use gemini::GeminiLive;
 pub use live::GptLive;
 pub use socket::RealtimeSocket;
 
@@ -283,6 +285,12 @@ pub trait Realtime: Send + Sync {
     /// as the front's work tool.
     fn delegates(&self) -> bool {
         false
+    }
+    /// The rate the model hears at: the desk opens the session at it and
+    /// resamples the person's microphone to it, so a model that hears at
+    /// 16 kHz takes a 16 kHz microphone as it came, not resampled up and down.
+    fn input_rate(&self) -> u32 {
+        24_000
     }
     /// Connects and applies `config`. Fails, without a session, when the
     /// provider is unreachable, refuses the login or rejects the config.

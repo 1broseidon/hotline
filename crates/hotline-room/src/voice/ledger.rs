@@ -590,6 +590,14 @@ const FRONT_PER_MINUTE_USD: &[(&str, f64)] = &[
     // gpt-realtime-2.1 bills tokens: about $0.02 a minute heard and $0.08
     // spoken, with the microphone open the whole call. Charged high.
     ("openai", 0.10),
+    // Gemini Live (https://aistudio.google.com/docs/pricing, paid tier):
+    // audio heard $3.00 and spoken $12.00 a million tokens, about $0.005 and
+    // $0.018 a minute, and every turn bills the whole retained context again
+    // at the audio rate. The desk caps that at 16,000 tokens (8,000 kept), so
+    // at three turns a minute about 12,000 tokens are re-billed each turn:
+    // about $0.11 a minute once the window is full, less before. Charged
+    // there. A free-tier key is billed nothing.
+    ("google", 0.12),
     ("xai-subscription", 0.0),
     ("openai-codex", 0.0),
     ("local", 0.0),
@@ -633,6 +641,11 @@ mod tests {
         assert_eq!(super::stt_cost("xai"), "$0.0017 a minute");
         assert_eq!(super::tts_cost("google"), "$0.03 per 1,000 characters");
         assert_eq!(super::tts_cost("groq"), "$0.022 per 1,000 characters");
+    }
+
+    #[test]
+    fn a_gemini_live_minute_is_charged_at_its_own_rate() {
+        assert!((super::front_usd("google", 60.0) - 0.12).abs() < 1e-9);
     }
 
     #[test]

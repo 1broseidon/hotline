@@ -322,14 +322,8 @@ pub struct Front {
     /// What the person said last, as heard: their latest turn, or every turn
     /// of a dictation that ran over several. Work handed over quotes it.
     heard: Option<String>,
-    /// Whether `heard` is new: the person has spoken since the front was
-    /// last given a line to say (a result, a card) and since a card took
-    /// their words as its answer. Work starts, and a stop stops, only on
-    /// fresh words, so a line the front was handed, or text a lookup
-    /// brought back, cannot start work in the person's name with nobody
-    /// talking. A hand-off does not use it up: one request may start two
-    /// pieces of work.
-    fresh: bool,
+    /// Whether `heard` may still start work ([`Words`]).
+    words: Words,
     /// The person's turn this work is for, when the call numbers its turns
     /// itself (the local front on Turn by turn), rather than the front.
     turn: Option<u32>,
@@ -350,7 +344,7 @@ impl Front {
             desk_tools: None,
             dictation_open: false,
             heard: None,
-            fresh: false,
+            words: Words::default(),
             turn: None,
         })
     }
@@ -368,27 +362,31 @@ impl Front {
 
     /// Provider turn boundaries are not sentence boundaries. Only caller words
     /// can close an unfinished dictation, never the front's invented completion.
+    /// The person's turn ended with `text`. A turn with no words asked for
+    /// nothing: the words before it no longer start work, unless a
+    /// dictation is open, which a pause does not end.
     pub(crate) fn heard(&mut self, text: &str) {
         self.heard = heard_so_far(self.heard.take(), text, self.dictation_open);
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
         if !text.trim().is_empty() {
-            self.fresh = true;
+            self.words.heard(now());
+        } else if !self.dictation_open {
+            self.words.used();
         }
     }
 
     /// A card took the person's last words as its answer: they asked for
     /// nothing else.
     pub(crate) fn words_answered_a_card(&mut self) {
-        self.fresh = false;
+        self.words.used();
     }
 
-    /// The person's words since the last line the front was given, if any:
-    /// what work may start on.
+    /// The person's words, while they may still start work ([`Words`]).
     fn fresh_words(&self) -> Option<&str> {
         self.heard
             .as_deref()
             .map(str::trim)
-            .filter(|heard| self.fresh && !heard.is_empty())
+            .filter(|heard| self.words.fresh(now()) && !heard.is_empty())
     }
 
     /// Work from now on is for the person's turn `seq`, as the call numbered
@@ -555,21 +553,141 @@ impl Front {
             })
     }
 
-    /// The front is handed `line` to say, a result or a card: it is kept
-    /// for the echo check, and the person's words before it are no longer
-    /// fresh, so the front cannot answer the line by starting work.
+    /// The front is handed `line` to say, a result, a card or one of the
+    /// desk's fixed lines: it is kept for the echo check, and it uses up the
+    /// person's words before it, at once or as the reply under way ends
+    /// ([`Words`]), so the front cannot answer the line by starting work.
     pub(crate) fn gives(&mut self, line: &str) {
         if self.notes.len() == NOTES_KEPT {
             self.notes.pop_front();
         }
         self.notes.push_back(line.trim().to_string());
+        self.words.given(now());
+    }
+
+    /// The person began a turn: a reply that ends from now on may be the
+    /// reply to their words ([`Words`]).
+    pub(crate) fn caller_speaks(&mut self) {
+        self.words.speaking();
+    }
+
+    /// A reply of the voice's ended, whole or cut, or with its connection:
+    /// a line given before it uses the person's words up now ([`Words`]).
+    pub(crate) fn reply_ended(&mut self) {
+        self.words.reply_ended();
+    }
+}
+
+/// The clock freshness is read on: the runtime's, so a test moves it
+/// without waiting.
+fn now() -> tokio::time::Instant {
+    tokio::time::Instant::now()
+}
+
+/// How long the person's words may start work after they were heard, with
+/// nothing else said: past it the front asks them again.
+pub(crate) const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long the reply to the person's words may still act on them once a
+/// line was given to the voice during it.
+pub(crate) const REPLY_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether the person's last words may still start work, or stop it: the
+/// one rule for every front (Shield slice 2, H1 and N1; Gemini review, G1
+/// and G2). Work starts, and a stop stops, only on words that are:
+///
+/// - **of the latest turn**: a turn with no words (a noise, a transcript
+///   that never came) asked for nothing, and the words before it are not
+///   quoted for what the front does next; a pause inside an open dictation
+///   is not such a turn ([`Front::heard`]);
+/// - **recent**: heard at most [`FRESH_FOR`] ago;
+/// - **not used up**: a card that took them as its answer uses them up, and
+///   so does a line given to the voice to say (a result, a card, one of the
+///   desk's fixed lines), so the voice cannot answer a line it was handed,
+///   or text a lookup brought back, by starting work in the person's name
+///   with nobody talking.
+///
+/// When a given line uses the words up: a line given while the reply to
+/// the words is under way (heard, and no reply has ended since) uses them up
+/// as that reply ends, so the reply may still hand over what the person
+/// asked; a line given at any other time uses them up at once. Either way
+/// the line stays owed: words heard after it are used up by the next reply
+/// to end, since that reply or the one after it says the line, and a
+/// provider may hold the line until the person's turn is over (Gemini
+/// does). Words never outlast an owed line by more than [`REPLY_WINDOW`]
+/// past the later of the line and the words, whether or not a reply ends.
+/// A reply that ended before the person's words were heard (a transcript
+/// that came after the reply) was not the reply to them: a line given then
+/// uses them up at once.
+///
+/// A hand-off does not use them up: one request may start two pieces of
+/// work.
+#[derive(Debug, Default)]
+pub(crate) struct Words {
+    /// When the person's latest words were heard.
+    at: Option<tokio::time::Instant>,
+    /// Not used up.
+    fresh: bool,
+    /// The reply to the words is under way: heard, and no reply has ended
+    /// since.
+    replying: bool,
+    /// A reply ended since the person began their latest turn.
+    replied: bool,
+    /// A line was given and no reply has ended since: when the first was.
+    owed: Option<tokio::time::Instant>,
+}
+
+impl Words {
+    /// The person began a turn.
+    pub(crate) fn speaking(&mut self) {
+        self.replied = false;
+    }
+
+    /// The person said something.
+    pub(crate) fn heard(&mut self, now: tokio::time::Instant) {
+        self.at = Some(now);
+        self.fresh = true;
+        self.replying = !self.replied;
+    }
+
+    /// A wordless turn or a card's answer used the words up.
+    pub(crate) fn used(&mut self) {
         self.fresh = false;
+    }
+
+    /// A line was given to the voice to say.
+    pub(crate) fn given(&mut self, now: tokio::time::Instant) {
+        self.owed.get_or_insert(now);
+        let in_reply = self.replying && self.at.is_some_and(|at| now < at + REPLY_WINDOW);
+        if !in_reply {
+            self.fresh = false;
+        }
+    }
+
+    /// A reply of the voice's ended, whole or cut, or with the connection.
+    pub(crate) fn reply_ended(&mut self) {
+        self.replied = true;
+        self.replying = false;
+        if self.owed.take().is_some() {
+            self.fresh = false;
+        }
+    }
+
+    /// Whether the words may start work at `now`.
+    pub(crate) fn fresh(&self, now: tokio::time::Instant) -> bool {
+        let Some(at) = self.at.filter(|_| self.fresh) else {
+            return false;
+        };
+        now.saturating_duration_since(at) <= FRESH_FOR
+            && self
+                .owed
+                .is_none_or(|given| now < given.max(at) + REPLY_WINDOW)
     }
 }
 
 /// What the front is told when it hands work over with no fresh words from
-/// the person behind it ([`Front::fresh`]).
-const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything since the last result. Ask them what they want, and wait for their answer.";
+/// the person behind it ([`Words`]).
+const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything just now. Ask them what they want, and wait for their answer.";
 
 /// What the front is told when it calls `stop` without the person's own
 /// stop words since the last line it was given ([`asks_to_stop`]).
@@ -587,7 +705,7 @@ pub(crate) fn asks_to_stop(heard: &str) -> bool {
 }
 
 /// Why work refused for want of fresh words did not start.
-const NOT_ASKED: &str = "the person has not asked for anything since the last result.";
+const NOT_ASKED: &str = "the person has not asked for anything just now.";
 
 /// The head of the part of a brief the voice inferred.
 pub const READING: &str = "Read from the chat by the call's voice, not said by the person:";
@@ -988,6 +1106,88 @@ mod tests {
             "Redo that."
         );
         assert_eq!(briefed("Fix the build."), "Fix the build.");
+    }
+
+    /// N1: words start work while nothing used them up and for at most
+    /// [`FRESH_FOR`] after they were heard; new words start the clock again.
+    #[test]
+    fn words_start_work_while_new_and_for_two_minutes() {
+        let start = tokio::time::Instant::now();
+        let mut words = Words::default();
+        assert!(!words.fresh(start), "nothing heard yet");
+        words.heard(start);
+        assert!(words.fresh(start + FRESH_FOR));
+        assert!(!words.fresh(start + FRESH_FOR + std::time::Duration::from_millis(1)));
+        words.heard(start + FRESH_FOR);
+        assert!(words.fresh(start + FRESH_FOR * 2));
+        words.used();
+        assert!(!words.fresh(start + FRESH_FOR), "used up");
+    }
+
+    /// H1's accepted rule and G2 (Shield): a line given while the reply to
+    /// the person's words is under way uses them up as that reply ends, at
+    /// most [`REPLY_WINDOW`] on; given at any other time, at once; and it
+    /// stays owed across words heard after it, which the next reply to end
+    /// uses up.
+    #[test]
+    fn a_given_line_uses_the_words_up_at_once_or_as_the_reply_to_them_ends() {
+        let start = tokio::time::Instant::now();
+        let at = |seconds: u64| start + std::time::Duration::from_secs(seconds);
+        let heard = || {
+            let mut words = Words::default();
+            words.speaking();
+            words.heard(start);
+            words
+        };
+
+        // Given mid-reply: the reply may still hand over; once it ends, no.
+        let mut words = heard();
+        words.given(at(1));
+        assert!(words.fresh(at(2)));
+        words.reply_ended();
+        assert!(!words.fresh(at(2)));
+
+        // Given after the reply ended, with nobody speaking: at once.
+        let mut words = heard();
+        words.reply_ended();
+        assert!(words.fresh(at(1)), "no line given yet");
+        words.given(at(2));
+        assert!(!words.fresh(at(2)));
+
+        // A reply that runs on does not keep them past the window.
+        let mut words = heard();
+        words.given(at(1));
+        assert!(words.fresh(at(15)));
+        assert!(!words.fresh(at(16)));
+        // And a line given once the window has passed uses them up at once.
+        let mut words = heard();
+        words.given(at(15));
+        assert!(!words.fresh(at(15)));
+
+        // Gemini's order: the line is given while the person talks, their
+        // words come after it, and the reply to the words ends before the
+        // voice says the line. The reply to the line finds them used up.
+        let mut words = heard();
+        words.reply_ended();
+        words.speaking();
+        words.given(at(1));
+        assert!(!words.fresh(at(1)));
+        words.heard(at(2));
+        assert!(words.fresh(at(3)), "the person's own new words");
+        words.reply_ended();
+        assert!(!words.fresh(at(3)), "the owed line uses them up");
+        words.given(at(4));
+        words.reply_ended();
+        assert!(!words.fresh(at(5)));
+
+        // A transcript that came after the reply ended: that reply was not
+        // under way for these words, so a line uses them up at once.
+        let mut words = Words::default();
+        words.speaking();
+        words.reply_ended();
+        words.heard(start);
+        words.given(at(1));
+        assert!(!words.fresh(at(1)));
     }
 
     /// A dictation that runs over several turns is quoted whole; a new

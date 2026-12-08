@@ -663,6 +663,46 @@ mod tests {
         );
     }
 
+    /// A helper a call started reports to the main chat, so when its park
+    /// ends what it still ran, the main chat says so in one line as well; a
+    /// thread the person opened at the desk says it in the thread alone.
+    #[tokio::test]
+    async fn a_parked_helper_a_call_started_tells_the_main_chat_what_ended() {
+        for from_call in [false, true] {
+            let log = scratch(&format!("sweep-helpers-home-{from_call}"));
+            enrol(&log, &persona("ada"));
+            let room = room_on(log, quiet_agents());
+            let summary = room.start_side("ada", "Look at the winch").await.unwrap();
+            let side = ThreadId::side(&summary.side_id);
+            idle(&room, &side).await;
+            let live = room.sides.get(&side.key).unwrap();
+            live.from_call
+                .store(from_call, std::sync::atomic::Ordering::SeqCst);
+            live.helpers_running(vec!["npm run dev".into()]);
+            let since = live.last_used();
+            let mut looked_again = HashMap::new();
+            room.sweep(since + SIDE_IDLE_MS + 60_000, &mut looked_again)
+                .await;
+            assert!(room.sides.get(&side.key).is_none(), "parked");
+            let home: Vec<String> = stored(&room, StreamId::Tape("ada".into()))
+                .into_iter()
+                .filter(|event| event["kind"] == "notice")
+                .filter_map(|event| event["text"].as_str().map(str::to_string))
+                .filter(|text| text.starts_with("Parked"))
+                .collect();
+            if from_call {
+                assert_eq!(
+                    home,
+                    [
+                        "Parked the helper \"Look at the winch\" after 3 hours with no turn. That ended: npm run dev."
+                    ]
+                );
+            } else {
+                assert!(home.is_empty(), "{home:?}");
+            }
+        }
+    }
+
     /// A side whose background work settled before its idle parks as any
     /// idle one does, with no notice.
     #[tokio::test]

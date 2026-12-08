@@ -394,12 +394,39 @@ and harness sandbox, nothing more), `stop` and `check_work`. The front has no
 direct posting or raw MCP tools. What bounds a front that has been talked
 into something by text it read:
 
-- **Fresh words.** `tell_teammate` and `start_helper` start work only when
-  the person has said something since the last line the front was given to
-  say (a result, a card, a notice). Words that answered a card do not count.
+- **Fresh words.** `tell_teammate` and `start_helper` start work, and `stop`
+  stops it, only on the person's fresh words. This is one rule for every
+  front, written once in `hotline-voice`'s `front.rs` (`Words`). Words are
+  fresh when they are:
+  - *of the person's latest turn*: a turn with no words (noise, a failed
+    transcript, or on Gemini Live a turn whose words did not come within
+    1.5 s) asked for nothing, so the words before it start nothing, unless a
+    dictation is still open; work held for that turn's transcript is
+    refused when the turn ends without one;
+  - *recent*: heard at most 120 s ago (`FRESH_FOR`);
+  - *not used up*: a card that took them as its answer uses them up, and
+    so does any line given to the voice to say (a result, a card, the
+    desk's fixed lines such as "We're back on the same call." and a
+    notice).
+
+  A line given while the reply to the person's words is under way (they
+  were heard and no reply has ended since) uses them up when that reply
+  ends, so that reply can still hand over what the person asked. A line
+  given at any other time uses them up at once. Either way the line stays
+  owed across words heard after it: the next reply to end uses those up
+  too, since that reply or the next one says the line. This covers Gemini
+  Live, which holds a line until the person has finished talking. Words
+  never outlast an owed line by more than 15 s (`REPLY_WINDOW`) past the
+  later of the line and the words. A reply that ended before the words were
+  heard (a late transcript) was not the reply to them, so a line given then
+  uses them up at once. A lost connection ends the reply under way.
   A refusal writes nothing and leaves the exchange brakes as they were; only
   admitted work counts as the person having spoken. One utterance may start
-  several pieces of work.
+  several pieces of work. Residuals: a lookup's result, or a line given
+  during the reply to the person's words, reaches that reply with the words
+  still fresh, for at most 15 s; the fenced, clipped reading bounds what it
+  can add. On GPT-Live, whether a reply under way can act on a quiet context
+  append is not known.
 - **Quoted brief.** The brief quotes the person's words. The front's own
   reading of them follows, scrubbed, clipped to 600 characters and fenced as
   `hotline_call_reading`, under a rule (in the call instruction and every
@@ -414,6 +441,18 @@ into something by text it read:
   quiet and queued for the call. If the voice is reconnecting when it is
   posted, or the call ends or holds before the whole result is said, the post
   is made loud and pushed as any other post. A result never goes unseen.
+  On a front, "said" means handed whole to the call's voice, not heard: the
+  desk counts the result said once the provider has the whole line, before
+  it has spoken it, and Gemini Live may still be holding it for a quiet
+  moment. A hang-up in those seconds leaves the post quiet in the main chat,
+  with no push. No provider reports which reply spoke which line, so the
+  desk cannot wait for that reply's end instead.
+- **Gemini Live's connection.** The key goes in a header over `wss` only;
+  a plain `ws` address is taken only by the tests' own server. A tool call
+  is delivered to the desk once per call id, across a resumed connection
+  too, and a resumed connection keeps the calls still waiting for their
+  result. A fresh session is told which calls the old one left waiting, so
+  it does not make them again.
 
 Reads are bound to the call thread and the teammate's current capability
 lease. `validate_call_thread` checks ownership and lifecycle before work or
@@ -421,8 +460,9 @@ cancellation; work refuses a held or non-live call, and hold, hang-up and
 Stop withdraw work not yet admitted. Hanging up closes the voice socket but
 leaves accepted work running; a work thread whose helpers still run is held
 past its last turn for at most the normal side idle (3 hours), then parked
-with a notice naming what that ended. The front's starting prompt is a scrubbed,
-budgeted slice of the DM and identity, never credentials. Mid-call
+with a notice naming what that ended, in the thread and, for a helper a call
+started, in one quiet line in the main chat. The front's starting prompt is
+a scrubbed, budgeted slice of the DM and identity, never credentials. Mid-call
 instruction updates add bounded scrubbed speech, interruption notices,
 running work and confirmed posts from the same call. Speech-to-speech audio
 cannot be filtered before it is heard: the identity prompt, tool framing and

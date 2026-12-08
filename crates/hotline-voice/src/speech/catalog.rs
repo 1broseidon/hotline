@@ -67,38 +67,8 @@ const OPENAI_VOICES: &[&str] = &[
 const OPENAI_CLASSIC_VOICES: &[&str] = &[
     "alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer",
 ];
-const GOOGLE_VOICES: &[&str] = &[
-    "Sulafat",
-    "Zephyr",
-    "Puck",
-    "Charon",
-    "Kore",
-    "Fenrir",
-    "Leda",
-    "Orus",
-    "Aoede",
-    "Callirrhoe",
-    "Autonoe",
-    "Enceladus",
-    "Iapetus",
-    "Umbriel",
-    "Algieba",
-    "Despina",
-    "Erinome",
-    "Algenib",
-    "Rasalgethi",
-    "Laomedeia",
-    "Achernar",
-    "Alnilam",
-    "Schedar",
-    "Gacrux",
-    "Pulcherrima",
-    "Achird",
-    "Zubenelgenubi",
-    "Vindemiatrix",
-    "Sadachbia",
-    "Sadaltager",
-];
+/// Gemini speech speaks in the voices Gemini Live does.
+const GOOGLE_VOICES: &[&str] = hotline_room::voice::settings::GEMINI_VOICES;
 const GROQ_ENGLISH_VOICES: &[&str] = &["hannah", "autumn", "diana", "austin", "daniel", "troy"];
 const GROQ_ARABIC_VOICES: &[&str] = &["abdullah", "fahad", "sultan", "noura", "lulwa", "aisha"];
 

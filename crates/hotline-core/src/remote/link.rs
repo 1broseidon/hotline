@@ -336,6 +336,9 @@ impl Remote {
                     opened = remote.open_link(&desk_id) => opened,
                 };
                 match opened {
+                    // Unlinked while this dial was opening: the channel is
+                    // dropped unused, and nothing of the link is made again.
+                    Ok(_) if cancel.is_cancelled() => return,
                     Ok(channel) => {
                         let opened = tokio::time::Instant::now();
                         session(remote.clone(), channel, desk_id.clone(), cancel.clone()).await;
@@ -531,7 +534,10 @@ async fn session<S>(
     let mut channel = channel.limited(FRAME_MAX);
     let mut throttled = false;
     let (calls, mut waiting) = mpsc::channel::<Call>(32);
-    let generation = links.opened(&desk_id, calls);
+    // A link ended while this channel was opening is not registered again.
+    let Some(generation) = links.opened_while(&desk_id, &cancel, calls) else {
+        return;
+    };
     let mut answers: HashMap<i64, oneshot::Sender<Result<Value, CallError>>> = HashMap::new();
     let mut next = 0i64;
     let mut published: Option<(Vec<LinkedTeammate>, Option<crate::contract::LinkSide>)> = None;

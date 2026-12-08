@@ -18,6 +18,12 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   and a linked desk's alike) goes from half a second up to thirty, then every
   five minutes once the desk has been away five, never giving up: one that
   comes back reconnects by itself.
+- Settings › Desks keeps a desk's "…" menu open, with Unlink and Forget to
+  press, while the desk reconnects. Its rows were keyed by place, and a desk
+  that moved to the top while it needed the person and back while it
+  connected was drawn anew each time, closing the menu under the pointer.
+  Unlinking while a dial is opening drops that dial and nothing brings the
+  link back.
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began

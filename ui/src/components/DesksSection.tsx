@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { forgetDesk } from "../native";
 import { LOCAL_DESK, useDesks, type Desk } from "../desks";
 import { answerComms, linkComms, linkDesk, linkWords, renameDesk, setBothSides, shortDeskName, takeMessages, unlinkDesk, useDeskLinks, useOwnedSides } from "../deskLinks";
@@ -106,99 +106,107 @@ export function DesksSection({ onAddDesk, scope, onBack }: { onAddDesk(): void; 
 		);
 	};
 
+	const rowsOf = (desk: Desk): ReactNode => {
+		const link = linkOf(desk);
+		const asking = confirming?.deskId === desk.id ? confirming.action : null;
+		const name = desk.kind === "local" ? ComputerWord() : (link?.name ?? desk.name);
+		if (link !== undefined && renaming === desk.id)
+			return (
+				<RenameRow
+					key={desk.id}
+					link={link}
+					busy={linking === desk.id}
+					onSave={(next) => void act(desk.id, () => renameDesk(desk.id, next))}
+					onCancel={() => setRenaming(null)}
+				/>
+			);
+		if (asking !== null)
+			return [
+				<ConfirmRow
+					key={desk.id}
+					question={asking === "forget" ? `Forget ${name}?` : `Unlink ${name}?`}
+					detail={asking === "forget" ? "Pair again to reach it" : "Ends it on both desks"}
+					act={asking === "forget" ? "Forget" : "Unlink"}
+					busy={linking === desk.id}
+					holdCancel={false}
+					onCancel={() => setConfirming(null)}
+					onAct={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
+				/>,
+				link !== undefined && messages(link),
+			];
+		const actions: MenuEntry[] = [];
+		if (desk.kind === "remote") {
+			if (local && link === undefined && desk.state === "open")
+				actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => void act(desk.id, () => linkDesk(desk.id)) });
+			if (link !== undefined) {
+				actions.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.id) });
+				actions.push({ kind: "item", id: "unlink", text: "Unlink…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "unlink" }) });
+			}
+			actions.push({ kind: "item", id: "forget", text: "Forget…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "forget" }) });
+		}
+		return unit(desk.id, link, [
+			<Row
+				key={desk.id}
+				glyph={<Glyph state={glyphOf(desk)} label={stateWords(desk)} />}
+				title={name}
+				detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(desk), link === undefined ? undefined : linkState(link)]
+					.filter(Boolean)
+					.join(" · ")}
+				tip={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
+				tone={desk.kind === "remote" && desk.state === "revoked" ? "danger" : needsYou(desk) ? "warn" : undefined}
+			>
+				{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
+			</Row>,
+			link !== undefined && messages(link),
+		]);
+	};
+
+	const elsewhereRows = (link: DeskLink): ReactNode =>
+		unit(link.deskId, link, [
+			renaming === link.deskId ? (
+				<RenameRow
+					key={link.deskId}
+					link={link}
+					busy={linking === link.deskId}
+					onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
+					onCancel={() => setRenaming(null)}
+				/>
+			) : (
+				<Row
+					key={link.deskId}
+					glyph={<Glyph state="off" label="Not in this window" />}
+					title={link.name}
+					detail={[linkState(link), "not in this window"].join(" · ")}
+					tip={[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}
+				>
+					<MoreKey
+						label={`More for ${link.name}`}
+						entries={[
+							{ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(link.deskId) },
+							{ kind: "item", id: "unlink", text: "Unlink", danger: true, disabled: linking === link.deskId, onSelect: () => void act(link.deskId, () => unlinkDesk(link.deskId)) },
+						]}
+					/>
+				</Row>
+			),
+			messages(link),
+		]);
+
 	// The desks this window keeps, and the links this computer's own desk keeps: both on this computer.
 	return (
 		<SettingsPage title="Desks" meta={meta} scope={scope?.computer} docs="server/link/" onBack={onBack}>
 			<Group title="In this window" count={desks.length + elsewhere.length}>
-				{ordered.map((desk) => {
-					const link = linkOf(desk);
-					const asking = confirming?.deskId === desk.id ? confirming.action : null;
-					const name = desk.kind === "local" ? ComputerWord() : (link?.name ?? desk.name);
-					if (link !== undefined && renaming === desk.id)
-						return (
-							<RenameRow
-								key={desk.id}
-								link={link}
-								busy={linking === desk.id}
-								onSave={(next) => void act(desk.id, () => renameDesk(desk.id, next))}
-								onCancel={() => setRenaming(null)}
-							/>
-						);
-					if (asking !== null)
-						return [
-							<ConfirmRow
-								key={desk.id}
-								question={asking === "forget" ? `Forget ${name}?` : `Unlink ${name}?`}
-								detail={asking === "forget" ? "Pair again to reach it" : "Ends it on both desks"}
-								act={asking === "forget" ? "Forget" : "Unlink"}
-								busy={linking === desk.id}
-								holdCancel={false}
-								onCancel={() => setConfirming(null)}
-								onAct={() => void act(desk.id, asking === "forget" ? () => forgetDesk(desk.id) : () => unlinkDesk(desk.id))}
-							/>,
-							link !== undefined && messages(link),
-						];
-					const actions: MenuEntry[] = [];
-					if (desk.kind === "remote") {
-						if (local && link === undefined && desk.state === "open")
-							actions.push({ kind: "item", id: "link", text: "Link teammates", onSelect: () => void act(desk.id, () => linkDesk(desk.id)) });
-						if (link !== undefined) {
-							actions.push({ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(desk.id) });
-							actions.push({ kind: "item", id: "unlink", text: "Unlink…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "unlink" }) });
-						}
-						actions.push({ kind: "item", id: "forget", text: "Forget…", danger: true, onSelect: () => setConfirming({ deskId: desk.id, action: "forget" }) });
-					}
-					return unit(desk.id, link, [
-						<Row
-							key={desk.id}
-							glyph={<Glyph state={glyphOf(desk)} label={stateWords(desk)} />}
-							title={name}
-							detail={[link?.ownName !== undefined && shortDeskName(link.ownName) !== name ? link.ownName : undefined, stateWords(desk), link === undefined ? undefined : linkState(link)]
-								.filter(Boolean)
-								.join(" · ")}
-							tip={[link?.ownName, detail(desk), link === undefined ? undefined : linkWords(link)].filter(Boolean).join(" · ")}
-							tone={desk.kind === "remote" && desk.state === "revoked" ? "danger" : needsYou(desk) ? "warn" : undefined}
-						>
-							{linking === desk.id ? <Value tone="quiet">Linking…</Value> : actions.length > 0 && <MoreKey label={`More for ${name}`} entries={actions} />}
-						</Row>,
-						link !== undefined && messages(link),
-					]);
-				})}
-				{elsewhere.map((link) =>
-					unit(link.deskId, link, [
-					renaming === link.deskId ? (
-						<RenameRow
-							key={link.deskId}
-							link={link}
-							busy={linking === link.deskId}
-							onSave={(name) => void act(link.deskId, () => renameDesk(link.deskId, name))}
-							onCancel={() => setRenaming(null)}
-						/>
-					) : (
-						<Row
-							key={link.deskId}
-							glyph={<Glyph state="off" label="Not in this window" />}
-							title={link.name}
-							detail={[linkState(link), "not in this window"].join(" · ")}
-							tip={[link.ownName, linkWords(link), "not in this window"].filter(Boolean).join(" · ")}
-						>
-							<MoreKey
-								label={`More for ${link.name}`}
-								entries={[
-									{ kind: "item", id: "rename", text: "Rename…", onSelect: () => setRenaming(link.deskId) },
-									{ kind: "item", id: "unlink", text: "Unlink", danger: true, disabled: linking === link.deskId, onSelect: () => void act(link.deskId, () => unlinkDesk(link.deskId)) },
-								]}
-							/>
-						</Row>
-					),
-					messages(link),
-					]),
-				)}
+				{/* Each desk's rows are keyed by the desk as one unit. Left unkeyed, they were keyed by
+				 * place, and a desk that moved up while it needed the person and back while it
+				 * connected was drawn anew each time: its open "…" menu shut, and the key under the
+				 * pointer was a new one, so a press on it never landed (owner, 2026-12-08). */}
+				{ordered.map((desk) => <Fragment key={desk.id}>{rowsOf(desk)}</Fragment>)}
+				{elsewhere.map((link) => <Fragment key={`link:${link.deskId}`}>{elsewhereRows(link)}</Fragment>)}
 				<AddRow label="Add desk" onAdd={onAddDesk} />
 			</Group>
 			{refusal !== null && <Refusal message={refusal} />}
 		</SettingsPage>
 	);
+
 }
 
 /** A desk out of reach or no longer paired needs the person. */

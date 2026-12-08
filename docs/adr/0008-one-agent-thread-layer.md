@@ -559,8 +559,8 @@ hang-up killed two helpers that way (task-590). The clone also could not see
 the chat the person had just been using, so "redo that" on a call missed the
 deck the teammate had delivered minutes before.
 
-**Decision.** For every live front (Grok Voice, GPT Realtime, GPT-Live, and
-Hotline Voice's local front; Gemini Live when it lands):
+**Decision.** For every live front (Grok Voice, GPT Realtime, GPT-Live,
+Gemini Live, and Hotline Voice's local front):
 
 - The front reads the main conversation live: the current chapter's newest
   20 messages, each teammate turn with the titles of the tools it used, the

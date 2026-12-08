@@ -771,7 +771,8 @@ model and the local front. An adapter translates them to its wire and nothing
 more: the contract it must keep (declare tools, deliver a call, take a result,
 take a mid-session context update, take a say-this line, report the caller's
 speech) is written in `realtime.rs`. `realtime/socket/tests/contract.rs`
-pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live), and
+pins it in one table, a row per adapter (Grok, OpenAI, GPT-Live, Gemini
+Live), and
 `tests/call_threads/call_layer.rs` runs one scripted call against a fake
 adapter that keeps only that contract, with tools and delegating. GPT-Live
 has no tools: each delegation names its tool in a `tool` field, its adapter
@@ -992,7 +993,7 @@ The desk's own calls, which name no teammate, are not threads; they stay on the
 A teammate may have its own voice (`Persona.voice`: provider, model and
 voice), picked on its card from the voices of whatever calls speak with: the
 voice front when the desk runs one (`voice.status` reports it as `front`:
-`grok`, `openai` or `gpt-live`, its model, the desk's voice for it and all its
+`grok`, `openai`, `gpt-live` or `gemini`, its model, the desk's voice for it and all its
 voices), else Turn by turn's Speech model. A direct call to that teammate
 speaks in it while calls still run on that front, or that provider and model;
 otherwise, or if the provider refuses the voice, the call uses the desk's
@@ -1496,13 +1497,14 @@ A call runs on a **live** model, which hears, talks and uses tools in one
 stream, or **Turn by turn**, where the teammate answers on its own model and
 the desk transcribes what is said and speaks the reply. `voice.front` in the
 room's settings is that choice: `{ "provider": "grok" | "openai" |
-"gpt-live", "credential": "xai" | "xai-subscription" | "openai" |
-"openai-codex", "voices": { "grok": "eve", "openai": "marin", "gpt-live":
-"cove" } }` for a live model, a voice kept per model so switching back finds
-it. Absent, or with no provider, means Grok Voice on the first
-connected xAI login or key: a live model is the default for calls to the
-desk and to a teammate. `openai` is GPT Realtime (`gpt-realtime-2.1`) on an
-OpenAI API key; a ChatGPT sign-in does not run it.
+"gpt-live" | "gemini", "credential": "xai" | "xai-subscription" | "openai" |
+"openai-codex" | "google", "voices": { "grok": "eve", "openai": "marin",
+"gpt-live": "cove", "gemini": "Sulafat" } }` for a live model, a voice kept
+per model so switching back finds it. Absent, or with no provider, means
+Grok Voice on the first connected xAI login or key: a live model is the
+default for calls to the desk and to a teammate. `openai` is GPT Realtime
+(`gpt-realtime-2.1`) on an OpenAI API key; a ChatGPT sign-in does not run
+it. `gemini` is Gemini Live (`gemini-4-live`) on a Google API key.
 
 Settings › Voice › Calls › Model has two groups. **Live** lists
 `capabilities.options.live`: the realtime models the desk can open on what
@@ -1511,8 +1513,10 @@ model on each login or key that runs it, so nothing is listed a call could
 not run on, and a provider that is not connected is never listed), each
 once per login or key with what it runs through beside it. Where models.dev
 knows a live model's kind, the classifier agrees it is realtime (a test
-checks), and realtime models the desk has no adapter for (Gemini Live) are
-not offered. A live model chosen earlier whose provider has since gone stays
+checks), and realtime models the desk has no adapter for (Gemini's older
+Live models, its translation model) are not offered. A window takes any live
+model `options.live` lists as chosen, so a desk with a model newer than the
+window still shows it picked rather than Turn by turn. A live model chosen earlier whose provider has since gone stays
 in the list as Not connected. **Turn by turn** is one entry,
 `{ "provider": "turn-by-turn" }`. Desks up to 0.43 wrote `"legacy"` for the
 same choice, and phones of that time still do, so it reads as Turn by turn,
@@ -1592,6 +1596,74 @@ a minute later. A call the server no longer knows or a failed peer asks the
 call runtime to reconnect with its transcript. A replacement that fails
 ends the live call with a persistent reason, never as Turn by turn. GPT-Live
 costs nothing against the Voice budget.
+
+`gemini` is Gemini Live (`gemini-4-live`) on a Google API key, the key the
+desk's Gemini speech uses (`hotline-voice`'s `realtime/gemini.rs`, its own
+driver: the protocol shares nothing with the other two sockets). One
+WebSocket to `generativelanguage.googleapis.com` speaks `BidiGenerateContent`
+with the key in the `x-goog-api-key` header, never in the URL. The first
+message is a `setup` holding the whole call: the standing context as the
+system instruction, the front's tools as `NON_BLOCKING` function declarations
+with `parametersJsonSchema`, the voice (Gemini's 30 prebuilt voices, the
+same list its speech offers, Sulafat first), transcription both ways, the
+context window and session resumption; nothing else is sent before
+`setupComplete`. It hears 16 kHz (`Realtime::input_rate`), so the window's
+16 kHz microphone goes up as it came, where the 24 kHz fronts take it
+resampled; it speaks 24 kHz. What the protocol leaves to the client:
+
+- A new standing context is a `contextUpdate` of the system instruction,
+  sent once the reply in progress ends, the latest winning, and not at all on
+  a connection about to be left (the next opens with it).
+- A tool result names its call by id and name. One the model should speak
+  after is scheduled `WHEN_IDLE`, one it should not `SILENT`, so no reply is
+  asked for. The two Google pages disagree on where `scheduling` goes (the
+  API reference on the response, the tools guide inside it), so both carry
+  it. A result for a call the server cancelled (`toolCallCancellation`), or
+  one asked on a connection since replaced, is not sent; a call cancelled
+  while held is never delivered.
+- A line to say (prefixed `SAY_THIS`) and a text turn are a `clientContent`
+  user turn, which cuts off a reply in progress, so each waits until the
+  model is not speaking, the caller's turn is heard and no answer is owed,
+  and goes once, one at a time.
+- The caller's words come as transcription pieces with no ordering promise
+  against the reply. They make one `Heard` per caller turn, 300 ms after the
+  last piece once the turn ended (its reply began, the reply ended, or 3 s
+  of nothing), at most 1.5 s after it ended. A tool call the model makes
+  before that turn is heard waits for it, so the core's fresh-words gate
+  sees the words first; output nobody asked for opens such a turn too, so a
+  call that comes before any transcription waits the same bounded 1.5 s.
+- `interrupted`, or a `voiceActivity` start, is the caller's barge-in:
+  `SpeechStarted` once, and the rest of the cut reply is dropped until its
+  `turnComplete`. Gemini keeps only what it sent, so the played length has no
+  wire event; it is noted in the transcript a fresh session reads.
+- After a second without microphone audio the adapter sends
+  `audioStreamEnd`, so the server flushes what it holds.
+- A connection lasts about ten minutes. A `goAway` moves the call to a new
+  connection between replies (at the latest two seconds before the time it
+  gives), resumed from the latest resumable `sessionResumptionUpdate`
+  handle; that is a `Renewed` with no `Reconnecting`. A lost connection
+  reports `Reconnecting`, resumes the same way, three tries a doubling wait
+  apart, then `Renewed`. A refused handle, or none, opens a fresh session
+  whose instructions carry the conversation so far, as the other fronts'
+  renewals do.
+
+The context window is held tight in one constant: past 16,000 tokens Gemini
+drops the oldest turns down to 8,000. Every turn bills the whole retained
+context again at the audio input rate, with no caching (the Live API best
+practices), so the window decides the cost of a long call. Gemini Live is
+charged at $0.12 a minute against the Voice budget: audio heard at $3.00 and
+spoken at $12.00 a million tokens, about $0.005 and $0.018 a minute, plus
+about 12,000 tokens re-billed at three turns a minute once the window is
+full ([pricing](https://aistudio.google.com/docs/pricing)).
+
+A Gemini key on the free tier is billed nothing, and Google's terms say what
+is sent on it is used to improve Google's products and may be read by human
+reviewers (outside the EEA, Switzerland and the UK); only a key on a project
+with Cloud Billing is on the paid terms
+([terms](https://aistudio.google.com/docs/terms)). Nothing in the API tells
+a client which tier a key is on, so Settings says "Free keys train Google"
+under Gemini Live for every key. A call speaks the person's voice and the
+teammate's context to the model, so use a paid key for anything private.
 
 A call resolves the selected front from the vault at start. The core follows
 Settings when `mode` is omitted, requires live for `mode: "front"`, and accepts

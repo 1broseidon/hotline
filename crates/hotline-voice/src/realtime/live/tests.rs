@@ -956,3 +956,438 @@ fn a_context_update_is_logged_as_each_piece_the_sideband_is_sent() {
     }
     assert_eq!(total, quiet(&events).len());
 }
+
+/// `count` Opus packets of 20 ms at 48 kHz mono, as the model's track sends
+/// them: a 440 Hz tone at `amplitude`, or silence at zero.
+fn opus_packets(count: usize, amplitude: f32) -> Vec<bytes::Bytes> {
+    let mut encoder =
+        opus::Encoder::new(OPUS_RATE, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    (0..count)
+        .map(|packet| {
+            let pcm: Vec<i16> = (0..PACKET_SAMPLES)
+                .map(|n| {
+                    let t = (packet * PACKET_SAMPLES + n) as f32 / OPUS_RATE as f32;
+                    (amplitude * (std::f32::consts::TAU * 440.0 * t).sin()) as i16
+                })
+                .collect();
+            let mut out = [0u8; 1275];
+            let size = encoder.encode(&pcm, &mut out).unwrap();
+            bytes::Bytes::copy_from_slice(&out[..size])
+        })
+        .collect()
+}
+
+fn packet(sequence: u16, payload: &bytes::Bytes, at: Instant) -> track::Rtp {
+    track::Rtp {
+        sequence,
+        payload: payload.clone(),
+        at,
+    }
+}
+
+/// The samples of the speech among `events`, in order.
+fn speech(events: &[RealtimeEvent]) -> Vec<i16> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RealtimeEvent::Audio(pcm) => Some(pcm),
+            _ => None,
+        })
+        .flat_map(|pcm| {
+            pcm.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| i16::from_le_bytes(*pair))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+const MS: Duration = Duration::from_millis(1);
+
+fn none() -> Vec<RealtimeEvent> {
+    Vec::new()
+}
+
+/// The model starts a reply on the sideband.
+fn reply_starts() -> Value {
+    json!({"type": "turn.created", "turn": {"role": "assistant"}})
+}
+
+fn reply_ends() -> Value {
+    json!({"type": "turn.done", "turn": {"role": "assistant", "transcript": "Hi."}})
+}
+
+/// The track's packets, in order, decode to 20 ms frames at 24 kHz: Opus
+/// at 48 kHz decoded straight to the call's rate, no resampler.
+#[test]
+fn the_tracks_packets_decode_in_order_to_20_ms_frames_at_24_khz() {
+    let mut track = track::Track::new().unwrap();
+    let at = Instant::now();
+    let mut samples = 0;
+    for (n, payload) in opus_packets(5, 8000.0).iter().enumerate() {
+        let frames = track.push(packet(700 + n as u16, payload, at), at);
+        assert_eq!(frames.len(), 1, "a packet in order goes on at once");
+        assert_eq!(frames[0].len(), track::FRAME_SAMPLES);
+        samples += frames[0].len();
+    }
+    assert_eq!(samples, 5 * RATE as usize / 50, "100 ms at 24 kHz");
+    let counts = track.counts();
+    assert_eq!((counts.packets, counts.lost, counts.concealed), (5, 0, 0));
+}
+
+/// A pair that came the wrong way round goes on in order, across the
+/// sequence number's wrap, and one that came twice goes on once.
+#[test]
+fn a_reordered_pair_comes_out_in_order() {
+    let mut jitter = track::Jitter::default();
+    let at = Instant::now();
+    let rtp = |sequence: u16, mark: &'static [u8], at: Instant| track::Rtp {
+        sequence,
+        payload: bytes::Bytes::from_static(mark),
+        at,
+    };
+    let mut out = Vec::new();
+    let mut drain = |jitter: &mut track::Jitter, now: Instant| {
+        while let Some(slot) = jitter.pop(now) {
+            out.push(match slot {
+                track::Slot::Packet(payload) => payload.to_vec(),
+                track::Slot::Lost => b"lost".to_vec(),
+            });
+        }
+    };
+    jitter.push(rtp(65_535, b"a", at));
+    drain(&mut jitter, at);
+    jitter.push(rtp(1, b"c", at + 20 * MS));
+    drain(&mut jitter, at + 20 * MS);
+    jitter.push(rtp(0, b"b", at + 25 * MS));
+    jitter.push(rtp(0, b"b", at + 26 * MS));
+    drain(&mut jitter, at + 26 * MS);
+    jitter.push(rtp(1, b"c", at + 27 * MS));
+    assert_eq!(out, [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+    assert_eq!(jitter.counts.duplicate, 2);
+    assert_eq!(jitter.counts.lost, 0);
+}
+
+/// A lost packet waits 40 ms for the ones behind it, then the decoder
+/// conceals it: the tone goes on through it, never a gap or a run of zeros,
+/// and the packet coming after all is counted late, not played.
+#[test]
+fn a_lost_packet_is_concealed_not_a_gap_or_zeros() {
+    let mut track = track::Track::new().unwrap();
+    let packets = opus_packets(6, 8000.0);
+    let at = Instant::now();
+    let mut pcm = Vec::new();
+    for n in 0..3 {
+        for frame in track.push(
+            packet(n, &packets[n as usize], at + u32::from(n) * 20 * MS),
+            at,
+        ) {
+            pcm.extend(frame);
+        }
+    }
+    let before = pcm.len();
+    let came = at + 80 * MS;
+    assert!(
+        track.push(packet(4, &packets[4], came), came).is_empty(),
+        "held for the missing one"
+    );
+    assert_eq!(track.deadline(), Some(came + track::REORDER_WAIT));
+    assert_eq!(track.drain(came + 39 * MS), Vec::<Vec<i16>>::new());
+    let frames = track.drain(came + track::REORDER_WAIT);
+    assert_eq!(frames.len(), 2, "the concealed frame, then the one held");
+    let concealed = &frames[0];
+    assert_eq!(concealed.len(), track::FRAME_SAMPLES);
+    let peak = concealed.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+    assert!(peak > 1000, "concealed, not zeros: peak {peak}");
+    // No click where it joins: the step across the join is a tone's step.
+    let join = (i32::from(concealed[0]) - i32::from(pcm[before - 1])).abs();
+    assert!(join < 2000, "a step of {join} into the concealed frame");
+    pcm.extend(frames.into_iter().flatten());
+    for frame in track.push(packet(5, &packets[5], came + 20 * MS), came + 20 * MS) {
+        pcm.extend(frame);
+    }
+    assert_eq!(
+        pcm.len(),
+        6 * track::FRAME_SAMPLES,
+        "no gap: 120 ms for 120 ms"
+    );
+    assert_eq!(
+        track.push(packet(3, &packets[3], came + 30 * MS), came + 30 * MS),
+        Vec::<Vec<i16>>::new()
+    );
+    let counts = track.counts();
+    assert_eq!((counts.lost, counts.concealed, counts.late), (1, 1, 1));
+}
+
+/// The track sounds between replies too: its quiet there is dropped, as the
+/// sideband's is, so the window is not streamed silence all call long; the
+/// reply's speech goes in pieces of up to 60 ms.
+#[test]
+fn quiet_track_audio_outside_a_reply_is_dropped() {
+    let at = Instant::now();
+    let mut output = Output::new(at, None);
+    let silence = opus_packets(5, 0.0);
+    let tone = opus_packets(5, 8000.0);
+    let mut events = Vec::new();
+    for (n, payload) in silence.iter().enumerate() {
+        let now = at + n as u32 * 20 * MS;
+        events.extend(output.track(FromTrack::Packet(packet(n as u16, payload, now)), now));
+        events.extend(output.tick(now + 19 * MS));
+    }
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(output.source, track::Source::Track);
+    assert_eq!(output.outside, (5, 0));
+    output.sideband(&reply_starts(), at + 100 * MS).unwrap();
+    for (n, payload) in tone.iter().enumerate() {
+        let now = at + (100 + n as u32 * 20) * MS;
+        events.extend(output.track(FromTrack::Packet(packet(5 + n as u16, payload, now)), now));
+    }
+    let pieces: Vec<usize> = events
+        .iter()
+        .filter_map(|event| match event {
+            RealtimeEvent::Audio(pcm) => Some(pcm.len() / 2),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces, [track::BATCH_SAMPLES], "60 ms out, 40 ms filling");
+    let last = at + 180 * MS;
+    assert_eq!(output.deadline(), Some(at + 160 * MS + track::BATCH_WAIT));
+    events.extend(output.tick(last + track::BATCH_WAIT));
+    assert_eq!(speech(&events).len(), 5 * track::FRAME_SAMPLES);
+}
+
+/// A track that never delivers leaves the call to the sideband's speech,
+/// held until then and played in order with what came after it; a track
+/// that starts later takes over at the end of the reply under way.
+#[test]
+fn with_no_rtp_the_sideband_speaks() {
+    let at = Instant::now();
+    let mut output = Output::new(at, None);
+    let loud = json!({"type": "output_audio.delta", "delta": pcm(&[4000, -4000])});
+    let said = json!({"type": "output_transcript.added", "item": {"text": " Hi"}});
+    assert_eq!(output.sideband(&reply_starts(), at).unwrap(), none());
+    assert!(
+        output.sideband(&loud, at + 100 * MS).unwrap().is_empty(),
+        "held for the track"
+    );
+    assert!(
+        output.sideband(&said, at + 150 * MS).unwrap().is_empty(),
+        "behind the speech"
+    );
+    assert_eq!(output.deadline(), Some(at + track::TRACK_WAIT));
+    let events = output.tick(at + track::TRACK_WAIT);
+    assert_eq!(
+        events,
+        [
+            RealtimeEvent::Audio(STANDARD.decode(pcm(&[4000, -4000])).unwrap()),
+            RealtimeEvent::Saying(" Hi".into())
+        ]
+    );
+    assert_eq!(output.source, track::Source::Sideband);
+    let now = at + track::TRACK_WAIT + 10 * MS;
+    assert_eq!(output.sideband(&loud, now).unwrap().len(), 1, "at once now");
+
+    // The track begins mid-reply: the reply ends on the sideband.
+    let tone = opus_packets(2, 8000.0);
+    assert_eq!(
+        output.track(FromTrack::Packet(packet(0, &tone[0], now)), now),
+        none()
+    );
+    assert_eq!(output.sideband(&loud, now).unwrap().len(), 1);
+    assert_eq!(
+        output.sideband(&reply_ends(), now).unwrap(),
+        [RealtimeEvent::ResponseDone]
+    );
+    assert!(
+        output
+            .reply_line()
+            .unwrap()
+            .contains("reply audio: sideband, ")
+    );
+    let later = now + 20 * MS;
+    output.track(FromTrack::Packet(packet(1, &tone[1], later)), later);
+    assert_eq!(output.source, track::Source::Track);
+    assert_eq!(output.sideband(&loud, later).unwrap(), none());
+}
+
+/// Once the track speaks, the sideband's copy of the speech is never played
+/// as well: not what was held for the track, not what comes after.
+#[test]
+fn the_sideband_speech_is_not_played_twice_when_the_track_delivers() {
+    let at = Instant::now();
+    let mut output = Output::new(at, None);
+    let loud = json!({"type": "output_audio.delta", "delta": pcm(&[4000; 4800])});
+    output.sideband(&reply_starts(), at).unwrap();
+    assert_eq!(output.sideband(&loud, at + 50 * MS).unwrap(), none());
+    let mut events = output.track(FromTrack::Opened("audio/opus 48000 Hz 2 ch".into()), at);
+    for (n, payload) in opus_packets(3, 8000.0).iter().enumerate() {
+        let now = at + (60 + n as u32 * 20) * MS;
+        events.extend(output.track(FromTrack::Packet(packet(n as u16, payload, now)), now));
+        events.extend(output.sideband(&loud, now).unwrap());
+    }
+    events.extend(output.sideband(&reply_ends(), at + 200 * MS).unwrap());
+    events.extend(output.tick(at + 200 * MS + track::TAIL_QUIET));
+    assert_eq!(
+        speech(&events).len(),
+        3 * track::FRAME_SAMPLES,
+        "the track's 60 ms only"
+    );
+    assert_eq!(events.last(), Some(&RealtimeEvent::ResponseDone));
+    let line = output.reply_line().unwrap();
+    assert!(
+        line.starts_with("[voice] GPT-Live reply audio: track, 60 ms in 3 frames sent as 1 chunks, largest gap between frames 20 ms"),
+        "{line}"
+    );
+    assert!(
+        line.contains("packets 0 lost (0 concealed), 0 late, 0 duplicate"),
+        "{line}"
+    );
+    assert!(line.contains("sideband speech 3 chunks dropped"), "{line}");
+}
+
+/// Packets fed to the output 20 ms apart, as the track sends them.
+struct Clock {
+    sequence: u16,
+    now: Instant,
+}
+
+impl Clock {
+    fn feed(
+        &mut self,
+        output: &mut Output,
+        payload: &bytes::Bytes,
+        events: &mut Vec<RealtimeEvent>,
+    ) -> Instant {
+        self.now += 20 * MS;
+        events.extend(output.track(
+            FromTrack::Packet(packet(self.sequence, payload, self.now)),
+            self.now,
+        ));
+        self.sequence += 1;
+        self.now
+    }
+}
+
+/// The track plays a reply in real time, so the sideband can end the reply
+/// before its speech has all come: the end waits for the track to go quiet,
+/// every piece of the speech goes before it, and its quiet tail does not.
+/// The person talking lets it go at once.
+#[test]
+fn a_replys_end_waits_for_the_rest_of_its_speech_on_the_track() {
+    let at = Instant::now();
+    let mut output = Output::new(at, None);
+    let tone = opus_packets(6, 8000.0);
+    let silence = opus_packets(40, 0.0);
+    output.sideband(&reply_starts(), at).unwrap();
+    let mut events = Vec::new();
+    let mut clock = Clock {
+        sequence: 0,
+        now: at,
+    };
+    for payload in &tone[..3] {
+        clock.feed(&mut output, payload, &mut events);
+    }
+    events.extend(output.sideband(&reply_ends(), clock.now).unwrap());
+    assert!(
+        !events.contains(&RealtimeEvent::ResponseDone),
+        "its speech is still coming"
+    );
+    assert!(output.speaking());
+    // A pause, then the rest of the sentence: the pause is kept.
+    for payload in &silence[..5] {
+        clock.feed(&mut output, payload, &mut events);
+    }
+    for payload in &tone[3..] {
+        clock.feed(&mut output, payload, &mut events);
+    }
+    for payload in &silence[5..40] {
+        let now = clock.feed(&mut output, payload, &mut events);
+        events.extend(output.tick(now));
+    }
+    let done = events
+        .iter()
+        .position(|event| *event == RealtimeEvent::ResponseDone)
+        .expect("the reply ended once the track went quiet");
+    assert_eq!(done, events.len() - 1);
+    // Tone, pause, tone, and the frame after it, which holds the tone's last
+    // 6.5 ms (Opus decodes that far behind); not the quiet tail.
+    assert_eq!(speech(&events).len(), 12 * track::FRAME_SAMPLES);
+    assert!(!output.speaking());
+
+    // Held again, the person's turn lets it go first.
+    output.sideband(&reply_starts(), clock.now).unwrap();
+    events.clear();
+    for payload in &tone[..2] {
+        clock.feed(&mut output, payload, &mut events);
+    }
+    events.clear();
+    events.extend(output.sideband(&reply_ends(), clock.now).unwrap());
+    let person = json!({"type": "turn.created", "turn": {"role": "user"}});
+    events.extend(output.sideband(&person, clock.now + MS).unwrap());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| !matches!(event, RealtimeEvent::Audio(_)))
+            .collect::<Vec<_>>(),
+        [&RealtimeEvent::ResponseDone, &RealtimeEvent::SpeechStarted]
+    );
+}
+
+/// The offer asks for the model's speech back on the same Opus track the
+/// person's goes up on, `sendrecv`, as Codex's peer does; the log reads an
+/// SDP's audio by direction and codec only.
+#[tokio::test]
+async fn the_offer_receives_the_models_speech_on_one_sendrecv_opus_track() {
+    let peer = Peer::new().await.unwrap();
+    let offer = peer.offer().await.unwrap();
+    peer.close().await;
+    let audio = track::sdp_audio(&offer);
+    assert!(audio.starts_with("direction=sendrecv "), "{audio}");
+    assert!(audio.contains("rtpmap=[111 opus/48000/2]"), "{audio}");
+    assert!(
+        audio.contains("fmtp=[111 minptime=10;useinbandfec=1]"),
+        "{audio}"
+    );
+    assert_eq!(offer.matches("m=audio").count(), 1, "{offer}");
+
+    let answer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1;stereo=0 <script>\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sendrecv\r\n";
+    assert_eq!(
+        track::sdp_audio(answer),
+        "direction=recvonly rtpmap=[111 opus/48000/2] fmtp=[111 minptime=10;useinbandfec=1;stereo=0 unrecognised]"
+    );
+}
+
+/// With `HOTLINE_VOICE_DUMP` set, a call writes what the track decoded and
+/// what the sideband sent as two 24 kHz mono WAVs, all of each, the quiet
+/// between replies included.
+#[test]
+fn a_dump_writes_the_track_and_the_sideband_as_two_wavs() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = Instant::now();
+    let dump = track::Dump::create(dir.path(), "1b2c3d4e-ffff").unwrap();
+    let mut output = Output::new(at, Some(dump));
+    for (n, payload) in opus_packets(3, 0.0).iter().enumerate() {
+        output.track(FromTrack::Packet(packet(n as u16, payload, at)), at);
+    }
+    let loud = json!({"type": "output_audio.delta", "delta": pcm(&[4000, -4000, 5])});
+    output.sideband(&loud, at).unwrap();
+    drop(output);
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 2);
+    assert!(names[0].starts_with("gpt-live-") && names[0].ends_with("-1b2c3d4e-sideband.wav"));
+    assert!(names[1].ends_with("-1b2c3d4e-track.wav"));
+    for (name, samples) in [(&names[0], 3), (&names[1], 3 * track::FRAME_SAMPLES)] {
+        let wav = std::fs::read(dir.path().join(name)).unwrap();
+        let (rate, pcm) = crate::speech::wav::mono_pcm16(&wav).unwrap();
+        assert_eq!((rate, pcm.len() / 2), (RATE, samples), "{name}");
+        assert_eq!(
+            u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize,
+            samples * 2
+        );
+    }
+}

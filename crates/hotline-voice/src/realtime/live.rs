@@ -5,9 +5,12 @@
 //!
 //! The desk is the call's peer. The person's audio goes up as Opus over RTP,
 //! 20 ms packets at 48 kHz, paced by the driver and filled with silence when
-//! the microphone is quiet or held, so the peer never starves. Everything
-//! else rides the sideband: the model's speech as 24 kHz PCM, what each side
-//! said, and the model's hand-offs. GPT-Live has no session tools: it hands
+//! the microphone is quiet or held, so the peer never starves. The model's
+//! speech comes back on the same peer as Opus, decoded here to 24 kHz PCM as
+//! the Codex app plays it ([`track`]); the sideband carries a copy of it as
+//! PCM, played only when the track does not deliver. Everything else rides
+//! the sideband: what each side said, and the model's hand-offs. GPT-Live
+//! has no session tools: it hands
 //! every request to the client as a `delegation`, which this adapter reports
 //! as [`RealtimeEvent::Delegated`] with the model's text, untouched: the core
 //! tells the model how to delegate and routes what it hands over exactly as
@@ -59,8 +62,10 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use track::{FromTrack, Output, Rtp};
 use webrtc::media_stream::MediaStreamTrack;
 use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
+use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
     RTCIceGatheringState, RTCPeerConnectionState, RTCSessionDescription,
@@ -113,6 +118,10 @@ const REJOIN_WAIT: Duration = Duration::from_millis(200);
 const MESSAGE_LIMIT: usize = 4 << 20;
 const COMMAND_QUEUE: usize = 64;
 const EVENT_QUEUE: usize = 256;
+/// The track's packets waiting for the driver: five seconds of them.
+const TRACK_QUEUE: usize = 256;
+
+mod track;
 
 type Sideband = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -293,6 +302,12 @@ impl GptLive {
                 }
             }
         };
+        eprintln!(
+            "[voice] {MODEL} session={} audio offered: {}; answered: {}",
+            who.session,
+            track::sdp_audio(&offer),
+            track::sdp_audio(&answer),
+        );
         if peer.answer(answer).await.is_err() {
             peer.close().await;
             return Err(self.malformed());
@@ -391,6 +406,7 @@ impl Realtime for GptLive {
             sent,
         } = placed;
         let now = Instant::now();
+        let dump = track::Dump::from_env(&who.session);
         let driver = Driver {
             requests: super::diagnostics::Requests::default(),
             opened: now,
@@ -400,14 +416,14 @@ impl Realtime for GptLive {
             who,
             call,
             peer,
+            track_open: true,
             events: event_queue,
             mic: Mic::default(),
-            heard: Heard::default(),
+            output: Output::new(now, dump),
             held: Some(Vec::new()),
             start_by: now + START_WAIT,
             carry: Carry::default(),
             standing: Standing::new(&instructions),
-            arrival: Arrival::default(),
             saying: String::new(),
             renew_at: now + self.renew_after,
             placing: None,
@@ -693,11 +709,12 @@ fn context_pieces(text: &str) -> Vec<String> {
 /// (`PCM_LEAD_S` in `ui/src/voice/player.ts`).
 const PLAYER_LEAD: Duration = Duration::from_millis(80);
 
-/// How one reply's speech reached the desk, for the log: its chunks, their
-/// sizes, and how late the latest one came against a player that starts the
+/// How one reply's speech went to the window, for the log: its chunks, their
+/// sizes, and how late the latest one went against a player that starts the
 /// reply [`PLAYER_LEAD`] after its first chunk and plays the rest back to
 /// back. Late means the player ran dry before it, a gap in the speech
-/// before any transport to the window adds its own (task-592).
+/// before any transport to the window adds its own (task-592). Speech from
+/// the track adds its frames and packets ([`Output::reply_line`]).
 #[derive(Default)]
 pub(super) struct Arrival {
     first: Option<Instant>,
@@ -760,36 +777,45 @@ pub(super) struct Heard {
     outside: (u32, u32),
 }
 
+/// The PCM of one sideband speech chunk.
+fn audio_delta(event: &Value) -> Result<Vec<u8>, ()> {
+    let delta = event["delta"]
+        .as_str()
+        .or(event["audio"].as_str())
+        .ok_or(())?;
+    let pcm = STANDARD.decode(delta).map_err(|_| ())?;
+    if !pcm.len().is_multiple_of(2) {
+        return Err(());
+    }
+    Ok(pcm)
+}
+
 impl Heard {
+    /// One chunk of the sideband's speech, dropped when it is quiet outside
+    /// a reply.
+    pub(super) fn audio(&mut self, pcm: Vec<u8>) -> Vec<RealtimeEvent> {
+        if pcm.is_empty() {
+            return Vec::new();
+        }
+        let quiet = silent(&pcm);
+        if !self.speaking {
+            if quiet {
+                self.outside.0 += 1;
+            } else {
+                self.outside.1 += 1;
+            }
+        }
+        if !self.speaking && quiet {
+            Vec::new()
+        } else {
+            vec![RealtimeEvent::Audio(pcm)]
+        }
+    }
+
     pub(super) fn event(&mut self, event: &Value) -> Result<Vec<RealtimeEvent>, ()> {
         let text = |value: &Value| value.as_str().map(str::to_string).ok_or(());
         Ok(match event["type"].as_str().ok_or(())? {
-            "session.output_audio.delta" | "output_audio.delta" => {
-                let delta = event["delta"]
-                    .as_str()
-                    .or(event["audio"].as_str())
-                    .ok_or(())?;
-                let pcm = STANDARD.decode(delta).map_err(|_| ())?;
-                if !pcm.len().is_multiple_of(2) {
-                    return Err(());
-                }
-                if pcm.is_empty() {
-                    return Ok(Vec::new());
-                }
-                let quiet = silent(&pcm);
-                if !self.speaking {
-                    if quiet {
-                        self.outside.0 += 1;
-                    } else {
-                        self.outside.1 += 1;
-                    }
-                }
-                if !self.speaking && quiet {
-                    Vec::new()
-                } else {
-                    vec![RealtimeEvent::Audio(pcm)]
-                }
-            }
+            "session.output_audio.delta" | "output_audio.delta" => self.audio(audio_delta(event)?),
             "output_transcript.added" => {
                 self.speaking = true;
                 vec![RealtimeEvent::Saying(text(&event["item"]["text"])?)]
@@ -1057,23 +1083,70 @@ impl Mic {
     }
 }
 
-/// The call's WebRTC side: one Opus track up, and an `oai-events` channel the
-/// server expects to see open.
+/// The call's WebRTC side: one Opus track each way on one `sendrecv`
+/// transceiver (what `add_track` makes, as in Codex's `transport.rs`), and
+/// an `oai-events` channel the server expects to see open.
 struct Peer {
     connection: Arc<dyn PeerConnection>,
     track: Arc<TrackLocalStaticSample>,
     ssrc: u32,
     gathered: Arc<Notify>,
     failed: Arc<Notify>,
+    /// The model's speech off the remote track.
+    heard: mpsc::Receiver<FromTrack>,
 }
 
 struct PeerEvents {
     gathered: Arc<Notify>,
     failed: Arc<Notify>,
+    heard: mpsc::Sender<FromTrack>,
+}
+
+/// Reads the remote track for as long as it lasts: its codec once it opens,
+/// then each Opus packet stamped as it came. A driver that falls behind
+/// loses packets, which the jitter buffer conceals, rather than this piling
+/// them up.
+async fn read_track(track: Arc<dyn TrackRemote>, heard: mpsc::Sender<FromTrack>) {
+    if track.kind().await != RtpCodecKind::Audio {
+        return;
+    }
+    let mut other = false;
+    while let Some(event) = track.poll().await {
+        let message = match event {
+            TrackRemoteEvent::OnOpen(init) => {
+                FromTrack::Opened(track::codec_line(track.codec(init.ssrc).await.as_ref()))
+            }
+            TrackRemoteEvent::OnRtpPacket(packet) if packet.header.payload_type == OPUS_PAYLOAD => {
+                FromTrack::Packet(Rtp {
+                    sequence: packet.header.sequence_number,
+                    payload: packet.payload,
+                    at: Instant::now(),
+                })
+            }
+            TrackRemoteEvent::OnRtpPacket(packet) => {
+                if !std::mem::replace(&mut other, true) {
+                    eprintln!(
+                        "[voice] GPT-Live track packets of payload type {} are not Opus ({OPUS_PAYLOAD}) and are ignored",
+                        packet.header.payload_type
+                    );
+                }
+                continue;
+            }
+            TrackRemoteEvent::OnEnded => break,
+            _ => continue,
+        };
+        if let Err(mpsc::error::TrySendError::Closed(_)) = heard.try_send(message) {
+            break;
+        }
+    }
 }
 
 #[async_trait]
 impl PeerConnectionEventHandler for PeerEvents {
+    async fn on_track(&self, track: Arc<dyn TrackRemote>) {
+        tokio::spawn(read_track(track, self.heard.clone()));
+    }
+
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
         if state == RTCIceGatheringState::Complete {
             self.gathered.notify_one();
@@ -1130,12 +1203,14 @@ impl Peer {
         );
         let gathered = Arc::new(Notify::new());
         let failed = Arc::new(Notify::new());
+        let (sender, heard) = mpsc::channel(TRACK_QUEUE);
         let connection: Arc<dyn PeerConnection> = Arc::new(
             PeerConnectionBuilder::new()
                 .with_media_engine(media)
                 .with_handler(Arc::new(PeerEvents {
                     gathered: gathered.clone(),
                     failed: failed.clone(),
+                    heard: sender,
                 }))
                 .with_udp_addrs(vec!["0.0.0.0:0"])
                 .with_tcp_addrs(vec!["0.0.0.0:0"])
@@ -1149,6 +1224,7 @@ impl Peer {
             ssrc,
             gathered,
             failed,
+            heard,
         };
         if peer.connection.add_track(peer.track.clone()).await.is_err()
             || peer
@@ -1230,6 +1306,8 @@ enum Next {
     Command(Option<Command>),
     Packet,
     Read(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
+    Heard(Option<FromTrack>),
+    Due,
     PeerFailed,
     Renew,
     Placed(Result<Box<Placed>, SpeechError>),
@@ -1248,9 +1326,12 @@ struct Driver {
     who: Identity,
     call: String,
     peer: Peer,
+    /// The peer's track reader is still there to read from.
+    track_open: bool,
     events: mpsc::Sender<Result<RealtimeEvent, SpeechError>>,
     mic: Mic,
-    heard: Heard,
+    /// The call's speech and turns, from the track and the sideband.
+    output: Output,
     /// What was to go on the sideband before the session started; a line
     /// given before then is not spoken. `None` once it has.
     held: Option<Vec<Value>>,
@@ -1260,8 +1341,6 @@ struct Driver {
     carry: Carry,
     /// The standing context the model holds.
     standing: Standing,
-    /// How the current reply's speech is arriving, for the log.
-    arrival: Arrival,
     /// The model's current reply so far.
     saying: String,
     renew_at: Instant,
@@ -1300,10 +1379,13 @@ impl Driver {
         loop {
             let failed = self.peer.failed.clone();
             let renewing = self.placing.is_some() || self.ready.is_some();
+            let due = self.output.deadline();
             let next = tokio::select! {
                 command = commands.recv() => Next::Command(command),
                 _ = pacer.tick() => Next::Packet,
                 read = sideband.next() => Next::Read(read),
+                heard = self.peer.heard.recv(), if self.track_open => Next::Heard(heard),
+                () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => Next::Due,
                 () = failed.notified() => Next::PeerFailed,
                 () = sleep_until(self.renew_at), if !renewing => Next::Renew,
                 placed = async { self.placing.as_mut().expect("the branch runs only while placing is Some").await }, if self.placing.is_some() => {
@@ -1339,14 +1421,20 @@ impl Driver {
                         self.release(sideband).await?;
                     }
                     let events = self
-                        .heard
-                        .event(&event)
+                        .output
+                        .sideband(&event, Instant::now())
                         .map_err(|()| self.live.malformed())?;
-                    for event in events {
-                        self.note(&event);
-                        self.tally(&event);
-                        self.emit(event).await?;
-                    }
+                    self.deliver(events).await?;
+                }
+                Next::Heard(Some(heard)) => {
+                    let events = self.output.track(heard, Instant::now());
+                    self.deliver(events).await?;
+                }
+                // The reader is gone: the peer's own failure ends the call.
+                Next::Heard(None) => self.track_open = false,
+                Next::Due => {
+                    let events = self.output.tick(Instant::now());
+                    self.deliver(events).await?;
                 }
                 Next::Read(Some(Ok(Message::Ping(_)))) => {
                     let _ = sideband.flush().await;
@@ -1361,10 +1449,9 @@ impl Driver {
                 // The old call still has minutes; try again before they run out.
                 Next::Placed(Err(_)) => self.renew_at = Instant::now() + RENEW_RETRY,
             }
-            let due = self
-                .ready
-                .as_ref()
-                .is_some_and(|(_, since)| !self.heard.speaking || since.elapsed() >= SWITCH_WAIT);
+            let due = self.ready.as_ref().is_some_and(|(_, since)| {
+                !self.output.speaking() || since.elapsed() >= SWITCH_WAIT
+            });
             if due {
                 self.switch(sideband).await?;
             }
@@ -1408,25 +1495,29 @@ impl Driver {
                 "[voice] {MODEL} session={} +{}ms {direction} {line} speaking={} person={}",
                 self.who.session,
                 self.opened.elapsed().as_millis(),
-                self.heard.speaking,
-                self.heard.person,
+                self.output.heard.speaking,
+                self.output.heard.person,
             );
         }
     }
 
-    /// How a reply's speech arrived, logged as it ends.
+    /// How a reply's speech went to the window, logged as it ends.
     fn tally(&mut self, event: &RealtimeEvent) {
-        match event {
-            RealtimeEvent::Audio(pcm) => self.arrival.chunk(Instant::now(), pcm.len()),
-            RealtimeEvent::ResponseDone => {
-                if let Some(line) = self.arrival.line(self.heard.outside) {
-                    eprintln!("{line}");
-                    self.heard.outside = (0, 0);
-                }
-                self.arrival = Arrival::default();
-            }
-            _ => {}
+        if matches!(event, RealtimeEvent::ResponseDone)
+            && let Some(line) = self.output.reply_line()
+        {
+            eprintln!("{line}");
         }
+    }
+
+    /// The call's events, noted for a replacement and the log, to the caller.
+    async fn deliver(&mut self, events: Vec<RealtimeEvent>) -> Result<(), SpeechError> {
+        for event in events {
+            self.note(&event);
+            self.tally(&event);
+            self.emit(event).await?;
+        }
+        Ok(())
     }
 
     /// Places the replacement in the background, so the call goes on while
@@ -1471,7 +1562,19 @@ impl Driver {
         );
         self.opened = now;
         self.sent = sent;
-        self.heard = Heard::default();
+        // The replacement's track has been up while it waited: what it
+        // queued is old, but shows it delivers.
+        let mut delivered = false;
+        let mut codec = None;
+        while let Ok(heard) = self.peer.heard.try_recv() {
+            match heard {
+                FromTrack::Opened(line) => codec = Some(line),
+                FromTrack::Packet(_) => delivered = true,
+            }
+        }
+        self.track_open = true;
+        let events = self.output.switched(delivered, codec, now);
+        self.deliver(events).await?;
         self.saying.clear();
         self.held = Some(Vec::new());
         self.start_by = now + START_WAIT;
@@ -1486,7 +1589,7 @@ impl Driver {
         self.emit(RealtimeEvent::Renewed).await
     }
 
-    async fn emit(&self, event: RealtimeEvent) -> Result<(), SpeechError> {
+    async fn emit(&mut self, event: RealtimeEvent) -> Result<(), SpeechError> {
         self.events
             .send(Ok(event))
             .await
@@ -1562,7 +1665,7 @@ impl Driver {
                 Ok(fresh) => {
                     let mut old = std::mem::replace(sideband, fresh);
                     let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
-                    self.heard = Heard::default();
+                    self.output.heard = Heard::default();
                     return self.emit(RealtimeEvent::Renewed).await;
                 }
                 Err(SpeechError::Refused {

@@ -321,6 +321,14 @@ pub struct Front {
     /// What the person said last, as heard: their latest turn, or every turn
     /// of a dictation that ran over several. Work handed over quotes it.
     heard: Option<String>,
+    /// Whether `heard` is new: the person has spoken since the front was
+    /// last given a line to say (a result, a card) and since a card took
+    /// their words as its answer. Work starts, and a stop stops, only on
+    /// fresh words, so a line the front was handed, or text a lookup
+    /// brought back, cannot start work in the person's name with nobody
+    /// talking. A hand-off does not use it up: one request may start two
+    /// pieces of work.
+    fresh: bool,
     /// The person's turn this work is for, when the call numbers its turns
     /// itself (the local front on Turn by turn), rather than the front.
     turn: Option<u32>,
@@ -341,6 +349,7 @@ impl Front {
             desk_tools: None,
             dictation_open: false,
             heard: None,
+            fresh: false,
             turn: None,
         })
     }
@@ -361,6 +370,24 @@ impl Front {
     pub(crate) fn heard(&mut self, text: &str) {
         self.heard = heard_so_far(self.heard.take(), text, self.dictation_open);
         self.dictation_open = unfinished_dictation(text, self.dictation_open);
+        if !text.trim().is_empty() {
+            self.fresh = true;
+        }
+    }
+
+    /// A card took the person's last words as its answer: they asked for
+    /// nothing else.
+    pub(crate) fn words_answered_a_card(&mut self) {
+        self.fresh = false;
+    }
+
+    /// The person's words since the last line the front was given, if any:
+    /// what work may start on.
+    fn fresh_words(&self) -> Option<&str> {
+        self.heard
+            .as_deref()
+            .map(str::trim)
+            .filter(|heard| self.fresh && !heard.is_empty())
     }
 
     /// Work from now on is for the person's turn `seq`, as the call numbered
@@ -398,6 +425,11 @@ impl Front {
             ),
             Ok(Route::Tell(words) | Route::Helper { words, .. }) if self.echoes_a_note(&words) => (
                 "Work could not start: those are words you were given to say, not the person's. Say nothing more about them.".into(),
+                true,
+                Handoff::Failed,
+            ),
+            Ok(Route::Tell(_) | Route::Helper { .. }) if self.fresh_words().is_none() => (
+                NO_FRESH_WORDS.into(),
                 true,
                 Handoff::Failed,
             ),
@@ -451,11 +483,13 @@ impl Front {
         (output, reply, handoff)
     }
 
-    /// The request into the teammate's main conversation.
+    /// The request into the teammate's main conversation, on the person's
+    /// fresh words ([`Self::answer_tool`] refuses it without).
     async fn tell(&mut self, words: &str) -> Result<Told, String> {
+        let said = self.fresh_words().ok_or(NOT_ASKED)?;
+        let brief = brief(said, words);
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
         let seq = self.turn.unwrap_or(self.seq + 1);
-        let brief = brief(self.heard.as_deref(), words);
         let told = self
             .calls
             .tell_teammate(&self.call_id, seq, &brief, capability)
@@ -466,8 +500,9 @@ impl Front {
 
     /// A helper of the teammate's for a separate piece of work.
     async fn helper(&mut self, title: &str, words: &str) -> Result<Helper, String> {
+        let said = self.fresh_words().ok_or(NOT_ASKED)?;
+        let brief = brief(said, words);
         let capability = self.desk_tools.as_ref().map(|tools| tools.capability());
-        let brief = brief(self.heard.as_deref(), words);
         self.calls
             .start_helper(&self.call_id, title, &brief, capability)
             .await
@@ -489,7 +524,8 @@ impl Front {
                     if !fresh.is_empty() {
                         let note = fresh.to_string();
                         *given = text.len();
-                        return self.told(note);
+                        self.gives(&note);
+                        return Some(note);
                     }
                 }
                 VoiceEvent::State {
@@ -513,15 +549,24 @@ impl Front {
             })
     }
 
-    /// Keeps a note for the echo check, then hands it out.
-    fn told(&mut self, note: String) -> Option<String> {
+    /// The front is handed `line` to say, a result or a card: it is kept
+    /// for the echo check, and the person's words before it are no longer
+    /// fresh, so the front cannot answer the line by starting work.
+    pub(crate) fn gives(&mut self, line: &str) {
         if self.notes.len() == NOTES_KEPT {
             self.notes.pop_front();
         }
-        self.notes.push_back(note.trim().to_string());
-        Some(note)
+        self.notes.push_back(line.trim().to_string());
+        self.fresh = false;
     }
 }
+
+/// What the front is told when it hands work over with no fresh words from
+/// the person behind it ([`Front::fresh`]).
+const NO_FRESH_WORDS: &str = "Work could not start: the person has not asked for anything since the last result. Ask them what they want, and wait for their answer.";
+
+/// Why work refused for want of fresh words did not start.
+const NOT_ASKED: &str = "the person has not asked for anything since the last result.";
 
 /// The head of the part of a brief the voice inferred.
 pub const READING: &str = "Read from the chat by the call's voice, not said by the person:";
@@ -531,20 +576,21 @@ pub const READING: &str = "Read from the chat by the call's voice, not said by t
 /// set apart under [`READING`], what the voice made of them from the chat
 /// (what "that" or "it" was, and any shape it proposes). The teammate can
 /// always tell which part the person said. A reading that only repeats the
-/// words leaves the person's words alone, as a typed line is; with no words
-/// heard, the reading stands alone under its head.
-pub fn brief(said: Option<&str>, reading: &str) -> String {
+/// words leaves the person's words alone, as a typed line is. There is no
+/// brief without the person's words: a reading alone is the model's text,
+/// not anything the person asked.
+pub fn brief(said: &str, reading: &str) -> String {
     let plain = |text: &str| -> String {
         text.chars()
             .filter(|c| c.is_alphanumeric())
             .flat_map(char::to_lowercase)
             .collect()
     };
-    let reading = reading.trim();
-    match said.map(str::trim).filter(|said| !said.is_empty()) {
-        Some(said) if plain(said) == plain(reading) => said.to_string(),
-        Some(said) => format!("\"{said}\"\n\n{READING}\n{reading}"),
-        None => format!("{READING}\n{reading}"),
+    let (said, reading) = (said.trim(), reading.trim());
+    if plain(said) == plain(reading) {
+        said.to_string()
+    } else {
+        format!("\"{said}\"\n\n{READING}\n{reading}")
     }
 }
 
@@ -876,31 +922,16 @@ mod tests {
     fn a_brief_quotes_the_person_then_sets_the_voices_reading_apart() {
         assert_eq!(
             brief(
-                Some("Redo that."),
+                "Redo that.",
                 "Redo the Sleep and Performance deck you just delivered, in blue."
             ),
             "\"Redo that.\"\n\nRead from the chat by the call's voice, not said by the person:\nRedo the Sleep and Performance deck you just delivered, in blue."
         );
+        assert_eq!(brief(" Fix the build. ", "fix the build"), "Fix the build.");
+        // A title reads the person's words.
         assert_eq!(
-            brief(Some(" Fix the build. "), "fix the build"),
-            "Fix the build."
-        );
-        assert_eq!(
-            brief(None, "Count the boats."),
-            "Read from the chat by the call's voice, not said by the person:\nCount the boats."
-        );
-        assert_eq!(
-            brief(Some("  "), "Count the boats."),
-            brief(None, "Count the boats.")
-        );
-        // A title reads the person's words, else the reading.
-        assert_eq!(
-            briefed(&brief(Some("Redo that."), "Redo the deck in blue.")),
+            briefed(&brief("Redo that.", "Redo the deck in blue.")),
             "Redo that."
-        );
-        assert_eq!(
-            briefed(&brief(None, "Count the boats.\nTwice.")),
-            "Count the boats.\nTwice."
         );
         assert_eq!(briefed("Fix the build."), "Fix the build.");
     }

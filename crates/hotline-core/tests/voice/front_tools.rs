@@ -110,6 +110,10 @@ async fn a_front_call_answers_from_a_desk_side_tool_and_a_revoked_grant_is_refus
         panic!("the revoked search went unanswered")
     };
     assert!(output.contains("revoked"), "{output}");
+    desk.events
+        .send(Ok(RealtimeEvent::Heard("Write a plan.".into())))
+        .await
+        .unwrap();
     tool_result("w2", "tell_teammate", json!({"words":"Write a plan."})).await;
     let Asked::ToolResult { output, .. } = next_asked(&mut desk.asked).await else {
         panic!("the revoked work went unanswered")
@@ -310,7 +314,12 @@ async fn gpt_live_delegation_reaches_the_main_conversation_through_the_same_rout
         "{declared:?}"
     );
 
-    // The delegation, as the GPT-Live adapter reports it: the model's text.
+    // The person asks, then the delegation, as the GPT-Live adapter reports
+    // it: the model's text.
+    desk.events
+        .send(Ok(RealtimeEvent::Heard("What did we fix?".into())))
+        .await
+        .unwrap();
     desk.events
         .send(Ok(RealtimeEvent::Delegated {
             call_id: "d1".into(),
@@ -357,7 +366,8 @@ async fn gpt_live_delegation_reaches_the_main_conversation_through_the_same_rout
         .iter()
         .find(|event| {
             event["kind"] == "user"
-                && event["text"] == hotline_voice::test_support::brief(None, "what did we fix?")
+                && event["text"]
+                    == hotline_voice::test_support::brief("What did we fix?", "what did we fix?")
         })
         .expect("the person's line is in the main conversation");
     assert!(

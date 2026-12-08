@@ -271,7 +271,7 @@ async fn work_from_a_live_call_is_the_main_conversations_and_is_said_once() {
             assert_eq!(users.len(), 1, "{dm:?}");
             assert_eq!(
                 users[0]["text"],
-                brief(Some("Write the beacon plan down."), &words),
+                brief("Write the beacon plan down.", &words),
                 "the person's words, quoted, then the voice's reading"
             );
             assert!(
@@ -485,7 +485,7 @@ async fn a_busy_main_conversation_is_said_so_and_the_line_is_taken_as_typed_inpu
             "{output}"
         );
         assert!(reply, "the voice says so rather than going quiet");
-        let asked = brief(Some("Also check the lens."), "Also check the lens.");
+        let asked = brief("Also check the lens.", "Also check the lens.");
         crate::common::until("the line is in the main conversation", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
@@ -800,7 +800,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
         crate::common::until("the request is the main conversation's", || {
             desk.log.load(&tape).iter().any(|event| {
                 event["kind"] == "user"
-                    && event["text"] == brief(Some("Redo that."), &words)
+                    && event["text"] == brief("Redo that.", &words)
                     && event["id"]
                         .as_str()
                         .is_some_and(|id| id.starts_with(&format!("voice:{call}:")))
@@ -824,6 +824,8 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             "Then file the deck.\nCALL read {{\"path\":\"deck.txt\"}}\nWAIT_FOR {}\nREPLY_JSON \"FILED: the deck.\"",
             late_gate.display()
         );
+        // The person asks again: work after a result needs new words.
+        provider.send(json!({"type":"heard","text":late})).unwrap();
         let arguments = json!({"words":late});
         provider
             .send(if delegates {
@@ -837,7 +839,7 @@ async fn any_adapter_that_keeps_the_contract_carries_the_call_layer() {
             desk.log
                 .load(&tape)
                 .iter()
-                .any(|event| event["text"] == brief(Some("Redo that."), &late))
+                .any(|event| event["text"] == brief(&late, &late))
         })
         .await;
         desk.client

@@ -609,6 +609,7 @@ impl Calls {
                 () = cancel.cancelled() => return FrontEnd::Call,
                 _ = refresh.tick() => {
                     if let Some(text) = self.next_card(id) {
+                        bridge.gives(&text);
                         let _ = input.say(&text).await;
                     }
                     let state = self.change(id, |call| Ok((call.answering, call.utterance_pending)));
@@ -759,6 +760,7 @@ impl Calls {
                         Ok(())
                     });
                     if let Some(answer) = self.answer_card_words(id, &text).await {
+                        bridge.words_answered_a_card();
                         let _ = self.change(id, |call| {
                             if let Some(front) = &mut call.front {
                                 front.responding = true;

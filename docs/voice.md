@@ -750,7 +750,13 @@ piece goes to `start_helper`, a work thread of the teammate's that outlives
 the hang-up and posts its result to the chat once: said on the call while the
 person is on it, pushed after. `stop` ends one helper, the main turn or all,
 only when the person says so, and `check_work` reads what runs now, which the
-front's context also carries. The turn's reply is said on the call once, when
+front's context also carries. Work starts only on the person's fresh words:
+`tell_teammate` and `start_helper` (and a GPT-Live delegation naming either,
+or naming no tool) are refused in words the voice can say unless the person
+has spoken since the front was last given a line to say (a result, a card)
+and since a card took their words as its answer. A hand-off does not use the
+words up, so one request can start two pieces of work; a refused one writes
+nothing and resets none of the runaway brakes. The turn's reply is said on the call once, when
 the turn ends or waits on its helpers, and its written result stays whole in
 the chat. Hang-up ends the audio and the front; the work and its helpers run
 on and report in the chat. Both sides' speech and the front's own tool calls

@@ -585,6 +585,15 @@ Hotline Voice's local front; Gemini Live when it lands):
 - What a call hands over is a brief: the person's exact words, quoted, then
   the voice's reading of them under a line saying it is not theirs. A reading
   that only repeats the words is the words alone, as a typed line is.
+- Work needs fresh speech (Shield's slice-2 review, H1). `tell_teammate` and
+  `start_helper`, by a tool call or a delegation, are refused unless the
+  person has spoken since the front was last given a line to say (a result,
+  a card) and since a card took their words as its answer; there is no brief
+  of the voice's reading alone. A hand-off does not use the words up, so one
+  request may start two pieces of work. A refused hand-off writes nothing and
+  does not reset the runaway brakes (`heard_from_person`). Residual: text a
+  lookup brings back inside the person's own turn still reaches a front that
+  holds fresh words.
 - The front's context says what runs for the teammate now, from the room's
   state: the main conversation's turn with what it did last, and each helper
   by id and title. It is refreshed on the same change path as the chat, and

@@ -897,8 +897,8 @@ impl RoomHandle for Quiet {
                 sign_in: None,
             },
             crate::contract::BackendChoice {
-                id: "cursor".to_string(),
-                name: "Cursor".to_string(),
+                id: "grok-build".to_string(),
+                name: "Grok Build".to_string(),
                 description: "An external harness.".to_string(),
                 unavailable: Some("Not signed in.".to_string()),
                 models: None,

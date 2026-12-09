@@ -8,6 +8,7 @@ use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
 };
 use crate::driver::HOTLINE_BACKEND_ID;
+use crate::driver::acp::grok_build::canonical;
 use crate::log::{Log, StreamId};
 use crate::session::consent;
 use crate::wire::RoomHandle;
@@ -60,7 +61,8 @@ pub(crate) fn drafted_persona(
     draft: PersonaDraft,
 ) -> Result<Persona, String> {
     let stamped = now();
-    let backend_id = given(draft.backend_id).unwrap_or_else(|| default_backend_id(log));
+    let backend_id =
+        canonical(&given(draft.backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
     // A Hotline Agent draft that leaves the model blank takes the room's
     // standing choice, so the teammate starts on what Settings named
     // rather than whichever model happens to lead the catalogue.
@@ -167,7 +169,8 @@ pub(super) async fn mobile_persona_create(
     if name.is_empty() {
         return Err("A teammate needs a name.".to_string());
     }
-    let backend_id = given(backend_id).unwrap_or_else(|| default_backend_id(log));
+    let backend_id =
+        canonical(&given(backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
     match room
         .backends()
         .await
@@ -372,7 +375,7 @@ pub(super) async fn set_mode(
     }
     let offered = room.info(persona_id);
     let resting = offered.modes.is_empty();
-    // A mode the agent is launched in (Cursor's Run Everything): a live
+    // A mode the agent is launched in (Grok Build's Always approve): a live
     // teammate moving into it or out of it starts its session again, in it.
     let backend_id = living(log, persona_id)?.backend_id;
     let relaunch = !resting

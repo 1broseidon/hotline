@@ -59,7 +59,8 @@ async fn a_draft_that_names_things_keeps_them() {
     let created = heard(&mut socket).await["result"].clone();
     assert_eq!(created["goal"], "Keep the harbour running.");
     assert_eq!(created["team"], "harbour");
-    assert_eq!(created["backendId"], "cursor");
+    // `cursor` is Grok Build's old id: the teammate is made on Grok Build.
+    assert_eq!(created["backendId"], "grok-build");
     assert_eq!(created["cwd"], "/tmp/harbour");
     assert_eq!(created["reach"], "machine");
     assert_eq!(created["modelId"], "gpt-5");

@@ -486,9 +486,13 @@ async fn session_set_backend_refuses_an_agent_that_is_not_ready_or_not_there() {
     let mut socket = desk(port).await;
     let ada = create(&mut socket, 1, "Ada").await;
     let id = ada["id"].as_str().unwrap().to_string();
+    // `cursor` is Grok Build's old id, and refused as Grok Build.
     let not_ready = set_backend(&mut socket, 2, &id, "cursor").await;
     assert_eq!(not_ready["ok"], false);
-    assert_eq!(not_ready["error"], "Cursor is not ready: Not signed in.");
+    assert_eq!(
+        not_ready["error"],
+        "Grok Build is not ready: Not signed in."
+    );
     let missing = set_backend(&mut socket, 3, &id, "no-such-agent").await;
     assert_eq!(missing["ok"], false);
     assert_eq!(room::roster(&log)[0].backend_id, "hotline");
@@ -1380,11 +1384,12 @@ async fn codex_fast_works_from_an_on_off_switch() {
     assert_eq!(kept().as_deref(), Some("off"));
 }
 
-/// Cursor's Run Everything is a launch, not a session mode: a live Cursor
-/// teammate moving into it is kept in it and started again, never asked to
-/// set it on its session; moving back out starts it again too.
+/// Grok Build's Always approve is a launch, not a session mode: a live Grok
+/// Build teammate (here made by the old `cursor` id, which is Grok Build's)
+/// moving into it is kept in it and started again, never asked to set it on
+/// its session; moving back out starts it again too.
 #[tokio::test]
-async fn a_live_cursor_teammate_moving_into_run_everything_is_started_again() {
+async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again() {
     use crate::driver::acp::modes::RUN_EVERYTHING;
     let mode = |id: &str| ConfigChoice {
         id: id.to_string(),

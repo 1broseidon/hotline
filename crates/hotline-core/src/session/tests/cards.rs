@@ -215,7 +215,7 @@ async fn a_fresh_sessions_id_is_remembered_after_the_turn_that_proves_it() {
     *lock(&agents.driver.session_id) = Some("s-1".to_string());
     let log = scratch("checkpoint");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     // A checkpoint another harness left is not this one's to touch.
     ada.session_checkpoints = vec![SessionCheckpoint {
         backend_id: "opencode".to_string(),
@@ -239,7 +239,7 @@ async fn a_fresh_sessions_id_is_remembered_after_the_turn_that_proves_it() {
     }
     assert_eq!(
         checkpoints(&room, "ada"),
-        ["opencode/elsewhere", "cursor/s-1"]
+        ["opencode/elsewhere", "grok-build/s-1"]
     );
     assert_eq!(
         markers(&room, "ada")[0]["sessionId"],
@@ -459,9 +459,9 @@ async fn resume_points_the_checkpoint_back_at_the_previous_chapters_session() {
     *lock(&agents.driver.session_id) = Some("s-new".to_string());
     let log = scratch("chapter-resume-checkpoint");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.session_checkpoints = vec![SessionCheckpoint {
-        backend_id: "cursor".to_string(),
+        backend_id: "grok-build".to_string(),
         session_id: "s-new".to_string(),
     }];
     enrol(&log, &ada);
@@ -471,12 +471,12 @@ async fn resume_points_the_checkpoint_back_at_the_previous_chapters_session() {
         "ada",
         &[
             json!({
-                "kind": "chapter", "id": "c1", "ts": t - 10_000, "backendId": "cursor",
+                "kind": "chapter", "id": "c1", "ts": t - 10_000, "backendId": "grok-build",
                 "sessionId": "s-old", "endedAt": t - 5_000, "title": "Crane jam",
                 "note": "Goal: Get the crane moving", "closedBy": "idle",
             }),
             spoken("user", "u1", t - 9_000, "did the crane jam?"),
-            json!({"kind": "chapter", "id": "c2", "ts": t - 1_000, "backendId": "cursor"}),
+            json!({"kind": "chapter", "id": "c2", "ts": t - 1_000, "backendId": "grok-build"}),
             spoken("user", "u2", t - 500, "and now?"),
         ],
     );
@@ -484,7 +484,7 @@ async fn resume_points_the_checkpoint_back_at_the_previous_chapters_session() {
     room.start("ada").await.unwrap();
     room.resume_chapter("ada").await.unwrap();
 
-    assert_eq!(checkpoints(&room, "ada"), ["cursor/s-old"]);
+    assert_eq!(checkpoints(&room, "ada"), ["grok-build/s-old"]);
     let notices: Vec<Value> = tape(&room, "ada")
         .into_iter()
         .filter(|event| event["kind"] == "notice")

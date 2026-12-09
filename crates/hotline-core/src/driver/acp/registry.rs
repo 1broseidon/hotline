@@ -307,9 +307,20 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     }
 
     // Google Antigravity runs on the person's own `agy` when it is new
-    // enough, under the registry's id so a teammate already on it stays on
-    // it; otherwise on the registry's release, as before.
-    if let Some(agy) = agy() {
+    // enough, else on the copy Hotline installed when the owner asked, under
+    // the registry's id so a teammate already on it stays on it; otherwise
+    // on the registry's release, as before. Hotline's own copy never
+    // updates itself: Hotline updates what it installed.
+    if let Some((agy, managed)) = agy(root) {
+        let env = if managed {
+            super::managed::AGY
+                .no_self_update
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         backends.push(Backend {
             id: ANTIGRAVITY.to_string(),
             name: ANTIGRAVITY_NAME.to_string(),
@@ -317,7 +328,7 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
             launch: Some(Launch {
                 command: agy.to_string_lossy().into_owned(),
                 args: vec!["acp".to_string()],
-                env: Vec::new(),
+                env,
             }),
             archive: None,
             unavailable: None,
@@ -505,9 +516,19 @@ fn agy_candidates() -> Vec<PathBuf> {
     }
 }
 
-/// The `agy` Antigravity teammates run on here: the first found at
-/// [`AGY_FLOOR`] or newer, as an absolute path.
-pub(crate) fn agy() -> Option<PathBuf> {
+/// The `agy` Antigravity teammates run on here, and whether it is Hotline's
+/// own copy: the person's own first ([`own_agy`]), else the newest copy
+/// Hotline installed when the owner asked ([`super::managed`]), at the floor
+/// or newer. Neither leaves them on the registry's packaged server.
+pub(crate) fn agy(root: &Path) -> Option<(PathBuf, bool)> {
+    own_agy().map(|own| (own, false)).or_else(|| {
+        super::managed::newest(root, &super::managed::AGY).map(|(_, program)| (program, true))
+    })
+}
+
+/// The person's own `agy`: the first found at [`AGY_FLOOR`] or newer, as an
+/// absolute path. Never one of Hotline's copies, which are not on PATH.
+pub(crate) fn own_agy() -> Option<PathBuf> {
     agy_candidates()
         .into_iter()
         .filter_map(|path| std::path::absolute(path).ok())
@@ -1010,6 +1031,10 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
         return;
     }
+    // Hotline's own copies of agents' CLIs are checked with the catalogue,
+    // once a day: their vendors' manifests only, and only for a copy Hotline
+    // installed. No program is fetched here; the owner sets one up.
+    super::managed::check(root, &super::managed::System).await;
     // The same rule as an archive download: no hop off https, at most 10.
     let Ok(client) = reqwest::Client::builder()
         .redirect(super::install::redirect_policy())
@@ -2562,9 +2587,62 @@ broken:x:not-a-number:1:::/bin/sh
         fake_agy(&old, "1.5.10");
         fake_agy(&new, "1.5.27");
         agy_for_tests(vec![old.clone(), new.clone()]);
-        assert_eq!(agy(), Some(new.clone()));
+        assert_eq!(own_agy(), Some(new.clone()));
         agy_for_tests(vec![new.clone(), old]);
-        assert_eq!(agy(), Some(new));
+        assert_eq!(own_agy(), Some(new));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Antigravity runs on the person's own `agy` when it is new enough,
+    /// else on the newest copy Hotline installed, with its self-update off,
+    /// else on the registry's packaged server. A copy below the floor is
+    /// none.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server() {
+        let root = scratch("agy-discovery");
+        antigravity_catalogue(&root);
+        let launch = |root: &Path| {
+            cached_backends(root)
+                .into_iter()
+                .find(|backend| backend.id == "antigravity-acp")
+                .and_then(|backend| backend.launch)
+                .unwrap()
+        };
+        let copies = paths::managed_agents_dir(&root).join("agy");
+        let old_copy = copies.join("1.5.25").join("agy");
+        fake_agy(&old_copy, "1.5.25");
+        agy_for_tests(Vec::new());
+        assert_ne!(
+            launch(&root).args,
+            ["acp"],
+            "a copy below the floor is none"
+        );
+
+        let copy = copies.join("1.5.27").join("agy");
+        fake_agy(&copy, "1.5.27");
+        let on_copy = launch(&root);
+        assert_eq!(on_copy.command, copy.to_string_lossy());
+        assert_eq!(on_copy.args, ["acp"]);
+        assert_eq!(
+            on_copy.env,
+            [(
+                "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
+                "true".to_string()
+            )]
+        );
+
+        let older_own = root.join("path").join("agy");
+        fake_agy(&older_own, "1.5.21");
+        agy_for_tests(vec![older_own]);
+        assert_eq!(launch(&root).command, copy.to_string_lossy());
+
+        let own = root.join("home").join(".local").join("bin").join("agy");
+        fake_agy(&own, "1.5.26");
+        agy_for_tests(vec![own.clone()]);
+        let on_own = launch(&root);
+        assert_eq!(on_own.command, own.to_string_lossy());
+        assert!(on_own.env.is_empty(), "the person's own agy updates itself");
         let _ = std::fs::remove_dir_all(root);
     }
 

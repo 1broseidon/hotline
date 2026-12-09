@@ -564,6 +564,17 @@ pub trait RoomHandle: Send + Sync + 'static {
     ) -> Result<hotline_contract::HarnessUpdate, String> {
         Err("This desk runs no agent harnesses to update.".into())
     }
+    /// Starts installing Hotline's own copy of a harness's CLI.
+    fn harness_setup(&self, _backend_id: &str) -> Result<hotline_contract::HarnessSetup, String> {
+        Err("Not offered here".into())
+    }
+    /// Where Hotline's own copy of a harness's CLI stands.
+    fn harness_setup_status(
+        &self,
+        _backend_id: &str,
+    ) -> Result<hotline_contract::HarnessSetup, String> {
+        Err("Not offered here".into())
+    }
 
     /// The skills catalog: built-ins, then the gateway folder and the
     /// person's own, then — for a named teammate — what is in its own

@@ -38,6 +38,12 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   certificate or safety variables set says which, once, as it starts.
 - Programs are found only in absolute PATH entries, never through an empty
   or relative one.
+- Antigravity can run on a copy of `agy` Hotline installs itself, for a
+  person whose own is missing or older than 1.5.26: only when the owner
+  asks at the desk (`harness.setup`), from Google's own update addresses,
+  hash-checked, on macOS signature-checked before it first runs, kept in
+  Hotline's data folder with its self-update off. Your own `agy` always
+  comes first. Settings → Updates shows the `agy` version Antigravity runs.
 
 ### Fixed
 

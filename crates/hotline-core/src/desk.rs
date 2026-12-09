@@ -1100,6 +1100,17 @@ impl RoomHandle for Desk {
         self.room.harness_update(backend_id).await
     }
 
+    fn harness_setup(&self, backend_id: &str) -> Result<crate::contract::HarnessSetup, String> {
+        self.room.harness_setup(backend_id)
+    }
+
+    fn harness_setup_status(
+        &self,
+        backend_id: &str,
+    ) -> Result<crate::contract::HarnessSetup, String> {
+        self.room.harness_setup_status(backend_id)
+    }
+
     /// Hotline Agent first, then whatever the ACP catalogue and the PATH say,
     /// each with the models it last reported here.
     async fn backends(&self) -> Vec<BackendChoice> {

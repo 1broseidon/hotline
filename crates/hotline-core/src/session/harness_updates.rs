@@ -3,7 +3,7 @@
 //! authority: a companion seat reaches none of it.
 
 use super::*;
-use crate::contract::{HarnessUpdate, HarnessUpdates};
+use crate::contract::{HarnessSetup, HarnessUpdate, HarnessUpdates};
 
 impl Room {
     /// Where each harness stands, as last checked. A check six hours old, or
@@ -44,9 +44,27 @@ impl Room {
         used
     }
 
+    /// Starts installing Hotline's own copy of a harness's CLI, when the
+    /// person has none new enough (`driver::acp::managed`). The owner's, at
+    /// the desk only: the wire refuses it from any other seat.
+    pub fn harness_setup(&self, backend_id: &str) -> Result<HarnessSetup, String> {
+        self.harness_setups.start(self.log.root(), backend_id)
+    }
+
+    /// Where Hotline's own copy of a harness's CLI stands.
+    pub fn harness_setup_status(&self, backend_id: &str) -> Result<HarnessSetup, String> {
+        self.harness_setups.status(self.log.root(), backend_id)
+    }
+
     /// Checks and updates harnesses on a scripted machine.
     #[cfg(test)]
     pub(crate) fn harness_world(&self, world: Arc<dyn crate::driver::acp::updates::World>) {
         self.harness_updates.use_world(world);
+    }
+
+    /// Sets harnesses' CLIs up on a scripted machine.
+    #[cfg(test)]
+    pub(crate) fn harness_reach(&self, reach: Arc<dyn crate::driver::acp::managed::Reach>) {
+        self.harness_setups.use_reach(reach);
     }
 }

@@ -137,6 +137,13 @@ impl World for Scripted {
             .unwrap_or_else(|| Err(format!("{line}: not scripted")))
     }
     async fn refresh_catalogue(&self, _: &Path) {}
+    async fn version_of(&self, program: &Path) -> Option<String> {
+        lock(&self.answers)
+            .get(&format!("{} --version", program.display()))
+            .cloned()
+            .and_then(Result::ok)
+            .and_then(|said| version_in(&said))
+    }
     async fn fetch_release(&self, _: &Path, _: &str) -> Result<(), String> {
         lock(&self.ran).push("fetch release".into());
         Ok(())
@@ -1151,4 +1158,46 @@ fn winget_s_packages_folder_answers_the_program_of_the_id_it_names() {
         None,
         "no id is known for it"
     );
+}
+
+/// Antigravity on an `agy` it runs by path shows that `agy`'s version. The
+/// person's own updates itself, so no newer one is looked for and there is
+/// nothing to press; Hotline's own copy shows the newer one the vendor's
+/// manifest named at the last daily check, still with nothing to press:
+/// the owner sets it up again at the desk (`harness.setup`).
+#[tokio::test]
+async fn antigravity_on_agy_shows_that_agys_version() {
+    let root = tempfile::tempdir().unwrap();
+    let own = PathBuf::from("/home/ada/.local/bin/agy");
+    let copy = crate::paths::managed_agents_dir(root.path())
+        .join("agy")
+        .join("1.5.27")
+        .join("agy");
+    let world = Scripted::new()
+        .says("/home/ada/.local/bin/agy --version", Ok("1.5.26\n"))
+        .says(&format!("{} --version", copy.display()), Ok("1.5.27\n"));
+    let harness = |path: &Path, managed: bool| Harness {
+        program: Some(Program {
+            path: path.to_path_buf(),
+            managed,
+        }),
+        ..harness_for_tests(super::super::antigravity::ANTIGRAVITY, None, None)
+    };
+
+    let folded = fold(&parts_of(&world, root.path(), &harness(&own, false)).await);
+    assert_eq!(folded.version.as_deref(), Some("1.5.26"));
+    assert_eq!(folded.latest, None);
+    assert!(!folded.can_update);
+
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(
+        copy.parent().unwrap().parent().unwrap().join("latest.json"),
+        "\"1.5.28\"",
+    )
+    .unwrap();
+    let folded = fold(&parts_of(&world, root.path(), &harness(&copy, true)).await);
+    assert_eq!(folded.version.as_deref(), Some("1.5.27"));
+    assert_eq!(folded.latest.as_deref(), Some("1.5.28"));
+    assert_eq!(folded.state, HarnessUpdateState::Available);
+    assert!(!folded.can_update);
 }

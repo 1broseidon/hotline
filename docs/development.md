@@ -477,6 +477,21 @@ the next start does not wait. A check runs when the screen opens and the last
 is six hours old, or on Check now; never from a teammate. A session keeps the version it started
 with, so a teammate gets an update at its next start.
 
+Antigravity on `agy` shows that `agy`'s version. The person's own updates
+itself, so the row offers nothing to press. When the person has no `agy`
+1.5.26 or newer, the owner can have Hotline install its own copy
+(`driver/acp/managed.rs`): `harness.setup {backendId}` starts it and answers
+at once, and `harness.setup_status {backendId}` follows it through `missing`,
+`installing` (with `receivedBytes`), then `installed` (with `version`, and
+`latest` once the daily check sees a newer one) or `failed` (with a
+three-to-five-word `error`); `own` means the person's own `agy` is in use,
+and `unavailable` that Google publishes nothing Hotline installs here. Both
+commands are the desk's alone: an owner's phone and a companion are refused.
+Setting it up again installs the newer version beside the old one; sessions
+started after use it, and the old copy goes once nothing runs on it. The
+rules it is held to are in `docs/security.md` (Hotline's own copy of an
+agent's CLI).
+
 The configured targets are macOS aarch64/x86_64 app bundles, Linux x86_64
 and aarch64 AppImage/deb/rpm, and a Windows x86_64 per-user NSIS installer. Explicit manifest keys include the installer suffix, so a
 missing deb is an error, never an AppImage fallback. Other packages and

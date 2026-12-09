@@ -35,6 +35,7 @@ mod compaction;
 pub mod efforts;
 mod install;
 mod live;
+pub(crate) mod managed;
 pub mod models;
 pub mod modes;
 mod oauth_proxy;
@@ -370,6 +371,9 @@ pub struct ChildAgent {
     /// close. Dropping the driver kills the child, the child's stdout closes,
     /// and the connection ends on its own.
     child: Mutex<Option<tokio::process::Child>>,
+    /// The copy of a CLI Hotline installed that the child runs, when it is
+    /// one: no copy is removed while a session runs on it.
+    held: Mutex<Option<managed::Hold>>,
     persona: Mutex<Option<Persona>>,
     #[cfg(windows)]
     job: Mutex<Option<crate::process_windows::Job>>,
@@ -417,6 +421,7 @@ impl ChildAgent {
             live: Arc::new(Live::for_backend(&backend_id)),
             backend_id,
             child: Mutex::new(None),
+            held: Mutex::new(None),
             persona: Mutex::new(None),
             #[cfg(windows)]
             job: Mutex::new(None),
@@ -568,6 +573,7 @@ impl ChildAgent {
         #[cfg(windows)]
         drop(lock(&self.job).take());
         drop(child);
+        drop(lock(&self.held).take());
     }
 }
 

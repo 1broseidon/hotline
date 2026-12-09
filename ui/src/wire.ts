@@ -24,6 +24,7 @@ import type {
 	EffortChoices,
 	FileChunk,
 	GlobalSearchHit,
+	HarnessSetup,
 	HarnessUpdate,
 	HarnessUpdates,
 	CapabilityOptions,
@@ -208,6 +209,8 @@ type Results = {
 	"harness.updates": HarnessUpdates;
 	"harness.updates.check": HarnessUpdates;
 	"harness.update": HarnessUpdate;
+	"harness.setup": HarnessSetup;
+	"harness.setup_status": HarnessSetup;
 	"skills.list": SkillEntry[];
 	"skills.add": SkillEntry;
 	"skills.remove": null;

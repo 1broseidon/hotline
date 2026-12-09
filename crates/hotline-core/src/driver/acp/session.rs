@@ -19,6 +19,7 @@ impl ChildAgent {
             readable.iter().map(|(name, _)| name.as_str()),
             |name| std::env::var_os(name).is_some(),
         );
+        *lock(&self.held) = managed::hold(&self.root, std::path::Path::new(&launch.command));
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)

@@ -2079,6 +2079,7 @@ extend; when a change adds a boundary, it adds a row.
 | Antigravity on `agy acp` asks before each call of a client's MCP tool; the desk answers only a request of the desk's kind (`other`, never `execute` or a call carrying `CommandLine`) titled `Run mcp_hotline_<tool>` for one of its own tools, whose input fits that tool's own schema (plus agy's `toolSummary`), and only with the server's single approval. `agy acp` honours no `trust` or `alwaysAllow` on a server the client declares (probed on 1.5.27, as fields and as `_meta`), so the title is all it gives; the name is the person's own if their agy config also has a server named `hotline`, so each call let through must be answered by the desk's own endpoint by the time its step ends done, and the first that was not stops it for the session with one warning on the tape, every later request a card. A command titled like a desk tool, another server's tool, a server named like the desk's, a request offering only a standing approval, and every other agent's request are cards; a step is the desk's kind on the tape only by the same test | `driver/acp/tests/antigravity.rs` `agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card`, `only_a_desk_tools_single_approval_is_given_without_a_card`, `a_command_titled_as_a_desk_tool_is_a_card`, `a_command_titled_as_a_desk_tool_is_a_command_on_the_tape`, `a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after` (recorded: `tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl`); `driver/acp/antigravity.rs` `agys_call_of_a_desk_tool_needs_its_kind_title_and_input`, `a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops` | — |
 | A tool source a person adds or a teammate is granted can never take the desk's own server name: `hotline`, or one starting `hotline_` once lowercased with `-` and spaces as `_`, is refused when saved ("Name reserved for Hotline"), never declared to an agent and never connected by Hotline Agent, for every agent | `wire/tests/settings.rs` `a_tool_source_named_like_hotlines_own_server_is_refused`; `hotline-room/src/mcp_servers.rs` `hotlines_name_and_prefix_are_reserved` | — |
 | A session on the person's own `agy` started with any of `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_PROXY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_CA_CERT`, `AGY_PROXY_STRICT_SSL`, `AGY_CLI_DISABLE_SAFETY_FILTERING`, `AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX` set (inherited or given the teammate) writes one notice naming them, never their values, once as it starts; nothing is stripped | `driver/acp/antigravity.rs` `a_session_on_agy_names_the_variables_that_move_its_work` | — |
+| Hotline's own copy of an agent's CLI is fetched only when the owner asks at the desk, from the vendor's manifest address written into Hotline and the one exact archive address it may name, with no redirect, at or above the floor and the installed copy, its SHA-512 checked before unpacking, unpacked by the registry's rules within a cap, its signature verified on macOS before it is ever run, its `--version` the manifest's, then renamed into place under its version; sessions prefer the person's own `agy`, run the copy with its self-update off, and an older copy goes only when nothing runs on it | `driver/acp/managed/tests.rs` (all ten); `driver/acp/install.rs` `an_archive_that_unpacks_past_its_cap_is_refused`; `driver/acp/registry.rs` `antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server`; `wire/tests/owner_handler.rs` `setting_a_harness_up_is_the_desks_alone_through_the_real_handler` | — |
 | A program is looked up only in absolute PATH entries, for every agent: an empty or relative entry never finds one in the folder the desk runs from | `driver/acp/registry.rs` `a_relative_path_entry_finds_nothing` | — |
 | Finalized device text uses the existing owner/local desk call authority; companions cannot start, commit or subscribe; duplicate commits and mixed input modes are refused; disconnect cancels further input; direct replies stay on the call thread and retain their spoken version, with no new grants or remote STT spend | `wire/tests/owner_handler.rs` `voice_is_owner_only_through_the_real_handler`; `tests/voice/direct.rs` `device_text_uses_the_call_thread_and_preserves_its_spoken_reply`; `voice/room/tests/text.rs` `finalized_text_skips_stt_and_cannot_replay_or_overtake_a_pending_turn`, `text_and_audio_calls_enforce_the_negotiated_mode_and_transcript_bounds`, `canceled_text_is_not_dispatched_and_disconnect_ends_its_bound_call`; `voice/room/tests/budgets.rs` `text_input_keeps_budget_gating_before_dispatch` | — |
 | Agent harness updates are the owner's: a companion can neither list, check nor update them; an update runs only the command that belongs to where the harness is installed, never a guessed package manager | `wire/tests/owner_handler.rs` `harness_updates_are_the_owners_through_the_real_handler`; `driver/acp/updates/tests.rs` `an_npm_package_whose_npm_is_not_beside_it_is_not_given_another`, `a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all` | — |
@@ -3306,7 +3307,8 @@ directory, granted to it as one more read-only extra folder.
   `a_write_through_a_symlink_lands_nowhere`,
   `an_entry_that_climbs_out_of_its_folder_is_refused`,
   `a_set_id_or_world_writable_mode_is_refused`,
-  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused` and
+  `a_device_entry_is_refused`, `a_redirect_off_https_is_refused`,
+  `an_archive_that_unpacks_past_its_cap_is_refused` and
   `an_oversized_download_installs_nothing`, each installing nothing and
   leaving no scratch, and still installs
   `a_tarball_is_unpacked_into_place_and_its_command_made_runnable`,
@@ -3327,8 +3329,9 @@ directory, granted to it as one more read-only extra folder.
   registry; the daily model check runs in Hotline's own empty folder and is
   not affected. The fix is the managed install planned next, which installs
   into a folder Hotline owns and starts the installed program directly, not
-  `npx --prefix`. The download is capped at 2 GiB, but the unpacked size is
-  not capped yet. The registry's arguments and environment are passed as
+  `npx --prefix`. The download is capped at 2 GiB and what it unpacks to at
+  8 GiB: a tar entry's size is counted before it is written and a sparse
+  entry is refused; a zip's sizes are those its directory declares. The registry's arguments and environment are passed as
   published to every agent other than the two hand-pinned adapters. The
   registry's index is not signed: it is trusted as the https host serves
   it, so whoever controls that host chooses which exact versions and
@@ -3336,6 +3339,90 @@ directory, granted to it as one more read-only extra folder.
   agent runs with the host's permissions, the accepted risk of any ACP
   harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
+
+### Hotline's own copy of an agent's CLI
+
+The rule, for Antigravity's `agy` and any first-class agent after it:
+fetched only when the owner asks; from a vendor-owned address written into Hotline, matched exactly, no redirects, never an address from the registry or the download itself; no script from the network is ever run; checked with the strongest thing the vendor publishes, before first execution; installed only into Hotline's data folder, version-named, renamed into place, the person's own install and PATH never touched and always preferred; never below the floor or the installed version; self-update off and Hotline updates what it installed.
+
+- **Default:** nothing is fetched until the owner asks, at the desk, with
+  `harness.setup` (the agent switcher's Set up). Antigravity runs on the
+  person's own `agy` when it is 1.5.26 or newer, else on the newest copy
+  Hotline installed, else on the registry's packaged server
+  (`driver::acp::registry::agy`). Once a copy exists, the catalogue's daily
+  refresh also reads the vendor's manifest, and nothing else, so the
+  Updates screen can show a newer version; the owner sets it up again to
+  get it. Never at start, never from a phone.
+- **Grant source:** the owner, through `harness.setup` on the desk's own
+  seat. An owner's phone and a companion are refused `harness.setup` and
+  `harness.setup_status` before anything is fetched ("Set up at the desk").
+  No teammate tool reaches it.
+- **Enforcement:** outside the model, in `driver::acp::managed`, in this
+  order.
+  - The manifest comes from the one address written into Hotline for this
+    machine
+    (`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`),
+    with no redirect followed and only a 200 taken, at most 1 MiB, and is
+    read strictly: exactly `version`, `url` and `sha512`, a version of two
+    to four numbers of digits only, a SHA-512 of exactly 128 hex characters.
+  - Its version must be at or above the floor (1.5.26, the same as the
+    person's own; 1.5.22 to 1.5.25 also saved a client's MCP environment,
+    headers and tokens into saved conversations and forks) and at or above
+    the newest copy installed; the same version is not fetched again.
+  - The archive's address must be exactly
+    `https://storage.googleapis.com/antigravity-public/antigravity-cli/<version>-<digits>/<folder>/<file>`,
+    with `<version>` the manifest's and `<folder>/<file>` this machine's
+    (`darwin-arm/cli_mac_arm64.tar.gz`, `darwin-x64/cli_mac_x64.tar.gz`,
+    `linux-x64/cli_linux_x64.tar.gz`, `linux-arm/cli_linux_arm64.tar.gz`):
+    no port, user, query, fragment, escape or other host, checked as text
+    and as a URL parser reads it. It is downloaded with no redirect, at
+    most 1 GiB, into a scratch folder beside the copies.
+  - The download's SHA-512 must be the manifest's before anything of it is
+    unpacked. It is unpacked by the registry install's rules above (no
+    link, device, FIFO, set-id or world-writable entry, nothing outside its
+    folder, no sparse entry) and at most 2 GiB. The program
+    (`antigravity`, a regular file) is put in a folder of its own as
+    `agy`, the name Google's installer gives it, and the rest dropped.
+  - On macOS, before it is ever run, `/usr/bin/codesign --verify --strict
+    -R '=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6]
+    exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and
+    certificate leaf[subject.OU] = "EQHXZ8M8AV"'` must pass: Google's
+    Developer ID for Antigravity's team.
+  - Only then is it run, as `agy --version` with
+    `AGY_CLI_DISABLE_AUTO_UPDATE=true`, bounded, and it must say the
+    manifest's version.
+  - Its folder is renamed into place as
+    `<data>/managed-agents/agy/<version>`. Sessions started after use it,
+    always with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. A session holds the copy
+    it runs on; an older copy is removed once nothing runs on it.
+- **Tests:** `driver/acp/managed/tests.rs`
+  `the_archive_address_is_the_one_shape_google_publishes_and_nothing_near_it`,
+  `a_manifest_is_read_strictly`, `the_signature_requirement_is_built_exactly`,
+  `an_install_checks_in_order_and_lands_under_its_version`,
+  `a_download_that_does_not_match_its_hash_installs_nothing`,
+  `an_unsigned_program_is_never_run_and_one_of_another_version_is_not_kept`,
+  `an_older_version_than_the_floor_or_the_installed_copy_is_refused`,
+  `a_manifest_naming_another_address_downloads_nothing`,
+  `an_older_copy_goes_only_when_nothing_runs_on_it`,
+  `no_redirect_is_followed_and_only_200_is_an_answer`;
+  `driver/acp/install.rs` `an_archive_that_unpacks_past_its_cap_is_refused`;
+  `driver/acp/registry.rs`
+  `antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server`;
+  `driver/acp/updates/tests.rs` `antigravity_on_agy_shows_that_agys_version`;
+  `wire/tests/owner_handler.rs`
+  `setting_a_harness_up_is_the_desks_alone_through_the_real_handler`.
+- **Revocability:** a copy is a folder under `managed-agents`; deleting it
+  costs the next set-up's download. The person installing their own `agy`
+  1.5.26 or newer takes over at the next start, and Hotline's copy is then
+  never run.
+- **Residual risk (known limit):** on Linux Google publishes no signature
+  Hotline can check, so a copy there rests on TLS to Google's two hosts,
+  the exact bucket address and the manifest's SHA-512, which come from the
+  same vendor service: whoever can change that manifest service can change
+  both. Windows is published as a bare `.exe` and is not offered. The
+  manifest's address is Google's updater's, read from `agy` 1.5.27; if
+  Google moves it, set-up fails closed until Hotline is changed. A copy
+  runs with the host's permissions, as the person's own would.
 
 ### Harness updates (task-341)
 
@@ -5136,15 +5223,16 @@ nothing of the account.
   response's body. The desk never refreshes the token or writes the file: an
   expired sign-in is no reading until the CLI signs in again.
 - **Google Antigravity** (`driver/acp/plan/agy_usage.rs`): the `agy`
-  binary its teammates run on (`agy acp`, 1.5.26 or later, chosen in
-  `driver/acp/registry.rs`) is run as `agy usage --json` in an empty folder
+  binary its teammates run on (`agy acp`, 1.5.26 or later, the person's
+  own or else Hotline's own copy, chosen in `driver/acp/registry.rs`) is run as `agy usage --json` in an empty folder
   (`cache/plan-read/antigravity-acp`), with the environment those teammates
   get (the desk's own `HOME`), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, no stdin,
   ten seconds and 256 KB of stdout; one still running is killed with its
   group. Sessions and the read both use the CLI's own profile
   (`~/.gemini/antigravity-cli`), so the quota is the sessions' sign-in's.
   The desk reads, copies and keeps no token. While the teammates run on the
-  registry's packaged server (no `agy` new enough), nothing is read. Its
+  registry's packaged server (no `agy` new enough of the person's own and no
+  copy of Hotline's), nothing is read. Its
   stderr is kept only to tell "not signed in" and "too old" apart, in one
   line of the desk's log in the desk's own words; nothing it writes is
   logged or shown. Choosing the `agy` asks each candidate `agy --version`

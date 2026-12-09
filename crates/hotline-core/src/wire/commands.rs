@@ -457,6 +457,12 @@ pub(crate) async fn run(
             .harness_update(&backend_id)
             .await
             .map(|update| json!(update)),
+        Command::HarnessSetup { backend_id } => {
+            room.harness_setup(&backend_id).map(|setup| json!(setup))
+        }
+        Command::HarnessSetupStatus { backend_id } => room
+            .harness_setup_status(&backend_id)
+            .map(|setup| json!(setup)),
         Command::SkillsList { persona_id } => room
             .skills(persona_id.as_deref())
             .map(|skills| json!(skills)),

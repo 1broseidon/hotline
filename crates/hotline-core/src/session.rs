@@ -955,6 +955,8 @@ pub struct Room {
     computers: Computer,
     /// Where each agent harness this desk runs stands on updates.
     harness_updates: Arc<crate::driver::acp::updates::Updates>,
+    /// Hotline's own copies of harnesses' CLIs, set up when the owner asks.
+    harness_setups: Arc<crate::driver::acp::managed::Setups>,
     /// Where the secrets a computer is granted are read from, on their way
     /// to it. A room without one — a test's — grants none.
     vault: Option<Arc<Vault>>,
@@ -1197,6 +1199,7 @@ impl Room {
             push,
             computers,
             harness_updates: Arc::default(),
+            harness_setups: Arc::default(),
             vault,
             desk_shell: desk_shell::DeskShell::default(),
             passkey_armings: Mutex::new(HashMap::new()),

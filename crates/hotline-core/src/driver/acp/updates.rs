@@ -142,6 +142,15 @@ pub(crate) trait World: Send + Sync {
     ) -> Result<String, String>;
     async fn refresh_catalogue(&self, root: &Path);
     async fn fetch_release(&self, root: &Path, backend_id: &str) -> Result<(), String>;
+    /// What `program --version` says, asked as Antigravity's `agy` is
+    /// asked: told not to update itself, bounded.
+    async fn version_of(&self, program: &Path) -> Option<String> {
+        let program = program.to_path_buf();
+        tokio::task::spawn_blocking(move || registry::ask_version(&program))
+            .await
+            .ok()
+            .flatten()
+    }
     /// Whether a running program's file cannot be replaced here: Windows.
     fn locks_running_programs(&self) -> bool;
     /// `command` in winget's packages folder, for a CLI winget installed
@@ -263,6 +272,19 @@ pub(crate) struct Harness {
     pub package: Option<Package>,
     /// A release fetched from the registry.
     pub release: Option<Release>,
+    /// The program it runs directly, by path, when it is not a CLI Hotline
+    /// knows by name: Antigravity's `agy`, the person's own or Hotline's
+    /// copy.
+    pub program: Option<Program>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Program {
+    pub path: PathBuf,
+    /// Whether it is Hotline's own copy ([`super::managed`]), which Hotline
+    /// updates when the owner sets it up again; the person's own updates
+    /// itself.
+    pub managed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,8 +321,17 @@ pub(crate) fn harnesses(root: &Path, used: &[String]) -> Vec<Harness> {
                         command: PathBuf::from(&launch.command),
                         dir: archive.dir.clone(),
                     });
+            let program = backend
+                .launch
+                .as_ref()
+                .and_then(|launch| super::plan::agy_usage::sessions_agy(launch))
+                .map(|path| Program {
+                    path: path.to_path_buf(),
+                    managed: super::managed::is_managed(root, path),
+                });
             Harness {
                 cli: registry::cli_of(&backend.id).map(str::to_string),
+                program,
                 id: backend.id,
                 name: backend.name,
                 package,
@@ -752,11 +783,40 @@ pub(crate) fn release_part(world: &dyn World, release: &Release) -> Part {
     }
 }
 
+/// The part of a harness run on a program by path: its version, and for
+/// Hotline's own copy the newer one the vendor's manifest named at the last
+/// daily check. Nothing here updates it: the person's own updates itself,
+/// and Hotline's is set up again by the owner (`harness.setup`).
+pub(crate) async fn program_part(
+    world: &dyn World,
+    root: &Path,
+    harness: &Harness,
+    program: &Program,
+) -> Part {
+    let installed = world.version_of(&program.path).await;
+    let latest = program
+        .managed
+        .then(|| super::managed::vendor_of(&harness.id))
+        .flatten()
+        .and_then(|vendor| super::managed::latest_seen(root, vendor));
+    let behind = matches!((&latest, &installed), (Some(latest), Some(installed)) if newer(latest, installed));
+    Part {
+        kind: Kind::Cli,
+        installed,
+        latest,
+        behind,
+        step: None,
+    }
+}
+
 /// Every part of `harness`, checked.
 pub(crate) async fn parts_of(world: &dyn World, root: &Path, harness: &Harness) -> Vec<Part> {
     let mut parts = Vec::new();
     if let Some(cli) = &harness.cli {
         parts.push(cli_part(world, cli).await);
+    }
+    if let Some(program) = &harness.program {
+        parts.push(program_part(world, root, harness, program).await);
     }
     if let Some(package) = &harness.package {
         parts.push(package_part(world, root, package));
@@ -1158,6 +1218,7 @@ pub(crate) fn harness_for_tests(id: &str, cli: Option<&str>, package: Option<&st
             runner: "npx".into(),
         }),
         release: None,
+        program: None,
     }
 }
 

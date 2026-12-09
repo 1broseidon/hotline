@@ -371,6 +371,12 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// The mode the agent's process was started in, when it was started in
+    /// one (Grok Build's Always approve, a flag on its command line).
+    fn launched_mode(&self) -> Option<String> {
+        None
+    }
+
     /// The subagents the agent runs and shows, each as it starts, works and
     /// ends. Hotline Agent's subagents are the room's own runs, so only a
     /// harness that reports its own answers `Some`.

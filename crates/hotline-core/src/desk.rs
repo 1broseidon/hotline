@@ -326,6 +326,7 @@ impl Desk {
         install_crypto_provider();
         let log = Log::open(root);
         log.migrate_backend_id()?;
+        log.migrate_grok_build()?;
         // A desk from before the lead, with one teammate, gets that one as
         // its lead here, by the rule creating and deleting follow.
         room::settle_lead(&log).map_err(io::Error::other)?;
@@ -708,6 +709,10 @@ impl RoomHandle for Desk {
 
     fn info(&self, persona_id: &str) -> SessionInfo {
         self.room.info(persona_id)
+    }
+
+    fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        self.room.launched_mode(persona_id)
     }
 
     fn subscribe_info(&self) -> broadcast::Receiver<SessionInfo> {

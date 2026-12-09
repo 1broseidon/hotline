@@ -15,6 +15,7 @@
 //! process, started how", and the built-in agent has no child process, no
 //! binary to find and nothing to download.
 
+use super::grok_build::{self, GROK_BUILD};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -167,17 +168,13 @@ struct Adapted {
 }
 
 const NATIVE: &[Native] = &[
+    // Cursor's CLI and xAI's Grok CLI, merged into one in Grok Build 2.0. Which
+    // program runs it is read off the machine (`grok_build::here`); `cursor`
+    // is an alias of this row, never a row of its own.
     Native {
-        id: "cursor",
-        name: "Cursor",
-        description: "Cursor's agent CLI, signed in with your Cursor account.",
-        command: "cursor-agent",
-        args: &["acp"],
-    },
-    Native {
-        id: "grok-build",
+        id: GROK_BUILD,
         name: "Grok Build",
-        description: "xAI's Grok CLI, signed in with your Grok account.",
+        description: "The Grok Build CLI, signed in with your Grok Build account.",
         command: "grok",
         args: &["agent", "stdio"],
     },
@@ -288,21 +285,30 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
     let mut backends: Vec<Backend> = Vec::new();
 
     for native in NATIVE {
-        let found = which(native.command);
+        let (command, found, args) = if native.id == GROK_BUILD {
+            let install = grok_build::here();
+            (
+                install.command(),
+                install.path().map(Path::to_path_buf),
+                install.args(),
+            )
+        } else {
+            (native.command, which(native.command), native.args)
+        };
         backends.push(Backend {
             id: native.id.to_string(),
             name: native.name.to_string(),
             description: native.description.to_string(),
             launch: Some(Launch {
                 command: found.as_deref().map_or_else(
-                    || native.command.to_string(),
+                    || command.to_string(),
                     |found| found.to_string_lossy().into_owned(),
                 ),
-                args: native.args.iter().map(|arg| (*arg).to_string()).collect(),
+                args: args.iter().map(|arg| (*arg).to_string()).collect(),
                 env: Vec::new(),
             }),
             archive: None,
-            unavailable: found.is_none().then(|| machine.missing(native.command)),
+            unavailable: found.is_none().then(|| machine.missing(command)),
         });
     }
 
@@ -375,6 +381,9 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
         .agents
         .iter()
         .filter(|agent| !backends.iter().any(|known| known.id == agent.id))
+        // An alias's own catalogue entry (Cursor's CLI, as a download) would
+        // put a second, signed-out Grok Build in front of the person.
+        .filter(|agent| !grok_build::is_alias(&agent.id))
         .map(|agent| {
             let (launch, archive, unavailable) = match start_for(root, agent) {
                 None => (
@@ -408,6 +417,7 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
 
 /// The backend with this id, or `None` when nothing on this machine knows it.
 pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
+    let backend_id = grok_build::canonical(backend_id);
     cached_backends(root)
         .into_iter()
         .find(|backend| backend.id == backend_id)
@@ -418,6 +428,7 @@ pub fn known(root: &Path, backend_id: &str) -> Option<Backend> {
 /// a teammate runs, not whether this desk could start it. `None` for an id
 /// neither this build nor the cached catalogue knows.
 pub fn name_of(root: &Path, backend_id: &str) -> Option<String> {
+    let backend_id = grok_build::canonical(backend_id);
     if let Some(native) = NATIVE.iter().find(|native| native.id == backend_id) {
         return Some(native.name.to_string());
     }
@@ -596,6 +607,7 @@ pub(crate) fn ask_version(path: &Path) -> Option<String> {
 /// are looked at for their models (and their sign-in) before any teammate
 /// runs on them; the catalogue's many others only once one has.
 pub fn named(backend_id: &str) -> bool {
+    let backend_id = grok_build::canonical(backend_id);
     NATIVE.iter().any(|native| native.id == backend_id)
         || ADAPTED.iter().any(|adapted| adapted.id == backend_id)
 }
@@ -604,6 +616,10 @@ pub fn named(backend_id: &str) -> bool {
 /// own command, or the client an adapter translates for. `None` for an agent
 /// that is only an adapter, a runner package or a fetched release.
 pub(crate) fn cli_of(backend_id: &str) -> Option<&'static str> {
+    let backend_id = grok_build::canonical(backend_id);
+    if backend_id == GROK_BUILD {
+        return Some(grok_build::here().command());
+    }
     NATIVE
         .iter()
         .find(|native| native.id == backend_id)
@@ -1700,13 +1716,15 @@ mod tests {
                 .iter()
                 .find(|backend| backend.id == native.id)
                 .unwrap_or_else(|| panic!("{} is missing", native.id));
+            // Grok Build's arguments are those of the CLI found on the machine.
+            let args: &[&str] = if native.id == GROK_BUILD {
+                grok_build::here().args()
+            } else {
+                native.args
+            };
             assert_eq!(
                 found.launch.as_ref().unwrap().args,
-                native
-                    .args
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
+                args.iter().map(ToString::to_string).collect::<Vec<_>>()
             );
         }
         let claude = backends
@@ -1718,6 +1736,37 @@ mod tests {
             claude.launch.as_ref().unwrap().args[1]
                 .starts_with("@agentclientprotocol/claude-agent-acp@")
         );
+    }
+
+    /// Cursor is an alias of Grok Build: one row, whatever the catalogue
+    /// lists, and the old id still finds it by name and by row.
+    #[test]
+    fn cursor_is_grok_build_and_never_a_row_of_its_own() {
+        let root = scratch("alias");
+        write_catalogue(
+            &root,
+            serde_json::json!([
+                {
+                    "id": "cursor",
+                    "name": "Cursor",
+                    "description": "Cursor's agent.",
+                    "distribution": {"binary": {}}
+                }
+            ]),
+        );
+        let backends = cached_backends(&root);
+        assert!(backends.iter().all(|backend| backend.id != "cursor"));
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|backend| backend.name == "Grok Build")
+                .count(),
+            1
+        );
+        assert_eq!(known(&root, "cursor").unwrap().id, GROK_BUILD);
+        assert_eq!(name_of(&root, "cursor").as_deref(), Some("Grok Build"));
+        assert!(named("cursor"));
+        assert_eq!(cli_of("cursor"), cli_of(GROK_BUILD));
     }
 
     /// A catalogue entry Hotline was not taught is listed, and the version it

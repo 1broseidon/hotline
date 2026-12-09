@@ -182,7 +182,7 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `session.cancel` | `{personaId, interrupt?}` | none; stops the turn in flight and drops what waited behind it, failing at once a colleague's question among that. Without `interrupt`, as the phone and an older window send it, it is the person's Stop: a question the turn was answering fails to its asker with "The person stopped the answer to this question. Do not ask it again unless they ask.", and a first-contact card up expires. `interrupt` is the window's Interrupt and Esc: that answer fails with "The person interrupted the answer to this question. Ask it again if you still need it.", and a first-contact card stays up. An older desk ignores the flag and stops |
 | `session.set_model` | `{personaId, modelId}` | `SessionInfo` |
 | `session.set_mode` | `{personaId, modeId}` | `SessionInfo` |
-| `plan.refresh` | `{personaId}` | none, at once; the model picker opened on that teammate. Its login's plan (one reading per harness login, kept across restarts) is read again, out of band, when the reading is over two minutes old, whether or not the teammate is running: Claude Code by its CLI's `get_usage` control request, Codex by `codex app-server`'s `account/rateLimits/read` (its session logs when that cannot be reached), Grok Build by xAI's billing endpoint; none sends a prompt (see security.md, "A harness login's plan, read out of band"). The reading arrives on `SessionInfo.planUsage` of every teammate on that login. An agent whose plan the desk does not read does nothing; an unknown teammate is refused |
+| `plan.refresh` | `{personaId}` | none, at once; the model picker opened on that teammate. Its login's plan (one reading per harness login, kept across restarts) is read again, out of band, when the reading is over two minutes old, whether or not the teammate is running: Claude Code by its CLI's `get_usage` control request, Codex by `codex app-server`'s `account/rateLimits/read` (its session logs when that cannot be reached), Grok Build by its CLI's `_x.ai/billing` (1.x) or `_x.ai/account/usage` (2.0); none sends a prompt (see security.md, "A harness login's plan, read out of band"). The reading arrives on `SessionInfo.planUsage` of every teammate on that login. An agent whose plan the desk does not read does nothing; an unknown teammate is refused |
 | `session.set_config` | `{personaId, configId, value}` | `SessionInfo`. A companion phone may set only a config the live session reports as an effort; any other is refused with "Change that on your desktop." |
 | `session.answer_permission` | `{personaId, requestId, optionId}` | none; `collab:` request ids are room-owned collaboration cards |
 | `agent.auth.start` | `{personaId, methodId}` | `{id}`; starts signing a harness teammate's agent in, by one of the methods its session offers. The attempt is this socket's: another socket naming its id is refused, and it ends when this socket closes |
@@ -537,8 +537,8 @@ any policy change. A second change while a restart is under way starts the
 teammate again on both; a stop during it leaves the teammate stopped. A room
 preparing to restart for an update refuses the change's restart in the
 answer (`Hotline is restarting`), after the change is saved, as before.
-`session.set_mode` into or out of a mode its harness is launched in (Cursor's
-Run Everything), also when `mobile.persona_access` names one, still answers
+`session.set_mode` into or out of a mode its harness is launched in (Grok
+Build's Always approve), also when `mobile.persona_access` names one, still answers
 after that relaunch.
 
 `folders` is the teammate's extra folders, `[{path, writable?}]`, on the

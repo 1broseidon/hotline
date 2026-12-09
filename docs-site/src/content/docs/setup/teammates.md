@@ -23,10 +23,9 @@ modes:
 | --- | --- |
 | Claude Code | the `claude` CLI, and `npx` |
 | Codex | the `codex` CLI, and `npx` |
-| Cursor | `cursor-agent` |
+| Grok Build | `grok` (Grok Build 2.0), or the older `cursor-agent` or `grok` 1.x |
 | opencode | `opencode` |
 | Gemini CLI | `gemini` |
-| Grok Build | `grok` |
 | Muse Code | the `muse` CLI, and `npx` |
 
 Hotline also reads the [Agent Client Protocol](https://agentclientprotocol.com)
@@ -56,6 +55,31 @@ one trusts its permission model.
 A message you send while a Claude Code, Codex or Muse Code teammate is
 working reaches the task it is on. Other tools read it when they finish the
 turn.
+
+### Grok Build
+
+Cursor's agent CLI and xAI's Grok CLI are now one tool, Grok Build 2.0, and
+Hotline has one Grok Build agent for it. It runs whichever of them this
+machine has, newest first. On an older Cursor or Grok CLI, **Settings →
+Updates** offers a switch to Grok Build 2.0 on the Grok Build row; nothing
+changes until you press **Switch**. With both older CLIs installed, a
+teammate that came from Cursor keeps the Cursor one and every other
+teammate keeps Grok.
+
+Teammates that ran on Cursor move to Grok Build when Hotline updates, with
+their model, effort and permission mode. A teammate that was in Run
+Everything says once that it is now in Always approve. If Grok Build does
+not offer the model or effort, the teammate uses Grok Build's default and
+its chat says so once. Each starts a new Grok Build session; its chat history stays.
+
+Grok Build's **Always approve** permission mode (Cursor's **Run
+Everything**) lets it run its tools without asking. What Grok Build still
+asks in that mode, such as its own ask rules or a question for you, comes
+as a permission card as usual. If your Grok settings forbid the mode
+(`disable_bypass_permissions_mode` in `requirements.toml`), picking it says
+"Blocked by Grok Build settings". If Grok Build is set to approve
+everything in its own settings, the teammate's chat says so once while it
+stays that way.
 
 **Settings → General → New teammates → Thinks with** sets which driver a
 new teammate gets, and **Model** which model, when that is Hotline Agent.

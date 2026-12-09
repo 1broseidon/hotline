@@ -1373,7 +1373,13 @@ canUpdate: boolean,
  * One sentence: why a check or an update failed, or what an update
  * changed.
  */
-detail?: string, };
+detail?: string, 
+/**
+ * What Update switches the harness to, when it is another program with
+ * its own sign-in rather than a newer version: "Grok Build 2.0" for a
+ * legacy Grok or Cursor CLI. The button says Switch, not Update.
+ */
+switchTo?: string, };
 
 /**
  * Where one harness stands. The parts behind it are the desk's business:

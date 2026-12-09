@@ -450,8 +450,22 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         // A subagent's own pickers are not the conversation's.
         SessionUpdate::CurrentModeUpdate(_) | SessionUpdate::ConfigOptionUpdate(_)
             if pen.child.is_some() => {}
+        // As the mode the session opened in, through `modes::current`: a
+        // process started in Always approve shows it unless the session
+        // says it does not act, and one that was not is never shown in it.
         SessionUpdate::CurrentModeUpdate(mode) => {
-            lock(&live.session).info.current_mode_id = Some(mode.current_mode_id.0.to_string());
+            let mut session = lock(&live.session);
+            let launched = live
+                .launched_always_approve
+                .load(Ordering::SeqCst)
+                .then_some(super::modes::RUN_EVERYTHING);
+            session.info.current_mode_id = super::modes::current(
+                &live.backend_id,
+                launched,
+                Some(mode.current_mode_id.0.to_string()),
+                &session.info.modes,
+            );
+            drop(session);
             live.publish_info();
         }
         SessionUpdate::ConfigOptionUpdate(update) => {
@@ -520,6 +534,20 @@ pub(super) async fn ask_permission(
             RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(allow)),
         ));
         return;
+    }
+    // What still asks of a process started in Always approve is what Grok
+    // keeps asking on purpose (its deny and ask rules and hooks, plan-mode
+    // approvals, questions to the person, an organisation's lock), so it is
+    // a card like any other. Its shape is logged, to learn what comes: the
+    // tool's kind, the kinds and count of the options, and the title's
+    // length; never the title or the input, which can carry a command line
+    // and what is in it.
+    if live.launched_always_approve.load(Ordering::SeqCst) {
+        eprintln!(
+            "[acp] {}: {}",
+            live.backend_id,
+            request_shape(&live, &request)
+        );
     }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
@@ -686,6 +714,45 @@ fn own_words(input: Option<&Value>) -> Option<String> {
 /// Antigravity's are read in its own shapes ([`super::antigravity`]) and said
 /// as Claude's are: `Run <command>`, `Fetch <address>`, `Write <file>` or
 /// `Edit <file>`, never its own `Run <tool>?`.
+/// A permission request as its shape alone: the tool's kind, the kinds of
+/// its options and how many, and how long its title is. Nothing the agent
+/// wrote is in it.
+pub(super) fn request_shape(live: &Live, request: &RequestPermissionRequest) -> String {
+    let kind = request
+        .tool_call
+        .fields
+        .kind
+        .map(kind_of)
+        .or_else(|| {
+            lock(&live.tools)
+                .get(request.tool_call.tool_call_id.0.as_ref())
+                .map(|line| line.kind.clone())
+        })
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    let options: Vec<String> = request
+        .options
+        .iter()
+        .map(|option| {
+            serde_json::to_value(option.kind)
+                .ok()
+                .and_then(|kind| kind.as_str().map(str::to_string))
+                .unwrap_or_else(|| "other".to_string())
+        })
+        .collect();
+    let title = request
+        .tool_call
+        .fields
+        .title
+        .as_deref()
+        .map_or(0, |title| title.chars().count());
+    format!(
+        "permission asked in Always approve: tool kind {kind}, {} options [{}], title {title} characters",
+        options.len(),
+        options.join(", ")
+    )
+}
+
 fn describe_request(live: &Live, call: &acp::ToolCallUpdate) -> String {
     let tools = lock(&live.tools);
     let known = tools.get(call.tool_call_id.0.as_ref());

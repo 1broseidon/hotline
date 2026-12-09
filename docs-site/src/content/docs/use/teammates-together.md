@@ -53,7 +53,7 @@ Goldie. If you allow this, Huck does the work with its own access: your
 whole Mac." It also waits in **Needs you** above the message field.
 
 You are also asked when a teammate asks a colleague that runs on another
-agent, such as Claude Code, Codex or Cursor, since Hotline can't see what
+agent, such as Claude Code, Codex or Grok Build, since Hotline can't see what
 that agent can reach. The card says, for example, "Goldie wants Huck to do
 work: Huck runs on Codex, which sets its own access. If you allow this, Huck
 does the work with that access." A teammate with **Whole machine** on is

@@ -557,9 +557,15 @@ pub(crate) async fn run(
             persona_id,
             backend_id,
             model_id,
-        } => set_backend(log, room, &persona_id, &backend_id, model_id.as_deref())
-            .await
-            .map(|info| json!(info)),
+        } => set_backend(
+            log,
+            room,
+            &persona_id,
+            crate::driver::acp::grok_build::canonical(&backend_id),
+            model_id.as_deref(),
+        )
+        .await
+        .map(|info| json!(info)),
 
         Command::SessionSetMode {
             persona_id,

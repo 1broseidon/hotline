@@ -351,7 +351,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
     let briefing = crate::session::preamble(&ada, None, None, &[], false);
     let driver = ChildAgent::new(
         root,
-        "cursor".to_string(),
+        "grok-build".to_string(),
         briefing.clone(),
         TeammateTools::new(&held, "ada"),
     );
@@ -361,7 +361,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
     let info = driver.handshake(&ada, client_transport()).await.unwrap();
     assert_eq!(*info_updates.borrow_and_update(), info);
     // A listed backend goes by its listed name, not the one it reports.
-    assert_eq!(info.agent_name, "Cursor");
+    assert_eq!(info.agent_name, "Grok Build");
     assert_eq!(info.agent_version.as_deref(), Some("1.2.3"));
     assert_eq!(info.session_id.as_deref(), Some("fresh-session"));
     assert!(!info.context_restored);
@@ -370,7 +370,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
             .iter()
             .map(|mode| mode.id.as_str())
             .collect::<Vec<_>>(),
-        // Cursor's Run Everything beside the modes its session lists.
+        // Grok Build's Always approve beside the modes its session lists.
         ["ask", "agent", crate::driver::acp::modes::RUN_EVERYTHING]
     );
     assert_eq!(info.current_mode_id.as_deref(), Some("ask"));
@@ -448,6 +448,90 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
         2,
         "house style is in the preamble, not a second block"
     );
+}
+
+/// A Grok Build teammate started in Always approve: a permission request
+/// that still comes is what Grok keeps asking on purpose, so it is a card,
+/// as for any teammate, answered by the person; nothing answers it for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_still_comes_in_always_approve_is_a_card() {
+    for launched in [true, false] {
+        let root = scratch("always-approve");
+        let heard = Heard::default();
+        let agent = scripted_agent(heard.clone(), false);
+        let held = room("always-approve-room");
+        let ada = persona(&scratch_cwd(), Vec::new());
+        let driver = ChildAgent::new(
+            root,
+            "grok-build".to_string(),
+            String::new(),
+            TeammateTools::new(&held, "ada"),
+        );
+        tokio::spawn(agent);
+        driver.handshake(&ada, client_transport()).await.unwrap();
+        driver
+            .live
+            .launched_always_approve
+            .store(launched, Ordering::SeqCst);
+        let mut updates = driver
+            .prompt(
+                "check the harbour".to_string(),
+                Vec::new(),
+                Reach::Workspace,
+            )
+            .await;
+        let mut carded = 0;
+        loop {
+            match next(&mut updates).await {
+                Update::Permission { request_id, .. } => {
+                    carded += 1;
+                    assert!(driver.answer_permission(&request_id, "once"));
+                }
+                Update::ToolResult { ok, .. } => assert!(ok, "the person allowed it"),
+                Update::Turn { stop_reason, .. } => {
+                    assert_eq!(stop_reason, "end_turn");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            carded, 1,
+            "a card whether or not launched in Always approve"
+        );
+    }
+}
+
+/// What is logged of a request in Always approve is its shape: never its
+/// title or input, which can carry a command line and a secret in it.
+#[test]
+fn a_request_in_always_approve_is_logged_by_its_shape_only() {
+    let live = Live::default();
+    let request = RequestPermissionRequest::new(
+        SessionId::new("s"),
+        ToolCallUpdate::new(
+            ToolCallId::new("c1"),
+            ToolCallUpdateFields::new()
+                .kind(ToolKind::Execute)
+                .title("curl -H 'Authorization: Bearer sk-secret' https://x")
+                .raw_input(serde_json::json!({"command": "echo sk-secret"})),
+        ),
+        vec![
+            acp::PermissionOption::new("once", "Allow once", PermissionOptionKind::AllowOnce),
+            acp::PermissionOption::new("never", "Deny", PermissionOptionKind::RejectOnce),
+        ],
+    );
+    let shape = super::translate::request_shape(&live, &request);
+    assert!(
+        !shape.contains("sk-secret") && !shape.contains("curl"),
+        "{shape}"
+    );
+    assert!(shape.contains("tool kind execute"), "{shape}");
+    assert!(
+        shape.contains("2 options [allow_once, reject_once]"),
+        "{shape}"
+    );
+    assert!(shape.contains("title 51 characters"), "{shape}");
 }
 
 #[tokio::test]

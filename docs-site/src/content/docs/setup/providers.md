@@ -58,8 +58,7 @@ own login; Hotline Agent uses the connection you add here.
 | --- | --- | --- |
 | Claude Code | The `claude` CLI's own login, or `ANTHROPIC_API_KEY` | The Claude account `claude` is signed in to, or the key's Anthropic API account |
 | Codex | The `codex` CLI's own login, or `OPENAI_API_KEY` | The ChatGPT account `codex` is signed in to, or the key's OpenAI API account |
-| Cursor | `cursor-agent`'s login, your Cursor account | Your Cursor account |
-| Grok Build | `grok`'s login, your Grok account | Your Grok account |
+| Grok Build | `grok`'s login (or the older `cursor-agent`'s), your Grok Build account | Your Grok Build account |
 | Gemini CLI | `gemini`'s own sign-in | The account or key it signed in with |
 | opencode | The providers you set up in opencode | Each of those providers |
 | Muse Code | `muse`'s own login | Your Muse Code account |
@@ -158,6 +157,6 @@ subscription's, or nothing.
 
 ## Teammates that bring their own login
 
-Teammates that run Claude Code, Codex, Cursor, opencode, Gemini CLI, Grok
-Build or Muse Code sign in through that tool, not through Hotline. Hotline
+Teammates that run Claude Code, Codex, Grok Build, opencode, Gemini CLI or
+Muse Code sign in through that tool, not through Hotline. Hotline
 holds no key for them. See [Teammates and drivers](/docs/setup/teammates/).

@@ -1362,10 +1362,10 @@ impl Driver {
                 let _ = self.events.send(Err(error)).await;
             }
         }
-        let _ = timeout(CLOSE_TIMEOUT, sideband.close(None)).await;
+        super::hang_up(&mut sideband).await;
         self.peer.close().await;
         if let Some((mut ready, _)) = self.ready.take() {
-            let _ = timeout(CLOSE_TIMEOUT, ready.sideband.close(None)).await;
+            super::hang_up(&mut ready.sideband).await;
             ready.peer.close().await;
         }
     }
@@ -1556,7 +1556,7 @@ impl Driver {
         self.who = who;
         self.call = call;
         tokio::spawn(async move {
-            let _ = timeout(CLOSE_TIMEOUT, old_sideband.close(None)).await;
+            super::hang_up(&mut old_sideband).await;
             old_peer.close().await;
         });
         let now = Instant::now();
@@ -1668,7 +1668,7 @@ impl Driver {
             match self.live.join(&self.who, &self.call).await {
                 Ok(fresh) => {
                     let mut old = std::mem::replace(sideband, fresh);
-                    let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
+                    tokio::spawn(async move { super::hang_up(&mut old).await });
                     self.output.heard = Heard::default();
                     return self.emit(RealtimeEvent::Renewed).await;
                 }

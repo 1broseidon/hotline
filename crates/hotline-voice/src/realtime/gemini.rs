@@ -80,7 +80,6 @@ const OUTPUT_RATE: u32 = 24_000;
 /// about ten minutes of one voice. The documented default is 80% of 131,072.
 const COMPRESS_AT_TOKENS: u32 = 16_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// An unreachable server is retried this many times, a doubling wait apart.
 const RECONNECTS: u32 = 3;
 const RECONNECT_WAIT: Duration = Duration::from_millis(250);
@@ -515,7 +514,7 @@ impl Driver {
                 let _ = self.events.send(Err(error)).await;
             }
         }
-        let _ = timeout(CLOSE_TIMEOUT, socket.close(None)).await;
+        super::hang_up(&mut socket).await;
     }
 
     async fn drive(
@@ -1060,7 +1059,8 @@ impl Driver {
     /// fresh session knows none of them, so a result for one is not sent.
     async fn replace(&mut self, socket: &mut Socket, fresh: Socket, resumed: bool) {
         let mut old = std::mem::replace(socket, fresh);
-        let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
+        // The call goes on on `fresh` while the old socket hangs up.
+        tokio::spawn(async move { super::hang_up(&mut old).await });
         if !resumed {
             self.calls.clear();
             self.cancelled.clear();

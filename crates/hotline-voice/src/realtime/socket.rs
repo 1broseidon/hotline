@@ -42,7 +42,6 @@ const OPENAI_RENEW_AFTER: Duration = Duration::from_mins(55);
 const OPENAI_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
 const RENEW_GRACE: Duration = Duration::from_mins(4);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Unreachable providers are retried this many times, a doubling wait apart.
 const RECONNECTS: u32 = 3;
 const RECONNECT_WAIT: Duration = Duration::from_millis(250);
@@ -401,7 +400,7 @@ impl Driver {
                 let _ = self.events.send(Err(error)).await;
             }
         }
-        let _ = timeout(CLOSE_TIMEOUT, socket.close(None)).await;
+        super::hang_up(&mut socket).await;
     }
 
     async fn drive(
@@ -769,7 +768,8 @@ impl Driver {
 
     async fn replace(&mut self, socket: &mut Socket, fresh: Socket) -> Result<(), SpeechError> {
         let mut old = std::mem::replace(socket, fresh);
-        let _ = timeout(CLOSE_TIMEOUT, old.close(None)).await;
+        // The call goes on on `fresh` while the old socket hangs up.
+        tokio::spawn(async move { super::hang_up(&mut old).await });
         self.said();
         self.audio_item = None;
         self.responding = false;

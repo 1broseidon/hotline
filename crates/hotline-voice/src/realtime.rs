@@ -64,6 +64,32 @@ use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+/// How long hanging up waits for the provider's side of the close.
+const HANG_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Hangs up a provider's socket in order (RFC 6455 5.5.1 and 7.1.1): our
+/// Close, then whatever the provider still sends, read and dropped, until
+/// its Close or the end of the stream, within [`HANG_UP_WAIT`]. Dropping the
+/// stream as soon as our Close is out leaves unread what the provider sent
+/// meanwhile, and a live voice is always sending; a socket closed with
+/// unread data is reset, not closed. The provider then sees the call drop
+/// rather than end, and on Windows it loses what it had not yet read of
+/// ours, our last events and the Close among them, as the adapter contract
+/// test's fake provider did on Windows CI while unix let it read them first.
+pub(crate) async fn hang_up<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::StreamExt;
+    let _ = tokio::time::timeout(HANG_UP_WAIT, async {
+        if socket.close(None).await.is_err() {
+            return;
+        }
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await;
+}
+
 /// The largest microphone frame one push may carry: two seconds of 16 kHz.
 const FRAME_LIMIT: usize = 64 << 10;
 /// The longest text item, in characters.

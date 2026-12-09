@@ -433,12 +433,14 @@ const ANTIGRAVITY: &str = super::antigravity::ANTIGRAVITY;
 const ANTIGRAVITY_NAME: &str = "Google Antigravity";
 
 /// The oldest `agy` whose own ACP server (`agy acp`) runs Antigravity
-/// teammates: 1.5.22, the first that also says the login's quota
-/// (`agy usage`), so sessions and the plan's limits come from one program
-/// and one sign-in. 1.5.21 answers `usage` with `unexpected argument`. An
-/// older `agy`, or none, leaves Antigravity on the registry's packaged
-/// server as before.
-pub(crate) const AGY_FLOOR: &str = "1.5.22";
+/// teammates: 1.5.26, the first whose `agy acp` takes an MCP server over
+/// HTTP in its default mode (before, only with `--process-per-session`, its
+/// own changelog says), which is how the desk's tools reach a teammate. It
+/// also says the login's quota (`agy usage`, from 1.5.22; 1.5.21 answers
+/// `unexpected argument`), so sessions and the plan's limits come from one
+/// program and one sign-in. An older `agy`, or none, leaves Antigravity on
+/// the registry's packaged server as before.
+pub(crate) const AGY_FLOOR: &str = "1.5.26";
 
 /// How long `agy --version` has to answer: it takes about 50 ms.
 const AGY_VERSION_BOUND: Duration = if cfg!(test) {
@@ -2436,10 +2438,11 @@ broken:x:not-a-number:1:::/bin/sh
         );
     }
 
-    /// With an `agy` at 1.5.22 or newer, Antigravity runs as `agy acp` under
+    /// With an `agy` at 1.5.26 or newer, Antigravity runs as `agy acp` under
     /// the registry's id, with nothing to fetch, whether or not the catalogue
-    /// lists its packaged server; with none, or an older one, or one that
-    /// says no version, the packaged server is offered as before.
+    /// lists its packaged server; with none, or an older one (1.5.25 takes
+    /// no MCP server over HTTP, so no desk tools), or one that says no
+    /// version, the packaged server is offered as before.
     #[cfg(unix)]
     #[test]
     fn antigravity_runs_on_a_new_enough_agy_and_otherwise_on_the_registrys_server() {
@@ -2447,9 +2450,11 @@ broken:x:not-a-number:1:::/bin/sh
         antigravity_catalogue(&root);
 
         for (version, own) in [
-            ("1.5.22", true),
+            ("1.5.26", true),
             ("1.5.27", true),
             ("2.0.0", true),
+            ("1.5.25", false),
+            ("1.5.22", false),
             ("1.5.21", false),
             ("1.4.9", false),
             ("not a version", false),

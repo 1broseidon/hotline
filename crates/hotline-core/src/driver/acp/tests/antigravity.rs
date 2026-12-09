@@ -1409,3 +1409,194 @@ async fn the_33rd_command_a_turn_leaves_open_ends_as_an_open_call_always_has() {
     assert_eq!(started.len(), 32);
     assert!(!started.contains(&call(32).as_str()), "{started:?}");
 }
+
+/// A turn of `agy acp` 1.5.27 (2026-12-08), driven by a stand-in model
+/// through `AGY_LLM_GATEWAY_URL` with a stand-in desk server: a desk tool
+/// listed to load up front, a command, one that exited 3, a launch of a
+/// helper that said only words, a file written, and the reply.
+const AGY_TURN: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-turn.jsonl");
+
+/// One launch of a helper that ran a command and called a desk tool, on the
+/// same `agy acp`.
+const AGY_HELPER: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-helper.jsonl");
+
+fn updates_of(recording: &str) -> Vec<Value> {
+    recording
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"]["update"].clone())
+        .collect()
+}
+
+/// `agy acp`'s calls read as the packaged server's did: the desk's tool is
+/// the desk's kind, the launch a launch, the commands commands with their
+/// output, the one that exited 3 a failed step, and the write an edit.
+/// Another agent's calls in the same shapes are as they came.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_turn_reads_as_the_packaged_servers_did() {
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates_of(AGY_TURN),
+        StopReason::EndTurn,
+    )
+    .await;
+    assert_eq!(
+        kinds(&turn),
+        [
+            (
+                "8ced3896-1bb0-41fb-8fec-6ba3b6686c6e".to_string(),
+                "mcp__hotline__post_to_chat".to_string()
+            ),
+            (
+                "cebaf742-d63f-4126-84da-f733cfd61f20".to_string(),
+                "execute".to_string()
+            ),
+            (
+                "015ce654-2632-47e0-a779-256c4beba0bd".to_string(),
+                "execute".to_string()
+            ),
+            (
+                "b283fad9-ba2d-40cf-93fd-0d0db2a97e38".to_string(),
+                super::super::translate::SUBAGENT_LAUNCH.to_string()
+            ),
+            (
+                "74af071f-d3fa-486c-a1d2-534100397142".to_string(),
+                "edit".to_string()
+            ),
+        ]
+    );
+    let results = results(&turn);
+    let result = |call: &str| {
+        results.iter().find(|(id, _, _)| id == call).map_or_else(
+            || panic!("{call}: {results:?}"),
+            |(_, ok, output)| (*ok, output.clone()),
+        )
+    };
+    let (ok, output) = result("cebaf742-d63f-4126-84da-f733cfd61f20");
+    assert!(ok && output.contains("probe-out"), "{output:?}");
+    let (ok, output) = result("015ce654-2632-47e0-a779-256c4beba0bd");
+    assert!(!ok && output.contains("bad"), "{output:?}");
+    assert_eq!(
+        result("8ced3896-1bb0-41fb-8fec-6ba3b6686c6e"),
+        (true, "Posted.".to_string())
+    );
+
+    let (turn, _, _) = played("claude-acp", updates_of(AGY_TURN), StopReason::EndTurn).await;
+    let kinds = kinds(&turn);
+    assert!(
+        kinds
+            .iter()
+            .all(|(_, kind)| !kind.starts_with("mcp__hotline__")
+                && kind != super::super::translate::SUBAGENT_LAUNCH),
+        "{kinds:?}"
+    );
+}
+
+/// `agy acp`'s helper is a run as the packaged server's was: announced under
+/// its `Role` as its first step comes, its command and its desk tool go to
+/// it, the desk's tool keeps the desk's kind, and the turn's end ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_helper_is_a_run_its_turn_ends() {
+    let (turn, reported, driver) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        updates_of(AGY_HELPER),
+        StopReason::EndTurn,
+    )
+    .await;
+    let helper = "07ee017a-45df-475d-a88c-dd39489827c2";
+    let calls: Vec<(&str, &str)> = turn
+        .iter()
+        .filter_map(|update| match update {
+            Update::ToolCall { call_id, kind, .. } => Some((call_id.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !calls.is_empty()
+            && calls.iter().all(|call| *call
+                == (
+                    "4f683799-98dc-4956-a5df-019533b14528",
+                    super::super::translate::SUBAGENT_LAUNCH
+                )),
+        "the launch alone in the turn: {calls:?}"
+    );
+    let started: Vec<(&str, &str)> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Started { child, title, .. } => Some((child.as_str(), title.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [(helper, "Lister")]);
+    let steps: Vec<(&str, &str)> = reported
+        .iter()
+        .filter_map(|report| match report {
+            SubagentReport::Update {
+                child,
+                update: Update::ToolCall { call_id, kind, .. },
+            } if child == helper => Some((call_id.as_str(), kind.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        steps.contains(&(
+            "07ee017a-45df-475d-a88c-dd39489827c2:0a149040-8708-4bc5-b07d-7b6afea4023b",
+            "execute"
+        )),
+        "{steps:?}"
+    );
+    assert!(
+        steps.contains(&(
+            "07ee017a-45df-475d-a88c-dd39489827c2:9d22f40a-a3ce-4bc3-8a12-e04b7e2aaf06",
+            "mcp__hotline__list_teammates"
+        )),
+        "{steps:?}"
+    );
+    assert!(
+        reported.iter().any(|report| matches!(
+            report,
+            SubagentReport::Update {
+                child,
+                update: Update::ToolResult { ok: true, output, .. },
+            } if child == helper && output.contains("helper-out")
+        )),
+        "{reported:?}"
+    );
+    assert!(matches!(
+        reported.last(),
+        Some(SubagentReport::Unsaid { child }) if child == helper
+    ));
+    assert!(driver.live.children.lock().unwrap().is_empty());
+}
+
+/// `agy acp`'s web search, as 1.5.27 announced one, shows its query and
+/// reads as a web search.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_web_search_shows_its_query() {
+    let search = serde_json::json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "8e564568-dc20-4f04-bbc8-d2dacdb52a1b",
+        "name": "search_web",
+        "status": "in_progress",
+        "kind": "search",
+        "title": "\"goldfish care\" on Web",
+        "rawInput": {"query": "goldfish care"},
+    });
+    let (turn, _, _) = played(
+        super::super::antigravity::ANTIGRAVITY,
+        vec![search],
+        StopReason::EndTurn,
+    )
+    .await;
+    let announced = turn.iter().find_map(|update| match update {
+        Update::ToolCall { title, kind, .. } => Some((title.clone(), kind.clone())),
+        _ => None,
+    });
+    let (title, kind) = announced.unwrap();
+    assert_eq!(title, "Search \"goldfish care\"");
+    assert_eq!(
+        crate::glance::step_said(&title, &kind, None).one,
+        "Searched the web"
+    );
+}

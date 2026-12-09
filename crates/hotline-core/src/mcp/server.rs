@@ -368,10 +368,36 @@ fn schema(value: Value) -> Arc<JsonObject> {
 /// Code does — rejects the listing and the teammate ends up with no tools at
 /// all. Zero and private is the truthful answer: the tools do not change, but
 /// what they reach is one teammate's tape.
+///
+/// Each tool says Antigravity should load it up front
+/// (`_meta["antigravity/alwaysLoad"]`, read since `agy` 1.3.3): from 1.5.26
+/// `agy acp` lists a client's tools only by name and has the model read a
+/// schema file and call them through `call_mcp_tool`, unless they say so.
+/// Every other client ignores a key that is not its own.
 fn listing(tools: Vec<Tool>) -> ListToolsResult {
+    let tools = tools
+        .into_iter()
+        .map(|mut tool| {
+            tool.meta
+                .get_or_insert_with(rmcp::model::MetaObject::new)
+                .0
+                .insert(ALWAYS_LOAD.to_string(), Value::Bool(true));
+            tool
+        })
+        .collect();
     ListToolsResult::with_all_items(tools)
         .with_ttl_ms(0)
         .with_cache_scope(CacheScope::Private)
+}
+
+/// The `_meta` key a tool tells Antigravity to load it up front with.
+const ALWAYS_LOAD: &str = "antigravity/alwaysLoad";
+
+/// Whether `name` is one of the tools this server gives any teammate,
+/// work thread or lead: how a call an agent names only by its tool is known
+/// as the desk's ([`crate::driver::acp::antigravity::desk_tool`]).
+pub(crate) fn is_desk_tool(name: &str) -> bool {
+    TOOL_NAMES.contains(&name) || [ARCHIVE_THREAD, ADD_TEAMMATE, BROWSER].contains(&name)
 }
 
 /// The tools a work thread is shown: [`descriptors`] less [`WORK_WITHOUT`],
@@ -2523,6 +2549,42 @@ mod tests {
         assert!(said(ACTIVITY).contains(
             "Waiting on someone, or on helpers you started, is not a type: say what you are waiting for in the message, here and not in the chat"
         ));
+    }
+
+    /// Every tool listed, whichever list, tells Antigravity to load it up
+    /// front: without it `agy acp` 1.5.26+ shows the model only the tools'
+    /// names (`# hotline` / `Lazy:` in its prompt, as recorded from 1.5.27)
+    /// and has it read a schema file before each call.
+    #[test]
+    fn every_listed_tool_tells_antigravity_to_load_it_up_front() {
+        for tools in [descriptors(), work_descriptors()] {
+            let listed = serde_json::to_value(listing(tools)).unwrap();
+            let tools = listed["tools"].as_array().unwrap();
+            assert_ne!(tools.len(), 0);
+            for tool in tools {
+                assert_eq!(
+                    tool["_meta"]["antigravity/alwaysLoad"],
+                    Value::Bool(true),
+                    "{}",
+                    tool["name"]
+                );
+            }
+        }
+    }
+
+    /// The desk's tools are known by name, whichever list gave them; another
+    /// server's are not.
+    #[test]
+    fn the_desks_tools_are_known_by_name() {
+        for name in TOOL_NAMES
+            .iter()
+            .chain([ADD_TEAMMATE, BROWSER, ARCHIVE_THREAD].iter())
+        {
+            assert!(is_desk_tool(name), "{name}");
+        }
+        for name in ["", "post", "to_chat", "x_post_to_chat", "message_teammate"] {
+            assert!(!is_desk_tool(name), "{name}");
+        }
     }
 
     #[test]

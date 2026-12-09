@@ -20,10 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 ### Changed
 
 - Google Antigravity teammates run on your own `agy` (`agy acp`, Antigravity
-  CLI 1.5.22 or later, found on PATH or in `~/.local/bin`) instead of the
+  CLI 1.5.26 or later, found on PATH or in `~/.local/bin`) instead of the
   registry's packaged server, so they use the same program and sign-in as
   `agy` in your terminal. With no `agy`, or an older one, they stay on the
-  packaged server as before.
+  packaged server as before. Their steps read as before on either: the
+  desk's tools, helpers, commands, web searches and files. The desk's tools
+  tell `agy` to load them up front, so the model sees them whole.
 
 ### Fixed
 

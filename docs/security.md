@@ -5132,7 +5132,7 @@ nothing of the account.
   response's body. The desk never refreshes the token or writes the file: an
   expired sign-in is no reading until the CLI signs in again.
 - **Google Antigravity** (`driver/acp/plan/agy_usage.rs`): the `agy`
-  binary its teammates run on (`agy acp`, 1.5.22 or later, chosen in
+  binary its teammates run on (`agy acp`, 1.5.26 or later, chosen in
   `driver/acp/registry.rs`) is run as `agy usage --json` in an empty folder
   (`cache/plan-read/antigravity-acp`), with the environment those teammates
   get (the desk's own `HOME`), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, no stdin,

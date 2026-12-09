@@ -221,7 +221,12 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 })
                 .await;
             }
-            launched(pen, &line.kind, call.raw_output.as_ref());
+            launched(
+                pen,
+                &line.kind,
+                call.raw_output.as_ref(),
+                call.raw_input.as_ref(),
+            );
             let finished = finished(call.status, &call.content)
                 .map(|done| with_raw_output(live, done, call.raw_output.as_ref()))
                 .map(|done| with_desk_answer(live, &line.kind, done));
@@ -352,9 +357,14 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                 .status
                 .is_some_and(|status| status == acp::ToolCallStatus::Completed)
             {
-                launched(pen, &line.kind, fields.raw_output.as_ref());
+                launched(
+                    pen,
+                    &line.kind,
+                    fields.raw_output.as_ref(),
+                    fields.raw_input.as_ref(),
+                );
             } else {
-                launched(pen, &line.kind, None);
+                launched(pen, &line.kind, None, fields.raw_input.as_ref());
             }
             match fields.status.and_then(|status| finished(status, &content)) {
                 Some((ok, output, images)) => {
@@ -716,9 +726,11 @@ pub(super) fn finished(
 }
 
 /// An Antigravity launch of helpers on the conversation: from now on a step
-/// of a trajectory not the conversation's is a helper's, and a finished
-/// launch's `rawOutput`, its few words, names the helpers it started.
-fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
+/// of a trajectory not the conversation's is a helper's, and the launch's few
+/// words name the helpers it started: a finished launch's `rawOutput` on the
+/// packaged server, the helper's `Role` in its input on `agy acp`
+/// ([`super::antigravity::launch_words`]).
+fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>, input: Option<&Value>) {
     if kind != SUBAGENT_LAUNCH
         || pen.child.is_some()
         || pen.live.backend_id != super::antigravity::ANTIGRAVITY
@@ -727,7 +739,7 @@ fn launched(pen: &Pen<'_>, kind: &str, finished_with: Option<&Value>) {
     }
     let mut helpers = lock(&pen.live.helpers);
     helpers.launched();
-    if let Some(Value::String(words)) = finished_with {
+    if let Some(words) = super::antigravity::launch_words(finished_with, input) {
         helpers.titled(words);
     }
 }
@@ -921,9 +933,11 @@ fn is_own_kind(kind: &str) -> bool {
 ///   call's title with the collaboration input (`senderThreadId`,
 ///   `receiverThreadIds`) and no such `_meta` (2.x). A launch that became a
 ///   subagent session is not shown.
-/// - Antigravity marks an MCP tool's call `_meta.is_mcp_tool_call` as Codex
-///   does, but names it in `_meta.mcp` (`{ tool, server }`), its input only
-///   the tool's arguments (`antigravity-acp-1.5.2-mcp.jsonl`).
+/// - Antigravity's packaged server marks an MCP tool's call
+///   `_meta.is_mcp_tool_call` as Codex does, but names it in `_meta.mcp`
+///   (`{ tool, server }`), its input only the tool's arguments
+///   (`antigravity-acp-1.5.2-mcp.jsonl`). `agy acp` sends no `_meta` and
+///   names the tool only in the call's title ([`super::antigravity::desk_tool`]).
 pub(super) fn own_tool(
     backend_id: &str,
     meta: Option<&acp::Meta>,
@@ -943,12 +957,15 @@ pub(super) fn own_tool(
         Some(name) if name.starts_with(HOTLINE_TOOL_PREFIX) => return Some(name.to_string()),
         _ => {}
     }
-    // Antigravity titles every call that is not a command or an MCP tool
-    // with its tool's own name, and sends a launch's input empty.
-    if backend_id == super::antigravity::ANTIGRAVITY
-        && title.trim() == super::antigravity::LAUNCH_TITLE
-    {
-        return launch();
+    // Antigravity titles every call that is not a command with its tool's
+    // own name: a launch, and on `agy acp` a desk tool too.
+    if backend_id == super::antigravity::ANTIGRAVITY {
+        if super::antigravity::launches(title) {
+            return launch();
+        }
+        if let Some(tool) = super::antigravity::desk_tool(title, input) {
+            return Some(format!("{HOTLINE_TOOL_PREFIX}{tool}"));
+        }
     }
     let collaboration = text(
         meta.and_then(|meta| meta.get("codex"))

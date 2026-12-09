@@ -1505,7 +1505,9 @@ same handler Hotline Agent calls directly is served over streamable HTTP on a
 loopback port (`mcp/server.rs`), behind a bearer token only that child is
 given, at a path of `/mcp`. The port is the operating system's choice and
 the token is fresh per session. The server is named `hotline` in `session/new`,
-with the token as an `Authorization` header. The ledger is published before
+with the token as an `Authorization` header. Every tool it lists carries
+`_meta["antigravity/alwaysLoad"]: true`: `agy acp` 1.5.26 and later otherwise
+show the model a client's tools by name only, behind `call_mcp_tool`. The ledger is published before
 that `session/new` is sent, because a child that lists Hotline's tools during
 the handshake promotes rows that have to exist by then — a ledger written
 afterwards would overwrite what was watched with "declared". A session the

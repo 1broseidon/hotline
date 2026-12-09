@@ -1517,7 +1517,7 @@ async fn always_approve_barred_by_grok_build_settings_is_refused_and_no_patch_se
     );
     let kept = room::roster(&log).into_iter().next().unwrap();
     assert_eq!(kept.mode_id, None);
-    assert!(quiet.reattached().is_empty());
+    assert_eq!(quiet.reattached(), Vec::<String>::new());
 }
 
 /// Started in Always approve, a Grok Build session can report another mode

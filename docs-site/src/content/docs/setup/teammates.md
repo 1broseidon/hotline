@@ -67,9 +67,12 @@ fast mode where the model has one, its models, and the plan it reports.
 Back from there is the list of agents: Hotline Agent, Claude Code, Codex,
 Google Antigravity and Grok Build, those ready first, then those that need
 setting up, each with the one key that does it (**Sign in**, **Set up**, or
-**Connect** for Hotline Agent without an account). Press a ready agent to
-move the teammate there; a teammate in the middle of a turn finishes it
-first. Every other agent the registry lists is under **Other agents**: they
+**Connect** for Hotline Agent without an account). **Sign in** runs the
+agent's own login right on its row, in your browser or in a small terminal
+under the row, and leaves the teammate where it is; signed in, the agent
+moves to Ready. Signing in happens at the desk, not from the phone. Press a
+ready agent to move the teammate there; a teammate in the middle of a turn
+finishes it first. Every other agent the registry lists is under **Other agents**: they
 are less tested and may break.
 
 If the new agent does not start, the teammate goes back to the agent, model

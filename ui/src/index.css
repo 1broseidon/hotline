@@ -79,7 +79,7 @@
 	:focus-visible {
 		outline: none;
 	}
-	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .composer-work, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
+	:where(:root:not([data-input="pointer"])) :where(.control, .rail-row, .list-row, .list-fold, .rail-foot-item, .step, .steps-caption, .group-row-choice, .hit, .chip-x, .composer-key, .status-pill-key, .menu-key, .menu-row, .name-crumb-back, .model-page-row, .window-control, .swatch, .set-open, .set-add, .set-key, .set-more, .set-rail-item, .set-back, .set-docs):focus-visible {
 		background-color: var(--fill-hover);
 	}
 
@@ -1423,104 +1423,159 @@
 	.said-name + .said-name {
 		margin-left: 12px;
 	}
-	/* A thread's teammate at work: the composer's activity row as a pill of
-	 * its own, floating at the foot of the thread under the last line, the
-	 * mark in its colour, its words, and Stop. It is not a message; it is in
-	 * the room while the reply is on its way and gone when it lands. */
+	/* A thread's teammate at work: its status pill (StatusPill.tsx) floats at
+	 * the foot of the thread under the last line. It is not a message; it is
+	 * in the room while the reply is on its way and gone when it lands. */
 	.ambient {
 		position: absolute;
 		inset: auto 0 0 0;
 		z-index: 0;
 		pointer-events: none;
-		/* It rises from the thread's foot, never from below it. */
-		clip-path: inset(-160px -80px 0 -80px);
 	}
-	.ambient-card {
-		display: flex;
-		width: fit-content;
-		max-width: 100%;
-		height: 32px;
-		align-items: center;
-		gap: 6px;
+	.ambient .status-pill {
 		margin: 0 0 12px;
-		padding: 0 4px 0 6px;
-		border-radius: 16px;
-		background: color-mix(in oklab, var(--pop) 88%, transparent);
-		-webkit-backdrop-filter: blur(14px);
-		backdrop-filter: blur(14px);
-		box-shadow:
-			var(--top-light),
-			0 0 0 var(--hairline) var(--line),
-			0 6px 18px oklch(0% 0 0 / 0.22);
 		pointer-events: auto;
-		/* The transcript makes room first (its 200ms padding ease), then the
-		 * card rises into it, slow out of sleep; the glyph's first blink
-		 * (WAKE_BLINK) lands as it surfaces. */
-		animation: wake 650ms 200ms cubic-bezier(0.33, 1, 0.68, 1) both;
 	}
 	/* A thread with no composer under it, a subagent's run beside the
-	 * conversation, has the card stand where a composer would: centred on
+	 * conversation, has the pill stand where a composer would: centred on
 	 * the conversation's composer row (pb-4 under a 40px pill), not 8px
 	 * under it. */
-	.dock-page:not(:has(.composer)) .ambient-card {
+	.dock-page:not(:has(.composer)) .ambient .status-pill {
 		margin-bottom: 20px;
 	}
 	.dock-page:not(:has(.composer)) .tape-column.pb-14 {
 		padding-bottom: 64px;
 	}
-	/* Settle, then sink: 300 + 480ms, SLEEP_MS in components/transcript/hooks.ts. */
-	.ambient-card[data-sleeping] {
-		pointer-events: none;
-		animation: sleep 480ms 300ms cubic-bezier(0.5, 0, 0.75, 0) both;
+
+	/* ---- status pill (StatusPill.tsx) ------------------------------------
+	 * What the teammate is doing, said in the chat (owner, 2026-12-09): the
+	 * mark and the line beside it, in the name pill's shape (30px high, round
+	 * ends, the raised plane edged with a hairline), on the bubbles' edge. The
+	 * conversation holds its row above the message box whether or not the
+	 * pill shows (.status-row), so nothing moves when it comes or goes; it
+	 * fades in, and fades out as the mark goes back to sleep. The mark is the
+	 * only thing in it that moves. A line too long for the pill ends in an
+	 * ellipsis where a bubble would stop. */
+	/* Its top tucks 8px into the conversation's foot room, so the pill sits as
+	 * near the last line as a reply's own time line does. */
+	.status-row {
+		height: 30px;
+		margin: -8px 0 10px;
 	}
-	.ambient-mark {
+	.status-pill {
+		display: flex;
+		width: fit-content;
+		min-width: 0;
+		max-width: 78%;
+		height: 30px;
+		align-items: center;
+		border-radius: 15px;
+		background: var(--raised);
+		box-shadow:
+			var(--top-light),
+			inset 0 0 0 var(--hairline) var(--line);
+		animation: status-in var(--dur-press) var(--ease-out) both;
+	}
+	/* Settle, then fade: 300 + 480ms, inside SLEEP_MS in components/transcript/hooks.ts. */
+	.status-pill[data-sleeping] {
+		pointer-events: none;
+		animation: status-out 480ms 300ms var(--ease-out) both;
+	}
+	@keyframes status-in {
+		from {
+			opacity: 0;
+		}
+	}
+	@keyframes status-out {
+		to {
+			opacity: 0;
+		}
+	}
+	.status-pill-key {
 		display: flex;
 		min-width: 0;
-		flex: 1;
+		height: 100%;
 		align-items: center;
 		gap: 8px;
-		height: 26px;
-		padding: 0 10px 0 4px;
-		border-radius: 13px;
-		color: var(--ink-2);
+		padding: 0 13px 0 9px;
+		border-radius: inherit;
+		font-size: var(--text-md);
+		line-height: 18px;
+		color: var(--ink);
 		transition: background var(--dur-press) var(--ease-out);
 	}
-	.ambient-mark:hover {
+	.status-pill-key:hover,
+	.status-pill-key[aria-expanded="true"] {
 		background: var(--fill-hover);
 	}
-	.ambient-card .glyph {
+	.status-pill .glyph {
 		width: 22px;
 		height: 15.7px;
 		color: var(--accent);
 	}
-	.ambient-stop {
+	/* The mark's cuts are painted in the ground it stands on: the pill's. */
+	.status-pill .glyph .g-pupils,
+	.status-pill .glyph .g-micdot {
+		fill: var(--raised);
+	}
+	.status-pill .glyph .g-boom {
+		stroke: var(--raised);
+	}
+	.status-pill-word {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* Waiting on helpers, the turn read as done: the mark rests, the words step back. */
+	.status-pill[data-resting] .status-pill-word {
+		color: var(--ink-2);
+	}
+	/* Something needs the person: the amber the card is, and the stare. */
+	.status-pill[data-blocked] .status-pill-key {
+		font-weight: 600;
+		color: var(--warn-ink);
+	}
+	.status-pill[data-blocked] .glyph {
+		color: var(--warn);
+	}
+	.status-pill-chevron {
 		flex-shrink: 0;
-		height: var(--key);
-		padding: 0 11px;
-		border-radius: calc(var(--key) / 2);
+		width: 14px;
+		height: 14px;
+		margin-left: -3px;
+		color: var(--ink-3);
+		transform: rotate(180deg);
+		transition: transform var(--dur-press) var(--ease-out);
+	}
+	.status-pill-key[aria-expanded="true"] .status-pill-chevron {
+		transform: none;
+	}
+	/* A thread with no message box keeps Stop at the pill's end. */
+	.status-pill:has(.status-pill-stop) .status-pill-key {
+		padding-right: 8px;
+	}
+	.status-pill-stop {
+		flex-shrink: 0;
+		height: 24px;
+		margin-right: 3px;
+		padding: 0 10px;
+		border-radius: 12px;
 		background: var(--fill-active);
 		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--ink);
 		transition: background var(--dur-press) var(--ease-out);
 	}
-	.ambient-stop:hover {
+	.status-pill-stop:hover {
 		background: var(--line-strong);
 	}
+	/* ---- end status pill ------------------------------------------------- */
 
 	@keyframes wake {
 		from {
 			transform: translateY(calc(100% + 10px));
 		}
-	}
-	@keyframes sleep {
-		to {
-			transform: translateY(calc(100% + 10px));
-		}
-	}
-	.ambient-word {
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
 	}
 	.glyph {
 		display: block;
@@ -2494,21 +2549,14 @@
 	.composer-attach {
 		color: var(--ink-3);
 	}
-	/* While a turn runs the composer is two rows, as on the phone: what you
-	 * write on top, and under it the plus, what the teammate is doing (a
-	 * press grows its steps up inside the pill), Stop and the voice keys.
-	 * The steps, open, are the pill's first row. */
-	.composer[data-work] {
+	/* A card waiting on the person, or the peek while the teammate works,
+	 * opened from the status pill: the pill's first row, at its full width,
+	 * over the one row you write in. */
+	.composer[data-rows] {
 		flex-wrap: wrap;
 		row-gap: 2px;
-		align-items: center;
 	}
-	.composer[data-work] > .composer-body {
-		order: -1;
-		flex-basis: 100%;
-		padding: 2px 8px 0;
-	}
-	.composer[data-work] > .work-dock {
+	.composer[data-rows] > .work-dock {
 		position: static;
 		order: -2;
 		flex-basis: 100%;
@@ -2519,7 +2567,7 @@
 	}
 	/* A card waiting on the person, opened in the composer to answer there:
 	 * the pill's first row, the card at its full width, a tall one scrolling. */
-	.composer[data-work] > .composer-ask {
+	.composer[data-rows] > .composer-ask {
 		order: -2;
 		flex-basis: 100%;
 		max-height: min(55vh, 520px);
@@ -2558,7 +2606,7 @@
 	.composer-ask-next:hover {
 		background: var(--fill-hover);
 	}
-	.composer[data-work] .work-float.work-docked {
+	.composer[data-rows] .work-float.work-docked {
 		width: 100%;
 		padding-bottom: 0;
 		border-radius: 0;
@@ -2567,57 +2615,6 @@
 		backdrop-filter: none;
 		box-shadow: none;
 		animation: none;
-	}
-	.composer-work {
-		display: flex;
-		min-width: 0;
-		flex: 1;
-		height: 30px;
-		align-items: center;
-		gap: 8px;
-		margin: 0 4px;
-		padding: 0 10px 0 8px;
-		border-radius: 15px;
-		color: var(--ink-2);
-		font-size: var(--text-sm);
-		transition: background var(--dur-press) var(--ease-out), opacity var(--dur-open) var(--ease-out);
-	}
-	.composer-work:hover,
-	.composer-work[aria-expanded="true"] {
-		background: var(--fill-hover);
-	}
-	.composer-work .glyph {
-		width: 22px;
-		height: 15.7px;
-		color: var(--accent);
-	}
-	.composer-work[data-blocked] .glyph {
-		color: var(--warn);
-	}
-	.composer-work[data-blocked] {
-		color: var(--warn-ink);
-	}
-	.composer-work[data-sleeping] {
-		opacity: 0.5;
-	}
-	/* The teammate's own words for what it is on: new words come in from
-	 * the mark's side rather than change in place. */
-	.composer-work-word {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		animation: said-in var(--dur-move) var(--ease-out);
-	}
-	@keyframes said-in {
-		from {
-			opacity: 0;
-			transform: translateX(-4px);
-		}
-		to {
-			opacity: 1;
-			transform: none;
-		}
 	}
 	/* A site's icon, and a few of them overlapping: the pages read. */
 	/* A site's icon sits on a light tile, as browsers show them, so a dark
@@ -2653,16 +2650,6 @@
 	/* The live line of the peek is what is happening now: it reads in full ink. */
 	.work-window .step[data-live] .step-title {
 		color: var(--ink);
-	}
-	.composer-work-chevron {
-		margin-left: auto;
-		flex-shrink: 0;
-		color: var(--ink-3);
-		transform: rotate(180deg);
-		transition: transform var(--dur-press) var(--ease-out);
-	}
-	.composer-work[aria-expanded="true"] .composer-work-chevron {
-		transform: none;
 	}
 	.composer-attach:hover {
 		background: var(--fill-hover);
@@ -6341,19 +6328,6 @@
 			0 0 0 var(--hairline) var(--line);
 		animation: wake 420ms cubic-bezier(0.33, 1, 0.68, 1) both;
 	}
-	.conversation:has(.ambient-card:not([data-sleeping])) .work-dock {
-		bottom: calc(100% + 36px);
-	}
-	.conversation:has(.ambient-card:not([data-sleeping])) .work-float.work-docked {
-		padding-bottom: 0;
-		border-radius: 14px 14px 0 0;
-		box-shadow: 0 0 0 var(--hairline) var(--line);
-		animation: none;
-	}
-	.conversation:has(.work-docked) .ambient-card {
-		border-top-left-radius: 0;
-		border-top-right-radius: 0;
-	}
 	/* A window onto the work, never a list that grows: always four lines
 	 * (24px each, and its 8px top and bottom), each step one plain line,
 	 * scrolling under a soft fade at either edge. A line is pressed to read it
@@ -6887,9 +6861,8 @@
 	.beat,
 	.shape-bar > span,
 	.trail-step[data-status="in_progress"] .trail-said,
-	.ambient-card,
-	.ambient-card[data-sleeping],
-	.composer-work-word,
+	.status-pill,
+	.status-pill[data-sleeping],
 	.menu,
 	.rail-tip,
 	.search-panel,

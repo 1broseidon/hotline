@@ -240,27 +240,22 @@ describe("drawn", () => {
 		const session = { state: "thinking" as const, awaitingSubagents: true };
 		expect(awaitingSubagents(session)).toBe(true);
 		const cancelled: string[] = [];
+		const { StatusPill } = await import("../src/components/StatusPill");
 		const composer = (state: import("../src/generated/contract").SessionState) =>
 			act(async () =>
 				root.render(
-					<Composer
-						personaId="quill"
-						name="Quill"
-						state={state}
-						replyQuote={null}
-						onSend={() => {}}
-						onCancel={() => cancelled.push(state)}
-						onClearReply={() => {}}
-						work={{ ...mark, open: false, onToggle: () => {} }}
-					/>,
+					<>
+						<StatusPill {...mark} open={false} onToggle={() => {}} />
+						<Composer personaId="quill" name="Quill" state={state} replyQuote={null} onSend={() => {}} onCancel={() => cancelled.push(state)} onClearReply={() => {}} />
+					</>,
 				),
 			);
 		const pressEscape = () => act(async () => void container.querySelector("textarea")!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		await composer(shownState(session));
-		const slot = container.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const slot = container.querySelector<HTMLElement>(".status-pill")!;
 		expect(slot.querySelector(".glyph")).not.toBeNull();
 		expect(slot.hasAttribute("data-sleeping")).toBe(false);
-		expect(slot.querySelector(".composer-work-word")?.textContent).toBe("2 helpers working");
+		expect(slot.querySelector(".status-pill-word")?.textContent).toBe("2 helpers working");
 		expect(container.querySelector('[aria-label="Interrupt"]')).toBeNull();
 		await pressEscape();
 		expect(cancelled).toEqual([]);
@@ -273,7 +268,7 @@ describe("drawn", () => {
 
 	test("a working teammate that declared nothing has the row's fallback beside its mark, never a bare mark", async () => {
 		const { Transcript } = await import("../src/components/Transcript");
-		const { Composer } = await import("../src/components/Composer");
+		const { StatusPill } = await import("../src/components/StatusPill");
 		const marks: (import("../src/activity").WorkMark | null)[] = [];
 		const draw = (events: TranscriptEvent[], said: string) =>
 			act(async () => root.render(<Transcript personaId="quill" name="Quill" events={events} streaming={[]} live words={said} focus={null} onMark={(mark) => marks.push(mark)} />));
@@ -284,9 +279,9 @@ describe("drawn", () => {
 		await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_000))));
 		expect(marks.at(-1)?.activity).toEqual({ phase: "read", word: "Working on it" });
 		await act(async () =>
-			root.render(<Composer personaId="quill" name="Quill" state="thinking" replyQuote={null} onSend={() => {}} onCancel={() => {}} onClearReply={() => {}} work={{ ...marks.at(-1)!, open: false, onToggle: () => {} }} />),
+			root.render(<StatusPill {...marks.at(-1)!} open={false} onToggle={() => {}} />),
 		);
-		expect(container.querySelector("button.composer-work .composer-work-word")?.textContent).toBe("Working on it");
+		expect(container.querySelector("button.status-pill-key .status-pill-word")?.textContent).toBe("Working on it");
 	});
 
 	test("no line stands under a turn that only waits on its helpers; it comes when the turn ends", async () => {

@@ -17,7 +17,7 @@ type ShownSession = Pick<SessionInfo, "state" | "awaitingSubagents" | "quietInbo
  * subagents reads as done: its reply is in the chat, nothing works under the conversation, and
  * the composer takes a line as it does between turns (the core steers it into
  * the open turn), while the subagents are counted in the composer's threads.
- * Only the mark knows the difference: it rests in the composer beside the
+ * Only the mark knows the difference: it rests in the status pill beside the
  * roster row's words, what the teammate said it is waiting on or how many
  * helpers are working, rather than going to sleep.
  */
@@ -95,8 +95,8 @@ export type Activity = {
 };
 
 /**
- * The composer's bottom row while a teammate works, and for a moment after:
- * the mark, and whether it is going back to sleep.
+ * The status pill above the message box while a teammate works, and for a
+ * moment after: the mark, and whether it is going back to sleep.
  */
 export type WorkMark = {
 	activity: Activity;
@@ -159,7 +159,7 @@ export const LANDED: Activity = { phase: "landed", word: "" };
 
 /**
  * The turn is over and the mark is going back to sleep: the handset settles
- * on the cradle and the toad sinks behind the composer. Held by the
+ * on the cradle and the status pill fades. Held by the
  * transcript, like LANDED, never read off the tape.
  */
 export const RESTING: Activity = { phase: "rest", word: "" };

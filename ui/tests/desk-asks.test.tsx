@@ -161,22 +161,26 @@ describe("the Needs you line in a third teammate's conversation", () => {
 	async function mabel(faces: Record<string, string> = {}) {
 		const { useNeedsYou } = await import("../src/components/NeedsYou");
 		const { Composer } = await import("../src/components/Composer");
+		const { StatusPill } = await import("../src/components/StatusPill");
 		const pictured = (one: RosterEntry) => (faces[one.persona.id] === undefined ? one : ({ ...one, persona: { ...one.persona, avatar: { hash: faces[one.persona.id] } } } as RosterEntry));
 		const rosters = { [here]: [row("goldie", "Goldie", true), row("mabel", "Mabel", false)].map(pictured), [there]: [row("huck", "Huck", true)].map(pictured) };
 		function Mabel() {
 			const needs = useNeedsYou({ personaId: "mabel", ownerName: "Mabel", events: [], rosters, askRows: { items: new Map(), work: new Map() } });
+			// As the conversation draws it: the status pill in its row over the box, the card the box's first row.
 			return (
-				<Composer
-					personaId="mabel"
-					name="Mabel"
-					state="ready"
-					replyQuote={null}
-					onSend={() => {}}
-					onCancel={() => {}}
-					onClearReply={() => {}}
-					{...(needs.above !== null ? { above: needs.above } : {})}
-					{...(needs.work !== undefined ? { work: needs.work } : {})}
-				/>
+				<>
+					<div className="status-row">{needs.work !== undefined && <StatusPill {...needs.work} />}</div>
+					<Composer
+						personaId="mabel"
+						name="Mabel"
+						state="ready"
+						replyQuote={null}
+						onSend={() => {}}
+						onCancel={() => {}}
+						onClearReply={() => {}}
+						{...(needs.above !== null ? { above: needs.above, aboveInside: true } : {})}
+					/>
+				</>
 			);
 		}
 		await act(async () => root.render(<Mabel />));
@@ -188,7 +192,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("two asks waiting for different teammates on two desks show as 1 of 2, and Allow answers the right card on its own desk", async () => {
 		await mabel();
-		const strip = box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		expect(strip.textContent).toBe("2 things need you");
 		await act(async () => strip.click());
 		expect(box.querySelector(".composer-ask-head span")?.textContent).toBe("1 of 2");
@@ -235,7 +239,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("a card that slid in is held only until its moment passes, and never stays held after Next or closing", async () => {
 		await mabel();
-		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		await act(async () => strip().click());
 		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
 		expect(hold()).toBe(false);
@@ -268,7 +272,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("Shield 577-1: an ask joining the card while it is drawn holds its keys, so a press aimed at the old card cannot approve the new one", async () => {
 		await mabel();
-		await act(async () => box.querySelector<HTMLButtonElement>("button.composer-work")!.click());
+		await act(async () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!.click());
 		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
 		expect(hold()).toBe(false);
 		// A second ask from Fig joins the card: the desk writes it again under its id.
@@ -291,7 +295,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("Shield 577-4: Next onto a card that had just left never leaves the next slide unheld", async () => {
 		await mabel();
-		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		await act(async () => strip().click());
 		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
 		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
@@ -319,7 +323,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("Shield 577 N1: a card the person opened, that left and came back under its id, is held and takes no press meant for the card they are on", async () => {
 		await mabel();
-		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		await act(async () => strip().click());
 		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
 		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
@@ -345,7 +349,7 @@ describe("the Needs you line in a third teammate's conversation", () => {
 
 	test("Shield 577 N4: Next pressed onto a card as it leaves keeps the person on the card they see, and that card coming back under its id is held", async () => {
 		await mabel();
-		const strip = () => box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		await act(async () => strip().click());
 		const hold = () => box.querySelector<HTMLFieldSetElement>("fieldset.ask-hold")?.disabled;
 		const head = () => box.querySelector("[data-kind=teammate-ask] .ask-head .line-label")?.textContent;
@@ -385,13 +389,13 @@ describe("the Needs you line in a third teammate's conversation", () => {
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 		// Goldie and Huck wait on both desks, and neither tape is asked for.
 		expect(subscribed.filter((one) => one !== `${here}/mabel`)).toEqual([]);
-		const strip = box.querySelector<HTMLButtonElement>("button.composer-work")!;
+		const strip = box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		expect(strip.textContent).toBe("Needs you · Quill is asking Mabel: Check the harbour");
 	});
 
 	test("Shield 577-2: the faces are drawn with their pictures, read on the desk each teammate is on", async () => {
 		await mabel({ goldie: "goldie-face", huck: "huck-face" });
-		await act(async () => box.querySelector<HTMLButtonElement>("button.composer-work")!.click());
+		await act(async () => box.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!.click());
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 		expect(sent.filter((one) => one.cmd === "avatar.read").map((one) => [one.desk, (one.params as { personaId: string; hash: string }).hash])).toContainEqual([here, "goldie-face"]);
 		await act(async () => box.querySelector<HTMLButtonElement>(".composer-ask-next")!.click());

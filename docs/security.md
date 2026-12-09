@@ -3327,17 +3327,28 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
 - **Seat:** the desk's own seat only. A companion and an owner phone are both
   refused ("Sign in at the desk."): the flow runs the agent's own login on the
   desk's screen. Poll, input and cancel also need the socket that started it.
-- **Process:** the agent's captured registry launch and that launch's
-  environment alone, in its empty look folder (`cache/acp-look/<id>`), in a
-  process group of its own registered for the desk's exit. No teammate's
-  granted variables, keys, MCP servers or workspace. The wire carries only the
-  agent's id, which must be a plain id of an installed agent, and the size
-  of the terminal a terminal login is shown in (two numbers, clamped to
-  40–120 columns and 10–50 rows); no command, argument, environment or path
-  is accepted from it.
-- **Method:** the first method the agent lists that Hotline runs, as for a
-  teammate's sign-in: ACP `authenticate` for an Agent method, or the existing
-  PTY login for a Terminal method (after the ACP process is ended). A session
+- **Process:** the agent's captured registry launch, in its empty look folder
+  (`cache/acp-look/<id>`), in a process group of its own registered for the
+  desk's exit. A terminal login's PTY is its own session and process group,
+  registered the same way (`driver/auth.rs`). Its environment is the desk's
+  own, which every child of the desk inherits, plus that launch's variables:
+  no teammate's granted variables, keys, MCP servers or workspace. The wire
+  carries only the agent's id and the size of the terminal a terminal login
+  is shown in (two numbers, clamped to 40–120 columns and 10–50 rows); no
+  command, argument, environment or path is accepted from it.
+- **Which agents:** only one this desk has already run and found wanting
+  sign-in (the "sign in first" mark in `cache/acp-models.json`), which is the
+  only row that shows the key, and that is a plain id of an installed agent.
+  Sign-in is never the first thing to run an agent: a catalogue agent's first
+  run (`npx` or `uvx` of the package the catalogue names) comes from a look
+  or a teammate's start, as before.
+- **Method:** of the methods the agent lists that Hotline runs, by kind, the
+  agent's order within each (`signin::chosen`): its own sign-in (ACP
+  `authenticate` for an Agent method, in the browser) first, the existing PTY
+  login for a Terminal method (after the ACP process is ended) next, and an
+  Agent method that only takes an API key last, only when the variable it
+  names is set. Only whether it is set is read, never its value; the row
+  takes no key. A session
   in the look folder confirms it.
 - **Stored:** nothing new. The confirmed offer and the cleared "sign in first"
   mark go in `cache/acp-models.json`, which a look already writes. The agent
@@ -3345,11 +3356,16 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
 - **Network:** no new listener and no new outbound call from Hotline.
 - **Lifetime:** one attempt per agent. Cancel, the owning socket closing, five
   minutes, or the desk's exit end it and the agent's whole process group.
-  Errors are fixed words, never the agent's.
+  Output nobody drained is cleared when the attempt ends, however it ended
+  (it can hold a login address or code). Errors are fixed words, never the
+  agent's.
 - **Tests:** `driver::acp::signin::tests` (already signed in, first supported
   method, fixed failure words, terminal hand-off, no method, cancel /
-  disconnect / bound drop the work, plain ids only, a dropped agent's group
-  ends); `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
+  disconnect / bound drop the work, plain ids only, only an agent found
+  wanting sign-in, a dropped agent's group ends);
+  `driver::auth::tests::a_logins_terminal_is_ended_by_the_desks_exit_while_it_runs`,
+  `driver::auth::tests::a_finished_attempt_keeps_no_undrained_output`;
+  `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
 
 
 ### An agent installed from the ACP registry

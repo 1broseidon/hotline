@@ -307,9 +307,40 @@ async fn cancel_disconnect_and_the_bound_each_end_the_work_and_drop_it() {
     }
 }
 
+/// Sign-in never runs an agent the desk has not: only one whose look found
+/// it wanting sign-in, which is the only row with the key.
+#[tokio::test]
+async fn only_an_agent_already_found_wanting_sign_in_is_started() {
+    let root = tempfile::tempdir().unwrap();
+    let start_now = |id: &str| {
+        start(
+            root.path(),
+            id,
+            terminal_size((None, None)),
+            CancellationToken::new(),
+            || {},
+        )
+    };
+    // Never looked at, or looked at and signed in: refused before any launch.
+    assert_eq!(start_now("claude-acp").unwrap_err(), NOT_WANTING);
+    models::remember(
+        root.path(),
+        "claude-acp",
+        &BackendOffer {
+            models: vec![],
+            ..BackendOffer::default()
+        },
+    );
+    assert_eq!(start_now("claude-acp").unwrap_err(), NOT_WANTING);
+    // Found wanting sign-in, but not an agent this desk can launch.
+    models::mark_sign_in(root.path(), "no-such-agent");
+    assert_eq!(start_now("no-such-agent").unwrap_err(), NOT_HERE);
+}
+
 #[tokio::test]
 async fn only_an_installed_agent_by_a_plain_id_is_started() {
     let root = tempfile::tempdir().unwrap();
+    models::mark_sign_in(root.path(), "no-such-agent");
     for id in ["../escape", ".hidden", "", "no-such-agent"] {
         let refused = start(
             root.path(),

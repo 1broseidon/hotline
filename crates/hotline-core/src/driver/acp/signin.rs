@@ -56,6 +56,7 @@ const CONFIRM_BOUND: Duration = Duration::from_secs(60);
 static ATTEMPTS: Mutex<BTreeMap<String, Arc<Attempt>>> = Mutex::new(BTreeMap::new());
 
 const NOT_HERE: &str = "That agent is not on this desk.";
+const NOT_WANTING: &str = "That agent is not asking to be signed in.";
 const NO_START: &str = "The agent did not start. You can try again.";
 
 /// The size a terminal login's PTY takes: the one the switcher's sheet shows
@@ -80,6 +81,12 @@ pub fn start(
 ) -> Result<String, String> {
     if !models::plain_id(backend_id) {
         return Err(NOT_HERE.into());
+    }
+    // Only an agent this desk has run, whose look found it wanting sign-in:
+    // the only rows with the key. Sign-in is never the first thing to run
+    // an agent (for a catalogue agent, `npx` or `uvx` fetching its package).
+    if !models::needing_sign_in(root).contains(backend_id) {
+        return Err(NOT_WANTING.into());
     }
     let launch = registry::launch(root, backend_id).map_err(|_| NOT_HERE.to_string())?;
     let attempt = {

@@ -182,6 +182,27 @@ pub fn end_every_agent() {
     }
 }
 
+/// A process group this process made for a login's terminal
+/// ([`crate::driver::auth::terminal`]), counted with the agents' own so the
+/// desk's exit ([`end_every_agent`]) ends it too.
+#[cfg(unix)]
+pub(crate) fn count_group(group: libc::pid_t) {
+    lock(&GROUPS).push(group);
+}
+
+/// No longer counted: the group is being ended by its owner, before the
+/// child is reaped and its id could be another's.
+#[cfg(unix)]
+pub(crate) fn uncount_group(group: libc::pid_t) {
+    lock(&GROUPS).retain(|live| *live != group);
+}
+
+/// Whether the desk's exit would end this group.
+#[cfg(all(unix, test))]
+pub(crate) fn counted(group: libc::pid_t) -> bool {
+    lock(&GROUPS).contains(&group)
+}
+
 /// Kills one child's process group and stops counting it among the live ones.
 fn end_group(child: &tokio::process::Child) {
     #[cfg(unix)]

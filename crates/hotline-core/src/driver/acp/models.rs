@@ -460,8 +460,9 @@ pub(super) fn look_folder(root: &Path, backend_id: &str) -> String {
         .into_owned()
 }
 
-/// An agent started the way a look starts it: its registry launch with that
-/// launch's environment alone (no teammate's grants, keys or servers), in
+/// An agent started the way a look starts it: its registry launch with the
+/// desk's own environment, as every child of the desk has, plus that
+/// launch's variables (no teammate's grants, keys or servers), in
 /// its own empty folder, in a process group of its own that the desk's exit
 /// ends ([`super::end_every_agent`]). Dropped, that group is ended.
 pub(super) struct Spawned {

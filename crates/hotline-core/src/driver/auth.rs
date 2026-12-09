@@ -80,6 +80,9 @@ impl Attempt {
     pub fn chose(&self, method: &'static str) {
         lock(&self.status).method = Some(method);
     }
+    /// The attempt's end. Output not yet drained goes with it, however it
+    /// ended: it can hold a login address or code, and the attempt is kept
+    /// until the next one for its agent or teammate.
     pub fn finish(&self, result: Result<(), String>) {
         lock(&self.input).take();
         let mut status = lock(&self.status);
@@ -89,9 +92,7 @@ impl Attempt {
             "failed"
         };
         status.error = result.err();
-        if self.owner.is_cancelled() || self.cancel.is_cancelled() {
-            status.output = String::new();
-        }
+        status.output = String::new();
     }
     pub fn input(&self, input: &str) -> Result<(), String> {
         if !self.running() || self.cancel.is_cancelled() || self.owner.is_cancelled() {
@@ -186,6 +187,11 @@ fn terminal_blocking(
     }
     let mut child = pair.slave.spawn_command(command).map_err(fail)?;
     let pid = child.process_id();
+    // Counted with the agents' groups, so the desk's exit ends a login still
+    // running (`end_every_agent`), as it does the agent's own process.
+    if let Some(pid) = pid {
+        super::acp::count_group(pid as libc::pid_t);
+    }
     drop(pair.slave);
     let (tx, rx) = mpsc::sync_channel::<String>(16);
     *lock(&attempt.input) = Some(tx);
@@ -258,6 +264,7 @@ fn terminal_blocking(
     // descendants that change groups or daemonize can survive; closing our master
     // releases Hotline's IO regardless. Do not discover targets by name or path.
     if let Some(pid) = pid {
+        super::acp::uncount_group(pid as libc::pid_t);
         // SAFETY: only the child/group captured at spawn are targeted. An unreaped
         // child still owns its PID; never signal the individual PID after reaping.
         unsafe {
@@ -313,6 +320,81 @@ mod tests {
         assert_eq!(attempt.poll().output, "");
         assert!(attempt.input("anything").is_err());
     }
+
+    /// A finished attempt keeps none of the output nobody drained, however
+    /// it ended: a login prints its address and code there.
+    #[test]
+    fn a_finished_attempt_keeps_no_undrained_output() {
+        for result in [Ok(()), Err("failed".to_string())] {
+            let attempt = Attempt::new(CancellationToken::new());
+            attempt.output(b"https://login.example/device?code=KQ7M-4TZP");
+            attempt.finish(result.clone());
+            let status = attempt.poll();
+            assert_eq!(status.output, "", "{result:?}");
+            assert_eq!(
+                status.state,
+                if result.is_ok() {
+                    "succeeded"
+                } else {
+                    "failed"
+                }
+            );
+        }
+    }
+
+    /// The login's terminal is counted for the desk's exit while it runs and
+    /// no longer once it has ended.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_logins_terminal_is_ended_by_the_desks_exit_while_it_runs() {
+        use super::super::acp::registry::Launch;
+        use agent_client_protocol::v1::schema::AuthMethodTerminal;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let attempt = Attempt::new(CancellationToken::new());
+        let launch = Launch {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into()],
+            env: Vec::new(),
+        };
+        let method = AuthMethodTerminal::new("terminal", "Fixture").args(vec![format!(
+            "echo $$ > '{}'; sleep 60",
+            pid_file.display()
+        )]);
+        let running = tokio::spawn(terminal(
+            launch,
+            dir.path().to_string_lossy().into_owned(),
+            method,
+            attempt.clone(),
+            TerminalSize::CARD,
+        ));
+        let leader = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(pid) = std::fs::read_to_string(&pid_file)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<libc::pid_t>().ok())
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the login said its pid");
+        assert!(super::super::acp::counted(leader), "counted while it runs");
+        attempt.cancel.cancel();
+        let ended = tokio::time::timeout(Duration::from_secs(5), running)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended, Err("Sign-in cancelled.".into()));
+        assert!(
+            !super::super::acp::counted(leader),
+            "not counted once ended"
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn auth_terminal_fixture_succeeds_fails_and_cancels_its_process_group() {

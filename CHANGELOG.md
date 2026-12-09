@@ -37,7 +37,8 @@ with the known limits of this release.
   turn first, and a line sent meanwhile waits for the switch. If the new
   agent does not start, the teammate goes back to the agent, model and
   effort it was on, the row says why ("Didn't start", "Needs sign-in") and
-  the chat gets one quiet line. The model page's Change agent is gone.
+  the chat gets one quiet line. The agent's model page ends with a Change
+  agent row that opens the same list.
 - Sign in on an agent's row runs that agent's own login, in your browser or
   in a terminal sheet over the window, with no teammate moved; the sheet
   offers "Open" and the address's host once it shows a whole sign-in link,
@@ -49,6 +50,19 @@ with the known limits of this release.
 
 ### Changed
 
+- The teammate's status is a pill above the message box, in conversations
+  and threads alike: the moving mark and the status line, on the bubbles'
+  edge, in the name pill's shape. It leaves the message box, where Stop
+  stays. The pill's row closes when the teammate is idle and never moves a
+  conversation that is scrolled up. "Needs you" on the pill folds and
+  unfolds the question card.
+- Plan usage in the menu is one row under Agent: a small ring, "Weekly
+  usage" and the week's percent. Pressing it opens a dial for each pool of
+  limits above it (the week on the outer ring, the 5-hour window inside,
+  the numbers and the reset beside it); pressing again or Escape folds it.
+  A window near or at its limit shows on the folded row in words. The
+  5-hour window is always shown, and usage is no longer on the agent's
+  model page.
 - Cursor and Grok Build are one agent, Grok Build, as Cursor's agent CLI
   and xAI's Grok CLI merged into Grok Build 2.0. The Grok Build row runs
   whichever this machine has, newest first: `grok` 2.x, a `cursor-agent`

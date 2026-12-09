@@ -120,6 +120,9 @@ pub(crate) struct Scripted {
     /// notice they start with, and the agent the last start was for.
     signed_out: Mutex<HashMap<String, String>>,
     last_started: Mutex<String>,
+    /// Each line handed over, by its words, with the agent the last start
+    /// was for: which agent heard it.
+    prompted_on: Arc<Mutex<Vec<(String, String)>>>,
     /// What reading a login's plan answers, how often it was read, and
     /// which logins, in order. The room reads it through [`Fake`].
     pub(super) plan: Arc<Mutex<Option<crate::contract::PlanUsage>>>,
@@ -183,6 +186,7 @@ impl Scripted {
             refused_backends: Mutex::new(HashMap::new()),
             signed_out: Mutex::new(HashMap::new()),
             last_started: Mutex::new(String::new()),
+            prompted_on: Arc::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_reads: Arc::default(),
             plan_logins: Arc::default(),
@@ -383,6 +387,7 @@ impl Driver for Scripted {
         reach: Reach,
     ) -> mpsc::Receiver<Update> {
         lock(&self.heard).push(text.clone());
+        lock(&self.prompted_on).push((lock(&self.last_started).clone(), words_of(&text)));
         lock(&self.prompts).push(words_of(&text));
         lock(&self.attachments).push(attachments);
         lock(&self.reaches).push(reach);
@@ -633,6 +638,11 @@ impl Fake {
     /// the thread index it opened with.
     pub(super) fn prompts(&self) -> Vec<String> {
         lock(&self.driver.prompts).clone()
+    }
+
+    /// Every line handed over, by its words, with the agent that heard it.
+    pub(super) fn prompts_on(&self) -> Vec<(String, String)> {
+        lock(&self.driver.prompted_on).clone()
     }
 
     /// The same lines whole: the thread index and its asides, then the words.

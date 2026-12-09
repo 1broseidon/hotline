@@ -536,7 +536,7 @@ pub(super) struct Updated {
 /// a folder change's remake. Secrets are held in the container's memory and
 /// in the environment of the jobs it started, and a stop ends both; the
 /// next start hands it the set granted then.
-pub(super) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
+pub(crate) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
     let on = |persona: &Persona| {
         persona
             .computer

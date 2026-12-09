@@ -192,6 +192,8 @@ impl Room {
     /// never withdrawn. When that agent does not start either, the teammate
     /// stays on it with its error card, as any failed start.
     pub(super) async fn agent_switch_held(self: &Arc<Self>, persona_id: &str, token: u64) {
+        // Read before the switches are locked: the teammate's info reads them.
+        let mid_turn = self.mid_turn(persona_id);
         let (previous, target) = {
             let mut switches = lock(&self.agent_switches);
             match switches.get_mut(persona_id) {
@@ -201,6 +203,12 @@ impl Room {
                     target,
                     waiting,
                 }) if *current == token => {
+                    // Its turn is still going: the turn's end lands it
+                    // ([`Self::agent_switch_when_idle`]), or the next line
+                    // said first ([`Self::switch_before_line`]).
+                    if *waiting && mid_turn {
+                        return;
+                    }
                     *waiting = false;
                     ((**previous).clone(), target.clone())
                 }
@@ -228,10 +236,27 @@ impl Room {
             return;
         };
         if let Err(error) = self.switch_back(persona_id, &previous).await {
+            // The record still names the agent that did not start: the row
+            // says so, and nothing else is started. Its failed start is on
+            // the conversation, as any failed start's is.
             eprintln!(
                 "{persona_id} could not go back to {}: {error}",
                 previous.backend_id
             );
+            lock(&self.agent_switches).insert(
+                persona_id.to_string(),
+                Switch::Failed {
+                    target,
+                    kind: "not_back".to_string(),
+                    said: format!(
+                        "{}\n\nThe teammate could not go back: {error}",
+                        first_words(&text)
+                    ),
+                },
+            );
+            self.tell_switch(persona_id);
+            self.say_refused_start(persona_id, text);
+            return;
         }
         lock(&self.agent_switches).insert(
             persona_id.to_string(),
@@ -283,15 +308,104 @@ impl Room {
     /// The record back on the agent, model, effort and settings it ran on,
     /// under the policy lock, leaving whatever else changed meanwhile (a new
     /// name, a goal) as it is now.
-    async fn switch_back(&self, persona_id: &str, previous: &Persona) -> Result<(), String> {
-        let gate = self.policy_update_lock();
-        let _held = gate.lock().await;
-        let mut back = self.persona(persona_id)?;
-        back.backend_id.clone_from(&previous.backend_id);
-        back.model_id.clone_from(&previous.model_id);
-        back.effort_id.clone_from(&previous.effort_id);
-        back.config_choices.clone_from(&previous.config_choices);
-        back.updated_at = chrono::Utc::now().timestamp_millis();
-        room::append_persona(&self.log, &back)
+    ///
+    /// Going back is a change of agent like any other, so it takes what a
+    /// forward change takes from the teammate's computer
+    /// (`wire::commands::persona::computer_taken`): back from a confined
+    /// agent to one that runs as the person, the protected keys the computer
+    /// may have been handed meanwhile are held back and the computer is
+    /// stopped before that agent is started. A stop that fails is said on
+    /// the conversation, as a forward change's is, and the record stands.
+    async fn switch_back(
+        self: &Arc<Self>,
+        persona_id: &str,
+        previous: &Persona,
+    ) -> Result<(), String> {
+        let taken = {
+            let gate = self.policy_update_lock();
+            let _held = gate.lock().await;
+            let now = self.persona(persona_id)?;
+            let mut back = now.clone();
+            back.backend_id.clone_from(&previous.backend_id);
+            back.model_id.clone_from(&previous.model_id);
+            back.effort_id.clone_from(&previous.effort_id);
+            back.config_choices.clone_from(&previous.config_choices);
+            back.updated_at = chrono::Utc::now().timestamp_millis();
+            room::append_persona(&self.log, &back)?;
+            crate::wire::commands::persona::computer_taken(&now, &back)
+        };
+        if let Some(taken) = taken
+            && let Err(error) = self.computer_taken_away(persona_id, taken).await
+        {
+            eprintln!("{persona_id}'s computer did not stop going back: {error}");
+        }
+        Ok(())
+    }
+
+    /// The token of a switch waiting for the teammate's turn to end.
+    fn waiting_switch(&self, persona_id: &str) -> Option<u64> {
+        match lock(&self.agent_switches).get(persona_id) {
+            Some(Switch::Pending {
+                token,
+                waiting: true,
+                ..
+            }) => Some(*token),
+            _ => None,
+        }
+    }
+
+    /// A turn has ended ([`super::dm`]'s rest): a switch that waited for it
+    /// lands now, behind the start gate.
+    pub(super) fn agent_switch_when_idle(self: &Arc<Self>, persona_id: &str) {
+        if self.waiting_switch(persona_id).is_none() {
+            return;
+        }
+        let Ok(working) = self.working() else {
+            return;
+        };
+        let room = self.clone();
+        let persona_id = persona_id.to_string();
+        tokio::spawn(async move {
+            let _working = working;
+            let gate = room.start_gate(&persona_id);
+            let _held = gate.lock().await;
+            send_trace::holding(&persona_id, "switch agent after a turn");
+            if let Some(token) = room.waiting_switch(&persona_id) {
+                room.agent_switch_held(&persona_id, token).await;
+            }
+        });
+    }
+
+    /// A line about to be said, behind the start gate
+    /// ([`Self::in_this_chapter`]): a switch waiting for the turn lands
+    /// first, so the line goes to the agent the person moved the teammate
+    /// to. While that turn is still going the gate is let go, the line waits
+    /// for the turn to end, and the gate is taken again; then the switch
+    /// lands, here or by the turn's end, before the line goes anywhere.
+    pub(super) async fn switch_before_line(
+        self: &Arc<Self>,
+        persona_id: &str,
+        mut held: tokio::sync::OwnedMutexGuard<()>,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        loop {
+            let Some(token) = self.waiting_switch(persona_id) else {
+                return held;
+            };
+            if !self.mid_turn(persona_id) {
+                self.agent_switch_held(persona_id, token).await;
+                return held;
+            }
+            // Listening before the gate goes, so the turn's end is not missed.
+            let mut told = self.info_changes.subscribe();
+            drop(held);
+            send_trace::step("wait for a switch");
+            while self.mid_turn(persona_id) && self.waiting_switch(persona_id).is_some() {
+                match told.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            held = self.start_gate(persona_id).lock_owned().await;
+        }
     }
 }

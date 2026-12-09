@@ -38,6 +38,9 @@ impl Room {
     ) -> Result<(Arc<Session>, tokio::sync::OwnedMutexGuard<()>), String> {
         let held = self.start_gate(persona_id).lock_owned().await;
         send_trace::gate_held(persona_id);
+        // A switch of agent waiting for the turn lands before this line goes
+        // anywhere (`session/switch.rs`).
+        let held = self.switch_before_line(persona_id, held).await;
         // A message after a long quiet starts the next chapter: the stale one
         // closes before the line is written, so the line lands in the chapter
         // it begins rather than in the one the idle sweep would otherwise close

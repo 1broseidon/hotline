@@ -397,7 +397,9 @@ async fn session_set_backend_moves_an_idle_teammate_and_withdraws_the_agents_old
 }
 
 /// A teammate mid-turn keeps its turn: the record changes now, and the
-/// session restarts on the new agent only once the teammate is idle.
+/// switch is handed to the room marked as waiting for the turn. The room
+/// lands it when the turn ends, or before the next line
+/// (`session::tests::switching`); nothing here polls for the turn's end.
 #[tokio::test]
 async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let quiet = Arc::new(Quiet::new());
@@ -412,18 +414,11 @@ async fn session_set_backend_waits_for_a_busy_teammate_to_finish_its_turn() {
     let moved = set_backend(&mut socket, 2, &id, "codex").await;
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(room::roster(&log)[0].backend_id, "codex");
-    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(quiet.switches(), vec![("codex".to_string(), true)]);
     assert!(
         quiet.reattached().is_empty(),
         "a turn in progress is not restarted"
     );
-
-    quiet.set_info(idle(&id));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while quiet.reattached().is_empty() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(quiet.reattached(), vec![id]);
 }
 
 /// Moving a teammate to another agent suspends the person's Always for a

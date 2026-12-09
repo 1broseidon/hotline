@@ -363,10 +363,6 @@ fn remember_on_desk(log: &Log, key: &str, level: &str) -> Result<(), String> {
     update_settings(log, patch).map(|_| ())
 }
 
-/// How long a switch of agent waits for a busy teammate to finish its turn
-/// before it gives up and leaves the record to take effect on the next start.
-const SWITCH_PATIENCE: std::time::Duration = std::time::Duration::from_hours(6);
-
 /// Moves a teammate to another agent, with a model when one is named.
 ///
 /// The record is written at once, so a desk that restarts starts the
@@ -376,8 +372,8 @@ const SWITCH_PATIENCE: std::time::Duration = std::time::Duration::from_hours(6);
 /// is said on the switcher's row through the teammate's session info. The new agent's saved session is withdrawn
 /// first: the teammate starts it fresh, seeded from the chapter like any
 /// new session, and never reopens one it left earlier (A→B→A). A turn in
-/// progress is not cut short: the live session restarts on the new agent
-/// once the teammate is idle, and the switch lands on its next turn. The
+/// progress is not cut short: the switch waits for it and lands as it ends,
+/// and a line said meanwhile waits too and goes to the new agent. The
 /// person's Always for colleagues to hand it work goes: it was given for the
 /// agent it ran on.
 pub(super) async fn set_backend(
@@ -478,22 +474,9 @@ pub(super) async fn set_backend(
     }
     // The teammate comes up on its new agent, or, when that does not start,
     // goes back to the one it ran on (`session/switch.rs`). The answer does
-    // not wait for it: an agent can take a minute to start.
-    if busy(room.info(persona_id).state) {
-        let room = room.clone();
-        let persona_id = persona_id.to_string();
-        tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            while busy(room.info(&persona_id).state) && started.elapsed() < SWITCH_PATIENCE {
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            }
-            if let Err(error) = room.agent_switch(&persona_id, token).await {
-                eprintln!("{persona_id} did not restart on its new agent: {error}");
-            }
-        });
-    } else {
-        room.agent_switch(persona_id, token).await?;
-    }
+    // not wait for it: an agent can take a minute to start. One in the middle
+    // of a turn is left waiting for it, and the turn's end lands it.
+    room.agent_switch(persona_id, token).await?;
     stopped?;
     Ok(offered_info(log, room, persona_id))
 }

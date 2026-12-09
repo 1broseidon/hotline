@@ -81,7 +81,7 @@ async fn a_switch_whose_agent_starts_lands_on_it_and_leaves_nothing_on_the_row()
     assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
     assert_eq!(agents.views().last().unwrap().backend_id, "codex-acp");
     assert_eq!(room.info("ada").state, SessionState::Ready);
-    assert!(error_notices(&room).is_empty());
+    assert_eq!(error_notices(&room), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -219,7 +219,7 @@ async fn a_start_asked_for_right_after_the_switch_waits_for_it_and_finds_the_age
         room.info("ada").agent_switch.unwrap().failure.is_some(),
         "settled before the message's start"
     );
-    assert!(error_notices(&room).is_empty());
+    assert_eq!(error_notices(&room), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -272,4 +272,246 @@ async fn a_refusal_before_anything_changed_is_said_on_the_row_and_leaves_a_switc
         (pending.backend_id.as_str(), pending.failure),
         ("codex-acp", None)
     );
+}
+
+/// Ada's reply to one line, a turn of its own.
+fn reply(text: &str) -> Vec<Update> {
+    vec![
+        Update::Message {
+            kind: MessageKind::Agent,
+            id: text.to_string(),
+            text: text.to_string(),
+        },
+        Update::Turn {
+            stop_reason: "end_turn".into(),
+            usage: None,
+        },
+    ]
+}
+
+/// The review's L2: a line sent while a switch waits behind the running
+/// turn is not steered into the old agent's turn and cannot keep the switch
+/// from landing. It waits for the turn, the switch lands, and the new agent
+/// answers it; and nothing polls for the turn's end.
+#[tokio::test]
+async fn a_line_sent_while_a_switch_waits_for_the_turn_is_answered_by_the_new_agent() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents =
+        Fake::new(Scripted::turns(vec![reply("first"), reply("second")]).gated(gate.clone()));
+    let room = room("switch-line-waits", agents.clone());
+    room.start("ada").await.unwrap();
+    let send = |words: &'static str| {
+        let room = room.clone();
+        tokio::spawn(async move { room.prompt("ada", words, None, None).await })
+    };
+    // A turn on Hotline Agent, caught in the middle.
+    send("first").await.unwrap().unwrap();
+    until("the first turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let token = begin(&room, "codex-acp", true);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert!(
+        room.info("ada").agent_switch.unwrap().waiting,
+        "after this turn"
+    );
+    // The person says more while it waits; the line waits for the turn
+    // (listening for its end) rather than joining it.
+    let listening = room.info_changes.receiver_count();
+    let second = send("second");
+    until("the line waits for the turn", || {
+        room.info_changes.receiver_count() > listening
+    })
+    .await;
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert_eq!(room.info("ada").state, SessionState::Thinking);
+    // The turn ends; the switch lands, and the line goes to the new agent.
+    gate.add_permits(64);
+    tokio::time::timeout(Duration::from_secs(5), second)
+        .await
+        .expect("the line was said")
+        .unwrap()
+        .unwrap();
+    until("the new agent answered", || agents.prompts_on().len() == 2).await;
+    assert_eq!(
+        agents.prompts_on(),
+        vec![
+            ("hotline".to_string(), "first".to_string()),
+            ("codex-acp".to_string(), "second".to_string()),
+        ]
+    );
+    assert!(agents.steered().is_empty(), "nothing joined the old turn");
+    assert_eq!(settled(&room).await, None, "the switch landed");
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+}
+
+/// A switch waiting behind a turn lands when the turn ends, with no line
+/// after it and nothing polling.
+#[tokio::test]
+async fn a_switch_waiting_for_the_turn_lands_when_it_ends() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(Scripted::turns(vec![reply("first")]).gated(gate.clone()));
+    let room = room("switch-turn-ends", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "first", None, None).await.unwrap();
+    until("the turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let token = begin(&room, "codex-acp", true);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert!(room.info("ada").agent_switch.unwrap().waiting);
+    gate.add_permits(64);
+    until("the switch landed", || {
+        room.info("ada").agent_switch.is_none()
+    })
+    .await;
+    until("up on the new agent", || {
+        room.info("ada").state == SessionState::Ready
+            && agents
+                .views()
+                .last()
+                .is_some_and(|view| view.backend_id == "codex-acp")
+    })
+    .await;
+}
+
+/// The review's edge: a record that cannot be put back is not said to have
+/// gone back. The row says the agent did not start and the teammate is
+/// still on it, and nothing else is started.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_that_cannot_be_put_back_is_said_on_the_row_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let (room, agents) = running_on_hotline("switch-not-back").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    let token = begin(&room, "codex-acp", false);
+    // The room's record can no longer be written.
+    let record = hotline_support::paths::room_path(room.log.root());
+    assert!(record.exists(), "{}", record.display());
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new()
+        .append(true)
+        .open(&record)
+        .is_ok()
+    {
+        // Run as a user no permission stops: nothing to show here.
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let started = agents.views().len();
+    room.agent_switch_soon("ada", token).await.unwrap();
+    let failed = settled(&room).await.expect("the row says why");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(failed.backend_id, "codex-acp");
+    assert_eq!(failed.failure.as_deref(), Some("not_back"));
+    let said = failed.said.unwrap();
+    assert!(
+        said.starts_with(never_started().split("\n\n").next().unwrap()),
+        "{said}"
+    );
+    assert!(said.contains("could not go back"), "{said}");
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert!(
+        agents.views()[started..]
+            .iter()
+            .all(|view| view.backend_id == "codex-acp"),
+        "the agent it ran on was not started under a record naming another"
+    );
+}
+
+/// The review's L1: going back is a change of agent like any other. Ada on
+/// Claude, which runs as the person, with her computer and a key granted
+/// to it protected; moved to Hotline Agent, confined, her computer is
+/// handed that key as Hotline Agent starts. It does not start, and going
+/// back to Claude stops the computer before Claude is started, as moving
+/// her there by hand would, so the key is gone; Claude's start holds it back.
+#[cfg(unix)]
+#[tokio::test]
+async fn going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached() {
+    let fixture = computer_room("switch-back-keys", Some("0.13.0"), TWO_RELEASES, true).await;
+    let room = fixture.room.clone();
+    room.vault
+        .as_ref()
+        .unwrap()
+        .set_shared(
+            "GITHUB_TOKEN",
+            crate::vault::StoredSecret::Variable {
+                value: "ghp_notarealtoken00000000000000000000001".into(),
+                r#use: Some(
+                    crate::vault::resolve_used_with(&crate::contract::UsedWith {
+                        service: "github".into(),
+                        host: None,
+                    })
+                    .unwrap(),
+                ),
+            },
+        )
+        .unwrap();
+    let mut ada = room.persona("ada").unwrap();
+    ada.backend_id = "claude-acp".to_string();
+    ada.reach = Some(crate::contract::Reach::Workspace);
+    ada.secrets = Some(vec!["GITHUB_TOKEN".to_string()]);
+    ada.secret_grants = Some(vec![crate::contract::SecretGrant {
+        name: "GITHUB_TOKEN".to_string(),
+        readable: false,
+        on: None,
+    }]);
+    enrol(&room.log, &ada);
+    room.start("ada").await.unwrap();
+    let state = || std::fs::read_to_string(fixture.root.join("state")).unwrap();
+    assert_eq!(state().trim(), "running");
+    let handed = |set: &std::collections::BTreeMap<String, Value>| set.contains_key("GITHUB_TOKEN");
+    assert!(
+        !fixture.taken.sets().iter().any(handed),
+        "on Claude the protected key is held back"
+    );
+    let commands = || {
+        std::fs::read_to_string(fixture.root.join("argv.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let seen = commands().len();
+    let sets = fixture.taken.sets().len();
+
+    fixture
+        .agents
+        .refuse_backend("hotline", "Hotline Agent unavailable: connect a provider.");
+    let token = begin(&room, "hotline", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.backend_id, "hotline");
+    until("back up on Claude", || {
+        room.info("ada").state == SessionState::Ready
+            && fixture
+                .agents
+                .views()
+                .last()
+                .is_some_and(|view| view.backend_id == "claude-acp")
+    })
+    .await;
+    assert_eq!(room.persona("ada").unwrap().backend_id, "claude-acp");
+
+    // The failed start got as far as the computer, and handed it the key.
+    let after: Vec<_> = fixture.taken.sets()[sets..].to_vec();
+    let first_with = after.iter().position(handed);
+    assert!(
+        first_with.is_some(),
+        "Hotline Agent's start handed the key: {after:?}"
+    );
+    // Going back stopped it, before Claude's start started it again.
+    let since = commands()[seen..].to_vec();
+    let stop = since
+        .iter()
+        .position(|line| line.starts_with("stop "))
+        .unwrap_or_else(|| panic!("the computer was stopped going back: {since:?}"));
+    assert!(
+        since[stop..].iter().any(|line| line.starts_with("start ")),
+        "and started again for Claude after the stop: {since:?}"
+    );
+    // Claude's own start holds the key back again.
+    assert!(!handed(after.last().unwrap()), "{after:?}");
 }

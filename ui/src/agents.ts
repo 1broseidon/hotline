@@ -97,6 +97,10 @@ export function failureWords(failure: SwitchFailure): { words: string; key: RowK
 			return { words: "Account no longer connected", key: "connect" };
 		case "harness_outdated":
 			return { words: "Needs a newer version", key: "set-up" };
+		// It did not start and the record could not be put back: the teammate
+		// is still on it, so the row says so and offers nothing to press.
+		case "not_back":
+			return { words: "Didn't start, still on it", key: null };
 		default:
 			return { words: "Couldn't switch", key: "try-again" };
 	}

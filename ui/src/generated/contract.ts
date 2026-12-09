@@ -280,7 +280,12 @@ export type BackendChoice = { id: string, name: string, description: string, una
  * The agent last asked to be signed in before it would open a session:
  * new on this desk, or its sign-in expired.
  */
-signIn?: boolean, };
+signIn?: boolean, 
+/**
+ * Installed and never looked at on this desk, and being looked at now:
+ * whether it wants a sign-in first is not known yet.
+ */
+checking?: boolean, };
 
 /**
  * What a harness offered the last time a session of it opened on this

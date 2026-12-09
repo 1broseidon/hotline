@@ -354,6 +354,27 @@ impl Drop for Looking {
     }
 }
 
+/// Whether this agent has never been looked at here and a look at it is
+/// running or about to ([`refresh_in_background`], which the listing that
+/// asks this starts): installed, with no record of any look or session on
+/// this desk, and one the desk looks at before a teammate runs on it. Until
+/// that look lands, whether it wants a sign-in is not known.
+pub fn first_look_under_way(root: &Path, backend_id: &str) -> bool {
+    first_look_of(root, backend_id, registry::launch(root, backend_id).ok())
+}
+
+/// [`first_look_under_way`], with the launch a look would use, if any.
+fn first_look_of(root: &Path, backend_id: &str, launch: Option<registry::Launch>) -> bool {
+    if !plain_id(backend_id) || read(root).contains_key(backend_id) {
+        return false;
+    }
+    let Some(launch) = launch else {
+        return false;
+    };
+    registry::named(backend_id)
+        || registry::started_before(root, &registry::for_a_look(root, backend_id, launch))
+}
+
 /// Looks at this agent when it is due ([`due`]) and is one the desk may
 /// start for it, and keeps what it offers. Whether what the desk offers for
 /// it, or its need to be signed in, changed.
@@ -1026,6 +1047,53 @@ mod tests {
         mark_sign_in(root.path(), "grok-build");
         remember(root.path(), "grok-build", &offered(&[]));
         assert!(needing_sign_in(root.path()).is_empty());
+    }
+
+    /// An installed agent never looked at here is being looked at, and says
+    /// so, until any look or session leaves a record of it: the switcher
+    /// does not call it ready before then.
+    #[test]
+    fn an_agent_never_looked_at_here_is_checking_until_a_look_lands() {
+        let root = tempfile::tempdir().unwrap();
+        let launch = registry::Launch {
+            command: "/bin/sh".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+        };
+        // Named: looked at before any teammate runs on it.
+        assert!(first_look_of(
+            root.path(),
+            "grok-build",
+            Some(launch.clone())
+        ));
+        // Not one the desk can start: no look, nothing to check.
+        assert!(!first_look_of(root.path(), "grok-build", None));
+        // Its look found it wanting sign-in, or signed in: settled either way.
+        mark_sign_in(root.path(), "grok-build");
+        assert!(!first_look_of(
+            root.path(),
+            "grok-build",
+            Some(launch.clone())
+        ));
+        // A failed look leaves a record too, so nothing checks for ever.
+        keep_look(
+            root.path(),
+            "codex-acp",
+            Err(Missed::Failed("never answered".into())),
+        );
+        assert!(!first_look_of(
+            root.path(),
+            "codex-acp",
+            Some(launch.clone())
+        ));
+        // One of the catalogue's many: looked at only once it has run here.
+        assert!(!first_look_of(
+            root.path(),
+            "some-agent",
+            Some(launch.clone())
+        ));
+        registry::mark_started(root.path(), &launch, true);
+        assert!(first_look_of(root.path(), "some-agent", Some(launch)));
     }
 
     /// An agent that never answers is ended with everything it started when

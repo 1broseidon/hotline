@@ -1162,6 +1162,7 @@ impl RoomHandle for Desk {
             unavailable: None,
             models: None,
             sign_in: None,
+            checking: None,
         }];
         let root = self.log.root();
         self.look_at_agents();
@@ -1171,6 +1172,9 @@ impl RoomHandle for Desk {
             choices.push(BackendChoice {
                 models: models.remove(&backend.id),
                 sign_in: sign_in.contains(&backend.id).then_some(true),
+                checking: (backend.unavailable.is_none()
+                    && acp::models::first_look_under_way(root, &backend.id))
+                .then_some(true),
                 id: backend.id,
                 name: backend.name,
                 description: backend.description,

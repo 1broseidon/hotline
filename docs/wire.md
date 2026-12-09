@@ -365,9 +365,13 @@ now, so a rotation or a revocation lands without a restart (see
 `backends.list` is every harness this machine can start, and the ones it
 knows of but cannot, with the reason. Hotline Agent (`id` `"hotline"`) is always
 first. `unavailable` is absent when the row can be started here and a
-sentence naming what is missing when it cannot. It carries only `id`, `name`,
-`description` and `unavailable`, nothing that needs a credential to read, so
-the phone seat may ask it too. A reason can still name the machine's accounts
+sentence naming what is missing when it cannot. Besides `id`, `name`,
+`description` and `unavailable` it may carry `models` (what the agent last
+offered here), `signIn` (its last look or session found it wanting sign-in)
+and `checking` (installed, never looked at on this desk, and its first look is
+under way: signed in or not is not known yet, so the switcher says "Checking"
+and offers no press until a later read settles it). Nothing in it needs a
+credential to read, so the phone seat may ask it too. A reason can still name the machine's accounts
 and folders, so a companion is sent `"Not available on this desk. Its owner can
 see why."` in its place, unless it is one that names nothing of the kind (`Not
 installed`, `is not published for this computer`: `PLAIN_REASONS` in

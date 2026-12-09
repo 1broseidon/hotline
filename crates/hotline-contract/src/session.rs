@@ -527,6 +527,10 @@ pub struct BackendChoice {
     /// new on this desk, or its sign-in expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<bool>,
+    /// Installed and never looked at on this desk, and being looked at now:
+    /// whether it wants a sign-in first is not known yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checking: Option<bool>,
 }
 
 /// What a harness offered the last time a session of it opened on this

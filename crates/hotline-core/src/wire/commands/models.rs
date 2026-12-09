@@ -794,6 +794,7 @@ mod welcome_tests {
             unavailable: unavailable.map(str::to_string),
             models: None,
             sign_in: None,
+            checking: None,
         }
     }
 

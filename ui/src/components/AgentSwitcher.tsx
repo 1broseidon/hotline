@@ -2,7 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConfigChoice } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, doorWords, HOTLINE, type LinePart, modelFor, otherGroups, type RowKey, SETUP_DOCS, shedSteps, signInTerminal, type Switching } from "../agents";
+import { type Agent, type AgentRow, agentPage, anyChecking, doorWords, HOTLINE, type LinePart, modelFor, otherGroups, type RowKey, SETUP_DOCS, shedSteps, signInTerminal, type Switching } from "../agents";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
@@ -29,9 +29,18 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 		name: backend.name,
 		unavailable: backend.unavailable ?? undefined,
 		signIn: backend.signIn ?? undefined,
+		checking: backend.checking ?? undefined,
 		// Hotline Agent runs the room's models; a harness, what it last offered here.
 		models: backend.id === HOTLINE ? models : backend.id === persona.backendId && session.models.length > 0 ? session.models : (backend.models ?? []),
 	}));
+	// An agent's first look is under way: the list is read again until it
+	// lands, and the row's "Checking" gives way to what the look found.
+	const checking = anyChecking(agents);
+	useEffect(() => {
+		if (!checking) return;
+		const again = setInterval(() => refreshRoomRead("backends.list"), CHECK_AGAIN_MS);
+		return () => clearInterval(again);
+	}, [checking]);
 	// Before the agents are read, Hotline Agent and the teammate's own still stand.
 	if (!agents.some((agent) => agent.id === HOTLINE)) agents.unshift({ id: HOTLINE, name: "Hotline Agent", models });
 	if (!agents.some((agent) => agent.id === persona.backendId)) agents.push({ id: persona.backendId, name: persona.backendId, models: session.models });
@@ -198,6 +207,9 @@ function AgentMark({ id }: { id: string }) {
 }
 
 /** The quiet key's words. Set up opens the docs, outside the window. */
+/** How often the list is read again while an agent's first look is under way. */
+const CHECK_AGAIN_MS = 2_000;
+
 const KEY_WORDS: Record<RowKey, string> = { "sign-in": "Sign in", "set-up": "Set up", connect: "Connect", "try-again": "Try again" };
 
 /**
@@ -286,6 +298,13 @@ function AgentRowView({
 					</span>
 				</>,
 				true,
+			);
+		case "checking":
+			return still(
+				<>
+					{mark}
+					{words(under("Checking"))}
+				</>,
 			);
 		case "sign-in":
 			return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={under("Signed out")} onLanded={() => switcher.signedIn(row.id)} />;

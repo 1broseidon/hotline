@@ -28,6 +28,8 @@ export type Agent = {
 	unavailable?: string | undefined;
 	/** It last asked to be signed in before it would open a session. */
 	signIn?: boolean | undefined;
+	/** Never looked at on this desk, and being looked at now: signed in or not is not known yet. */
+	checking?: boolean | undefined;
 	/** The models it last offered here; Hotline Agent's are the room's. */
 	models: ConfigChoice[];
 };
@@ -62,6 +64,8 @@ type RowState =
 	| { kind: "starting"; waiting: boolean }
 	/** It wants its own sign-in first. */
 	| { kind: "sign-in" }
+	/** Its first look is under way: nothing to press until it says. */
+	| { kind: "checking" }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }
 	/** Hotline Agent with no account connected. */
@@ -123,13 +127,25 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null): Row
 	if (agent.id === inUse) return { kind: "ready" };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
+	// Not called ready before a look has said so (a signed-out agent would
+	// otherwise stand under Ready until then). It stands where most land,
+	// so one that is signed in does not move when the look settles.
+	if (agent.checking === true) return { kind: "checking" };
 	if (agent.signIn === true) return { kind: "sign-in" };
 	return { kind: "ready" };
 }
 
-/** A row that stands under Ready: the one in use, one a press moves to, or one a switch just went to. */
+/**
+ * A row that stands under Ready: the one in use, one a press moves to, one a
+ * switch just went to, or one still being checked, which says so.
+ */
 function isReady(state: RowState): boolean {
-	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed";
+	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking";
+}
+
+/** Whether any agent's first look is still under way, so the list is read again until it lands. */
+export function anyChecking(agents: Agent[]): boolean {
+	return agents.some((agent) => agent.checking === true);
 }
 
 /**
@@ -164,7 +180,7 @@ export function otherGroups(others: AgentRow[]): { ready: AgentRow[]; setup: Age
 export function doorWords(others: AgentRow[]): string {
 	const inUse = others.find((row) => row.state.kind === "in-use" || row.state.kind === "starting");
 	if (inUse !== undefined) return `In use · ${inUse.name}`;
-	return `Best effort · ${others.filter((row) => isReady(row.state)).length} ready`;
+	return `Best effort · ${others.filter((row) => isReady(row.state) && row.state.kind !== "checking").length} ready`;
 }
 
 /** The model a press on a ready row runs: the one its line names, the first the agent offers. */

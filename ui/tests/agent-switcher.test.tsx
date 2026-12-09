@@ -425,14 +425,41 @@ test("a teammate on an agent behind the door: the door names it, and its row the
 	expect(rowOf("Cursor").hasAttribute("data-in-use")).toBe(true);
 });
 
+test("an agent never looked at here says Checking where it stands, offers no press, and settles to what its look found", async () => {
+	// Installed, never looked at on this desk: signed in or not is not known.
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { checking: true }) : one));
+	await showList();
+	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
+	expect(under("Codex")).toBe("Checking");
+	expect(rowOf("Codex").tagName).toBe("DIV");
+	expect(keyOf("Codex")).toBeNull();
+	// Its look lands signed out: the list is read again and the row says so.
+	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { signIn: true }) : one));
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
+	await settle();
+	expect(under("Codex")).toBe("Signed out");
+	expect(keyOf("Codex")?.textContent).toBe("Sign in");
+	// Settled, the list is not read again.
+	const reads = core().asked("backends.list").length;
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
+	expect(core().asked("backends.list").length).toBe(reads);
+}, 10_000);
+
+test("a row still checking is not counted as ready behind the door", () => {
+	const others = agents.agentPage([{ id: "cursor", name: "Cursor", models: [], checking: true }, { id: "opencode", name: "OpenCode", models: [] }], "claude-acp", null).others;
+	expect(agents.doorWords(others)).toBe("Best effort · 1 ready");
+});
+
 test("every reason a row gives is a few words, from the core's failure kinds and the switch's refusals", () => {
-	for (const kind of ["not_ready", "no_agent", "startup", "agent_auth", "no_provider", "account_gone", "harness_outdated", "something_new"]) {
+	for (const kind of ["not_ready", "no_agent", "startup", "agent_auth", "no_provider", "account_gone", "harness_outdated", "not_back", "something_new"]) {
 		const { words } = agents.failureWords({ kind });
 		expect(words.split(" ").length).toBeLessThanOrEqual(5);
 	}
 	expect(agents.failureWords({ kind: "startup" })).toEqual({ words: "Didn't start", key: "try-again" });
 	expect(agents.failureWords({ kind: "agent_auth" })).toEqual({ words: "Sign-in expired", key: "sign-in" });
 	expect(agents.failureWords({ kind: "not_ready" })).toEqual({ words: "No longer installed", key: "set-up" });
+	// The record could not be put back: the row does not claim it went back.
+	expect(agents.failureWords({ kind: "not_back" })).toEqual({ words: "Didn't start, still on it", key: null });
 });
 
 test("the in-use line gives way whole parts at a time: Fast, then the context size, and only then the model's name is cut", () => {

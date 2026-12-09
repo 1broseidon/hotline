@@ -32,26 +32,34 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 	// Before the agents are read, Hotline Agent and the teammate's own still stand.
 	if (!agents.some((agent) => agent.id === HOTLINE)) agents.unshift({ id: HOTLINE, name: "Hotline Agent", models });
 	if (!agents.some((agent) => agent.id === persona.backendId)) agents.push({ id: persona.backendId, name: persona.backendId, models: session.models });
-	const [pending, setPending] = useState<Switching | null>(null);
+	// The desk says where a switch stands (`session.agentSwitch`): on its way,
+	// waiting for a turn, or why it did not land, the teammate back on the
+	// agent it ran on. What was pressed stands until the desk has said.
+	const told = session.agentSwitch;
+	const desk: Switching | null =
+		told === undefined
+			? null
+			: { backendId: told.backendId, waiting: told.waiting === true, failed: told.failure === undefined ? undefined : { kind: told.failure, said: told.said } };
+	const [pressed, setPressed] = useState<Switching | null>(null);
 	const busy = session.state === "thinking" || session.state === "starting";
-	// A switch waiting on a turn lasts until the turn ends and the session is up on the new agent.
+	const toldKey = told === undefined ? null : `${told.backendId}|${told.waiting === true}|${told.failure ?? ""}`;
 	useEffect(() => {
-		if (pending === null || pending.failed !== undefined || !pending.waiting) return;
-		if (persona.backendId === pending.backendId && !busy) setPending(null);
-	}, [pending, persona.backendId, busy]);
+		if (toldKey !== null) setPressed(null);
+	}, [toldKey]);
 	const switchTo = (backendId: string, modelId: string | undefined) => {
 		onSaid(null);
-		setPending({ backendId, waiting: busy });
+		setPressed({ backendId, waiting: busy });
 		void wire.command("session.set_backend", { personaId: persona.id, backendId, ...(modelId !== undefined ? { modelId } : {}) }).then(
-			() => setPending((was) => (was?.backendId === backendId && !was.waiting ? null : was)),
-			(error: Error) => setPending({ backendId, waiting: false, failed: { kind: refusalKind(error.message), said: error.message } }),
+			() => setPressed((was) => (was?.backendId === backendId ? null : was)),
+			// A desk that says nothing of switches still has its refusal said on the row.
+			(error: Error) => setPressed({ backendId, waiting: false, failed: { kind: refusalKind(error.message), said: error.message } }),
 		);
 	};
 	const words = modelWords(choices);
 	return {
 		agents,
 		inUse: persona.backendId,
-		switching: pending,
+		switching: pressed ?? desk,
 		switchTo,
 		/** The line under the agent in use. */
 		parts: words.parts,
@@ -62,7 +70,7 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 	};
 }
 
-/** A refusal of `session.set_backend`, by its words (wire/commands/models.rs). */
+/** A refusal of `session.set_backend`, by its words (wire/commands/models.rs), for a desk that does not say it. */
 function refusalKind(said: string): string {
 	if (said.includes(" is not ready: ")) return "not_ready";
 	if (said.startsWith("There is no agent ")) return "no_agent";

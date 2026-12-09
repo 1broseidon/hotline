@@ -255,6 +255,37 @@ test("a refused switch says why on the row it was pressed on, with the key that 
 	expect(titles().slice(0, 3)).toEqual(["Hotline Agent", "Claude Code", "Codex"]);
 });
 
+test("the desk's word on a switch is the row's: on its way, waiting for a turn, or why it did not land with the teammate back where it was", async () => {
+	// On its way: the record already names Codex, and the desk says it is starting.
+	const moving = entry("codex-acp");
+	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp" } };
+	await showList(moving);
+	expect(under("Codex")).toBe("Starting");
+	expect(rowOf("Codex").querySelector(".agent-check")?.classList.contains("beat")).toBe(true);
+	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
+
+	moving.session = { ...moving.session, agentSwitch: { backendId: "codex-acp", waiting: true } };
+	await showList(moving);
+	expect(under("Codex")).toBe("After this turn");
+
+	// It did not start: the desk put the teammate back on Claude Code, and the row says why.
+	const back = entry("claude-acp");
+	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "startup", said: "Agent did not start: codex-acp never answered." } };
+	await showList(back);
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	expect(rowOf("Claude Code").querySelector(".agent-check:not(.beat)")).not.toBeNull();
+	expect(under("Codex")).toBe("Didn't start");
+	expect(rowOf("Codex").querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Agent did not start: codex-acp never answered.");
+	expect(keyOf("Codex")?.textContent).toBe("Try again");
+	await act(async () => keyOf("Codex")!.click());
+	expect(core().asked("session.set_backend")).toEqual([{ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5" }]);
+
+	// A sign-in that expired says so.
+	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
+	await showList(back);
+	expect(under("Codex")).toBe("Sign-in expired");
+});
+
 test("behind the door: less tested, ready ones one line each, a sign-in under Needs setup, and the not installed folded with their count", async () => {
 	await showOthers();
 	expect(container.querySelector(".agent-door-hint")?.textContent).toBe("Less tested, may break");

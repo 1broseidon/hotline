@@ -4,7 +4,7 @@ use crate::driver::auth::{Attempt, SignIn, SignInMethod};
 use crate::wire::AuthStatus;
 use tokio_util::sync::CancellationToken;
 
-fn supported(method: &acp::AuthMethod) -> bool {
+pub(super) fn supported(method: &acp::AuthMethod) -> bool {
     match method {
         // Before typed terminal methods, some harnesses put executable login
         // descriptors in metadata. Missing `type` deserializes as Agent, but

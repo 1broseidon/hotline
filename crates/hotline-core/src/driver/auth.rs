@@ -40,6 +40,7 @@ impl Attempt {
                 state: "running",
                 output: String::new(),
                 error: None,
+                method: None,
             }),
             input: Mutex::new(None),
         })
@@ -67,11 +68,17 @@ impl Attempt {
             state: status.state,
             output: std::mem::take(&mut status.output),
             error: status.error.clone(),
+            method: status.method,
         };
         if self.owner.is_cancelled() || self.cancel.is_cancelled() {
             answer.output = String::new();
         }
         answer
+    }
+    /// Which kind of method the sign-in went on with, `agent` or `terminal`,
+    /// for the switcher's row to say.
+    pub fn chose(&self, method: &'static str) {
+        lock(&self.status).method = Some(method);
     }
     pub fn finish(&self, result: Result<(), String>) {
         lock(&self.input).take();

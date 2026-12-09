@@ -41,6 +41,7 @@ mod oauth_proxy;
 pub(crate) mod plan;
 pub mod registry;
 mod session;
+pub(crate) mod signin;
 mod translate;
 pub(crate) mod updates;
 

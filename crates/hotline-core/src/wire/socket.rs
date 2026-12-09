@@ -27,6 +27,8 @@ pub(super) struct Outbox {
     pub(super) max: usize,
     /// Attempts are private to the socket that started them, not bearer UUIDs.
     pub(super) auth_attempts: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// The same for an agent's sign-in from the switcher, by backend id.
+    pub(super) backend_auth: Arc<std::sync::Mutex<HashMap<String, String>>>,
     /// Only this socket's latest invitation is cancelled on disconnect.
     pub(super) pairing: Arc<std::sync::Mutex<Option<String>>>,
     pub(super) uploads: Arc<std::sync::Mutex<files::Uploads>>,
@@ -202,6 +204,7 @@ where
             .map(crate::remote::Phone::pairing_cancel)
             .unwrap_or_default(),
         auth_attempts: Arc::default(),
+        backend_auth: Arc::default(),
         pairing: Arc::default(),
         uploads: Arc::default(),
         threads2: Arc::default(),
@@ -641,6 +644,10 @@ fn finishes_once_taken(frame: &Value) -> bool {
                 | Command::AgentAuthPoll { .. }
                 | Command::AgentAuthInput { .. }
                 | Command::AgentAuthCancel { .. }
+                | Command::BackendAuthStart { .. }
+                | Command::BackendAuthPoll { .. }
+                | Command::BackendAuthInput { .. }
+                | Command::BackendAuthCancel { .. }
                 | Command::RemotePairing { .. }
                 | Command::CredentialLogin { .. }
                 | Command::McpAuthStart { .. }
@@ -861,6 +868,60 @@ async fn answered(
                                 .map(|()| Value::Null),
                             Command::AgentAuthCancel { .. } => room
                                 .agent_auth_cancel(persona_id, attempt_id)
+                                .map(|()| Value::Null),
+                            _ => unreachable!(
+                                "the arm above matched only the three sign-in commands"
+                            ),
+                        }
+                    }
+                }
+                (Command::BackendAuthStart { backend_id }, _) => room
+                    .backend_auth_start(backend_id, sender.cancel.clone())
+                    .map(|id| {
+                        sender
+                            .backend_auth
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(backend_id.clone(), id.clone());
+                        json!({"id": id})
+                    }),
+                (
+                    Command::BackendAuthPoll {
+                        backend_id,
+                        id: attempt_id,
+                    }
+                    | Command::BackendAuthInput {
+                        backend_id,
+                        id: attempt_id,
+                        ..
+                    }
+                    | Command::BackendAuthCancel {
+                        backend_id,
+                        id: attempt_id,
+                    },
+                    _,
+                ) => {
+                    let owned = sender
+                        .backend_auth
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get(backend_id)
+                        .is_some_and(|owned| owned == attempt_id);
+                    if !owned || sender.cancel.is_cancelled() {
+                        Err("That sign-in belongs to another desktop connection.".into())
+                    } else {
+                        match &command {
+                            Command::BackendAuthPoll { .. } => room
+                                .backend_auth_poll(backend_id, attempt_id)
+                                .and_then(|status| {
+                                    serde_json::to_value(status)
+                                        .map_err(|_| "Could not read sign-in status.".into())
+                                }),
+                            Command::BackendAuthInput { input, .. } => room
+                                .backend_auth_input(backend_id, attempt_id, input)
+                                .map(|()| Value::Null),
+                            Command::BackendAuthCancel { .. } => room
+                                .backend_auth_cancel(backend_id, attempt_id)
                                 .map(|()| Value::Null),
                             _ => unreachable!(
                                 "the arm above matched only the three sign-in commands"

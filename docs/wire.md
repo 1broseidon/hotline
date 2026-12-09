@@ -189,6 +189,10 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `agent.auth.poll` | `{personaId, id}` | `{state: "running"\|"succeeded"\|"failed", output, error?}`, what the sign-in has printed so far |
 | `agent.auth.input` | `{personaId, id, input}` | none; a line typed into the sign-in |
 | `agent.auth.cancel` | `{personaId, id}` | none |
+| `backend.auth.start` | `{backendId}` | `{id}`; signs an agent in from its row in the switcher, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat only: both phones are refused with "Sign in at the desk." Only the id crosses the wire; the agent starts from its registry launch, with that launch's environment, in its empty look folder. One attempt per agent; this socket's, ended when it closes |
+| `backend.auth.poll` | `{backendId, id}` | `{state, output, error?, method?}`, `method` being `"agent"` (the agent's own login, in the browser) or `"terminal"` once chosen. Succeeded, the agent no longer reads as wanting sign-in in `backends.list` |
+| `backend.auth.input` | `{backendId, id, input}` | none; terminal input |
+| `backend.auth.cancel` | `{backendId, id}` | none; ends the attempt and the agent's process group |
 | `process.output` | `{personaId, id}` | `ProcessOutput` `{command, tail}`: a command the teammate left running, whole, and the latest of its output; `id` is a running process's job id or a running `shell` run's id ([sessions.md](sessions.md#running-processes)) |
 | `process.stop` | `{personaId, id}` | none; stops that command, without waking the teammate on its end |
 | `human.answer` | `{personaId, actionId, status: "done"|"declined", note?}` | none |

@@ -278,7 +278,11 @@ pub(crate) async fn run(
         Command::AgentAuthStart { .. }
         | Command::AgentAuthPoll { .. }
         | Command::AgentAuthInput { .. }
-        | Command::AgentAuthCancel { .. } => {
+        | Command::AgentAuthCancel { .. }
+        | Command::BackendAuthStart { .. }
+        | Command::BackendAuthPoll { .. }
+        | Command::BackendAuthInput { .. }
+        | Command::BackendAuthCancel { .. } => {
             Err("Sign-in requires its owning desktop connection.".into())
         }
         Command::MobilePrompt { .. }

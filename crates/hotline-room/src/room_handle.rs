@@ -37,6 +37,12 @@ pub struct AuthStatus {
     pub output: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How an agent's sign-in from the switcher goes once it is chosen:
+    /// `agent` (the agent opens its own login, in the browser) or `terminal`
+    /// (its login runs in the private terminal). Absent before, and for a
+    /// teammate's sign-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<&'static str>,
 }
 
 /// The live half of the room, which the wire calls but does not own: the
@@ -175,6 +181,25 @@ pub trait RoomHandle: Send + Sync + 'static {
         Err("That sign-in is no longer available.".into())
     }
     fn agent_auth_cancel(&self, _persona_id: &str, _id: &str) -> Result<(), String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    /// Signs an agent in from the switcher with no teammate on it; the
+    /// attempt's id. `owner` is the asking socket's, and it closing ends the
+    /// attempt. A room with no agents of its own to sign in refuses.
+    fn backend_auth_start(
+        &self,
+        _backend_id: &str,
+        _owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        Err("This room does not offer agent sign-in.".into())
+    }
+    fn backend_auth_poll(&self, _backend_id: &str, _id: &str) -> Result<AuthStatus, String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    fn backend_auth_input(&self, _backend_id: &str, _id: &str, _input: &str) -> Result<(), String> {
+        Err("That sign-in is no longer available.".into())
+    }
+    fn backend_auth_cancel(&self, _backend_id: &str, _id: &str) -> Result<(), String> {
         Err("That sign-in is no longer available.".into())
     }
     async fn start(&self, persona_id: &str) -> Result<SessionInfo, String>;

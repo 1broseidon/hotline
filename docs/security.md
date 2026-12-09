@@ -3319,6 +3319,37 @@ directory, granted to it as one more read-only extra folder.
   interface; no unsupported terminal parser or alternate token path is used.
 
 
+### Signing an agent in from the switcher
+
+A **Sign in** on an agent's row in the switcher signs that agent in without
+moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
+
+- **Seat:** the desk's own seat only. A companion and an owner phone are both
+  refused ("Sign in at the desk."): the flow runs the agent's own login on the
+  desk's screen. Poll, input and cancel also need the socket that started it.
+- **Process:** the agent's captured registry launch and that launch's
+  environment alone, in its empty look folder (`cache/acp-look/<id>`), in a
+  process group of its own registered for the desk's exit. No teammate's
+  granted variables, keys, MCP servers or workspace. The wire carries only the
+  agent's id, which must be a plain id of an installed agent; no command,
+  argument, environment or path is accepted from it.
+- **Method:** the first method the agent lists that Hotline runs, as for a
+  teammate's sign-in: ACP `authenticate` for an Agent method, or the existing
+  PTY login for a Terminal method (after the ACP process is ended). A session
+  in the look folder confirms it.
+- **Stored:** nothing new. The confirmed offer and the cleared "sign in first"
+  mark go in `cache/acp-models.json`, which a look already writes. The agent
+  keeps its own login where it always does; Hotline does not read it.
+- **Network:** no new listener and no new outbound call from Hotline.
+- **Lifetime:** one attempt per agent. Cancel, the owning socket closing, five
+  minutes, or the desk's exit end it and the agent's whole process group.
+  Errors are fixed words, never the agent's.
+- **Tests:** `driver::acp::signin::tests` (already signed in, first supported
+  method, fixed failure words, terminal hand-off, no method, cancel /
+  disconnect / bound drop the work, plain ids only, a dropped agent's group
+  ends); `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
+
+
 ### An agent installed from the ACP registry
 
 - **Default:** the registry's index is fetched over https once a day, and
@@ -5137,9 +5168,9 @@ names (its native CLIs and the ones it adapts) and each that has answered on
 this machine before, with no list from the last day, or no modes and no look
 in the last day, gets one quiet look (`driver/acp/models.rs`). An agent that
 refuses the session until it is signed in is recorded as wanting sign-in; the
-picker then offers Sign in, which only moves the teammate onto the agent, where
-the agent's own sign-in card runs as it always has. Nothing about the
-sign-in itself passes through the look. The look starts the agent's own launch in an empty
+switcher then offers Sign in, which signs the agent in from its row without
+moving a teammate ([Signing an agent in from the switcher](#signing-an-agent-in-from-the-switcher)).
+The look itself never signs anything in. The look starts the agent's own launch in an empty
 folder of its own (`cache/acp-look/<id>`, a plain id only), offers no file,
 terminal or auth capability, opens a session naming no MCP servers, reads the
 model picker, modes and settings, closes the agent's input, gives it three

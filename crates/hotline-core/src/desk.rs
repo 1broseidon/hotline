@@ -542,6 +542,35 @@ impl RoomHandle for Desk {
         self.room.agent_auth_cancel(persona_id, id)
     }
 
+    /// Once the agent is signed in, the teammates at rest on it are drawn
+    /// again with what it now offers.
+    fn backend_auth_start(
+        &self,
+        backend_id: &str,
+        owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        let room = Arc::downgrade(&self.room);
+        let landed = backend_id.to_string();
+        acp::signin::start(self.log.root(), backend_id, owner, move || {
+            if let Some(room) = room.upgrade() {
+                room.redraw_resting(&landed);
+            }
+        })
+    }
+    fn backend_auth_poll(
+        &self,
+        backend_id: &str,
+        id: &str,
+    ) -> Result<crate::wire::AuthStatus, String> {
+        acp::signin::poll(backend_id, id)
+    }
+    fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
+        acp::signin::input(backend_id, id, input)
+    }
+    fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
+        acp::signin::cancel(backend_id, id)
+    }
+
     fn protect_mcp_settings(&self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
         self.vault
             .protect_mcp_settings(value)

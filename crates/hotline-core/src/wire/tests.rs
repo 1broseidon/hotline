@@ -97,6 +97,8 @@ struct Quiet {
     /// a provider slow to say what it can do.
     slow_read: Option<tokio_util::sync::CancellationToken>,
     auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    /// The socket token an agent's sign-in from the switcher was started under.
+    backend_auth_owner: Mutex<Option<tokio_util::sync::CancellationToken>>,
     infos: broadcast::Sender<SessionInfo>,
     deltas: broadcast::Sender<StreamDelta>,
     states: Mutex<HashMap<String, SessionInfo>>,
@@ -123,6 +125,7 @@ impl Quiet {
             pending_login: None,
             slow_read: None,
             auth_owner: Mutex::new(None),
+            backend_auth_owner: Mutex::new(None),
             infos: broadcast::channel(16).0,
             deltas: broadcast::channel(16).0,
             states: Mutex::new(HashMap::new()),
@@ -655,6 +658,7 @@ impl RoomHandle for Quiet {
             state: "running",
             output: "ephemeral fixture output".into(),
             error: None,
+            method: None,
         })
     }
     fn agent_auth_input(&self, persona_id: &str, id: &str, input: &str) -> Result<(), String> {
@@ -666,6 +670,40 @@ impl RoomHandle for Quiet {
     }
     fn agent_auth_cancel(&self, persona_id: &str, id: &str) -> Result<(), String> {
         assert_eq!((persona_id, id), ("ada", "fixture-attempt"));
+        Ok(())
+    }
+
+    fn backend_auth_start(
+        &self,
+        backend_id: &str,
+        owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        assert_eq!(backend_id, "codex-acp");
+        *self.backend_auth_owner.lock().unwrap() = Some(owner);
+        Ok("fixture-sign-in".into())
+    }
+    fn backend_auth_poll(
+        &self,
+        backend_id: &str,
+        id: &str,
+    ) -> Result<crate::wire::AuthStatus, String> {
+        assert_eq!((backend_id, id), ("codex-acp", "fixture-sign-in"));
+        Ok(crate::wire::AuthStatus {
+            state: "running",
+            output: "ephemeral login output".into(),
+            error: None,
+            method: Some("terminal"),
+        })
+    }
+    fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
+        assert_eq!(
+            (backend_id, id, input),
+            ("codex-acp", "fixture-sign-in", "fixture input")
+        );
+        Ok(())
+    }
+    fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
+        assert_eq!((backend_id, id), ("codex-acp", "fixture-sign-in"));
         Ok(())
     }
 
@@ -1274,6 +1312,7 @@ async fn remote_control_answer(
         call_owner: "desk".into(),
         pairing_cancel: tokio_util::sync::CancellationToken::new(),
         auth_attempts: Arc::default(),
+        backend_auth: Arc::default(),
         pairing: Arc::default(),
         uploads: Arc::default(),
         threads2: Arc::default(),

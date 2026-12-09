@@ -14,14 +14,17 @@ export type AgentSignInAction = {
  * click and only over http(s), and what is typed goes to `onData` alone,
  * never a draft, the console or a local echo.
  */
-export async function openPrivateTerminal(host: HTMLElement, onData: (input: string) => void, rows = 30): Promise<Terminal> {
+export async function openPrivateTerminal(host: HTMLElement, onData: (input: string) => void, size: { cols: number; rows: number; fontFamily?: string } = { cols: 100, rows: 30 }): Promise<Terminal> {
 	const [{ Terminal }, { WebLinksAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-web-links")]);
+	// Its cells are measured as it opens: the face is loaded first, so they are that face's.
+	if (size.fontFamily !== undefined) await document.fonts?.load(`12px ${size.fontFamily}`).catch(() => {});
 	const followLink = (_event: MouseEvent, url: string) => {
 		// Terminal escape sequences cannot open local files or custom schemes.
 		if (/^https?:\/\//i.test(url)) void openLink(url);
 	};
 	// As wide as the desk's PTY (driver/auth.rs), so a login's screen lands where it drew it.
-	const terminal = new Terminal({ cols: 100, rows, scrollback: 100, fontSize: 12,
+	const terminal = new Terminal({ cols: size.cols, rows: size.rows, scrollback: 100, fontSize: 12,
+		...(size.fontFamily !== undefined ? { fontFamily: size.fontFamily } : {}),
 		screenReaderMode: true, allowProposedApi: false, linkHandler: { activate: followLink },
 		theme: { background: "#151515", foreground: "#eeeeee" },
 	});
@@ -29,6 +32,21 @@ export async function openPrivateTerminal(host: HTMLElement, onData: (input: str
 	terminal.open(host);
 	terminal.onData(onData);
 	return terminal;
+}
+
+/** The app's mono face, as the terminal names it. */
+export function monoFace(): string {
+	const style = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+	return style?.getPropertyValue("--font-mono").trim() || "monospace";
+}
+
+/** How wide one cell of `face` is at 12 px, as the terminal will measure it. */
+export function monoCell(face: string): number {
+	const context = document.createElement("canvas").getContext?.("2d");
+	if (!context) return 7.2;
+	context.font = `12px ${face}`;
+	const width = context.measureText("W".repeat(40)).width / 40;
+	return width > 0 ? width : 7.2;
 }
 
 /** Login belongs to the harness. This terminal is private, transient UI, never

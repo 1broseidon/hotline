@@ -95,7 +95,7 @@ export function MenuPageView({
 	switch (page.kind) {
 		case "agents":
 			return (
-				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agent"} label={page.others === true ? "Other agents" : `${persona.name}'s agent`} {...(page.others === true ? { to: "Agent" } : {})} onBack={onBack}>
+				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agents"} label={page.others === true ? "Other agents" : `${persona.name}'s agents`} {...(page.others === true ? { to: "Agents" } : {})} onBack={onBack}>
 					{page.others === true ? (
 						<OtherAgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onProviders={onProviders} />
 					) : (

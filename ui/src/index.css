@@ -4579,6 +4579,38 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
+	/* The agent's page under the list of agents: "← Agents / Claude Code".
+	 * Back names where it goes, in the quiet ink; the page's name follows. */
+	.menu-crumbs {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+	}
+	.menu-crumbs :is(.menu-back-crumb, .menu-crumb-sep, .menu-crumb-title) {
+		line-height: 24px;
+	}
+	/* The words on one baseline, 8 either side of the slash. */
+	.menu-crumbs > .menu-back {
+		flex: none;
+		gap: 8px;
+		padding-right: 6px;
+	}
+	.menu-back-crumb {
+		font-size: var(--text-lg);
+		font-weight: 400;
+	}
+	.menu-crumb-sep {
+		flex: none;
+		margin: 0 8px 0 2px;
+		font-size: var(--text-lg);
+		color: var(--ink-3);
+	}
+	.menu-crumb-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 
 	/* --------------------------------------------------------- section label
 	 * One head for a section on every page: mono small caps on the content
@@ -5201,13 +5233,63 @@
 	.agent-fold[aria-expanded="true"] .model-page-chevron {
 		rotate: 180deg;
 	}
-	/* A terminal login under its agent's row: the pane's width, scrolled sideways. */
-	.agent-signin-terminal {
-		margin: 4px 8px 8px;
-		padding: 6px;
-		border-radius: 8px;
+	/* The door's hint, then its first group's label 8px further down than a
+	 * label under the page's head. */
+	.menu-pane .agent-door-hint + .menu-label {
+		margin-top: 14px;
+	}
+	/* A terminal login, in a sheet over the window (as a server's files
+	 * are): at most 640 wide, 16 from the window's edges, the terminal sized
+	 * to fit it (agents.ts signInTerminal), so nothing scrolls sideways. */
+	.signin-sheet-scrim {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		display: grid;
+		place-items: center;
+		background: color-mix(in oklab, black 35%, transparent);
+	}
+	.signin-sheet {
+		display: flex;
+		width: fit-content;
+		min-width: min(360px, calc(100% - 32px));
+		max-width: min(640px, calc(100% - 32px));
+		max-height: calc(100% - 64px);
+		flex-direction: column;
+		gap: 12px;
+		padding: 12px 20px 16px;
+		border-radius: var(--radius-card);
+		background: var(--pop);
+		box-shadow:
+			var(--top-light),
+			var(--shadow-float);
+		animation: pop-in var(--dur-open) var(--ease-out) both;
+	}
+	.signin-sheet-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-right: -8px;
+	}
+	.signin-sheet-title {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.signin-sheet-well {
+		overflow: hidden;
+		padding: 10px;
+		border-radius: var(--radius-control);
 		background: #151515;
-		overflow-x: auto;
+	}
+	.signin-sheet-note {
+		font-size: var(--text-sm);
+		color: var(--ink-3);
 	}
 	.model-sizes .segmented {
 		flex: none;

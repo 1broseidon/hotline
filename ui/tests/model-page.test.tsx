@@ -100,8 +100,10 @@ test("one row per account: a provider with two names each, a provider with one i
 test("the page is the agent with Back to the list of agents, a state line, the effort as a slider, and its models under each account", async () => {
 	const calls = await page();
 	expect(shown().getAttribute("aria-label")).toBe("Hotline Agent");
-	expect(back().textContent).toBe("Hotline Agent");
+	// A breadcrumb: Back names the list it goes to, and the agent's name follows it.
+	expect(back().textContent).toBe("Agents");
 	expect(back().getAttribute("aria-label")).toBe("Back to agents");
+	expect(shown().querySelector(".band .menu-crumbs")?.textContent).toBe("Agents/Hotline Agent");
 	expect(stateLine()).toBe("In use · subscription");
 	// Effort is a slider, not tabs; model and effort stay together on the page.
 	expect(shown().querySelector(".effort-tabs, [role='menuitemradio']")).toBeNull();
@@ -235,7 +237,7 @@ async function claudePage(value: string, answer: () => Promise<string | null>, l
 
 test("on a harness the title is the agent; six levels are named short under the slider, Default as Auto which Claude decides", async () => {
 	await claudePage("xhigh", async () => null);
-	expect(back().textContent).toBe("Claude Code");
+	expect(shown().querySelector(".band .menu-crumb-title")?.textContent).toBe("Claude Code");
 	expect(stateLine()).toBe("In use");
 	expect(groupLabels()).toEqual([]);
 	expect(shown().querySelector(".model-page-fixed .menu-label:last-child")?.textContent).toBe("Model");

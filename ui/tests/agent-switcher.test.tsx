@@ -304,7 +304,7 @@ test("Sign in signs the agent in on its own row: the line says where it got, the
 	await showList();
 	await act(async () => keyOf("Google Antigravity")!.click());
 	await settle();
-	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "antigravity-acp" }]);
+	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "antigravity-acp", cols: expect.any(Number), rows: 24 }]);
 	expect(under("Google Antigravity")).toBe("Finish in your browser");
 	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
 	signedIn("antigravity-acp");
@@ -348,6 +348,38 @@ test("Cancel ends a sign-in under way, leaving the page ends it too, and one tha
 	expect(keyOf("Google Antigravity")?.textContent).toBe("Try again");
 });
 
+test("a terminal login opens in a sheet over the window, titled with the agent; the row is as it was, and closing the sheet is Cancel", async () => {
+	signInPolls = [{ state: "running", output: "Paste code here if prompted > ", method: "terminal" }];
+	await showList();
+	const before = titles();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	await settle();
+	const sheet = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+	expect(sheet.getAttribute("aria-label")).toBe("Sign in to Google Antigravity");
+	expect(sheet.querySelector(".signin-sheet-title")?.textContent).toBe("Sign in to Google Antigravity");
+	// Over the window, not in the pane: the list keeps its rows and its places.
+	expect(container.contains(sheet)).toBe(false);
+	expect(titles()).toEqual(before);
+	expect(under("Google Antigravity")).toBe("Finish in the terminal");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
+	expect(rowOf("Google Antigravity").nextElementSibling).toBe(rowOf("Grok Build"));
+	await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+	expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "antigravity-acp", id: "attempt-1" }]);
+	expect(document.querySelector('[role="dialog"]')).toBeNull();
+	expect(under("Google Antigravity")).toBe("Signed out");
+});
+
+test("the sheet's terminal is as many columns as fit, up to 80 and down to 40, so nothing scrolls sideways", () => {
+	// A 1280 window: the sheet's 640, 580 inside, 80 cells of 7.2 less one spare.
+	expect(agents.signInTerminal(1280, 7.2)).toEqual({ cols: 79, rows: 24 });
+	// The narrowest window, 520: the sheet takes it less 16 a side, and the terminal what fits.
+	expect(agents.signInTerminal(520, 7.2)).toEqual({ cols: 58, rows: 24 });
+	expect(58 * 7.2).toBeLessThanOrEqual(520 - 32 - 40 - 20);
+	expect(agents.signInTerminal(200, 7.2).cols).toBe(40);
+	expect(agents.signInTerminal(4000, 6).cols).toBe(80);
+});
+
 test("a switch that did not land for want of a sign-in is signed in on its row, then Ready, the tick still on the agent the teammate went back to", async () => {
 	signInPolls = [{ state: "succeeded", output: "" }];
 	const back = entry("claude-acp");
@@ -358,7 +390,7 @@ test("a switch that did not land for want of a sign-in is signed in on its row, 
 	await act(async () => keyOf("Codex")!.click());
 	await settle();
 	await settle();
-	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp" }]);
+	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
 	expect(rowOf("Codex").tagName).toBe("BUTTON");
 	expect(under("Codex")).toBe("GPT-5.5");
 	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
@@ -378,8 +410,11 @@ test("behind the door: less tested, ready ones one line each, a sign-in under Ne
 	expect(fold.getAttribute("aria-expanded")).toBe("false");
 	await act(async () => fold.click());
 	expect(titles()).toEqual(["Cursor", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
-	expect(under("Amp")).toBe("Not installed");
-	expect(under("Corust Agent")).toBe("Desk can't see it");
+	// One line each under the fold, which already says why; the reason is the tooltip.
+	expect(rowOf("Amp").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Corust Agent").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Corust Agent").querySelector<HTMLElement>(".menu-row-words")?.title).toBe("Desk can't see it");
+	expect(keyOf("Amp")?.textContent).toBe("Set up↗");
 });
 
 test("a teammate on an agent behind the door: the door names it, and its row there has the tick", async () => {

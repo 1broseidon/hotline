@@ -1,7 +1,8 @@
 import type { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ConfigChoice } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, doorWords, HOTLINE, type LinePart, modelFor, otherGroups, type RowKey, SETUP_DOCS, shedSteps, type Switching } from "../agents";
+import { type Agent, type AgentRow, agentPage, doorWords, HOTLINE, type LinePart, modelFor, otherGroups, type RowKey, SETUP_DOCS, shedSteps, signInTerminal, type Switching } from "../agents";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
@@ -10,7 +11,7 @@ import { HotlineMark } from "../ui/HotlineMark";
 import { harnessMark, Mark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
 import { wire, type RosterEntry } from "../wire";
-import { openPrivateTerminal } from "./AgentSignIn";
+import { monoCell, monoFace, openPrivateTerminal } from "./AgentSignIn";
 import { modelWords } from "./ModelPicker";
 import { hotlineModel, useModelChoices } from "./Pickers";
 
@@ -182,7 +183,8 @@ export function OtherAgentsPage({ entry, models, onSaid, onOpenAgent, onProvider
 							<span className="agent-fold-count">{missing.length}</span>
 							<ChevronDownIcon className="model-page-chevron" />
 						</button>
-						{unfolded && missing.map(row)}
+						{/* Under "Not installed" each row is its name alone: the fold already says why. */}
+						{unfolded && missing.map((agent) => <AgentRowView key={agent.id} row={agent} plain folded switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />)}
 					</>
 				)}
 			</div>
@@ -206,6 +208,7 @@ const KEY_WORDS: Record<RowKey, string> = { "sign-in": "Sign in", "set-up": "Set
 function AgentRowView({
 	row,
 	plain = false,
+	folded = false,
 	switcher,
 	onOpenAgent,
 	onProviders,
@@ -213,6 +216,8 @@ function AgentRowView({
 	row: AgentRow;
 	/** Behind the door: titles in the regular weight, a ready row one line. */
 	plain?: boolean;
+	/** Under the folded "Not installed": one line, its name and its key; why is its tooltip. */
+	folded?: boolean;
 	switcher: ReturnType<typeof useAgents>;
 	onOpenAgent(): void;
 	onProviders(): void;
@@ -288,7 +293,7 @@ function AgentRowView({
 			return still(
 				<>
 					{mark}
-					{words(under(state.reason))}
+					{folded ? <span className="menu-row-words" title={state.reason}>{title}</span> : words(under(state.reason))}
 					{key("set-up")}
 				</>,
 			);
@@ -326,10 +331,13 @@ function AgentRowView({
 }
 
 /** Where a sign-in on an agent's row has got. */
+/** The sheet's terminal, and the login's PTY: as measured when Sign in was pressed. */
+type TerminalSize = { cols: number; rows: number; fontFamily: string };
+
 type SignInFlow =
 	| { k: "idle" }
 	| { k: "starting" }
-	| { k: "running"; id: string; method?: "agent" | "terminal" | undefined }
+	| { k: "running"; id: string; method?: "agent" | "terminal" | undefined; size: TerminalSize }
 	| { k: "landed" }
 	| { k: "failed"; said: string };
 
@@ -364,7 +372,7 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
 		end();
 		if (!live.current.gone) setFlow({ k: "failed", said });
 	};
-	const poll = (id: string) => {
+	const poll = (id: string, size: TerminalSize) => {
 		if (live.current.gone || live.current.id !== id) return;
 		wire.command("backend.auth.poll", { backendId, id }).then(
 			(status) => {
@@ -377,8 +385,8 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
 				} else if (status.state === "failed") {
 					failed(status.error ?? "Sign-in did not finish.");
 				} else {
-					setFlow({ k: "running", id, method: status.method });
-					live.current.timer = setTimeout(() => poll(id), 200);
+					setFlow({ k: "running", id, method: status.method, size });
+					live.current.timer = setTimeout(() => poll(id, size), 200);
 				}
 			},
 			(error: Error) => failed(error.message),
@@ -387,15 +395,18 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
 	const start = () => {
 		end();
 		setFlow({ k: "starting" });
-		wire.command("backend.auth.start", { backendId }).then(
+		// The size the sheet will show a terminal login at, which the desk gives its PTY.
+		const fontFamily = monoFace();
+		const size = { ...signInTerminal(window.innerWidth || 1280, monoCell(fontFamily)), fontFamily };
+		wire.command("backend.auth.start", { backendId, cols: size.cols, rows: size.rows }).then(
 			({ id }) => {
 				if (live.current.gone) {
 					void wire.command("backend.auth.cancel", { backendId, id }).catch(() => {});
 					return;
 				}
 				live.current.id = id;
-				setFlow({ k: "running", id });
-				poll(id);
+				setFlow({ k: "running", id, size });
+				poll(id, size);
 			},
 			(error: Error) => failed(error.message),
 		);
@@ -414,8 +425,8 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
 /**
  * An agent's row that wants a sign-in: Sign in runs the agent's own login
  * right here, the line saying where it has got, Cancel ending it. A terminal
- * login opens a private terminal under the row. Signed in, the row moves to
- * Ready; the teammate stays on the agent it is on.
+ * login opens in a sheet over the window; the row stays as it is. Signed in,
+ * the row moves to Ready; the teammate stays on the agent it is on.
  */
 function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { backendId: string; name: string; plain: boolean; mark: ReactNode; title: ReactNode; idle: ReactNode; onLanded(): void }) {
 	const terminal = useRef<{ term: Terminal | null; held: string[] }>({ term: null, held: [] });
@@ -464,13 +475,21 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 				</span>
 				{key}
 			</div>
-			{flow.k === "running" && flow.method === "terminal" && <RowTerminal name={name} terminal={terminal} onInput={signIn.input} />}
+			{flow.k === "running" && flow.method === "terminal" && <SignInSheet name={name} size={flow.size} terminal={terminal} onInput={signIn.input} onClose={signIn.cancel} />}
 		</>
 	);
 }
 
-/** The private terminal under a row, for a login that runs in one. Output held before it opened is written first. */
-function RowTerminal({ name, terminal, onInput }: { name: string; terminal: { current: { term: Terminal | null; held: string[] } }; onInput(input: string): void }) {
+/**
+ * A terminal login, in a sheet over the window: the pane is too narrow for
+ * one. Titled with the agent, its terminal sized when Sign in was pressed
+ * (the login's PTY is the same size), output held before it opened written
+ * first. Closing it is Cancel, as leaving every sign-in here is (the card's
+ * terminal, a provider's login): the close key, or Escape outside the
+ * terminal. A press beside it does not close it, since coming back from the
+ * browser with a click must not end the login.
+ */
+function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string; size: TerminalSize; terminal: { current: { term: Terminal | null; held: string[] } }; onInput(input: string): void; onClose(): void }) {
 	const host = useRef<HTMLDivElement>(null);
 	const typed = useRef(onInput);
 	typed.current = onInput;
@@ -478,8 +497,7 @@ function RowTerminal({ name, terminal, onInput }: { name: string; terminal: { cu
 		let gone = false;
 		let opened: Terminal | null = null;
 		if (host.current !== null)
-			// Short enough to leave the list in view; it scrolls back 100 lines.
-			void openPrivateTerminal(host.current, (input) => typed.current(input), 12).then(
+			void openPrivateTerminal(host.current, (input) => typed.current(input), size).then(
 				(term) => {
 					if (gone) {
 						term.dispose();
@@ -497,12 +515,34 @@ function RowTerminal({ name, terminal, onInput }: { name: string; terminal: { cu
 			terminal.current.term = null;
 			opened?.dispose();
 		};
-	}, [terminal]);
-	return (
-		<section className="agent-signin-terminal" aria-label={`${name} sign-in`}>
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: the terminal inside takes the keys; this only keeps the window's shortcuts from firing as they pass. */}
-			<div ref={host} data-private-terminal onKeyDown={(event) => event.stopPropagation()} />
-		</section>
+	}, [terminal, size]);
+	return createPortal(
+		<div className="signin-sheet-scrim">
+			<div
+				className="signin-sheet"
+				role="dialog"
+				aria-modal="true"
+				aria-label={`Sign in to ${name}`}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape") return;
+					event.stopPropagation();
+					onClose();
+				}}
+			>
+				<div className="signin-sheet-head">
+					<h2 className="signin-sheet-title">Sign in to {name}</h2>
+					<button type="button" className="control btn-icon" title="Close" aria-label="Close" onClick={onClose}>
+						<CloseIcon />
+					</button>
+				</div>
+				<div className="signin-sheet-well">
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: the terminal inside takes the keys; this only keeps the window's shortcuts from firing as they pass. */}
+					<div ref={host} data-private-terminal onKeyDown={(event) => event.stopPropagation()} />
+				</div>
+				<p className="signin-sheet-note">Stays out of the conversation</p>
+			</div>
+		</div>,
+		document.body,
 	);
 }
 

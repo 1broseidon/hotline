@@ -215,3 +215,17 @@ export function shedSteps(parts: LinePart[]): string[] {
 	}
 	return steps;
 }
+
+/**
+ * The terminal of the sheet a terminal sign-in opens in, for a window
+ * `windowWidth` wide and a mono cell `cell` wide: the sheet is at most 640
+ * and keeps 16 from each window edge; inside it, 20 a side of sheet and 10 a
+ * side of the terminal's well. As many columns as fit, one spare, from 40 up
+ * to 80, so a prompt, a code or an address is whole with no sideways scroll.
+ * The desk gives the login's PTY the same size.
+ */
+export function signInTerminal(windowWidth: number, cell: number): { cols: number; rows: number } {
+	const sheet = Math.min(640, windowWidth - 2 * 16);
+	const inner = sheet - 2 * 20 - 2 * 10;
+	return { cols: Math.max(40, Math.min(80, Math.floor(inner / cell) - 1)), rows: 24 };
+}

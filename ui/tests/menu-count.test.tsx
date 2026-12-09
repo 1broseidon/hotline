@@ -334,14 +334,16 @@ describe("task-437 in the conversation", () => {
 		expect(page()).toBe("Hotline Agent");
 		expect(container.querySelector("#conversation-menu .state-line")?.textContent).toBe("In use");
 		await press(container.querySelector("#conversation-menu .menu-back"));
-		expect(page()).toBe("Nell's agent");
+		expect(page()).toBe("Nell's agents");
 		expect(container.querySelector("#conversation-menu .agent-row[data-in-use] .menu-row-title")?.textContent).toBe("Hotline Agent");
 		// The agent in use opens its page again from its row.
 		await press(container.querySelector("#conversation-menu .agent-row[data-in-use]"));
 		expect(page()).toBe("Hotline Agent");
 		await pressEscape();
-		expect(page()).toBe("Nell's agent");
-		await pressEscape();
+		expect(page()).toBe("Nell's agents");
+		// Back from the list, by its key, is the menu's main page.
+		expect(container.querySelector("#conversation-menu .menu-back")?.getAttribute("aria-label")).toBe("Back to the menu");
+		await press(container.querySelector("#conversation-menu .menu-back"));
 		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
 		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
 	});

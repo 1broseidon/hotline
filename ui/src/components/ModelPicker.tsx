@@ -403,10 +403,24 @@ export function ModelPage({
 			}}
 		>
 			<Band>
-				<button type="button" className="control menu-back" title="Back" aria-label={level.kind === "main" ? "Back to agents" : "Back"} onClick={up}>
-					<ArrowLeftIcon />
-					<span className="menu-back-title">{title}</span>
-				</button>
+				{level.kind === "main" ? (
+					// A breadcrumb: Back says where it goes, the list of agents, and the page's own name follows it.
+					<span className="menu-crumbs">
+						<button type="button" className="control menu-back" title="Back" aria-label="Back to agents" onClick={up}>
+							<ArrowLeftIcon />
+							<span className="menu-back-crumb">Agents</span>
+						</button>
+						<span className="menu-crumb-sep" aria-hidden="true">
+							/
+						</span>
+						<span className="menu-back-title menu-crumb-title">{title}</span>
+					</span>
+				) : (
+					<button type="button" className="control menu-back" title="Back" aria-label="Back" onClick={up}>
+						<ArrowLeftIcon />
+						<span className="menu-back-title">{title}</span>
+					</button>
+				)}
 			</Band>
 			{/* How hard it thinks stays put; only the models scroll (owner, 2026-12-01). */}
 			{level.kind === "main" && (

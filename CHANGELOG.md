@@ -13,14 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Google Antigravity teammates show their plan limits like Claude Code's and
   Codex's: Gemini's 5-hour window and week as the main meters, and the other
   models' ("Claude/GPT 5h") as a line of their own. The desk reads them with
-  `agy usage --json` (the `agy` CLI 1.5.22 or later on the desk's PATH, with
-  the same sign-in as the teammates); an older or signed-out `agy`, or an
-  API-key sign-in, shows nothing.
+  `agy usage --json`, from the same `agy` and sign-in the teammates run on;
+  a signed-out `agy`, an API-key sign-in, or teammates still on the
+  registry's packaged server show nothing.
 
-### Fixed
-
-- The plan name Antigravity gives as each session opens no longer makes the
-  kept reading of its limits look fresh, so it is read again when due.
 ### Changed
 
 - Cursor and Grok Build are one agent, Grok Build, as Cursor's agent CLI
@@ -58,6 +54,40 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 - Settings → Updates runs `grok update` for Grok Build, and offers a legacy
   Grok or Cursor CLI a Switch to Grok Build 2.0 by its own command, only on
   Switch. `--version` probes are bounded (5 s, own process group).
+- Google Antigravity teammates run on your own `agy` (`agy acp`, Antigravity
+  CLI 1.5.26 or later, found on PATH or in `~/.local/bin`) instead of the
+  registry's packaged server, so they use the same program and sign-in as
+  `agy` in your terminal. With no `agy`, or an older one, they stay on the
+  packaged server as before. Their steps read as before on either: the
+  desk's tools, helpers, commands, web searches and files. The desk's tools
+  tell `agy` to load them up front, so the model sees them whole, and
+  using one raises no permission card, as on the packaged server; every
+  other request still asks. A desk tool's request is let through only when
+  it is an MCP call (never a command) whose input fits that tool, and only
+  while the desk's own endpoint answers each one: if your agy config has its
+  own server named `hotline`, the first call that went there stops this for
+  the session with "Desk tools now need approval".
+- A tool source can no longer be named `hotline` or `hotline_…`: "Name
+  reserved for Hotline".
+- A teammate on your own `agy` started with agy's gateway, proxy,
+  certificate or safety variables set says which, once, as it starts.
+- Programs are found only in absolute PATH entries, never through an empty
+  or relative one.
+- Antigravity can run on a copy of `agy` Hotline installs itself, for a
+  person whose own is missing or older than 1.5.26: only when the owner
+  asks at the desk (`harness.setup`), from Google's own update addresses,
+  hash-checked, on macOS signature-checked before it first runs, kept in
+  Hotline's data folder with its self-update off. Your own `agy` always
+  comes first. Settings → Updates shows the `agy` version Antigravity runs,
+  and offers Update at the desk when Hotline's copy is behind; a teammate
+  started on an older copy says a newer one is available.
+- Registry archives: a zip entry that unpacks to more than it declares is
+  refused, and an archive of more than 100,000 entries is refused.
+
+### Fixed
+
+- The plan name Antigravity gives as each session opens no longer makes the
+  kept reading of its limits look fresh, so it is read again when due.
 
 ### Security
 

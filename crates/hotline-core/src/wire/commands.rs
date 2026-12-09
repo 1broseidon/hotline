@@ -453,10 +453,18 @@ pub(crate) async fn run(
         Command::BackendsList {} => Ok(json!(room.backends().await)),
         Command::HarnessUpdates {} => Ok(json!(room.harness_updates())),
         Command::HarnessUpdatesCheck {} => Ok(json!(room.harness_updates_check().await)),
+        // Answered where the seat is known (`socket::answered`); anywhere
+        // else nothing that needs the desk's own seat runs.
         Command::HarnessUpdate { backend_id } => room
-            .harness_update(&backend_id)
+            .harness_update(&backend_id, false)
             .await
             .map(|update| json!(update)),
+        Command::HarnessSetup { backend_id } => {
+            room.harness_setup(&backend_id).map(|setup| json!(setup))
+        }
+        Command::HarnessSetupStatus { backend_id } => room
+            .harness_setup_status(&backend_id)
+            .map(|setup| json!(setup)),
         Command::SkillsList { persona_id } => room
             .skills(persona_id.as_deref())
             .map(|skills| json!(skills)),

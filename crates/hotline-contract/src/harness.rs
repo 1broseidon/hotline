@@ -66,3 +66,45 @@ pub struct HarnessUpdates {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<i64>,
 }
+
+/// Where Hotline's own copy of a harness's CLI stands: the one it installs
+/// when the owner asks, for a person with no copy of their own new enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts")]
+pub enum HarnessSetupState {
+    /// The person's own CLI is new enough, and always runs: nothing to set up.
+    Own,
+    /// No copy yet; `harness.setup` installs one.
+    Missing,
+    /// Downloading and checking it; `receivedBytes` says how far.
+    Installing,
+    /// Hotline's copy is in place; `version` is it, and `latest` a newer one
+    /// the vendor publishes, which `harness.setup` installs.
+    Installed,
+    /// The last set-up failed; `error` says why, in a few words.
+    Failed,
+    /// The vendor publishes nothing Hotline installs for this computer.
+    Unavailable,
+}
+
+/// `harness.setup` and `harness.setup_status`'s answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct HarnessSetup {
+    pub backend_id: String,
+    pub state: HarnessSetupState,
+    /// Hotline's copy's version, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// A newer version the vendor publishes, when the daily check saw one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// How much of the download has arrived, while installing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    /// Why the last set-up failed, in three to five words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}

@@ -31,7 +31,7 @@
 //! window whose reset has passed holds no figure ([`as_of`]).
 
 pub(crate) mod agy_usage;
-mod child;
+pub(super) mod child;
 pub(crate) mod claude_cli;
 pub(crate) mod codex_log;
 pub(crate) mod codex_server;
@@ -127,12 +127,13 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
             },
             catalog: None,
         },
-        // Its teammates run on the registry's ACP server, which has no
-        // `usage` command: the `agy` CLI is asked, with their environment.
+        // The `agy` its teammates run on (`agy acp`), with their environment,
+        // so the same profile and sign-in; none while they run on the
+        // registry's packaged server, which says no quota.
         ANTIGRAVITY => LoginReading {
-            plan: match registry::which("agy") {
+            plan: match launch.as_ref().and_then(agy_usage::sessions_agy) {
                 Some(binary) => {
-                    agy_usage::read(&binary, &env, &scratch, agy_usage::BOUND, now).await
+                    agy_usage::read(binary, &env, &scratch, agy_usage::BOUND, now).await
                 }
                 None => None,
             },

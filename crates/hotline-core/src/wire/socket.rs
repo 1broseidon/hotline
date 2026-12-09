@@ -749,6 +749,15 @@ async fn answered(
             let icon = crate::link_preview::icon(log, &site).await;
             replied(id, Ok(json!(icon)), false)
         }
+        // An update that would set Hotline's own copy of a CLI up again is
+        // the desk seat's alone; the room is told which seat asked.
+        Ok(Command::HarnessUpdate { backend_id }) => {
+            let updated = room
+                .harness_update(&backend_id, seat == Seat::Desk)
+                .await
+                .map(|update| json!(update));
+            replied(id, updated, false)
+        }
         Ok(command) => {
             // `teammate.tools` answers JSON null when there is no ledger,
             // and that null is a value, not a void — collapsing it would

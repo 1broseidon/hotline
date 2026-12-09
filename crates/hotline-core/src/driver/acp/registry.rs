@@ -312,6 +312,35 @@ pub fn cached_backends(root: &Path) -> Vec<Backend> {
         });
     }
 
+    // Google Antigravity runs on the person's own `agy` when it is new
+    // enough, else on the copy Hotline installed when the owner asked, under
+    // the registry's id so a teammate already on it stays on it; otherwise
+    // on the registry's release, as before. Hotline's own copy never
+    // updates itself: Hotline updates what it installed.
+    if let Some((agy, managed)) = agy(root) {
+        let env = if managed {
+            super::managed::AGY
+                .no_self_update
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        backends.push(Backend {
+            id: ANTIGRAVITY.to_string(),
+            name: ANTIGRAVITY_NAME.to_string(),
+            description: "Google's Antigravity CLI (agy), with its own Google sign-in.".to_string(),
+            launch: Some(Launch {
+                command: agy.to_string_lossy().into_owned(),
+                args: vec!["acp".to_string()],
+                env,
+            }),
+            archive: None,
+            unavailable: None,
+        });
+    }
+
     for adapted in ADAPTED {
         // Hotline's pin is a floor: the oldest version of this package Hotline
         // will run. The catalogue may move a hand-taught adapter to the same
@@ -406,11 +435,172 @@ pub fn name_of(root: &Path, backend_id: &str) -> Option<String> {
     if let Some(adapted) = ADAPTED.iter().find(|adapted| adapted.id == backend_id) {
         return Some(adapted.name.to_string());
     }
+    if backend_id == ANTIGRAVITY {
+        return Some(ANTIGRAVITY_NAME.to_string());
+    }
     let agent = read_catalogue(root)?
         .agents
         .into_iter()
         .find(|agent| agent.id == backend_id)?;
     Some(agent.name.unwrap_or(agent.id))
+}
+
+// -- Google Antigravity's own CLI ---------------------------------------------
+
+/// Google Antigravity's id: the ACP registry's, which teammates set up on its
+/// packaged server already carry.
+const ANTIGRAVITY: &str = super::antigravity::ANTIGRAVITY;
+
+/// The name Antigravity is listed under, however it is started.
+const ANTIGRAVITY_NAME: &str = "Google Antigravity";
+
+/// The oldest `agy` whose own ACP server (`agy acp`) runs Antigravity
+/// teammates: 1.5.26, the first whose `agy acp` takes an MCP server over
+/// HTTP in its default mode (before, only with `--process-per-session`, its
+/// own changelog says), which is how the desk's tools reach a teammate. And
+/// 1.5.22 to 1.5.25 saved a client's MCP servers' environment variables,
+/// HTTP headers and tokens into saved conversations and forks (fixed in
+/// 1.5.26, its changelog says), where Hotline sends the desk's bearer and
+/// granted servers' tokens in `session/new`. A copy Hotline installs itself
+/// holds the same floor ([`super::managed`]). It
+/// also says the login's quota (`agy usage`, from 1.5.22; 1.5.21 answers
+/// `unexpected argument`), so sessions and the plan's limits come from one
+/// program and one sign-in. An older `agy`, or none, leaves Antigravity on
+/// the registry's packaged server as before.
+pub(crate) const AGY_FLOOR: &str = "1.5.26";
+
+/// How long `agy --version` has to answer: it takes about 50 ms.
+const AGY_VERSION_BOUND: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(3)
+};
+
+/// The version each `agy` looked at said, by where it is and its size and
+/// time when asked, so it is asked again only once the file changes (an
+/// update in place).
+type AgyVersions = Vec<(
+    PathBuf,
+    Option<(std::time::SystemTime, u64)>,
+    Option<String>,
+)>;
+static AGY_VERSIONS: Mutex<AgyVersions> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// Where a test says `agy` is: nowhere unless it says so, whatever is
+    /// installed on the machine running it.
+    static AGY_FOR_TESTS: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Has this thread's listings find `agy` at `paths` and nowhere else.
+#[cfg(test)]
+pub(crate) fn agy_for_tests(paths: Vec<PathBuf>) {
+    AGY_FOR_TESTS.with(|found| *found.borrow_mut() = paths);
+}
+
+/// Where `agy` is looked for: on the desk's PATH, then where its own
+/// installer puts it (`~/.local/bin/agy`, `%LOCALAPPDATA%\agy\bin\agy.exe`),
+/// which a served desk's PATH often leaves out.
+fn agy_candidates() -> Vec<PathBuf> {
+    #[cfg(test)]
+    {
+        AGY_FOR_TESTS.with(|found| found.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        let mut found: Vec<PathBuf> = which("agy").into_iter().collect();
+        let installed = if cfg!(windows) {
+            std::env::var_os("LOCALAPPDATA")
+                .map(|local| PathBuf::from(local).join("agy").join("bin").join("agy.exe"))
+        } else {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".local").join("bin").join("agy"))
+        };
+        if let Some(installed) = installed.filter(|path| path.is_file())
+            && !found.contains(&installed)
+        {
+            found.push(installed);
+        }
+        found
+    }
+}
+
+/// The `agy` Antigravity teammates run on here, and whether it is Hotline's
+/// own copy: the person's own first ([`own_agy`]), else the newest copy
+/// Hotline installed when the owner asked ([`super::managed`]), at the floor
+/// or newer. Neither leaves them on the registry's packaged server.
+pub(crate) fn agy(root: &Path) -> Option<(PathBuf, bool)> {
+    own_agy().map(|own| (own, false)).or_else(|| {
+        super::managed::newest(root, &super::managed::AGY).map(|(_, program)| (program, true))
+    })
+}
+
+/// The person's own `agy`: the first found at [`AGY_FLOOR`] or newer, as an
+/// absolute path. Never one of Hotline's copies, which are not on PATH.
+pub(crate) fn own_agy() -> Option<PathBuf> {
+    agy_candidates()
+        .into_iter()
+        .filter_map(|path| std::path::absolute(path).ok())
+        .find(|path| {
+            agy_version(path).is_some_and(|version| {
+                super::updates::version_in(&version).is_some()
+                    && !super::updates::newer(AGY_FLOOR, &version)
+            })
+        })
+}
+
+/// The version `agy --version` says, asked once per file.
+fn agy_version(path: &Path) -> Option<String> {
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    {
+        let seen = AGY_VERSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, version)) = seen
+            .iter()
+            .find(|(seen, at, _)| seen == path && *at == stamp && stamp.is_some())
+        {
+            return version.clone();
+        }
+    }
+    let version = ask_version(path);
+    let mut seen = AGY_VERSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.retain(|(seen, _, _)| seen != path);
+    seen.push((path.to_path_buf(), stamp, version.clone()));
+    version
+}
+
+/// The most `agy --version` may say: one line.
+const AGY_VERSION_MOST: usize = 4 * 1024;
+
+/// What `path --version` says, told not to update itself, with no stdin,
+/// run as the usage probe runs a CLI ([`super::plan::child::Run`]): its group
+/// killed when it has not answered in [`AGY_VERSION_BOUND`] or says more than
+/// [`AGY_VERSION_MOST`]. It runs on a thread and a runtime of its own, so a
+/// caller already inside one (the catalogue is read from both) is not held.
+pub(crate) fn ask_version(path: &Path) -> Option<String> {
+    let ask = || -> Option<String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let cwd = std::env::temp_dir();
+        let run = super::plan::child::Run {
+            args: &["--version"],
+            env: &[],
+            extra: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
+            remove: &[],
+            cwd: &cwd,
+            bound: AGY_VERSION_BOUND,
+            most: AGY_VERSION_MOST,
+            keep_stderr: false,
+        };
+        let ran = runtime.block_on(run.run(path)).ok()?;
+        super::updates::version_in(&String::from_utf8_lossy(&ran.stdout))
+    };
+    std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())
 }
 
 /// An agent people know by name: a native CLI or one Hotline adapts. These
@@ -857,6 +1047,10 @@ async fn refresh_catalogue(root: &Path, url: &str) {
     if cached.is_some_and(|catalogue| fresh(&catalogue, now_ms())) {
         return;
     }
+    // Hotline's own copies of agents' CLIs are checked with the catalogue,
+    // once a day: their vendors' manifests only, and only for a copy Hotline
+    // installed. No program is fetched here; the owner sets one up.
+    super::managed::check(root, &super::managed::System).await;
     // The same rule as an archive download: no hop off https, at most 10.
     let Ok(client) = reqwest::Client::builder()
         .redirect(super::install::redirect_policy())
@@ -1120,8 +1314,15 @@ pub(crate) fn which(command: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    which_in(command, &std::env::var_os("PATH")?, &extensions)
+}
+
+/// [`which`] over the directories of `path`: only absolute ones, so an empty
+/// or relative entry (`::`, `.`, `bin`) never finds a program in whatever
+/// folder the desk happens to run from.
+fn which_in(command: &str, path: &std::ffi::OsStr, extensions: &[String]) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|directory| directory.is_absolute())
         .flat_map(|directory| {
             extensions
                 .iter()
@@ -1194,6 +1395,23 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// A relative or empty PATH entry never finds a program in the folder the
+    /// desk runs from; an absolute one after it still does. The test runs in
+    /// the crate's folder, where `src/lib.rs` is.
+    #[test]
+    fn a_relative_path_entry_finds_nothing() {
+        let root = scratch("which");
+        std::fs::write(root.join("lib.rs"), "").unwrap();
+        let none = [String::new()];
+        assert!(Path::new("src/lib.rs").is_file());
+        assert_eq!(which_in("lib.rs", "src".as_ref(), &none), None);
+        assert_eq!(which_in("lib.rs", "./src".as_ref(), &none), None);
+        let path =
+            std::env::join_paths([PathBuf::from("src"), PathBuf::new(), root.clone()]).unwrap();
+        assert_eq!(which_in("lib.rs", &path, &none), Some(root.join("lib.rs")));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// A catalogue that cannot be fetched is not asked for again on every
@@ -2288,5 +2506,227 @@ broken:x:not-a-number:1:::/bin/sh
             ),
             "Claude Code cannot start: claude is installed for agent, but the desk runs as hotline. Run the desk as agent (see docs/serve.md), or install claude for hotline."
         );
+    }
+
+    /// A stand-in `agy` at `path` that says `version` to `--version`, and
+    /// notes each time it is asked in `asked` beside it.
+    #[cfg(unix)]
+    fn fake_agy(path: &Path, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let asked = path.with_extension("asked");
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\necho \"$* update=${{AGY_CLI_DISABLE_AUTO_UPDATE-unset}}\" >> '{}'\n[ \"$1\" = --version ] && printf '%s\\n' '{version}'\n",
+                asked.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn antigravity_catalogue(root: &Path) {
+        let here = platform().unwrap();
+        write_catalogue(
+            root,
+            serde_json::json!([{
+                "id": "antigravity-acp",
+                "name": "Google Antigravity",
+                "distribution": {"binary": {(here.as_str()): {
+                    "archive": "https://example.com/agy-acp-server.zip",
+                    "cmd": "./agy_acp_server.par"
+                }}}
+            }]),
+        );
+    }
+
+    /// With an `agy` at 1.5.26 or newer, Antigravity runs as `agy acp` under
+    /// the registry's id, with nothing to fetch, whether or not the catalogue
+    /// lists its packaged server; with none, or an older one (1.5.25 takes
+    /// no MCP server over HTTP, so no desk tools), or one that says no
+    /// version, the packaged server is offered as before.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_on_a_new_enough_agy_and_otherwise_on_the_registrys_server() {
+        let root = scratch("agy-gate");
+        antigravity_catalogue(&root);
+
+        for (version, own) in [
+            ("1.5.26", true),
+            ("1.5.27", true),
+            ("2.0.0", true),
+            ("1.5.25", false),
+            ("1.5.22", false),
+            ("1.5.21", false),
+            ("1.4.9", false),
+            ("not a version", false),
+        ] {
+            // A file of its own each, so no version is another's.
+            let agy = root.join(format!("bin-{version}")).join("agy");
+            fake_agy(&agy, version);
+            agy_for_tests(vec![agy.clone()]);
+            let backend = known(&root, "antigravity-acp").unwrap();
+            assert_eq!(backend.unavailable, None, "{version}");
+            assert_eq!(backend.name, "Google Antigravity", "{version}");
+            let started = launch(&root, "antigravity-acp").unwrap();
+            if own {
+                assert_eq!(backend.archive, None, "{version}");
+                assert_eq!(Path::new(&started.command), agy, "{version}");
+                assert_eq!(started.args, ["acp"], "{version}");
+                assert!(started.env.is_empty(), "{version}");
+            } else {
+                assert!(backend.archive.is_some(), "{version}");
+                assert!(started.command.ends_with("agy_acp_server.par"), "{version}");
+            }
+        }
+
+        // No agy at all: the packaged server.
+        agy_for_tests(Vec::new());
+        assert!(known(&root, "antigravity-acp").unwrap().archive.is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Antigravity on `agy` is offered with no catalogue at all, listed once,
+    /// and named as it always was.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_on_agy_needs_no_catalogue_and_is_listed_once() {
+        let root = scratch("agy-alone");
+        let agy = root.join("bin").join("agy");
+        fake_agy(&agy, "1.5.27");
+        agy_for_tests(vec![agy.clone()]);
+        let backends = cached_backends(&root);
+        let listed: Vec<&Backend> = backends
+            .iter()
+            .filter(|backend| backend.id == "antigravity-acp")
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].launch.as_ref().unwrap().command,
+            agy.to_string_lossy()
+        );
+        assert_eq!(
+            name_of(&root, "antigravity-acp").as_deref(),
+            Some("Google Antigravity")
+        );
+        // Listed by the catalogue too: still once, and the person's agy.
+        antigravity_catalogue(&root);
+        let backends = cached_backends(&root);
+        assert_eq!(
+            backends
+                .iter()
+                .filter(|backend| backend.id == "antigravity-acp")
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The first `agy` found that is new enough runs Antigravity: an older
+    /// one first on PATH is passed over for a newer one where agy installs
+    /// itself.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_new_enough_agy_is_the_one_run() {
+        let root = scratch("agy-order");
+        let old = root.join("path").join("agy");
+        let new = root.join("home").join(".local").join("bin").join("agy");
+        fake_agy(&old, "1.5.10");
+        fake_agy(&new, "1.5.27");
+        agy_for_tests(vec![old.clone(), new.clone()]);
+        assert_eq!(own_agy(), Some(new.clone()));
+        agy_for_tests(vec![new.clone(), old]);
+        assert_eq!(own_agy(), Some(new));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Antigravity runs on the person's own `agy` when it is new enough,
+    /// else on the newest copy Hotline installed, with its self-update off,
+    /// else on the registry's packaged server. A copy below the floor is
+    /// none.
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server() {
+        let root = scratch("agy-discovery");
+        antigravity_catalogue(&root);
+        let launch = |root: &Path| {
+            cached_backends(root)
+                .into_iter()
+                .find(|backend| backend.id == "antigravity-acp")
+                .and_then(|backend| backend.launch)
+                .unwrap()
+        };
+        let copies = paths::managed_agents_dir(&root).join("agy");
+        let old_copy = copies.join("1.5.25").join("agy");
+        fake_agy(&old_copy, "1.5.25");
+        agy_for_tests(Vec::new());
+        assert_ne!(
+            launch(&root).args,
+            ["acp"],
+            "a copy below the floor is none"
+        );
+
+        let copy = copies.join("1.5.27").join("agy");
+        fake_agy(&copy, "1.5.27");
+        let on_copy = launch(&root);
+        assert_eq!(on_copy.command, copy.to_string_lossy());
+        assert_eq!(on_copy.args, ["acp"]);
+        assert_eq!(
+            on_copy.env,
+            [(
+                "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
+                "true".to_string()
+            )]
+        );
+
+        let older_own = root.join("path").join("agy");
+        fake_agy(&older_own, "1.5.21");
+        agy_for_tests(vec![older_own]);
+        assert_eq!(launch(&root).command, copy.to_string_lossy());
+
+        let own = root.join("home").join(".local").join("bin").join("agy");
+        fake_agy(&own, "1.5.26");
+        agy_for_tests(vec![own.clone()]);
+        let on_own = launch(&root);
+        assert_eq!(on_own.command, own.to_string_lossy());
+        assert!(on_own.env.is_empty(), "the person's own agy updates itself");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `agy --version` is asked once per file, told not to update itself, and
+    /// again once the file changes; one that does not answer in time is no
+    /// version.
+    #[cfg(unix)]
+    #[test]
+    fn agys_version_is_asked_once_per_file_and_a_slow_one_is_none() {
+        let root = scratch("agy-version");
+        let agy_path = root.join("agy");
+        fake_agy(&agy_path, "1.5.22");
+        let asked = || {
+            std::fs::read_to_string(agy_path.with_extension("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.22"));
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.22"));
+        assert_eq!(asked(), 1);
+        let said = std::fs::read_to_string(agy_path.with_extension("asked")).unwrap();
+        assert_eq!(said.trim(), "--version update=true");
+        // Updated in place: a different file, asked again.
+        fake_agy(&agy_path, "1.5.27.1");
+        assert_eq!(agy_version(&agy_path).as_deref(), Some("1.5.27.1"));
+        assert_eq!(asked(), 2);
+
+        let slow = root.join("slow-agy");
+        std::fs::write(&slow, "#!/bin/sh\nsleep 30\necho 9.9.9\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        assert_eq!(agy_version(&slow), None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -58,6 +58,13 @@ pub(super) struct Live {
     pub(super) helpers: Mutex<super::antigravity::Helpers>,
     /// What the running turn has said, while the agent is Antigravity.
     pub(super) said: Mutex<super::antigravity::Said>,
+    /// The desk tools' calls this session let Antigravity run without a
+    /// card, and whether it still may (see [`super::antigravity::DeskApprovals`]).
+    pub(super) desk_approvals: Mutex<super::antigravity::DeskApprovals>,
+    /// What the start found worth a warning on the tape, each said once
+    /// ([`super::antigravity::environment_notice`], and a copy of Hotline's
+    /// that is behind, [`super::managed::behind`]).
+    pub(super) start_notices: Mutex<Vec<String>>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// `session/load` replays the whole history, and `session/resume` may
@@ -676,6 +683,21 @@ impl Live {
         if let Some(used) = lock(&self.hotline_use).clone() {
             lock(&used.answers).forget();
         }
+        lock(&self.desk_approvals).forget();
+    }
+
+    /// A step ended, `ok` when it says `completed`. When it is one a desk
+    /// tool's approval let run and the desk's endpoint has answered fewer
+    /// calls of that tool this turn than such steps completed, the approval
+    /// went to something that is not the desk: approvals stop for the rest
+    /// of the session, and the one warning to write is returned.
+    pub(super) fn desk_step_ended(&self, call_id: &str, ok: bool) -> Option<String> {
+        let used = lock(&self.hotline_use).clone();
+        let calls = |tool: &str| {
+            used.as_ref()
+                .map_or(0, |used| lock(&used.answers).calls(tool))
+        };
+        lock(&self.desk_approvals).ended(call_id, ok, calls)
     }
 
     /// A turn the agent refused: when what it said last is Antigravity's

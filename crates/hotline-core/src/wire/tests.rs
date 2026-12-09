@@ -245,8 +245,20 @@ impl RoomHandle for CoreHandle {
     async fn harness_update(
         &self,
         backend_id: &str,
+        at_desk: bool,
     ) -> Result<crate::contract::HarnessUpdate, String> {
-        self.room.harness_update(backend_id).await
+        self.room.harness_update(backend_id, at_desk).await
+    }
+
+    fn harness_setup(&self, backend_id: &str) -> Result<crate::contract::HarnessSetup, String> {
+        self.room.harness_setup(backend_id)
+    }
+
+    fn harness_setup_status(
+        &self,
+        backend_id: &str,
+    ) -> Result<crate::contract::HarnessSetup, String> {
+        self.room.harness_setup_status(backend_id)
     }
 
     async fn secrets_capture_answer(

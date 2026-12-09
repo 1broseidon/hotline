@@ -10,7 +10,7 @@
 use super::registry::Archive;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -24,9 +24,13 @@ const SCRATCH: &str = ".fetch-";
 
 /// The most a download may be. The largest archive the registry publishes
 /// today is a few hundred megabytes; one without end would fill the disk the
-/// desk keeps its conversations on before the digest is ever checked. This
-/// caps the download only: what it unpacks to is not capped yet.
+/// desk keeps its conversations on before the digest is ever checked.
 const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The most an archive may unpack to: a small archive of zeros can say it
+/// holds far more than any disk, so every entry's size is counted against
+/// this before it is written.
+const MAX_UNPACKED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 /// The most redirects a download follows, as many as reqwest's own default.
 const MAX_REDIRECTS: usize = 10;
@@ -160,14 +164,18 @@ fn unpack(url: &str, from: &Path, into: &Path, command: &Path) -> Result<(), Str
     let open = || std::fs::File::open(from).map_err(|error| error.to_string());
     std::fs::create_dir_all(into).map_err(|error| error.to_string())?;
     match (inner.as_deref(), outer.as_deref()) {
-        (_, Some("zip")) => unzip(open()?, into),
-        (Some("tar"), Some("gz")) | (_, Some("tgz")) => {
-            untar(flate2::read::GzDecoder::new(open()?), into)
-        }
-        (Some("tar"), Some("bz2")) | (_, Some("tbz2")) => {
-            untar(bzip2::read::BzDecoder::new(open()?), into)
-        }
-        (_, Some("tar")) => untar(open()?, into),
+        (_, Some("zip")) => unzip(open()?, into, MAX_UNPACKED_BYTES),
+        (Some("tar"), Some("gz")) | (_, Some("tgz")) => untar(
+            flate2::read::GzDecoder::new(open()?),
+            into,
+            MAX_UNPACKED_BYTES,
+        ),
+        (Some("tar"), Some("bz2")) | (_, Some("tbz2")) => untar(
+            bzip2::read::BzDecoder::new(open()?),
+            into,
+            MAX_UNPACKED_BYTES,
+        ),
+        (_, Some("tar")) => untar(open()?, into, MAX_UNPACKED_BYTES),
         _ => {
             let target = into.join(command);
             if let Some(directory) = target.parent() {
@@ -180,14 +188,43 @@ fn unpack(url: &str, from: &Path, into: &Path, command: &Path) -> Result<(), Str
     }
 }
 
-/// A zip's directory is at its end, so every entry is admitted from it before
-/// anything is extracted.
-fn unzip(file: std::fs::File, into: &Path) -> Result<(), String> {
+/// The most entries an archive may hold: a program is a few files, and an
+/// archive of millions of empty ones fills a folder as surely as a large one.
+const MAX_ENTRIES: usize = 100_000;
+
+fn too_many() -> String {
+    "the archive holds more entries than an agent may".to_string()
+}
+
+/// What an archive that unpacks to more than its cap is told.
+fn too_big() -> String {
+    "the archive unpacks to more than an agent may be".to_string()
+}
+
+/// A zip's directory is at its end, so every entry is admitted from it, and
+/// its sizes added up against `cap`, before anything is extracted. The sizes
+/// are what the directory declares, so each entry is then written by itself
+/// and stopped one byte past its declared size: an entry that inflates to
+/// more than it said is refused rather than trusted.
+fn unzip(file: std::fs::File, into: &Path, cap: u64) -> Result<(), String> {
+    unzip_within(file, into, cap, MAX_ENTRIES)
+}
+
+/// [`unzip`], holding at most `most` entries.
+fn unzip_within(file: std::fs::File, into: &Path, cap: u64, most: usize) -> Result<(), String> {
     let broken =
         |error: zip::result::ZipError| format!("the archive could not be unpacked: {error}");
     let mut archive = zip::ZipArchive::new(file).map_err(broken)?;
+    if archive.len() > most {
+        return Err(too_many());
+    }
+    let mut total: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(broken)?;
+        total = total.saturating_add(entry.size());
+        if total > cap {
+            return Err(too_big());
+        }
         admit(
             &entry.name().map_err(broken)?,
             entry.enclosed_name().is_some(),
@@ -196,18 +233,77 @@ fn unzip(file: std::fs::File, into: &Path) -> Result<(), String> {
             entry.unix_mode(),
         )?;
     }
-    archive.extract(into).map_err(broken)
+    let failed = |error: std::io::Error| format!("the archive could not be unpacked: {error}");
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(broken)?;
+        let name = entry.name().map_err(broken)?.to_string();
+        let Some(relative) = entry.enclosed_name() else {
+            return Err(format!(
+                "the archive's entry {name} reaches outside its folder"
+            ));
+        };
+        let target = into.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target).map_err(failed)?;
+            continue;
+        }
+        if let Some(folder) = target.parent() {
+            std::fs::create_dir_all(folder).map_err(failed)?;
+        }
+        let declared = entry.size();
+        let mut out = std::fs::File::create(&target).map_err(failed)?;
+        let written = std::io::copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut out)
+            .map_err(failed)?;
+        if written > declared {
+            return Err(format!(
+                "the archive's entry {name} unpacks to more than it says"
+            ));
+        }
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode & 0o777))
+                .map_err(failed)?;
+        }
+    }
+    Ok(())
 }
 
 /// A tarball is a stream with no directory, so each entry is admitted as it
-/// arrives, before it is written.
-fn untar(reader: impl std::io::Read, into: &Path) -> Result<(), String> {
+/// arrives, and its size added to what came before it against `cap`, before
+/// it is written. A sparse entry, whose size on disk its header does not
+/// give plainly, is refused.
+pub(super) fn untar(reader: impl std::io::Read, into: &Path, cap: u64) -> Result<(), String> {
+    untar_within(reader, into, cap, MAX_ENTRIES)
+}
+
+/// [`untar`], holding at most `most` entries.
+fn untar_within(
+    reader: impl std::io::Read,
+    into: &Path,
+    cap: u64,
+    most: usize,
+) -> Result<(), String> {
     let broken = |error: std::io::Error| format!("the archive could not be unpacked: {error}");
     let mut archive = tar::Archive::new(reader);
-    for entry in archive.entries().map_err(broken)? {
+    let mut total: u64 = 0;
+    for (count, entry) in archive.entries().map_err(broken)?.enumerate() {
+        if count >= most {
+            return Err(too_many());
+        }
         let mut entry = entry.map_err(broken)?;
         let path = entry.path().map_err(broken)?.into_owned();
         let kind = entry.header().entry_type();
+        if kind.is_gnu_sparse() {
+            return Err(format!(
+                "the archive's entry {} is sparse",
+                path.to_string_lossy()
+            ));
+        }
+        total = total.saturating_add(entry.size());
+        if total > cap {
+            return Err(too_big());
+        }
         admit(
             &path.to_string_lossy(),
             enclosed(&path),
@@ -274,7 +370,7 @@ fn admit(
 /// A zip carries no Unix mode unless its maker put one in, so the command is
 /// marked runnable whatever the archive said.
 #[cfg(unix)]
-fn executable(path: &Path) -> Result<(), String> {
+pub(super) fn executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let mut permissions = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
@@ -284,7 +380,7 @@ fn executable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn executable(_path: &Path) -> Result<(), String> {
+pub(super) fn executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -846,6 +942,124 @@ mod tests {
             fetch_within(&archive, &command, CAP).await.unwrap();
             assert_eq!(std::fs::metadata(&command).unwrap().len(), CAP);
         }
+    }
+
+    /// An archive that unpacks to more than its cap writes nothing past it,
+    /// as a tarball or a zip, however small the archive itself; one at the
+    /// cap unpacks.
+    #[test]
+    fn an_archive_that_unpacks_past_its_cap_is_refused() {
+        let body = tar_gz("agent", &[0u8; 4096]);
+        let into = tempfile::tempdir().unwrap();
+        let error = untar(
+            flate2::read::GzDecoder::new(body.as_slice()),
+            into.path(),
+            4095,
+        )
+        .unwrap_err();
+        assert!(error.contains("more than"), "{error}");
+        assert!(!into.path().join("agent").exists());
+        let into = tempfile::tempdir().unwrap();
+        untar(
+            flate2::read::GzDecoder::new(body.as_slice()),
+            into.path(),
+            4096,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(into.path().join("agent")).unwrap().len(),
+            4096
+        );
+
+        let zip = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(zip.path(), zipped("agent", &[0u8; 4096])).unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let error = unzip(std::fs::File::open(zip.path()).unwrap(), into.path(), 4095).unwrap_err();
+        assert!(error.contains("more than"), "{error}");
+        assert!(!into.path().join("agent").exists());
+    }
+
+    /// A zip entry that inflates to more than its directory declares is
+    /// stopped one byte past what it declared and refused, however small the
+    /// size it gave the cap.
+    #[test]
+    fn a_zip_entry_larger_than_it_says_is_stopped_at_its_word() {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("agent", options).unwrap();
+        writer.write_all(&[7u8; 4096]).unwrap();
+        let mut body = writer.finish().unwrap().into_inner();
+        // Both headers' uncompressed size, rewritten to 10 bytes.
+        let patch = |body: &mut Vec<u8>, signature: [u8; 4], offset: usize| {
+            let at = body
+                .windows(4)
+                .position(|window| window == signature)
+                .unwrap();
+            body[at + offset..at + offset + 4].copy_from_slice(&10u32.to_le_bytes());
+        };
+        patch(&mut body, [0x50, 0x4b, 0x03, 0x04], 22);
+        patch(&mut body, [0x50, 0x4b, 0x01, 0x02], 24);
+        let zip = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(zip.path(), &body).unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let error = unzip(
+            std::fs::File::open(zip.path()).unwrap(),
+            into.path(),
+            1 << 30,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("more than it says") || error.contains("larger than its declared"),
+            "{error}"
+        );
+        let written = std::fs::metadata(into.path().join("agent")).map_or(0, |meta| meta.len());
+        assert!(written <= 11, "{written}");
+    }
+
+    /// An archive of more entries than an agent may hold is refused, as a
+    /// tarball or a zip; one at the limit unpacks.
+    #[test]
+    fn an_archive_of_too_many_entries_is_refused() {
+        let mut builder = tar::Builder::new(Vec::new());
+        for index in 0..4 {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(0);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("f{index}"), &[][..])
+                .unwrap();
+        }
+        let body = builder.into_inner().unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let error = untar_within(body.as_slice(), into.path(), 1 << 20, 3).unwrap_err();
+        assert!(error.contains("more entries"), "{error}");
+        assert!(!into.path().join("f3").exists());
+        let into = tempfile::tempdir().unwrap();
+        untar_within(body.as_slice(), into.path(), 1 << 20, 4).unwrap();
+
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for index in 0..4 {
+            writer
+                .start_file(
+                    format!("f{index}"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+        }
+        let zip = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(zip.path(), writer.finish().unwrap().into_inner()).unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let error = unzip_within(
+            std::fs::File::open(zip.path()).unwrap(),
+            into.path(),
+            1 << 20,
+            3,
+        )
+        .unwrap_err();
+        assert!(error.contains("more entries"), "{error}");
+        assert_eq!(std::fs::read_dir(into.path()).unwrap().count(), 0);
     }
 
     /// The registry's names are not always lower case, and a `.ZIP` is a zip.

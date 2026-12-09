@@ -2,18 +2,23 @@
 //! `agy usage --json` (the `agy` CLI, 1.5.22 and later): run for the
 //! purpose, read and ended.
 //!
-//! The desk's Antigravity teammates run on Google's ACP server from the ACP
-//! registry (`agy_acp_server.par`), which has no such command, so the
-//! quota is asked of the `agy` CLI found on the desk's PATH, with the
-//! environment those teammates get: the desk's own, so the same `HOME`, and
-//! the catalogue entry's over it. `agy usage` reads its sign-in under
-//! `$HOME/.gemini` (it ignores `GEMINI_HOME`), or from the OS keychain the
-//! ACP server signs in to as well; the desk copies no token anywhere. It is
-//! told not to update itself, has no stdin, ten seconds and 256 KB of
-//! stdout, and nothing it says goes to a person: an older `agy` (no `usage`
-//! command), a signed-out one, an API-key sign-in (which has no quota), a
-//! slow one or anything that is not a reading is no reading, and one line in
-//! the desk's log.
+//! It is the `agy` the desk's Antigravity teammates run on (`agy acp`,
+//! [`super::registry`]), run with the environment they get: the desk's own,
+//! so the same `HOME`, and the catalogue entry's over it. Both use the CLI's
+//! own profile, `$HOME/.gemini/antigravity-cli`: `agy usage` has no flag for
+//! another and, as 1.5.27 shows, ignores `GEMINI_HOME`,
+//! `ANTIGRAVITY_APP_DATA_DIR` and `ANTIGRAVITY_GEMINI_DIR`, which is why the
+//! sessions are started with no profile flags. So the quota read is the
+//! sessions' sign-in's; the desk reads and copies no token. While the
+//! teammates run on the registry's packaged server (no `agy` 1.5.22 or
+//! newer) no quota is read: that server has no such command.
+//!
+//! It is told not to update itself, has no stdin, ten seconds and 256 KB of
+//! stdout, and nothing it says goes to a person: a signed-out `agy` (1.5.27
+//! says "Error: Please sign in to view account usage." and exits 1), an
+//! older one (`unexpected argument "usage"`, as 1.5.21 says it), an API-key
+//! sign-in (which has no quota), a slow one or anything that is not a reading
+//! is no reading, and one line in the desk's log.
 //!
 //! As 1.5.22 prints it (the recorded fixture in the tests), the quota comes
 //! in groups metered apart, Gemini's and the other models' ("Claude and GPT
@@ -42,6 +47,16 @@ pub(crate) const BOUND: Duration = Duration::from_secs(10);
 
 /// The most of stdout read: an answer is a few hundred bytes.
 const MOST: usize = 256 * 1024;
+
+/// The `agy` a session launch runs, when it is `agy acp`: the binary the
+/// quota is read with.
+pub(crate) fn sessions_agy(launch: &super::registry::Launch) -> Option<&Path> {
+    (launch.args.first().map(String::as_str) == Some("acp")
+        && Path::new(&launch.command)
+            .file_stem()
+            .is_some_and(|stem| stem == "agy"))
+    .then(|| Path::new(&launch.command))
+}
 
 /// The login's quota, read by running `binary usage --json` in `cwd` with
 /// `env`. `None`, with one line in the log, when it could not be run, did
@@ -143,10 +158,13 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
                 continue;
             };
             // Two buckets of one window: the tighter stands for it.
+            let room = windows.len() < MOST_WINDOWS;
             match windows.iter_mut().find(|one| one.kind == window.kind) {
                 Some(one) if one.used_percent < window.used_percent => *one = window,
                 Some(_) => {}
-                None => windows.push(window),
+                // A reading holds a few windows at most; past them, none more.
+                None if room => windows.push(window),
+                None => {}
             }
         }
     }
@@ -163,6 +181,22 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
         banked_expires_at: None,
     })
 }
+
+/// `label` cut to [`MOST_LABEL_CHARS`] characters, ending in `…` when cut.
+fn clip_label(label: &str) -> String {
+    if label.chars().count() <= MOST_LABEL_CHARS {
+        return label.to_string();
+    }
+    let mut cut: String = label.chars().take(MOST_LABEL_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// The most windows one reading keeps: the main two and three groups'.
+const MOST_WINDOWS: usize = 8;
+
+/// The longest a window's label may be, in characters.
+const MOST_LABEL_CHARS: usize = 40;
 
 /// One bucket's window, when it says which window it is (`5h` or
 /// `weekly`) and the fraction of it left. `owner` is the short name of the
@@ -189,7 +223,7 @@ fn window(bucket: &Value, owner: Option<&str>) -> Option<PlanWindow> {
         None => (kind.to_string(), None),
         Some(owner) => (
             format!("{kind}_{}", slug(owner)),
-            Some(format!("{owner} {period}")),
+            Some(clip_label(&format!("{owner} {period}"))),
         ),
     };
     Some(PlanWindow {
@@ -246,6 +280,36 @@ mod tests {
 
     fn with_groups(groups: Value) -> Value {
         json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": groups}}})
+    }
+
+    /// However many groups and buckets agy lists, a reading keeps eight
+    /// windows at most, and a label is forty characters at most.
+    #[test]
+    fn a_reading_keeps_eight_windows_and_short_labels() {
+        let bucket = |window: &str| json!({"window": window, "remaining_fraction": 0.5});
+        let groups: Vec<Value> = (0..12)
+            .map(|at| {
+                json!({
+                    "name": format!("Group {at} with a name far longer than any label should ever be"),
+                    "buckets": [bucket("5h"), bucket("weekly")],
+                })
+            })
+            .collect();
+        let plan = reading(&with_groups(Value::Array(groups)), 1).expect("a reading");
+        assert_eq!(plan.windows.len(), 8);
+        for window in &plan.windows {
+            let chars = window
+                .label
+                .as_deref()
+                .map_or(0, |label| label.chars().count());
+            assert!(chars <= 40, "{:?}", window.label);
+        }
+        assert!(plan.windows.iter().any(|window| {
+            window
+                .label
+                .as_deref()
+                .is_some_and(|label| label.ends_with('…'))
+        }));
     }
 
     #[test]
@@ -512,6 +576,88 @@ mod tests {
                 ]
             );
             let _ = std::fs::remove_dir_all(folder);
+        }
+
+        /// A stand-in `agy` that says `version`, and answers `usage --json`
+        /// with the recorded fixture after writing what it was asked and
+        /// with what HOME to `seen` beside it.
+        fn sessions_agy_script(path: &Path, version: &str) {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let seen = path.with_extension("seen");
+            std::fs::write(
+                path,
+                format!(
+                    "#!/bin/sh\ncase \"$1\" in\n--version) echo {version} ;;\nusage) {{ echo \"args=$*\"; echo \"home=${{HOME-unset}}\"; echo \"update=${{AGY_CLI_DISABLE_AUTO_UPDATE-unset}}\"; }} > '{seen}'; printf '%s\\n' '{RECORDED}' ;;\nesac\n",
+                    seen = seen.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        /// The quota is read with the `agy` the sessions run on, started as
+        /// they are, so it reads their profile and sign-in; while they run
+        /// on the registry's packaged server, no `agy` is asked.
+        #[tokio::test]
+        async fn the_quota_is_read_with_the_agy_and_home_the_sessions_run_on() {
+            use crate::driver::acp::antigravity::ANTIGRAVITY;
+            use crate::driver::acp::registry;
+            let folder = scratch("sessions");
+            let root = folder.join("root");
+            let agy = folder.join("bin").join("agy");
+            sessions_agy_script(&agy, "1.5.27");
+            registry::agy_for_tests(vec![agy.clone()]);
+
+            // The sessions: `agy acp`, no profile flags, nothing added.
+            let launch = registry::launch(&root, ANTIGRAVITY).unwrap();
+            assert_eq!(Path::new(&launch.command), agy);
+            assert_eq!(launch.args, ["acp"]);
+            assert_eq!(launch.env, []);
+            assert_eq!(sessions_agy(&launch), Some(agy.as_path()));
+
+            let plan = crate::driver::acp::plan::read(&root, ANTIGRAVITY)
+                .await
+                .plan
+                .expect("a reading");
+            assert_eq!(plan.windows.len(), 3);
+            let seen = std::fs::read_to_string(agy.with_extension("seen")).unwrap();
+            let home = match std::env::var("HOME") {
+                Ok(home) => format!("home={home}"),
+                Err(_) => "home=unset".to_string(),
+            };
+            assert_eq!(
+                seen.lines().collect::<Vec<_>>(),
+                ["args=usage --json", home.as_str(), "update=true"]
+            );
+
+            // Too old to run the sessions: they stay on the packaged server
+            // (here, with no catalogue, nothing), and no quota is asked for.
+            let old = folder.join("old").join("agy");
+            sessions_agy_script(&old, "1.5.21");
+            registry::agy_for_tests(vec![old.clone()]);
+            assert_eq!(
+                crate::driver::acp::plan::read(&root, ANTIGRAVITY)
+                    .await
+                    .plan,
+                None
+            );
+            assert!(!old.with_extension("seen").exists());
+            registry::agy_for_tests(Vec::new());
+            let _ = std::fs::remove_dir_all(folder);
+        }
+
+        /// Only `agy acp` is a launch whose binary reads the quota.
+        #[test]
+        fn only_an_agy_acp_launch_reads_the_quota() {
+            let launch = |command: &str, args: &[&str]| crate::driver::acp::registry::Launch {
+                command: command.to_string(),
+                args: args.iter().map(|arg| (*arg).to_string()).collect(),
+                env: Vec::new(),
+            };
+            assert!(sessions_agy(&launch("/home/me/.local/bin/agy", &["acp"])).is_some());
+            assert!(sessions_agy(&launch("/x/agy_acp_server.par", &[])).is_none());
+            assert!(sessions_agy(&launch("/x/agy", &["--print"])).is_none());
+            assert!(sessions_agy(&launch("/x/muse", &["acp"])).is_none());
         }
 
         #[tokio::test]

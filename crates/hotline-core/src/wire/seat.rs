@@ -49,7 +49,13 @@ impl Seat {
             // An owner has the desk's authority over its room, but a backup
             // names a file on the desk's own disk and a restore restarts the
             // desk: both are the desk's, or `hotline backup` on its computer.
-            Seat::Owner => !federation_command(command) && !backup_command(command),
+            //
+            // Installing a program from the network is the owner's at the
+            // desk itself, never from a phone (`docs/security.md`, Hotline's
+            // own copy of an agent's CLI).
+            Seat::Owner => {
+                !federation_command(command) && !backup_command(command) && !setup_command(command)
+            }
             Seat::Link => matches!(command, Command::Ping {}) || federation_command(command),
             // A phone answers for the person: a permission card, a
             // human, credential or passkey card is a teammate waiting on
@@ -196,6 +202,9 @@ impl Seat {
     pub(super) fn refusal(self, command: &Command) -> &'static str {
         if backup_command(command) {
             return BACKUP_AT_THE_DESK;
+        }
+        if setup_command(command) {
+            return SETUP_AT_THE_DESK;
         }
         if self != Seat::Phone {
             return "That seat may not run this command.";
@@ -359,6 +368,18 @@ fn backup_command(command: &Command) -> bool {
             | Command::BackupInspect { .. }
             | Command::BackupStatus {}
             | Command::BackupRelease {}
+    )
+}
+
+/// What a seat away from the desk is told when it asks to set a harness up.
+pub(super) const SETUP_AT_THE_DESK: &str = "Set up at the desk";
+
+/// Installing Hotline's own copy of a harness's CLI, and reading how it
+/// stands: the desk's alone.
+fn setup_command(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::HarnessSetup { .. } | Command::HarnessSetupStatus { .. }
     )
 }
 

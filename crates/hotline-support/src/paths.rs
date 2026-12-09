@@ -245,6 +245,13 @@ pub fn acp_agents_dir(root: &Path) -> PathBuf {
     root.join("acp-agents")
 }
 
+/// Hotline's own copies of an agent's CLI, installed only when the owner
+/// asks (`driver/acp/managed.rs`): one folder per vendor, one per version
+/// inside it. Deleting it costs the next set-up's download.
+pub fn managed_agents_dir(root: &Path) -> PathBuf {
+    root.join("managed-agents")
+}
+
 /// The speech models a provider offered when last asked, for the "Use for"
 /// pickers. A cache and nothing more: it holds model names and voices, never
 /// a key, and deleting it costs one fetch.

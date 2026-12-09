@@ -1505,7 +1505,9 @@ same handler Hotline Agent calls directly is served over streamable HTTP on a
 loopback port (`mcp/server.rs`), behind a bearer token only that child is
 given, at a path of `/mcp`. The port is the operating system's choice and
 the token is fresh per session. The server is named `hotline` in `session/new`,
-with the token as an `Authorization` header. The ledger is published before
+with the token as an `Authorization` header. Every tool it lists carries
+`_meta["antigravity/alwaysLoad"]: true`: `agy acp` 1.5.26 and later otherwise
+show the model a client's tools by name only, behind `call_mcp_tool`. The ledger is published before
 that `session/new` is sent, because a child that lists Hotline's tools during
 the handshake promotes rows that have to exist by then — a ledger written
 afterwards would overwrite what was watched with "declared". A session the
@@ -1525,8 +1527,25 @@ servers with no saved token are absent with a sentence saying why, and are
 never labelled connected.
 
 Hotline draws permission cards, but it does not decide whether the agent sends
-the requests. A Grok Build teammate not in Always approve whose CLI is set
-to approve everything by itself gets one warning on its tape, "Grok Build
+the requests. One request it answers itself: Antigravity on `agy acp` asks
+before each call of a client's MCP tool, where its packaged server never did,
+and a request to run one of Hotline's own tools is answered with the
+server's single approval and raises no card. It must be of the kind agy gives
+an MCP call (`other`, never a command), titled `Run mcp_hotline_<tool>`, with
+input that fits that tool's own schema. agy ignores `trust` and
+`alwaysAllow` on a server the client declares, and a person's own agy config
+can hold a server named `hotline` that then takes the name, so each call let
+through is checked against the desk's endpoint when its step ends: done with
+no call answered there stops this for the session, with one warning on the
+tape ("Desk tools now need approval"), and every later request is a card. A
+call titled `Run mcp_hotline_<rest>` whose rest is no desk tool (the desk's
+server renamed, or a person's `hotline_post`) stops it the same way on sight.
+Any other request, and one that offers only a standing approval, is a card.
+No tool source can be named `hotline` or `hotline_…` (lowercased, every
+character but letters and digits as `_`): it is refused as "Name reserved for Hotline". A session on
+the person's own `agy` that starts with agy's gateway, proxy, certificate or
+safety variables set writes one notice naming them.
+A Grok Build teammate not in Always approve whose CLI is set to approve everything by itself gets one warning on its tape, "Grok Build
 skips permission cards", at its first start while that stays so
 (`driver/acp/grok_settings.rs`). For `grok` the settings are read as TOML,
 as Grok layers them: `[ui] permission_mode = "always-approve"` (or

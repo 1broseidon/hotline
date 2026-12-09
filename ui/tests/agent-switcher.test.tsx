@@ -518,7 +518,7 @@ test("Grok Build is one row: a teammate stored on its old id, cursor, is on it, 
 /** The desk's list with Antigravity not installed, Hotline's own copy not set up yet. */
 const agyMissing = () => desk().map((one) => (one.id === "antigravity-acp" ? backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed", models: one.models ?? [] }) : one));
 
-test("Set up on Antigravity sets its program up at the desk: Setting up, then a tick where it stands, under Ready once the page opens again", async () => {
+test("Set up on Antigravity sets its program up at the desk: Setting up, then a tick and Installed where it stands, under Ready once the page opens again", async () => {
 	listed = agyMissing();
 	await showList();
 	setUpPolls = [{ state: "installing" }, { state: "installing" }, { state: "installed" }];
@@ -538,7 +538,8 @@ test("Set up on Antigravity sets its program up at the desk: Setting up, then a 
 	await settle();
 	expect(titles()).toEqual(before);
 	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
-	expect(under("Google Antigravity")).toBe("Set up");
+	// Its line says what it is now, not the key's own words again.
+	expect(under("Google Antigravity")).toBe("Installed");
 	expect(rowOf("Google Antigravity").querySelector(".agent-signed svg")).not.toBeNull();
 	expect(core().asked("session.set_backend")).toEqual([]);
 	await reopen();

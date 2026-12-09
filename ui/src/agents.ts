@@ -87,7 +87,7 @@ type RowState =
 	| { kind: "checking" }
 	/** Signed in on its row while the page is open: it stays where it stood until the page opens again. `withKey`: by an API key, which bills the key. */
 	| { kind: "signed-in"; withKey: boolean }
-	/** Set up on its row while the page is open: it stays where it stood until the page opens again. */
+	/** Set up on its row while the page is open ("Installed", never the key's own words): it stays where it stood until the page opens again. */
 	| { kind: "installed" }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }

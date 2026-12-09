@@ -341,8 +341,8 @@ function AgentRowView({
 			return still(
 				<>
 					{mark}
-					{words(under("Set up"))}
-					<span className="agent-signed" role="img" aria-label="Set up">
+					{words(under("Installed"))}
+					<span className="agent-signed" role="img" aria-label="Installed">
 						<CheckIcon />
 					</span>
 				</>,

@@ -676,9 +676,15 @@ impl RoomHandle for Quiet {
     fn backend_auth_start(
         &self,
         backend_id: &str,
+        size: (Option<u16>, Option<u16>),
         owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         assert_eq!(backend_id, "codex-acp");
+        assert_eq!(
+            size,
+            (Some(64), Some(24)),
+            "the window's size reaches the desk"
+        );
         *self.backend_auth_owner.lock().unwrap() = Some(owner);
         Ok("fixture-sign-in".into())
     }

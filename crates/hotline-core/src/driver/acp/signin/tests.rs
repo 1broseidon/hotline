@@ -164,6 +164,29 @@ async fn an_agent_with_no_method_hotline_runs_is_told_so() {
     assert_eq!(reached.unwrap_err(), "This agent offers no sign-in here.");
 }
 
+#[test]
+fn a_terminal_login_takes_the_size_it_is_shown_at_within_bounds() {
+    assert_eq!(
+        terminal_size((None, None)),
+        TerminalSize { cols: 80, rows: 24 }
+    );
+    assert_eq!(
+        terminal_size((Some(61), Some(22))),
+        TerminalSize { cols: 61, rows: 22 }
+    );
+    assert_eq!(
+        terminal_size((Some(1), Some(u16::MAX))),
+        TerminalSize { cols: 40, rows: 50 }
+    );
+    assert_eq!(
+        terminal_size((Some(u16::MAX), Some(0))),
+        TerminalSize {
+            cols: 120,
+            rows: 10
+        }
+    );
+}
+
 /// Dropped when the work it lives in is dropped.
 struct Dropped(Arc<AtomicBool>);
 impl Drop for Dropped {
@@ -208,7 +231,13 @@ async fn cancel_disconnect_and_the_bound_each_end_the_work_and_drop_it() {
 async fn only_an_installed_agent_by_a_plain_id_is_started() {
     let root = tempfile::tempdir().unwrap();
     for id in ["../escape", ".hidden", "", "no-such-agent"] {
-        let refused = start(root.path(), id, CancellationToken::new(), || {});
+        let refused = start(
+            root.path(),
+            id,
+            terminal_size((None, None)),
+            CancellationToken::new(),
+            || {},
+        );
         assert_eq!(refused.unwrap_err(), NOT_HERE, "{id:?}");
     }
     assert!(attempt("no-such-agent", "any").is_err());

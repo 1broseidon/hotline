@@ -201,7 +201,14 @@ async fn authenticate(
                 .clone();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let task = tokio::spawn(async move {
-                let result = crate::driver::auth::terminal(launch, cwd, method, attempt).await;
+                let result = crate::driver::auth::terminal(
+                    launch,
+                    cwd,
+                    method,
+                    attempt,
+                    crate::driver::auth::TerminalSize::CARD,
+                )
+                .await;
                 let _ = tx.send(result);
             });
             *lock(&agent.live.terminal_done) = Some(task);

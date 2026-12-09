@@ -26,7 +26,7 @@ use super::lock;
 use super::models::{self, Missed, Spawned};
 use super::registry;
 use crate::contract::BackendOffer;
-use crate::driver::auth::Attempt;
+use crate::driver::auth::{Attempt, TerminalSize};
 use crate::wire::AuthStatus;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
@@ -55,12 +55,23 @@ static ATTEMPTS: Mutex<BTreeMap<String, Arc<Attempt>>> = Mutex::new(BTreeMap::ne
 const NOT_HERE: &str = "That agent is not on this desk.";
 const NO_START: &str = "The agent did not start. You can try again.";
 
-/// Starts signing `backend_id` in; its id. `owner` is the asking socket's:
+/// The size a terminal login's PTY takes: the one the switcher's sheet shows
+/// it at, kept within what a login can be drawn in; 80 by 24 when unsaid.
+pub fn terminal_size((cols, rows): (Option<u16>, Option<u16>)) -> TerminalSize {
+    TerminalSize {
+        cols: cols.unwrap_or(80).clamp(40, 120),
+        rows: rows.unwrap_or(24).clamp(10, 50),
+    }
+}
+
+/// Starts signing `backend_id` in; its id. `size` is the terminal a terminal
+/// login is shown in. `owner` is the asking socket's:
 /// it closing ends the attempt. `landed` runs once the sign-in is confirmed,
 /// for the desk to draw the teammates at rest on that agent again.
 pub fn start(
     root: &Path,
     backend_id: &str,
+    size: TerminalSize,
     owner: CancellationToken,
     landed: impl FnOnce() + Send + 'static,
 ) -> Result<String, String> {
@@ -86,7 +97,7 @@ pub fn start(
             // No look may start, and later write "sign in first", while the
             // login is under way. A look already under way is let finish.
             let _looking = models::Looking::begin(&backend_id);
-            let offer = sign_in(&root, &backend_id, &launch, &attempt, &terminal).await?;
+            let offer = sign_in(&root, &backend_id, &launch, size, &attempt, &terminal).await?;
             models::keep_signed_in(&root, &backend_id, offer);
             Ok(())
         };
@@ -133,6 +144,7 @@ async fn sign_in(
     root: &Path,
     backend_id: &str,
     launch: &registry::Launch,
+    size: TerminalSize,
     attempt: &Arc<Attempt>,
     terminal: &Mutex<Option<JoinHandle<()>>>,
 ) -> Result<BackendOffer, String> {
@@ -147,7 +159,7 @@ async fn sign_in(
     attempt.chose("terminal");
     let (tx, rx) = oneshot::channel();
     let cwd = models::look_folder(root, backend_id);
-    let login = crate::driver::auth::terminal(launch.clone(), cwd, method, attempt.clone());
+    let login = crate::driver::auth::terminal(launch.clone(), cwd, method, attempt.clone(), size);
     *lock(terminal) = Some(tokio::spawn(async move {
         let _ = tx.send(login.await);
     }));

@@ -547,11 +547,13 @@ impl RoomHandle for Desk {
     fn backend_auth_start(
         &self,
         backend_id: &str,
+        size: (Option<u16>, Option<u16>),
         owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         let room = Arc::downgrade(&self.room);
         let landed = backend_id.to_string();
-        acp::signin::start(self.log.root(), backend_id, owner, move || {
+        let size = acp::signin::terminal_size(size);
+        acp::signin::start(self.log.root(), backend_id, size, owner, move || {
             if let Some(room) = room.upgrade() {
                 room.redraw_resting(&landed);
             }

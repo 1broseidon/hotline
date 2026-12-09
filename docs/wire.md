@@ -189,7 +189,7 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `agent.auth.poll` | `{personaId, id}` | `{state: "running"\|"succeeded"\|"failed", output, error?}`, what the sign-in has printed so far |
 | `agent.auth.input` | `{personaId, id, input}` | none; a line typed into the sign-in |
 | `agent.auth.cancel` | `{personaId, id}` | none |
-| `backend.auth.start` | `{backendId}` | `{id}`; signs an agent in from its row in the switcher, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat only: both phones are refused with "Sign in at the desk." Only the id crosses the wire; the agent starts from its registry launch, with that launch's environment, in its empty look folder. One attempt per agent; this socket's, ended when it closes |
+| `backend.auth.start` | `{backendId, cols?, rows?}` | `{id}`; `cols` and `rows` are the size of the sheet's terminal, which a terminal login's PTY takes (kept within 40–120 by 10–50; 80 by 24 when unsaid); signs an agent in from its row in the switcher, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat only: both phones are refused with "Sign in at the desk." Only the id crosses the wire; the agent starts from its registry launch, with that launch's environment, in its empty look folder. One attempt per agent; this socket's, ended when it closes |
 | `backend.auth.poll` | `{backendId, id}` | `{state, output, error?, method?}`, `method` being `"agent"` (the agent's own login, in the browser) or `"terminal"` once chosen. Succeeded, the agent no longer reads as wanting sign-in in `backends.list` |
 | `backend.auth.input` | `{backendId, id, input}` | none; terminal input |
 | `backend.auth.cancel` | `{backendId, id}` | none; ends the attempt and the agent's process group |

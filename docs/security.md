@@ -3331,8 +3331,10 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   environment alone, in its empty look folder (`cache/acp-look/<id>`), in a
   process group of its own registered for the desk's exit. No teammate's
   granted variables, keys, MCP servers or workspace. The wire carries only the
-  agent's id, which must be a plain id of an installed agent; no command,
-  argument, environment or path is accepted from it.
+  agent's id, which must be a plain id of an installed agent, and the size
+  of the terminal a terminal login is shown in (two numbers, clamped to
+  40–120 columns and 10–50 rows); no command, argument, environment or path
+  is accepted from it.
 - **Method:** the first method the agent lists that Hotline runs, as for a
   teammate's sign-in: ACP `authenticate` for an Agent method, or the existing
   PTY login for a Terminal method (after the ACP process is ended). A session

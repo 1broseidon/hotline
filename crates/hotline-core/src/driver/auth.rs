@@ -108,6 +108,21 @@ impl Attempt {
     }
 }
 
+/// The size of the terminal a login is shown in, which its PTY takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl TerminalSize {
+    /// A teammate's sign-in card, as it has always been.
+    pub const CARD: Self = Self {
+        cols: 100,
+        rows: 30,
+    };
+}
+
 /// `launch` is captured when the initialized harness is spawned. No UI-supplied
 /// command, argument, environment, path or shell interpolation reaches this function.
 pub(crate) async fn terminal(
@@ -115,8 +130,9 @@ pub(crate) async fn terminal(
     cwd: String,
     method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     attempt: Arc<Attempt>,
+    size: TerminalSize,
 ) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || terminal_blocking(launch, cwd, method, attempt))
+    tokio::task::spawn_blocking(move || terminal_blocking(launch, cwd, method, attempt, size))
         .await
         .map_err(|_| "The sign-in terminal stopped unexpectedly.".to_string())?
 }
@@ -127,6 +143,7 @@ fn terminal_blocking(
     cwd: String,
     method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     attempt: Arc<Attempt>,
+    size: TerminalSize,
 ) -> Result<(), String> {
     use portable_pty::{CommandBuilder, PtySize};
     use std::io::ErrorKind;
@@ -137,8 +154,8 @@ fn terminal_blocking(
     }
     let pair = portable_pty::native_pty_system()
         .openpty(PtySize {
-            rows: 30,
-            cols: 100,
+            rows: size.rows,
+            cols: size.cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -273,6 +290,7 @@ fn terminal_blocking(
     _cwd: String,
     _method: agent_client_protocol::v1::schema::AuthMethodTerminal,
     _attempt: Arc<Attempt>,
+    _size: TerminalSize,
 ) -> Result<(), String> {
     Err("Terminal sign-in is not supported on this platform.".into())
 }
@@ -326,6 +344,7 @@ mod tests {
                 std::env::temp_dir().to_string_lossy().into_owned(),
                 method,
                 attempt.clone(),
+                TerminalSize::CARD,
             ));
             if outcome != "fail" {
                 let mut output = String::new();
@@ -363,6 +382,37 @@ mod tests {
             attempt.finish(result);
             assert!(attempt.input("after exit").is_err());
         }
+    }
+
+    /// The login's PTY is the size of the terminal it is shown in, so the
+    /// agent draws its prompts, codes and links to fit it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_logins_pty_is_the_size_it_is_shown_at() {
+        use super::super::acp::registry::Launch;
+        use agent_client_protocol::v1::schema::AuthMethodTerminal;
+        let attempt = Attempt::new(CancellationToken::new());
+        let launch = Launch {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into()],
+            env: Vec::new(),
+        };
+        let method = AuthMethodTerminal::new("terminal", "Fixture").args(vec!["stty size".into()]);
+        let size = TerminalSize { cols: 61, rows: 22 };
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            terminal(
+                launch,
+                std::env::temp_dir().to_string_lossy().into_owned(),
+                method,
+                attempt.clone(),
+                size,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempt.poll().output.trim(), "22 61");
     }
 
     #[cfg(unix)]
@@ -419,6 +469,7 @@ mod tests {
                     dir.path().to_string_lossy().into_owned(),
                     method,
                     attempt.clone(),
+                    TerminalSize::CARD,
                 ));
                 let (leader, descendant) = tokio::time::timeout(Duration::from_secs(5), async {
                     loop {

@@ -1014,7 +1014,7 @@ async fn an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket() {
     let commands = [
         (
             "backend.auth.start",
-            json!({"backendId":"codex-acp","command":"ignored","args":["ignored"],"env":{"X":"ignored"}}),
+            json!({"backendId":"codex-acp","cols":64,"rows":24,"command":"ignored","args":["ignored"],"env":{"X":"ignored"}}),
         ),
         (
             "backend.auth.poll",

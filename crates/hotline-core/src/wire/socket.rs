@@ -875,8 +875,15 @@ async fn answered(
                         }
                     }
                 }
-                (Command::BackendAuthStart { backend_id }, _) => room
-                    .backend_auth_start(backend_id, sender.cancel.clone())
+                (
+                    Command::BackendAuthStart {
+                        backend_id,
+                        cols,
+                        rows,
+                    },
+                    _,
+                ) => room
+                    .backend_auth_start(backend_id, (*cols, *rows), sender.cancel.clone())
                     .map(|id| {
                         sender
                             .backend_auth

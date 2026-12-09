@@ -189,6 +189,7 @@ pub trait RoomHandle: Send + Sync + 'static {
     fn backend_auth_start(
         &self,
         _backend_id: &str,
+        _size: (Option<u16>, Option<u16>),
         _owner: tokio_util::sync::CancellationToken,
     ) -> Result<String, String> {
         Err("This room does not offer agent sign-in.".into())

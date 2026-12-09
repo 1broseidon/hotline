@@ -34,6 +34,7 @@ pub(crate) mod catalog;
 mod compaction;
 pub mod efforts;
 pub mod grok_build;
+pub(crate) mod grok_settings;
 mod install;
 mod live;
 pub mod models;
@@ -330,109 +331,34 @@ pub(crate) fn materialize_agents_md_with_capability(
 pub(crate) const APPROVES_BY_ITSELF: &str = "Grok Build skips permission cards";
 
 /// Whether to tell this teammate that its agent will not stop and ask, and
-/// what to say: once per teammate, never at every start.
+/// what to say: once while it stays so, never at every start.
 ///
 /// Hotline draws permission cards, but it does not decide whether the agent
 /// sends the requests. When the agent's own settings approve everything,
 /// Hotline's card simply never appears, and a person who thinks they are
 /// behind a gate that is not there should be told. A person who chose
 /// Always approve for this teammate here knows already and is told nothing.
+/// A start that finds the settings no longer approve everything forgets the
+/// teammate was told, so a later flip back is said again.
 ///
-/// Grok Build is the agent whose setting Hotline can read: `[ui]
-/// permission_mode` in the Grok home's `config.toml` for the Grok Build CLI
-/// (2.x or legacy), `approvalMode` in `~/.cursor/cli-config.json` for the
-/// legacy Cursor CLI. Neither file holds a credential. For any other agent
-/// the honest answer is none: claiming it asks first would be a guess about
-/// the exact thing somebody came here to check.
+/// Grok Build is the agent whose settings Hotline can read
+/// ([`grok_settings`]): the files of the CLI this teammate runs on, none of
+/// which holds a credential. For any other agent the honest answer is none:
+/// claiming it asks first would be a guess about the exact thing somebody
+/// came here to check.
 pub(crate) fn containment_notice(root: &Path, persona: &Persona) -> Option<String> {
     if persona.backend_id != grok_build::GROK_BUILD
         || persona.mode_id.as_deref() == Some(modes::RUN_EVERYTHING)
     {
         return None;
     }
-    let grok_home = std::env::var_os("GROK_HOME").map(PathBuf::from);
-    own_approval(&grok_build::here(), &home()?, grok_home.as_deref())?;
-    said_once(root, &persona.id).then(|| APPROVES_BY_ITSELF.to_string())
-}
-
-/// The settings file that makes this install approve everything by itself,
-/// when one does.
-fn own_approval(
-    install: &grok_build::Install,
-    home: &Path,
-    grok_home: Option<&Path>,
-) -> Option<PathBuf> {
-    let config = match install {
-        grok_build::Install::LegacyCursor { .. } => {
-            let config = home.join(".cursor").join("cli-config.json");
-            let parsed: Value = serde_json::from_slice(&std::fs::read(&config).ok()?).ok()?;
-            return (parsed.get("approvalMode").and_then(Value::as_str) == Some("unrestricted"))
-                .then_some(config);
-        }
-        grok_build::Install::Unified { .. } | grok_build::Install::LegacyGrok { .. } => grok_home
-            .map_or_else(|| home.join(".grok"), Path::to_path_buf)
-            .join("config.toml"),
-        grok_build::Install::Missing => return None,
-    };
-    grok_approves_everything(&std::fs::read_to_string(&config).ok()?).then_some(config)
-}
-
-/// Whether a Grok `config.toml` starts sessions in always-approve: `[ui]
-/// permission_mode` (or its older name `approval_mode`) set to it, by either
-/// of its names, or the older `yolo = true`. Read line by line; nothing else
-/// in the file is looked at.
-fn grok_approves_everything(config: &str) -> bool {
-    let mut section = String::new();
-    for line in config.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if let Some(name) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.strip_suffix(']'))
-        {
-            section = name.trim().to_string();
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let key = if section.is_empty() {
-            key.to_string()
-        } else {
-            format!("{section}.{key}")
-        };
-        let value = value.trim().trim_matches(['"', '\'']);
-        let approves = match key.as_str() {
-            "ui.permission_mode" | "ui.approval_mode" => {
-                matches!(value, "always-approve" | "bypassPermissions")
-            }
-            "ui.yolo" => value == "true",
-            _ => false,
-        };
-        if approves {
-            return true;
-        }
+    let homes = grok_settings::Homes::here()?;
+    let install = grok_build::for_teammate(root, &persona.id);
+    if grok_settings::approves_by_itself(&install, &homes).is_none() {
+        grok_build::forget_told(root, &persona.id);
+        return None;
     }
-    false
-}
-
-/// Whether this teammate has not been told yet, recording that it now has.
-/// A record that cannot be written says it again next time rather than
-/// never.
-fn said_once(root: &Path, persona_id: &str) -> bool {
-    let path = crate::paths::approval_notices_path(root);
-    let mut told: Vec<String> = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    if told.iter().any(|one| one == persona_id) {
-        return false;
-    }
-    told.push(persona_id.to_string());
-    if let Err(error) = std::fs::write(&path, serde_json::to_vec(&told).unwrap_or_default()) {
-        eprintln!("[acp] {} could not be written: {error}", path.display());
-    }
-    true
+    grok_build::tell_once(root, &persona.id).then(|| APPROVES_BY_ITSELF.to_string())
 }
 
 /// What a teammate moved from Cursor says at its first Grok Build session
@@ -440,36 +366,33 @@ fn said_once(root: &Path, persona_id: &str) -> bool {
 pub(crate) const MODEL_RESET: &str = "Model set to default";
 pub(crate) const EFFORT_RESET: &str = "Effort set to default";
 
-/// The one quiet line for a teammate moved from Cursor to Grok Build, at the
-/// first of its Grok Build sessions that opens: [`MODEL_RESET`] when the
-/// model it was on is not the one the session runs (Grok Build does not
-/// offer it, and the agent's own default took its place), else
-/// [`EFFORT_RESET`] for its effort, else nothing. Taken from the list the
-/// migration wrote (`grok-build-moved.json`), so it is said at most once; a
-/// start that opened no session (one waiting on a sign-in) leaves it there.
-/// The teammate's own choice is kept as it was, for the picker to change.
-pub(crate) fn moved_note(
+/// What a teammate moved from Cursor in Run Everything says at its first
+/// Grok Build session.
+pub(crate) const MOVED_ALWAYS_APPROVE: &str = "Moved to Grok Build, in Always approve.";
+
+/// The quiet lines for a teammate moved from Cursor to Grok Build, at the
+/// first of its Grok Build sessions that opens: [`MOVED_ALWAYS_APPROVE`]
+/// for one that was in Run Everything; [`MODEL_RESET`] when the model it was
+/// on is not the one the session runs (Grok Build does not offer it, and the
+/// agent's own default took its place), else [`EFFORT_RESET`] for its
+/// effort. Taken from the mark the migration left (`grok-build/untold-move`),
+/// so they are said at most once; a start that opened no session (one
+/// waiting on a sign-in) leaves the mark. The teammate's own choice is kept
+/// as it was, for the picker to change.
+pub(crate) fn moved_notes(
     root: &Path,
     persona: &Persona,
     info: &crate::contract::SessionInfo,
-) -> Option<&'static str> {
-    if persona.backend_id != grok_build::GROK_BUILD || info.session_id.is_none() {
-        return None;
+) -> Vec<&'static str> {
+    if persona.backend_id != grok_build::GROK_BUILD
+        || info.session_id.is_none()
+        || !grok_build::take_untold_move(root, &persona.id)
+    {
+        return Vec::new();
     }
-    let path = crate::paths::grok_build_moved_path(root);
-    let mut moved: Vec<String> = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-    let before = moved.len();
-    moved.retain(|id| *id != persona.id);
-    if moved.len() == before {
-        return None;
-    }
-    let written = if moved.is_empty() {
-        std::fs::remove_file(&path)
-    } else {
-        std::fs::write(&path, serde_json::to_vec(&moved).unwrap_or_default())
-    };
-    if let Err(error) = written {
-        eprintln!("[acp] {} could not be written: {error}", path.display());
+    let mut said = Vec::new();
+    if persona.mode_id.as_deref() == Some(modes::RUN_EVERYTHING) {
+        said.push(MOVED_ALWAYS_APPROVE);
     }
     let model_lost = persona.model_id.as_deref().is_some_and(|model| {
         Some(catalog::listed_as(model, &info.models)) != info.current_model_id.as_deref()
@@ -481,111 +404,33 @@ pub(crate) fn moved_note(
             .is_some_and(|config| config.current_id.as_ref() != Some(effort))
     });
     if model_lost {
-        Some(MODEL_RESET)
+        said.push(MODEL_RESET);
     } else if effort_lost {
-        Some(EFFORT_RESET)
-    } else {
-        None
+        said.push(EFFORT_RESET);
     }
+    said
 }
 
 #[cfg(test)]
 mod notice_tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "hotline-acp-notice-{name}-{}-{}",
-            std::process::id(),
-            chrono::Local::now()
-                .timestamp_nanos_opt()
-                .unwrap_or_default()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        root
+    fn mark(root: &Path, fact: &str, id: &str) {
+        let mark = crate::paths::grok_build_mark(root, fact, id);
+        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+        std::fs::write(mark, b"").unwrap();
     }
 
     #[test]
-    fn a_grok_config_that_approves_everything_is_read_by_its_ui_mode_only() {
-        for approves in [
-            "[ui]\npermission_mode = \"always-approve\"\n",
-            "[ui]\npermission_mode = 'bypassPermissions' # mine\n",
-            "[ui]\napproval_mode = \"always-approve\"\n",
-            "[ui]\nyolo = true\n",
-            "ui.permission_mode = \"always-approve\"\n",
-        ] {
-            assert!(grok_approves_everything(approves), "{approves}");
-        }
-        for asks in [
-            "",
-            "[ui]\npermission_mode = \"auto\"\n",
-            "[ui]\n# permission_mode = \"always-approve\"\n",
-            "[cli]\npermission_mode = \"always-approve\"\n",
-            "[ui]\nyolo = false\n",
-        ] {
-            assert!(!grok_approves_everything(asks), "{asks}");
-        }
-    }
-
-    #[test]
-    fn each_install_is_read_from_its_own_settings_file() {
-        let home = scratch("home");
-        std::fs::create_dir_all(home.join(".grok")).unwrap();
-        std::fs::create_dir_all(home.join(".cursor")).unwrap();
-        let unified = grok_build::Install::Unified {
-            path: "/bin/grok".into(),
-            command: "grok",
-        };
-        let cursor = grok_build::Install::LegacyCursor {
-            path: "/bin/cursor-agent".into(),
-        };
-        assert_eq!(own_approval(&unified, &home, None), None);
-        assert_eq!(own_approval(&cursor, &home, None), None);
-        std::fs::write(
-            home.join(".grok").join("config.toml"),
-            "[ui]\npermission_mode = \"always-approve\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            home.join(".cursor").join("cli-config.json"),
-            r#"{"approvalMode":"unrestricted"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            own_approval(&unified, &home, None),
-            Some(home.join(".grok").join("config.toml"))
-        );
-        assert_eq!(
-            own_approval(&cursor, &home, None),
-            Some(home.join(".cursor").join("cli-config.json"))
-        );
-        // GROK_HOME moves the Grok file; the legacy Grok CLI reads it too.
-        let elsewhere = scratch("grok-home");
-        let legacy = grok_build::Install::LegacyGrok {
-            path: "/bin/grok".into(),
-        };
-        assert_eq!(own_approval(&legacy, &home, Some(&elsewhere)), None);
-        assert_eq!(
-            own_approval(&grok_build::Install::Missing, &home, None),
-            None
-        );
-    }
-
-    #[test]
-    fn the_notice_is_said_once_per_teammate_and_never_to_one_that_chose_it() {
-        let root = scratch("once");
-        assert!(said_once(&root, "ada"));
-        assert!(!said_once(&root, "ada"), "not at the next start");
-        assert!(said_once(&root, "bob"), "each teammate once");
-        assert!(!said_once(&root, "ada"));
-
+    fn the_notice_is_never_said_to_a_teammate_that_chose_it_or_another_agent() {
+        let root = tempfile::tempdir().unwrap();
         let mut chose = crate::session::tests::persona("cy");
         chose.backend_id = "grok-build".into();
         chose.mode_id = Some(modes::RUN_EVERYTHING.into());
-        assert_eq!(containment_notice(&root, &chose), None);
+        assert_eq!(containment_notice(root.path(), &chose), None);
         let mut other = crate::session::tests::persona("di");
         other.backend_id = "claude-acp".into();
-        assert_eq!(containment_notice(&root, &other), None);
+        assert_eq!(containment_notice(root.path(), &other), None);
         assert_eq!(APPROVES_BY_ITSELF.split(' ').count(), 5);
     }
 
@@ -622,41 +467,51 @@ mod notice_tests {
 
     #[test]
     fn a_teammate_moved_from_cursor_says_once_what_did_not_come_along() {
-        let root = scratch("moved");
-        let path = crate::paths::grok_build_moved_path(&root);
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
         let mut cy = crate::session::tests::persona("cy");
         cy.backend_id = grok_build::GROK_BUILD.into();
         cy.model_id = Some("claude-opus-5-5".into());
         cy.effort_id = Some("high".into());
-        std::fs::write(&path, r#"["cy","di","ed"]"#).unwrap();
+        const NOTHING: [&str; 0] = [];
+        for id in ["cy", "di", "ed", "fa"] {
+            mark(root, "untold-move", id);
+        }
         // A start that opened no session (waiting on a sign-in) says nothing
         // and keeps the line for the next.
         let mut waiting = opened("default", &["default"], None);
         waiting.session_id = None;
-        assert_eq!(moved_note(&root, &cy, &waiting), None);
+        assert_eq!(moved_notes(root, &cy, &waiting), NOTHING);
         // The model Cursor ran is not offered: the agent's default runs.
         let info = opened("grok-build-fast", &["grok-build-fast"], Some("low"));
-        assert_eq!(moved_note(&root, &cy, &info), Some(MODEL_RESET));
-        assert_eq!(moved_note(&root, &cy, &info), None, "said once");
+        assert_eq!(moved_notes(root, &cy, &info), [MODEL_RESET]);
+        assert_eq!(moved_notes(root, &cy, &info), NOTHING, "said once");
         // The model came along; the effort did not.
         let mut di = cy.clone();
         di.id = "di".into();
         di.model_id = Some("grok-build-fast".into());
-        assert_eq!(moved_note(&root, &di, &info), Some(EFFORT_RESET));
-        // Both came along: nothing to say, and the list is done with.
+        assert_eq!(moved_notes(root, &di, &info), [EFFORT_RESET]);
+        // Both came along: nothing to say.
         let mut ed = di;
         ed.id = "ed".into();
         ed.effort_id = Some("low".into());
-        assert_eq!(moved_note(&root, &ed, &info), None);
-        assert!(!path.exists());
-        // A teammate that was never moved, on a desk with no list.
-        assert_eq!(moved_note(&root, &cy, &info), None);
+        assert_eq!(moved_notes(root, &ed, &info), NOTHING);
+        // One that was in Run Everything is told where it is now.
+        let mut fa = ed;
+        fa.id = "fa".into();
+        fa.mode_id = Some(modes::RUN_EVERYTHING.into());
+        assert_eq!(moved_notes(root, &fa, &info), [MOVED_ALWAYS_APPROVE]);
+        // A teammate that was never moved.
+        let mut gil = cy;
+        gil.id = "gil".into();
+        assert_eq!(moved_notes(root, &gil, &info), NOTHING);
         for text in [MODEL_RESET, EFFORT_RESET] {
             assert!((3..=5).contains(&text.split(' ').count()), "{text}");
         }
     }
 }
 
+/// The person's home directory, where the harnesses keep their own files.
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -795,7 +650,15 @@ impl ChildAgent {
         if !info.current_model_id.is_empty() {
             persona.model_id = Some(info.current_model_id);
         }
-        persona.mode_id = info.current_mode_id;
+        // The mode it starts again in is checked, never taken as the CLI
+        // reported it (`modes::after_failure`).
+        persona.mode_id = modes::after_failure(
+            &self.backend_id,
+            modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()),
+            persona.mode_id.take(),
+            info.current_mode_id.as_deref(),
+            &info.modes,
+        );
         persona.session_checkpoints.clear();
         self.live.settle_permissions();
         lock(&self.live.connection).take();
@@ -931,19 +794,34 @@ impl Driver for ChildAgent {
         // again behind it, for the next.
         registry::refresh_in_background(&self.root);
         registry::install(&self.root, &self.backend_id).await?;
-        let launch = modes::launch_for(
-            &self.backend_id,
-            persona.mode_id.as_deref(),
-            registry::launch(&self.root, &self.backend_id)?,
-        );
+        let mut launch = registry::launch(&self.root, &self.backend_id)?;
+        let mut mode = persona.mode_id.as_deref();
+        if self.backend_id == grok_build::GROK_BUILD {
+            // The legacy CLI this teammate ran on, when both are here.
+            launch = grok_build::launch_for_teammate(&self.root, &persona.id, launch);
+            // A CLI barred from always-approve is not started in it.
+            if mode == Some(modes::RUN_EVERYTHING)
+                && let Some(barred) = grok_settings::Homes::here()
+                    .as_ref()
+                    .and_then(grok_settings::bypass_barred)
+            {
+                eprintln!(
+                    "[acp] {}: not started in Always approve, which {} bars",
+                    persona.id,
+                    barred.display()
+                );
+                mode = None;
+            }
+        }
+        let launch = modes::launch_for(&self.backend_id, mode, launch);
         let launch = efforts::launch_for(
             &self.backend_id,
             persona.effort_id.as_deref(),
             efforts::listed_by_agent(models::offer(&self.root, &self.backend_id).as_ref()),
             launch,
         );
-        self.live.approves_everything.store(
-            modes::approves_everything(&self.backend_id, Some(&launch)),
+        self.live.launched_always_approve.store(
+            modes::launched_in(&self.backend_id, Some(&launch)).is_some(),
             Ordering::SeqCst,
         );
         *lock(&self.launch) = Some(launch.clone());
@@ -1398,6 +1276,10 @@ impl Driver for ChildAgent {
             return false;
         };
         waiting.send(Some(option_id.to_string())).is_ok()
+    }
+
+    fn launched_mode(&self) -> Option<String> {
+        modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()).map(str::to_string)
     }
 
     fn subscribe_info(&self) -> Option<watch::Receiver<DriverInfo>> {

@@ -9,10 +9,14 @@
 //! `cursor-agent --force acp` ("Run Everything"). Hotline offers it as a mode
 //! of its own, Always approve, beside whatever modes the session lists,
 //! starts the agent that way for a teammate in it, and starts the session
-//! again when a live teammate moves into it or out of it. A session that
-//! lists no modes at all is given Ask first beside it, so there is a way
-//! back. The agent still keeps to its deny rules and hooks, and Hotline to
-//! every rule it enforces itself (its file callbacks, its tools' reach).
+//! again when a live teammate moves into it or out of it, and whenever a
+//! teammate started in it picks any other mode, so the process never keeps
+//! the flag while the picker shows something else. A session that lists no
+//! modes at all is given Ask first beside it, so there is a way back. The
+//! agent still keeps to its deny rules, ask rules and hooks, and asks what
+//! it keeps asking on purpose; such a request is a card, as any other. A
+//! CLI whose `requirements.toml` bars always-approve is never started with
+//! it (`grok_settings::bypass_barred`).
 //!
 //! The mode id is the one Cursor's Run Everything had, so a teammate that
 //! was on Cursor in it is in Always approve on Grok Build with nothing moved.
@@ -123,33 +127,70 @@ pub(crate) fn session_meta(
     Some(meta)
 }
 
-/// The mode to show for a session: the one the launch put it in, unless
+/// The mode to show for a session, from what the launch put it in
+/// (`launched`, [`launched_in`]) and what it reported: the launch's, unless
 /// the session itself says it is in a mode that does not act; else what it
-/// reported; else Ask first, when Hotline gave it that.
+/// reported, when that is not a launch mode the process was not started in;
+/// else Ask first, when Hotline gave it that. Every mode a session reports,
+/// as it opens or later, goes through this.
 pub(crate) fn current(
     backend_id: &str,
-    launch: Option<&Launch>,
+    launched: Option<&str>,
     reported: Option<String>,
     listed: &[ConfigChoice],
 ) -> Option<String> {
-    if let Some(launched) = launched_in(backend_id, launch)
+    if let Some(launched) = launched
         && !reported
             .as_deref()
             .is_some_and(|mode| READ_ONLY.contains(&mode))
     {
         return Some(launched.to_string());
     }
-    reported.or_else(|| {
-        (backend_id == GROK_BUILD && listed.iter().any(|mode| mode.id == ASK_FIRST))
-            .then(|| ASK_FIRST.to_string())
-    })
+    reported
+        .filter(|mode| launched.is_some() || !relaunches(backend_id, mode))
+        .or_else(|| {
+            (backend_id == GROK_BUILD && listed.iter().any(|mode| mode.id == ASK_FIRST))
+                .then(|| ASK_FIRST.to_string())
+        })
 }
 
-/// Whether the agent was started to approve everything itself, so a
-/// permission request that still arrives is answered by Hotline rather
-/// than raised as a card ([`super::translate::ask_permission`]).
-pub(crate) fn approves_everything(backend_id: &str, launch: Option<&Launch>) -> bool {
-    launched_in(backend_id, launch).is_some()
+/// The mode a session that failed is started again in: the teammate's own
+/// (`kept`) when the process was launched in a mode, since a teammate in one
+/// chose it; else the mode the session last reported, when the session
+/// listed it and it is not a launch mode; else the teammate's own. A value
+/// the CLI reported is never taken unchecked.
+pub(crate) fn after_failure(
+    backend_id: &str,
+    launched: Option<&str>,
+    kept: Option<String>,
+    reported: Option<&str>,
+    listed: &[ConfigChoice],
+) -> Option<String> {
+    if launched.is_some() {
+        return kept;
+    }
+    reported
+        .filter(|mode| listed.iter().any(|one| one.id == *mode) && !relaunches(backend_id, mode))
+        .map(str::to_string)
+        .or(kept)
+}
+
+/// Whether a live teammate picking `chosen` is started again for it: a move
+/// into or out of a launch mode, or any pick other than the launch's own by
+/// a teammate whose process carries one (`launched`), whatever mode its
+/// session reports meanwhile.
+pub fn relaunch_for(
+    backend_id: &str,
+    launched: Option<&str>,
+    current: Option<&str>,
+    chosen: &str,
+) -> bool {
+    if current == Some(chosen) && launched.is_none_or(|launched| launched == chosen) {
+        return false;
+    }
+    relaunches(backend_id, chosen)
+        || current.is_some_and(|mode| relaunches(backend_id, mode))
+        || launched.is_some_and(|launched| launched != chosen)
 }
 
 #[cfg(test)]
@@ -240,11 +281,9 @@ mod tests {
                 launched_in("grok-build", Some(launched)),
                 Some(RUN_EVERYTHING)
             );
-            assert!(approves_everything("grok-build", Some(launched)));
         }
         assert_eq!(launched_in("grok-build", Some(&grok())), None);
-        assert!(!approves_everything("grok-build", Some(&grok())));
-        assert!(!approves_everything("claude-acp", Some(&forced)));
+        assert_eq!(launched_in("claude-acp", Some(&forced)), None);
         assert!(relaunches("grok-build", RUN_EVERYTHING));
         assert!(relaunches("grok-build", ASK_FIRST));
         assert!(!relaunches("grok-build", "agent"));
@@ -264,28 +303,125 @@ mod tests {
 
     #[test]
     fn the_mode_shown_is_the_launch_s_unless_the_session_is_read_only() {
-        let forced = launch_for("grok-build", Some(RUN_EVERYTHING), grok());
+        let forced = launched_in(
+            "grok-build",
+            Some(&launch_for("grok-build", Some(RUN_EVERYTHING), grok())),
+        );
         let listed = vec![mode(ASK_FIRST), mode(RUN_EVERYTHING)];
         assert_eq!(
-            current("grok-build", Some(&forced), Some("agent".into()), &listed).as_deref(),
+            current("grok-build", forced, Some("agent".into()), &listed).as_deref(),
             Some(RUN_EVERYTHING)
         );
         assert_eq!(
-            current("grok-build", Some(&forced), None, &listed).as_deref(),
+            current("grok-build", forced, None, &listed).as_deref(),
             Some(RUN_EVERYTHING)
         );
         assert_eq!(
-            current("grok-build", Some(&forced), Some("plan".into()), &listed).as_deref(),
+            current("grok-build", forced, Some("plan".into()), &listed).as_deref(),
             Some("plan")
         );
         assert_eq!(
-            current("grok-build", Some(&grok()), None, &listed).as_deref(),
+            current("grok-build", None, None, &listed).as_deref(),
             Some(ASK_FIRST)
         );
         assert_eq!(
-            current("grok-build", Some(&grok()), Some("agent".into()), &listed).as_deref(),
+            current("grok-build", None, Some("agent".into()), &listed).as_deref(),
             Some("agent")
         );
+        // A process not started in Always approve is never shown in it,
+        // whatever its session says.
+        assert_eq!(
+            current("grok-build", None, Some(RUN_EVERYTHING.into()), &listed).as_deref(),
+            Some(ASK_FIRST)
+        );
         assert_eq!(current("claude-acp", None, None, &listed), None);
+    }
+
+    /// Launched in Always approve, the session reports `plan`, the person
+    /// picks `agent`: started again, and the new launch has no flag.
+    #[test]
+    fn a_pick_away_from_the_launch_mode_starts_the_agent_again_without_the_flag() {
+        let launched = Some(RUN_EVERYTHING);
+        assert!(relaunch_for("grok-build", launched, Some("plan"), "agent"));
+        assert!(relaunch_for("grok-build", launched, Some("plan"), "plan"));
+        assert!(relaunch_for(
+            "grok-build",
+            launched,
+            Some(RUN_EVERYTHING),
+            "agent"
+        ));
+        assert!(!relaunch_for(
+            "grok-build",
+            launched,
+            Some(RUN_EVERYTHING),
+            RUN_EVERYTHING
+        ));
+        let again = launch_for("grok-build", Some("agent"), grok());
+        assert_eq!(again.args, ["agent", "stdio"]);
+        assert_eq!(launched_in("grok-build", Some(&again)), None);
+        // Not launched in one: only moves into or out of a launch mode.
+        assert!(!relaunch_for("grok-build", None, Some("plan"), "agent"));
+        assert!(relaunch_for(
+            "grok-build",
+            None,
+            Some("agent"),
+            RUN_EVERYTHING
+        ));
+        assert!(relaunch_for("grok-build", None, Some(ASK_FIRST), "agent"));
+        assert!(!relaunch_for("grok-build", None, Some("agent"), "agent"));
+        assert!(!relaunch_for("claude-acp", None, Some("a"), "b"));
+    }
+
+    /// A failed session starts again in the teammate's own mode, or in one
+    /// its session listed and reported that is not a launch mode; never in
+    /// a value the CLI made up.
+    #[test]
+    fn a_failed_session_starts_again_in_a_mode_that_was_checked() {
+        let listed = vec![mode("agent"), mode("plan"), mode(RUN_EVERYTHING)];
+        let kept = || Some(RUN_EVERYTHING.to_string());
+        assert_eq!(
+            after_failure(
+                "grok-build",
+                Some(RUN_EVERYTHING),
+                kept(),
+                Some("plan"),
+                &listed
+            ),
+            kept()
+        );
+        assert_eq!(
+            after_failure(
+                "grok-build",
+                None,
+                Some("agent".into()),
+                Some("plan"),
+                &listed
+            )
+            .as_deref(),
+            Some("plan")
+        );
+        assert_eq!(
+            after_failure(
+                "grok-build",
+                None,
+                Some("agent".into()),
+                Some("made-up"),
+                &listed
+            )
+            .as_deref(),
+            Some("agent")
+        );
+        assert_eq!(
+            after_failure(
+                "grok-build",
+                None,
+                Some("agent".into()),
+                Some(RUN_EVERYTHING),
+                &listed
+            )
+            .as_deref(),
+            Some("agent")
+        );
+        assert_eq!(after_failure("grok-build", None, None, None, &listed), None);
     }
 }

@@ -19,15 +19,15 @@
 //!
 //! 1. `grok` saying 2.x: the merged CLI, `grok agent stdio`.
 //! 2. `cursor-agent` saying 2.x (a Cursor CLI switched in place): the same.
-//! 3. `cursor-agent` saying anything else: the legacy Cursor CLI,
-//!    `cursor-agent acp`, as the `cursor` backend ran.
-//! 4. `grok` saying 1.x, or nothing readable: the legacy Grok CLI,
-//!    `grok agent stdio`, as the `grok-build` backend ran.
+//! 3. The legacy CLI the teammate already ran on: the legacy Cursor CLI
+//!    (`cursor-agent acp`, as the `cursor` backend ran) for a teammate moved
+//!    over from Cursor, the legacy Grok CLI (`grok agent stdio`, as the
+//!    `grok-build` backend ran) for any other; each on the other when its
+//!    own is not installed. Each legacy CLI has its own sign-in and its own
+//!    approval settings, so a teammate is not moved between them while its
+//!    own is there.
 //!
-//! The legacy Cursor CLI goes before the legacy Grok CLI because 2.0 signs
-//! in with the Cursor side of the shared account (its only sign-in method
-//! is "Sign in with Cursor", seen on 2.0.15) and is what that CLI switches
-//! to. Both legacy rows offer the switch on the Updates screen; nothing is
+//! Both legacy rows offer the switch on the Updates screen; nothing is
 //! switched without a press.
 //!
 //! `grok agent stdio` is the launch 2.x and 1.x both document and both
@@ -148,11 +148,12 @@ impl Install {
     }
 }
 
-/// Which program runs Grok Build, given where commands are and what each
-/// says its version is.
+/// Which program runs Grok Build, given where commands are, what each says
+/// its version is, and whether the teammate came over from Cursor.
 pub(crate) fn resolve(
     which: &dyn Fn(&str) -> Option<PathBuf>,
     version: &dyn Fn(&Path) -> Option<String>,
+    from_cursor: bool,
 ) -> Install {
     let said = |path: &Path| version(path).map_or(Generation::Unknown, |said| generation(&said));
     let grok = which(GROK);
@@ -164,22 +165,103 @@ pub(crate) fn resolve(
             command: GROK,
         };
     }
-    if let Some(path) = which(CURSOR_AGENT) {
-        return if said(&path) == Generation::Unified {
-            Install::Unified {
-                path,
-                command: CURSOR_AGENT,
-            }
-        } else {
-            Install::LegacyCursor { path }
+    let cursor = which(CURSOR_AGENT);
+    if let Some(path) = &cursor
+        && said(path) == Generation::Unified
+    {
+        return Install::Unified {
+            path: path.clone(),
+            command: CURSOR_AGENT,
         };
     }
-    grok.map_or(Install::Missing, |path| Install::LegacyGrok { path })
+    match (grok, cursor) {
+        (Some(_), Some(path)) if from_cursor => Install::LegacyCursor { path },
+        (Some(path), _) => Install::LegacyGrok { path },
+        (None, Some(path)) => Install::LegacyCursor { path },
+        (None, None) => Install::Missing,
+    }
 }
 
-/// [`resolve`] on this machine's PATH.
+/// [`resolve`] on this machine's PATH, for the agent's row: the legacy Grok
+/// CLI before the legacy Cursor CLI.
 pub(crate) fn here() -> Install {
-    resolve(&super::registry::which, &version_of)
+    resolve(&super::registry::which, &version_of, false)
+}
+
+/// [`resolve`] on this machine's PATH, for one teammate.
+pub(crate) fn for_teammate(root: &Path, persona_id: &str) -> Install {
+    resolve(
+        &super::registry::which,
+        &version_of,
+        from_cursor(root, persona_id),
+    )
+}
+
+/// The launch the agent's row gives, made the teammate's: the program
+/// [`for_teammate`] picks, with its arguments.
+pub(crate) fn launch_for_teammate(
+    root: &Path,
+    persona_id: &str,
+    mut launch: super::registry::Launch,
+) -> super::registry::Launch {
+    let install = for_teammate(root, persona_id);
+    if let Some(path) = install.path() {
+        launch.command = path.to_string_lossy().into_owned();
+        launch.args = install
+            .args()
+            .iter()
+            .map(|arg| (*arg).to_string())
+            .collect();
+    }
+    launch
+}
+
+// -- what the desk keeps of a teammate ---------------------------------------
+
+fn mark(root: &Path, fact: &str, persona_id: &str) -> PathBuf {
+    hotline_support::paths::grok_build_mark(root, fact, persona_id)
+}
+
+/// Whether the teammate was moved over from Cursor (`hotline-store`'s
+/// `migrate_grok_build` marks it).
+pub(crate) fn from_cursor(root: &Path, persona_id: &str) -> bool {
+    mark(root, "from-cursor", persona_id).exists()
+}
+
+/// Whether the teammate's first Grok Build session after its move from
+/// Cursor is this one, taking the mark so it is so once. Removing a file is
+/// done by one caller only, so two starts cannot both take it.
+pub(crate) fn take_untold_move(root: &Path, persona_id: &str) -> bool {
+    std::fs::remove_file(mark(root, "untold-move", persona_id)).is_ok()
+}
+
+/// Whether the teammate has not been told yet that its CLI approves
+/// everything by itself, marking it told. The mark is made with
+/// `create_new`, which one caller wins, so two starts say it once. A mark
+/// that cannot be made says it again next time rather than never.
+pub(crate) fn tell_once(root: &Path, persona_id: &str) -> bool {
+    let mark = mark(root, "told-approves", persona_id);
+    if let Some(folder) = mark.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&mark)
+    {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(error) => {
+            eprintln!("[acp] {} could not be written: {error}", mark.display());
+            true
+        }
+    }
+}
+
+/// Forgets that the teammate was told, so the next time its CLI approves
+/// everything by itself it is told again.
+pub(crate) fn forget_told(root: &Path, persona_id: &str) {
+    let _ = std::fs::remove_file(mark(root, "told-approves", persona_id));
 }
 
 /// How long `--version` may take. Both CLIs answer in well under a second.
@@ -213,34 +295,57 @@ pub(crate) fn version_of(path: &Path) -> Option<String> {
     said
 }
 
-/// Runs `path --version` with nothing on stdin, bounded; the child is ended
-/// if it outlives the bound.
+/// The most `--version` may print that is read.
+const VERSION_LIMIT: u64 = 4096;
+
+/// Runs `path --version` with nothing on stdin, in a process group of its
+/// own, reading at most [`VERSION_LIMIT`] bytes of what it prints. A child
+/// still running after [`VERSION_BOUND`] is killed with its group, and is
+/// always reaped. Synchronous, since the agent's row is listed outside any
+/// runtime.
 fn run_version(path: &Path) -> Option<String> {
-    let mut child = hotline_support::process::std_command(path)
+    use std::io::Read;
+    let mut command = hotline_support::process::std_command(path);
+    command
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    // Read on a thread of its own, so a child that prints and never ends
+    // does not hold the read past the bound; its pipe closes when its group
+    // is killed.
+    let reader = std::thread::spawn(move || {
+        let mut said = Vec::new();
+        let _ = stdout.take(VERSION_LIMIT).read_to_end(&mut said);
+        said
+    });
     let started = Instant::now();
-    loop {
+    let exited = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => break true,
             Ok(None) if started.elapsed() < VERSION_BOUND => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+            _ => break false,
         }
+    };
+    if !exited {
+        #[cfg(unix)]
+        // Safety: the group is the one this child was spawned into, and the
+        // child has not been reaped, so the id is still its.
+        unsafe {
+            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
     }
-    let mut said = String::new();
-    use std::io::Read;
-    child.stdout.take()?.read_to_string(&mut said).ok()?;
-    let said = said.trim().to_string();
+    let said = reader.join().ok()?;
+    let said = String::from_utf8_lossy(&said).trim().to_string();
     (!said.is_empty()).then_some(said)
 }
 
@@ -255,8 +360,9 @@ pub(crate) fn switch_for(command: &str, said: &str) -> Option<Vec<String>> {
     Some(words.iter().map(|word| (*word).to_string()).collect())
 }
 
-/// The version a switch brings, as the Updates row says it.
-pub(crate) const SWITCH_TO: &str = "2.0";
+/// What a switch brings, as the Updates row names it: another program, with
+/// its own sign-in, not a newer version of the one there.
+pub(crate) const SWITCH_TO: &str = "Grok Build 2.0";
 
 #[cfg(test)]
 mod tests {
@@ -308,6 +414,7 @@ mod tests {
         let both = resolve(
             &found(&["grok", "cursor-agent"]),
             &saying(Some(UNIFIED), Some(LEGACY_CURSOR)),
+            true,
         );
         assert_eq!(
             both,
@@ -321,6 +428,7 @@ mod tests {
         let switched = resolve(
             &found(&["grok", "cursor-agent"]),
             &saying(Some(LEGACY_GROK), Some(UNIFIED)),
+            false,
         );
         assert_eq!(
             switched,
@@ -333,47 +441,116 @@ mod tests {
     }
 
     #[test]
-    fn only_the_legacy_cursor_cli_runs_as_cursor_ran() {
-        let cursor = resolve(
-            &found(&["cursor-agent"]),
-            &saying(None, Some(LEGACY_CURSOR)),
-        );
-        assert_eq!(
-            cursor,
-            Install::LegacyCursor {
-                path: "/bin/cursor-agent".into()
-            }
-        );
-        assert_eq!(cursor.command(), "cursor-agent");
-        assert_eq!(cursor.args(), ["acp"]);
-        // Beside a legacy Grok CLI too: 2.0 is the Cursor side's next step.
-        let both_legacy = resolve(
-            &found(&["grok", "cursor-agent"]),
-            &saying(Some(LEGACY_GROK), Some(LEGACY_CURSOR)),
-        );
-        assert_eq!(both_legacy.command(), "cursor-agent");
+    fn only_the_legacy_cursor_cli_runs_as_cursor_ran_for_anyone() {
+        for from_cursor in [true, false] {
+            let cursor = resolve(
+                &found(&["cursor-agent"]),
+                &saying(None, Some(LEGACY_CURSOR)),
+                from_cursor,
+            );
+            assert_eq!(
+                cursor,
+                Install::LegacyCursor {
+                    path: "/bin/cursor-agent".into()
+                }
+            );
+            assert_eq!(cursor.command(), "cursor-agent");
+            assert_eq!(cursor.args(), ["acp"]);
+        }
     }
 
     #[test]
-    fn only_the_legacy_grok_cli_runs_as_grok_build_ran() {
-        let grok = resolve(&found(&["grok"]), &saying(Some(LEGACY_GROK), None));
-        assert_eq!(
-            grok,
-            Install::LegacyGrok {
-                path: "/bin/grok".into()
-            }
-        );
-        assert_eq!(grok.args(), ["agent", "stdio"]);
+    fn only_the_legacy_grok_cli_runs_as_grok_build_ran_for_anyone() {
+        for from_cursor in [true, false] {
+            let grok = resolve(
+                &found(&["grok"]),
+                &saying(Some(LEGACY_GROK), None),
+                from_cursor,
+            );
+            assert_eq!(
+                grok,
+                Install::LegacyGrok {
+                    path: "/bin/grok".into()
+                }
+            );
+            assert_eq!(grok.args(), ["agent", "stdio"]);
+        }
         // A `grok` whose version cannot be read still runs as it did.
         assert_eq!(
-            resolve(&found(&["grok"]), &saying(None, None)).command(),
+            resolve(&found(&["grok"]), &saying(None, None), false).command(),
             "grok"
         );
     }
 
+    /// With both legacy CLIs installed, each teammate stays on the one it
+    /// ran on: its sign-in and its approval settings are that CLI's.
+    #[test]
+    fn with_both_legacy_clis_each_teammate_keeps_its_own() {
+        let both = |from_cursor| {
+            resolve(
+                &found(&["grok", "cursor-agent"]),
+                &saying(Some(LEGACY_GROK), Some(LEGACY_CURSOR)),
+                from_cursor,
+            )
+        };
+        assert_eq!(
+            both(true),
+            Install::LegacyCursor {
+                path: "/bin/cursor-agent".into()
+            }
+        );
+        assert_eq!(
+            both(false),
+            Install::LegacyGrok {
+                path: "/bin/grok".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_teammate_moved_from_cursor_is_known_by_its_mark_and_told_once() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "desk-b/7f1c";
+        assert!(!from_cursor(root.path(), id));
+        let moved = hotline_support::paths::grok_build_mark(root.path(), "from-cursor", id);
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::write(&moved, b"").unwrap();
+        assert!(from_cursor(root.path(), id));
+        assert!(!from_cursor(root.path(), "other"));
+        // The untold move is taken once.
+        assert!(!take_untold_move(root.path(), id));
+        let untold = hotline_support::paths::grok_build_mark(root.path(), "untold-move", id);
+        std::fs::create_dir_all(untold.parent().unwrap()).unwrap();
+        std::fs::write(&untold, b"").unwrap();
+        assert!(take_untold_move(root.path(), id));
+        assert!(!take_untold_move(root.path(), id));
+        // Told once; forgotten, told again.
+        assert!(tell_once(root.path(), id));
+        assert!(!tell_once(root.path(), id));
+        forget_told(root.path(), id);
+        assert!(tell_once(root.path(), id));
+    }
+
+    /// Two starts of one teammate at once: one of them tells.
+    #[test]
+    fn two_starts_at_once_tell_once() {
+        let root = tempfile::tempdir().unwrap();
+        let root = std::sync::Arc::new(root.path().to_path_buf());
+        let told: usize = (0..8)
+            .map(|_| {
+                let root = root.clone();
+                std::thread::spawn(move || tell_once(&root, "ada"))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|start| usize::from(start.join().unwrap()))
+            .sum();
+        assert_eq!(told, 1);
+    }
+
     #[test]
     fn neither_is_missing_and_names_grok() {
-        let missing = resolve(&found(&[]), &saying(None, None));
+        let missing = resolve(&found(&[]), &saying(None, None), true);
         assert_eq!(missing, Install::Missing);
         assert_eq!(missing.command(), "grok");
         assert_eq!(missing.path(), None);
@@ -435,6 +612,19 @@ mod tests {
         std::fs::set_permissions(&quiet, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(version_of(&quiet), None);
         assert_eq!(version_of(&folder.join("absent")), None);
+
+        // One that prints and never ends, with a child of its own holding
+        // the pipe: killed with its group at the bound, read no further.
+        let hung = folder.join("hung");
+        std::fs::write(
+            &hung,
+            "#!/bin/sh\necho 'grok 9.9.9'\nsleep 60 &\nsleep 60\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        assert_eq!(run_version(&hung), None);
+        assert!(started.elapsed() < Duration::from_secs(15));
         let _ = std::fs::remove_dir_all(folder);
     }
 }

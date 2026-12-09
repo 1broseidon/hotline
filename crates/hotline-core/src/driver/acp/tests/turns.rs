@@ -450,13 +450,12 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
     );
 }
 
-/// A Grok Build teammate in Always approve was started to approve every
-/// tool call itself; a request that still comes is answered by Hotline with
-/// its one-time allow, and no card is raised. Out of it, the same request is
-/// a card.
+/// A Grok Build teammate started in Always approve: a permission request
+/// that still comes is what Grok keeps asking on purpose, so it is a card,
+/// as for any teammate, answered by the person; nothing answers it for them.
 #[tokio::test(flavor = "multi_thread")]
-async fn always_approve_answers_a_request_that_still_comes_with_allow_once() {
-    for approves in [true, false] {
+async fn a_request_that_still_comes_in_always_approve_is_a_card() {
+    for launched in [true, false] {
         let root = scratch("always-approve");
         let heard = Heard::default();
         let agent = scripted_agent(heard.clone(), false);
@@ -472,8 +471,8 @@ async fn always_approve_answers_a_request_that_still_comes_with_allow_once() {
         driver.handshake(&ada, client_transport()).await.unwrap();
         driver
             .live
-            .approves_everything
-            .store(approves, Ordering::SeqCst);
+            .launched_always_approve
+            .store(launched, Ordering::SeqCst);
         let mut updates = driver
             .prompt(
                 "check the harbour".to_string(),
@@ -481,17 +480,14 @@ async fn always_approve_answers_a_request_that_still_comes_with_allow_once() {
                 Reach::Workspace,
             )
             .await;
-        let mut carded = None;
+        let mut carded = 0;
         loop {
             match next(&mut updates).await {
                 Update::Permission { request_id, .. } => {
-                    carded = Some(request_id.clone());
+                    carded += 1;
                     assert!(driver.answer_permission(&request_id, "once"));
                 }
-                Update::ToolResult { ok, output, .. } => {
-                    assert!(ok, "the call was allowed");
-                    assert_eq!(output, "all clear");
-                }
+                Update::ToolResult { ok, .. } => assert!(ok, "the person allowed it"),
                 Update::Turn { stop_reason, .. } => {
                     assert_eq!(stop_reason, "end_turn");
                     break;
@@ -500,11 +496,42 @@ async fn always_approve_answers_a_request_that_still_comes_with_allow_once() {
             }
         }
         assert_eq!(
-            carded.is_none(),
-            approves,
-            "a card only outside Always approve"
+            carded, 1,
+            "a card whether or not launched in Always approve"
         );
     }
+}
+
+/// What is logged of a request in Always approve is its shape: never its
+/// title or input, which can carry a command line and a secret in it.
+#[test]
+fn a_request_in_always_approve_is_logged_by_its_shape_only() {
+    let live = Live::default();
+    let request = RequestPermissionRequest::new(
+        SessionId::new("s"),
+        ToolCallUpdate::new(
+            ToolCallId::new("c1"),
+            ToolCallUpdateFields::new()
+                .kind(ToolKind::Execute)
+                .title("curl -H 'Authorization: Bearer sk-secret' https://x")
+                .raw_input(serde_json::json!({"command": "echo sk-secret"})),
+        ),
+        vec![
+            acp::PermissionOption::new("once", "Allow once", PermissionOptionKind::AllowOnce),
+            acp::PermissionOption::new("never", "Deny", PermissionOptionKind::RejectOnce),
+        ],
+    );
+    let shape = super::translate::request_shape(&live, &request);
+    assert!(
+        !shape.contains("sk-secret") && !shape.contains("curl"),
+        "{shape}"
+    );
+    assert!(shape.contains("tool kind execute"), "{shape}");
+    assert!(
+        shape.contains("2 options [allow_once, reject_once]"),
+        "{shape}"
+    );
+    assert!(shape.contains("title 51 characters"), "{shape}");
 }
 
 #[tokio::test]

@@ -113,6 +113,8 @@ struct Quiet {
     session_efforts: Mutex<HashMap<String, crate::contract::SessionConfig>>,
     /// Each `set_model` and `set_config` a live session was sent, in order.
     calls: Mutex<Vec<String>>,
+    /// The mode each live session's process was started in, by teammate.
+    launched: Mutex<HashMap<String, String>>,
 }
 
 impl Quiet {
@@ -134,6 +136,7 @@ impl Quiet {
             offers: Mutex::default(),
             session_efforts: Mutex::default(),
             calls: Mutex::default(),
+            launched: Mutex::default(),
         }
     }
 
@@ -167,6 +170,17 @@ impl Quiet {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(info.persona_id.clone(), info.clone());
         let _ = self.infos.send(info);
+    }
+
+    fn launch_in(&self, persona_id: &str, mode: Option<&str>) {
+        let mut launched = self
+            .launched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match mode {
+            Some(mode) => launched.insert(persona_id.to_string(), mode.to_string()),
+            None => launched.remove(persona_id),
+        };
     }
 
     fn reattached(&self) -> Vec<String> {
@@ -818,6 +832,14 @@ impl RoomHandle for Quiet {
 
     fn answer_quiet_pause(&self, _persona_id: &str, _keep_going: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        self.launched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(persona_id)
+            .cloned()
     }
 
     fn info(&self, persona_id: &str) -> SessionInfo {

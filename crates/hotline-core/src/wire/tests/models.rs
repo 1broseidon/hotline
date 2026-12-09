@@ -1444,6 +1444,61 @@ async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again(
     assert_eq!(kept.mode_id.as_deref(), Some("plan"));
 }
 
+/// Started in Always approve, a Grok Build session can report another mode
+/// (`plan`) while its process keeps the flag. A pick of any mode but Always
+/// approve then starts it again, kept in that mode, so the new process has
+/// no flag.
+#[tokio::test]
+async fn a_grok_build_teammate_started_in_always_approve_picking_agent_is_started_again() {
+    use crate::driver::acp::modes::RUN_EVERYTHING;
+    let mode = |id: &str| ConfigChoice {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: None,
+        group: None,
+        account: None,
+        efforts: None,
+        default_effort: None,
+        fast: None,
+        speeds: None,
+    };
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("grok-plan-to-agent", quiet.clone());
+    let mut socket = desk(port).await;
+    let bob = create_on(&mut socket, 1, "Bob", "grok-build").await;
+    let bob = bob["id"].as_str().unwrap();
+    let mut live = idle(bob);
+    live.state = SessionState::Ready;
+    live.session_id = Some("s-1".to_string());
+    live.modes = vec![mode("agent"), mode("plan"), mode(RUN_EVERYTHING)];
+    // The CLI went into plan by itself; the process still has the flag.
+    live.current_mode_id = Some("plan".to_string());
+    quiet.set_info(live);
+    quiet.launch_in(bob, Some(RUN_EVERYTHING));
+
+    command(
+        &mut socket,
+        2,
+        "session.set_mode",
+        json!({ "personaId": bob, "modeId": "agent" }),
+    )
+    .await;
+    assert_eq!(quiet.reattached(), [bob.to_string()]);
+    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(kept.mode_id.as_deref(), Some("agent"));
+    // The restart's launch for that mode carries no flag.
+    let launch = crate::driver::acp::modes::launch_for(
+        "grok-build",
+        kept.mode_id.as_deref(),
+        crate::driver::acp::registry::Launch {
+            command: "/bin/grok".into(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        },
+    );
+    assert_eq!(launch.args, ["agent", "stdio"]);
+}
+
 /// Muse's effort is a launch setting, not one of its session's: at rest a
 /// level is kept for its next start, live a change keeps it and starts the
 /// session again, never set on the session; a level outside Muse's tiers is

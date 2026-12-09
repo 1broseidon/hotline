@@ -100,6 +100,16 @@ test("a refused update says why and keeps the row", async () => {
 	expect(buttonIn(row("Claude Code"), "Update")).toBeDefined();
 });
 
+test("a legacy CLI is offered a switch to another program, not an update", async () => {
+	const grok: HarnessUpdate = { backendId: "grok-build", name: "Grok Build", state: "available", version: "1.0.106", canUpdate: true, switchTo: "Grok Build 2.0" };
+	listed = { harnesses: [grok], checkedAt: 1_793_000_000_000 };
+	await mount();
+	expect(buttonIn(row("Grok Build"), "Switch")).toBeDefined();
+	expect(buttonIn(row("Grok Build"), "Update")).toBeUndefined();
+	expect(row("Grok Build").textContent).not.toContain("→");
+	expect(harnessValue(grok)).toBe("Switch to Grok Build 2.0");
+});
+
 test("a harness behind with no way to update it here says it is updated outside Hotline, with no Update", async () => {
 	listed = { harnesses: [claude, { ...codex, state: "available", version: "0.172.0", latest: "0.174.0", canUpdate: false }], checkedAt: 1 };
 	await mount();

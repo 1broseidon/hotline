@@ -386,6 +386,10 @@ pub(crate) struct Part {
     pub behind: bool,
     /// What brings it up to date, when Hotline can.
     pub step: Option<Step>,
+    /// What its step switches it to, when that is another program with its
+    /// own sign-in rather than a newer version of this one: a legacy Grok
+    /// or Cursor CLI's switch to Grok Build 2.0.
+    pub switch_to: Option<String>,
 }
 
 impl Part {
@@ -578,6 +582,7 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         latest: None,
         behind: false,
         step: None,
+        switch_to: None,
     };
     let Some(found) = world
         .which(command)
@@ -599,13 +604,15 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         .await
         .ok();
     part.installed = said.as_deref().and_then(version_in);
-    // A legacy Grok or Cursor CLI: its update is the switch to Grok Build
-    // 2.0, by its own updater, offered and never run unasked.
+    // A legacy Grok or Cursor CLI: what it is offered is the switch to Grok
+    // Build 2.0, another program with its own sign-in, by its own updater,
+    // offered as a switch and never run unasked. It has no newer version of
+    // its own to name.
     if let Some(switch) = said
         .as_deref()
         .and_then(|said| super::grok_build::switch_for(command, said))
     {
-        part.latest = Some(super::grok_build::SWITCH_TO.to_string());
+        part.switch_to = Some(super::grok_build::SWITCH_TO.to_string());
         part.behind = true;
         part.step = Some(Step::Run {
             program: found,
@@ -748,6 +755,7 @@ pub(crate) fn package_part(world: &dyn World, root: &Path, package: &Package) ->
             program: npm,
             args: vec!["cache".into(), "add".into(), package.spec.clone()],
         }),
+        switch_to: None,
     }
 }
 
@@ -769,6 +777,7 @@ pub(crate) fn release_part(world: &dyn World, release: &Release) -> Part {
         latest: None,
         behind,
         step: behind.then_some(Step::FetchRelease),
+        switch_to: None,
     }
 }
 
@@ -798,6 +807,8 @@ pub(crate) struct Folded {
     pub version: Option<String>,
     pub latest: Option<String>,
     pub can_update: bool,
+    /// What Update switches the harness to, when it is a switch.
+    pub switch_to: Option<String>,
 }
 
 pub(crate) fn fold(parts: &[Part]) -> Folded {
@@ -831,11 +842,16 @@ pub(crate) fn fold(parts: &[Part]) -> Folded {
             .any(|part| !part.known() && part.step.is_some()),
         _ => false,
     };
+    let switch_to = parts
+        .iter()
+        .find(|part| part.behind && part.switch_to.is_some())
+        .and_then(|part| part.switch_to.clone());
     Folded {
         state,
         version,
         latest,
         can_update,
+        switch_to,
     }
 }
 
@@ -1158,6 +1174,7 @@ fn row(harness: &Harness, entry: &Entry) -> HarnessUpdate {
         latest: folded.latest,
         can_update,
         detail,
+        switch_to: folded.switch_to,
     }
 }
 

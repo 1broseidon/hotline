@@ -345,9 +345,9 @@ impl Room {
                 },
             );
         }
-        // A teammate moved from Cursor whose model or effort Grok Build does
-        // not offer runs on the agent's own: said once, quietly.
-        if let Some(text) = acp::moved_note(self.log.root(), &persona, &info) {
+        // A teammate moved from Cursor says where it is now, and what of
+        // its model and effort Grok Build did not take: once, quietly.
+        for text in acp::moved_notes(self.log.root(), &persona, &info) {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {

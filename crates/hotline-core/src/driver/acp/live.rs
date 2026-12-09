@@ -79,10 +79,11 @@ pub(super) struct Live {
     pub(super) record: Mutex<Option<PathBuf>>,
     /// The backend this connection runs, for the compaction it signals.
     pub(super) backend_id: String,
-    /// Whether the agent was started to approve every tool call itself
-    /// (Grok Build in Always approve): a permission request that still comes
-    /// is answered here, not raised as a card (`translate::ask_permission`).
-    pub(super) approves_everything: AtomicBool,
+    /// Whether the agent's process was started in Always approve (Grok
+    /// Build's flag): the mode it reports goes through `modes::current`
+    /// with it, and a permission request that still comes is logged by its
+    /// shape (`translate::ask_permission`) and raised as a card all the same.
+    pub(super) launched_always_approve: AtomicBool,
     /// The conversation's own compactions (see `compaction`).
     pub(super) compaction: Mutex<super::compaction::Compactions>,
     /// Told when a compaction ends, for whatever waits to be steered in.

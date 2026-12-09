@@ -711,6 +711,10 @@ impl RoomHandle for Desk {
         self.room.info(persona_id)
     }
 
+    fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        self.room.launched_mode(persona_id)
+    }
+
     fn subscribe_info(&self) -> broadcast::Receiver<SessionInfo> {
         self.room.subscribe_info()
     }

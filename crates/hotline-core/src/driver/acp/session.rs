@@ -575,7 +575,7 @@ impl ChildAgent {
         // reopened in a mode that does not act says that one.
         disposition.current_mode_id = super::modes::current(
             &self.backend_id,
-            lock(&self.launch).as_ref(),
+            super::modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()),
             disposition.current_mode_id.take(),
             &disposition.modes,
         );

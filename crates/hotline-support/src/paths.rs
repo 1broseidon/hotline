@@ -142,18 +142,20 @@ pub fn acp_started_path(root: &Path) -> PathBuf {
     root.join("cache").join("acp-started.json")
 }
 
-/// The teammates already told that their agent approves everything by its
-/// own settings, so it is said once and not at every start. Deleting it
-/// says it once more.
-pub fn approval_notices_path(root: &Path) -> PathBuf {
-    root.join("approval-notices.json")
-}
-
-/// The teammates moved from Cursor to Grok Build whose first Grok Build
-/// session has not opened yet: a JSON array of persona ids, written by the
-/// room file's migration and taken from at each one's first start.
-pub fn grok_build_moved_path(root: &Path) -> PathBuf {
-    root.join("grok-build-moved.json")
+/// What the desk keeps of one teammate about Grok Build, one empty file per
+/// teammate and fact, so each is set and taken with one create or one
+/// remove, which two starts racing cannot both win: `told-approves` (told
+/// once that its CLI approves everything by its own settings), `from-cursor`
+/// (moved over from Cursor, which picks the legacy Cursor CLI over the
+/// legacy Grok CLI for it) and `untold-move` (moved over, its first Grok
+/// Build session not yet opened). The file is named by the teammate's id in
+/// hex, since a linked desk's ids hold a `/`.
+pub fn grok_build_mark(root: &Path, fact: &str, persona_id: &str) -> PathBuf {
+    let name: String = persona_id
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    root.join("grok-build").join(fact).join(name)
 }
 
 /// The models each ACP agent last reported on this machine, and when, so the

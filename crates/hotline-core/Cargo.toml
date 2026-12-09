@@ -61,6 +61,10 @@ chrono.workspace = true
 iana-time-zone = "0.1"
 rusqlite.workspace = true
 regex = "1"
+# Grok Build's own settings files (`config.toml`, `managed_config.toml`,
+# `requirements.toml`), read for whether the CLI approves everything by
+# itself or is barred from it. Parse only; nothing is written.
+toml = { version = "1.1.4", default-features = false, features = ["std", "parse", "serde"] }
 futures-util = "0.3.34"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # Nothing in Hotline installs a `log` logger, and nothing below `info` may

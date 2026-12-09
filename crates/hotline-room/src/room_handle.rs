@@ -309,6 +309,14 @@ pub trait RoomHandle: Send + Sync + 'static {
     /// What this teammate's session is doing, idle when it has none.
     fn info(&self, persona_id: &str) -> SessionInfo;
 
+    /// The mode this teammate's running process was started in, when its
+    /// agent has modes that are launches (Grok Build's Always approve), so a
+    /// pick of any other mode starts it again: the session's reported mode
+    /// can differ from it. `None` with no session, or none launched so.
+    fn launched_mode(&self, _persona_id: &str) -> Option<String> {
+        None
+    }
+
     /// Every session's info as it changes, for the roster view.
     fn subscribe_info(&self) -> broadcast::Receiver<SessionInfo>;
 

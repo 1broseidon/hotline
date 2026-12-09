@@ -863,16 +863,20 @@ impl Log {
                     if before.ends_with('\n') {
                         after.push('\n');
                     }
-                    // Who moved, for the one line each says at its first
-                    // Grok Build session when its model or effort did not
-                    // come along. Written before the room file, so a crash
-                    // between the two leaves a list and an unmoved file,
-                    // which the next open moves again.
-                    if !moved.is_empty() {
-                        hotline_support::credentials::atomic_write(
-                            &hotline_support::paths::grok_build_moved_path(&self.root),
-                            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
-                        )?;
+                    // Who moved: for the legacy CLI each runs on, and the
+                    // line each says at its first Grok Build session. Marked
+                    // before the room file is written, so a crash between
+                    // the two leaves marks and an unmoved file, which the
+                    // next open moves again.
+                    for id in &moved {
+                        for fact in ["from-cursor", "untold-move"] {
+                            let mark =
+                                hotline_support::paths::grok_build_mark(&self.root, fact, id);
+                            if let Some(folder) = mark.parent() {
+                                fs::create_dir_all(folder)?;
+                            }
+                            fs::write(&mark, b"")?;
+                        }
                     }
                     hotline_support::credentials::atomic_write(&file, after.as_bytes())?;
                 }
@@ -1829,12 +1833,17 @@ mod tests {
             "history is not rewritten"
         );
         assert_eq!(log.load(&StreamId::Room)[0]["backendId"], "grok-build");
-        // Who moved, for the one line at each one's first Grok Build session.
-        let moved: Vec<String> = serde_json::from_slice(
-            &fs::read(hotline_support::paths::grok_build_moved_path(&root)).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(moved, ["cy"]);
+        // Who moved, for the CLI it runs on and the one line at its first
+        // Grok Build session; the torn line's teammate is not read.
+        for fact in ["from-cursor", "untold-move"] {
+            let marked =
+                |id: &str| hotline_support::paths::grok_build_mark(&root, fact, id).exists();
+            assert!(marked("cy"), "{fact}");
+            assert!(
+                !marked("gro") && !marked("ada") && !marked("torn"),
+                "{fact}"
+            );
+        }
 
         // Once: a record that says `cursor` later is not the migrator's.
         fs::write(
@@ -1882,8 +1891,8 @@ mod tests {
                 .contains("backend-id-grok-build")
         );
         assert!(!room.exists());
-        assert!(!hotline_support::paths::grok_build_moved_path(other.root()).exists());
-        assert!(!hotline_support::paths::grok_build_moved_path(&root).exists());
+        assert!(!other.root().join("grok-build").exists());
+        assert!(!root.join("grok-build").exists());
     }
 
     /// A room moved over from Toad 0.13: its records say `toad`, and 0.14.0's

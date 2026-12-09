@@ -163,6 +163,7 @@ fn part(kind: Kind, installed: Option<&str>, latest: Option<&str>, step: bool) -
             program: "/bin/x".into(),
             args: vec![],
         }),
+        switch_to: None,
     }
 }
 
@@ -350,7 +351,9 @@ async fn a_legacy_grok_or_cursor_cli_is_offered_grok_build_2() {
         );
     let part = cli_part(&world, "grok").await;
     assert_eq!(part.installed.as_deref(), Some("1.0.106"));
-    assert_eq!(part.latest.as_deref(), Some("2.0"));
+    // Another program, not a newer version of this one.
+    assert_eq!(part.latest, None);
+    assert_eq!(part.switch_to.as_deref(), Some("Grok Build 2.0"));
     assert!(part.behind);
     assert_eq!(
         part.step,
@@ -371,7 +374,7 @@ async fn a_legacy_grok_or_cursor_cli_is_offered_grok_build_2() {
             Ok("2026.12.01-2cce722"),
         );
     let part = cli_part(&world, "cursor-agent").await;
-    assert_eq!(part.latest.as_deref(), Some("2.0"));
+    assert_eq!(part.switch_to.as_deref(), Some("Grok Build 2.0"));
     assert_eq!(
         part.step,
         Some(Step::Run {
@@ -381,7 +384,8 @@ async fn a_legacy_grok_or_cursor_cli_is_offered_grok_build_2() {
     );
     let folded = fold(&[part]);
     assert_eq!(folded.state, HarnessUpdateState::Available);
-    assert_eq!(folded.latest.as_deref(), Some("2.0"));
+    assert_eq!(folded.latest, None);
+    assert_eq!(folded.switch_to.as_deref(), Some("Grok Build 2.0"));
     assert!(folded.can_update);
 
     let world = Scripted::new()
@@ -393,6 +397,7 @@ async fn a_legacy_grok_or_cursor_cli_is_offered_grok_build_2() {
     let part = cli_part(&world, "grok").await;
     assert_eq!(part.installed.as_deref(), Some("2.0.15"));
     assert!(!part.behind);
+    assert_eq!(part.switch_to, None);
     assert_eq!(
         part.step,
         Some(Step::Run {
@@ -426,7 +431,11 @@ async fn the_switch_to_grok_build_2_runs_on_update_and_says_so() {
     let checked = updates.check_seeded(root.path(), 1).await;
     assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
     assert_eq!(checked.harnesses[0].version.as_deref(), Some("1.0.106"));
-    assert_eq!(checked.harnesses[0].latest.as_deref(), Some("2.0"));
+    assert_eq!(checked.harnesses[0].latest, None);
+    assert_eq!(
+        checked.harnesses[0].switch_to.as_deref(),
+        Some("Grok Build 2.0")
+    );
     let done = updates.update(root.path(), "grok-build").await.unwrap();
     assert!(
         world
@@ -435,6 +444,7 @@ async fn the_switch_to_grok_build_2_runs_on_update_and_says_so() {
     );
     assert_eq!(done.state, HarnessUpdateState::Updated);
     assert_eq!(done.version.as_deref(), Some("2.0.15"));
+    assert_eq!(done.switch_to, None);
 }
 
 /// Windows' own package manager: a CLI under winget's packages is checked

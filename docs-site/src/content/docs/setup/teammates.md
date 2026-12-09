@@ -12,7 +12,7 @@ Hotline's own agent, running inside Hotline on an AI service you
 to the teammate's folders, Hotline's own tools (asking you for help,
 messaging a colleague, scheduling itself, searching the web, drawing), any
 MCP servers you grant, and helpers it can send off. Pick its model and
-reasoning effort on the **Model** page of the conversation's menu.
+reasoning effort from the **Agent** row of the conversation's menu.
 
 ## A coding tool you already have
 
@@ -45,8 +45,7 @@ Claude Code signs in with its own account, through Claude Code itself.
 Hotline runs the `claude` CLI you installed and never asks for or holds your
 Claude login.
 
-The **Model** row of the conversation's menu shows the model and effort the
-tool advertises. On the teammate's **Settings** page, **Permissions** says
+The agent's page shows the model and effort the tool advertises. On the teammate's **Settings** page, **Permissions** says
 **Managed by** the tool and
 offers the modes it advertises; Hotline passes them on rather than inventing
 its own. File reads and writes the tool asks Hotline to do stay inside the
@@ -59,6 +58,19 @@ turn.
 
 **Settings → General → New teammates → Thinks with** sets which driver a
 new teammate gets, and **Model** which model, when that is Hotline Agent.
+
+## Switching agents
+
+The **Agent** row at the foot of the conversation's menu names the agent a
+teammate runs on and its model, and opens that agent's page: its effort,
+fast mode where the model has one, its models, and the plan it reports.
+Back from there is the list of agents: Hotline Agent, Claude Code, Codex,
+Google Antigravity and Grok Build, those ready first, then those that need
+setting up, each with the one key that does it (**Sign in**, **Set up**, or
+**Connect** for Hotline Agent without an account). Press a ready agent to
+move the teammate there; a teammate in the middle of a turn finishes it
+first. Every other agent the registry lists is under **Other agents**: they
+are less tested and may break.
 
 ## The teammate pane
 

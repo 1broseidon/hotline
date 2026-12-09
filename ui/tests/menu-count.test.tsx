@@ -325,6 +325,27 @@ describe("task-437 in the conversation", () => {
 		expect(container.querySelector(".conversation")).not.toBeNull();
 	});
 
+	test("the Agent row opens straight on the agent in use; Back is the list of agents, and Back again the menu, by key or by Escape", async () => {
+		await openNell();
+		await press(key());
+		const agentRow = [...container.querySelectorAll<HTMLButtonElement>("#conversation-menu .menu-foot button.menu-row")].find((row) => row.textContent?.startsWith("Agent"));
+		await press(agentRow);
+		const page = () => container.querySelector("#conversation-menu .menu-page")?.getAttribute("aria-label");
+		expect(page()).toBe("Hotline Agent");
+		expect(container.querySelector("#conversation-menu .state-line")?.textContent).toBe("In use");
+		await press(container.querySelector("#conversation-menu .menu-back"));
+		expect(page()).toBe("Nell's agent");
+		expect(container.querySelector("#conversation-menu .agent-row[data-in-use] .menu-row-title")?.textContent).toBe("Hotline Agent");
+		// The agent in use opens its page again from its row.
+		await press(container.querySelector("#conversation-menu .agent-row[data-in-use]"));
+		expect(page()).toBe("Hotline Agent");
+		await pressEscape();
+		expect(page()).toBe("Nell's agent");
+		await pressEscape();
+		expect(container.querySelector("#conversation-menu .menu-page")).toBeNull();
+		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
+	});
+
 	test("the key stays in place as the menu opens and closes: one element in the corner, over no band, its lines an X while open", async () => {
 		await openNell();
 		const closed = key()!;

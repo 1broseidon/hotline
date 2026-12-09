@@ -836,7 +836,8 @@ export function App() {
 							onAllThreads={openThreadList}
 							onSearch={() => openPage({ kind: "search" })}
 							onFiles={() => openPage({ kind: "files" })}
-							onAgent={() => openPage({ kind: "agents" })}
+							// The Agent row opens straight on the agent in use; the list of agents is one Back away (owner's answer 3, 2026-12-08).
+							onAgent={() => openPage({ kind: "model" })}
 							onSettings={() => openPage({ kind: "settings" })}
 							page={
 								page === null ? undefined : (

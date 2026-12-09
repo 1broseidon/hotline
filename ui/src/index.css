@@ -5486,62 +5486,55 @@
 	/* ---------------------------------------------------- plan dials (begin)
 	 * The plan at the menu's foot (PlanGauge, owner's pick 2026-12-09): a row
 	 * per pool, a dial drawn as the band's gauge was (the week outside, the
-	 * 5 hours inside, a faint track, an arc in the explaining ink from twelve
-	 * o'clock, amber near a limit), its shares as words beside it and when it
-	 * resets under them. On the pane's grid with the Agent row over it: its
-	 * words on the text edge (44), the dial in the icon column, centred on
-	 * the icon's line (24), as large as leaves 8 to the words. Rows 12 apart
+	 * 5 hours inside a step softer, a faint track, flat-ended arcs from
+	 * twelve o'clock, amber near a limit), its shares as words beside it and
+	 * when it resets under them. On the pane's grid with the Agent row over
+	 * it: its words on the text edge (44), the dial (26) in the icon column,
+	 * centred on the icon's line (24), 7 short of the words. Rows 12 apart
 	 * and 12 under the Agent row, on a 4px rhythm; every line is always there,
 	 * so a row keeps its height and only an arc moves. */
 	.plan-foot {
 		display: grid;
 		gap: 12px;
-		/* From the foot's fill edge (8): the dial's column starts 4 in, so the dial (24) is centred on 24. */
-		padding: 0 0 0 4px;
+		/* From the foot's fill edge (8): the dial's column starts 3 in, so the dial (26) is centred on 24. */
+		padding: 0 0 0 3px;
 	}
 	.plan-pool {
 		display: grid;
-		grid-template-columns: 24px minmax(0, 1fr);
+		grid-template-columns: 26px minmax(0, 1fr);
 		grid-template-areas: "dial words";
 		align-items: center;
-		column-gap: 8px;
+		column-gap: 7px;
 		min-width: 0;
 	}
 	.plan-dial {
 		grid-area: dial;
-		width: 24px;
-		height: 24px;
+		width: 26px;
+		height: 26px;
 	}
 	.plan-pool-words {
 		grid-area: words;
 		display: grid;
 		min-width: 0;
 	}
-	/* The other alignment, while one is picked: words on the text edge, the dial at the right on the chevron's edge (16 from the pane's). */
-	:root[data-plan-dial="right"] .plan-foot {
-		padding: 0 8px 0 36px;
-	}
-	:root[data-plan-dial="right"] .plan-pool {
-		grid-template-columns: minmax(0, 1fr) 32px;
-		grid-template-areas: "words dial";
-		column-gap: 12px;
-	}
-	:root[data-plan-dial="right"] .plan-dial {
-		width: 32px;
-		height: 32px;
-	}
 	.plan-dial-track,
 	.plan-dial-arc {
 		fill: none;
-		stroke-width: 3;
 	}
 	.plan-dial-track {
 		stroke: var(--line-strong);
 	}
+	:root[data-theme="light"] .plan-dial-track {
+		stroke: color-mix(in oklab, var(--line-strong) 70%, transparent);
+	}
+	/* Flat ends from twelve, so a small share is drawn as small as it is; the inner ring a step softer than the outer. */
 	.plan-dial-arc {
-		stroke: var(--ink-2);
-		stroke-linecap: round;
+		stroke: color-mix(in oklab, var(--ink) 88%, transparent);
+		stroke-linecap: butt;
 		transition: stroke-dasharray 400ms var(--ease-out);
+	}
+	.plan-dial [data-at="inner"] > .plan-dial-arc {
+		stroke: color-mix(in oklab, var(--ink) 60%, transparent);
 	}
 	.plan-dial [data-state] > .plan-dial-arc {
 		stroke: var(--warn);

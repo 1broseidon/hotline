@@ -84,7 +84,7 @@ function Pool({ pool, slots, now }: { pool: PlanPool; slots: boolean; now: numbe
 			: resets !== undefined
 				? `Resets ${resets}`
 				: unstarted
-					? "Not started"
+					? "No usage yet"
 					: undefined;
 	// A pool with no 5 hours, among pools that have them, is named in that first column, so its week stands where theirs do.
 	const nameInSlot = slots && pool.short === undefined && pool.name !== undefined;
@@ -117,33 +117,43 @@ function Pool({ pool, slots, now }: { pool: PlanPool; slots: boolean; now: numbe
 	);
 }
 
+/** The rings on a 26px face (design pass, 2026-12-09): the outer (week) 2.25 wide, a clear 2.5, the inner (5 hours) 1.75. */
+const RINGS = { outer: { radius: 11.875, width: 2.25 }, inner: { radius: 7.375, width: 1.75 } } as const;
+
+/** The shortest arc drawn for any use at all, so 1% still shows without passing for more. */
+const LEAST_ARC = 1.5;
+
 /** The dial: the outer ring and, when the pool has both, the inner, each over a faint track. */
 function Dial({ outer, inner }: { outer: PlanWindow | undefined; inner: PlanWindow | undefined }) {
 	return (
-		<svg className="plan-dial" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-			{outer !== undefined && <Ring window={outer} radius={15.5} />}
-			{inner !== undefined && <Ring window={inner} radius={10} />}
+		<svg className="plan-dial" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+			{outer !== undefined && <Ring window={outer} at="outer" />}
+			{inner !== undefined && <Ring window={inner} at="inner" />}
 		</svg>
 	);
 }
 
-/** One ring: an arc from twelve o'clock as far round as the window is used, amber near or at its limit. */
-function Ring({ window, radius }: { window: PlanWindow; radius: number }) {
+/** One ring: a flat-ended arc from twelve o'clock exactly as far round as the window is used, amber near or at its limit. */
+function Ring({ window, at }: { window: PlanWindow; at: "outer" | "inner" }) {
+	const { radius, width } = RINGS[at];
 	const around = 2 * Math.PI * radius;
 	const share = usedShare(window) / 100;
+	const arc = share > 0 ? Math.min(around, Math.max(LEAST_ARC, around * share)) : 0;
 	return (
-		<g data-ring={periodName(window)} data-state={windowState(window)}>
-			<circle className="plan-dial-track" cx="18" cy="18" r={radius} />
+		<g data-ring={periodName(window)} data-at={at} data-state={windowState(window)}>
+			<circle className="plan-dial-track" cx="13" cy="13" r={radius} strokeWidth={width} />
 			<circle
 				className="plan-dial-arc"
-				cx="18"
-				cy="18"
+				cx="13"
+				cy="13"
 				r={radius}
-				strokeDasharray={`${around * share} ${around}`}
+				strokeWidth={width}
+				strokeLinecap="butt"
+				strokeDasharray={`${arc} ${around}`}
 				data-used={Math.round(share * 100)}
-				// None used: no arc at all, not a round cap's dot at twelve.
+				// None used: no arc at all.
 				opacity={share > 0 ? undefined : 0}
-				transform="rotate(-90 18 18)"
+				transform="rotate(-90 13 13)"
 			/>
 		</g>
 	);

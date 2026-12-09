@@ -170,13 +170,13 @@ test("the dials draw again when a window's reset passes", async () => {
 	expect(said()[0]!.figures[1]).toBe("Week–");
 });
 
-test("a window with nothing used and no reset says it has not started, so every row's last line says something", async () => {
+test("a window with nothing used and no reset says there is no usage yet, so every row's last line says something", async () => {
 	const gemini = week({ label: "Gemini week", usedPercent: 16 });
 	await gauge({
 		at: 1,
 		windows: [five({ label: "Gemini 5h", usedPercent: 5 }), gemini, { kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080 }, { kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 }],
 	});
-	expect(said().map((row) => row.told)).toEqual([resets(gemini.resetsAt!), "Not started"]);
+	expect(said().map((row) => row.told)).toEqual([resets(gemini.resetsAt!), "No usage yet"]);
 	// Used but with no reset said: nothing claimed, the line held as a space.
 	await gauge({ at: 1, windows: [{ kind: "seven_day", usedPercent: 30, status: "allowed", windowMinutes: 10_080 }] });
 	expect(said()[0]!.told).toBe("\u00a0");
@@ -196,17 +196,53 @@ test("the 5 hours and the week stand on fixed columns, and the near or reached m
 	expect(container.querySelector("[data-empty]")).toBeNull();
 });
 
+test("the rings: the week outside at 11.875 (2.25 wide), a clear 2.5, the 5 hours inside at 7.375 (1.75 wide), flat ends drawn as far round as used", async () => {
+	await gauge({ at: 1, windows: [five({ usedPercent: 5 }), week({ usedPercent: 16 }), fable] });
+	const [both, one] = [...container.querySelectorAll<SVGSVGElement>(".plan-dial")];
+	expect(both!.getAttribute("viewBox")).toBe("0 0 26 26");
+	const ring = (svg: SVGSVGElement, at: string) => svg.querySelector<SVGCircleElement>(`[data-at="${at}"] .plan-dial-arc`)!;
+	const [outer, inner] = [ring(both!, "outer"), ring(both!, "inner")];
+	expect([outer.getAttribute("r"), outer.getAttribute("stroke-width")]).toEqual(["11.875", "2.25"]);
+	expect([inner.getAttribute("r"), inner.getAttribute("stroke-width")]).toEqual(["7.375", "1.75"]);
+	// The gap between them: the outer's inner edge less the inner's outer edge.
+	expect(11.875 - 2.25 / 2 - (7.375 + 1.75 / 2)).toBe(2.5);
+	expect(outer.getAttribute("stroke-linecap")).toBe("butt");
+	// 5% and 16% are drawn as 5% and 16% of their rings, nothing added.
+	const drawn = (circle: SVGCircleElement) => Number(circle.getAttribute("stroke-dasharray")!.split(" ")[0]);
+	expect(drawn(inner)).toBeCloseTo(2 * Math.PI * 7.375 * 0.05, 5);
+	expect(drawn(outer)).toBeCloseTo(2 * Math.PI * 11.875 * 0.16, 5);
+	// A pool of one ring has the outer only, at the same size and width.
+	expect(one!.querySelectorAll("g").length).toBe(1);
+	expect([ring(one!, "outer").getAttribute("r"), ring(one!, "outer").getAttribute("stroke-width")]).toEqual(["11.875", "2.25"]);
+});
+
+test("1% still shows as a short arc, no longer than a sliver, and none used draws nothing", async () => {
+	await gauge({ at: 1, windows: [five({ usedPercent: 1 }), week({ usedPercent: 0 })] });
+	const arc = (at: string) => container.querySelector<SVGCircleElement>(`[data-at="${at}"] .plan-dial-arc`)!;
+	const inner = Number(arc("inner").getAttribute("stroke-dasharray")!.split(" ")[0]);
+	expect(inner).toBe(1.5);
+	expect(inner / (2 * Math.PI * 7.375)).toBeLessThan(0.04);
+	expect(arc("outer").getAttribute("opacity")).toBe("0");
+});
+
 test("the dial is the band gauge's drawing and only an arc moves: every line keeps its height", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	// Every block the selector heads, alone or as the last of a list.
 	const rule = (selector: string) => [...css.matchAll(new RegExp(`\n\t${selector.replace(/\./g, "\\.")} {([^}]*)}`, "g"))].map((found) => found[1]).join("\n");
-	expect(rule(".plan-dial-arc")).toMatch(/stroke-linecap:\s*round/);
 	expect(rule(".plan-dial-arc")).toMatch(/transition:\s*stroke-dasharray/);
 	// On the pane's grid under the Agent row: the dial in the icon column (centred on 24, 24 wide), the words on the text edge (44).
-	expect(rule(".plan-foot")).toMatch(/padding:\s*0 0 0 4px/);
-	expect(rule(".plan-pool")).toMatch(/grid-template-columns:\s*24px minmax\(0, 1fr\)/);
-	expect(rule(".plan-pool")).toMatch(/column-gap:\s*8px/);
-	expect(rule(".plan-dial")).toMatch(/width:\s*24px/);
+	// From the fill edge (8): 3 in, a 26px dial centred on 24, 7 to the words on 44.
+	expect(rule(".plan-foot")).toMatch(/padding:\s*0 0 0 3px/);
+	expect(rule(".plan-pool")).toMatch(/grid-template-columns:\s*26px minmax\(0, 1fr\)/);
+	expect(rule(".plan-pool")).toMatch(/column-gap:\s*7px/);
+	expect(rule(".plan-dial")).toMatch(/width:\s*26px/);
+	// One alignment only.
+	expect(css).not.toContain("data-plan-dial");
+	// Flat ends; the inner ring a step softer than the outer; amber whole on a ring near or at its limit.
+	expect(rule(".plan-dial-arc")).toMatch(/stroke-linecap:\s*butt/);
+	expect(rule(".plan-dial-arc")).toMatch(/var\(--ink\) 88%/);
+	expect(rule('.plan-dial \\[data-at="inner"\\] > .plan-dial-arc')).toMatch(/var\(--ink\) 60%/);
+	expect(rule(".plan-dial \\[data-state\\] > .plan-dial-arc")).toMatch(/stroke:\s*var\(--warn\)/);
 	// One gap: 12 under the Agent row and 12 between pools; lines on a 4px rhythm; the week on a fixed column.
 	expect(rule(".menu-foot > .menu-row \\+ .plan-foot")).toMatch(/margin-top:\s*12px/);
 	expect(rule(".plan-foot")).toMatch(/gap:\s*12px/);

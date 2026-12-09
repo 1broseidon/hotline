@@ -12,7 +12,7 @@ Hotline's own agent, running inside Hotline on an AI service you
 to the teammate's folders, Hotline's own tools (asking you for help,
 messaging a colleague, scheduling itself, searching the web, drawing), any
 MCP servers you grant, and helpers it can send off. Pick its model and
-reasoning effort on the **Model** page of the conversation's menu.
+reasoning effort from the **Agent** row of the conversation's menu.
 
 ## A coding tool you already have
 
@@ -44,8 +44,7 @@ Claude Code signs in with its own account, through Claude Code itself.
 Hotline runs the `claude` CLI you installed and never asks for or holds your
 Claude login.
 
-The **Model** row of the conversation's menu shows the model and effort the
-tool advertises. On the teammate's **Settings** page, **Permissions** says
+The agent's page shows the model and effort the tool advertises. On the teammate's **Settings** page, **Permissions** says
 **Managed by** the tool and
 offers the modes it advertises; Hotline passes them on rather than inventing
 its own. File reads and writes the tool asks Hotline to do stay inside the
@@ -83,6 +82,28 @@ stays that way.
 
 **Settings → General → New teammates → Thinks with** sets which driver a
 new teammate gets, and **Model** which model, when that is Hotline Agent.
+
+## Switching agents
+
+The **Agent** row at the foot of the conversation's menu names the agent a
+teammate runs on and its model, and opens that agent's page: its effort,
+fast mode where the model has one, its models, and the plan it reports.
+Back from there is the list of agents: Hotline Agent, Claude Code, Codex,
+Google Antigravity and Grok Build, those ready first, then those that need
+setting up, each with the one key that does it (**Sign in**, **Set up**, or
+**Connect** for Hotline Agent without an account). **Sign in** runs the
+agent's own login right on its row, in your browser or in a small terminal
+under the row, and leaves the teammate where it is; signed in, the agent
+moves to Ready. Signing in happens at the desk, not from the phone. Press a
+ready agent to move the teammate there; a teammate in the middle of a turn
+finishes it first. Every other agent the registry lists is under **Other agents**: they
+are less tested and may break.
+
+If the new agent does not start, the teammate goes back to the agent, model
+and effort it was on and starts there again. The conversation gets one quiet
+line, and the agent's row says why (**Didn't start**, **Sign-in expired**)
+with the key that fixes it. A message sent while a switch is under way waits
+for it to land or go back.
 
 ## The teammate pane
 

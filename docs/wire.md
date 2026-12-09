@@ -189,6 +189,10 @@ answers itself (a phone's, a sign-in's, an upload's).
 | `agent.auth.poll` | `{personaId, id}` | `{state: "running"\|"succeeded"\|"failed", output, error?}`, what the sign-in has printed so far |
 | `agent.auth.input` | `{personaId, id, input}` | none; a line typed into the sign-in |
 | `agent.auth.cancel` | `{personaId, id}` | none |
+| `backend.auth.start` | `{backendId, cols?, rows?}` | `{id}`; `cols` and `rows` are the size of the sheet's terminal, which a terminal login's PTY takes (kept within 40–120 by 10–50; 80 by 24 when unsaid); signs an agent in from its row in the switcher, with no teammate on it (`driver/acp/signin.rs`). The desk's own seat only: both phones are refused with "Sign in at the desk." Only an agent already found wanting sign-in (the rows with the key); anything else is refused before it runs. The method is chosen by kind, the agent's order within each: its own sign-in (an ACP Agent method, in the browser) first, its terminal login next, a method that only takes an API key last and only when the key it names (`<PROVIDER>_API_KEY` from `_meta["api-key"].provider`) is set. Only the id crosses the wire; the agent starts from its registry launch, with the desk's environment plus that launch's variables and no teammate's, in its empty look folder. One attempt per agent; this socket's, ended when it closes |
+| `backend.auth.poll` | `{backendId, id}` | `{state, output, error?, method?}`, `method` being `"agent"` (the agent's own login, in the browser), `"api-key"` (an API key that is set, which bills the key; the row says "Signed in with API key") or `"terminal"` once chosen. Succeeded, the agent no longer reads as wanting sign-in in `backends.list` |
+| `backend.auth.input` | `{backendId, id, input}` | none; terminal input |
+| `backend.auth.cancel` | `{backendId, id}` | none; ends the attempt and the agent's process group |
 | `process.output` | `{personaId, id}` | `ProcessOutput` `{command, tail}`: a command the teammate left running, whole, and the latest of its output; `id` is a running process's job id or a running `shell` run's id ([sessions.md](sessions.md#running-processes)) |
 | `process.stop` | `{personaId, id}` | none; stops that command, without waking the teammate on its end |
 | `human.answer` | `{personaId, actionId, status: "done"|"declined", note?}` | none |
@@ -361,9 +365,13 @@ now, so a rotation or a revocation lands without a restart (see
 `backends.list` is every harness this machine can start, and the ones it
 knows of but cannot, with the reason. Hotline Agent (`id` `"hotline"`) is always
 first. `unavailable` is absent when the row can be started here and a
-sentence naming what is missing when it cannot. It carries only `id`, `name`,
-`description` and `unavailable`, nothing that needs a credential to read, so
-the phone seat may ask it too. A reason can still name the machine's accounts
+sentence naming what is missing when it cannot. Besides `id`, `name`,
+`description` and `unavailable` it may carry `models` (what the agent last
+offered here), `signIn` (its last look or session found it wanting sign-in)
+and `checking` (installed, never looked at on this desk, and its first look is
+under way: signed in or not is not known yet, so the switcher says "Checking"
+and offers no press until a later read settles it). Nothing in it needs a
+credential to read, so the phone seat may ask it too. A reason can still name the machine's accounts
 and folders, so a companion is sent `"Not available on this desk. Its owner can
 see why."` in its place, unless it is one that names nothing of the kind (`Not
 installed`, `is not published for this computer`: `PLAIN_REASONS` in

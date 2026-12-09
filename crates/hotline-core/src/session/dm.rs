@@ -414,12 +414,16 @@ impl Occupant for Session {
     fn rest(self: &Arc<Self>, room: &Arc<Room>) {
         if !self.answering(room) {
             lock(&self.turns).running = false;
+            // A switch that waited for this turn is not left waiting on a
+            // session that no longer answers.
+            room.agent_switch_when_idle(&self.persona_id);
             return;
         }
         room.set_state(self, SessionState::Ready, false);
         room.attach_computer_when_idle(&self.persona_id);
         room.swap_computer_when_idle(&self.persona_id);
         room.rebuild_for_sign_in_when_idle(self);
+        room.agent_switch_when_idle(&self.persona_id);
         room.next_chapter_when_idle(self);
     }
 }

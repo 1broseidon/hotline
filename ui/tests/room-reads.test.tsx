@@ -195,14 +195,25 @@ test("a reconnect snapshot discards cached reads and a refused read retries on r
 	expect(text()).toContain("Local effort");
 });
 
-test("a Hotline Agent teammate with no account left keeps the picker, so it can still move to an installed agent", async () => {
+test("a Hotline Agent teammate with no account left keeps the switcher, so it can still move to an installed agent", async () => {
+	const { AgentsPage, OtherAgentsPage } = await import("../src/components/AgentSwitcher");
 	await act(async () => {
 		setActiveDesk("local");
-		root.render(<ModelOf key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} />);
+		root.render(<AgentsPage key="no-accounts" entry={entry("no-accounts")} models={[]} onSaid={noop} onOpenAgent={noop} onOthers={noop} onProviders={noop} />);
 	});
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	await act(async () => container.querySelector<HTMLButtonElement>(".model-change")!.click());
-	expect(container.querySelector('.model-page[aria-label="Change agent"]')?.textContent).toContain("Agents");
+	const inUse = container.querySelector<HTMLElement>(".agent-row[data-in-use]")!;
+	expect(inUse.querySelector(".menu-row-title")?.textContent).toBe("Hotline Agent");
+	expect(container.querySelector('button.menu-row[data-quiet] .menu-row-under')?.textContent).toBe("Best effort · 1 ready");
+
+	await act(async () => {
+		root.render(<OtherAgentsPage key="no-accounts-others" entry={entry("no-accounts")} models={[]} onSaid={noop} onOpenAgent={noop} onProviders={noop} />);
+	});
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	const harness = [...container.querySelectorAll<HTMLButtonElement>("button.agent-row")].find((one) => one.textContent?.includes("Local harness"))!;
+	await act(async () => harness.click());
+	const asked = core().sent.filter((frame) => frame["cmd"] === "session.set_backend");
+	expect(asked.map((frame) => frame["params"])).toEqual([{ personaId: "no-accounts", backendId: "harness" }]);
 });
 
 test("a resting harness teammate's strip keeps the pretty name and effort its last live session named, never the model id", async () => {

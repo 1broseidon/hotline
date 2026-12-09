@@ -152,7 +152,7 @@ impl Seen {
 }
 
 /// How a look ended without a list.
-enum Missed {
+pub(super) enum Missed {
     /// The agent wants its own sign-in first.
     SignIn,
     Failed(String),
@@ -336,10 +336,12 @@ pub fn refresh_in_background(root: &Path, changed: impl Fn(&str) + Send + 'stati
 }
 
 /// The look at one agent under way: the next one waits for none, it skips.
-struct Looking(String);
+/// A sign-in from the switcher holds it too ([`super::signin`]), so no look
+/// that began before the login lands writes "sign in first" after it.
+pub(super) struct Looking(String);
 
 impl Looking {
-    fn begin(backend_id: &str) -> Option<Self> {
+    pub(super) fn begin(backend_id: &str) -> Option<Self> {
         lock(&LOOKING_AT)
             .insert(backend_id.to_string())
             .then(|| Self(backend_id.to_string()))
@@ -350,6 +352,27 @@ impl Drop for Looking {
     fn drop(&mut self) {
         lock(&LOOKING_AT).remove(&self.0);
     }
+}
+
+/// Whether this agent has never been looked at here and a look at it is
+/// running or about to ([`refresh_in_background`], which the listing that
+/// asks this starts): installed, with no record of any look or session on
+/// this desk, and one the desk looks at before a teammate runs on it. Until
+/// that look lands, whether it wants a sign-in is not known.
+pub fn first_look_under_way(root: &Path, backend_id: &str) -> bool {
+    first_look_of(root, backend_id, registry::launch(root, backend_id).ok())
+}
+
+/// [`first_look_under_way`], with the launch a look would use, if any.
+fn first_look_of(root: &Path, backend_id: &str, launch: Option<registry::Launch>) -> bool {
+    if !plain_id(backend_id) || read(root).contains_key(backend_id) {
+        return false;
+    }
+    let Some(launch) = launch else {
+        return false;
+    };
+    registry::named(backend_id)
+        || registry::started_before(root, &registry::for_a_look(root, backend_id, launch))
 }
 
 /// Looks at this agent when it is due ([`due`]) and is one the desk may
@@ -371,14 +394,27 @@ pub async fn look_if_due(root: &Path, backend_id: &str) -> bool {
         return false;
     };
     let bound = if before { LOOK_BOUND } else { FIRST_LOOK_BOUND };
-    let looked = look(root, backend_id, &launch, bound)
-        .await
-        .map(|mut offer| {
-            super::modes::add(backend_id, &mut offer.modes);
-            super::efforts::add(backend_id, &mut offer.configs, None);
-            offer
-        });
-    keep_look(root, backend_id, looked)
+    let looked = look(root, backend_id, &launch, bound).await;
+    keep_look(
+        root,
+        backend_id,
+        looked.map(|offer| completed(backend_id, offer)),
+    )
+}
+
+/// An offer as the desk keeps it: the modes and effort levels Hotline
+/// knows the agent has, added to what it said.
+fn completed(backend_id: &str, mut offer: BackendOffer) -> BackendOffer {
+    super::modes::add(backend_id, &mut offer.modes);
+    super::efforts::add(backend_id, &mut offer.configs, None);
+    offer
+}
+
+/// Keeps what an agent offered as a session opened after a sign-in from the
+/// switcher: its list, and that it no longer asks to be signed in. Whether
+/// that changed what the desk offers for it.
+pub(super) fn keep_signed_in(root: &Path, backend_id: &str, offer: BackendOffer) -> bool {
+    keep_look(root, backend_id, Ok(completed(backend_id, offer)))
 }
 
 /// Keeps what a look found. A failed look waits a day like a good one, and
@@ -408,7 +444,7 @@ fn keep_look(root: &Path, backend_id: &str, looked: Result<BackendOffer, Missed>
 
 /// An id that is safe as a folder name: the catalogue's ids are, but it is
 /// fetched from the network.
-fn plain_id(id: &str) -> bool {
+pub(super) fn plain_id(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
         && id
@@ -418,62 +454,126 @@ fn plain_id(id: &str) -> bool {
 
 /// One look: spawn, `initialize` offering nothing, `session/new` in the
 /// agent's empty folder with no servers, read its pickers, end.
-async fn look(
+pub(super) async fn look(
     root: &Path,
     backend_id: &str,
     launch: &registry::Launch,
     bound: Duration,
 ) -> Result<BackendOffer, Missed> {
-    let folder = paths::acp_look_dir(root, backend_id);
-    std::fs::create_dir_all(&folder).map_err(|error| Missed::Failed(error.to_string()))?;
-    let mut command = crate::process::command(&launch.command);
-    command
-        .args(&launch.args)
-        .envs(launch.env.iter().cloned())
-        .current_dir(&folder)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    crate::process_windows::prepare(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|error| Missed::Failed(error.to_string()))?;
-    #[cfg(unix)]
-    if let Some(id) = child.id() {
-        lock(&GROUPS).push(id as libc::pid_t);
-    }
-    #[cfg(windows)]
-    let _job = crate::process_windows::Job::attach(child.id())
-        .map_err(|error| Missed::Failed(error.to_string()))?;
+    let mut agent = Spawned::start(root, backend_id, launch).map_err(Missed::Failed)?;
     // The bound is kept here, where the child is owned: a look that runs out
     // of time still ends the agent's whole process group below, launcher
     // children (npx, uvx) and all.
-    let looked = match (child.stdin.take(), child.stdout.take()) {
-        (Some(stdin), Some(stdout)) => tokio::time::timeout(
-            bound,
-            ask(
-                ByteStreams::new(stdin.compat_write(), stdout.compat()),
-                folder,
-            ),
-        )
-        .await
-        .unwrap_or_else(|_| Err(Missed::Failed("it ran out of time".to_string()))),
-        _ => Err(Missed::Failed("the agent gave no pipes".to_string())),
+    let looked = match agent.pipes() {
+        Some(pipes) => tokio::time::timeout(bound, ask(pipes, agent.folder.clone()))
+            .await
+            .unwrap_or_else(|_| Err(Missed::Failed("it ran out of time".to_string()))),
+        None => Err(Missed::Failed("the agent gave no pipes".to_string())),
     };
-    // The look has closed the agent's input. An agent whose input ends
-    // leaves by itself, and Claude Code then clears what it registered for
-    // its run (`~/.claude/sessions/<pid>.json`, its socket in
-    // `/tmp/cc-socks`), which a kill would leave behind; it is given a
-    // moment to. One still running after it is ended with its whole group.
-    let _ = tokio::time::timeout(LEAVE_BOUND, child.wait()).await;
-    end_group(&child);
-    let _ = child.start_kill();
-    let _ = child.wait().await;
+    agent.leave().await;
     looked
+}
+
+/// The agent's empty look folder, where a look and a sign-in run it.
+pub(super) fn look_folder(root: &Path, backend_id: &str) -> String {
+    paths::acp_look_dir(root, backend_id)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// An agent started the way a look starts it: its registry launch with the
+/// desk's own environment, as every child of the desk has, plus that
+/// launch's variables (no teammate's grants, keys or servers), in
+/// its own empty folder, in a process group of its own that the desk's exit
+/// ends ([`super::end_every_agent`]). Dropped, that group is ended.
+pub(super) struct Spawned {
+    child: tokio::process::Child,
+    #[cfg(windows)]
+    _job: crate::process_windows::Job,
+    /// The agent's empty look folder, where it runs.
+    pub(super) folder: std::path::PathBuf,
+}
+
+/// The pipes ACP is spoken over with a spawned agent.
+pub(super) type Pipes = ByteStreams<
+    tokio_util::compat::Compat<tokio::process::ChildStdin>,
+    tokio_util::compat::Compat<tokio::process::ChildStdout>,
+>;
+
+impl Spawned {
+    pub(super) fn start(
+        root: &Path,
+        backend_id: &str,
+        launch: &registry::Launch,
+    ) -> Result<Self, String> {
+        let folder = paths::acp_look_dir(root, backend_id);
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        let mut command = crate::process::command(&launch.command);
+        command
+            .args(&launch.args)
+            .envs(launch.env.iter().cloned())
+            .current_dir(&folder)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        crate::process_windows::prepare(&mut command);
+        let child = command.spawn().map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        if let Some(id) = child.id() {
+            lock(&GROUPS).push(id as libc::pid_t);
+        }
+        #[cfg(windows)]
+        let _job =
+            crate::process_windows::Job::attach(child.id()).map_err(|error| error.to_string())?;
+        Ok(Self {
+            child,
+            #[cfg(windows)]
+            _job,
+            folder,
+        })
+    }
+
+    /// Its input and output, to speak ACP over; there once.
+    pub(super) fn pipes(&mut self) -> Option<Pipes> {
+        match (self.child.stdin.take(), self.child.stdout.take()) {
+            (Some(stdin), Some(stdout)) => {
+                Some(ByteStreams::new(stdin.compat_write(), stdout.compat()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Ends it once its conversation is over. Its input has closed. An agent
+    /// whose input ends leaves by itself, and Claude Code then clears what it
+    /// registered for its run (`~/.claude/sessions/<pid>.json`, its socket
+    /// in `/tmp/cc-socks`), which a kill would leave behind; it is given a
+    /// moment to. One still running after it is ended with its whole group.
+    pub(super) async fn leave(mut self) {
+        let _ = tokio::time::timeout(LEAVE_BOUND, self.child.wait()).await;
+        end_group(&self.child);
+        let _ = self.child.start_kill();
+        let _ = self.child.wait().await;
+    }
+
+    /// The process id, for a test that the group was ended.
+    #[cfg(test)]
+    pub(super) fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+}
+
+impl Drop for Spawned {
+    /// One dropped before it left (a sign-in cancelled, a look's task
+    /// ended) is ended with its whole group at once. After [`Self::leave`]
+    /// the child is reaped and this does nothing.
+    fn drop(&mut self) {
+        end_group(&self.child);
+        let _ = self.child.start_kill();
+    }
 }
 
 /// The conversation of a look, over any pipe: offer no capabilities, open a
@@ -508,26 +608,36 @@ async fn ask(
             .block_task()
             .await
             .map_err(|error| Missed::Failed(error.to_string()))?;
-        let opened = connection
-            .send_request(NewSessionRequest::new(folder))
-            .block_task()
-            .await
-            .map_err(|error| {
-                // The same reading a teammate's start gives the same refusal.
-                let said = format!("The agent would not open a session: {error}");
-                let failure = crate::driver::failure::Failure::classify(&said, None, "acp_start");
-                if failure.kind == crate::driver::failure::Kind::AgentAuth {
-                    Missed::SignIn
-                } else {
-                    Missed::Failed(error.to_string())
-                }
-            })?;
-        Ok(Disposition::of(opened.modes.as_ref(), opened.config_options.as_deref()).offer())
+        open(&connection, folder).await
     }
     .await;
     let _ = done.send(());
     task.abort();
     asked
+}
+
+/// `session/new` in the agent's look folder with no servers, and its
+/// pickers; a refusal a teammate's start would read as "sign in first" is
+/// [`Missed::SignIn`].
+pub(super) async fn open(
+    connection: &ConnectionTo<Agent>,
+    folder: std::path::PathBuf,
+) -> Result<BackendOffer, Missed> {
+    let opened = connection
+        .send_request(NewSessionRequest::new(folder))
+        .block_task()
+        .await
+        .map_err(|error| {
+            // The same reading a teammate's start gives the same refusal.
+            let said = format!("The agent would not open a session: {error}");
+            let failure = crate::driver::failure::Failure::classify(&said, None, "acp_start");
+            if failure.kind == crate::driver::failure::Kind::AgentAuth {
+                Missed::SignIn
+            } else {
+                Missed::Failed(error.to_string())
+            }
+        })?;
+    Ok(Disposition::of(opened.modes.as_ref(), opened.config_options.as_deref()).offer())
 }
 
 fn now_ms() -> i64 {
@@ -937,6 +1047,53 @@ mod tests {
         mark_sign_in(root.path(), "grok-build");
         remember(root.path(), "grok-build", &offered(&[]));
         assert!(needing_sign_in(root.path()).is_empty());
+    }
+
+    /// An installed agent never looked at here is being looked at, and says
+    /// so, until any look or session leaves a record of it: the switcher
+    /// does not call it ready before then.
+    #[test]
+    fn an_agent_never_looked_at_here_is_checking_until_a_look_lands() {
+        let root = tempfile::tempdir().unwrap();
+        let launch = registry::Launch {
+            command: "/bin/sh".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+        };
+        // Named: looked at before any teammate runs on it.
+        assert!(first_look_of(
+            root.path(),
+            "grok-build",
+            Some(launch.clone())
+        ));
+        // Not one the desk can start: no look, nothing to check.
+        assert!(!first_look_of(root.path(), "grok-build", None));
+        // Its look found it wanting sign-in, or signed in: settled either way.
+        mark_sign_in(root.path(), "grok-build");
+        assert!(!first_look_of(
+            root.path(),
+            "grok-build",
+            Some(launch.clone())
+        ));
+        // A failed look leaves a record too, so nothing checks for ever.
+        keep_look(
+            root.path(),
+            "codex-acp",
+            Err(Missed::Failed("never answered".into())),
+        );
+        assert!(!first_look_of(
+            root.path(),
+            "codex-acp",
+            Some(launch.clone())
+        ));
+        // One of the catalogue's many: looked at only once it has run here.
+        assert!(!first_look_of(
+            root.path(),
+            "some-agent",
+            Some(launch.clone())
+        ));
+        registry::mark_started(root.path(), &launch, true);
+        assert!(first_look_of(root.path(), "some-agent", Some(launch)));
     }
 
     /// An agent that never answers is ended with everything it started when

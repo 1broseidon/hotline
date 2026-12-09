@@ -3324,6 +3324,81 @@ directory, granted to it as one more read-only extra folder.
   interface; no unsupported terminal parser or alternate token path is used.
 
 
+### Signing an agent in from the switcher
+
+A **Sign in** on an agent's row in the switcher signs that agent in without
+moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
+
+- **Seat:** the desk's own seat only. A companion and an owner phone are both
+  refused ("Sign in at the desk."): the flow runs the agent's own login on the
+  desk's screen. Poll, input and cancel also need the socket that started it.
+- **Process:** the agent's captured registry launch, in its empty look folder
+  (`cache/acp-look/<id>`), in a process group of its own registered for the
+  desk's exit. A terminal login's PTY is its own session and process group,
+  registered the same way (`driver/auth.rs`). Its environment is the desk's
+  own, which every child of the desk inherits, plus that launch's variables:
+  no teammate's granted variables, keys, MCP servers or workspace. The wire
+  carries only the agent's id and the size of the terminal a terminal login
+  is shown in (two numbers, clamped to 40–120 columns and 10–50 rows); no
+  command, argument, environment or path is accepted from it.
+- **Which agents:** only one this desk has already run and found wanting
+  sign-in (the "sign in first" mark in `cache/acp-models.json`), which is the
+  only row that shows the key, and that is a plain id of an installed agent.
+  Sign-in is never the first thing to run an agent: a catalogue agent's first
+  run (`npx` or `uvx` of the package the catalogue names) comes from a look
+  or a teammate's start, as before.
+- **Method:** of the methods the agent lists that Hotline runs, by kind, the
+  agent's order within each (`signin::chosen`): its own sign-in (ACP
+  `authenticate` for an Agent method, in the browser) first, the existing PTY
+  login for a Terminal method (after the ACP process is ended) next, and an
+  Agent method that only takes an API key last, only when the variable it
+  names is set. Only whether it is set is read, never its value; the row
+  takes no key. A session
+  in the look folder confirms it.
+- **Stored:** nothing new. The confirmed offer and the cleared "sign in first"
+  mark go in `cache/acp-models.json`, which a look already writes. The agent
+  keeps its own login where it always does; Hotline does not read it.
+- **Network:** no new listener and no new outbound call from Hotline.
+- **Lifetime:** one attempt per agent. Cancel, the owning socket closing, five
+  minutes, or the desk's exit end it and the agent's whole process group.
+  Output nobody drained is cleared when the attempt ends, however it ended
+  (it can hold a login address or code). Errors are fixed words, never the
+  agent's.
+- **Tests:** `driver::acp::signin::tests` (already signed in, first supported
+  method, fixed failure words, terminal hand-off, no method, cancel /
+  disconnect / bound drop the work, plain ids only, only an agent found
+  wanting sign-in, a dropped agent's group ends);
+  `driver::auth::tests::a_logins_terminal_is_ended_by_the_desks_exit_while_it_runs`,
+  `driver::auth::tests::a_finished_attempt_keeps_no_undrained_output`;
+  `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
+
+
+### Moving a teammate to another agent
+
+`session.set_backend` moves the record, then the switch lands or goes back
+(`session/switch.rs`).
+
+- **Mode:** never carried across a change of agent. The teammate arrives on
+  each agent in that agent's default, so Always approve needs a new press
+  every time it arrives, back on an agent it was picked on too. A switch that
+  goes back restores a mode only when the person picked it there with
+  `session.set_mode`, which keeps that pick apart from the record's `modeId`
+  (`modes-chosen.json`: agent and mode by teammate); a mode the agent
+  reported, or any other writer's, is never restored. Back in a mode that
+  approves everything, the conversation is told again that permission cards
+  are skipped. An agent is never sent a mode id its session did not list: an
+  agent that lists none is sent none, and its default stands.
+- **Computer:** going back takes from the computer what a forward change
+  takes (`computer_taken`): back from a confined agent to one that runs as
+  the person, the computer a protected key may have reached is stopped before
+  that agent starts.
+- **Tests:** `session::tests::switching` (`going_back_restores_only_the_mode_the_person_picked_on_that_agent`,
+  `going_back_into_always_approve_says_again_that_cards_are_skipped`,
+  `going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached`);
+  `wire::tests::models::a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one`;
+  `driver::acp::tests::config::an_agent_that_lists_no_modes_is_sent_no_mode_id`.
+
+
 ### An agent installed from the ACP registry
 
 - **Default:** the registry's index is fetched over https once a day, and
@@ -5295,9 +5370,9 @@ names (its native CLIs and the ones it adapts) and each that has answered on
 this machine before, with no list from the last day, or no modes and no look
 in the last day, gets one quiet look (`driver/acp/models.rs`). An agent that
 refuses the session until it is signed in is recorded as wanting sign-in; the
-picker then offers Sign in, which only moves the teammate onto the agent, where
-the agent's own sign-in card runs as it always has. Nothing about the
-sign-in itself passes through the look. The look starts the agent's own launch in an empty
+switcher then offers Sign in, which signs the agent in from its row without
+moving a teammate ([Signing an agent in from the switcher](#signing-an-agent-in-from-the-switcher)).
+The look itself never signs anything in. The look starts the agent's own launch in an empty
 folder of its own (`cache/acp-look/<id>`, a plain id only), offers no file,
 terminal or auth capability, opens a session naming no MCP servers, reads the
 model picker, modes and settings, closes the agent's input, gives it three

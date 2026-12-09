@@ -728,6 +728,29 @@ pub enum Command {
     },
     #[serde(rename = "agent.auth.cancel")]
     AgentAuthCancel { persona_id: String, id: String },
+    /// Signs an agent in from its row in the switcher, with no teammate on
+    /// it (`driver/acp/signin.rs`). The desk's own seat only; only the
+    /// agent's id crosses this wire, and the attempt is the asking socket's.
+    #[serde(rename = "backend.auth.start")]
+    BackendAuthStart {
+        backend_id: String,
+        /// The size of the terminal a terminal login is shown in, so the
+        /// agent draws its login to fit; the desk keeps it within bounds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cols: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<u16>,
+    },
+    #[serde(rename = "backend.auth.poll")]
+    BackendAuthPoll { backend_id: String, id: String },
+    #[serde(rename = "backend.auth.input")]
+    BackendAuthInput {
+        backend_id: String,
+        id: String,
+        input: String,
+    },
+    #[serde(rename = "backend.auth.cancel")]
+    BackendAuthCancel { backend_id: String, id: String },
     #[serde(rename = "session.start")]
     SessionStart { persona_id: String },
     #[serde(rename = "session.stop")]

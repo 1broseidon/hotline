@@ -543,6 +543,37 @@ impl RoomHandle for Desk {
         self.room.agent_auth_cancel(persona_id, id)
     }
 
+    /// Once the agent is signed in, the teammates at rest on it are drawn
+    /// again with what it now offers.
+    fn backend_auth_start(
+        &self,
+        backend_id: &str,
+        size: (Option<u16>, Option<u16>),
+        owner: tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        let room = Arc::downgrade(&self.room);
+        let landed = backend_id.to_string();
+        let size = acp::signin::terminal_size(size);
+        acp::signin::start(self.log.root(), backend_id, size, owner, move || {
+            if let Some(room) = room.upgrade() {
+                room.redraw_resting(&landed);
+            }
+        })
+    }
+    fn backend_auth_poll(
+        &self,
+        backend_id: &str,
+        id: &str,
+    ) -> Result<crate::wire::AuthStatus, String> {
+        acp::signin::poll(backend_id, id)
+    }
+    fn backend_auth_input(&self, backend_id: &str, id: &str, input: &str) -> Result<(), String> {
+        acp::signin::input(backend_id, id, input)
+    }
+    fn backend_auth_cancel(&self, backend_id: &str, id: &str) -> Result<(), String> {
+        acp::signin::cancel(backend_id, id)
+    }
+
     fn protect_mcp_settings(&self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
         self.vault
             .protect_mcp_settings(value)
@@ -602,6 +633,26 @@ impl RoomHandle for Desk {
 
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
+    }
+
+    fn agent_switch_begin(
+        &self,
+        persona_id: &str,
+        previous: &crate::contract::Persona,
+        backend_id: &str,
+        waiting: bool,
+    ) -> u64 {
+        self.room
+            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+    }
+
+    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
+        self.room.agent_switch_soon(persona_id, token).await
+    }
+
+    fn agent_switch_refused(&self, persona_id: &str, backend_id: &str, kind: &str, said: &str) {
+        self.room
+            .agent_switch_refused(persona_id, backend_id, kind, said);
     }
 
     async fn prompt(
@@ -1128,6 +1179,7 @@ impl RoomHandle for Desk {
             unavailable: None,
             models: None,
             sign_in: None,
+            checking: None,
         }];
         let root = self.log.root();
         self.look_at_agents();
@@ -1137,6 +1189,9 @@ impl RoomHandle for Desk {
             choices.push(BackendChoice {
                 models: models.remove(&backend.id),
                 sign_in: sign_in.contains(&backend.id).then_some(true),
+                checking: (backend.unavailable.is_none()
+                    && acp::models::first_look_under_way(root, &backend.id))
+                .then_some(true),
                 id: backend.id,
                 name: backend.name,
                 description: backend.description,

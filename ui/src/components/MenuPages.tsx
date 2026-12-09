@@ -22,6 +22,7 @@ import { wire, type RosterEntry } from "../wire";
 import { Favicon } from "./Favicon";
 import { InboxList } from "./InboxPane";
 import { type FollowUp, InboxTopicPane } from "./InboxTopic";
+import { AgentsPage, OtherAgentsPage } from "./AgentSwitcher";
 import { ModelPage } from "./ModelPicker";
 import { asksOnceLine, footingOf, pausedSenders, useSenderName } from "./teammate/Always";
 import { useModelChoices } from "./Pickers";
@@ -37,7 +38,7 @@ import { WorkPage } from "./Work";
 /**
  * A page of the conversation's menu, in the menu's place at its width, with
  * a screen's header and Back (owner's answers 4, 5 and 7, 2026-11-29): the
- * Model picker, the teammate's Settings, a turn's path and steps, All
+ * agents and the agent in use, the teammate's Settings, a turn's path and steps, All
  * threads, the teammate's inbox, Search in its conversation, and the
  * conversation's Files and links. A thread any of them opens takes the
  * conversation's place (`onOpenThread`), a line of the conversation is
@@ -92,6 +93,16 @@ export function MenuPageView({
 		shown.current = page;
 	}
 	switch (page.kind) {
+		case "agents":
+			return (
+				<Frame key={page.others === true ? "others" : "agents"} title={page.others === true ? "Other agents" : "Agents"} label={page.others === true ? "Other agents" : `${persona.name}'s agents`} {...(page.others === true ? { to: "Agents" } : {})} onBack={onBack}>
+					{page.others === true ? (
+						<OtherAgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onProviders={onProviders} />
+					) : (
+						<AgentsPage entry={entry} models={models} onSaid={onSaid} onOpenAgent={() => onPage({ kind: "model" })} onOthers={() => onPage({ kind: "agents", others: true })} onProviders={onProviders} />
+					)}
+				</Frame>
+			);
 		case "model":
 			return <ModelPageFor entry={entry} roster={roster} models={models} onBack={onBack} onSaid={onSaid} onProviders={onProviders} />;
 		case "settings":
@@ -242,8 +253,7 @@ function ModelPageFor({
 		<ModelPage
 			{...choices}
 			extra={extra}
-			// Under the agent's head, where the page lands after Change agent: at the list's foot it was
-			// sixteen models below the fold.
+			// Under the state line, where the page lands: at the list's foot it was sixteen models below the fold.
 			notice={asks !== null && <p className="group-hint">{asks}</p>}
 			onBack={onBack}
 		/>

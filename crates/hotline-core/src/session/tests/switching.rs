@@ -1,0 +1,589 @@
+//! Moving a teammate to another agent (owner's answer 1, 2026-12-08): a
+//! switch whose agent starts lands; one whose agent does not start puts the
+//! teammate back on the agent, model and effort it ran on, says why on the
+//! switcher's row and in one quiet line, and never writes the failed start's
+//! card on the conversation.
+
+use super::*;
+use crate::contract::AgentSwitch;
+
+/// What `session.set_backend` does before it hands over: the record moved
+/// to `target`, its own model and effort, and the switch begun. Answers the
+/// token.
+fn begin(room: &Arc<Room>, target: &str, waiting: bool) -> u64 {
+    let previous = room.persona("ada").unwrap();
+    let mut moved = previous.clone();
+    moved.backend_id = target.to_string();
+    moved.model_id = None;
+    moved.effort_id = None;
+    moved.config_choices.clear();
+    moved.mode_id = None;
+    moved.updated_at = now_ms();
+    room::append_persona(&room.log, &moved).unwrap();
+    room.agent_switch_begin("ada", &previous, target, waiting)
+}
+
+/// Until the switch is settled: landed (none left) or failed.
+async fn settled(room: &Room) -> Option<AgentSwitch> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let now = room.info("ada").agent_switch;
+        if now.as_ref().is_none_or(|switch| switch.failure.is_some()) {
+            return now;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the switch never settled: {now:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Ada on Hotline Agent, on a model and effort of her own, up and running.
+async fn running_on_hotline(name: &str) -> (Arc<Room>, Arc<Fake>) {
+    let agents = Fake::new(Scripted::new(Vec::new()));
+    let room = room(name, agents.clone());
+    let mut ada = room.persona("ada").unwrap();
+    ada.model_id = Some("anthropic/claude-sonnet-5".to_string());
+    ada.effort_id = Some("high".to_string());
+    ada.config_choices
+        .insert("fast".to_string(), "on".to_string());
+    room::append_persona(&room.log, &ada).unwrap();
+    room.start("ada").await.unwrap();
+    (room, agents)
+}
+
+fn error_notices(room: &Room) -> Vec<String> {
+    tape(room, "ada")
+        .iter()
+        .filter(|event| event["kind"] == "notice" && event["level"] == "error")
+        .map(|event| event["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Why a harness's start is refused, as an agent that never finished coming up says it.
+fn never_started() -> String {
+    crate::driver::failure::Failure::startup("codex-acp never answered.".to_string()).notice()
+}
+
+/// A start on Codex with this notice, as a signed-out harness comes up.
+const SIGNED_OUT: &str = "Agent sign-in expired: Sign in to Codex again.\n\n{\"hotlineFailure\":{\"kind\":\"agent_auth\",\"title\":\"Agent sign-in expired\"}}";
+
+#[tokio::test]
+async fn a_switch_whose_agent_starts_lands_on_it_and_leaves_nothing_on_the_row() {
+    let (room, agents) = running_on_hotline("switch-lands").await;
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert_eq!(
+        settled(&room).await,
+        None,
+        "landed: the row has nothing to say"
+    );
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert_eq!(agents.views().last().unwrap().backend_id, "codex-acp");
+    assert_eq!(room.info("ada").state, SessionState::Ready);
+    assert_eq!(error_notices(&room), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_switch_whose_agent_does_not_start_goes_back_to_the_agent_model_and_effort_it_ran_on() {
+    let (room, agents) = running_on_hotline("switch-refused-start").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    let before = tape(&room, "ada").len();
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.backend_id, "codex-acp");
+    assert_eq!(failed.failure.as_deref(), Some("startup"));
+    assert_eq!(failed.said.as_deref(), never_started().split("\n\n").next());
+    // The record is back as it was: agent, model, effort and settings.
+    let back = room.persona("ada").unwrap();
+    assert_eq!(back.backend_id, "hotline");
+    assert_eq!(back.model_id.as_deref(), Some("anthropic/claude-sonnet-5"));
+    assert_eq!(back.effort_id.as_deref(), Some("high"));
+    assert_eq!(
+        back.config_choices.get("fast").map(String::as_str),
+        Some("on")
+    );
+    // Up again on the agent it ran on.
+    assert_eq!(room.info("ada").state, SessionState::Ready);
+    assert_eq!(agents.views().last().unwrap().backend_id, "hotline");
+    // One quiet line, nothing worse.
+    let said: Vec<Value> = tape(&room, "ada")[before..].to_vec();
+    let lines: Vec<(&str, &str)> = said
+        .iter()
+        .filter(|event| event["kind"] == "notice")
+        .map(|event| {
+            (
+                event["level"].as_str().unwrap(),
+                event["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(lines, vec![("info", "Codex didn't start")]);
+}
+
+#[tokio::test]
+async fn a_switch_to_a_signed_out_agent_goes_back_too_and_its_sign_in_card_is_not_written() {
+    let (room, agents) = running_on_hotline("switch-signed-out").await;
+    agents.sign_out_backend("codex-acp", SIGNED_OUT);
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.failure.as_deref(), Some("agent_auth"));
+    assert_eq!(
+        failed.said.as_deref(),
+        Some("Agent sign-in expired: Sign in to Codex again.")
+    );
+    assert_eq!(room.persona("ada").unwrap().backend_id, "hotline");
+    assert_eq!(room.info("ada").state, SessionState::Ready);
+    assert!(
+        error_notices(&room).is_empty(),
+        "{:?}",
+        error_notices(&room)
+    );
+}
+
+#[tokio::test]
+async fn when_the_agent_it_ran_on_does_not_start_either_it_stays_there_with_its_error() {
+    let (room, agents) = running_on_hotline("switch-both-fail").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    agents.refuse_backend("hotline", "Hotline Agent unavailable: connect a provider.");
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.backend_id, "codex-acp");
+    // On the agent it ran on, stopped with that agent's own reason, said
+    // as a failed restart is said: once, on the conversation.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while error_notices(&room).is_empty() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(room.persona("ada").unwrap().backend_id, "hotline");
+    let info = room.info("ada");
+    assert_eq!(info.state, SessionState::Stopped);
+    assert_eq!(
+        info.error.as_deref(),
+        Some("Hotline Agent unavailable: connect a provider.")
+    );
+    assert_eq!(
+        error_notices(&room),
+        vec!["Ada did not start: Hotline Agent unavailable: connect a provider.".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn a_later_switch_supersedes_one_on_its_way_and_still_goes_back_to_the_agent_that_ran() {
+    let (room, agents) = running_on_hotline("switch-superseded").await;
+    agents.refuse_backend("claude-acp", "Agent did not start: claude never answered.");
+    let first = begin(&room, "codex-acp", true);
+    assert!(
+        room.info("ada").agent_switch.unwrap().waiting,
+        "waiting for the turn"
+    );
+    let second = begin(&room, "claude-acp", false);
+    assert_eq!(
+        room.info("ada").agent_switch.unwrap().backend_id,
+        "claude-acp"
+    );
+
+    // The first one's turn comes and finds it superseded: nothing starts.
+    room.agent_switch_soon("ada", first).await.unwrap();
+    room.agent_switch_soon("ada", second).await.unwrap();
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.backend_id, "claude-acp");
+    assert!(
+        agents
+            .views()
+            .iter()
+            .all(|view| view.backend_id != "codex-acp"),
+        "Codex was never started"
+    );
+    // Back on the agent that ran, not the one it was only moving to.
+    assert_eq!(room.persona("ada").unwrap().backend_id, "hotline");
+}
+
+#[tokio::test]
+async fn a_start_asked_for_right_after_the_switch_waits_for_it_and_finds_the_agent_it_settled_on() {
+    let (room, agents) = running_on_hotline("switch-queued").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    // A message sent now starts the teammate the way the window's send does.
+    let info = room.start_for_person("ada").await.unwrap();
+    assert_eq!(info.state, SessionState::Ready);
+    assert_eq!(room.persona("ada").unwrap().backend_id, "hotline");
+    assert!(
+        room.info("ada").agent_switch.unwrap().failure.is_some(),
+        "settled before the message's start"
+    );
+    assert_eq!(error_notices(&room), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_desk_that_restarts_mid_switch_has_the_new_agent_on_record_and_nothing_on_the_row() {
+    let (room, agents) = running_on_hotline("switch-restart").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    let _token = begin(&room, "codex-acp", false);
+    let log = room.log.clone();
+    drop(room);
+    // The desk comes back on the same log: the record names the new agent,
+    // and a start there fails the way a failed start always has.
+    let reopened = Room::with_agents_and_computers(
+        log,
+        Arc::new(DeskKeys),
+        agents.clone(),
+        crate::computer::Computer::with_path(std::env::temp_dir().join("no-runtime")),
+    );
+    assert_eq!(reopened.persona("ada").unwrap().backend_id, "codex-acp");
+    assert_eq!(reopened.info("ada").agent_switch, None);
+    assert!(reopened.start_for_person("ada").await.is_err());
+    assert_eq!(
+        error_notices(&reopened),
+        vec![format!("Ada did not start: {}", never_started())]
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_before_anything_changed_is_said_on_the_row_and_leaves_a_switch_on_its_way_be() {
+    let (room, _agents) = running_on_hotline("switch-refusal").await;
+    room.agent_switch_refused(
+        "ada",
+        "grok-build",
+        "not_ready",
+        "Grok Build is not ready: Not installed",
+    );
+    let refused = room.info("ada").agent_switch.unwrap();
+    assert_eq!(
+        (refused.backend_id.as_str(), refused.failure.as_deref()),
+        ("grok-build", Some("not_ready"))
+    );
+    let _token = begin(&room, "codex-acp", true);
+    room.agent_switch_refused(
+        "ada",
+        "grok-build",
+        "not_ready",
+        "Grok Build is not ready: Not installed",
+    );
+    let pending = room.info("ada").agent_switch.unwrap();
+    assert_eq!(
+        (pending.backend_id.as_str(), pending.failure),
+        ("codex-acp", None)
+    );
+}
+
+/// Ada's reply to one line, a turn of its own.
+fn reply(text: &str) -> Vec<Update> {
+    vec![
+        Update::Message {
+            kind: MessageKind::Agent,
+            id: text.to_string(),
+            text: text.to_string(),
+        },
+        Update::Turn {
+            stop_reason: "end_turn".into(),
+            usage: None,
+        },
+    ]
+}
+
+/// The review's L2: a line sent while a switch waits behind the running
+/// turn is not steered into the old agent's turn and cannot keep the switch
+/// from landing. It waits for the turn, the switch lands, and the new agent
+/// answers it; and nothing polls for the turn's end.
+#[tokio::test]
+async fn a_line_sent_while_a_switch_waits_for_the_turn_is_answered_by_the_new_agent() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents =
+        Fake::new(Scripted::turns(vec![reply("first"), reply("second")]).gated(gate.clone()));
+    let room = room("switch-line-waits", agents.clone());
+    room.start("ada").await.unwrap();
+    let send = |words: &'static str| {
+        let room = room.clone();
+        tokio::spawn(async move { room.prompt("ada", words, None, None).await })
+    };
+    // A turn on Hotline Agent, caught in the middle.
+    send("first").await.unwrap().unwrap();
+    until("the first turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let token = begin(&room, "codex-acp", true);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert!(
+        room.info("ada").agent_switch.unwrap().waiting,
+        "after this turn"
+    );
+    // The person says more while it waits; the line waits for the turn
+    // (listening for its end) rather than joining it.
+    let listening = room.info_changes.receiver_count();
+    let second = send("second");
+    until("the line waits for the turn", || {
+        room.info_changes.receiver_count() > listening
+    })
+    .await;
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert_eq!(room.info("ada").state, SessionState::Thinking);
+    // The turn ends; the switch lands, and the line goes to the new agent.
+    gate.add_permits(64);
+    tokio::time::timeout(Duration::from_secs(5), second)
+        .await
+        .expect("the line was said")
+        .unwrap()
+        .unwrap();
+    until("the new agent answered", || agents.prompts_on().len() == 2).await;
+    assert_eq!(
+        agents.prompts_on(),
+        vec![
+            ("hotline".to_string(), "first".to_string()),
+            ("codex-acp".to_string(), "second".to_string()),
+        ]
+    );
+    assert!(agents.steered().is_empty(), "nothing joined the old turn");
+    assert_eq!(settled(&room).await, None, "the switch landed");
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+}
+
+/// A switch waiting behind a turn lands when the turn ends, with no line
+/// after it and nothing polling.
+#[tokio::test]
+async fn a_switch_waiting_for_the_turn_lands_when_it_ends() {
+    let gate = Arc::new(Semaphore::new(0));
+    let agents = Fake::new(Scripted::turns(vec![reply("first")]).gated(gate.clone()));
+    let room = room("switch-turn-ends", agents.clone());
+    room.start("ada").await.unwrap();
+    room.prompt("ada", "first", None, None).await.unwrap();
+    until("the turn is going", || {
+        room.info("ada").state == SessionState::Thinking
+    })
+    .await;
+    let token = begin(&room, "codex-acp", true);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    assert!(room.info("ada").agent_switch.unwrap().waiting);
+    gate.add_permits(64);
+    until("the switch landed", || {
+        room.info("ada").agent_switch.is_none()
+    })
+    .await;
+    until("up on the new agent", || {
+        room.info("ada").state == SessionState::Ready
+            && agents
+                .views()
+                .last()
+                .is_some_and(|view| view.backend_id == "codex-acp")
+    })
+    .await;
+}
+
+/// The review's edge: a record that cannot be put back is not said to have
+/// gone back. The row says the agent did not start and the teammate is
+/// still on it, and nothing else is started.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_that_cannot_be_put_back_is_said_on_the_row_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let (room, agents) = running_on_hotline("switch-not-back").await;
+    agents.refuse_backend("codex-acp", &never_started());
+    let token = begin(&room, "codex-acp", false);
+    // The room's record can no longer be written.
+    let record = hotline_support::paths::room_path(room.log.root());
+    assert!(record.exists(), "{}", record.display());
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new()
+        .append(true)
+        .open(&record)
+        .is_ok()
+    {
+        // Run as a user no permission stops: nothing to show here.
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let started = agents.views().len();
+    room.agent_switch_soon("ada", token).await.unwrap();
+    let failed = settled(&room).await.expect("the row says why");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(failed.backend_id, "codex-acp");
+    assert_eq!(failed.failure.as_deref(), Some("not_back"));
+    let said = failed.said.unwrap();
+    assert!(
+        said.starts_with(never_started().split("\n\n").next().unwrap()),
+        "{said}"
+    );
+    assert!(said.contains("could not go back"), "{said}");
+    assert_eq!(room.persona("ada").unwrap().backend_id, "codex-acp");
+    assert!(
+        agents.views()[started..]
+            .iter()
+            .all(|view| view.backend_id == "codex-acp"),
+        "the agent it ran on was not started under a record naming another"
+    );
+}
+
+/// The review's L1: going back is a change of agent like any other. Ada on
+/// Claude, which runs as the person, with her computer and a key granted
+/// to it protected; moved to Hotline Agent, confined, her computer is
+/// handed that key as Hotline Agent starts. It does not start, and going
+/// back to Claude stops the computer before Claude is started, as moving
+/// her there by hand would, so the key is gone; Claude's start holds it back.
+#[cfg(unix)]
+#[tokio::test]
+async fn going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached() {
+    let fixture = computer_room("switch-back-keys", Some("0.13.0"), TWO_RELEASES, true).await;
+    let room = fixture.room.clone();
+    room.vault
+        .as_ref()
+        .unwrap()
+        .set_shared(
+            "GITHUB_TOKEN",
+            crate::vault::StoredSecret::Variable {
+                value: "ghp_notarealtoken00000000000000000000001".into(),
+                r#use: Some(
+                    crate::vault::resolve_used_with(&crate::contract::UsedWith {
+                        service: "github".into(),
+                        host: None,
+                    })
+                    .unwrap(),
+                ),
+            },
+        )
+        .unwrap();
+    let mut ada = room.persona("ada").unwrap();
+    ada.backend_id = "claude-acp".to_string();
+    ada.reach = Some(crate::contract::Reach::Workspace);
+    ada.secrets = Some(vec!["GITHUB_TOKEN".to_string()]);
+    ada.secret_grants = Some(vec![crate::contract::SecretGrant {
+        name: "GITHUB_TOKEN".to_string(),
+        readable: false,
+        on: None,
+    }]);
+    enrol(&room.log, &ada);
+    room.start("ada").await.unwrap();
+    let state = || std::fs::read_to_string(fixture.root.join("state")).unwrap();
+    assert_eq!(state().trim(), "running");
+    let handed = |set: &std::collections::BTreeMap<String, Value>| set.contains_key("GITHUB_TOKEN");
+    assert!(
+        !fixture.taken.sets().iter().any(handed),
+        "on Claude the protected key is held back"
+    );
+    let commands = || {
+        std::fs::read_to_string(fixture.root.join("argv.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let seen = commands().len();
+    let sets = fixture.taken.sets().len();
+
+    fixture
+        .agents
+        .refuse_backend("hotline", "Hotline Agent unavailable: connect a provider.");
+    let token = begin(&room, "hotline", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    let failed = settled(&room).await.expect("the row says why");
+    assert_eq!(failed.backend_id, "hotline");
+    until("back up on Claude", || {
+        room.info("ada").state == SessionState::Ready
+            && fixture
+                .agents
+                .views()
+                .last()
+                .is_some_and(|view| view.backend_id == "claude-acp")
+    })
+    .await;
+    assert_eq!(room.persona("ada").unwrap().backend_id, "claude-acp");
+
+    // The failed start got as far as the computer, and handed it the key.
+    let after: Vec<_> = fixture.taken.sets()[sets..].to_vec();
+    let first_with = after.iter().position(handed);
+    assert!(
+        first_with.is_some(),
+        "Hotline Agent's start handed the key: {after:?}"
+    );
+    // Going back stopped it, before Claude's start started it again.
+    let since = commands()[seen..].to_vec();
+    let stop = since
+        .iter()
+        .position(|line| line.starts_with("stop "))
+        .unwrap_or_else(|| panic!("the computer was stopped going back: {since:?}"));
+    assert!(
+        since[stop..].iter().any(|line| line.starts_with("start ")),
+        "and started again for Claude after the stop: {since:?}"
+    );
+    // Claude's own start holds the key back again.
+    assert!(!handed(after.last().unwrap()), "{after:?}");
+}
+
+/// Going back puts back a mode only when the person picked it on the agent
+/// it goes back to: not one the record holds from another writer, and not
+/// one picked on another agent.
+#[tokio::test]
+async fn going_back_restores_only_the_mode_the_person_picked_on_that_agent() {
+    for (case, picked_on) in [
+        ("picked", Some("hotline")),
+        ("unpicked", None),
+        ("elsewhere", Some("codex-acp")),
+    ] {
+        let (room, agents) = running_on_hotline(&format!("switch-mode-{case}")).await;
+        let mut ada = room.persona("ada").unwrap();
+        ada.mode_id = Some("plan".to_string());
+        room::append_persona(&room.log, &ada).unwrap();
+        if let Some(backend) = picked_on {
+            crate::session::switch::mode_chosen(room.log.root(), "ada", backend, "plan");
+        }
+        agents.refuse_backend("codex-acp", &never_started());
+        let token = begin(&room, "codex-acp", false);
+        assert_eq!(
+            room.persona("ada").unwrap().mode_id,
+            None,
+            "{case}: the new agent's default"
+        );
+        room.agent_switch_soon("ada", token).await.unwrap();
+        settled(&room).await.expect("the row says why");
+        let back = room.persona("ada").unwrap();
+        assert_eq!(back.backend_id, "hotline");
+        assert_eq!(
+            back.mode_id.as_deref(),
+            (case == "picked").then_some("plan"),
+            "{case}"
+        );
+    }
+}
+
+/// Back in the mode that approves everything, which the person picked
+/// there, the conversation is told again that no card will appear.
+#[tokio::test]
+async fn going_back_into_always_approve_says_again_that_cards_are_skipped() {
+    use crate::driver::acp::modes::{RUN_EVERYTHING, relaunches};
+    let always = ["cursor", "grok-build"]
+        .into_iter()
+        .find(|backend| relaunches(backend, RUN_EVERYTHING))
+        .expect("an agent whose Always approve is a launch");
+    let (room, agents) = running_on_hotline("switch-mode-always").await;
+    let mut ada = room.persona("ada").unwrap();
+    ada.backend_id = always.to_string();
+    ada.mode_id = Some(RUN_EVERYTHING.to_string());
+    room::append_persona(&room.log, &ada).unwrap();
+    crate::session::switch::mode_chosen(room.log.root(), "ada", always, RUN_EVERYTHING);
+    agents.refuse_backend("codex-acp", &never_started());
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    settled(&room).await.expect("the row says why");
+    assert_eq!(
+        room.persona("ada").unwrap().mode_id.as_deref(),
+        Some(RUN_EVERYTHING)
+    );
+    let name = crate::driver::acp::registry::name_of(room.log.root(), always).unwrap();
+    let told: Vec<String> = tape(&room, "ada")
+        .iter()
+        .filter(|event| event["kind"] == "notice")
+        .filter_map(|event| event["text"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        told.contains(&format!("{name} skips permission cards")),
+        "{told:?}"
+    );
+}

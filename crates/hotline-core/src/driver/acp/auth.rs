@@ -4,7 +4,7 @@ use crate::driver::auth::{Attempt, SignIn, SignInMethod};
 use crate::wire::AuthStatus;
 use tokio_util::sync::CancellationToken;
 
-fn supported(method: &acp::AuthMethod) -> bool {
+pub(super) fn supported(method: &acp::AuthMethod) -> bool {
     match method {
         // Before typed terminal methods, some harnesses put executable login
         // descriptors in metadata. Missing `type` deserializes as Agent, but
@@ -201,7 +201,14 @@ async fn authenticate(
                 .clone();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let task = tokio::spawn(async move {
-                let result = crate::driver::auth::terminal(launch, cwd, method, attempt).await;
+                let result = crate::driver::auth::terminal(
+                    launch,
+                    cwd,
+                    method,
+                    attempt,
+                    crate::driver::auth::TerminalSize::CARD,
+                )
+                .await;
                 let _ = tx.send(result);
             });
             *lock(&agent.live.terminal_done) = Some(task);

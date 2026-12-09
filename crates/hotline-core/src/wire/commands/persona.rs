@@ -411,6 +411,7 @@ pub(super) async fn set_mode(
             let gate = room.policy_update_lock();
             let _held = gate.lock().await;
             update_persona(log, room, persona_id, &json!({ "modeId": mode_id }))?;
+            crate::session::switch::mode_chosen(log.root(), persona_id, &backend_id, mode_id);
         }
         room.reattach(persona_id).await?;
         return Ok(room.info(persona_id));
@@ -428,6 +429,9 @@ pub(super) async fn set_mode(
     if living(log, persona_id)?.mode_id.as_deref() != Some(mode_id) {
         update_persona(log, room, persona_id, &json!({ "modeId": mode_id }))?;
     }
+    // The person's own pick, kept apart from the record's mode, which other
+    // writers set too: only this one is put back when a switch goes back.
+    crate::session::switch::mode_chosen(log.root(), persona_id, &backend_id, mode_id);
     if resting {
         return Ok(crate::wire::roster::offered_info(log, room, persona_id));
     }
@@ -558,7 +562,7 @@ pub(super) struct Updated {
 /// a folder change's remake. Secrets are held in the container's memory and
 /// in the environment of the jobs it started, and a stop ends both; the
 /// next start hands it the set granted then.
-pub(super) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
+pub(crate) fn computer_taken(previous: &Persona, updated: &Persona) -> Option<Taken> {
     let on = |persona: &Persona| {
         persona
             .computer

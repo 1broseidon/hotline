@@ -649,8 +649,16 @@ impl ChildAgent {
                 .as_deref()
                 .map(|id| super::catalog::listed_as(id, &info.models).to_string())
                 .filter(|id| *id != info.current_model_id);
-            let offered = |id: &String, list: &[crate::contract::ConfigChoice], what: &str| {
-                let offered = list.is_empty() || list.iter().any(|one| one.id == *id);
+            // An agent that lists no models may still take one by id; one
+            // that lists no modes has none, and is sent no mode id: an id
+            // the session did not list is dropped and the agent's own
+            // default stands, never a mode it did not offer.
+            let offered = |id: &String,
+                           list: &[crate::contract::ConfigChoice],
+                           what: &str,
+                           none_is_any: bool| {
+                let offered =
+                    (none_is_any && list.is_empty()) || list.iter().any(|one| one.id == *id);
                 if !offered {
                     eprintln!(
                         "[acp] {}'s {what} {id} is not one {} offers now; it opens on the agent's own",
@@ -660,8 +668,8 @@ impl ChildAgent {
                 offered
             };
             (
-                mode.filter(|id| offered(id, &info.modes, "mode")),
-                model.filter(|id| offered(id, &info.models, "model")),
+                mode.filter(|id| offered(id, &info.modes, "mode", false)),
+                model.filter(|id| offered(id, &info.models, "model", true)),
             )
         };
         if let Some(mode) = mode {

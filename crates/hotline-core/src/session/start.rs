@@ -239,7 +239,11 @@ impl Room {
         } else {
             SessionState::Ready
         };
-        if let Some(text) = driver.startup_failure() {
+        // A switch finding out whether the agent starts says its failure on the
+        // switcher's row and in one quiet line, and goes back (`session/switch.rs`).
+        if let Some(text) = driver.startup_failure()
+            && !self.switch_probing(&persona.id, &persona.backend_id)
+        {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {

@@ -72,6 +72,37 @@ pub struct SessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub browser: Option<BrowserView>,
+    /// A move to another agent on its way, or the last one that did not
+    /// land, for the switcher's row. Held by the running desk only: a desk
+    /// that restarts mid-switch has the record it wrote, and nothing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_switch: Option<AgentSwitch>,
+}
+
+/// A teammate's move to another agent (`session.set_backend`), as the
+/// switcher shows it on that agent's row: on its way, waiting for the turn
+/// in progress, or why it did not land. A start that fails puts the
+/// teammate back on the agent, model and effort it ran on before, so a
+/// failed switch is said here and not by moving the tick.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "contract.ts", optional_fields)]
+pub struct AgentSwitch {
+    /// The agent being moved to.
+    pub backend_id: String,
+    /// It waits for the turn in progress to end before it starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub waiting: bool,
+    /// Why it did not land: a failure kind of the desk's
+    /// (`startup`, `agent_auth`, `no_provider`, ...) or a refusal before
+    /// anything changed (`not_ready`, `no_agent`). Absent while on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// The desk's own words for it, for the row's tooltip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// Who is driving a teammate's desk browser.
@@ -496,6 +527,10 @@ pub struct BackendChoice {
     /// new on this desk, or its sign-in expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<bool>,
+    /// Installed and never looked at on this desk, and being looked at now:
+    /// whether it wants a sign-in first is not known yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checking: Option<bool>,
 }
 
 /// What a harness offered the last time a session of it opened on this

@@ -122,8 +122,8 @@ the Copilot connection.
 
 **Settings → General → New teammates → Model** is the model a new Hotline
 Agent teammate starts on. Change any teammate's model, and its reasoning
-effort, on the **Model** page of its conversation's menu (the key at the top
-right of the conversation).
+effort, from the **Agent** row at the foot of its conversation's menu (the
+key at the top right of the conversation).
 
 ## Use for
 

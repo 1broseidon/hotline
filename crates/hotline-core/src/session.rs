@@ -101,6 +101,7 @@ mod secrets;
 mod send_trace;
 mod sides;
 mod start;
+pub(crate) mod switch;
 pub(crate) use sides::{newest_line, preview_line};
 pub(crate) mod browser;
 mod browser_passkeys;
@@ -536,6 +537,7 @@ pub fn idle_info(persona_id: &str) -> SessionInfo {
         processes: Vec::new(),
         plan_usage: None,
         browser: None,
+        agent_switch: None,
     }
 }
 
@@ -842,6 +844,11 @@ pub struct Room {
     /// finding nothing running and leaving it stopped; the person's stop
     /// takes the mark away (`session/start.rs`).
     restarts_owed: Mutex<HashSet<String>>,
+    /// Each teammate's move to another agent on its way, or the last one
+    /// that did not land (`session/switch.rs`), and the tokens that tell a
+    /// later switch from an earlier one. The running desk's alone.
+    agent_switches: Mutex<HashMap<String, switch::Switch>>,
+    switch_tokens: std::sync::atomic::AtomicU64,
     info_changes: broadcast::Sender<SessionInfo>,
     /// Teammates whose picture is being drawn right now. Not session state:
     /// a picture is drawn whether or not a session is running, and nothing
@@ -1161,6 +1168,8 @@ impl Room {
             resting: Mutex::new(HashMap::new()),
             starts: Mutex::new(HashMap::new()),
             restarts_owed: Mutex::new(HashSet::new()),
+            agent_switches: Mutex::new(HashMap::new()),
+            switch_tokens: std::sync::atomic::AtomicU64::new(0),
             computer_links: ComputerLinks::default(),
             info_changes: broadcast::channel(BROADCAST_DEPTH).0,
             drawing: Mutex::new(HashSet::new()),
@@ -1375,6 +1384,7 @@ impl Room {
             info.processes.extend(processes.listed());
         }
         info.browser = self.browser_view(persona_id);
+        info.agent_switch = self.agent_switch_view(persona_id);
         info
     }
 

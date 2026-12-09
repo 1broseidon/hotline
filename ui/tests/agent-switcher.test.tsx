@@ -21,6 +21,9 @@ let listed: BackendChoice[] = [];
 let backendAnswer: { kind: "ok" } | { kind: "hold" } | { kind: "refuse"; error: string } = { kind: "ok" };
 /** What `backend.auth.poll` answers, in turn; the last again once they run out. */
 let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" }[] = [];
+/** How `harness.setup` answers (a refusal by its words), and what `harness.setup_status` answers in turn; the last again once they run out. */
+let setUpAnswer: { state: string; error?: string } | { refuse: string } = { state: "installing" };
+let setUpPolls: { state: string; error?: string }[] = [{ state: "missing" }];
 
 class FakeCore {
 	static readonly OPEN = 1;
@@ -49,6 +52,16 @@ class FakeCore {
 				if (backendAnswer.kind === "refuse") this.reply({ id: frame["id"], ok: false, error: backendAnswer.error });
 				else if (backendAnswer.kind === "hold") this.held.push(() => this.reply({ id: frame["id"], ok: true, result: null }));
 				else this.reply({ id: frame["id"], ok: true, result: null });
+				return;
+			}
+			if (frame["cmd"] === "harness.setup") {
+				if ("refuse" in setUpAnswer) this.reply({ id: frame["id"], ok: false, error: setUpAnswer.refuse });
+				else this.reply({ id: frame["id"], ok: true, result: { backendId: "antigravity-acp", ...setUpAnswer } });
+				return;
+			}
+			if (frame["cmd"] === "harness.setup_status") {
+				const status = setUpPolls.length > 1 ? setUpPolls.shift() : setUpPolls[0];
+				this.reply({ id: frame["id"], ok: true, result: { backendId: "antigravity-acp", ...status } });
 				return;
 			}
 			if (frame["cmd"] === "backend.auth.poll") {
@@ -84,6 +97,8 @@ beforeEach(async () => {
 	FakeCore.all = [];
 	backendAnswer = { kind: "ok" };
 	signInPolls = [{ state: "running", output: "" }];
+	setUpAnswer = { state: "installing" };
+	setUpPolls = [{ state: "missing" }];
 	listed = desk();
 	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
 	replaceDesks([{ id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "local-key" }]);
@@ -114,7 +129,7 @@ const desk = (): BackendChoice[] => [
 	backend("antigravity-acp", "Google Antigravity", { signIn: true, models: [{ id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }] }),
 	backend("codex-acp", "Codex", { models: [{ id: "gpt-5.5", name: "GPT-5.5" }, { id: "gpt-5.5-mini", name: "GPT-5.5 Mini" }] }),
 	backend("claude-acp", "Claude Code", { models: [opus, { id: "sonnet", name: "Sonnet 5" }] }),
-	backend("cursor", "Cursor"),
+	backend("kimi", "Kimi CLI"),
 	backend("opencode", "OpenCode"),
 	backend("gemini", "Gemini CLI", { signIn: true }),
 	backend("amp", "Amp", { unavailable: "Not installed" }),
@@ -422,15 +437,15 @@ test("behind the door: less tested, ready ones one line each, a sign-in under Ne
 	await showOthers();
 	expect(container.querySelector(".agent-door-hint")?.textContent).toBe("Less tested, may break");
 	expect(labels()).toEqual(["Ready", "Needs setup"]);
-	expect(titles()).toEqual(["Cursor", "OpenCode", "Gemini CLI"]);
-	expect(rowOf("Cursor").querySelector(".menu-row-under")).toBeNull();
-	expect(rowOf("Cursor").hasAttribute("data-plain")).toBe(true);
+	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI"]);
+	expect(rowOf("Kimi CLI").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Kimi CLI").hasAttribute("data-plain")).toBe(true);
 	expect(keyOf("Gemini CLI")?.textContent).toBe("Sign in");
 	const fold = container.querySelector<HTMLButtonElement>(".agent-fold")!;
 	expect(fold.textContent).toBe("Not installed2");
 	expect(fold.getAttribute("aria-expanded")).toBe("false");
 	await act(async () => fold.click());
-	expect(titles()).toEqual(["Cursor", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
+	expect(titles()).toEqual(["Kimi CLI", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
 	// One line each under the fold, which already says why; the reason is the tooltip.
 	expect(rowOf("Amp").querySelector(".menu-row-under")).toBeNull();
 	expect(rowOf("Corust Agent").querySelector(".menu-row-under")).toBeNull();
@@ -439,11 +454,11 @@ test("behind the door: less tested, ready ones one line each, a sign-in under Ne
 });
 
 test("a teammate on an agent behind the door: the door names it, and its row there has the tick", async () => {
-	await showList(entry("cursor"));
-	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("In use · Cursor");
+	await showList(entry("kimi"));
+	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("In use · Kimi CLI");
 	expect(container.querySelectorAll(".agent-row[data-in-use]")).toHaveLength(0);
-	await showOthers(entry("cursor"));
-	expect(rowOf("Cursor").hasAttribute("data-in-use")).toBe(true);
+	await showOthers(entry("kimi"));
+	expect(rowOf("Kimi CLI").hasAttribute("data-in-use")).toBe(true);
 });
 
 test("an agent never looked at here says Checking where it stands, offers no press, and settles to what its look found", async () => {
@@ -489,6 +504,73 @@ test("signed in with an API key, the row says so, since the key is billed", asyn
 	expect(agents.failureWords({ kind: "agent_auth" }).words.split(" ").length).toBeLessThanOrEqual(5);
 });
 
+test("Grok Build is one row: a teammate stored on its old id, cursor, is on it, and cursor is never a row of its own", async () => {
+	listed = [...desk().map((one) => (one.id === "grok-build" ? backend("grok-build", "Grok Build") : one)), backend("cursor", "Cursor")];
+	await showList(entry("cursor"));
+	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Grok Build", "Google Antigravity"]);
+	expect(rowOf("Grok Build").hasAttribute("data-in-use")).toBe(true);
+	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("Best effort · 2 ready");
+	await showOthers(entry("cursor"));
+	expect(titles()).not.toContain("Cursor");
+	expect(agents.canonicalAgent("cursor")).toBe("grok-build");
+});
+
+/** The desk's list with Antigravity not installed, Hotline's own copy not set up yet. */
+const agyMissing = () => desk().map((one) => (one.id === "antigravity-acp" ? backend("antigravity-acp", "Google Antigravity", { unavailable: "Not installed", models: one.models ?? [] }) : one));
+
+test("Set up on Antigravity sets its program up at the desk: Setting up, then a tick where it stands, under Ready once the page opens again", async () => {
+	listed = agyMissing();
+	await showList();
+	setUpPolls = [{ state: "installing" }, { state: "installing" }, { state: "installed" }];
+	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
+	expect(under("Google Antigravity")).toBe("Not installed");
+	// Done at the desk, not in the browser: no arrow out.
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Set up");
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(core().asked("harness.setup")).toEqual([{ backendId: "antigravity-acp" }]);
+	expect(under("Google Antigravity")).toBe("Setting up");
+	expect(keyOf("Google Antigravity")).toBeNull();
+	const before = titles();
+	listed = desk();
+	signedIn("antigravity-acp");
+	await wait(1700);
+	await settle();
+	expect(titles()).toEqual(before);
+	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
+	expect(under("Google Antigravity")).toBe("Set up");
+	expect(rowOf("Google Antigravity").querySelector(".agent-signed svg")).not.toBeNull();
+	expect(core().asked("session.set_backend")).toEqual([]);
+	await reopen();
+	expect(sectionOf("Google Antigravity")).toBe("Ready");
+});
+
+test("a set-up the desk refuses says why in its words; one that fails offers Try again; other agents' Set up still opens the docs", async () => {
+	listed = agyMissing();
+	setUpAnswer = { refuse: "Set up at the desk" };
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(under("Google Antigravity")).toBe("Set up at the desk");
+	expect(keyOf("Google Antigravity")).toBeNull();
+
+	await act(async () => root.render(<div />));
+	setUpAnswer = { state: "failed", error: "Download failed" };
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(under("Google Antigravity")).toBe("Download failed");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Try again");
+	// Grok Build, not installed, is set up from its docs as before.
+	expect(keyOf("Grok Build")?.textContent).toBe("Set up↗");
+	expect(core().asked("harness.setup")).toHaveLength(2);
+});
+
+test("the sheet's key names where the link goes", () => {
+	expect(agents.linkHost("https://auth.openai.com/oauth/authorize?client_id=x")).toBe("auth.openai.com");
+	expect(agents.linkHost("not a link")).toBe("link");
+});
+
 test("the sheet offers a sign-in address only when it is whole", () => {
 	const row = (text: string, wrapped = false) => ({ text, wrapped });
 	const url = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&state=Zx81";
@@ -517,7 +599,7 @@ test("rows keep the places the page opened with, in the page's order", () => {
 });
 
 test("a row still checking is not counted as ready behind the door", () => {
-	const others = agents.agentPage([{ id: "cursor", name: "Cursor", models: [], checking: true }, { id: "opencode", name: "OpenCode", models: [] }], "claude-acp", null).others;
+	const others = agents.agentPage([{ id: "kimi", name: "Kimi CLI", models: [], checking: true }, { id: "opencode", name: "OpenCode", models: [] }], "claude-acp", null).others;
 	expect(agents.doorWords(others)).toBe("Best effort · 1 ready");
 });
 

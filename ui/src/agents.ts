@@ -20,6 +20,25 @@ export const FIRST_CLASS: readonly string[] = [HOTLINE, "claude-acp", "codex-acp
 /** Where Set up sends the person: the docs page that says what each agent needs installed. */
 export const SETUP_DOCS = "https://hotline.dev/docs/setup/teammates/";
 
+/**
+ * Ids that name another agent without being one of their own: `cursor` was
+ * the Cursor CLI's id through 0.51 and is Grok Build's now (the desk's
+ * `grok_build::ALIASES`). Read as that agent, never a row of their own.
+ */
+const ALIASES: Readonly<Record<string, string>> = { cursor: "grok-build" };
+
+/** The agent an id stands for: an alias is the agent it names. */
+export function canonicalAgent(id: string): string {
+	return ALIASES[id] ?? id;
+}
+
+/**
+ * The agents whose Set up the desk does itself (`harness.setup`, the desk's
+ * own seat): Hotline installs its own copy of the agent's program. Set up
+ * on any other opens the docs.
+ */
+export const SETS_UP_AT_DESK: ReadonlySet<string> = new Set(["antigravity-acp"]);
+
 /** An agent the desk can run a teammate on, as `backends.list` says it. */
 export type Agent = {
 	id: string;
@@ -68,6 +87,8 @@ type RowState =
 	| { kind: "checking" }
 	/** Signed in on its row while the page is open: it stays where it stood until the page opens again. `withKey`: by an API key, which bills the key. */
 	| { kind: "signed-in"; withKey: boolean }
+	/** Set up on its row while the page is open: it stays where it stood until the page opens again. */
+	| { kind: "installed" }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }
 	/** Hotline Agent with no account connected. */
@@ -117,7 +138,7 @@ export function failureWords(failure: SwitchFailure): { words: string; key: RowK
  * Each agent's row: the one in use, one being moved to, one whose switch
  * did not land, one that needs setting up first, or one a press switches to.
  */
-function rowState(agent: Agent, inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean>): RowState {
+function rowState(agent: Agent, inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean>, setUpHere: ReadonlySet<string>): RowState {
 	if (switching !== null && switching.backendId === agent.id) {
 		if (switching.failed !== undefined) {
 			const { words, key } = failureWords(switching.failed);
@@ -130,6 +151,7 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
 	if (agent.id === inUse) return { kind: "ready" };
 	const withKey = signedHere.get(agent.id);
 	if (withKey !== undefined) return { kind: "signed-in", withKey };
+	if (setUpHere.has(agent.id)) return { kind: "installed" };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
 	// Not called ready before a look has said so (a signed-out agent would
@@ -145,7 +167,7 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null, sign
  * switch just went to, or one still being checked, which says so.
  */
 function isReady(state: RowState): boolean {
-	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in";
+	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in" || state.kind === "installed";
 }
 
 /**
@@ -179,14 +201,24 @@ export function anyChecking(agents: Agent[]): boolean {
  * Needs setup, and the rest of the desk's agents behind the door. One the
  * desk does not list (never read yet) still stands, as not ready to say more.
  */
-export function agentPage(agents: Agent[], inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean> = new Map()): { ready: AgentRow[]; setup: AgentRow[]; others: AgentRow[] } {
-	const at = new Map(agents.map((agent) => [agent.id, agent]));
-	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, inUse, switching, signedHere) }));
+export function agentPage(
+	agents: Agent[],
+	inUse: string,
+	switching: Switching | null,
+	signedHere: ReadonlyMap<string, boolean> = new Map(),
+	setUpHere: ReadonlySet<string> = new Set(),
+): { ready: AgentRow[]; setup: AgentRow[]; others: AgentRow[] } {
+	// An alias is the agent it names: one row, the one in use when either is.
+	const own = agents.filter((agent) => canonicalAgent(agent.id) === agent.id);
+	const using = canonicalAgent(inUse);
+	const moving = switching === null ? null : { ...switching, backendId: canonicalAgent(switching.backendId) };
+	const at = new Map(own.map((agent) => [agent.id, agent]));
+	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, using, moving, signedHere, setUpHere) }));
 	const first = rows(FIRST_CLASS.flatMap((id) => at.get(id) ?? []));
 	return {
 		ready: first.filter((row) => isReady(row.state)),
 		setup: first.filter((row) => !isReady(row.state)),
-		others: rows(agents.filter((agent) => !FIRST_CLASS.includes(agent.id))),
+		others: rows(own.filter((agent) => !FIRST_CLASS.includes(agent.id))),
 	};
 }
 
@@ -244,6 +276,19 @@ export function wholeLink(rows: { text: string; wrapped: boolean }[], cols: numb
 		}
 	}
 	return found;
+}
+
+/**
+ * The host the sheet's key names ("Open auth.openai.com"), so the person
+ * sees where it goes: an OSC 8 link's address can differ from the text the
+ * terminal shows. "link" when the address has no host to name.
+ */
+export function linkHost(link: string): string {
+	try {
+		return new URL(link).hostname || "link";
+	} catch {
+		return "link";
+	}
 }
 
 /** The address an OSC 8 hyperlink names (`params;uri`), when it is https. */

@@ -198,30 +198,58 @@ fn prose_route(
     tell()
 }
 
-/// Which running work a stop in `text` means: a helper it names by id or
-/// title, everything when it says so, else the one piece that runs, the main
-/// conversation's turn first. `None` when several helpers run, the main
-/// conversation does not, and none is named.
+/// Which running work a stop in `text` means. The stop is read up to where
+/// it starts saying what to keep ([`keep_from`]): "stop the main task but
+/// leave all helpers running" stops the main task, and an "all" or a name
+/// after that point neither widens the stop nor picks what it keeps. In the
+/// part that stops: a helper it names by id or title; everything when it
+/// says so and keeps nothing; else the narrower stop, never everything: the
+/// main conversation's turn, or the one helper left. `None` when several
+/// helpers are left, none is named and the main conversation's turn is not
+/// one to stop: the front hears what runs and asks.
 fn stop_target(text: &str, running: &RunningWork) -> Option<String> {
-    let lower = text.to_lowercase();
-    let named = running.helpers.iter().find(|helper| {
-        lower.contains(&helper.id.to_lowercase())
-            || (helper.title.chars().count() >= 3 && lower.contains(&helper.title.to_lowercase()))
-    });
-    if let Some(helper) = named {
-        return Some(helper.id.clone());
+    let cut = keep_from(text);
+    let (stop, keep) = text.split_at(cut.unwrap_or(text.len()));
+    let (stop, keep) = (stop.to_lowercase(), keep.to_lowercase());
+    let names = |part: &str, helper: &WorkItem| {
+        part.contains(&helper.id.to_lowercase())
+            || (helper.title.chars().count() >= 3 && part.contains(&helper.title.to_lowercase()))
+    };
+    let left: Vec<&WorkItem> = running
+        .helpers
+        .iter()
+        .filter(|helper| !names(&keep, helper))
+        .collect();
+    if let Some(named) = left.iter().find(|helper| names(&stop, helper)) {
+        return Some(named.id.clone());
     }
     static ALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(all|everything|every\s+\w+)\b").expect("fixed words")
     });
-    if ALL.is_match(text) {
+    if cut.is_none() && ALL.is_match(&stop) {
         return Some("all".into());
     }
-    match (&running.main, running.helpers.as_slice()) {
-        (Some(_), _) | (None, []) => Some("main".into()),
-        (None, [only]) => Some(only.id.clone()),
-        (None, _) => None,
+    static MAIN: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bmain\b").expect("fixed words"));
+    let main = running.main.is_some() && !MAIN.is_match(&keep);
+    match (main, left.as_slice()) {
+        (true, _) => Some("main".into()),
+        (false, [only]) => Some(only.id.clone()),
+        (false, []) if running.main.is_none() => Some("main".into()),
+        (false, _) => None,
     }
+}
+
+/// Where a stop starts saying what to keep or leave running ("but leave",
+/// "except", "keep", "not", "everything else"), if it does.
+fn keep_from(text: &str) -> Option<usize> {
+    static KEEP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(but|except|apart\s+from|aside\s+from|other\s+than|besides|save\s+for|leave|leaving|keep|keeping|not|don'?t|do\s+not|let\s+(?:\w+\s+){0,3}?(?:run|running|continue|carry\s+on|go\s+on|finish)|(?:everything|all|anything)\s+else)\b",
+        )
+        .expect("fixed words")
+    });
+    KEEP.find(text).map(|found| found.start())
 }
 
 /// Whether `text` asks what runs for the teammate now: its own work, not
@@ -1179,6 +1207,73 @@ mod tests {
         let (name, _) = prose_route(stop, Some("Stop."), Some(&main), &desk);
         assert_eq!(name, TELL_TEAMMATE);
         let (name, _) = prose_route(stop, Some("Stop."), None, &known);
+        assert_eq!(name, TELL_TEAMMATE);
+    }
+
+    /// A stop is as wide as what it asks to stop, not as wide as any "all"
+    /// in it: an "all" or a name in what it says to keep never widens it or
+    /// picks what it keeps, and a stop that keeps something is never
+    /// everything. Plain "stop everything" still is. The person's own stop
+    /// words are still needed.
+    #[test]
+    fn a_stop_that_keeps_something_running_never_stops_everything() {
+        let known = names(Speaks::AsTeammate);
+        let all = RunningWork {
+            main: Some(item("main", "Redo the deck")),
+            helpers: vec![
+                item("a1b2c3d4", "Boat count"),
+                item("e5f6a7b8", "Tide table"),
+            ],
+        };
+        let route_of = |text: &str, running: &RunningWork| {
+            let (name, arguments) = prose_route(text, Some(text), Some(running), &known);
+            route(&name, &arguments).unwrap()
+        };
+        // The reviewer's two: the main task, the helpers kept.
+        for text in [
+            "Stop the main task but leave all helpers running.",
+            "Stop the deck work, everything else should keep running.",
+            "Cancel the main task and keep every helper going.",
+            "Stop the current task, not the helpers.",
+        ] {
+            assert_eq!(route_of(text, &all), Route::Stop(StopWhat::Main), "{text}");
+        }
+        // A helper kept by name is not the one stopped, nor is the main
+        // task kept by name.
+        assert_eq!(
+            route_of("Stop the tide table but keep the boat count going.", &all),
+            Route::Stop(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        let helpers = RunningWork {
+            main: None,
+            ..all.clone()
+        };
+        assert_eq!(
+            route_of("Stop everything except the boat count.", &helpers),
+            Route::Stop(StopWhat::Helper("e5f6a7b8".into()))
+        );
+        assert_eq!(
+            route_of("Stop all the helpers but keep the main task.", &all),
+            Route::Check,
+            "two helpers left and the main task kept: the front asks"
+        );
+        // Plain "everything" is still everything.
+        for text in [
+            "Stop everything.",
+            "Stop all of it.",
+            "Cancel it all, please.",
+            "Stop every helper and the main task.",
+            "Never mind, drop everything.",
+        ] {
+            assert_eq!(route_of(text, &all), Route::Stop(StopWhat::All), "{text}");
+        }
+        // The model's stop without the person's stop words stops nothing.
+        let (name, _) = prose_route(
+            "Stop everything.",
+            Some("Make it blue."),
+            Some(&all),
+            &known,
+        );
         assert_eq!(name, TELL_TEAMMATE);
     }
 

@@ -1,32 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PlanUsage, PlanWindow } from "../generated/contract";
-import { type PlanPool, periodName, planAsOf, planPools, resetText, usedShare, windowState, windowUse } from "../plan";
+import { ChevronDownIcon } from "../icons";
+import { gaugeWindows, type PlanPool, periodName, planAsOf, planPools, resetText, usedShare, windowState, windowUse } from "../plan";
 
 /**
- * The plan at the foot of the conversation's menu (owner's pick, 2026-12-09):
- * a row per pool, each a dial drawn as the band's gauge was (the week or
- * month the outer ring, the 5 hours the inner, an arc from twelve o'clock
- * as far round as each is used), its shares as words beside it, "5h 12%
- * Week 38%", and when the week resets under them. A pool is named over its
- * numbers when the plan has more than one. Near a limit an arc is amber and
- * its figure carries a triangle; reached, a barred circle, "full", and the
- * line under says when it is back. Nothing to open, nothing moves but an
- * arc easing to a new reading, and every row keeps its height. Shown only
- * while the teammate's login has a reading; a window whose reset has passed
- * since it was read shows no figure until it is read again, and the dials
- * draw again when a reset passes.
+ * The plan at the foot of the conversation's menu (owner, 2026-12-09):
+ * folded, one row under the Agent row, every time the menu opens: the main
+ * week's ring in the icon column, "Weekly usage", the week's share at the
+ * right and a chevron that opens upward. Trouble is never folded away: a
+ * window near or at its limit anywhere turns the share amber with its mark
+ * when it is the week, else says itself on the row's second line. Pressed,
+ * the row stays where it is and the pools' dials grow above it, between it
+ * and the Agent row: a dial per pool (the week or month outside, the 5
+ * hours inside), its shares as words, and when it resets. Pressed again,
+ * Escape, or the menu closing folds it. Shown only while the teammate's
+ * login has a reading; a window whose reset has passed since it was read
+ * shows no figure until it is read again, and it draws again when a reset
+ * passes.
  */
 export function PlanGauge({
 	plan,
 	onOpen,
 }: {
 	plan: PlanUsage | undefined;
-	/** When the dials are first drawn, so a stale reading is read again. */
+	/** When the row is first drawn, so a stale reading is read again. */
 	onOpen?: (() => void) | undefined;
 }) {
 	const [, redraw] = useState(0);
+	const [open, setOpen] = useState(false);
+	const key = useRef<HTMLButtonElement>(null);
+	const dials = useId();
 	const now = Date.now();
-	const pools = planPools(plan === undefined ? undefined : planAsOf(plan, now));
+	const current = plan === undefined ? undefined : planAsOf(plan, now);
+	const pools = planPools(current);
 
 	useEffect(() => {
 		const from = Date.now();
@@ -39,7 +45,8 @@ export function PlanGauge({
 
 	const opened = useRef(onOpen);
 	opened.current = onOpen;
-	const shown = pools.length > 0;
+	const main = current === undefined ? undefined : gaugeWindows(current)[0];
+	const shown = main !== undefined && pools.length > 0;
 	useEffect(() => {
 		if (shown) opened.current?.();
 	}, [shown]);
@@ -47,13 +54,91 @@ export function PlanGauge({
 	if (!shown) return null;
 	// The 5 hours and the week on fixed columns in every row: a pool with no 5 hours keeps the first empty.
 	const slots = pools.some((pool) => pool.short !== undefined);
+	const title = `${periodName(main) === "Week" ? "Weekly" : periodName(main) === "Month" ? "Monthly" : periodName(main)} usage`;
+	const trouble = troubleLine(pools, main, now);
+	const state = windowState(main);
 	return (
-		<section className="plan-foot" aria-label="Plan usage">
-			{pools.map((pool) => (
-				<Pool key={pool.key} pool={pool} slots={slots} now={now} />
-			))}
+		<section
+			className="plan-foot"
+			aria-label="Plan usage"
+			data-open={open ? "true" : undefined}
+			onKeyDown={(event) => {
+				// Escape folds the dials before the menu hears it.
+				if (event.key !== "Escape" || !open) return;
+				event.preventDefault();
+				event.stopPropagation();
+				setOpen(false);
+				key.current?.focus();
+			}}
+		>
+			<div className="plan-peek-body">
+				<div id={dials} className="plan-peek-inner" inert={!open}>
+					<div className="plan-pools">
+						{pools.map((pool) => (
+							<Pool key={pool.key} pool={pool} slots={slots} now={now} />
+						))}
+					</div>
+				</div>
+			</div>
+			<button
+				ref={key}
+				type="button"
+				className="menu-row plan-peek"
+				aria-expanded={open}
+				aria-controls={dials}
+				aria-label={[`${title} ${windowUse(main, now)}`, trouble?.said].filter((part) => part !== undefined).join(", ")}
+				onClick={() => setOpen((was) => !was)}
+			>
+				<span className="menu-row-icon">
+					<svg className="plan-dial plan-peek-ring" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+						<Ring window={main} at="outer" />
+					</svg>
+				</span>
+				<span className="menu-row-words">
+					<span className="menu-row-title">{title}</span>
+					{trouble !== undefined && (
+						<span className="menu-row-under plan-peek-trouble" data-state={trouble.state}>
+							{trouble.state === "reached" ? <FullMark /> : <NearMark />}
+							{trouble.words}
+						</span>
+					)}
+				</span>
+				<span className="plan-peek-share" data-state={state}>
+					{figure(main)}
+					{state === "reached" ? <FullMark /> : state === "near" ? <NearMark /> : null}
+				</span>
+				<ChevronDownIcon className="model-page-chevron plan-peek-chevron" />
+			</button>
 		</section>
 	);
+}
+
+/**
+ * What the folded row says of trouble beyond the week's own share: a
+ * window refused first, then one near its limit, by its pool's name when
+ * the plan has several ("Claude/GPT week 86%", "5h full · back 11:58am");
+ * the week refused says when it is back. None when nothing is near.
+ */
+function troubleLine(pools: PlanPool[], main: PlanWindow, now: number): { state: "near" | "reached"; words: string; said: string } | undefined {
+	const named = (pool: PlanPool, window: PlanWindow) => (pool.name === undefined ? periodName(window) : `${pool.name} ${periodName(window).toLowerCase()}`);
+	const all = pools.flatMap((pool) => [pool.short, pool.long].filter((window): window is PlanWindow => window !== undefined).map((window) => ({ pool, window })));
+	const others = all.filter(({ window }) => window !== main);
+	const reached = others.find(({ window }) => windowState(window) === "reached");
+	if (reached !== undefined) {
+		const back = resetWhen(reached.window, now);
+		const words = `${named(reached.pool, reached.window)} full${back === undefined ? "" : ` · back ${back}`}`;
+		return { state: "reached", words, said: words.replace(" · ", ", ") };
+	}
+	const near = others.find(({ window }) => windowState(window) === "near");
+	if (near !== undefined) {
+		const words = `${named(near.pool, near.window)} ${figure(near.window)}`;
+		return { state: "near", words, said: `${words}, near its limit` };
+	}
+	if (windowState(main) === "reached") {
+		const back = resetWhen(main, now);
+		if (back !== undefined) return { state: "reached", words: `Back ${back}`, said: `back ${back}` };
+	}
+	return undefined;
 }
 
 /** When a window resets, without the word: "9pm", "Sat 9am", "Dec 14"; none once it has passed. */

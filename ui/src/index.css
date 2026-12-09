@@ -5117,7 +5117,7 @@
 	}
 	/* The Agent row first, its plan straight under it. */
 	.menu-foot > .menu-row + .plan-foot {
-		margin-top: 12px;
+		margin-top: 0;
 	}
 
 	/* ------------------------------------------------------------- the pages
@@ -5492,11 +5492,67 @@
 	 * centred on the icon's line (24), 7 short of the words. Rows 12 apart
 	 * and 12 under the Agent row, on a 4px rhythm; every line is always there,
 	 * so a row keeps its height and only an arc moves. */
-	.plan-foot {
+	/* Folded, the block is the Weekly usage row alone, a menu row on the
+	 * rows' grid touching the Agent row; open, the dials grow above it, 12
+	 * from the Agent row and 12 from the row, which stays where it is. */
+	.plan-peek-body {
+		display: grid;
+		grid-template-rows: 0fr;
+		transition: grid-template-rows 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-body {
+		grid-template-rows: 1fr;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.plan-peek-body {
+			transition: none;
+		}
+	}
+	.plan-peek-inner {
+		min-height: 0;
+		overflow: hidden;
+	}
+	.plan-pools {
 		display: grid;
 		gap: 12px;
 		/* From the foot's fill edge (8): the dial's column starts 3 in, so the dial (26) is centred on 24. */
-		padding: 0 0 0 3px;
+		padding: 12px 0 12px 3px;
+	}
+	/* The row's ring: the main week's alone, in the icon column on the icon's line. */
+	.plan-peek .plan-peek-ring {
+		width: 20px;
+		height: 20px;
+	}
+	.plan-peek-share {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-2);
+	}
+	.plan-peek-share[data-state] {
+		color: var(--warn-ink);
+	}
+	.plan-peek-share[data-state="reached"] {
+		font-family: inherit;
+		font-weight: 600;
+	}
+	/* It opens upward: the chevron points up folded, down open. */
+	.plan-peek-chevron {
+		rotate: 180deg;
+		transition: rotate 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-chevron {
+		rotate: 0deg;
+	}
+	.menu-pane .plan-peek-trouble {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--warn-ink);
 	}
 	.plan-pool {
 		display: grid;

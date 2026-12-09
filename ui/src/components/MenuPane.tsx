@@ -318,10 +318,11 @@ function MenuRoot({
 			</Scroll>
 			{/* What runs the teammate and how much of it is left are one subject: the Agent row heads the
 			    menu's foot, always in the same place whether or not the plan has a reading, with the plan's
-			    meters straight under it (owner's design pick, 2026-12-08). */}
+			    Weekly usage row straight under it, folded each time the menu or another teammate opens (owner, 2026-12-09). */}
 			<div className="menu-foot">
 				<MenuRow icon={<SparkleIcon />} title="Agent" under={agentLine} chevron onPress={onAgent} />
 				<PlanGauge
+					key={persona.id}
 					plan={session.planUsage}
 					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
 				/>

@@ -66,8 +66,102 @@ test("the dials are there only while the login has a plan reading, and ask for a
 	let read = 0;
 	expect((await gauge(plan(9, 39), () => read++)).length).toBe(1);
 	expect(read).toBe(1);
-	// Nothing to open: no key, no card, no bars.
-	expect(container.querySelector(".plan-foot button, .plan-card, .plan-meter, .plan-bar-track")).toBeNull();
+	// One key, the Weekly usage row: no card, no bars.
+	expect(container.querySelectorAll(".plan-foot button").length).toBe(1);
+	expect(container.querySelector(".plan-card, .plan-meter, .plan-bar-track")).toBeNull();
+});
+
+/** The Weekly usage row: its words, its share, its second line, and whether it is open. */
+const peek = () => container.querySelector<HTMLButtonElement>(".plan-foot button.plan-peek")!;
+const folded = () => ({
+	title: peek().querySelector(".menu-row-title")?.textContent,
+	share: peek().querySelector(".plan-peek-share")?.textContent,
+	shareState: peek().querySelector<HTMLElement>(".plan-peek-share")?.dataset["state"],
+	trouble: peek().querySelector(".plan-peek-trouble")?.textContent ?? null,
+	troubleState: peek().querySelector<HTMLElement>(".plan-peek-trouble")?.dataset["state"],
+	open: peek().getAttribute("aria-expanded"),
+});
+const dialsInert = () => container.querySelector(".plan-peek-inner")!.hasAttribute("inert");
+
+test("folded by default, the plan is one row: the main week's ring, Weekly usage, its share, a chevron; the dials are closed to the keyboard and screen readers", async () => {
+	await gauge({ at: 1, plan: "Max", windows: [five(), week(), fable] });
+	expect(folded()).toEqual({ title: "Weekly usage", share: "38%", shareState: undefined, trouble: null, troubleState: undefined, open: "false" });
+	expect(dialsInert()).toBe(true);
+	expect(container.querySelector(".plan-foot")!.hasAttribute("data-open")).toBe(false);
+	// The ring is the week's alone: one ring, the outer.
+	expect([...peek().querySelectorAll(".plan-peek-ring g")].map((ring) => (ring as SVGGElement).dataset["ring"])).toEqual(["Week"]);
+	expect(peek().getAttribute("aria-label")).toBe("Weekly usage 38%");
+	expect(peek().getAttribute("aria-controls")).toBe(container.querySelector(".plan-peek-inner")!.id);
+	// The dials come before the row, so they grow above it and the row stays put.
+	expect(container.querySelector(".plan-foot")!.lastElementChild).toBe(peek());
+});
+
+test("a press opens the dials above the row and another folds them; Escape folds them before the menu hears it", async () => {
+	await gauge({ at: 1, plan: "Max", windows: [five(), week()] });
+	await act(async () => peek().click());
+	expect(folded().open).toBe("true");
+	expect(dialsInert()).toBe(false);
+	expect(container.querySelector(".plan-foot")!.getAttribute("data-open")).toBe("true");
+	// The row says the same open as folded: only its chevron turns.
+	expect(folded().share).toBe("38%");
+	await act(async () => peek().click());
+	expect(folded().open).toBe("false");
+	await act(async () => peek().click());
+	let heard = false;
+	const menu = (event: KeyboardEvent) => {
+		if (event.key === "Escape") heard = true;
+	};
+	document.addEventListener("keydown", menu);
+	await act(async () => {
+		peek().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	});
+	document.removeEventListener("keydown", menu);
+	expect(folded().open).toBe("false");
+	expect(heard).toBe(false);
+	// Folded, Escape is the menu's.
+	document.addEventListener("keydown", menu);
+	await act(async () => {
+		peek().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	});
+	document.removeEventListener("keydown", menu);
+	expect(heard).toBe(true);
+});
+
+test("trouble is never folded away: another pool's week near its limit says itself under the row, with its mark, in amber", async () => {
+	await gauge({
+		at: 1,
+		windows: [five({ label: "Gemini 5h", usedPercent: 5 }), week({ label: "Gemini week", usedPercent: 16 }), { kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 86, status: "warning", windowMinutes: 10_080 }],
+	});
+	expect(folded()).toMatchObject({ share: "16%", shareState: undefined, trouble: "Claude/GPT week 86%", troubleState: "near" });
+	expect(peek().querySelector('.plan-peek-trouble [data-mark="near"]')).not.toBeNull();
+	expect(peek().getAttribute("aria-label")).toBe("Weekly usage 16%, Claude/GPT week 86%, near its limit");
+});
+
+test("a 5-hour window used up says when it is back under the row, ahead of anything only near", async () => {
+	const stuck = five({ usedPercent: 100, status: "limited", resetsAt: Date.now() + 100 * 60_000 });
+	await gauge({ at: 1, plan: "Max", windows: [stuck, week({ usedPercent: 52 }), { ...fable, usedPercent: 90, status: "warning" }] });
+	const back = resetText(stuck.resetsAt!).replace(/^resets /, "");
+	expect(folded()).toMatchObject({ share: "52%", trouble: `5h full · back ${back}`, troubleState: "reached" });
+	expect(peek().querySelector('.plan-peek-trouble [data-mark="reached"]')).not.toBeNull();
+	expect(peek().getAttribute("aria-label")).toBe(`Weekly usage 52%, 5h full, back ${back}`);
+});
+
+test("the week itself near its limit turns the row's share amber with its mark, and used up says full and when it is back", async () => {
+	await gauge({ at: 1, plan: "Max", windows: [five({ usedPercent: 31 }), week({ usedPercent: 86, status: "warning" })] });
+	expect(folded()).toMatchObject({ share: "86%", shareState: "near", trouble: null });
+	expect(peek().querySelector('.plan-peek-share [data-mark="near"]')).not.toBeNull();
+	const own = week({ usedPercent: 100, status: "limited" });
+	await gauge({ at: 1, plan: "Max", windows: [five({ usedPercent: 31 }), own] });
+	expect(folded()).toMatchObject({ share: "full", shareState: "reached", trouble: `Back ${resetText(own.resetsAt!).replace(/^resets /, "")}` });
+});
+
+test("the row is named for the main window: Weekly usage, Monthly usage, or 5h usage for a login with only 5 hours", async () => {
+	await gauge({ at: 1, windows: [week({ usedPercent: 44 })] });
+	expect(folded()).toMatchObject({ title: "Weekly usage", share: "44%" });
+	await gauge({ at: 1, windows: [{ kind: "monthly", usedPercent: 12, status: "allowed", windowMinutes: 43_200 }, five({ usedPercent: 3 })] });
+	expect(folded()).toMatchObject({ title: "Monthly usage", share: "12%" });
+	await gauge({ at: 1, windows: [five({ usedPercent: 9 })] });
+	expect(folded()).toMatchObject({ title: "5h usage", share: "9%" });
 });
 
 test("Claude Code: its own pool's dial, week outside and 5h inside, then Fable's week as a named dial of one ring", async () => {
@@ -232,7 +326,7 @@ test("the dial is the band gauge's drawing and only an arc moves: every line kee
 	expect(rule(".plan-dial-arc")).toMatch(/transition:\s*stroke-dasharray/);
 	// On the pane's grid under the Agent row: the dial in the icon column (centred on 24, 24 wide), the words on the text edge (44).
 	// From the fill edge (8): 3 in, a 26px dial centred on 24, 7 to the words on 44.
-	expect(rule(".plan-foot")).toMatch(/padding:\s*0 0 0 3px/);
+	expect(rule(".plan-pools")).toMatch(/padding:\s*12px 0 12px 3px/);
 	expect(rule(".plan-pool")).toMatch(/grid-template-columns:\s*26px minmax\(0, 1fr\)/);
 	expect(rule(".plan-pool")).toMatch(/column-gap:\s*7px/);
 	expect(rule(".plan-dial")).toMatch(/width:\s*26px/);
@@ -244,8 +338,12 @@ test("the dial is the band gauge's drawing and only an arc moves: every line kee
 	expect(rule('.plan-dial \\[data-at="inner"\\] > .plan-dial-arc')).toMatch(/var\(--ink\) 60%/);
 	expect(rule(".plan-dial \\[data-state\\] > .plan-dial-arc")).toMatch(/stroke:\s*var\(--warn\)/);
 	// One gap: 12 under the Agent row and 12 between pools; lines on a 4px rhythm; the week on a fixed column.
-	expect(rule(".menu-foot > .menu-row \\+ .plan-foot")).toMatch(/margin-top:\s*12px/);
-	expect(rule(".plan-foot")).toMatch(/gap:\s*12px/);
+	// Folded, the Weekly usage row touches the Agent row as menu rows do; open, the dials stand 12 from each.
+	expect(rule(".menu-foot > .menu-row \\+ .plan-foot")).toMatch(/margin-top:\s*0/);
+	expect(rule(".plan-pools")).toMatch(/gap:\s*12px/);
+	// The dials grow in about 150ms, and not at all with reduced motion.
+	expect(rule(".plan-peek-body")).toMatch(/transition:\s*grid-template-rows 150ms/);
+	expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.plan-peek-body \{\s*transition: none;/);
 	expect(rule(".plan-pool-name")).toMatch(/line-height:\s*16px/);
 	expect(rule(".plan-pool-figures")).toMatch(/line-height:\s*20px/);
 	expect(rule(".plan-pool-figures")).toMatch(/grid-template-columns:\s*64px auto/);

@@ -312,7 +312,13 @@ async fn converse(
             .ok_or("This agent offers no sign-in here.")?;
         match method {
             AuthMethod::Agent(method) => {
-                attempt.chose("agent");
+                // An API key bills the key, not a subscription: the row says
+                // which it signed in with.
+                attempt.chose(if api_key(&method).is_some() {
+                    "api-key"
+                } else {
+                    "agent"
+                });
                 connection
                     .send_request(AuthenticateRequest::new(method.id))
                     .block_task()

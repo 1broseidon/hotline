@@ -22,6 +22,11 @@ fn methods(listed: &[&str]) -> Vec<AuthMethod> {
                 "_meta": {"terminal-auth": {"command": "never-execute", "args": []}}
             }))
             .unwrap(),
+            "api-key" => serde_json::from_value(serde_json::json!({
+                "id": "api-key", "name": "API Key",
+                "_meta": {"api-key": {"provider": "openai"}}
+            }))
+            .unwrap(),
             id => AuthMethod::Agent(acp::AuthMethodAgent::new(id.to_string(), "Agent login")),
         })
         .collect()
@@ -77,7 +82,7 @@ fn fixture(
                     let signed = auth.clone();
                     async move {
                         match request.method_id.to_string().as_str() {
-                            "login" => {
+                            "login" | "api-key" => {
                                 signed.store(true, Ordering::SeqCst);
                                 responder.respond(AuthenticateResponse::new())
                             }
@@ -101,15 +106,22 @@ async fn talk(
     listed: &'static [&'static str],
     signed_in: bool,
 ) -> (Result<Reached, String>, Arc<Attempt>, usize) {
+    talk_with(listed, signed_in, &|_| false).await
+}
+
+/// [`talk`], saying which keys are set.
+async fn talk_with(
+    listed: &'static [&'static str],
+    signed_in: bool,
+    key_set: &(dyn Fn(&str) -> bool + Sync),
+) -> (Result<Reached, String>, Arc<Attempt>, usize) {
     let signed = Arc::new(AtomicBool::new(signed_in));
     let opens = Arc::new(AtomicUsize::new(0));
     let agent = tokio::spawn(fixture(listed, signed, opens.clone()));
     let attempt = Attempt::new(CancellationToken::new());
     let reached = tokio::time::timeout(
         Duration::from_secs(5),
-        converse(client_transport(), std::env::temp_dir(), &attempt, &|_| {
-            false
-        }),
+        converse(client_transport(), std::env::temp_dir(), &attempt, key_set),
     )
     .await
     .expect("the conversation ended");
@@ -168,6 +180,16 @@ async fn the_agents_own_sign_in_comes_before_its_terminal_login() {
     assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
     assert_eq!(opens, 2);
     assert_eq!(attempt.poll().method, Some("agent"));
+}
+
+/// Signed in with an API key, the attempt says so, so the row can say a key
+/// is billed rather than a subscription.
+#[tokio::test]
+async fn a_sign_in_with_an_api_key_says_so() {
+    let (reached, attempt, _) =
+        talk_with(&["api-key"], false, &|name| name == "OPENAI_API_KEY").await;
+    assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
+    assert_eq!(attempt.poll().method, Some("api-key"));
 }
 
 /// The methods each first-class agent listed to an `initialize` alone on

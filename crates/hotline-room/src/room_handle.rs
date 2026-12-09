@@ -38,9 +38,10 @@ pub struct AuthStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// How an agent's sign-in from the switcher goes once it is chosen:
-    /// `agent` (the agent opens its own login, in the browser) or `terminal`
-    /// (its login runs in the private terminal). Absent before, and for a
-    /// teammate's sign-in.
+    /// `agent` (the agent opens its own login, in the browser), `api-key`
+    /// (the agent signs in with an API key that is set, which bills the key)
+    /// or `terminal` (its login runs in the private terminal). Absent
+    /// before, and for a teammate's sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'static str>,
 }

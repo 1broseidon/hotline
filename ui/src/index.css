@@ -5192,6 +5192,19 @@
 		flex: none;
 		color: var(--accent-ink);
 	}
+	/* A row still being checked cannot be pressed, so it does not read like
+	 * its pressable peers: its name a step under theirs (about 55% in the
+	 * dark, between the annotating and furniture inks). */
+	.menu-pane .agent-row[data-checking] .menu-row-title {
+		color: color-mix(in oklab, var(--ink-3) 55%, var(--ink-4));
+	}
+	/* Signed in on its row while the page is open: a quiet tick, not the
+	 * accent one the agent in use carries. */
+	.agent-signed {
+		display: flex;
+		flex: none;
+		color: var(--ink-3);
+	}
 	/* A switch on its way (Starting, After this turn), between the two quiet inks. */
 	.menu-pane .menu-row-under[data-tone="moving"] {
 		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
@@ -5286,6 +5299,12 @@
 		padding: 10px;
 		border-radius: var(--radius-control);
 		background: #151515;
+	}
+	.signin-sheet-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
 	}
 	.signin-sheet-note {
 		font-size: var(--text-sm);

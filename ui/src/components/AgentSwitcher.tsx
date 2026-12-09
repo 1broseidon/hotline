@@ -2,7 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConfigChoice } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, anyChecking, doorWords, HOTLINE, type LinePart, modelFor, otherGroups, type RowKey, SETUP_DOCS, shedSteps, signInTerminal, type Switching } from "../agents";
+import { type Agent, type AgentRow, agentPage, anyChecking, doorWords, FIRST_CLASS, HOTLINE, keepPlaces, type LinePart, modelFor, osc8Link, otherGroups, type RowKey, SETUP_DOCS, shedSteps, signInTerminal, type Switching, wholeLink } from "../agents";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
@@ -22,6 +22,7 @@ import { hotlineModel, useModelChoices } from "./Pickers";
 function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void }) {
 	const { persona, session } = entry;
 	const backends = useRoomRead("backends.list", "", true);
+	const openedWith = useRef(backends);
 	const { defaultModelId, lastModelId } = useRoomSettings();
 	const { choices } = useModelChoices({ entry, models, onSaid });
 	const agents: Agent[] = (backends ?? []).map((backend) => ({
@@ -61,6 +62,9 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 	// A switch that did not land for want of a sign-in has nothing more to
 	// say once the agent is signed in on its row: until the desk says more.
 	const [signedPast, setSignedPast] = useState<string | null>(null);
+	// Agents signed in on their rows while the page is open, and whether by
+	// an API key: each row says so where it stands until the page opens again.
+	const [signedHere, setSignedHere] = useState<ReadonlyMap<string, boolean>>(new Map());
 	const deskSays = desk !== null && desk.failed !== undefined && signedPast === toldKey ? null : desk;
 	const switchTo = (backendId: string, modelId: string | undefined) => {
 		onSaid(null);
@@ -77,10 +81,17 @@ function useAgents({ entry, models, onSaid }: { entry: RosterEntry; models: Conf
 		inUse: persona.backendId,
 		switching: pressed ?? deskSays,
 		switchTo,
-		/** An agent signed in on its row: its row moves to Ready, the teammate stays. */
-		signedIn: (backendId: string) => {
+		/**
+		 * Whether the desk's list has been read since the page opened (not the
+		 * copy kept from the last time): rows keep their places from then.
+		 */
+		loaded: backends !== undefined && backends !== openedWith.current,
+		signedHere,
+		/** An agent signed in on its row: the row says so where it stands, the teammate stays. */
+		signedIn: (backendId: string, withKey: boolean) => {
 			setPressed((was) => (was?.backendId === backendId && was.failed !== undefined ? null : was));
 			if (told?.backendId === backendId) setSignedPast(toldKey);
+			setSignedHere((was) => new Map(was).set(backendId, withKey));
 			refreshRoomRead("backends.list");
 		},
 		/** The line under the agent in use. */
@@ -127,7 +138,12 @@ export function AgentsPage({
 	const switcher = useAgents({ entry, models, onSaid });
 	// The agents' lists and sign-ins fill in later: read again as the page opens.
 	useEffect(() => refreshRoomRead("backends.list"), []);
-	const { ready, setup, others } = agentPage(switcher.agents, switcher.inUse, switcher.switching);
+	// Rows keep the places the page opened with: a check or a sign-in that
+	// lands changes its row in place, and the page regroups when next opened.
+	const placed = useRef(new Map<string, "ready" | "setup">());
+	const page = agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere);
+	const { ready, setup } = switcher.loaded ? keepPlaces({ ready: page.ready, setup: page.setup }, placed.current, (id) => FIRST_CLASS.indexOf(id)) : page;
+	const { others } = page;
 	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
 	return (
 		<Scroll className="menu-scroll">
@@ -165,7 +181,10 @@ export function AgentsPage({
 export function OtherAgentsPage({ entry, models, onSaid, onOpenAgent, onProviders }: { entry: RosterEntry; models: ConfigChoice[]; onSaid(said: string | null): void; onOpenAgent(): void; onProviders(): void }) {
 	const switcher = useAgents({ entry, models, onSaid });
 	const [unfolded, setUnfolded] = useState(false);
-	const { ready, setup, missing } = otherGroups(agentPage(switcher.agents, switcher.inUse, switcher.switching).others);
+	const placed = useRef(new Map<string, "ready" | "setup" | "missing">());
+	const groups = otherGroups(agentPage(switcher.agents, switcher.inUse, switcher.switching, switcher.signedHere).others);
+	const order = switcher.agents.map((agent) => agent.id);
+	const { ready, setup, missing } = switcher.loaded ? keepPlaces(groups, placed.current, (id) => order.indexOf(id)) : groups;
 	const row = (agent: AgentRow) => <AgentRowView key={agent.id} row={agent} plain switcher={switcher} onOpenAgent={onOpenAgent} onProviders={onProviders} />;
 	return (
 		<Scroll className="menu-scroll">
@@ -206,10 +225,10 @@ function AgentMark({ id }: { id: string }) {
 	return <span className="agent-mark">{id === HOTLINE ? <HotlineMark width={16} plain /> : <Mark id={harnessMark(id)} size={16} />}</span>;
 }
 
-/** The quiet key's words. Set up opens the docs, outside the window. */
 /** How often the list is read again while an agent's first look is under way. */
 const CHECK_AGAIN_MS = 2_000;
 
+/** The quiet key's words. Set up opens the docs, outside the window. */
 const KEY_WORDS: Record<RowKey, string> = { "sign-in": "Sign in", "set-up": "Set up", connect: "Connect", "try-again": "Try again" };
 
 /**
@@ -300,14 +319,24 @@ function AgentRowView({
 				true,
 			);
 		case "checking":
+			return (
+				<div className="menu-row agent-row" data-checking="" data-plain={plain || undefined} aria-disabled="true">
+					{mark}
+					{words(under("Checking"))}
+				</div>
+			);
+		case "signed-in":
 			return still(
 				<>
 					{mark}
-					{words(under("Checking"))}
+					{words(under(state.withKey ? "Signed in with API key" : "Signed in"))}
+					<span className="agent-signed" role="img" aria-label="Signed in">
+						<CheckIcon />
+					</span>
 				</>,
 			);
 		case "sign-in":
-			return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={under("Signed out")} onLanded={() => switcher.signedIn(row.id)} />;
+			return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={under("Signed out")} onLanded={(withKey) => switcher.signedIn(row.id, withKey)} />;
 		case "missing":
 			return still(
 				<>
@@ -332,7 +361,7 @@ function AgentRowView({
 						<span>{state.words}</span>
 					</span>
 				);
-				return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={said} onLanded={() => switcher.signedIn(row.id)} />;
+				return <SignInRow backendId={row.id} name={row.name} plain={plain} mark={mark} title={title} idle={said} onLanded={(withKey) => switcher.signedIn(row.id, withKey)} />;
 			}
 			return still(
 				<>
@@ -356,8 +385,8 @@ type TerminalSize = { cols: number; rows: number; fontFamily: string };
 type SignInFlow =
 	| { k: "idle" }
 	| { k: "starting" }
-	| { k: "running"; id: string; method?: "agent" | "terminal" | undefined; size: TerminalSize }
-	| { k: "landed" }
+	| { k: "running"; id: string; method?: "agent" | "terminal" | "api-key" | undefined; size: TerminalSize }
+	| { k: "landed"; withKey: boolean }
 	| { k: "failed"; said: string };
 
 /**
@@ -366,7 +395,7 @@ type SignInFlow =
  * terminal one, goes to `toTerminal` and nowhere else. Leaving the row (the
  * page or the pane closing) cancels a sign-in still under way.
  */
-function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (output: string) => void) {
+function useRowSignIn(backendId: string, onLanded: (withKey: boolean) => void, toTerminal: (output: string) => void) {
 	const [flow, setFlow] = useState<SignInFlow>({ k: "idle" });
 	const live = useRef<{ id: string | null; timer?: ReturnType<typeof setTimeout>; gone: boolean }>({ id: null, gone: false });
 	const told = useRef({ onLanded, toTerminal });
@@ -399,8 +428,9 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
 				if (status.output) told.current.toTerminal(status.output);
 				if (status.state === "succeeded") {
 					live.current.id = null;
-					setFlow({ k: "landed" });
-					told.current.onLanded();
+					const withKey = status.method === "api-key";
+					setFlow({ k: "landed", withKey });
+					told.current.onLanded(withKey);
 				} else if (status.state === "failed") {
 					failed(status.error ?? "Sign-in did not finish.");
 				} else {
@@ -445,9 +475,10 @@ function useRowSignIn(backendId: string, onLanded: () => void, toTerminal: (outp
  * An agent's row that wants a sign-in: Sign in runs the agent's own login
  * right here, the line saying where it has got, Cancel ending it. A terminal
  * login opens in a sheet over the window; the row stays as it is. Signed in,
- * the row moves to Ready; the teammate stays on the agent it is on.
+ * the row says so where it stands (Ready once the page opens again); the
+ * teammate stays on the agent it is on.
  */
-function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { backendId: string; name: string; plain: boolean; mark: ReactNode; title: ReactNode; idle: ReactNode; onLanded(): void }) {
+function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { backendId: string; name: string; plain: boolean; mark: ReactNode; title: ReactNode; idle: ReactNode; onLanded(withKey: boolean): void }) {
 	const terminal = useRef<{ term: Terminal | null; held: string[] }>({ term: null, held: [] });
 	const toTerminal = (output: string) => {
 		const { term } = terminal.current;
@@ -468,7 +499,7 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 			: flow.k === "failed"
 				? line("Sign-in didn't finish", "danger", flow.said)
 				: flow.k === "landed"
-					? line("Signed in", "moving")
+					? line(flow.withKey ? "Signed in with API key" : "Signed in", "moving")
 					: flow.k === "running" && flow.method === "agent"
 						? line("Finish in your browser", "moving")
 						: flow.k === "running" && flow.method === "terminal"
@@ -512,6 +543,9 @@ function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string;
 	const host = useRef<HTMLDivElement>(null);
 	const typed = useRef(onInput);
 	typed.current = onInput;
+	// The sign-in address, once the terminal shows one whole (agents.ts
+	// `wholeLink`), or names one as a link of its own (OSC 8).
+	const [link, setLink] = useState<string | null>(null);
 	useEffect(() => {
 		let gone = false;
 		let opened: Terminal | null = null;
@@ -523,6 +557,20 @@ function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string;
 						return;
 					}
 					opened = term;
+					let named: string | null = null;
+					term.parser.registerOscHandler(8, (data) => {
+						named = osc8Link(data) ?? named;
+						return false;
+					});
+					term.onWriteParsed(() => {
+						const buffer = term.buffer.active;
+						const rows = [];
+						for (let at = 0; at < buffer.length; at++) {
+							const row = buffer.getLine(at);
+							if (row !== undefined) rows.push({ text: row.translateToString(true), wrapped: row.isWrapped });
+						}
+						setLink(named ?? wholeLink(rows, term.cols));
+					});
 					for (const output of terminal.current.held.splice(0)) term.write(output);
 					terminal.current.term = term;
 					term.focus();
@@ -558,7 +606,14 @@ function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string;
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: the terminal inside takes the keys; this only keeps the window's shortcuts from firing as they pass. */}
 					<div ref={host} data-private-terminal onKeyDown={(event) => event.stopPropagation()} />
 				</div>
-				<p className="signin-sheet-note">Stays out of the conversation</p>
+				<div className="signin-sheet-foot">
+					<p className="signin-sheet-note">Stays out of the conversation</p>
+					{link !== null && (
+						<button type="button" className="set-key" onClick={() => void openLink(link).catch(() => {})}>
+							Open link
+						</button>
+					)}
+				</div>
 			</div>
 		</div>,
 		document.body,

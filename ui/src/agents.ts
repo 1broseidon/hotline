@@ -66,6 +66,8 @@ type RowState =
 	| { kind: "sign-in" }
 	/** Its first look is under way: nothing to press until it says. */
 	| { kind: "checking" }
+	/** Signed in on its row while the page is open: it stays where it stood until the page opens again. `withKey`: by an API key, which bills the key. */
+	| { kind: "signed-in"; withKey: boolean }
 	/** It is not installed, or the desk cannot see it. */
 	| { kind: "missing"; reason: string }
 	/** Hotline Agent with no account connected. */
@@ -94,7 +96,8 @@ export function failureWords(failure: SwitchFailure): { words: string; key: RowK
 		case "startup":
 			return { words: "Didn't start", key: "try-again" };
 		case "agent_auth":
-			return { words: "Sign-in expired", key: "sign-in" };
+			// True of a first sign-in and of an expired one alike.
+			return { words: "Needs sign-in", key: "sign-in" };
 		case "no_provider":
 			return { words: "No account connected", key: "connect" };
 		case "account_gone":
@@ -114,7 +117,7 @@ export function failureWords(failure: SwitchFailure): { words: string; key: RowK
  * Each agent's row: the one in use, one being moved to, one whose switch
  * did not land, one that needs setting up first, or one a press switches to.
  */
-function rowState(agent: Agent, inUse: string, switching: Switching | null): RowState {
+function rowState(agent: Agent, inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean>): RowState {
 	if (switching !== null && switching.backendId === agent.id) {
 		if (switching.failed !== undefined) {
 			const { words, key } = failureWords(switching.failed);
@@ -125,6 +128,8 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null): Row
 	// The tick is on one row: the one being moved to, while a switch is on its way.
 	if (agent.id === inUse && (switching === null || switching.failed !== undefined)) return { kind: "in-use" };
 	if (agent.id === inUse) return { kind: "ready" };
+	const withKey = signedHere.get(agent.id);
+	if (withKey !== undefined) return { kind: "signed-in", withKey };
 	if (agent.unavailable !== undefined) return { kind: "missing", reason: missingWords(agent.unavailable) };
 	if (agent.id === HOTLINE && agent.models.length === 0) return { kind: "no-account" };
 	// Not called ready before a look has said so (a signed-out agent would
@@ -140,7 +145,28 @@ function rowState(agent: Agent, inUse: string, switching: Switching | null): Row
  * switch just went to, or one still being checked, which says so.
  */
 function isReady(state: RowState): boolean {
-	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking";
+	return state.kind === "in-use" || state.kind === "ready" || state.kind === "starting" || state.kind === "failed" || state.kind === "checking" || state.kind === "signed-in";
+}
+
+/**
+ * The groups as the page first laid them out, kept while it stays open: a
+ * row whose check or sign-in lands changes in place and never jumps under
+ * the pointer; the page regroups only when it opens again. `placed` is the
+ * open page's memory (filled here as rows first appear); `rank` keeps each
+ * group in the page's own order.
+ */
+export function keepPlaces<G extends string, R extends { id: string }>(groups: Record<G, R[]>, placed: Map<string, G>, rank: (id: string) => number): Record<G, R[]> {
+	const names = Object.keys(groups) as G[];
+	const kept = Object.fromEntries(names.map((name) => [name, [] as R[]])) as Record<G, R[]>;
+	for (const name of names) {
+		for (const row of groups[name]) {
+			const at = placed.get(row.id) ?? name;
+			placed.set(row.id, at);
+			kept[at].push(row);
+		}
+	}
+	for (const name of names) kept[name].sort((a, b) => rank(a.id) - rank(b.id));
+	return kept;
 }
 
 /** Whether any agent's first look is still under way, so the list is read again until it lands. */
@@ -153,9 +179,9 @@ export function anyChecking(agents: Agent[]): boolean {
  * Needs setup, and the rest of the desk's agents behind the door. One the
  * desk does not list (never read yet) still stands, as not ready to say more.
  */
-export function agentPage(agents: Agent[], inUse: string, switching: Switching | null): { ready: AgentRow[]; setup: AgentRow[]; others: AgentRow[] } {
+export function agentPage(agents: Agent[], inUse: string, switching: Switching | null, signedHere: ReadonlyMap<string, boolean> = new Map()): { ready: AgentRow[]; setup: AgentRow[]; others: AgentRow[] } {
 	const at = new Map(agents.map((agent) => [agent.id, agent]));
-	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, inUse, switching) }));
+	const rows = (list: Agent[]) => list.map((agent) => ({ ...agent, state: rowState(agent, inUse, switching, signedHere) }));
 	const first = rows(FIRST_CLASS.flatMap((id) => at.get(id) ?? []));
 	return {
 		ready: first.filter((row) => isReady(row.state)),
@@ -181,6 +207,49 @@ export function doorWords(others: AgentRow[]): string {
 	const inUse = others.find((row) => row.state.kind === "in-use" || row.state.kind === "starting");
 	if (inUse !== undefined) return `In use · ${inUse.name}`;
 	return `Best effort · ${others.filter((row) => isReady(row.state) && row.state.kind !== "checking").length} ready`;
+}
+
+/**
+ * The sign-in address to offer as "Open link" in the terminal sheet, read
+ * from the terminal's rows (`text` trimmed at the right, `wrapped` when the
+ * terminal itself carried the row on from the one before): the last https
+ * address that is known whole. Rows the terminal wrapped are joined, so a
+ * long address the agent printed on one line is found whole. One that runs
+ * to the right edge of a row the agent ended itself, or is followed by a
+ * row that carries on with no space, may have been broken by the agent's
+ * own wrapping and is not offered: a cut address must never be opened.
+ */
+export function wholeLink(rows: { text: string; wrapped: boolean }[], cols: number): string | null {
+	const lines: { text: string; lastWidth: number; next: string }[] = [];
+	for (const row of rows) {
+		const last = lines.at(-1);
+		if (row.wrapped && last !== undefined) {
+			last.text += row.text;
+			last.lastWidth = row.text.length;
+		} else {
+			if (last !== undefined) last.next = row.text;
+			lines.push({ text: row.text, lastWidth: row.text.length, next: "" });
+		}
+	}
+	let found: string | null = null;
+	for (const line of lines) {
+		for (const match of line.text.matchAll(/https:\/\/[^\s"'<>`]+/g)) {
+			const url = match[0].replace(/[.,;:!?)\]]+$/, "");
+			const end = (match.index ?? 0) + url.length;
+			const endsLine = end >= line.text.length;
+			// The next row one unbroken run of address characters: perhaps the rest of it.
+			const runsOn = /^\s*[\w\-.~:/?#[\]@!$&'()*+,;=%]+$/.test(line.next);
+			if (endsLine && (line.lastWidth >= cols || runsOn)) continue;
+			found = url;
+		}
+	}
+	return found;
+}
+
+/** The address an OSC 8 hyperlink names (`params;uri`), when it is https. */
+export function osc8Link(data: string): string | null {
+	const uri = data.slice(data.indexOf(";") + 1);
+	return data.includes(";") && /^https:\/\/[^\s]+$/.test(uri) ? uri : null;
 }
 
 /** The model a press on a ready row runs: the one its line names, the first the agent offers. */

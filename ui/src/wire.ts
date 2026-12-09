@@ -166,7 +166,7 @@ type Results = {
 	/** An agent signed in from its row in the switcher, no teammate on it; the desk's own seat only. */
 	"backend.auth.start": { id: string };
 	/** `method` once chosen: the agent's own login in the browser, or in the private terminal. */
-	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" };
+	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" };
 	"backend.auth.input": null;
 	"backend.auth.cancel": null;
 	"persona.create": Persona;

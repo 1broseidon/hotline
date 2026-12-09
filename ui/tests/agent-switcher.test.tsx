@@ -20,7 +20,7 @@ let listed: BackendChoice[] = [];
 /** How `session.set_backend` answers: at once, held until released, or refused. */
 let backendAnswer: { kind: "ok" } | { kind: "hold" } | { kind: "refuse"; error: string } = { kind: "ok" };
 /** What `backend.auth.poll` answers, in turn; the last again once they run out. */
-let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" }[] = [];
+let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" | "api-key" }[] = [];
 
 class FakeCore {
 	static readonly OPEN = 1;
@@ -165,6 +165,20 @@ const rowOf = (name: string) => rows().find((one) => one.querySelector(".menu-ro
 const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.textContent);
 const under = (name: string) => rowOf(name).querySelector(".menu-row-under")?.textContent;
 const keyOf = (name: string) => rowOf(name).querySelector<HTMLButtonElement>(".set-key");
+/** The label of the group a row stands in. */
+const sectionOf = (name: string) => {
+	let label: string | null = null;
+	for (const node of container.querySelectorAll(".menu-label, .agent-row")) {
+		if (node.classList.contains("menu-label")) label = node.textContent;
+		else if (node.querySelector(".menu-row-title")?.textContent === name) return label;
+	}
+	return null;
+};
+/** The page closed and opened again. */
+async function reopen() {
+	await act(async () => root.render(<div />));
+	await showList();
+}
 
 test("the five first-class agents stand in their fixed order, Ready over Needs setup, the rest behind the door", async () => {
 	expect(agents.FIRST_CLASS).toEqual(["hotline", "claude-acp", "codex-acp", "antigravity-acp", "grok-build"]);
@@ -292,14 +306,14 @@ test("the desk's word on a switch is the row's: on its way, waiting for a turn, 
 	// A sign-in that expired says so.
 	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
 	await showList(back);
-	expect(under("Codex")).toBe("Sign-in expired");
+	expect(under("Codex")).toBe("Needs sign-in");
 });
 
 const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 /** The desk's list once an agent is signed in. */
 const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
 
-test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row moves to Ready", async () => {
+test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row changes in place, under Ready once the page opens again", async () => {
 	signInPolls = [{ state: "running", output: "", method: "agent" }, { state: "succeeded", output: "" }];
 	await showList();
 	await act(async () => keyOf("Google Antigravity")!.click());
@@ -308,14 +322,21 @@ test("Sign in signs the agent in on its own row: the line says where it got, the
 	expect(under("Google Antigravity")).toBe("Finish in your browser");
 	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
 	signedIn("antigravity-acp");
+	const before = titles();
 	await wait(260);
 	await settle();
-	// Ready, with its model, a press away; the teammate never moved.
+	// Where it stood, under the pointer: a quiet tick, Signed in, no key.
+	expect(titles()).toEqual(before);
+	expect(sectionOf("Google Antigravity")).toBe("Needs setup");
+	expect(under("Google Antigravity")).toBe("Signed in");
+	expect(rowOf("Google Antigravity").querySelector(".agent-signed svg")).not.toBeNull();
+	expect(keyOf("Google Antigravity")).toBeNull();
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	// The page opened again: Ready, with its model, a press away.
+	await reopen();
+	expect(sectionOf("Google Antigravity")).toBe("Ready");
 	expect(rowOf("Google Antigravity").tagName).toBe("BUTTON");
 	expect(under("Google Antigravity")).toBe("Gemini 3.5 Pro");
-	expect(labels()).toEqual(["Ready", "Needs setup"]);
-	expect(titles().indexOf("Google Antigravity")).toBeLessThan(titles().indexOf("Grok Build"));
-	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
 	expect(core().asked("session.set_backend")).toEqual([]);
 	// Nothing of it reaches the conversation: no prompt, no card.
 	expect(core().asked("session.prompt")).toEqual([]);
@@ -385,14 +406,14 @@ test("a switch that did not land for want of a sign-in is signed in on its row, 
 	const back = entry("claude-acp");
 	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
 	await showList(back);
-	expect(under("Codex")).toBe("Sign-in expired");
+	expect(under("Codex")).toBe("Needs sign-in");
 	expect(keyOf("Codex")?.textContent).toBe("Sign in");
 	await act(async () => keyOf("Codex")!.click());
 	await settle();
 	await settle();
 	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp", cols: expect.any(Number), rows: 24 }]);
-	expect(rowOf("Codex").tagName).toBe("BUTTON");
-	expect(under("Codex")).toBe("GPT-5.5");
+	expect(under("Codex")).toBe("Signed in");
+	expect(sectionOf("Codex")).toBe("Ready");
 	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
 	expect(core().asked("session.set_backend")).toEqual([]);
 });
@@ -433,17 +454,67 @@ test("an agent never looked at here says Checking where it stands, offers no pre
 	expect(under("Codex")).toBe("Checking");
 	expect(rowOf("Codex").tagName).toBe("DIV");
 	expect(keyOf("Codex")).toBeNull();
-	// Its look lands signed out: the list is read again and the row says so.
+	// Its name a step dimmer than its pressable peers (index.css).
+	expect(rowOf("Codex").hasAttribute("data-checking")).toBe(true);
+	expect(rowOf("Codex").getAttribute("aria-disabled")).toBe("true");
+	// Its look lands signed out: the list is read again and the row says so
+	// where it stands, under the pointer, with no regrouping.
 	listed = desk().map((one) => (one.id === "codex-acp" ? backend("codex-acp", "Codex", { signIn: true }) : one));
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
 	await settle();
 	expect(under("Codex")).toBe("Signed out");
 	expect(keyOf("Codex")?.textContent).toBe("Sign in");
+	expect(sectionOf("Codex")).toBe("Ready");
 	// Settled, the list is not read again.
 	const reads = core().asked("backends.list").length;
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2_100)); });
 	expect(core().asked("backends.list").length).toBe(reads);
+	// Opened again, it stands with the others that need setting up.
+	await reopen();
+	expect(sectionOf("Codex")).toBe("Needs setup");
 }, 10_000);
+
+test("a row still checking is a step dimmer than its pressable peers", async () => {
+	const css = await Bun.file(new URL("../src/index.css", import.meta.url)).text();
+	expect(css).toMatch(/\.agent-row\[data-checking\] \.menu-row-title \{\s*color: color-mix\(in oklab, var\(--ink-3\) 55%, var\(--ink-4\)\);/);
+});
+
+test("signed in with an API key, the row says so, since the key is billed", async () => {
+	signInPolls = [{ state: "running", output: "", method: "api-key" }, { state: "succeeded", output: "", method: "api-key" }];
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await wait(260);
+	await settle();
+	expect(under("Google Antigravity")).toBe("Signed in with API key");
+	expect(agents.failureWords({ kind: "agent_auth" }).words.split(" ").length).toBeLessThanOrEqual(5);
+});
+
+test("the sheet offers a sign-in address only when it is whole", () => {
+	const row = (text: string, wrapped = false) => ({ text, wrapped });
+	const url = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&state=Zx81";
+	// Printed on one line and wrapped by the terminal: joined, whole.
+	expect(agents.wholeLink([row("Open this to sign in:"), row(url.slice(0, 40)), row(url.slice(40), true), row(""), row("Paste code here >")], 40)).toBe(url);
+	// Short of the edge, followed by words: whole.
+	expect(agents.wholeLink([row(`Visit ${url} to sign in.`)], 200)).toBe(url);
+	// Broken by the agent itself at the right edge: perhaps cut, not offered.
+	expect(agents.wholeLink([row(url.slice(0, 40)), row(url.slice(40))], 40)).toBeNull();
+	// Broken short of the edge, the next row carrying on: not offered either.
+	expect(agents.wholeLink([row(`  ${url.slice(0, 30)}`), row(`  ${url.slice(30)}`)], 80)).toBeNull();
+	// Not https: never.
+	expect(agents.wholeLink([row("http://example.com/login now")], 80)).toBeNull();
+	// An OSC 8 link names its address whole.
+	expect(agents.osc8Link(`id=1;${url}`)).toBe(url);
+	expect(agents.osc8Link(";")).toBeNull();
+	expect(agents.osc8Link(";file:///etc/passwd")).toBeNull();
+});
+
+test("rows keep the places the page opened with, in the page's order", () => {
+	const placed = new Map<string, "ready" | "setup">();
+	const rank = (id: string) => ["a", "b", "c"].indexOf(id);
+	expect(agents.keepPlaces({ ready: [{ id: "a" }], setup: [{ id: "b" }, { id: "c" }] }, placed, rank)).toEqual({ ready: [{ id: "a" }], setup: [{ id: "b" }, { id: "c" }] });
+	// b lands ready, a drops to setup: neither moves until the page opens again.
+	expect(agents.keepPlaces({ ready: [{ id: "b" }], setup: [{ id: "a" }, { id: "c" }] }, placed, rank)).toEqual({ ready: [{ id: "a" }], setup: [{ id: "b" }, { id: "c" }] });
+});
 
 test("a row still checking is not counted as ready behind the door", () => {
 	const others = agents.agentPage([{ id: "cursor", name: "Cursor", models: [], checking: true }, { id: "opencode", name: "OpenCode", models: [] }], "claude-acp", null).others;
@@ -456,7 +527,8 @@ test("every reason a row gives is a few words, from the core's failure kinds and
 		expect(words.split(" ").length).toBeLessThanOrEqual(5);
 	}
 	expect(agents.failureWords({ kind: "startup" })).toEqual({ words: "Didn't start", key: "try-again" });
-	expect(agents.failureWords({ kind: "agent_auth" })).toEqual({ words: "Sign-in expired", key: "sign-in" });
+	// True of a first sign-in and an expired one alike.
+	expect(agents.failureWords({ kind: "agent_auth" })).toEqual({ words: "Needs sign-in", key: "sign-in" });
 	expect(agents.failureWords({ kind: "not_ready" })).toEqual({ words: "No longer installed", key: "set-up" });
 	// The record could not be put back: the row does not claim it went back.
 	expect(agents.failureWords({ kind: "not_back" })).toEqual({ words: "Didn't start, still on it", key: null });

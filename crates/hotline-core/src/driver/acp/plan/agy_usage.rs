@@ -158,10 +158,13 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
                 continue;
             };
             // Two buckets of one window: the tighter stands for it.
+            let room = windows.len() < MOST_WINDOWS;
             match windows.iter_mut().find(|one| one.kind == window.kind) {
                 Some(one) if one.used_percent < window.used_percent => *one = window,
                 Some(_) => {}
-                None => windows.push(window),
+                // A reading holds a few windows at most; past them, none more.
+                None if room => windows.push(window),
+                None => {}
             }
         }
     }
@@ -178,6 +181,22 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
         banked_expires_at: None,
     })
 }
+
+/// `label` cut to [`MOST_LABEL_CHARS`] characters, ending in `…` when cut.
+fn clip_label(label: &str) -> String {
+    if label.chars().count() <= MOST_LABEL_CHARS {
+        return label.to_string();
+    }
+    let mut cut: String = label.chars().take(MOST_LABEL_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// The most windows one reading keeps: the main two and three groups'.
+const MOST_WINDOWS: usize = 8;
+
+/// The longest a window's label may be, in characters.
+const MOST_LABEL_CHARS: usize = 40;
 
 /// One bucket's window, when it says which window it is (`5h` or
 /// `weekly`) and the fraction of it left. `owner` is the short name of the
@@ -204,7 +223,7 @@ fn window(bucket: &Value, owner: Option<&str>) -> Option<PlanWindow> {
         None => (kind.to_string(), None),
         Some(owner) => (
             format!("{kind}_{}", slug(owner)),
-            Some(format!("{owner} {period}")),
+            Some(clip_label(&format!("{owner} {period}"))),
         ),
     };
     Some(PlanWindow {
@@ -261,6 +280,36 @@ mod tests {
 
     fn with_groups(groups: Value) -> Value {
         json!({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": groups}}})
+    }
+
+    /// However many groups and buckets agy lists, a reading keeps eight
+    /// windows at most, and a label is forty characters at most.
+    #[test]
+    fn a_reading_keeps_eight_windows_and_short_labels() {
+        let bucket = |window: &str| json!({"window": window, "remaining_fraction": 0.5});
+        let groups: Vec<Value> = (0..12)
+            .map(|at| {
+                json!({
+                    "name": format!("Group {at} with a name far longer than any label should ever be"),
+                    "buckets": [bucket("5h"), bucket("weekly")],
+                })
+            })
+            .collect();
+        let plan = reading(&with_groups(Value::Array(groups)), 1).expect("a reading");
+        assert_eq!(plan.windows.len(), 8);
+        for window in &plan.windows {
+            let chars = window
+                .label
+                .as_deref()
+                .map_or(0, |label| label.chars().count());
+            assert!(chars <= 40, "{:?}", window.label);
+        }
+        assert!(plan.windows.iter().any(|window| {
+            window
+                .label
+                .as_deref()
+                .is_some_and(|label| label.ends_with('…'))
+        }));
     }
 
     #[test]

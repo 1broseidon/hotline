@@ -27,7 +27,17 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   desk's tools, helpers, commands, web searches and files. The desk's tools
   tell `agy` to load them up front, so the model sees them whole, and
   using one raises no permission card, as on the packaged server; every
-  other request still asks.
+  other request still asks. A desk tool's request is let through only when
+  it is an MCP call (never a command) whose input fits that tool, and only
+  while the desk's own endpoint answers each one: if your agy config has its
+  own server named `hotline`, the first call that went there stops this for
+  the session with "Desk tools now need approval".
+- A tool source can no longer be named `hotline` or `hotline_…`: "Name
+  reserved for Hotline".
+- A teammate on your own `agy` started with agy's gateway, proxy,
+  certificate or safety variables set says which, once, as it starts.
+- Programs are found only in absolute PATH entries, never through an empty
+  or relative one.
 
 ### Fixed
 

@@ -307,6 +307,11 @@ pub trait Driver: Send + Sync {
     fn startup_failure(&self) -> Option<String> {
         None
     }
+    /// A warning the session's start writes on the tape once, about how the
+    /// agent was started (names only, never a value).
+    fn start_notice(&self) -> Option<String> {
+        None
+    }
 
     /// Brings the agent up for this teammate. Everything a driver needs that
     /// is not on the persona — a preamble, the conversation so far — it was

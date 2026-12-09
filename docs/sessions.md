@@ -1529,10 +1529,20 @@ never labelled connected.
 Hotline draws permission cards, but it does not decide whether the agent sends
 the requests. One request it answers itself: Antigravity on `agy acp` asks
 before each call of a client's MCP tool, where its packaged server never did,
-and a request to run one of Hotline's own tools (`Run mcp_hotline_<tool>`,
-named by its own title and input) is answered with the server's single
-approval and raises no card. Any other request, and one that offers only a
-standing approval, is a card. For Cursor, if `~/.cursor/cli-config.json` has
+and a request to run one of Hotline's own tools is answered with the
+server's single approval and raises no card. It must be of the kind agy gives
+an MCP call (`other`, never a command), titled `Run mcp_hotline_<tool>`, with
+input that fits that tool's own schema. agy ignores `trust` and
+`alwaysAllow` on a server the client declares, and a person's own agy config
+can hold a server named `hotline` that then takes the name, so each call let
+through is checked against the desk's endpoint when its step ends: done with
+no call answered there stops this for the session, with one warning on the
+tape ("Desk tools now need approval"), and every later request is a card.
+Any other request, and one that offers only a standing approval, is a card.
+No tool source can be named `hotline` or `hotline_…` (lowercased, `-` and
+spaces as `_`): it is refused as "Name reserved for Hotline". A session on
+the person's own `agy` that starts with agy's gateway, proxy, certificate or
+safety variables set writes one notice naming them. For Cursor, if `~/.cursor/cli-config.json` has
 `approvalMode` `unrestricted`, a warning notice is written on the tape at
 start so a person who thinks they are behind a gate that is not there is
 told. Other backends: Hotline does not guess.

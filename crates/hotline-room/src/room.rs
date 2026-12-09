@@ -98,6 +98,9 @@ pub fn models_dev(log: &Log) -> bool {
 }
 
 pub fn normalize_setting(key: &str, value: &Value) -> Result<Value, String> {
+    if key == "mcpServers" && crate::mcp_servers::reserved_in(value).is_some() {
+        return Err(crate::mcp_servers::RESERVED_NAME.to_string());
+    }
     if key == "personName" {
         let name = value.as_str().ok_or("Your name must be text.")?.trim();
         if name.chars().count() > 100 || name.chars().any(char::is_control) {

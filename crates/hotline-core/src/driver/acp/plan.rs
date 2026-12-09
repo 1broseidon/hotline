@@ -30,7 +30,7 @@
 //! window whose reset has passed holds no figure ([`as_of`]).
 
 pub(crate) mod agy_usage;
-mod child;
+pub(super) mod child;
 pub(crate) mod claude_cli;
 pub(crate) mod codex_log;
 pub(crate) mod codex_server;

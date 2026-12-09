@@ -435,7 +435,12 @@ const ANTIGRAVITY_NAME: &str = "Google Antigravity";
 /// The oldest `agy` whose own ACP server (`agy acp`) runs Antigravity
 /// teammates: 1.5.26, the first whose `agy acp` takes an MCP server over
 /// HTTP in its default mode (before, only with `--process-per-session`, its
-/// own changelog says), which is how the desk's tools reach a teammate. It
+/// own changelog says), which is how the desk's tools reach a teammate. And
+/// 1.5.22 to 1.5.25 saved a client's MCP servers' environment variables,
+/// HTTP headers and tokens into saved conversations and forks (fixed in
+/// 1.5.26, its changelog says), where Hotline sends the desk's bearer and
+/// granted servers' tokens in `session/new`. A copy Hotline installs itself
+/// holds the same floor ([`super::managed`]). It
 /// also says the login's quota (`agy usage`, from 1.5.22; 1.5.21 answers
 /// `unexpected argument`), so sessions and the plan's limits come from one
 /// program and one sign-in. An older `agy`, or none, leaves Antigravity on
@@ -535,34 +540,35 @@ fn agy_version(path: &Path) -> Option<String> {
     version
 }
 
+/// The most `agy --version` may say: one line.
+const AGY_VERSION_MOST: usize = 4 * 1024;
+
 /// What `path --version` says, told not to update itself, with no stdin,
-/// killed when it has not answered in [`AGY_VERSION_BOUND`].
-fn ask_version(path: &Path) -> Option<String> {
-    let mut child = hotline_support::process::std_command(path)
-        .arg("--version")
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < AGY_VERSION_BOUND => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut said).ok()?;
-    super::updates::version_in(&said)
+/// run as the usage probe runs a CLI ([`super::plan::child::Run`]): its group
+/// killed when it has not answered in [`AGY_VERSION_BOUND`] or says more than
+/// [`AGY_VERSION_MOST`]. It runs on a thread and a runtime of its own, so a
+/// caller already inside one (the catalogue is read from both) is not held.
+pub(crate) fn ask_version(path: &Path) -> Option<String> {
+    let ask = || -> Option<String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let cwd = std::env::temp_dir();
+        let run = super::plan::child::Run {
+            args: &["--version"],
+            env: &[],
+            extra: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
+            remove: &[],
+            cwd: &cwd,
+            bound: AGY_VERSION_BOUND,
+            most: AGY_VERSION_MOST,
+            keep_stderr: false,
+        };
+        let ran = runtime.block_on(run.run(path)).ok()?;
+        super::updates::version_in(&String::from_utf8_lossy(&ran.stdout))
+    };
+    std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())
 }
 
 /// An agent people know by name: a native CLI or one Hotline adapts. These
@@ -1267,8 +1273,15 @@ pub(crate) fn which(command: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    which_in(command, &std::env::var_os("PATH")?, &extensions)
+}
+
+/// [`which`] over the directories of `path`: only absolute ones, so an empty
+/// or relative entry (`::`, `.`, `bin`) never finds a program in whatever
+/// folder the desk happens to run from.
+fn which_in(command: &str, path: &std::ffi::OsStr, extensions: &[String]) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|directory| directory.is_absolute())
         .flat_map(|directory| {
             extensions
                 .iter()
@@ -1341,6 +1354,23 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// A relative or empty PATH entry never finds a program in the folder the
+    /// desk runs from; an absolute one after it still does. The test runs in
+    /// the crate's folder, where `src/lib.rs` is.
+    #[test]
+    fn a_relative_path_entry_finds_nothing() {
+        let root = scratch("which");
+        std::fs::write(root.join("lib.rs"), "").unwrap();
+        let none = [String::new()];
+        assert!(Path::new("src/lib.rs").is_file());
+        assert_eq!(which_in("lib.rs", "src".as_ref(), &none), None);
+        assert_eq!(which_in("lib.rs", "./src".as_ref(), &none), None);
+        let path =
+            std::env::join_paths([PathBuf::from("src"), PathBuf::new(), root.clone()]).unwrap();
+        assert_eq!(which_in("lib.rs", &path, &none), Some(root.join("lib.rs")));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// A catalogue that cannot be fetched is not asked for again on every

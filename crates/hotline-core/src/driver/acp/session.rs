@@ -12,13 +12,20 @@ impl ChildAgent {
         persona: &Persona,
         launch: &registry::Launch,
     ) -> Result<DriverInfo, String> {
+        let readable = self.teammate.desk_readable();
+        *lock(&self.live.start_notice) = super::antigravity::environment_notice(
+            &self.backend_id,
+            launch,
+            readable.iter().map(|(name, _)| name.as_str()),
+            |name| std::env::var_os(name).is_some(),
+        );
         let mut command = crate::process::command(&launch.command);
         command
             .args(&launch.args)
             .envs(launch.env.iter().cloned())
             // The readable variables its desk shell is granted: a harness
             // runs as the person, so it is never handed a protected key.
-            .envs(self.teammate.desk_readable())
+            .envs(readable)
             .current_dir(&persona.cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -424,6 +431,10 @@ impl ChildAgent {
                 continue;
             }
             if mcp::unsupported(server).is_some() && !is_oauth_server(server) {
+                continue;
+            }
+            // Never a second server by the desk's own name, OAuth or not.
+            if hotline_room::mcp_servers::reserved_name(&server.name) {
                 continue;
             }
             declared.push(match &server.transport {

@@ -233,6 +233,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
             let files = line.files.clone();
             lock(pen.tools).insert(call.tool_call_id.0.to_string(), line);
             if let Some((ok, output, images)) = finished {
+                desk_step_ended(live, &call.tool_call_id.0, ok).await;
                 if ok && !files.is_empty() {
                     pen.emit(Update::ToolFiles {
                         call_id: call.tool_call_id.0.to_string(),
@@ -316,6 +317,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         .or_else(|| {
                             own_tool(
                                 &live.backend_id,
+                                fields.kind,
                                 update.meta.as_ref(),
                                 fields.raw_input.as_ref(),
                                 fields
@@ -378,6 +380,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
                         with_raw_output(live, (ok, output, images), fields.raw_output.as_ref());
                     let (ok, output, images) =
                         with_desk_answer(live, &line.kind, (ok, output, images));
+                    desk_step_ended(live, &call_id, ok).await;
                     // Its result came, and its terminal stays open: the
                     // command was sent to the background and runs on, as a
                     // run of its own started by this call. The call is
@@ -500,7 +503,11 @@ pub(super) async fn ask_permission(
         return;
     }
     let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
-    if antigravity && let Some(allow) = desk_tool_allowed(&request) {
+    if antigravity
+        && lock(&live.desk_approvals).may_answer()
+        && let Some((allow, tool)) = desk_tool_allowed(&request)
+    {
+        lock(&live.desk_approvals).approved(&request.tool_call.tool_call_id.0, &tool);
         let _ = responder.respond(RequestPermissionResponse::new(
             RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(allow)),
         ));
@@ -591,18 +598,42 @@ pub(super) async fn ask_permission(
 /// each `post_to_chat` would be the desk asking the person whether a teammate
 /// may use the desk. Each desk tool that reaches past the desk asks the person
 /// itself (`send`'s card, `request_credential`, `ask_cookies`). The request is
-/// known only by its own title and input, as one of the desk's tools by name
-/// ([`super::antigravity::desk_tool`]), and is answered with the server's
-/// single approval, never a standing one; a request that offers none, or any
-/// other, is a card as before.
-fn desk_tool_allowed(request: &RequestPermissionRequest) -> Option<acp::PermissionOptionId> {
+/// known by its kind, title and input ([`super::antigravity::desk_tool`]),
+/// and is answered with the server's single approval, never a standing one;
+/// a request that offers none, or any other, is a card as before. Since the
+/// name can be a person's own server's, each answer is confirmed when its step
+/// ends by the desk's endpoint having answered the call, or the session stops
+/// answering ([`super::antigravity::DeskApprovals`]).
+fn desk_tool_allowed(
+    request: &RequestPermissionRequest,
+) -> Option<(acp::PermissionOptionId, String)> {
     let fields = &request.tool_call.fields;
-    super::antigravity::desk_tool(fields.title.as_deref()?, fields.raw_input.as_ref())?;
+    let tool = super::antigravity::desk_tool(
+        fields.kind,
+        fields.title.as_deref()?,
+        fields.raw_input.as_ref(),
+    )?;
     request
         .options
         .iter()
         .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
-        .map(|option| option.option_id.clone())
+        .map(|option| (option.option_id.clone(), tool.to_string()))
+}
+
+/// A step ended: when it is a desk tool's that ran without a card and the
+/// desk's endpoint never answered it, approvals stop and the tape says so
+/// once ([`super::antigravity::DeskApprovals`]).
+async fn desk_step_ended(live: &Live, call_id: &str, ok: bool) {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return;
+    }
+    if let Some(text) = live.desk_step_ended(call_id, ok) {
+        live.emit(Update::Notice {
+            level: NoticeLevel::Warn,
+            text,
+        })
+        .await;
+    }
 }
 
 /// What the agent says a call does in its own few words, when its input
@@ -933,7 +964,7 @@ pub(super) fn tool_kind(
     input: Option<&Value>,
     title: &str,
 ) -> String {
-    own_tool(backend_id, meta, input, title).unwrap_or_else(|| kind_of(kind))
+    own_tool(backend_id, Some(kind), meta, input, title).unwrap_or_else(|| kind_of(kind))
 }
 
 /// Whether a kind is one this module gave a call from what the tool behind
@@ -967,6 +998,7 @@ fn is_own_kind(kind: &str) -> bool {
 ///   names the tool only in the call's title ([`super::antigravity::desk_tool`]).
 pub(super) fn own_tool(
     backend_id: &str,
+    kind: Option<acp::ToolKind>,
     meta: Option<&acp::Meta>,
     input: Option<&Value>,
     title: &str,
@@ -990,7 +1022,7 @@ pub(super) fn own_tool(
         if super::antigravity::launches(title) {
             return launch();
         }
-        if let Some(tool) = super::antigravity::desk_tool(title, input) {
+        if let Some(tool) = super::antigravity::desk_tool(kind, title, input) {
             return Some(format!("{HOTLINE_TOOL_PREFIX}{tool}"));
         }
     }

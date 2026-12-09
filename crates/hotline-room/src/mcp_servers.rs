@@ -6,6 +6,36 @@
 
 use serde_json::{Map, Value, json};
 
+/// Why a tool source may not take a name Hotline's own server goes by.
+pub const RESERVED_NAME: &str = "Name reserved for Hotline";
+
+/// Whether `name` is Hotline's own server's, or reads as one of its tools'
+/// prefix: lowercased, `-` and spaces as `_`, it is `hotline` or starts with
+/// `hotline_`. Hotline names its own server `hotline` to every agent, and an
+/// agent that joins a server's name and a tool's (`mcp_hotline_send` on
+/// Antigravity) would read another server so named as Hotline's.
+pub fn reserved_name(name: &str) -> bool {
+    let name: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '-' | ' ' => '_',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect();
+    name == "hotline" || name.starts_with("hotline_")
+}
+
+/// The first reserved name in a server list as settings carry it, if any.
+pub fn reserved_in(value: &Value) -> Option<String> {
+    value
+        .as_array()?
+        .iter()
+        .filter_map(|server| server.get("name").and_then(Value::as_str))
+        .find(|name| reserved_name(name))
+        .map(str::to_string)
+}
+
 /// The server list stored under `mcpServers`, with anything unusable
 /// dropped. Settings are a file a person can edit.
 pub fn normalize_servers(value: &Value) -> Vec<Value> {
@@ -177,6 +207,36 @@ fn unique_keep_first(items: impl IntoIterator<Item = String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hotline's own server's name, and any that reads as its prefix, is
+    /// reserved whatever its case, dashes or spaces; a name that only
+    /// contains it is not.
+    #[test]
+    fn hotlines_name_and_prefix_are_reserved() {
+        for name in [
+            "hotline",
+            "Hotline",
+            " HOTLINE ",
+            "hotline_post",
+            "Hotline-Post",
+            "hotline post",
+            "hotline_",
+        ] {
+            assert!(reserved_name(name), "{name}");
+        }
+        for name in ["hotlines", "my-hotline", "hot_line", "Docs", ""] {
+            assert!(!reserved_name(name), "{name}");
+        }
+        assert_eq!(
+            reserved_in(&json!([{ "name": "Docs" }, { "name": "hotline-post" }])).as_deref(),
+            Some("hotline-post")
+        );
+        assert_eq!(reserved_in(&json!([{ "name": "Docs" }])), None);
+        assert_eq!(
+            crate::room::normalize_setting("mcpServers", &json!([{ "name": "Hotline" }])),
+            Err(RESERVED_NAME.to_string())
+        );
+    }
 
     #[test]
     fn a_hand_edited_bad_entry_costs_that_entry_not_the_list() {

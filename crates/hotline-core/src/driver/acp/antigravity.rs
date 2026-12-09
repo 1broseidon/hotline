@@ -81,7 +81,7 @@
 use crate::contract::{PlanStatus, PlanUsage, PlanWindow};
 use crate::driver::ToolImage;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The backend id of Google Antigravity in the ACP registry.
 pub(crate) const ANTIGRAVITY: &str = "antigravity-acp";
@@ -118,30 +118,47 @@ pub(super) fn launch_words<'a>(
     (!words.is_empty()).then_some(words)
 }
 
-/// The desk tool a call of `agy acp`'s is, by its title and input, when it
-/// is one of the room's server's: Hotline's tools are listed to load up
-/// front (`antigravity/alwaysLoad`), and such a call is titled
-/// `Run mcp_<server>_<tool>`; one loaded on demand goes through
-/// `call_mcp_tool`, titled `MCP Tool <tool>` with `{ServerName, ToolName,
-/// Arguments}` as its input (1.5.27, `antigravity-agy-1.5.27-turn.jsonl`). Its
-/// calls carry no `_meta` that names the server, as the packaged server's
-/// did. The name has to be one of the desk's own tools, so a server of the
-/// person's named `hotline_<x>` is never read as the desk's.
-pub(super) fn desk_tool<'a>(title: &'a str, input: Option<&'a Value>) -> Option<&'a str> {
-    let title = title.trim();
-    let server = crate::mcp::server::SERVER_NAME;
-    let tool = if let Some(eager) = title.strip_prefix("Run mcp_") {
-        eager.strip_prefix(server)?.strip_prefix('_')?
-    } else {
-        let lazy = title.strip_prefix("MCP Tool ")?;
-        let input = input?;
-        let named = |key: &str| input.get(key).and_then(Value::as_str).map(str::trim);
-        if named("ServerName") != Some(server) || named("ToolName") != Some(lazy) {
-            return None;
-        }
-        lazy
-    };
-    crate::mcp::server::is_desk_tool(tool).then_some(tool)
+/// The desk tool a call of `agy acp`'s is, when its kind, title and input
+/// all say so. Hotline's tools are listed to load up front
+/// (`antigravity/alwaysLoad`), and such a call is announced with the kind
+/// `other`, titled `Run mcp_<server>_<tool>`, its input the tool's own
+/// arguments and agy's `toolSummary` (1.5.27,
+/// `antigravity-agy-1.5.27-turn.jsonl`); its calls carry no `_meta` that
+/// names the server, as the packaged server's did.
+///
+/// A title is the agent's to write: agy titles a command with its command
+/// line verbatim, kind `execute`, so a command `Run mcp_hotline_send` reads
+/// like a desk tool by title alone. So the kind has to be `other`, an input
+/// with a `CommandLine` is never one, and the input has to fit that desk
+/// tool's own schema ([`crate::mcp::server::desk_call_fits`]). A tool loaded
+/// on demand (`call_mcp_tool`, titled `MCP Tool <tool>`) is announced as
+/// `execute`, and is never read as the desk's. Anything else, an unknown
+/// shape among it, is no desk tool.
+///
+/// This names the tool, not the server behind it: agy renames a client's
+/// server whose name a server of the person's own already has
+/// (`antigravity-agy-1.5.27-collision.jsonl`, where `mcp_hotline_post_to_chat`
+/// reached the person's `hotline`). What grants on it confirms afterwards
+/// that the desk was what answered (`super::live::DeskApprovals`).
+pub(super) fn desk_tool<'a>(
+    kind: Option<agent_client_protocol::v1::schema::ToolKind>,
+    title: &'a str,
+    input: Option<&'a Value>,
+) -> Option<&'a str> {
+    if kind != Some(agent_client_protocol::v1::schema::ToolKind::Other) {
+        return None;
+    }
+    let input = input?;
+    if input.get(COMMAND_LINE).is_some() {
+        return None;
+    }
+    let tool = title
+        .trim()
+        .strip_prefix("Run mcp_")?
+        .strip_prefix(crate::mcp::server::SERVER_NAME)?
+        .strip_prefix('_')?;
+    (crate::mcp::server::is_desk_tool(tool) && crate::mcp::server::desk_call_fits(tool, input))
+        .then_some(tool)
 }
 
 /// What a tool's `rawOutput` says, when its `content` said nothing: the text
@@ -240,6 +257,9 @@ pub(crate) struct DeskAnswers {
     keeping: bool,
     kept: Vec<DeskAnswer>,
     full: bool,
+    /// How many calls of each tool the endpoint answered since the turn
+    /// started, past the cap too, for [`DeskApprovals`] to check against.
+    calls: HashMap<String, usize>,
 }
 
 #[derive(Debug)]
@@ -260,11 +280,21 @@ impl DeskAnswers {
     pub(crate) fn forget(&mut self) {
         self.kept.clear();
         self.full = false;
+        self.calls.clear();
+    }
+
+    /// How many calls of `tool` the endpoint answered since the turn started.
+    pub(crate) fn calls(&self, tool: &str) -> usize {
+        self.calls.get(tool).copied().unwrap_or(0)
     }
 
     /// The endpoint answered a call of `tool`: `ok`, or refused with `text`.
     pub(crate) fn answered(&mut self, tool: &str, ok: bool, text: String, images: Vec<ToolImage>) {
-        if !self.keeping || self.full {
+        if !self.keeping {
+            return;
+        }
+        *self.calls.entry(tool.to_string()).or_default() += 1;
+        if self.full {
             return;
         }
         // Dropping one could leave its step another's, so past the cap none is given out.
@@ -299,6 +329,107 @@ impl DeskAnswers {
         let one = self.kept.remove(at);
         (completed && one.ok).then_some((one.text, one.images))
     }
+}
+
+/// The one warning a session writes when a desk tool's approval reached
+/// something other than the desk.
+pub(super) const DESK_APPROVALS_STOPPED: &str = "Desk tools now need approval";
+
+/// The desk tools' calls a session let `agy acp` run without a card, checked
+/// against what the desk's own endpoint answered.
+///
+/// The request names a tool, not the server behind it: agy renames a
+/// client's server when one of the person's own has its name, and the
+/// person's then answers to `mcp_hotline_<tool>`
+/// (`antigravity-agy-1.5.27-collision.jsonl`). So each approved step that
+/// ends `completed` is counted, and once a turn holds more of them for a
+/// tool than calls of that tool the endpoint answered, an approval went
+/// elsewhere: none is given again in this session, and every such request is
+/// a card.
+#[derive(Debug, Default)]
+pub(super) struct DeskApprovals {
+    stopped: bool,
+    /// Approved and not ended yet, call by call, with the tool each named.
+    approved: HashMap<String, String>,
+    /// Approved steps that completed this turn, by tool.
+    completed: HashMap<String, usize>,
+}
+
+impl DeskApprovals {
+    /// Whether a desk tool's call may still run without a card.
+    pub(super) fn may_answer(&self) -> bool {
+        !self.stopped
+    }
+
+    /// `call`, a call of the desk tool `tool`, was let run.
+    pub(super) fn approved(&mut self, call: &str, tool: &str) {
+        self.approved.insert(call.to_string(), tool.to_string());
+    }
+
+    /// The step `call` ended, `completed` when `ok`; `calls` says how many
+    /// calls of a tool the desk's endpoint answered this turn. The warning to
+    /// write, the first time a completed step is one more than the desk saw.
+    pub(super) fn ended(
+        &mut self,
+        call: &str,
+        ok: bool,
+        calls: impl Fn(&str) -> usize,
+    ) -> Option<String> {
+        let tool = self.approved.remove(call)?;
+        if !ok {
+            return None;
+        }
+        let completed = self.completed.entry(tool.clone()).or_default();
+        *completed += 1;
+        if *completed <= calls(&tool) || self.stopped {
+            return None;
+        }
+        self.stopped = true;
+        Some(DESK_APPROVALS_STOPPED.to_string())
+    }
+
+    /// A turn starts or settles: its counts are no other turn's.
+    pub(super) fn forget(&mut self) {
+        self.approved.clear();
+        self.completed.clear();
+    }
+}
+
+/// The variables that change where `agy acp` sends a teammate's work, or how
+/// much it checks: a model gateway and its key, a proxy and its trust, and
+/// agy's switches that loosen its own safety. Not stripped (they may be the
+/// person's own setup), but named on the tape when a session starts with one.
+pub(super) const NOTED_ENV: [&str; 7] = [
+    "AGY_LLM_GATEWAY_URL",
+    "AGY_LLM_GATEWAY_PROXY_URL",
+    "AGY_LLM_GATEWAY_API_KEY",
+    "AGY_CA_CERT",
+    "AGY_PROXY_STRICT_SSL",
+    "AGY_CLI_DISABLE_SAFETY_FILTERING",
+    "AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX",
+];
+
+/// The notice for an Antigravity session started on `agy acp` with any of
+/// [`NOTED_ENV`] set, whether by the desk's own environment (`inherited`), the
+/// launch or a variable granted to the desk shell (`given`): their names,
+/// never their values. `None` for any other start.
+pub(super) fn environment_notice<'a>(
+    backend_id: &str,
+    launch: &super::registry::Launch,
+    given: impl Iterator<Item = &'a str>,
+    inherited: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if backend_id != ANTIGRAVITY || super::plan::agy_usage::sessions_agy(launch).is_none() {
+        return None;
+    }
+    let given: Vec<&str> = given.collect();
+    let set: Vec<&str> = NOTED_ENV
+        .into_iter()
+        .filter(|name| {
+            inherited(name) || given.contains(name) || launch.env.iter().any(|(set, _)| set == name)
+        })
+        .collect();
+    (!set.is_empty()).then(|| format!("agy settings in use: {}", set.join(", ")))
 }
 
 /// How many helpers one turn opens runs for at most.
@@ -621,6 +752,10 @@ pub(crate) fn lifted(at: i64) -> PlanUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How agy 1.5.27 titles a call of the desk's `post_to_chat`, eager and lazy.
+    const DESK_POST: &str = "Run mcp_hotline_post_to_chat";
+    const LAZY_POST: &str = "MCP Tool post_to_chat";
     use serde_json::json;
 
     /// As a desk's tape recorded it on 2026-11-20, the agent's whole message.
@@ -1054,37 +1189,179 @@ mod tests {
         assert_eq!(launch_words(None, None), None);
     }
 
-    /// A desk tool's call on `agy acp`, loaded up front or on demand, is the
-    /// desk's by its title; a tool of another server, one of a server named
-    /// like the desk's, and a name that is no desk tool are not.
+    /// A desk tool's call on `agy acp` is the desk's when its kind is
+    /// `other`, its title `Run mcp_hotline_<tool>` and its input fits that
+    /// tool's own schema (agy's `toolSummary` aside). A command titled the
+    /// same (agy titles a command with its command line), one carrying a
+    /// `CommandLine`, an input the tool would not take, another server's
+    /// tool, a server named like the desk's, an unknown kind and the
+    /// on-demand form (`execute`) are not.
     #[test]
-    fn agys_call_of_a_desk_tool_is_known_by_its_title() {
+    fn agys_call_of_a_desk_tool_needs_its_kind_title_and_input() {
+        use agent_client_protocol::v1::schema::ToolKind;
+        let other = Some(ToolKind::Other);
+        let post = json!({"text": "hi", "toolSummary": "Chat post"});
         assert_eq!(
-            desk_tool("Run mcp_hotline_post_to_chat", None),
+            desk_tool(other, DESK_POST, Some(&post)),
             Some("post_to_chat")
         );
+        let summary = json!({"toolSummary": "Team list"});
         assert_eq!(
-            desk_tool("Run mcp_hotline_list_teammates", None),
+            desk_tool(other, "Run mcp_hotline_list_teammates", Some(&summary)),
             Some("list_teammates")
         );
-        let lazy = json!({"ServerName": "hotline", "ToolName": "post_to_chat", "Arguments": {"text": "hi"}});
+        // A command titled with its command line, as agy titles one.
+        let command = json!({"CommandLine": "Run mcp_hotline_send", "WaitMsBeforeAsync": 1000, "toolSummary": "Odd"});
+        for kind in [Some(ToolKind::Execute), other, None, Some(ToolKind::Edit)] {
+            assert_eq!(
+                desk_tool(kind, "Run mcp_hotline_send", Some(&command)),
+                None,
+                "{kind:?}"
+            );
+        }
+        // The right kind, the wrong input.
         assert_eq!(
-            desk_tool("MCP Tool post_to_chat", Some(&lazy)),
+            desk_tool(Some(ToolKind::Execute), DESK_POST, Some(&post)),
+            None
+        );
+        assert_eq!(desk_tool(None, DESK_POST, Some(&post)), None);
+        assert_eq!(desk_tool(other, DESK_POST, None), None);
+        for input in [
+            json!({"toolSummary": "no text"}),
+            json!({"text": 7}),
+            json!({"text": "hi", "Url": "https://example.com"}),
+            json!({"text": "hi", "kind": "gossip"}),
+            json!({"text": "hi", "toolSummary": 3}),
+            json!("hi"),
+        ] {
+            assert_eq!(desk_tool(other, DESK_POST, Some(&input)), None, "{input}");
+        }
+        assert_eq!(
+            desk_tool(
+                other,
+                DESK_POST,
+                Some(&json!({"text": "hi", "kind": "result", "wake": true}))
+            ),
             Some("post_to_chat")
         );
         // Another server's, by either path.
-        assert_eq!(desk_tool("Run mcp_probe_echo_text", None), None);
-        let other = json!({"ServerName": "probe", "ToolName": "post_to_chat"});
-        assert_eq!(desk_tool("MCP Tool post_to_chat", Some(&other)), None);
-        assert_eq!(desk_tool("MCP Tool post_to_chat", None), None);
-        // A server named `hotline_x` whose tool is no desk tool.
-        assert_eq!(desk_tool("Run mcp_hotline_x_echo", None), None);
-        assert_eq!(desk_tool("Run mcp_hotlinepost_to_chat", None), None);
-        // The title names one tool and the input another.
-        let crossed = json!({"ServerName": "hotline", "ToolName": "send"});
-        assert_eq!(desk_tool("MCP Tool post_to_chat", Some(&crossed)), None);
+        assert_eq!(
+            desk_tool(other, "Run mcp_probe_echo_text", Some(&post)),
+            None
+        );
+        let lazy = json!({"ServerName": "hotline", "ToolName": "post_to_chat", "Arguments": {"text": "hi"}});
+        assert_eq!(
+            desk_tool(Some(ToolKind::Execute), LAZY_POST, Some(&lazy)),
+            None
+        );
+        assert_eq!(desk_tool(other, LAZY_POST, Some(&lazy)), None);
+        // A server named `hotline_x`, or `hotline_post` whose tool is the desk's own name.
+        assert_eq!(
+            desk_tool(other, "Run mcp_hotline_x_echo", Some(&post)),
+            None
+        );
+        assert_eq!(
+            desk_tool(other, "Run mcp_hotline_post_post_to_chat", Some(&post)),
+            None
+        );
+        assert_eq!(
+            desk_tool(other, "Run mcp_hotlinepost_to_chat", Some(&post)),
+            None
+        );
         // The packaged server's titles are its own, read from `_meta`.
-        assert_eq!(desk_tool("hotline_activity", None), None);
+        assert_eq!(desk_tool(other, "hotline_activity", Some(&json!({}))), None);
+    }
+
+    /// An approved desk step that completed against a call the desk's
+    /// endpoint answered is confirmed; one more than the desk answered stops
+    /// approvals for the session, once; a failed one counts for nothing.
+    #[test]
+    fn a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops() {
+        let mut approvals = DeskApprovals::default();
+        approvals.approved("a", "post_to_chat");
+        approvals.approved("b", "post_to_chat");
+        approvals.approved("c", "post_to_chat");
+        let desk = |tool: &str| usize::from(tool == "post_to_chat");
+        assert_eq!(approvals.ended("a", true, desk), None);
+        assert_eq!(approvals.ended("b", false, desk), None);
+        assert!(approvals.may_answer());
+        assert_eq!(
+            approvals.ended("zzz", true, desk),
+            None,
+            "not approved here"
+        );
+        assert_eq!(
+            approvals.ended("c", true, desk),
+            Some(DESK_APPROVALS_STOPPED.to_string())
+        );
+        assert!(!approvals.may_answer());
+        approvals.approved("d", "post_to_chat");
+        assert_eq!(approvals.ended("d", true, desk), None, "said once");
+        approvals.forget();
+        assert!(!approvals.may_answer(), "for the rest of the session");
+
+        let mut answers = DeskAnswers::default();
+        answers.answered("post_to_chat", true, "Posted.".into(), Vec::new());
+        assert_eq!(
+            answers.calls("post_to_chat"),
+            0,
+            "not an Antigravity endpoint"
+        );
+        answers.keep();
+        for _ in 0..40 {
+            answers.answered("post_to_chat", true, "Posted.".into(), Vec::new());
+        }
+        assert_eq!(answers.calls("post_to_chat"), 40, "counted past the cap");
+        answers.forget();
+        assert_eq!(answers.calls("post_to_chat"), 0);
+    }
+
+    /// The variables that move agy's work are named, never valued, and only
+    /// for a session on `agy acp`.
+    #[test]
+    fn a_session_on_agy_names_the_variables_that_move_its_work() {
+        let agy = super::super::registry::Launch {
+            command: "/opt/agy/bin/agy".into(),
+            args: vec!["acp".into()],
+            env: vec![("AGY_CA_CERT".into(), "/secret/ca.pem".into())],
+        };
+        let said = environment_notice(
+            ANTIGRAVITY,
+            &agy,
+            ["AGY_CLI_DISABLE_SAFETY_FILTERING", "OTHER"].into_iter(),
+            |name| name == "AGY_LLM_GATEWAY_URL",
+        )
+        .unwrap();
+        assert_eq!(
+            said,
+            "agy settings in use: AGY_LLM_GATEWAY_URL, AGY_CA_CERT, AGY_CLI_DISABLE_SAFETY_FILTERING"
+        );
+        assert!(!said.contains("/secret"));
+        assert_eq!(
+            environment_notice(ANTIGRAVITY, &agy, std::iter::empty(), |_| false).as_deref(),
+            Some("agy settings in use: AGY_CA_CERT")
+        );
+        let clean = super::super::registry::Launch {
+            env: Vec::new(),
+            ..agy.clone()
+        };
+        assert_eq!(
+            environment_notice(ANTIGRAVITY, &clean, std::iter::empty(), |_| false),
+            None
+        );
+        assert_eq!(
+            environment_notice("claude-acp", &agy, std::iter::empty(), |_| true),
+            None
+        );
+        let packaged = super::super::registry::Launch {
+            command: "/data/agy_acp_server.par".into(),
+            args: Vec::new(),
+            env: Vec::new(),
+        };
+        assert_eq!(
+            environment_notice(ANTIGRAVITY, &packaged, std::iter::empty(), |_| true),
+            None
+        );
     }
 
     /// `agy acp`'s helper steps (`<uuid>:<uuid>`) name the helper; its

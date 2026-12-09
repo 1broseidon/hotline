@@ -608,6 +608,9 @@ impl Driver for ChildAgent {
     fn startup_failure(&self) -> Option<String> {
         self.live.notice()
     }
+    fn start_notice(&self) -> Option<String> {
+        lock(&self.live.start_notice).clone()
+    }
 
     /// What the child did on the endpoint it was last handed, which stays
     /// readable after the child and its endpoint are gone. None of it when

@@ -334,7 +334,10 @@ impl Room {
         // Hotline draws the permission cards but does not decide whether the
         // agent sends the requests, and somebody who believes they are behind
         // a gate that is not there should be told.
-        if let Some(text) = acp::containment_notice(&persona.backend_id) {
+        let notices = acp::containment_notice(&persona.backend_id)
+            .into_iter()
+            .chain(session.driver.start_notice());
+        for text in notices {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {

@@ -753,3 +753,48 @@ async fn models_dev_is_on_until_turned_off_and_takes_only_a_switch() {
     assert!(room::models_dev(&log));
     assert!(!crate::models::live::is_off());
 }
+
+/// A tool source may not take the name Hotline's own server goes by, in any
+/// case or spelling, nor its prefix: the save is refused in a few plain
+/// words and nothing is written. One already in settings (an older build, a
+/// hand-edited file) is refused whenever it is read.
+#[tokio::test]
+async fn a_tool_source_named_like_hotlines_own_server_is_refused() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("reserved-server-name", quiet.clone());
+    let mut socket = desk(port).await;
+    for (id, name) in [(2, "hotline"), (3, "Hotline-Post"), (4, "hotline post")] {
+        ask(
+            &mut socket,
+            json!({ "id": id, "cmd": "settings.update", "params": { "patch": { "mcpServers": [
+                { "id": "docs", "type": "http", "name": "Docs", "url": "http://127.0.0.1:9086/mcp" },
+                { "id": "twin", "type": "http", "name": name, "url": "http://127.0.0.1:9087/mcp" },
+            ] } } }),
+        )
+        .await;
+        let reply = answered(&mut socket, id).await;
+        assert_eq!(reply["ok"], false, "{name}: {reply}");
+        assert_eq!(reply["error"], "Name reserved for Hotline", "{reply}");
+    }
+    let kept = room::settings(&log);
+    assert!(
+        kept.get("mcpServers")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "{kept:?}"
+    );
+
+    log.append(
+        &StreamId::Room,
+        &json!({ "kind": "setting", "id": "mcpServers", "value": [
+            { "id": "twin", "type": "stdio", "name": "hotline", "command": "twin", "args": [] },
+        ] }),
+    )
+    .unwrap();
+    let servers = crate::mcp::servers(&room::settings(&log));
+    assert_eq!(servers.len(), 1);
+    assert_eq!(
+        crate::mcp::unsupported(&servers[0]).as_deref(),
+        Some("Name reserved for Hotline")
+    );
+}

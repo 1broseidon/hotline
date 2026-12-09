@@ -175,7 +175,7 @@ pub(super) async fn output(
 }
 
 /// How a CLI that answers one command and exits is run ([`Run::run`]).
-pub(super) struct Run<'a> {
+pub(in crate::driver::acp) struct Run<'a> {
     pub args: &'a [&'a str],
     /// The teammate's launch environment, over the desk's.
     pub env: &'a [(String, String)],
@@ -193,7 +193,7 @@ pub(super) struct Run<'a> {
 }
 
 /// What a CLI run with [`Run::run`] wrote, and how it exited.
-pub(super) struct Ran {
+pub(in crate::driver::acp) struct Ran {
     pub stdout: Vec<u8>,
     /// The first [`STDERR_KEPT`] bytes of it, when asked for.
     pub stderr: Vec<u8>,
@@ -203,7 +203,7 @@ pub(super) struct Ran {
 
 /// Why a CLI run with [`Run::run`] gave no answer.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Unrun {
+pub(in crate::driver::acp) enum Unrun {
     /// It could not be started.
     Unstarted,
     /// It wrote more than it may, or could not be read or reaped.
@@ -220,7 +220,7 @@ impl Run<'_> {
     /// `most`), and the start of stderr kept when asked. It and its group
     /// are killed when it has not exited within `bound` or says too much,
     /// and it is always reaped.
-    pub(super) async fn run(&self, binary: &Path) -> Result<Ran, Unrun> {
+    pub(in crate::driver::acp) async fn run(&self, binary: &Path) -> Result<Ran, Unrun> {
         std::fs::create_dir_all(self.cwd).map_err(|_| Unrun::Unstarted)?;
         let mut command = crate::process::command(binary);
         command

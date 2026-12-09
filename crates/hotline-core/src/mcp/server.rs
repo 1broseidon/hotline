@@ -400,6 +400,79 @@ pub(crate) fn is_desk_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name) || [ARCHIVE_THREAD, ADD_TEAMMATE, BROWSER].contains(&name)
 }
 
+/// The key Antigravity adds to every call's arguments: the model's few words
+/// for the step (`toolSummary`, recorded from `agy acp` 1.5.27).
+const ANTIGRAVITY_SUMMARY: &str = "toolSummary";
+
+/// Whether `input` is a call of the desk tool `name` as that tool's own
+/// schema takes it, besides the `toolSummary` Antigravity adds: an object,
+/// every required key present, and every key one the schema names, with a
+/// value of its type. A schema shape this check does not know is no fit, so
+/// whatever grants on it fails closed.
+pub(crate) fn desk_call_fits(name: &str, input: &Value) -> bool {
+    let mut tools = descriptors()
+        .into_iter()
+        .chain([lead_descriptor(), browser_descriptor()])
+        .chain(
+            work_descriptors()
+                .into_iter()
+                .filter(|tool| tool.name == ARCHIVE_THREAD),
+        );
+    tools
+        .rfind(|tool| tool.name == name)
+        .is_some_and(|tool| fits_object(&tool.input_schema, input, true))
+}
+
+fn fits_object(schema: &JsonObject, input: &Value, top: bool) -> bool {
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return false;
+    }
+    let Some(input) = input.as_object() else {
+        return false;
+    };
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let required = match schema.get("required") {
+        None => true,
+        Some(required) => required.as_array().is_some_and(|keys| {
+            keys.iter()
+                .all(|key| key.as_str().is_some_and(|key| input.contains_key(key)))
+        }),
+    };
+    required
+        && input.iter().all(|(key, value)| {
+            if top && key == ANTIGRAVITY_SUMMARY {
+                return value.is_string();
+            }
+            properties
+                .and_then(|properties| properties.get(key))
+                .and_then(Value::as_object)
+                .is_some_and(|property| fits_value(property, value))
+        })
+}
+
+fn fits_value(schema: &JsonObject, value: &Value) -> bool {
+    let typed = match schema.get("type").and_then(Value::as_str) {
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("array") => value.as_array().is_some_and(|items| {
+            match schema.get("items").and_then(Value::as_object) {
+                Some(item) => items.iter().all(|value| fits_value(item, value)),
+                None => schema.get("items").is_none(),
+            }
+        }),
+        Some("object") => fits_object(schema, value, false),
+        _ => false,
+    };
+    typed
+        && schema.get("enum").is_none_or(|allowed| {
+            allowed
+                .as_array()
+                .is_some_and(|allowed| allowed.contains(value))
+        })
+}
+
 /// The tools a work thread is shown: [`descriptors`] less [`WORK_WITHOUT`],
 /// and `archive_thread`.
 fn work_descriptors() -> Vec<Tool> {

@@ -17,7 +17,7 @@
 //!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
 //!   has one (`claude update`, `codex update`, `cursor-agent update`,
-//!   `opencode upgrade`), and compared with the npm package it is published
+//!   `grok update`, `opencode upgrade`), and compared with the npm package it is published
 //!   as when there is one. Codex's own updater is not run for a package
 //!   under `node_modules` whose npm was not found beside it: it would run
 //!   whichever npm, bun or pnpm is first on PATH.
@@ -29,6 +29,11 @@
 //!   into npm's cache now, so that start does not wait on the download.
 //! - A fetched release is behind when the catalogue names one not on disk
 //!   while an older one is; an update downloads it ([`registry::install`]).
+//!
+//! - Grok Build: a legacy Grok CLI (1.x) or a legacy Cursor CLI is offered
+//!   Grok Build 2.0 as its update, by its own switch (`grok update --channel
+//!   unified`, `cursor-agent update --channel grok`), run only when the
+//!   person presses Update ([`super::grok_build::switch_for`]).
 //!
 //! An update that ran cleanly and left a part at the version it had is said
 //! to have changed nothing, not to have updated.
@@ -101,6 +106,7 @@ const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
     ("codex", &["update"]),
     ("cursor-agent", &["update"]),
+    ("grok", &["update"]),
     ("opencode", &["upgrade"]),
 ];
 
@@ -588,11 +594,25 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
     {
         real = world.real_path(Path::new(said.trim()));
     }
-    part.installed = world
+    let said = world
         .run(&found, &args(&["--version"]), CHECK_TIMEOUT)
         .await
-        .ok()
-        .and_then(|said| version_in(&said));
+        .ok();
+    part.installed = said.as_deref().and_then(version_in);
+    // A legacy Grok or Cursor CLI: its update is the switch to Grok Build
+    // 2.0, by its own updater, offered and never run unasked.
+    if let Some(switch) = said
+        .as_deref()
+        .and_then(|said| super::grok_build::switch_for(command, said))
+    {
+        part.latest = Some(super::grok_build::SWITCH_TO.to_string());
+        part.behind = true;
+        part.step = Some(Step::Run {
+            program: found,
+            args: switch,
+        });
+        return part;
+    }
     let method = method_for(world, command, &found, &real);
     part.latest = match &method {
         Method::Npm { npm, package } => npm_latest(world, npm, package).await,

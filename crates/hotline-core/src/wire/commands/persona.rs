@@ -8,6 +8,7 @@ use crate::contract::{
     FolderGrant, McpPolicy, Persona, PersonaComputer, PersonaDraft, PolicyMode, Reach, SessionInfo,
 };
 use crate::driver::HOTLINE_BACKEND_ID;
+use crate::driver::acp::grok_build::canonical;
 use crate::log::{Log, StreamId};
 use crate::session::consent;
 use crate::wire::RoomHandle;
@@ -60,7 +61,8 @@ pub(crate) fn drafted_persona(
     draft: PersonaDraft,
 ) -> Result<Persona, String> {
     let stamped = now();
-    let backend_id = given(draft.backend_id).unwrap_or_else(|| default_backend_id(log));
+    let backend_id =
+        canonical(&given(draft.backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
     // A Hotline Agent draft that leaves the model blank takes the room's
     // standing choice, so the teammate starts on what Settings named
     // rather than whichever model happens to lead the catalogue.
@@ -167,7 +169,8 @@ pub(super) async fn mobile_persona_create(
     if name.is_empty() {
         return Err("A teammate needs a name.".to_string());
     }
-    let backend_id = given(backend_id).unwrap_or_else(|| default_backend_id(log));
+    let backend_id =
+        canonical(&given(backend_id).unwrap_or_else(|| default_backend_id(log))).to_string();
     match room
         .backends()
         .await
@@ -356,6 +359,10 @@ fn validate_computer_memory(memory: &str, capacity: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// What a pick of Always approve is refused with when Grok Build's
+/// `requirements.toml` bars it.
+pub(crate) const ALWAYS_APPROVE_BARRED: &str = "Blocked by Grok Build settings";
+
 /// Switches a harness teammate's mode and keeps it, so the teammate comes
 /// back in it after a restart. A resting teammate's choice is kept unchecked
 /// and put on its next session when the harness offers it then; the answer
@@ -372,15 +379,30 @@ pub(super) async fn set_mode(
     }
     let offered = room.info(persona_id);
     let resting = offered.modes.is_empty();
-    // A mode the agent is launched in (Cursor's Run Everything): a live
-    // teammate moving into it or out of it starts its session again, in it.
     let backend_id = living(log, persona_id)?.backend_id;
+    // Grok Build's Always approve, where its settings bar it, is refused
+    // before anything is kept.
+    if mode_id == crate::driver::acp::modes::RUN_EVERYTHING
+        && backend_id == crate::driver::acp::grok_build::GROK_BUILD
+        && crate::driver::acp::grok_settings::Homes::here()
+            .as_ref()
+            .and_then(crate::driver::acp::grok_settings::bypass_barred)
+            .is_some()
+    {
+        return Err(ALWAYS_APPROVE_BARRED.to_string());
+    }
+    // A mode the agent is launched in (Grok Build's Always approve): a live
+    // teammate moving into it or out of it starts its session again, in it,
+    // and so does one started in it picking any other mode, whatever its
+    // session reports meanwhile, so the process never keeps the flag while
+    // the picker shows another mode.
     let relaunch = !resting
-        && [Some(mode_id), offered.current_mode_id.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|mode| crate::driver::acp::modes::relaunches(&backend_id, mode))
-        && offered.current_mode_id.as_deref() != Some(mode_id);
+        && crate::driver::acp::modes::relaunch_for(
+            &backend_id,
+            room.launched_mode(persona_id).as_deref(),
+            offered.current_mode_id.as_deref(),
+            mode_id,
+        );
     if relaunch {
         if !offered.modes.iter().any(|mode| mode.id == mode_id) {
             return Err(format!("{mode_id} is not a mode this teammate offers."));

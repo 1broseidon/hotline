@@ -4,8 +4,8 @@
 //! (`muse acp -c 'reasoning_effort="high"'`), which no `session/set_config_option`
 //! can change. Hotline offers it as an Effort picker beside the session's
 //! own, starts Muse with the setting for a teammate that chose a level, and
-//! starts the session again when a live teammate changes it, as Cursor's Run
-//! Everything does (`modes.rs`). A Muse whose session lists an effort of its
+//! starts the session again when a live teammate changes it, as Grok Build's
+//! Always approve does (`modes.rs`). A Muse whose session lists an effort of its
 //! own is left with its own, and started with nothing added.
 
 use super::registry::Launch;

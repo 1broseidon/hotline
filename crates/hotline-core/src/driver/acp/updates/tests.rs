@@ -163,6 +163,7 @@ fn part(kind: Kind, installed: Option<&str>, latest: Option<&str>, step: bool) -
             program: "/bin/x".into(),
             args: vec![],
         }),
+        switch_to: None,
     }
 }
 
@@ -320,9 +321,130 @@ fn a_cli_installed_its_own_way_is_updated_by_itself_or_not_at_all() {
             Path::new("/usr/local/bin/grok"),
             Path::new("/usr/local/bin/grok")
         ),
+        Method::Own {
+            command: "/usr/local/bin/grok".into(),
+            args: vec!["update".into()],
+        }
+    );
+    assert_eq!(
+        method_for(
+            &world,
+            "goose",
+            Path::new("/usr/local/bin/goose"),
+            Path::new("/usr/local/bin/goose")
+        ),
         Method::Unknown,
         "no package manager is guessed"
     );
+}
+
+/// A legacy Grok CLI (1.x) or a legacy Cursor CLI is offered Grok Build 2.0,
+/// by its own switch, which runs only on Update; the merged CLI updates
+/// itself as any CLI does.
+#[tokio::test]
+async fn a_legacy_grok_or_cursor_cli_is_offered_grok_build_2() {
+    let world = Scripted::new()
+        .found("grok", "/home/me/.grok/bin/grok")
+        .says(
+            "/home/me/.grok/bin/grok --version",
+            Ok("grok 1.0.106 (f5c6f2a85b5a) [stable]"),
+        );
+    let part = cli_part(&world, "grok").await;
+    assert_eq!(part.installed.as_deref(), Some("1.0.106"));
+    // Another program, not a newer version of this one.
+    assert_eq!(part.latest, None);
+    assert_eq!(part.switch_to.as_deref(), Some("Grok Build 2.0"));
+    assert!(part.behind);
+    assert_eq!(
+        part.step,
+        Some(Step::Run {
+            program: "/home/me/.grok/bin/grok".into(),
+            args: vec!["update".into(), "--channel".into(), "unified".into()],
+        })
+    );
+    assert!(
+        world.ran().iter().all(|line| !line.contains("update")),
+        "offered, not run"
+    );
+
+    let world = Scripted::new()
+        .found("cursor-agent", "/home/me/.local/bin/cursor-agent")
+        .says(
+            "/home/me/.local/bin/cursor-agent --version",
+            Ok("2026.12.01-2cce722"),
+        );
+    let part = cli_part(&world, "cursor-agent").await;
+    assert_eq!(part.switch_to.as_deref(), Some("Grok Build 2.0"));
+    assert_eq!(
+        part.step,
+        Some(Step::Run {
+            program: "/home/me/.local/bin/cursor-agent".into(),
+            args: vec!["update".into(), "--channel".into(), "grok".into()],
+        })
+    );
+    let folded = fold(&[part]);
+    assert_eq!(folded.state, HarnessUpdateState::Available);
+    assert_eq!(folded.latest, None);
+    assert_eq!(folded.switch_to.as_deref(), Some("Grok Build 2.0"));
+    assert!(folded.can_update);
+
+    let world = Scripted::new()
+        .found("grok", "/home/me/.grok/bin/grok")
+        .says(
+            "/home/me/.grok/bin/grok --version",
+            Ok("grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]"),
+        );
+    let part = cli_part(&world, "grok").await;
+    assert_eq!(part.installed.as_deref(), Some("2.0.15"));
+    assert!(!part.behind);
+    assert_eq!(part.switch_to, None);
+    assert_eq!(
+        part.step,
+        Some(Step::Run {
+            program: "/home/me/.grok/bin/grok".into(),
+            args: vec!["update".into()],
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_switch_to_grok_build_2_runs_on_update_and_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(
+        Scripted::new()
+            .found("grok", "/home/me/.grok/bin/grok")
+            .says(
+                "/home/me/.grok/bin/grok --version",
+                Ok("grok 1.0.106 (f5c6f2a85b5a) [stable]"),
+            )
+            .says(
+                "/home/me/.grok/bin/grok update --channel unified",
+                Ok("switched"),
+            )
+            .then_says(
+                "/home/me/.grok/bin/grok --version",
+                "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]",
+            ),
+    );
+    let updates = Updates::new(world.clone());
+    updates.seed(vec![harness_for_tests("grok-build", Some("grok"), None)]);
+    let checked = updates.check_seeded(root.path(), 1).await;
+    assert_eq!(checked.harnesses[0].state, HarnessUpdateState::Available);
+    assert_eq!(checked.harnesses[0].version.as_deref(), Some("1.0.106"));
+    assert_eq!(checked.harnesses[0].latest, None);
+    assert_eq!(
+        checked.harnesses[0].switch_to.as_deref(),
+        Some("Grok Build 2.0")
+    );
+    let done = updates.update(root.path(), "grok-build").await.unwrap();
+    assert!(
+        world
+            .ran()
+            .contains(&"/home/me/.grok/bin/grok update --channel unified".to_string())
+    );
+    assert_eq!(done.state, HarnessUpdateState::Updated);
+    assert_eq!(done.version.as_deref(), Some("2.0.15"));
+    assert_eq!(done.switch_to, None);
 }
 
 /// Windows' own package manager: a CLI under winget's packages is checked
@@ -372,7 +494,8 @@ fn a_cli_installed_with_winget_is_winget_s_to_check_and_update() {
         }
     );
     // A folder that names no id a command line could carry is not winget's
-    // to run, and neither is anything on a machine with no winget.
+    // to run, and neither is anything on a machine with no winget: the CLI's
+    // own updater is, where it has one.
     assert_eq!(
         method_for(
             &world,
@@ -380,7 +503,10 @@ fn a_cli_installed_with_winget_is_winget_s_to_check_and_update() {
             Path::new("/bin/grok"),
             Path::new(&format!("{packages}/--source evil_x/grok.exe")),
         ),
-        Method::Unknown
+        Method::Own {
+            command: "/bin/grok".into(),
+            args: vec!["update".into()],
+        }
     );
     assert!(matches!(
         method_for(

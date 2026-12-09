@@ -244,7 +244,7 @@ export function Welcome({
 							title="An AI coding tool you already have"
 							text={
 								harnesses.length === 0
-									? "For people who use tools like Codex, Claude Code or Cursor. None is on this computer."
+									? "For people who use tools like Codex, Claude Code or Grok Build. None is on this computer."
 									: `Use ${knownTools(harnesses.map((one) => one.name))}, signed in with your own account.`
 							}
 							onPick={() => setKind("harness")}
@@ -370,7 +370,7 @@ export function Welcome({
 }
 
 /** The tools people know by name, in this order, when this machine has them; the rest are counted, not listed. */
-const KNOWN_TOOLS = ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Grok Build", "GitHub Copilot"];
+const KNOWN_TOOLS = ["Claude Code", "Codex", "Grok Build", "Gemini CLI", "GitHub Copilot"];
 
 function knownTools(names: string[]): string {
 	const known = KNOWN_TOOLS.filter((one) => names.includes(one)).slice(0, 3);

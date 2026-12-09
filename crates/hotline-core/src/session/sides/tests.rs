@@ -822,11 +822,11 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
     agents.reporting("s-side", true);
     let log = scratch("side-session");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.cwd = log.root().join("ada").to_string_lossy().into_owned();
     // The teammate's own session is never the thread's.
     ada.session_checkpoints = vec![SessionCheckpoint {
-        backend_id: "cursor".to_string(),
+        backend_id: "grok-build".to_string(),
         session_id: "main".to_string(),
     }];
     enrol(&log, &ada);
@@ -845,7 +845,7 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
     );
     let marker = tape(&room)[0].clone();
     assert_eq!(marker["sessionId"], "s-side");
-    assert_eq!(marker["backendId"], "cursor");
+    assert_eq!(marker["backendId"], "grok-build");
     assert_eq!(side_stream(&room, &id)[0]["sessionId"], "s-side");
 
     room.sweep_threads(now_ms() + SIDE_IDLE_MS + 60_000);
@@ -859,7 +859,7 @@ async fn a_child_thread_saves_its_session_after_a_turn_and_reopens_it() {
             reopened[0].backend_id.as_str(),
             reopened[0].session_id.as_str()
         ),
-        ("cursor", "s-side")
+        ("grok-build", "s-side")
     );
     assert_eq!(views.len(), 2, "recall worked, so nothing was replayed");
     let preamble = lock(&agents.preambles).last().cloned().unwrap();
@@ -876,7 +876,7 @@ async fn a_child_that_cannot_reopen_a_thread_is_given_its_transcript_instead() {
     agents.reporting("s-side", false);
     let log = scratch("side-transcript");
     let mut ada = persona("ada");
-    ada.backend_id = "cursor".to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.cwd = log.root().join("ada").to_string_lossy().into_owned();
     enrol(&log, &ada);
     let room = Room::with_agents_and_computers(

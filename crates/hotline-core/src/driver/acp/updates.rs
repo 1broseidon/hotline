@@ -17,7 +17,7 @@
 //!   is followed to the real
 //!   command first. Anything else is updated by the CLI's own updater when it
 //!   has one (`claude update`, `codex update`, `cursor-agent update`,
-//!   `opencode upgrade`), and compared with the npm package it is published
+//!   `grok update`, `opencode upgrade`), and compared with the npm package it is published
 //!   as when there is one. Codex's own updater is not run for a package
 //!   under `node_modules` whose npm was not found beside it: it would run
 //!   whichever npm, bun or pnpm is first on PATH.
@@ -29,6 +29,11 @@
 //!   into npm's cache now, so that start does not wait on the download.
 //! - A fetched release is behind when the catalogue names one not on disk
 //!   while an older one is; an update downloads it ([`registry::install`]).
+//!
+//! - Grok Build: a legacy Grok CLI (1.x) or a legacy Cursor CLI is offered
+//!   Grok Build 2.0 as its update, by its own switch (`grok update --channel
+//!   unified`, `cursor-agent update --channel grok`), run only when the
+//!   person presses Update ([`super::grok_build::switch_for`]).
 //!
 //! An update that ran cleanly and left a part at the version it had is said
 //! to have changed nothing, not to have updated.
@@ -101,6 +106,7 @@ const OWN_UPDATERS: &[(&str, &[&str])] = &[
     ("claude", &["update"]),
     ("codex", &["update"]),
     ("cursor-agent", &["update"]),
+    ("grok", &["update"]),
     ("opencode", &["upgrade"]),
 ];
 
@@ -380,6 +386,10 @@ pub(crate) struct Part {
     pub behind: bool,
     /// What brings it up to date, when Hotline can.
     pub step: Option<Step>,
+    /// What its step switches it to, when that is another program with its
+    /// own sign-in rather than a newer version of this one: a legacy Grok
+    /// or Cursor CLI's switch to Grok Build 2.0.
+    pub switch_to: Option<String>,
 }
 
 impl Part {
@@ -572,6 +582,7 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
         latest: None,
         behind: false,
         step: None,
+        switch_to: None,
     };
     let Some(found) = world
         .which(command)
@@ -588,11 +599,27 @@ pub(crate) async fn cli_part(world: &dyn World, command: &str) -> Part {
     {
         real = world.real_path(Path::new(said.trim()));
     }
-    part.installed = world
+    let said = world
         .run(&found, &args(&["--version"]), CHECK_TIMEOUT)
         .await
-        .ok()
-        .and_then(|said| version_in(&said));
+        .ok();
+    part.installed = said.as_deref().and_then(version_in);
+    // A legacy Grok or Cursor CLI: what it is offered is the switch to Grok
+    // Build 2.0, another program with its own sign-in, by its own updater,
+    // offered as a switch and never run unasked. It has no newer version of
+    // its own to name.
+    if let Some(switch) = said
+        .as_deref()
+        .and_then(|said| super::grok_build::switch_for(command, said))
+    {
+        part.switch_to = Some(super::grok_build::SWITCH_TO.to_string());
+        part.behind = true;
+        part.step = Some(Step::Run {
+            program: found,
+            args: switch,
+        });
+        return part;
+    }
     let method = method_for(world, command, &found, &real);
     part.latest = match &method {
         Method::Npm { npm, package } => npm_latest(world, npm, package).await,
@@ -728,6 +755,7 @@ pub(crate) fn package_part(world: &dyn World, root: &Path, package: &Package) ->
             program: npm,
             args: vec!["cache".into(), "add".into(), package.spec.clone()],
         }),
+        switch_to: None,
     }
 }
 
@@ -749,6 +777,7 @@ pub(crate) fn release_part(world: &dyn World, release: &Release) -> Part {
         latest: None,
         behind,
         step: behind.then_some(Step::FetchRelease),
+        switch_to: None,
     }
 }
 
@@ -778,6 +807,8 @@ pub(crate) struct Folded {
     pub version: Option<String>,
     pub latest: Option<String>,
     pub can_update: bool,
+    /// What Update switches the harness to, when it is a switch.
+    pub switch_to: Option<String>,
 }
 
 pub(crate) fn fold(parts: &[Part]) -> Folded {
@@ -811,11 +842,16 @@ pub(crate) fn fold(parts: &[Part]) -> Folded {
             .any(|part| !part.known() && part.step.is_some()),
         _ => false,
     };
+    let switch_to = parts
+        .iter()
+        .find(|part| part.behind && part.switch_to.is_some())
+        .and_then(|part| part.switch_to.clone());
     Folded {
         state,
         version,
         latest,
         can_update,
+        switch_to,
     }
 }
 
@@ -1138,6 +1174,7 @@ fn row(harness: &Harness, entry: &Entry) -> HarnessUpdate {
         latest: folded.latest,
         can_update,
         detail,
+        switch_to: folded.switch_to,
     }
 }
 

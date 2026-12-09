@@ -335,7 +335,7 @@ impl Room {
         // Hotline draws the permission cards but does not decide whether the
         // agent sends the requests, and somebody who believes they are behind
         // a gate that is not there should be told.
-        if let Some(text) = acp::containment_notice(&persona.backend_id) {
+        if let Some(text) = acp::containment_notice(self.log.root(), &persona) {
             self.write(
                 &persona.id,
                 &TranscriptEvent::Notice {
@@ -343,6 +343,19 @@ impl Room {
                     ts: now_ms(),
                     level: NoticeLevel::Warn,
                     text,
+                },
+            );
+        }
+        // A teammate moved from Cursor says where it is now, and what of
+        // its model and effort Grok Build did not take: once, quietly.
+        for text in acp::moved_notes(self.log.root(), &persona, &info) {
+            self.write(
+                &persona.id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Info,
+                    text: text.to_string(),
                 },
             );
         }

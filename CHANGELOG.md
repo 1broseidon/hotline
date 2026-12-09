@@ -21,6 +21,50 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 - The plan name Antigravity gives as each session opens no longer makes the
   kept reading of its limits look fresh, so it is read again when due.
+### Changed
+
+- Cursor and Grok Build are one agent, Grok Build, as Cursor's agent CLI
+  and xAI's Grok CLI merged into Grok Build 2.0. The Grok Build row runs
+  whichever this machine has, newest first: `grok` 2.x, a `cursor-agent`
+  that has switched, the legacy Cursor CLI (`cursor-agent acp`), or the
+  legacy Grok CLI. `cursor` is an alias of `grok-build`, and the ACP
+  registry's own Cursor entry is no longer listed.
+- Teammates on Cursor, and a desk default of Cursor, move to Grok Build once
+  when the desk opens (`backend-id-grok-build`). Model, effort and mode come
+  along; one Grok Build does not offer falls to its default, and the
+  teammate's first Grok Build session says "Model set to default" or
+  "Effort set to default" once, and "Moved to Grok Build, in Always
+  approve." if it was in Run Everything. Cursor's session is not handed to Grok
+  Build: the first Grok Build session is a new one, and tapes are kept.
+- Run Everything is Grok Build's Always approve (same mode id): the CLI
+  starts with `--always-approve` (`--force` on the legacy Cursor CLI) and
+  `grok` sessions open in its yolo mode. A permission request that still
+  comes in that mode is a card, as for any teammate, and is logged by its
+  shape only (tool kind, options, title length), never its command line.
+- Picking any other mode while Grok Build runs with `--always-approve`
+  starts it again without the flag, and a mode the CLI reports passes the
+  same check as a stored one, so the picker and the process agree. A
+  session that fails to open starts again in the teammate's stored mode.
+- When Grok's `requirements.toml` sets `disable_bypass_permissions_mode`,
+  Always approve is refused ("Blocked by Grok Build settings") and a
+  teammate already in it starts without the flag.
+- The warning that Grok Build's own settings approve everything is said
+  once per teammate while that stays so (read as TOML across
+  `managed_config.toml`, `config.toml` and `requirements.toml`), said again
+  after it was off, and never to a teammate the person put in Always
+  approve.
+- With both legacy CLIs installed, a teammate moved from Cursor runs
+  `cursor-agent` and every other teammate keeps the legacy `grok`.
+- Settings → Updates runs `grok update` for Grok Build, and offers a legacy
+  Grok or Cursor CLI a Switch to Grok Build 2.0 by its own command, only on
+  Switch. `--version` probes are bounded (5 s, own process group).
+
+### Security
+
+- The desk no longer reads the Grok CLI's sign-in. Grok Build's plan is read
+  only from the CLI, by `_x.ai/billing` (1.x) or `_x.ai/account/usage`
+  (2.0); the read of `auth.json` (or `GROK_AUTH`) and the token-bearing
+  request to xAI's billing endpoint are removed.
 
 ## [0.51.2] - 2026-12-07
 

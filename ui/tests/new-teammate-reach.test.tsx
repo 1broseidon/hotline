@@ -16,7 +16,7 @@ const BACKENDS = [
 	{ id: "hotline", name: "Hotline Agent", description: "" },
 	{ id: "claude-acp", name: "Claude Code", description: "" },
 	{ id: "codex-acp", name: "Codex", description: "" },
-	{ id: "cursor", name: "Cursor", description: "" },
+	{ id: "grok-build", name: "Grok Build", description: "" },
 ];
 
 class NoResize {

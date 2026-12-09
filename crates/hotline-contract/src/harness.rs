@@ -49,6 +49,11 @@ pub struct HarnessUpdate {
     /// changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// What Update switches the harness to, when it is another program with
+    /// its own sign-in rather than a newer version: "Grok Build 2.0" for a
+    /// legacy Grok or Cursor CLI. The button says Switch, not Update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_to: Option<String>,
 }
 
 /// Every harness this desk runs, with when they were last checked.

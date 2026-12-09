@@ -1351,6 +1351,13 @@ impl Room {
         self.session(persona_id)?.driver.auth_cancel(id)
     }
 
+    /// The mode the teammate's running process was started in, when it was
+    /// started in one ([`crate::driver::Driver::launched_mode`]).
+    pub fn launched_mode(&self, persona_id: &str) -> Option<String> {
+        let session = lock(&self.sessions).get(persona_id).cloned()?;
+        session.driver.launched_mode()
+    }
+
     /// What the teammate's session is doing. A teammate with no session is
     /// idle, which is a state and not an absence.
     pub fn info(&self, persona_id: &str) -> SessionInfo {

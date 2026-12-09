@@ -271,6 +271,9 @@ impl ChildAgent {
         } else {
             Vec::new()
         };
+        // Grok Build started to approve everything is asked to in the session
+        // it opens, too (`modes::session_meta`).
+        let meta = super::modes::session_meta(&self.backend_id, lock(&self.launch).as_ref());
         let previous = persona
             .session_checkpoints
             .iter()
@@ -290,7 +293,8 @@ impl ChildAgent {
                     .send_request(
                         ResumeSessionRequest::new(id.clone(), cwd.clone())
                             .additional_directories(folders.clone())
-                            .mcp_servers(self.declared_servers()),
+                            .mcp_servers(self.declared_servers())
+                            .meta(meta.clone()),
                     )
                     .block_task()
                     .await;
@@ -314,7 +318,8 @@ impl ChildAgent {
                     .send_request(
                         LoadSessionRequest::new(id.clone(), cwd.clone())
                             .additional_directories(folders.clone())
-                            .mcp_servers(self.declared_servers()),
+                            .mcp_servers(self.declared_servers())
+                            .meta(meta.clone()),
                     )
                     .block_task()
                     .await;
@@ -338,7 +343,8 @@ impl ChildAgent {
             .send_request(
                 NewSessionRequest::new(cwd)
                     .additional_directories(folders)
-                    .mcp_servers(self.declared_servers()),
+                    .mcp_servers(self.declared_servers())
+                    .meta(meta),
             )
             .block_task()
             .await
@@ -564,15 +570,15 @@ impl ChildAgent {
         {
             config.current_id = Some(launched.to_string());
         }
-        // A mode the launch says, which the session cannot: Cursor's Run
-        // Everything is its Agent mode started with --force. A session
-        // reopened in another of its modes says that one.
-        if let Some(launched) =
-            super::modes::launched_in(&self.backend_id, lock(&self.launch).as_ref())
-            && disposition.current_mode_id.as_deref() == Some(super::modes::CURSOR_AGENT)
-        {
-            disposition.current_mode_id = Some(launched.to_string());
-        }
+        // A mode the launch says, which the session cannot: Grok Build's
+        // Always approve is the agent started with its flag. A session
+        // reopened in a mode that does not act says that one.
+        disposition.current_mode_id = super::modes::current(
+            &self.backend_id,
+            super::modes::launched_in(&self.backend_id, lock(&self.launch).as_ref()),
+            disposition.current_mode_id.take(),
+            &disposition.modes,
+        );
         *lock(&self.live.record) = super::briefing::record(&self.root, &self.backend_id, &id.0);
         let mut session = lock(&self.live.session);
         session.id = Some(id.clone());
@@ -611,8 +617,8 @@ impl ChildAgent {
             let session = lock(&self.live.session);
             let info = &session.info;
             // A mode the agent is launched in is not one its session is
-            // asked for (Cursor's Run Everything is its Agent, started with
-            // --force); a session launched in one is already in it.
+            // asked for (Grok Build's Always approve is a launch flag); a
+            // session launched in one is already in it.
             let mode = persona
                 .mode_id
                 .clone()

@@ -210,7 +210,7 @@ const agents = [
 	{ id: "hotline", name: "Hotline Agent", choices: [] },
 	{ id: "claude-acp", name: "Claude Code", choices: [] as ConfigChoice[] },
 	{ id: "codex-acp", name: "Codex", choices: [{ id: "gpt-6", name: "GPT-6" }] as ConfigChoice[] },
-	{ id: "cursor", name: "Cursor", unavailable: "Not signed in.", choices: [] },
+	{ id: "grok-build", name: "Grok Build", unavailable: "Not signed in.", choices: [] },
 	{ id: "amp", name: "Amp", choices: [] },
 	{ id: "corust", name: "Corust Agent", unavailable: "Not installed.", choices: [] },
 ];
@@ -218,12 +218,12 @@ const agents = [
 test("Change agent lists API then Agents: one not ready is said and does not open, one with no list is picked by its row, others share a row", async () => {
 	const moves: string[] = [];
 	await page({ agents, onAgent: (backend, model) => void moves.push(`${backend}:${model ?? "own"}`) });
-	// The marks of the agents that are ready, each maker once: Claude Code's and Codex's, not Cursor's (not signed in).
+	// The marks of the agents that are ready, each maker once: Claude Code's and Codex's, not Grok Build's (not signed in).
 	expect(changeAgent().querySelector(".model-page-hint")).toBeNull();
 	expect(changeAgent().querySelectorAll(".model-change-marks > .mark").length).toBe(2);
 	await act(async () => changeAgent().click());
 	expect([...shown().querySelectorAll(".menu-label")].map((one) => one.textContent)).toEqual(["API", "Agents"]);
-	expect(names(agentRows())).toEqual(["Anthropic · Personal", "OpenAI", "Claude Code", "Codex", "Cursor", "Other agents"]);
+	expect(names(agentRows())).toEqual(["Anthropic · Personal", "OpenAI", "Claude Code", "Codex", "Grok Build", "Other agents"]);
 	const cursor = agentRows()[4]!;
 	expect(cursor.getAttribute("aria-disabled")).toBe("true");
 	expect(cursor.title).toBe("Not signed in.");
@@ -245,7 +245,7 @@ test("Change agent lists API then Agents: one not ready is said and does not ope
 test("an agent that wants its sign-in says Sign in on its row and its row moves the teammate there", async () => {
 	const moves: string[] = [];
 	await page({
-		agents: [{ id: "cursor", name: "Cursor", signIn: true, choices: [{ id: "auto", name: "Auto" }] }],
+		agents: [{ id: "grok-build", name: "Grok Build", signIn: true, choices: [{ id: "auto", name: "Auto" }] }],
 		onAgent: (backend, model) => void moves.push(`${backend}:${model ?? "own"}`),
 	});
 	await act(async () => changeAgent().click());
@@ -253,7 +253,7 @@ test("an agent that wants its sign-in says Sign in on its row and its row moves 
 	expect(cursor.querySelector(".model-page-signin")?.textContent).toBe("Sign in");
 	expect(cursor.title).toBe("Opens its sign-in");
 	await act(async () => cursor.click());
-	expect(moves).toEqual(["cursor:own"]);
+	expect(moves).toEqual(["grok-build:own"]);
 });
 
 const claudeModels: ConfigChoice[] = [

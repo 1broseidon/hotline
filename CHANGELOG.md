@@ -17,7 +17,9 @@ with the known limits of this release.
 
 - Google Antigravity teammates show their plan limits like Claude Code's and
   Codex's: Gemini's 5-hour window and week as the main meters, and the other
-  models' ("Claude/GPT 5h") as a line of their own. The desk reads them with
+  models' as meters of their own, each named by its pool ("Gemini 5h" beside
+  "Claude/GPT 5h", then "Gemini week" and "Claude/GPT week"; one pool alone
+  reads "5h" and "Week"). The desk reads them with
   `agy usage --json`, from the same `agy` and sign-in the teammates run on;
   a signed-out `agy`, an API-key sign-in, or teammates still on the
   registry's packaged server show nothing.

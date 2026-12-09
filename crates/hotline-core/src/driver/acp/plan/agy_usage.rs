@@ -29,7 +29,10 @@
 //! Gemini's group is the plan's main windows, `five_hour` and `seven_day`,
 //! as every other agent's. Another group's are windows of their own, kinds
 //! `five_hour_<group>` and `seven_day_<group>`, labelled with the group's
-//! short name ("Claude/GPT 5h"), as Claude Code's model windows are.
+//! short name ("Claude/GPT 5h"), as Claude Code's model windows are. Beside
+//! another group's, the main windows are labelled by their own group the
+//! same way ("Gemini 5h", "Gemini week") with their kinds unchanged; a
+//! reading of one group leaves them unlabelled, the plan's "5h" and week.
 
 use super::child::{Ran, Run, Unrun};
 use super::{FIVE_HOUR_MINUTES, WEEK_MINUTES, order, status_of};
@@ -171,6 +174,15 @@ pub(crate) fn reading(body: &Value, at: i64) -> Option<PlanUsage> {
     if windows.is_empty() {
         return None;
     }
+    // Beside another pool's windows, the main pool's are named by it too
+    // ("Gemini 5h" beside "Claude/GPT 5h"); alone, they are the plan's.
+    let beside_another = windows.iter().any(|one| one.label.is_some());
+    let main_name = groups.get(main).map(|group| short_name(&named(group)));
+    if let Some(owner) = main_name.filter(|_| beside_another) {
+        for one in windows.iter_mut().filter(|one| one.label.is_none()) {
+            one.label = period_of(&one.kind).map(|period| clip_label(&format!("{owner} {period}")));
+        }
+    }
     windows.sort_by_key(|one| order(&one.kind));
     Some(PlanUsage {
         windows,
@@ -202,11 +214,12 @@ const MOST_LABEL_CHARS: usize = 40;
 /// `weekly`) and the fraction of it left. `owner` is the short name of the
 /// group it is in, unless that is the main one.
 fn window(bucket: &Value, owner: Option<&str>) -> Option<PlanWindow> {
-    let (kind, minutes, period) = match bucket.get("window")?.as_str()? {
-        "5h" => ("five_hour", FIVE_HOUR_MINUTES, "5h"),
-        "weekly" => ("seven_day", WEEK_MINUTES, "week"),
+    let (kind, minutes) = match bucket.get("window")?.as_str()? {
+        "5h" => ("five_hour", FIVE_HOUR_MINUTES),
+        "weekly" => ("seven_day", WEEK_MINUTES),
         _ => return None,
     };
+    let period = period_of(kind)?;
     let left = bucket
         .get("remaining_fraction")?
         .as_f64()
@@ -234,6 +247,16 @@ fn window(bucket: &Value, owner: Option<&str>) -> Option<PlanWindow> {
         label,
         status: status_of(used),
     })
+}
+
+/// A main window's length as a label says it after the pool's name:
+/// `five_hour` is "5h", `seven_day` is "week".
+fn period_of(kind: &str) -> Option<&'static str> {
+    match kind {
+        "five_hour" => Some("5h"),
+        "seven_day" => Some("week"),
+        _ => None,
+    }
 }
 
 /// A group's name as short as a line has room for: "Claude and GPT models"
@@ -312,6 +335,8 @@ mod tests {
         }));
     }
 
+    /// The recorded reading, as the menu names it: "Gemini 5h" beside
+    /// "Claude/GPT 5h", then "Gemini week"; the kinds stay the plan's.
     #[test]
     fn geminis_group_is_the_main_windows_and_the_other_models_are_their_own() {
         let plan = reading(&answer(RECORDED).unwrap(), 7).expect("a reading");
@@ -325,7 +350,7 @@ mod tests {
                 used_percent: Some(100.0),
                 resets_at: Some(ms("2026-12-02T20:37:12Z")),
                 window_minutes: Some(300),
-                label: None,
+                label: Some("Gemini 5h".into()),
                 status: PlanStatus::Limited,
             }
         );
@@ -334,7 +359,7 @@ mod tests {
         assert!((week.used_percent.unwrap() - 56.721_135_973_930_36).abs() < 1e-9);
         assert_eq!(week.resets_at, Some(ms("2026-12-08T06:54:52Z")));
         assert_eq!(week.window_minutes, Some(10_080));
-        assert_eq!(week.label, None);
+        assert_eq!(week.label.as_deref(), Some("Gemini week"));
         assert_eq!(week.status, PlanStatus::Allowed);
         // Not started: nothing used, and no reset to show.
         assert_eq!(
@@ -370,7 +395,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                ("five_hour", None, PlanStatus::Allowed),
+                ("five_hour", Some("Gemini 5h"), PlanStatus::Allowed),
                 (
                     "seven_day_claude_gpt",
                     Some("Claude/GPT week"),
@@ -383,6 +408,35 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// One group read: its windows are the plan's own, "5h" and the week,
+    /// with no pool's name, whichever group it is.
+    #[test]
+    fn a_reading_of_one_group_leaves_its_windows_unlabelled() {
+        for name in ["Gemini Models", "Claude and GPT models"] {
+            let body = with_groups(json!([{"name": name, "buckets": [
+                {"id": "a", "window": "5h", "remaining_fraction": 0.5},
+                {"id": "b", "window": "weekly", "remaining_fraction": 0.25}
+            ]}]));
+            let said: Vec<(String, Option<String>)> = reading(&body, 1)
+                .unwrap()
+                .windows
+                .into_iter()
+                .map(|one| (one.kind, one.label))
+                .collect();
+            assert_eq!(
+                said,
+                [("five_hour".into(), None), ("seven_day".into(), None)],
+                "{name}"
+            );
+        }
+        // A second group with nothing that reads is not beside the first.
+        let body = with_groups(json!([
+            {"name": "Gemini Models", "buckets": [{"id": "a", "window": "5h", "remaining_fraction": 0.5}]},
+            {"name": "Claude and GPT models", "buckets": [{"id": "b", "window": "daily", "remaining_fraction": 0.5}]}
+        ]));
+        assert_eq!(reading(&body, 1).unwrap().windows[0].label, None);
     }
 
     #[test]

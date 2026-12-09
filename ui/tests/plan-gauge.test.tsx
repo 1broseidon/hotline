@@ -137,6 +137,30 @@ test("a pool's main windows are named by the pool when the reading names it", as
 	]);
 });
 
+test("Antigravity as the desk reads agy usage: Gemini 5h beside Claude/GPT 5h, then each pool's week", async () => {
+	// The windows in the order and shape agy_usage.rs gives two groups: the main pool's kinds stay the plan's, named by the pool.
+	const meters = await gauge({
+		at: 1,
+		windows: [
+			{ kind: "five_hour", label: "Gemini 5h", usedPercent: 100, status: "limited", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
+			{ kind: "seven_day", label: "Gemini week", usedPercent: 56.7, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour },
+			{ kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 6 * 24 * hour },
+			{ kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 },
+		],
+	});
+	expect(rows()).toEqual([
+		["short", ["Gemini 5h half", "Claude/GPT 5h half"]],
+		["long", ["Gemini week full", "Claude/GPT week full"]],
+	]);
+	expect(said(meters).map(([name, share, , near]) => [name, share, near])).toEqual([
+		["Gemini 5h", "100%", true],
+		["Claude/GPT 5h", "0%", false],
+		["Gemini week", "57%", false],
+		["Claude/GPT week", "0%", false],
+	]);
+	expect(meters[0]!.getAttribute("aria-label")).toMatch(/^Gemini 5h: /);
+});
+
 test("three short windows wrap in pairs and the lone third runs the row's width: never a half-width meter alone", async () => {
 	const short = (name: string): PlanWindow => ({ kind: `five_hour_${name.toLowerCase()}`, label: `${name} 5h`, usedPercent: 1, status: "allowed", windowMinutes: 300 });
 	await gauge({ at: 1, windows: [five(), short("Claude"), short("GPT"), week()] });

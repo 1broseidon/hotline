@@ -5131,21 +5131,25 @@ nothing of the account.
   failure in the desk's own words (a status code, a timeout), never the
   response's body. The desk never refreshes the token or writes the file: an
   expired sign-in is no reading until the CLI signs in again.
-- **Google Antigravity** (`driver/acp/plan/agy_usage.rs`): its teammates run
-  on the registry's ACP server, which has no usage command, so the `agy` CLI
-  found on the desk's PATH is run as `agy usage --json` (1.5.22 and later)
-  in an empty folder (`cache/plan-read/antigravity-acp`), with the
-  environment the desk gives Antigravity teammates (the desk's own `HOME`,
-  so the same sign-in), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, no stdin, ten
-  seconds and 256 KB of stdout; one still running is killed with its group.
-  The desk reads, copies and keeps no token: the CLI reads its own sign-in.
-  Its stderr is kept only to tell "not signed in" and "too old" apart, in
-  one line of the desk's log in the desk's own words; nothing it writes is
-  logged or shown.
+- **Google Antigravity** (`driver/acp/plan/agy_usage.rs`): the `agy`
+  binary its teammates run on (`agy acp`, 1.5.22 or later, chosen in
+  `driver/acp/registry.rs`) is run as `agy usage --json` in an empty folder
+  (`cache/plan-read/antigravity-acp`), with the environment those teammates
+  get (the desk's own `HOME`), `AGY_CLI_DISABLE_AUTO_UPDATE=true`, no stdin,
+  ten seconds and 256 KB of stdout; one still running is killed with its
+  group. Sessions and the read both use the CLI's own profile
+  (`~/.gemini/antigravity-cli`), so the quota is the sessions' sign-in's.
+  The desk reads, copies and keeps no token. While the teammates run on the
+  registry's packaged server (no `agy` new enough), nothing is read. Its
+  stderr is kept only to tell "not signed in" and "too old" apart, in one
+  line of the desk's log in the desk's own words; nothing it writes is
+  logged or shown. Choosing the `agy` asks each candidate `agy --version`
+  once per file, with the same no-update variable, no stdin and a
+  three-second bound.
 
 | Boundary | Proof |
 | --- | --- |
-| `agy usage` runs once with no stdin, no update and the teammates' environment; a slow one is killed with its group; signed out, too old, failed or garbled is no reading | `driver/acp/plan/agy_usage.rs` `agy_is_asked_once_without_updating_with_the_teammates_environment`, `a_slow_agy_is_killed_when_its_time_is_up_with_what_it_started`, `signed_out_older_failing_or_garbled_agy_is_no_reading` |
+| `agy usage` runs once, with the binary and `HOME` the sessions run on, no stdin and no update; a slow one is killed with its group; signed out, too old, failed or garbled is no reading | `driver/acp/plan/agy_usage.rs` `the_quota_is_read_with_the_agy_and_home_the_sessions_run_on`, `agy_is_asked_once_without_updating_with_the_teammates_environment`, `a_slow_agy_is_killed_when_its_time_is_up_with_what_it_started`, `signed_out_older_failing_or_garbled_agy_is_no_reading` |
 | A failed `agy usage` is logged in the desk's words, never its own | `driver/acp/plan/agy_usage.rs` `why_a_failed_agy_gave_nothing_is_said_in_the_desks_words_never_its_own` |
 | The Claude CLI is sent only control requests, never a user message, and exits when its stdin closes; a login without plan limits is no reading | `driver/acp/plan/claude_cli.rs` `the_cli_is_asked_its_account_and_usage_and_nothing_else`, `a_login_whose_plan_limits_do_not_apply_has_no_reading` |
 | A CLI that never answers is killed, its group with it, when its time is up | `driver/acp/plan/claude_cli.rs` `a_cli_that_never_answers_is_killed_when_its_time_is_up` |

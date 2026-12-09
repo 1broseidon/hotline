@@ -5201,6 +5201,14 @@
 	.agent-fold[aria-expanded="true"] .model-page-chevron {
 		rotate: 180deg;
 	}
+	/* A terminal login under its agent's row: the pane's width, scrolled sideways. */
+	.agent-signin-terminal {
+		margin: 4px 8px 8px;
+		padding: 6px;
+		border-radius: 8px;
+		background: #151515;
+		overflow-x: auto;
+	}
 	.model-sizes .segmented {
 		flex: none;
 	}

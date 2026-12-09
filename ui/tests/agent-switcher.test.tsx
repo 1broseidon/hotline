@@ -19,6 +19,8 @@ const agents = await import("../src/agents");
 let listed: BackendChoice[] = [];
 /** How `session.set_backend` answers: at once, held until released, or refused. */
 let backendAnswer: { kind: "ok" } | { kind: "hold" } | { kind: "refuse"; error: string } = { kind: "ok" };
+/** What `backend.auth.poll` answers, in turn; the last again once they run out. */
+let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" }[] = [];
 
 class FakeCore {
 	static readonly OPEN = 1;
@@ -49,7 +51,13 @@ class FakeCore {
 				else this.reply({ id: frame["id"], ok: true, result: null });
 				return;
 			}
+			if (frame["cmd"] === "backend.auth.poll") {
+				const status = signInPolls.length > 1 ? signInPolls.shift() : signInPolls[0];
+				this.reply({ id: frame["id"], ok: true, result: status });
+				return;
+			}
 			const answers: Record<string, unknown> = {
+				"backend.auth.start": { id: "attempt-1" },
 				"client.hello": { capabilities: ["threads2"] },
 				"backends.list": listed,
 				"models.efforts": { choices: [], defaultId: null },
@@ -75,6 +83,7 @@ let teardown: () => Promise<void>;
 beforeEach(async () => {
 	FakeCore.all = [];
 	backendAnswer = { kind: "ok" };
+	signInPolls = [{ state: "running", output: "" }];
 	listed = desk();
 	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
 	replaceDesks([{ id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "local-key" }]);
@@ -284,6 +293,76 @@ test("the desk's word on a switch is the row's: on its way, waiting for a turn, 
 	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
 	await showList(back);
 	expect(under("Codex")).toBe("Sign-in expired");
+});
+
+const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+/** The desk's list once an agent is signed in. */
+const signedIn = (id: string) => { listed = listed.map((one) => (one.id === id ? { ...one, signIn: false } : one)); };
+
+test("Sign in signs the agent in on its own row: the line says where it got, the teammate stays, and the row moves to Ready", async () => {
+	signInPolls = [{ state: "running", output: "", method: "agent" }, { state: "succeeded", output: "" }];
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "antigravity-acp" }]);
+	expect(under("Google Antigravity")).toBe("Finish in your browser");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Cancel");
+	signedIn("antigravity-acp");
+	await wait(260);
+	await settle();
+	// Ready, with its model, a press away; the teammate never moved.
+	expect(rowOf("Google Antigravity").tagName).toBe("BUTTON");
+	expect(under("Google Antigravity")).toBe("Gemini 3.5 Pro");
+	expect(labels()).toEqual(["Ready", "Needs setup"]);
+	expect(titles().indexOf("Google Antigravity")).toBeLessThan(titles().indexOf("Grok Build"));
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	expect(core().asked("session.set_backend")).toEqual([]);
+	// Nothing of it reaches the conversation: no prompt, no card.
+	expect(core().asked("session.prompt")).toEqual([]);
+});
+
+test("Cancel ends a sign-in under way, leaving the page ends it too, and one that fails says so with Try again", async () => {
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(under("Google Antigravity")).toBe("Signing in");
+	await act(async () => keyOf("Google Antigravity")!.click());
+	expect(core().asked("backend.auth.cancel")).toEqual([{ backendId: "antigravity-acp", id: "attempt-1" }]);
+	expect(under("Google Antigravity")).toBe("Signed out");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Sign in");
+
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	await act(async () => root.unmount());
+	expect(core().asked("backend.auth.cancel")).toHaveLength(2);
+	root = (await import("react-dom/client")).createRoot(container);
+
+	signInPolls = [{ state: "failed", output: "", error: "Sign-in timed out. You can try again." }];
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	await settle();
+	expect(under("Google Antigravity")).toBe("Sign-in didn't finish");
+	expect(rowOf("Google Antigravity").querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Sign-in timed out. You can try again.");
+	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("danger");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Try again");
+});
+
+test("a switch that did not land for want of a sign-in is signed in on its row, then Ready, the tick still on the agent the teammate went back to", async () => {
+	signInPolls = [{ state: "succeeded", output: "" }];
+	const back = entry("claude-acp");
+	back.session = { ...back.session, agentSwitch: { backendId: "codex-acp", failure: "agent_auth", said: "Agent sign-in expired: Sign in again." } };
+	await showList(back);
+	expect(under("Codex")).toBe("Sign-in expired");
+	expect(keyOf("Codex")?.textContent).toBe("Sign in");
+	await act(async () => keyOf("Codex")!.click());
+	await settle();
+	await settle();
+	expect(core().asked("backend.auth.start")).toEqual([{ backendId: "codex-acp" }]);
+	expect(rowOf("Codex").tagName).toBe("BUTTON");
+	expect(under("Codex")).toBe("GPT-5.5");
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	expect(core().asked("session.set_backend")).toEqual([]);
 });
 
 test("behind the door: less tested, ready ones one line each, a sign-in under Needs setup, and the not installed folded with their count", async () => {

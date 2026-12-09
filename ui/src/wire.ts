@@ -163,6 +163,12 @@ type Results = {
     "agent.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string };
     "agent.auth.input": null;
     "agent.auth.cancel": null;
+	/** An agent signed in from its row in the switcher, no teammate on it; the desk's own seat only. */
+	"backend.auth.start": { id: string };
+	/** `method` once chosen: the agent's own login in the browser, or in the private terminal. */
+	"backend.auth.poll": { state: "running" | "succeeded" | "failed"; output: string; error?: string; method?: "agent" | "terminal" };
+	"backend.auth.input": null;
+	"backend.auth.cancel": null;
 	"persona.create": Persona;
 	/** The record as written, and who now hands it work further unasked when the change grew its access. */
 	"persona.update": PersonaSaved;

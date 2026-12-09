@@ -9,6 +9,27 @@ export type AgentSignInAction = {
 	methods: { id: string; name: string; description?: string }[];
 };
 
+/**
+ * The private terminal a harness's own login runs in: links open only on a
+ * click and only over http(s), and what is typed goes to `onData` alone,
+ * never a draft, the console or a local echo.
+ */
+export async function openPrivateTerminal(host: HTMLElement, onData: (input: string) => void): Promise<Terminal> {
+	const [{ Terminal }, { WebLinksAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-web-links")]);
+	const followLink = (_event: MouseEvent, url: string) => {
+		// Terminal escape sequences cannot open local files or custom schemes.
+		if (/^https?:\/\//i.test(url)) void openLink(url);
+	};
+	const terminal = new Terminal({ cols: 100, rows: 30, scrollback: 100, fontSize: 12,
+		screenReaderMode: true, allowProposedApi: false, linkHandler: { activate: followLink },
+		theme: { background: "#151515", foreground: "#eeeeee" },
+	});
+	terminal.loadAddon(new WebLinksAddon(followLink));
+	terminal.open(host);
+	terminal.onData(onData);
+	return terminal;
+}
+
 /** Login belongs to the harness. This terminal is private, transient UI, never
  * a draft, transcript, or model input. Unmounting cancels the owning job. */
 export function AgentSignIn({ personaId, action, onRetry }: {
@@ -98,25 +119,16 @@ function SignInAttempt({ personaId, methodId, onDone, onClose }: {
 		};
 		void (async () => {
 			try {
-				const [{ Terminal }, { WebLinksAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-web-links")]);
-				if (disposed || !host.current) return;
-				const followLink = (_event: MouseEvent, url: string) => {
-					// Terminal escape sequences cannot open local files or custom schemes.
-					if (/^https?:\/\//i.test(url)) void openLink(url);
-				};
-				terminal = new Terminal({ cols: 100, rows: 30, scrollback: 100, fontSize: 12,
-					screenReaderMode: true, allowProposedApi: false, linkHandler: { activate: followLink },
-					theme: { background: "#151515", foreground: "#eeeeee" },
-				});
-				terminal.loadAddon(new WebLinksAddon(followLink));
-				terminal.open(host.current);
-				terminal.onData((input) => {
+				if (!host.current) return;
+				const opened = await openPrivateTerminal(host.current, (input) => {
 					// Ordered, dedicated input: no draft state, console, or local echo.
 					inputQueue = inputQueue.then(async () => {
 						if (disposed || ended || id === null) return;
 						await wire.command("agent.auth.input", { personaId, id, input });
 					}).catch(failed);
 				});
+				if (disposed) { opened.dispose(); return; }
+				terminal = opened;
 				const started = await wire.command("agent.auth.start", { personaId, methodId });
 				id = started.id;
 				if (disposed) { cancel(); return; }

@@ -48,10 +48,10 @@ describe("the composer's right edge without a call key", () => {
 		expect(keys().slice(-2)).toEqual(["Dictate", "Call Ada"]);
 	});
 
-	test("while a turn runs the pill has Stop, unless the work card above carries it", async () => {
+	test("while a turn runs the pill has Stop, and at rest it has none (the status pill above has no Stop of its own)", async () => {
 		await composer({ state: "thinking" });
 		expect(keys()).toContain("Interrupt");
-		await composer({ state: "thinking", stopOnCard: true });
+		await composer({ state: "ready" });
 		expect(keys()).not.toContain("Interrupt");
 	});
 });

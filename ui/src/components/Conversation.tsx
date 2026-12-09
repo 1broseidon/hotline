@@ -18,6 +18,7 @@ import { BrowserPip } from "./BrowserPip";
 import { Composer, isDown } from "./Composer";
 import { PillRow } from "./NamePill";
 import { Starters, untouched } from "./Starters";
+import { StatusRow } from "./StatusPill";
 import { useNeedsYou } from "./NeedsYou";
 import { reactionQuote, Transcript, type ReactTarget, type ReplyTarget, type ThreadRef } from "./Transcript";
 
@@ -131,7 +132,7 @@ export function Conversation({
 	/* A refusal the core handed up: a chapter that would not open, a message
 	 * that would not send. The band is the one place with room for a sentence. */
 	const [refused, setRefused] = useState<string | null>(null);
-	/* The mark at work, carried in the composer's bottom row rather than on a card of its own. */
+	/* The mark at work, carried in the status pill above the message box (StatusPill.tsx). */
 	const [mark, setMark] = useState<{ activity: Activity; sleeping: boolean } | null>(null);
 	/* A teammate that is not running is started on the way, and the words
 	 * wait for it: a start that is refused is the reason shown, where a send
@@ -280,6 +281,13 @@ export function Conversation({
 	 * reopened is a standing fact rather than an event, so it stays on the
 	 * greyed menu item, read at the moment somebody goes looking for it. */
 
+	/* What the status pill says: what waits on the person first, else the mark at work. A
+	 * press opens the running turn's path in the pane, the same press as the line under a
+	 * reply, or folds the card. The card, or the peek while the teammate works, opens as the
+	 * message box's first row; with nothing at work the peek stands on the box's top. */
+	const status =
+		needs.work ?? (mark !== null ? { ...mark, open: workOpen === null, onToggle: () => onOpenWork(null) } : undefined);
+	const above = needs.above ?? (dock !== undefined ? <div className="work-dock">{dock}</div> : null);
 	/* A conversation the desk would not open is not live, whatever it shows. */
 	const notice = session.error !== undefined && session.error !== "" ? session.error : (said ?? refused ?? convSends.notice ?? notUpdating(unwatched));
 	return (
@@ -329,24 +337,9 @@ export function Conversation({
 						<Starters persona={persona} onPick={(text) => setRefill({ text, attachments: [], nonce: Date.now() })} />
 					</div>
 				)}
+				<StatusRow status={status} />
 				<Composer
-					{...(needs.above !== null
-						? { above: needs.above }
-						: dock !== undefined
-							? { above: <div className="work-dock">{dock}</div> }
-							: {})}
-					{...(needs.work !== undefined
-						? { work: needs.work }
-						: mark !== null
-							? {
-									work: {
-										...mark,
-										// The running turn's path, in the pane: the same press as the line under a reply.
-										open: workOpen === null,
-										onToggle: () => onOpenWork(null),
-									},
-								}
-							: {})}
+					{...(above !== null && (status === undefined || status.open) ? { above, aboveInside: status !== undefined } : {})}
 					onDraftChange={setDraftHasContent}
 					personaId={personaId}
 					name={persona.name}

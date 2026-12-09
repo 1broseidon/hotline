@@ -286,3 +286,68 @@ describe("a capture of the computer's screen", () => {
 		expect(ours).toEqual(urls.slice(0, ours.length));
 	});
 });
+
+describe("the status row opening over the message box (owner, 2026-12-09)", () => {
+	/** The scroller's view, made shorter as the row above the box opens; and the resize the window reports. */
+	async function withRow(run: (view: (height: number) => Promise<void>) => Promise<void>) {
+		const told: ResizeObserverCallback[] = [];
+		const observer = globalThis.ResizeObserver;
+		globalThis.ResizeObserver = class {
+			constructor(callback: ResizeObserverCallback) {
+				told.push(callback);
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		const proto = (window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement.prototype;
+		const laid = Object.getOwnPropertyDescriptor(proto, "clientHeight")!;
+		let shown = VIEW;
+		Object.defineProperty(proto, "clientHeight", {
+			configurable: true,
+			get(this: HTMLElement) {
+				return this.classList.contains("scroller") ? shown : 0;
+			},
+		});
+		try {
+			await run(async (height) => {
+				shown = height;
+				await act(async () => {
+					for (const callback of told) callback([], {} as ResizeObserver);
+				});
+				await act(async () => {
+					const due = frames;
+					frames = [];
+					for (const frame of due) frame(0);
+				});
+			});
+		} finally {
+			Object.defineProperty(proto, "clientHeight", laid);
+			globalThis.ResizeObserver = observer;
+		}
+	}
+
+	test("at the foot, the conversation follows the row open and closed, so the bubbles glide; scrolled up, the line being read stays put", async () => {
+		await withRow(async (view) => {
+			await act(async () => root.render(<Transcript personaId={ada} name="Ada" events={lines(1, 50)} streaming={[]} live={false} focus={null} more={false} onEarlier={async () => {}} />));
+			const scroller = laidOut();
+			await scrolled(scroller);
+			expect(scroller.scrollTop).toBe(50 * ROW - VIEW);
+			// The row opens 32px over the box: the view is that much shorter, and still ends on the last line.
+			await view(VIEW - 32);
+			expect(scroller.scrollTop).toBe(50 * ROW - (VIEW - 32));
+			await view(VIEW);
+			expect(scroller.scrollTop).toBe(50 * ROW - VIEW);
+
+			// Scrolled up to line 11: the row opening and closing never moves it.
+			scroller.scrollTop = 10 * ROW;
+			await scrolled(scroller);
+			await view(VIEW - 32);
+			expect(scroller.scrollTop).toBe(10 * ROW);
+			expect(topOf("e11")).toBe(0);
+			await view(VIEW);
+			expect(scroller.scrollTop).toBe(10 * ROW);
+			expect(topOf("e11")).toBe(0);
+		});
+	});
+});

@@ -431,10 +431,16 @@ describe("task-437 in the conversation", () => {
 		await act(async () => root!.render(<App />));
 		await settle();
 		await act(async () => container.querySelector<HTMLButtonElement>('[data-teammate-row][aria-label^="Nell"]')!.click());
-		await until(() => container.querySelector("button.composer-work") !== null, "the working slot");
-		const slot = () => container.querySelector<HTMLButtonElement>("button.composer-work")!;
+		await until(() => container.querySelector(".status-row button.status-pill-key") !== null, "the working slot");
+		const slot = () => container.querySelector<HTMLButtonElement>(".status-row button.status-pill-key")!;
 		expect(slot().textContent).toBe("");
 		expect(slot().getAttribute("aria-expanded")).toBe("false");
+		// The pill stands in its row over the box; Stop stays in the box, and the box keeps one row.
+		const composer = container.querySelector(".composer")!;
+		expect(slot().closest(".status-row")?.nextElementSibling?.contains(composer)).toBe(true);
+		expect(composer.querySelector('[aria-label="Interrupt"]')).not.toBeNull();
+		expect(composer.querySelector(".glyph")).toBeNull();
+		expect(container.querySelector(".status-pill-stop")).toBeNull();
 		await press(slot());
 		await until(() => container.querySelector('#conversation-menu [aria-label="Nell\'s work"]') !== null, "the path in the menu");
 		expect(slot().getAttribute("aria-expanded")).toBe("true");

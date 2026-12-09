@@ -3,9 +3,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Attachment, SessionState } from "../generated/contract";
 import type { Refill } from "./Conversation";
 import { VoiceMeter } from "./VoiceMeter";
-import { ArrowUpIcon, ChevronDownIcon, CloseIcon, HangUpIcon, MicIcon, PlusIcon, StopIcon, VoiceIcon } from "../icons";
-import { isWorking, type WorkMark } from "../activity";
-import { Glyph } from "../ui/Glyph";
+import { ArrowUpIcon, CloseIcon, HangUpIcon, MicIcon, PlusIcon, StopIcon, StopKeyIcon, VoiceIcon } from "../icons";
+import { isWorking } from "../activity";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { pickAttachments, stage } from "../serverFiles";
 import { sizeText } from "../sizes";
@@ -49,7 +48,10 @@ export function isDown(state: SessionState): boolean {
  * never a path typed or pasted into it as words. Escape gives up a dictation
  * first, then puts the chips down, then the quote, then it interrupts a turn.
  * The threads running in the session, and the commands the teammate left
- * running, are counted on the band's menu key and listed in the menu.
+ * running, are counted on the band's menu key and listed in the menu. What
+ * the teammate is doing is not in the pill: it is the status pill in the
+ * row above it (StatusPill.tsx), and the pill keeps its one row while the
+ * teammate works.
  */
 export function Composer({
 	personaId,
@@ -65,8 +67,7 @@ export function Composer({
 	onClearReply,
 	onDraftChange,
 	above,
-	stopOnCard = false,
-	work,
+	aboveInside = false,
 	focused = false,
 	embedded = false,
 }: {
@@ -87,16 +88,12 @@ export function Composer({
 	onDraftChange?(hasContent: boolean): void;
 	/** The peek, standing up out of the pill's top over the conversation's foot. */
 	above?: ReactNode;
-	/** Stop is on the work card above while a turn runs (Transcript's `onStop`), so the pill has none. */
-	stopOnCard?: boolean;
 	/**
-	 * What the teammate is doing, as the composer's bottom row while a turn
-	 * runs: the mark, moving by what it said it is on, and its own words
-	 * beside it, between the plus and the keys. A press opens the turn's path
-	 * in the pane; while something needs the person it grows what needs them
-	 * (`above`) up inside the pill instead, and folds it.
+	 * `above` as the pill's first row instead, at its full width: the card
+	 * waiting on the person, or the peek while the teammate works, opened
+	 * from the status pill.
 	 */
-	work?: ({ open: boolean; onToggle(): void } & WorkMark) | undefined;
+	aboveInside?: boolean;
 	/** Takes the keys while true: a conversation with nothing said yet has nothing else to do. */
 	focused?: boolean;
 	/**
@@ -123,8 +120,6 @@ export function Composer({
 	const area = useRef<HTMLTextAreaElement>(null);
 	const working = isWorking({ state });
 	const shell = useRef<HTMLDivElement>(null);
-	const twoRows = work !== undefined;
-	const blocked = work?.activity.phase === "blocked";
 	useEffect(() => {
 		if (focused) area.current?.focus();
 	}, [focused]);
@@ -369,34 +364,12 @@ export function Composer({
 		   positioned too and would otherwise sit on the pill's top edge. */
 		<div className="relative shrink-0 px-6 pb-4">
 			<div ref={shell} className="relative mx-auto w-full max-w-[43rem]">
-				{!twoRows && above}
-				<div className="composer" data-work={twoRows || undefined}>
-					{(work === undefined || work.open) && twoRows && above}
+				{!aboveInside && above}
+				<div className="composer" data-rows={aboveInside || undefined}>
+					{aboveInside && above}
 					<button type="button" className="composer-key composer-attach" title="Attach a file" aria-label="Attach a file" onClick={() => void attach()}>
 						<PlusIcon />
 					</button>
-					{work !== undefined && (
-						<button
-							type="button"
-							className="composer-work"
-							data-sleeping={work.sleeping || undefined}
-							data-blocked={blocked || undefined}
-							aria-expanded={work.open}
-							aria-label={work.activity.word === "" ? (work.open ? "Hide the path" : "Show the path") : undefined}
-							title={blocked ? (work.open ? "Hide the steps" : "Show the steps") : work.open ? "Hide the path" : "Show the path"}
-							onClick={work.onToggle}
-						>
-							<Glyph phase={work.activity.phase} />
-							{/* Keyed by the words, so new words come in rather than change in place. */}
-							{work.activity.word !== "" && (
-								<span key={work.activity.word} className="composer-work-word">
-									{work.activity.word}
-								</span>
-							)}
-							{blocked && <ChevronDownIcon className="composer-work-chevron" />}
-						</button>
-					)}
-					{work === undefined && twoRows && <span aria-hidden="true" className="flex-1" />}
 					<div className="composer-body">
 						{sendingSince !== null && (
 							<p className="composer-sending" role="status">
@@ -509,9 +482,9 @@ export function Composer({
 							</p>
 						)}
 					</div>
-					{working && !stopOnCard && (
+					{working && (
 						<button type="button" className="composer-key composer-stop" title="Interrupt (Esc)" aria-label="Interrupt" onClick={onCancel}>
-							<StopIcon />
+							<StopKeyIcon />
 						</button>
 					)}
 					{dictating ? (

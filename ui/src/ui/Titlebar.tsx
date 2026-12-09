@@ -174,7 +174,8 @@ export function FlushChrome({
 				const leadRight = Math.max(lights, ...keys.map((key) => key.getBoundingClientRect().right));
 				// macOS draws its window's controls in the lead's corner, not here.
 				const controlsLeft = controls.current?.getBoundingClientRect().left ?? Number.POSITIVE_INFINITY;
-				for (const band of document.querySelectorAll<HTMLElement>("#root .band")) {
+				// The lead prompt (LeadPrompt.tsx) stands on the top line too, above the band.
+				for (const band of document.querySelectorAll<HTMLElement>("#root .band, #root [data-top-line]")) {
 					sized.observe(band);
 					const box = band.getBoundingClientRect();
 					const top = box.top < 40;

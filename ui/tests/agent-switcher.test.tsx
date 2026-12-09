@@ -24,6 +24,8 @@ let signInPolls: { state: "running" | "succeeded" | "failed"; output: string; er
 /** How `harness.setup` answers (a refusal by its words), and what `harness.setup_status` answers in turn; the last again once they run out. */
 let setUpAnswer: { state: string; error?: string } | { refuse: string } = { state: "installing" };
 let setUpPolls: { state: string; error?: string }[] = [{ state: "missing" }];
+/** A refusal of `backend.auth.start`, by its words, or none. */
+let signInRefusal: string | null = null;
 
 class FakeCore {
 	static readonly OPEN = 1;
@@ -52,6 +54,10 @@ class FakeCore {
 				if (backendAnswer.kind === "refuse") this.reply({ id: frame["id"], ok: false, error: backendAnswer.error });
 				else if (backendAnswer.kind === "hold") this.held.push(() => this.reply({ id: frame["id"], ok: true, result: null }));
 				else this.reply({ id: frame["id"], ok: true, result: null });
+				return;
+			}
+			if (frame["cmd"] === "backend.auth.start" && signInRefusal !== null) {
+				this.reply({ id: frame["id"], ok: false, error: signInRefusal });
 				return;
 			}
 			if (frame["cmd"] === "harness.setup") {
@@ -99,6 +105,7 @@ beforeEach(async () => {
 	signInPolls = [{ state: "running", output: "" }];
 	setUpAnswer = { state: "installing" };
 	setUpPolls = [{ state: "missing" }];
+	signInRefusal = null;
 	listed = desk();
 	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
 	replaceDesks([{ id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "local-key" }]);
@@ -552,7 +559,10 @@ test("a set-up the desk refuses says why in its words; one that fails offers Try
 	await showList();
 	await act(async () => keyOf("Google Antigravity")!.click());
 	await settle();
+	// Where it is done, said calmly as "Not installed" is: no cross, no danger tone, no key.
 	expect(under("Google Antigravity")).toBe("Set up at the desk");
+	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.hasAttribute("data-tone")).toBe(false);
+	expect(rowOf("Google Antigravity").querySelector(".menu-row-under svg")).toBeNull();
 	expect(keyOf("Google Antigravity")).toBeNull();
 
 	await act(async () => root.render(<div />));
@@ -567,9 +577,34 @@ test("a set-up the desk refuses says why in its words; one that fails offers Try
 	expect(core().asked("harness.setup")).toHaveLength(2);
 });
 
-test("the sheet's key names where the link goes", () => {
+test("a sign-in the desk says is done at the desk is said calmly on its row, with no key", async () => {
+	signInRefusal = "Sign in at the desk.";
+	await showList();
+	await act(async () => keyOf("Google Antigravity")!.click());
+	await settle();
+	expect(under("Google Antigravity")).toBe("Sign in at the desk");
+	expect(rowOf("Google Antigravity").querySelector(".menu-row-under")?.hasAttribute("data-tone")).toBe(false);
+	expect(rowOf("Google Antigravity").querySelector(".menu-row-under svg")).toBeNull();
+	expect(keyOf("Google Antigravity")).toBeNull();
+	expect(agents.atTheDesk("Set up at the desk")).toBe("Set up at the desk");
+	expect(agents.atTheDesk("Download failed")).toBeNull();
+});
+
+test("the sheet's key names where the link goes, and a long host is cut short of the note", async () => {
 	expect(agents.linkHost("https://auth.openai.com/oauth/authorize?client_id=x")).toBe("auth.openai.com");
 	expect(agents.linkHost("not a link")).toBe("link");
+	const long = `${"sign-in-".repeat(8)}accounts.example-identity-provider.com`;
+	expect(agents.linkHost(`https://${long}/authorize`)).toBe(long);
+	// The words are in a span the key may cut with an ellipsis; the note keeps its width.
+	const css = await Bun.file(new URL("../src/index.css", import.meta.url)).text();
+	const rule = (selector: string) => css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
+	expect(rule(".signin-sheet-note")).toContain("flex: none");
+	expect(rule(".signin-sheet-open")).toContain("min-width: 0");
+	expect(rule(".signin-sheet-open")).toContain("flex-shrink: 1");
+	expect(rule(".signin-sheet-open > span")).toContain("text-overflow: ellipsis");
+	expect(rule(".signin-sheet-open > span")).toContain("overflow: hidden");
+	const source = await Bun.file(new URL("../src/components/AgentSwitcher.tsx", import.meta.url)).text();
+	expect(source).toContain('className="set-key signin-sheet-open" title={link}');
 });
 
 test("the sheet offers a sign-in address only when it is whole", () => {

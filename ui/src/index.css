@@ -5307,8 +5307,20 @@
 		gap: 12px;
 	}
 	.signin-sheet-note {
+		flex: none;
 		font-size: var(--text-sm);
 		color: var(--ink-3);
+	}
+	/* A long host is cut with an ellipsis, never pushed into the note; its
+	 * whole address is the key's tooltip. */
+	.signin-sheet-open {
+		min-width: 0;
+		flex-shrink: 1;
+	}
+	.signin-sheet-open > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.model-sizes .segmented {
 		flex: none;

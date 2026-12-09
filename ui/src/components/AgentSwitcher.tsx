@@ -2,7 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConfigChoice, HarnessSetup } from "../generated/contract";
-import { type Agent, type AgentRow, agentPage, anyChecking, canonicalAgent, doorWords, FIRST_CLASS, HOTLINE, keepPlaces, type LinePart, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETS_UP_AT_DESK, SETUP_DOCS, shedSteps, signInTerminal, type Switching, wholeLink } from "../agents";
+import { type Agent, type AgentRow, agentPage, anyChecking, atTheDesk, canonicalAgent, doorWords, FIRST_CLASS, HOTLINE, keepPlaces, type LinePart, linkHost, modelFor, osc8Link, otherGroups, type RowKey, SETS_UP_AT_DESK, SETUP_DOCS, shedSteps, signInTerminal, type Switching, wholeLink } from "../agents";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon } from "../icons";
 import { openLink } from "../native";
 import { refreshRoomRead, useRoomRead } from "../roomReads";
@@ -489,6 +489,8 @@ function SetUpRow({ backendId, plain, mark, title, idle, onDone }: { backendId: 
 			<span className="menu-row-under" data-tone="moving" role="status">
 				Setting up
 			</span>
+		) : flow.k === "failed" && atTheDesk(flow.said) !== null ? (
+			<span className="menu-row-under">{atTheDesk(flow.said)}</span>
 		) : flow.k === "failed" ? (
 			<span className="menu-row-under" data-tone="danger">
 				<CloseIcon />
@@ -629,11 +631,14 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 			{tone === "danger" ? <span>{text}</span> : text}
 		</span>
 	);
+	const desk = flow.k === "failed" ? atTheDesk(flow.said) : null;
 	const under =
 		flow.k === "idle"
 			? idle
-			: flow.k === "failed"
-				? line("Sign-in didn't finish", "danger", flow.said)
+			: desk !== null
+				? line(desk)
+				: flow.k === "failed"
+					? line("Sign-in didn't finish", "danger", flow.said)
 				: flow.k === "landed"
 					? line(flow.withKey ? "Signed in with API key" : "Signed in", "moving")
 					: flow.k === "running" && flow.method === "agent"
@@ -646,7 +651,7 @@ function SignInRow({ backendId, name, plain, mark, title, idle, onLanded }: { ba
 		<button type="button" className="set-key" onClick={signIn.cancel} aria-label={`Cancel signing in to ${name}`}>
 			Cancel
 		</button>
-	) : flow.k === "landed" ? null : (
+	) : flow.k === "landed" || desk !== null ? null : (
 		<button type="button" className="set-key" onClick={signIn.start}>
 			{flow.k === "failed" ? "Try again" : "Sign in"}
 		</button>
@@ -745,8 +750,8 @@ function SignInSheet({ name, size, terminal, onInput, onClose }: { name: string;
 				<div className="signin-sheet-foot">
 					<p className="signin-sheet-note">Stays out of the conversation</p>
 					{link !== null && (
-						<button type="button" className="set-key" title={link} onClick={() => void openLink(link).catch(() => {})}>
-							Open {linkHost(link)}
+						<button type="button" className="set-key signin-sheet-open" title={link} onClick={() => void openLink(link).catch(() => {})}>
+							<span>Open {linkHost(link)}</span>
 						</button>
 					)}
 				</div>

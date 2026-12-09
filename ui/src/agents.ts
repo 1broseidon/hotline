@@ -279,6 +279,16 @@ export function wholeLink(rows: { text: string; wrapped: boolean }[], cols: numb
 }
 
 /**
+ * What a seat other than the desk's own is told of a set-up or a sign-in
+ * from a row (wire/seat.rs): where it is done, not something that went
+ * wrong. Said calmly, as "Not installed" is, with no key.
+ */
+export function atTheDesk(said: string): string | null {
+	const words = said.trim().replace(/\.$/, "");
+	return words === "Set up at the desk" || words === "Sign in at the desk" ? words : null;
+}
+
+/**
  * The host the sheet's key names ("Open auth.openai.com"), so the person
  * sees where it goes: an OSC 8 link's address can differ from the text the
  * terminal shows. "link" when the address has no host to name.

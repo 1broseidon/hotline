@@ -13,10 +13,11 @@
 //!   `model/list` and ended ([`codex_server`]); when it cannot be reached,
 //!   the last reading in Codex's own session logs ([`codex_log`]), which is
 //!   also read after every turn, for nothing.
-//! - Grok Build: `grok agent stdio`, asked `_x.ai/billing` and ended
-//!   ([`grok_cli`]); when it cannot be, xAI's billing endpoint with the
-//!   Grok CLI's sign-in ([`grok_billing`]); its models from the list the
-//!   CLI keeps on disk ([`grok_models`]).
+//! - Grok Build: the CLI teammates are started with, asked `_x.ai/billing`
+//!   (Grok 1.x) or `_x.ai/account/usage` (Grok Build 2.0) and ended
+//!   ([`grok_cli`]); no sign-in is read by the desk. Grok 1.x's models from
+//!   the list that CLI keeps on disk ([`grok_models`]); Grok Build 2.0's
+//!   come from its sessions.
 //! - Muse Code: `muse usage --json`, run and read ([`muse_usage`]).
 //!
 //! Claude Code's adapter also reports one window at a time after a reply,
@@ -104,16 +105,13 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
         GROK_BUILD => {
             let lookup = |name: &str| variable(&env, name);
             LoginReading {
-                plan: read_grok(
-                    launch.as_ref(),
-                    &lookup,
-                    &scratch,
-                    READ_BOUND,
-                    grok_billing::BILLING_URL,
-                    now,
+                plan: read_grok(launch.as_ref(), &scratch, READ_BOUND, now).await,
+                catalog: matches!(
+                    super::grok_build::here(),
+                    super::grok_build::Install::LegacyGrok { .. }
                 )
-                .await,
-                catalog: grok_models::read(&lookup),
+                .then(|| grok_models::read(&lookup))
+                .flatten(),
             }
         }
         MUSE_CODE => LoginReading {
@@ -127,28 +125,26 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
     }
 }
 
-/// Grok Build's plan from the CLI teammates are started with, or, when that
-/// gives none (no CLI, one too old for the method, one that is slow or says
-/// something unreadable), from xAI's billing endpoint at `url`.
+/// Grok Build's plan from the CLI teammates are started with. When that
+/// gives none (no CLI, one that knows neither method, one signed out, slow
+/// or saying something unreadable) there is none: the desk reads no sign-in
+/// of its own.
 async fn read_grok(
     launch: Option<&registry::Launch>,
-    env: &(dyn Fn(&str) -> Option<String> + Sync),
     scratch: &Path,
     bound: Duration,
-    url: &str,
     now: i64,
 ) -> Option<PlanUsage> {
-    if let Some(launch) = launch {
-        let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
-        let binary = Path::new(&launch.command);
-        match grok_cli::read(binary, &args, &launch.env, scratch, bound, now).await {
-            Ok(plan) => return Some(plan),
-            Err(why) => {
-                eprintln!("[plan] the Grok CLI did not say the plan ({why}); asking xAI instead");
-            }
+    let launch = launch?;
+    let args: Vec<&str> = launch.args.iter().map(String::as_str).collect();
+    let binary = Path::new(&launch.command);
+    match grok_cli::read(binary, &args, &launch.env, scratch, bound, now).await {
+        Ok(plan) => Some(plan),
+        Err(why) => {
+            eprintln!("[plan] the Grok CLI did not say the plan: {why}");
+            None
         }
     }
-    grok_billing::read_from(env, url, now).await
 }
 
 /// The plan a harness names as its session opens, with no windows: the
@@ -1395,22 +1391,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
-    /// Grok Build's CLI says the plan when it can; one too old for the
-    /// method, a slow one, or none at all leaves it to xAI's endpoint, read
-    /// with the sign-in as before, saying it is the CLI's.
+    /// Grok Build's CLI says the plan when it can, by either method; one
+    /// that cannot, a slow one, or none at all gives no plan, and nothing
+    /// else is asked: the desk reads no Grok sign-in.
     #[cfg(unix)]
     #[tokio::test]
-    async fn grok_is_read_from_its_cli_and_from_xai_when_the_cli_cannot_say() {
-        use grok_billing::tests::{TOKEN, endpoint, env_of, scratch, signed_in};
-        let home = scratch("plan-grok");
-        signed_in(&home, "oidc");
-        let (url, mut requests) = endpoint(
-            "200 OK",
-            r#"{"config":{"creditUsagePercent":41.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-27T00:00:00Z","end":"2026-11-03T00:00:00Z"}}}"#.to_string(),
-        )
-        .await;
-        let home_text = home.to_string_lossy().into_owned();
-        let env = env_of(&[("GROK_HOME", &home_text), ("HOME", "/nobody")]);
+    async fn grok_is_read_from_its_cli_only() {
+        let home = std::env::temp_dir().join(format!(
+            "hotline-plan-grok-{}-{}",
+            std::process::id(),
+            chrono::Local::now()
+                .timestamp_nanos_opt()
+                .unwrap_or_default()
+        ));
         let launch = |binary: &Path| registry::Launch {
             command: binary.to_string_lossy().into_owned(),
             args: vec!["agent".into(), "stdio".into()],
@@ -1418,48 +1411,55 @@ mod tests {
         };
         let bound = Duration::from_secs(10);
         let scratch = home.join("scratch");
-        // A CLI that answers: its reading, and no request to xAI.
-        let cli = home.join("cli");
-        std::fs::create_dir_all(&cli).unwrap();
-        let grok = grok_cli::tests::fake_grok(&cli, grok_cli::tests::BILLING_ANSWER);
-        let plan = read_grok(Some(&launch(&grok)), &env, &scratch, bound, &url, 1)
+        let folder = |name: &str| {
+            let folder = home.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        };
+        // Grok 1.x: its billing.
+        let grok = grok_cli::tests::fake_grok(&folder("legacy"), grok_cli::tests::BILLING_ANSWER);
+        let plan = read_grok(Some(&launch(&grok)), &scratch, bound, 1)
             .await
             .expect("the CLI's reading");
         assert_eq!(plan.plan.as_deref(), Some("SuperGrok"));
         assert_eq!(plan.windows[0].used_percent, Some(12.5));
-        assert!(requests.try_recv().is_err(), "xAI was not asked");
-        // One too old for the method (-32601): xAI's reading.
-        let older = home.join("older");
-        std::fs::create_dir_all(&older).unwrap();
-        let grok = grok_cli::tests::fake_grok(&older, grok_cli::tests::NOT_FOUND);
-        let plan = read_grok(Some(&launch(&grok)), &env, &scratch, bound, &url, 2)
+        // Grok Build 2.0: its account's use.
+        let grok = grok_cli::tests::fake_grok_with(
+            &folder("unified"),
+            grok_cli::tests::NOT_FOUND,
+            grok_cli::tests::USAGE_ANSWER,
+        );
+        let plan = read_grok(Some(&launch(&grok)), &scratch, bound, 2)
             .await
-            .expect("xAI's reading");
-        assert_eq!(plan.windows[0].used_percent, Some(41.5));
-        assert_eq!(plan.plan, None);
-        let request = requests.recv().await.unwrap().to_ascii_lowercase();
-        assert!(request.contains(&format!(
-            "authorization: bearer {}",
-            TOKEN.to_ascii_lowercase()
-        )));
-        assert!(request.contains("x-xai-token-auth: xai-grok-cli\r\n"));
-        // One that never answers, killed when its time is up: xAI's.
-        let hung = home.join("hung");
-        std::fs::create_dir_all(&hung).unwrap();
-        let grok = grok_cli::tests::fake_grok(&hung, "");
-        let plan = read_grok(
-            Some(&launch(&grok)),
-            &env,
-            &scratch,
-            Duration::from_millis(500),
-            &url,
-            3,
-        )
-        .await;
-        assert_eq!(plan.map(|plan| plan.at), Some(3));
-        // No CLI at all: xAI's.
-        let plan = read_grok(None, &env, &scratch, bound, &url, 4).await;
-        assert_eq!(plan.map(|plan| plan.at), Some(4));
+            .expect("the CLI's reading");
+        assert_eq!(plan.windows[0].used_percent, Some(31.5));
+        // Signed out, too old, hung or missing: no plan.
+        let grok = grok_cli::tests::fake_grok_with(
+            &folder("signed-out"),
+            grok_cli::tests::NOT_FOUND,
+            grok_cli::tests::SIGNED_OUT,
+        );
+        assert_eq!(
+            read_grok(Some(&launch(&grok)), &scratch, bound, 3).await,
+            None
+        );
+        let grok = grok_cli::tests::fake_grok(&folder("older"), grok_cli::tests::NOT_FOUND);
+        assert_eq!(
+            read_grok(Some(&launch(&grok)), &scratch, bound, 4).await,
+            None
+        );
+        let grok = grok_cli::tests::fake_grok(&folder("hung"), "");
+        assert_eq!(
+            read_grok(
+                Some(&launch(&grok)),
+                &scratch,
+                Duration::from_millis(500),
+                5
+            )
+            .await,
+            None
+        );
+        assert_eq!(read_grok(None, &scratch, bound, 6).await, None);
         let _ = std::fs::remove_dir_all(home);
     }
 }

@@ -3340,23 +3340,40 @@ directory, granted to it as one more read-only extra folder.
   `run-everything`) in its mode picker.
 - **Grant source:** the person, per teammate, through `session.set_mode` or
   the teammate's record; a teammate moved from Cursor's Run Everything keeps
-  it (docs/sessions.md, "Grok Build").
+  it and is told so once at its first Grok Build session (docs/sessions.md,
+  "Grok Build"). A `requirements.toml` that bars always-approve (`[ui]
+  disable_bypass_permissions_mode = true`, or `[ui] yolo = false`, in the
+  Grok home or `/etc/grok`) wins: the pick is refused with "Blocked by Grok
+  Build settings", and a teammate already in it is started without the flag
+  (`driver/acp/grok_settings.rs` `bypass_barred`).
 - **Enforcement:** the CLI is started with `--always-approve` (`--force` for
-  the legacy Cursor CLI) and `grok` sessions open with `_meta.yoloMode`
-  (`driver/acp/modes.rs`). A permission request that still arrives is
-  answered in `driver/acp/translate.rs` `ask_permission`, after the check
-  that refuses a harness's own sign-in prompt mid-session: with the
-  request's `allow_once` option only, never `allow_always`, logged as
-  "allowed … without a card (Always approve)"; a request with no
-  `allow_once` option raises the card as before. This sits where the card
-  would, so nothing the card does not decide changes: the folder wall on
-  Hotline's file callbacks, a teammate's reach, its granted folders and
-  MCP servers, and the desk's own consent cards (first contact, cookies,
-  credentials) are untouched. The flag is read from the launch the session
-  started with, so a teammate moved out of Always approve is restarted and
-  asks again.
-- **Proof:** `driver/acp/modes.rs` tests; `driver/acp/tests/turns.rs`
-  `always_approve_answers_a_request_that_still_comes_with_allow_once`.
+  the legacy Cursor CLI) and `grok` sessions open, load and resume with
+  `_meta.yoloMode` (`driver/acp/modes.rs`). That is the whole of it: Hotline
+  answers no permission request for the person. What Grok still asks in
+  this mode is what it keeps asking on purpose (its `deny` and `ask` rules
+  and hooks, plan-mode approvals, questions to the person, an
+  organisation's lock), and each such request is a card, as for any
+  teammate (`driver/acp/translate.rs` `ask_permission`). Each one that
+  arrives while the launch carries the flag is logged by its shape only:
+  the tool's kind, the kinds and count of its options, and the length of
+  its title, never the title or input, which can hold a command line and
+  what is in it. That log is how the requests that still come are measured
+  before anything more is decided. The picker and the process cannot
+  disagree: the mode a session reports goes through `modes::current`, and
+  a teammate whose process carries the flag picking any other mode is
+  started again in that mode, without the flag (`modes::relaunch_for`); a
+  failed session is started again in the teammate's own mode or a listed,
+  non-launch mode it reported, never a value taken unchecked
+  (`modes::after_failure`).
+- **Proof:** `driver/acp/modes.rs`
+  `a_pick_away_from_the_launch_mode_starts_the_agent_again_without_the_flag`,
+  `a_failed_session_starts_again_in_a_mode_that_was_checked`;
+  `driver/acp/tests/turns.rs`
+  `a_request_that_still_comes_in_always_approve_is_a_card`,
+  `a_request_in_always_approve_is_logged_by_its_shape_only`;
+  `wire/tests/models.rs`
+  `a_grok_build_teammate_started_in_always_approve_picking_agent_is_started_again`;
+  `driver/acp/grok_settings.rs` `a_barred_always_approve_is_never_by_itself`.
 
 ### Harness updates (task-341)
 
@@ -3379,7 +3396,8 @@ directory, granted to it as one more read-only extra folder.
   the CLI's own updater (`claude update`, `cursor-agent update`,
   `grok update`, `opencode upgrade`; for a legacy Grok or Cursor CLI, its
   switch to Grok Build 2.0, `grok update --channel unified` or
-  `cursor-agent update --channel grok`, run only on Update). A step that
+  `cursor-agent update --channel grok`, run only on the row's Switch, as it
+  moves the teammates on it to another program and sign-in). A step that
   exits cleanly but leaves the version where it was is reported as having
   changed nothing. On Windows, which
   will not replace a running program's file, a CLI's step that fails
@@ -5154,8 +5172,12 @@ nothing of the account.
   request are gone, and a CLI that cannot say (signed out, too old, slow)
   is no reading. What the desk reads of the Grok home now holds no
   credential: `models_cache.json` (Grok 1.x's model list, read only while
-  the legacy CLI is the one in use) and `config.toml`'s `[ui]` approval
-  setting (for the one-time warning in docs/sessions.md); for the legacy
+  the legacy CLI is the one in use); `config.toml` and
+  `managed_config.toml` (and `/etc/grok/managed_config.toml`), parsed as
+  TOML for `[ui] permission_mode` and `[ui] yolo` only, for the warning in
+  docs/sessions.md; and `requirements.toml` (and
+  `/etc/grok/requirements.toml`) for `[ui] disable_bypass_permissions_mode`
+  and `[ui] yolo` only (`driver/acp/grok_settings.rs`). For the legacy
   Cursor CLI, `approvalMode` in `~/.cursor/cli-config.json`.
 
 | Boundary | Proof |

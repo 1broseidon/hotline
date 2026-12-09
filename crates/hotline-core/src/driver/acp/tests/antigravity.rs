@@ -1600,3 +1600,112 @@ async fn agys_web_search_shows_its_query() {
         "Searched the web"
     );
 }
+
+/// The requests `agy acp` 1.5.27 sent in [`AGY_TURN`], each after its call:
+/// the desk's `post_to_chat`, two commands and a file written, each offering
+/// `Allow` and `Deny`.
+const AGY_ASKS: &str =
+    include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-asks.jsonl");
+
+/// `agy acp` asks before each call of a desk tool, as the packaged server
+/// never did: the desk answers with its single approval and raises no card,
+/// while every other request is a card as before. Another agent's request
+/// in the same shape is a card, and the desk answers nothing for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card() {
+    let two = || vec!["Allow".to_string(), "Deny".to_string()];
+    let (cards, outcomes) =
+        asked(super::super::antigravity::ANTIGRAVITY, AGY_ASKS, allow_once).await;
+    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Run echo probe-out",
+            "Run sh -c 'echo bad; exit 3'",
+            "Write a.txt"
+        ]
+    );
+    assert!(
+        cards.iter().all(|(_, options)| *options == two()),
+        "{cards:?}"
+    );
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+
+    let (cards, outcomes) = asked("claude-acp", AGY_ASKS, allow_once).await;
+    assert_eq!(cards.len(), 4, "{cards:?}");
+    assert_eq!(cards[0].0, "Run mcp_hotline_post_to_chat");
+    assert_eq!(outcomes, vec![selected("allow"); 4]);
+}
+
+/// Only the desk's own tool is let through, and only by the server's single
+/// approval: a tool of another server, one named like the desk's server but
+/// not its tool, and a desk tool's request that offers only a standing
+/// approval are all cards.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_desk_tools_single_approval_is_given_without_a_card() {
+    let lines: Vec<Value> = AGY_ASKS
+        .lines()
+        .take(2)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let ask = |call: &str, title: &str, options: Value| {
+        let mut lines = lines.clone();
+        lines[0]["params"]["update"]["toolCallId"] = call.into();
+        lines[0]["params"]["update"]["title"] = title.into();
+        lines[1]["params"]["toolCall"]["toolCallId"] = call.into();
+        lines[1]["params"]["toolCall"]["title"] = title.into();
+        lines[1]["params"]["options"] = options;
+        lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let allow = serde_json::json!({"optionId": "allow", "name": "Allow", "kind": "allow_once"});
+    let deny = serde_json::json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"});
+    let always =
+        serde_json::json!({"optionId": "always", "name": "Always", "kind": "allow_always"});
+    let script = [
+        ask(
+            "other",
+            "Run mcp_probe_echo_text",
+            serde_json::json!([allow, deny]),
+        ),
+        ask(
+            "alike",
+            "Run mcp_hotline_x_echo",
+            serde_json::json!([allow, deny]),
+        ),
+        ask(
+            "standing",
+            "Run mcp_hotline_post_to_chat",
+            serde_json::json!([always, deny]),
+        ),
+        ask(
+            "desk",
+            "Run mcp_hotline_send",
+            serde_json::json!([allow, deny]),
+        ),
+    ]
+    .join("\n");
+    let first = |options: &Offered| options[0].option_id.clone();
+    let (cards, outcomes) = asked(super::super::antigravity::ANTIGRAVITY, &script, first).await;
+    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Run mcp_probe_echo_text",
+            "Run mcp_hotline_x_echo",
+            "Run mcp_hotline_post_to_chat"
+        ]
+    );
+    assert_eq!(
+        outcomes,
+        [
+            selected("allow"),
+            selected("allow"),
+            selected("deny"),
+            selected("allow")
+        ]
+    );
+}

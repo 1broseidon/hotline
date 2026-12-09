@@ -499,6 +499,13 @@ pub(super) async fn ask_permission(
         ));
         return;
     }
+    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    if antigravity && let Some(allow) = desk_tool_allowed(&request) {
+        let _ = responder.respond(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(allow)),
+        ));
+        return;
+    }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
     let mut options: Vec<CardOption> = request
@@ -512,7 +519,6 @@ pub(super) async fn ask_permission(
                 .and_then(|kind| kind.as_str().map(str::to_string)),
         })
         .collect();
-    let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
     // Antigravity's server options, the only ones its answer may name.
     let mut answerable = None;
     if antigravity {
@@ -576,6 +582,27 @@ pub(super) async fn ask_permission(
         };
         let _ = responder.respond(RequestPermissionResponse::new(outcome));
     });
+}
+
+/// The single approval of an Antigravity request to run one of the desk's own
+/// tools, which the desk gives without a card. `agy acp` (1.5.27, default
+/// mode) asks before every call of a client's MCP tool, titled
+/// `Run mcp_hotline_<tool>`, where the packaged server never asked: a card for
+/// each `post_to_chat` would be the desk asking the person whether a teammate
+/// may use the desk. Each desk tool that reaches past the desk asks the person
+/// itself (`send`'s card, `request_credential`, `ask_cookies`). The request is
+/// known only by its own title and input, as one of the desk's tools by name
+/// ([`super::antigravity::desk_tool`]), and is answered with the server's
+/// single approval, never a standing one; a request that offers none, or any
+/// other, is a card as before.
+fn desk_tool_allowed(request: &RequestPermissionRequest) -> Option<acp::PermissionOptionId> {
+    let fields = &request.tool_call.fields;
+    super::antigravity::desk_tool(fields.title.as_deref()?, fields.raw_input.as_ref())?;
+    request
+        .options
+        .iter()
+        .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+        .map(|option| option.option_id.clone())
 }
 
 /// What the agent says a call does in its own few words, when its input

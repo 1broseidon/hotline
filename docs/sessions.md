@@ -1527,7 +1527,12 @@ servers with no saved token are absent with a sentence saying why, and are
 never labelled connected.
 
 Hotline draws permission cards, but it does not decide whether the agent sends
-the requests. For Cursor, if `~/.cursor/cli-config.json` has
+the requests. One request it answers itself: Antigravity on `agy acp` asks
+before each call of a client's MCP tool, where its packaged server never did,
+and a request to run one of Hotline's own tools (`Run mcp_hotline_<tool>`,
+named by its own title and input) is answered with the server's single
+approval and raises no card. Any other request, and one that offers only a
+standing approval, is a card. For Cursor, if `~/.cursor/cli-config.json` has
 `approvalMode` `unrestricted`, a warning notice is written on the tape at
 start so a person who thinks they are behind a gate that is not there is
 told. Other backends: Hotline does not guess.

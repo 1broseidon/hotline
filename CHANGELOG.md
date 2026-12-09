@@ -25,7 +25,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   `agy` in your terminal. With no `agy`, or an older one, they stay on the
   packaged server as before. Their steps read as before on either: the
   desk's tools, helpers, commands, web searches and files. The desk's tools
-  tell `agy` to load them up front, so the model sees them whole.
+  tell `agy` to load them up front, so the model sees them whole, and
+  using one raises no permission card, as on the packaged server; every
+  other request still asks.
 
 ### Fixed
 

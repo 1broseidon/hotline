@@ -18,6 +18,7 @@
 //!   Grok CLI's sign-in ([`grok_billing`]); its models from the list the
 //!   CLI keeps on disk ([`grok_models`]).
 //! - Muse Code: `muse usage --json`, run and read ([`muse_usage`]).
+//! - Google Antigravity: `agy usage --json`, run and read ([`agy_usage`]).
 //!
 //! Claude Code's adapter also reports one window at a time after a reply,
 //! under `_meta["_claude/rateLimit"]` (the SDK's `rate_limit_event`):
@@ -28,6 +29,7 @@
 //! figure when the report has none and the period is the same), and a
 //! window whose reset has passed holds no figure ([`as_of`]).
 
+pub(crate) mod agy_usage;
 mod child;
 pub(crate) mod claude_cli;
 pub(crate) mod codex_log;
@@ -37,6 +39,7 @@ pub(crate) mod grok_cli;
 pub(crate) mod grok_models;
 pub(crate) mod muse_usage;
 
+use super::antigravity::ANTIGRAVITY;
 use super::catalog::Catalog;
 use super::registry;
 use crate::contract::{PlanStatus, PlanUsage, PlanWindow};
@@ -63,7 +66,10 @@ const READ_BOUND: Duration = Duration::from_secs(15);
 
 /// Whether the desk reads this backend's plan out of band.
 pub(crate) fn readable(backend_id: &str) -> bool {
-    matches!(backend_id, CLAUDE_CODE | CODEX | GROK_BUILD | MUSE_CODE)
+    matches!(
+        backend_id,
+        CLAUDE_CODE | CODEX | GROK_BUILD | MUSE_CODE | ANTIGRAVITY
+    )
 }
 
 /// Whether the same read lists the backend's models with their levels.
@@ -123,6 +129,17 @@ pub(crate) async fn read(root: &Path, backend_id: &str) -> LoginReading {
             },
             catalog: None,
         },
+        // Its teammates run on the registry's ACP server, which has no
+        // `usage` command: the `agy` CLI is asked, with their environment.
+        ANTIGRAVITY => LoginReading {
+            plan: match registry::which("agy") {
+                Some(binary) => {
+                    agy_usage::read(&binary, &env, &scratch, agy_usage::BOUND, now).await
+                }
+                None => None,
+            },
+            catalog: None,
+        },
         _ => LoginReading::default(),
     }
 }
@@ -154,7 +171,7 @@ async fn read_grok(
 /// The plan a harness names as its session opens, with no windows: the
 /// plan's name beside the agent in the menu. Google Antigravity says its
 /// tier on every session it opens (`_meta.antigravity.tier.name`, "Google
-/// AI Pro"); its quota is read nowhere yet.
+/// AI Pro"); its quota is read out of band ([`agy_usage`]).
 pub(crate) fn named_plan(meta: Option<&Map<String, Value>>, now: i64) -> Option<PlanUsage> {
     let name = meta?
         .get("antigravity")?
@@ -380,7 +397,14 @@ pub(crate) fn merged(was: Option<&PlanUsage>, mut reading: PlanUsage, extent: Ex
     };
     let newer = reading.at >= was.at;
     let whole = extent == Extent::Whole && !reading.windows.is_empty();
-    let at = was.at.max(reading.at);
+    // A part with no windows only names the plan (Antigravity's tier, as each
+    // session opens): it reads no use, so the kept reading is no newer for it
+    // and is still read again when due.
+    let at = if extent == Extent::Part && reading.windows.is_empty() {
+        was.at
+    } else {
+        was.at.max(reading.at)
+    };
     let model_window = model_window(&reading).or_else(|| model_window(was));
     if let Some(kind) = &model_window {
         for window in &mut reading.windows {
@@ -687,6 +711,26 @@ mod tests {
                 [("five_hour", Some(35.0)), ("seven_day", Some(50.0))]
             );
         }
+    }
+
+    #[test]
+    fn a_plan_named_as_a_session_opens_keeps_the_windows_and_when_they_were_read() {
+        let mut read = usage(vec![window("five_hour", 30.0)], 10);
+        read.plan = Some("Google AI Pro".into());
+        let named = named_plan(
+            serde_json::json!({"antigravity": {"tier": {"name": "Google AI Ultra"}}}).as_object(),
+            50,
+        )
+        .unwrap();
+        let plan = merged(Some(&read), named, Extent::Part);
+        assert_eq!(plan.at, 10, "a name reads no use");
+        assert_eq!(plan.windows, read.windows);
+        assert_eq!(plan.plan.as_deref(), Some("Google AI Ultra"));
+        // A whole read that finds nothing is still a read, as before.
+        assert_eq!(
+            merged(Some(&read), usage(Vec::new(), 50), Extent::Whole).at,
+            50
+        );
     }
 
     #[test]

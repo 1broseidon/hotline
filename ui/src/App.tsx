@@ -828,6 +828,7 @@ export function App() {
 							onThread={(row) => {
 								if (row.open !== undefined) openThread(row.open);
 							}}
+							onOpenThread={openThread}
 							onProcess={(processId) => {
 								pickedFromMenu();
 								setThread(null);

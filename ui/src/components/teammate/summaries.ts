@@ -1,3 +1,4 @@
+import { HOTLINE } from "../../agents";
 import type { Persona, ScheduledJob } from "../../generated/contract";
 import type { McpServer } from "../../mcp";
 import { repeatsText } from "../Schedules";
@@ -26,6 +27,19 @@ export const workspaceName = (persona: Pick<Persona, "id" | "cwd">): string => (
 export function foldersSummary(persona: Pick<Persona, "id" | "cwd" | "folders">): string {
 	const more = persona.folders?.length ?? 0;
 	return more > 0 ? `${workspaceName(persona)} · ${more} more` : workspaceName(persona);
+}
+
+/**
+ * How far the teammate reaches, for the menu's profile: "Whole machine" for
+ * Hotline Agent with that switch on (Permissions' words), else the folders
+ * it works in as Folders' row says them ("Main workspace · 1 more"). Reach is
+ * Hotline Agent's alone; a harness keeps its own access, and its folders are
+ * still the ones it is handed. None when the record names no workspace.
+ */
+export function reachSummary(persona: Pick<Persona, "id" | "cwd" | "folders" | "reach" | "backendId">): string | undefined {
+	if (persona.backendId === HOTLINE && persona.reach === "machine") return "Whole machine";
+	if (persona.cwd.trim() === "") return undefined;
+	return foldersSummary(persona);
 }
 
 /** "On" or "Off": whether it has a computer of its own. */

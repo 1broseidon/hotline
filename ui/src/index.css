@@ -4908,6 +4908,62 @@
 	.menu-verbs > .control[data-danger] {
 		color: var(--danger);
 	}
+	/* ---------------------------------------------------------- profile
+	 * The teammate heads the menu's column (layout D): its face (48) and its
+	 * name, its goal and how far it reaches, each a step quieter (the goal at
+	 * 72% of the ink, the reach at 45%), all on the content edge, 9 under
+	 * the last line as a row keeps under its words, before the THREADS
+	 * label's 20. */
+	.menu-profile {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		align-items: flex-start;
+		padding: 0 8px 9px;
+	}
+	.menu-profile > .avatar {
+		margin-bottom: 12px;
+	}
+	.menu-pane :is(.menu-profile-name, .menu-profile-goal, .menu-profile-reach) {
+		max-width: 100%;
+		margin: 0;
+		overflow: hidden;
+	}
+	.menu-pane :is(.menu-profile-name, .menu-profile-reach) {
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.menu-pane .menu-profile-name {
+		font-size: var(--text-lg);
+		line-height: var(--text-lg--line-height);
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.menu-pane .menu-profile-goal {
+		display: -webkit-box;
+		margin-top: 2px;
+		font-size: var(--text-md);
+		line-height: var(--text-md--line-height);
+		color: color-mix(in oklab, var(--ink) 72%, transparent);
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+	.menu-pane .menu-profile-reach {
+		margin-top: 4px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		color: color-mix(in oklab, var(--ink) 45%, transparent);
+	}
+	/* A row's figure (a file's size under RECENT), in the plan's figures, on the right content edge. */
+	.menu-pane .menu-row-value {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
 	/* The menu's two hairlines, between the content edges. */
 	.menu-rule {
 		margin: 8px;
@@ -5110,7 +5166,45 @@
 	 * the content edges. */
 	.menu-foot {
 		flex-shrink: 0;
-		padding: 8px var(--over) 12px;
+		padding: 0 var(--over) 12px;
+	}
+	/* Layout D (owner's pick, 2026-12-09): the pages pinned over Agent, 8 under
+	 * the last of them the hairline, 8 over Agent, as the hairline under the
+	 * tree stands 8 from the rows each side. While the live part over them
+	 * overflows, a boundary hairline between the content edges stands 8 under
+	 * the scroller's fade and 8 over the first page, so a row cut at the fade
+	 * has gone before the line and reads as scrolling, not as run into it. */
+	.menu-pages {
+		position: relative;
+		padding-top: 9px;
+	}
+	.menu-pages[data-overflow] {
+		padding-top: 17px;
+	}
+	.menu-pages[data-overflow]::before {
+		content: "";
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		left: 8px;
+		border-top: var(--hairline) solid var(--line);
+	}
+	/* Too short to pin them, the pages end the column, a label's 20 under
+	 * RECENT, and the foot's own hairline, 8 under the fade, is the boundary. */
+	.menu-pages-scrolling {
+		padding-top: 20px;
+	}
+	/* While the live part overflows, its fade is 18 and solid for its last 4,
+	 * so a row cut at the boundary has gone before the hairline and reads as
+	 * scrolling, while a label near the cut stays readable; the column keeps
+	 * the same 18 under its last row, clear of the fade when scrolled to it. */
+	.menu-scroll-over .scroller::after {
+		height: 18px;
+		margin-top: -18px;
+		background: linear-gradient(to top, var(--canvas) 4px, transparent);
+	}
+	.menu-scroll-over .menu-body {
+		padding-bottom: 18px;
 	}
 	.menu-foot:empty {
 		display: none;

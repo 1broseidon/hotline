@@ -196,10 +196,15 @@ export function windowUse(window: PlanWindow, now: number = Date.now()): string 
 	return window.status === "warning" ? "near the limit" : "in use";
 }
 
+/** A time of day as the plan's lines say it: "9pm", "9:30am", the minutes only when there are some. */
+export function shortClock(at: Date): string {
+	return at.toLocaleTimeString(undefined, { hour: "numeric", minute: at.getMinutes() === 0 ? undefined : "2-digit" }).replace(/\s/g, "").toLowerCase();
+}
+
 /** "resets 9pm", "resets Fri 9pm", "resets Nov 4": as near as the reset is, the time as the line says it. */
 export function resetText(resetsAt: number, now: number = Date.now()): string {
 	const at = new Date(resetsAt);
-	const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: at.getMinutes() === 0 ? undefined : "2-digit" }).replace(/\s/g, "").toLowerCase();
+	const time = shortClock(at);
 	const days = (resetsAt - now) / 86_400_000;
 	if (days < 0) return "reset";
 	if (new Date(now).toDateString() === at.toDateString()) return `resets ${time}`;

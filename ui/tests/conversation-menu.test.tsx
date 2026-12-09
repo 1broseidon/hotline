@@ -241,6 +241,7 @@ describe("the key and the pane", () => {
 						overlay={false}
 						onConversation={() => {}}
 						onThread={() => {}}
+						onOpenThread={() => {}}
 						onProcess={() => {}}
 						onAllThreads={() => {}}
 						onSearch={() => {}}
@@ -280,6 +281,7 @@ describe("the key and the pane", () => {
 					overlay={false}
 					onConversation={() => picked.push("conversation")}
 					onThread={(thread) => picked.push(thread.key)}
+					onOpenThread={() => {}}
 					onProcess={(id) => picked.push(`process ${id}`)}
 					onAllThreads={() => picked.push("all")}
 					onSearch={() => picked.push("search")}
@@ -301,8 +303,8 @@ describe("the key and the pane", () => {
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
 		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Agent"]);
-		// Agent heads the foot, the plan's meters under it, and opens a page as its chevron says.
-		const agent = container.querySelector<HTMLElement>(".menu-foot > .menu-row:first-child")!;
+		// Agent stands at the foot under the pinned pages, the plan's meters under it, and opens a page as its chevron says.
+		const agent = container.querySelector<HTMLElement>(".menu-foot > .menu-row")!;
 		expect(agent.querySelector(".menu-row-title")?.textContent).toBe("Agent");
 		expect(agent.querySelector(".model-page-chevron")).not.toBeNull();
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
@@ -325,7 +327,7 @@ describe("the key and the pane", () => {
 		await act(async () =>
 			root.render(
 				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false}
-					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+					onConversation={() => {}} onThread={() => {}} onOpenThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
 		await settle();
@@ -341,7 +343,7 @@ describe("the key and the pane", () => {
 			act(async () =>
 				root.render(
 					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay}
-						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+						onConversation={() => {}} onThread={() => {}} onOpenThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 				),
 			);
 		await draw(true);

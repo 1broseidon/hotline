@@ -9,7 +9,7 @@ import { type PlanPool, periodName, planAsOf, planPools, resetText, usedShare, w
  * as far round as each is used), its shares as words beside it, "5h 12%
  * Week 38%", and when the week resets under them. A pool is named over its
  * numbers when the plan has more than one. Near a limit an arc is amber and
- * its window carries a triangle; reached, a barred circle, "full", and the
+ * its figure carries a triangle; reached, a barred circle, "full", and the
  * line under says when it is back. Nothing to open, nothing moves but an
  * arc easing to a new reading, and every row keeps its height. Shown only
  * while the teammate's login has a reading; a window whose reset has passed
@@ -45,10 +45,12 @@ export function PlanGauge({
 	}, [shown]);
 
 	if (!shown) return null;
+	// The 5 hours and the week on fixed columns in every row: a pool with no 5 hours keeps the first empty.
+	const slots = pools.some((pool) => pool.short !== undefined);
 	return (
 		<section className="plan-foot" aria-label="Plan usage">
 			{pools.map((pool) => (
-				<Pool key={pool.key} pool={pool} now={now} />
+				<Pool key={pool.key} pool={pool} slots={slots} now={now} />
 			))}
 		</section>
 	);
@@ -67,33 +69,49 @@ function figure(window: PlanWindow): string {
 }
 
 /** One pool: its dial, its name when the plan has several, its shares, and when it resets or is back. */
-function Pool({ pool, now }: { pool: PlanPool; now: number }) {
+function Pool({ pool, slots, now }: { pool: PlanPool; slots: boolean; now: number }) {
 	const windows = [pool.short, pool.long].filter((window): window is PlanWindow => window !== undefined);
 	const stuck = windows.find((window) => windowState(window) === "reached");
 	const back = stuck === undefined ? undefined : resetWhen(stuck, now);
 	const resets = resetWhen(pool.long, now) ?? resetWhen(pool.short, now);
-	const told = stuck !== undefined ? (back === undefined ? undefined : `${periodName(stuck)} back ${back}`) : resets === undefined ? undefined : `Resets ${resets}`;
+	// Nothing used and no reset to say: the window has not started (agy's not-started groups reset at the epoch).
+	const unstarted = (pool.long ?? pool.short)?.usedPercent === 0 && (pool.long ?? pool.short)?.resetsAt === undefined;
+	const told =
+		stuck !== undefined
+			? back === undefined
+				? undefined
+				: `${periodName(stuck)} back ${back}`
+			: resets !== undefined
+				? `Resets ${resets}`
+				: unstarted
+					? "Not started"
+					: undefined;
+	// A pool with no 5 hours, among pools that have them, is named in that first column, so its week stands where theirs do.
+	const nameInSlot = slots && pool.short === undefined && pool.name !== undefined;
 	const said = [
 		...(pool.name === undefined ? [] : [pool.name]),
 		...windows.map((window) => `${periodName(window)} ${windowUse(window, now)}`),
 		...(told === undefined ? [] : [told.toLowerCase()]),
 	].join(", ");
+	const cell = (window: PlanWindow) => (
+		<span key={window.kind} className="plan-pool-figure" data-state={windowState(window)}>
+			<span className="plan-pool-period">{periodName(window)}</span>
+			<span className="plan-pool-share">{figure(window)}</span>
+			{/* After the figure, so every window's name keeps its column. */}
+			{windowState(window) === "reached" ? <FullMark /> : windowState(window) === "near" ? <NearMark /> : null}
+		</span>
+	);
 	return (
 		<div className="plan-pool" role="img" aria-label={said} data-named={pool.name === undefined ? undefined : "true"}>
 			<Dial outer={pool.long ?? pool.short} inner={pool.long === undefined ? undefined : pool.short} />
 			<span className="plan-pool-words" aria-hidden="true">
-				{pool.name !== undefined && <span className="plan-pool-name">{pool.name}</span>}
-				<span className="plan-pool-figures">
-					{windows.map((window) => (
-						<span key={window.kind} className="plan-pool-figure" data-state={windowState(window)}>
-							{windowState(window) === "reached" ? <FullMark /> : windowState(window) === "near" ? <NearMark /> : null}
-							<span className="plan-pool-period">{periodName(window)}</span>
-							<span className="plan-pool-share">{figure(window)}</span>
-						</span>
-					))}
+				{pool.name !== undefined && !nameInSlot && <span className="plan-pool-name">{pool.name}</span>}
+				<span className="plan-pool-figures" data-slots={slots ? "two" : "one"}>
+					{nameInSlot ? <span className="plan-pool-slot-name">{pool.name}</span> : slots && pool.short === undefined ? <span className="plan-pool-figure" data-empty="" /> : null}
+					{windows.map(cell)}
 				</span>
 				{/* Always there, a space when there is nothing to say, so a reading never moves the rows. */}
-				<span className="plan-pool-told">{told ?? " "}</span>
+				<span className="plan-pool-told">{told ?? "\u00a0"}</span>
 			</span>
 		</div>
 	);

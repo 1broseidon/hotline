@@ -47,7 +47,7 @@ async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 /** What each pool's row says: its name (or null), its figures, its line under them, and its dial's rings (outer first) with how much each is used and its state. */
 const said = () =>
 	[...container.querySelectorAll<HTMLElement>(".plan-foot .plan-pool")].map((row) => ({
-		name: row.querySelector(".plan-pool-name")?.textContent ?? null,
+		name: row.querySelector(".plan-pool-name, .plan-pool-slot-name")?.textContent ?? null,
 		figures: [...row.querySelectorAll<HTMLElement>(".plan-pool-figure")].map((one) => `${one.dataset["state"] === undefined ? "" : `${one.dataset["state"]} `}${one.textContent}`),
 		told: row.querySelector(".plan-pool-told")?.textContent,
 		rings: [...row.querySelectorAll<SVGGElement>(".plan-dial g")].map(
@@ -78,6 +78,10 @@ test("Claude Code: its own pool's dial, week outside and 5h inside, then Fable's
 		{ name: null, figures: ["5h12%", "Week38%"], told: resets(own.resetsAt!), rings: ["Week 38", "5h 12"] },
 		{ name: "Fable", figures: ["Week21%"], told: resets(fable.resetsAt!), rings: ["Week 21"] },
 	]);
+	// Fable has no 5 hours: its name stands in that column, so its week starts where the plan's own does, and its row has two lines like the first.
+	const [, fableRow] = [...container.querySelectorAll<HTMLElement>(".plan-pool")];
+	expect(fableRow!.querySelector(".plan-pool-name")).toBeNull();
+	expect([...fableRow!.querySelector(".plan-pool-figures")!.children].map((one) => one.className)).toEqual(["plan-pool-slot-name", "plan-pool-figure"]);
 	const [mine] = await gauge({ at: 1, plan: "Max", windows: [five(), own, fable] });
 	expect(mine!.getAttribute("role")).toBe("img");
 	expect(mine!.getAttribute("aria-label")).toBe(`5h 12%, Week 38%, ${resets(own.resetsAt!).toLowerCase()}`);
@@ -166,13 +170,50 @@ test("the dials draw again when a window's reset passes", async () => {
 	expect(said()[0]!.figures[1]).toBe("Week–");
 });
 
+test("a window with nothing used and no reset says it has not started, so every row's last line says something", async () => {
+	const gemini = week({ label: "Gemini week", usedPercent: 16 });
+	await gauge({
+		at: 1,
+		windows: [five({ label: "Gemini 5h", usedPercent: 5 }), gemini, { kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080 }, { kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 }],
+	});
+	expect(said().map((row) => row.told)).toEqual([resets(gemini.resetsAt!), "Not started"]);
+	// Used but with no reset said: nothing claimed, the line held as a space.
+	await gauge({ at: 1, windows: [{ kind: "seven_day", usedPercent: 30, status: "allowed", windowMinutes: 10_080 }] });
+	expect(said()[0]!.told).toBe("\u00a0");
+});
+
+test("the 5 hours and the week stand on fixed columns, and the near or reached mark follows its figure so no name leaves its column", async () => {
+	await gauge({ at: 1, windows: [five({ usedPercent: 100, status: "limited" }), week({ usedPercent: 86, status: "warning" })] });
+	const figures = container.querySelector(".plan-pool-figures")!;
+	expect(figures.getAttribute("data-slots")).toBe("two");
+	expect([...figures.querySelectorAll(".plan-pool-figure")].map((one) => [...one.children].map((part) => part.getAttribute("class") ?? part.getAttribute("data-mark")))).toEqual([
+		["plan-pool-period", "plan-pool-share", "plan-pool-mark"],
+		["plan-pool-period", "plan-pool-share", "plan-pool-mark"],
+	]);
+	// A plan with no 5 hours anywhere keeps one column: no empty first one.
+	await gauge({ at: 1, windows: [week()] });
+	expect(container.querySelector(".plan-pool-figures")!.getAttribute("data-slots")).toBe("one");
+	expect(container.querySelector("[data-empty]")).toBeNull();
+});
+
 test("the dial is the band gauge's drawing and only an arc moves: every line keeps its height", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	// Every block the selector heads, alone or as the last of a list.
 	const rule = (selector: string) => [...css.matchAll(new RegExp(`\n\t${selector.replace(/\./g, "\\.")} {([^}]*)}`, "g"))].map((found) => found[1]).join("\n");
 	expect(rule(".plan-dial-arc")).toMatch(/stroke-linecap:\s*round/);
 	expect(rule(".plan-dial-arc")).toMatch(/transition:\s*stroke-dasharray/);
-	expect(rule(".plan-pool")).toMatch(/min-height:\s*36px/);
+	// On the pane's grid under the Agent row: the dial in the icon column (centred on 24, 24 wide), the words on the text edge (44).
+	expect(rule(".plan-foot")).toMatch(/padding:\s*0 0 0 4px/);
+	expect(rule(".plan-pool")).toMatch(/grid-template-columns:\s*24px minmax\(0, 1fr\)/);
+	expect(rule(".plan-pool")).toMatch(/column-gap:\s*8px/);
+	expect(rule(".plan-dial")).toMatch(/width:\s*24px/);
+	// One gap: 12 under the Agent row and 12 between pools; lines on a 4px rhythm; the week on a fixed column.
+	expect(rule(".menu-foot > .menu-row \\+ .plan-foot")).toMatch(/margin-top:\s*12px/);
+	expect(rule(".plan-foot")).toMatch(/gap:\s*12px/);
+	expect(rule(".plan-pool-name")).toMatch(/line-height:\s*16px/);
+	expect(rule(".plan-pool-figures")).toMatch(/line-height:\s*20px/);
+	expect(rule(".plan-pool-figures")).toMatch(/grid-template-columns:\s*64px auto/);
+	expect(rule(".plan-pool-told")).toMatch(/line-height:\s*16px/);
 	expect(rule(".plan-pool-told")).toMatch(/white-space:\s*nowrap/);
 	// The smallest text is the app's 11px (--text-xs).
 	expect(rule(".plan-pool-told")).toMatch(/font-size:\s*var\(--text-xs\)/);

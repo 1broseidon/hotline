@@ -5118,7 +5118,7 @@
 	}
 	/* The Agent row first, its plan straight under it. */
 	.menu-foot > .menu-row + .plan-foot {
-		margin-top: 8px;
+		margin-top: 12px;
 	}
 
 	/* ------------------------------------------------------------- the pages
@@ -5488,22 +5488,47 @@
 	 * per pool, a dial drawn as the band's gauge was (the week outside, the
 	 * 5 hours inside, a faint track, an arc in the explaining ink from twelve
 	 * o'clock, amber near a limit), its shares as words beside it and when it
-	 * resets under them. Only an arc moves, easing to a new reading; every
-	 * line is always there, so a row keeps its height. */
+	 * resets under them. On the pane's grid with the Agent row over it: its
+	 * words on the text edge (44), the dial in the icon column, centred on
+	 * the icon's line (24), as large as leaves 8 to the words. Rows 12 apart
+	 * and 12 under the Agent row, on a 4px rhythm; every line is always there,
+	 * so a row keeps its height and only an arc moves. */
 	.plan-foot {
 		display: grid;
 		gap: 12px;
-		padding: 0 8px;
+		/* From the foot's fill edge (8): the dial's column starts 4 in, so the dial (24) is centred on 24. */
+		padding: 0 0 0 4px;
 	}
 	.plan-pool {
-		display: flex;
-		min-width: 0;
-		min-height: 36px;
+		display: grid;
+		grid-template-columns: 24px minmax(0, 1fr);
+		grid-template-areas: "dial words";
 		align-items: center;
-		gap: 12px;
+		column-gap: 8px;
+		min-width: 0;
 	}
 	.plan-dial {
-		flex: none;
+		grid-area: dial;
+		width: 24px;
+		height: 24px;
+	}
+	.plan-pool-words {
+		grid-area: words;
+		display: grid;
+		min-width: 0;
+	}
+	/* The other alignment, while one is picked: words on the text edge, the dial at the right on the chevron's edge (16 from the pane's). */
+	:root[data-plan-dial="right"] .plan-foot {
+		padding: 0 8px 0 36px;
+	}
+	:root[data-plan-dial="right"] .plan-pool {
+		grid-template-columns: minmax(0, 1fr) 32px;
+		grid-template-areas: "words dial";
+		column-gap: 12px;
+	}
+	:root[data-plan-dial="right"] .plan-dial {
+		width: 32px;
+		height: 32px;
 	}
 	.plan-dial-track,
 	.plan-dial-arc {
@@ -5521,34 +5546,42 @@
 	.plan-dial [data-state] > .plan-dial-arc {
 		stroke: var(--warn);
 	}
-	.plan-pool-words {
-		display: grid;
-		min-width: 0;
-		gap: 1px;
-	}
 	.plan-pool-name {
 		overflow: hidden;
 		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
+		line-height: 16px;
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--ink-2);
 	}
+	/* The 5 hours and the week on fixed columns, so the week starts at one x in every row. */
 	.plan-pool-figures {
-		display: flex;
-		gap: 14px;
+		display: grid;
+		grid-template-columns: 64px auto;
+		justify-content: start;
 		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
+		line-height: 20px;
+	}
+	.plan-pool-figures[data-slots="one"] {
+		grid-template-columns: auto;
 	}
 	.plan-pool-figure {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		gap: 4px;
 		white-space: nowrap;
 	}
 	.plan-pool-period {
 		color: var(--ink-3);
+	}
+	/* A pool named in the 5 hours' column (Fable's week): its name as the pool names are, at the figures' size. */
+	.plan-pool-slot-name {
+		overflow: hidden;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-2);
 	}
 	.plan-pool-share {
 		font-family: var(--font-mono);
@@ -5571,7 +5604,7 @@
 	.plan-pool-told {
 		overflow: hidden;
 		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
+		line-height: 16px;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--ink-3);

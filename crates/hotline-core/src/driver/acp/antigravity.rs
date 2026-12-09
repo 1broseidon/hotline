@@ -161,6 +161,27 @@ pub(super) fn desk_tool<'a>(
         .then_some(tool)
 }
 
+/// Whether a call of kind `other` titled `Run mcp_hotline_<rest>` names no
+/// desk tool by `<rest>`: the sign that the desk's server and another share
+/// the `mcp_hotline_` prefix, as when a person's own `hotline` server made
+/// agy rename the desk's to `hotline_<hex>` (its tools then
+/// `mcp_hotline_<hex>_<tool>`), or a server of theirs is named
+/// `hotline_post` (`mcp_hotline_post_<tool>`). Either way a title
+/// `Run mcp_hotline_<tool>` may not be the desk's, so it stops being let
+/// through ([`DeskApprovals::sighted`]).
+pub(super) fn another_server_shares_the_desks_name(
+    kind: Option<agent_client_protocol::v1::schema::ToolKind>,
+    title: &str,
+) -> bool {
+    kind == Some(agent_client_protocol::v1::schema::ToolKind::Other)
+        && title
+            .trim()
+            .strip_prefix("Run mcp_")
+            .and_then(|rest| rest.strip_prefix(crate::mcp::server::SERVER_NAME))
+            .and_then(|rest| rest.strip_prefix('_'))
+            .is_some_and(|rest| !crate::mcp::server::is_desk_tool(rest))
+}
+
 /// What a tool's `rawOutput` says, when its `content` said nothing: the text
 /// itself, or a command's output. Anything else (a shape another agent uses
 /// for something that is not its result) is no output.
@@ -382,6 +403,23 @@ impl DeskApprovals {
         let completed = self.completed.entry(tool.clone()).or_default();
         *completed += 1;
         if *completed <= calls(&tool) || self.stopped {
+            return None;
+        }
+        self.stopped = true;
+        Some(DESK_APPROVALS_STOPPED.to_string())
+    }
+
+    /// A request or a step of `kind` titled `title` was seen. When it shows
+    /// another server sharing the desk's `mcp_hotline_` prefix
+    /// ([`another_server_shares_the_desks_name`]), nothing is let through
+    /// again this session, whatever any count says: the warning to write,
+    /// the first time.
+    pub(super) fn sighted(
+        &mut self,
+        kind: Option<agent_client_protocol::v1::schema::ToolKind>,
+        title: &str,
+    ) -> Option<String> {
+        if self.stopped || !another_server_shares_the_desks_name(kind, title) {
             return None;
         }
         self.stopped = true;
@@ -756,6 +794,11 @@ mod tests {
     /// How agy 1.5.27 titles a call of the desk's `post_to_chat`, eager and lazy.
     const DESK_POST: &str = "Run mcp_hotline_post_to_chat";
     const LAZY_POST: &str = "MCP Tool post_to_chat";
+    /// The same call, to the desk's server as agy renames it beside a server
+    /// of the person's own named `hotline`.
+    const RENAMED_POST: &str = "Run mcp_hotline_93da21be_post_to_chat";
+    /// And to a server of the person's own named `hotline_post`.
+    const THEIR_POST: &str = "Run mcp_hotline_post_post_to_chat";
     use serde_json::json;
 
     /// As a desk's tape recorded it on 2026-11-20, the agent's whole message.
@@ -1260,10 +1303,7 @@ mod tests {
             desk_tool(other, "Run mcp_hotline_x_echo", Some(&post)),
             None
         );
-        assert_eq!(
-            desk_tool(other, "Run mcp_hotline_post_post_to_chat", Some(&post)),
-            None
-        );
+        assert_eq!(desk_tool(other, THEIR_POST, Some(&post)), None);
         assert_eq!(
             desk_tool(other, "Run mcp_hotlinepost_to_chat", Some(&post)),
             None
@@ -1314,6 +1354,42 @@ mod tests {
         assert_eq!(answers.calls("post_to_chat"), 40, "counted past the cap");
         answers.forget();
         assert_eq!(answers.calls("post_to_chat"), 0);
+    }
+
+    /// A call of kind `other` under the desk's `mcp_hotline_` prefix whose
+    /// rest is no desk tool stops approvals at once and says so once; the
+    /// desk's own tools, a command and another server's tool do not.
+    #[test]
+    fn another_server_under_the_desks_prefix_stops_approvals_on_sight() {
+        use agent_client_protocol::v1::schema::ToolKind;
+        let other = Some(ToolKind::Other);
+        for title in [DESK_POST, "Run mcp_probe_echo", "Run mcp_hotlinex_send"] {
+            assert!(
+                !another_server_shares_the_desks_name(other, title),
+                "{title}"
+            );
+        }
+        assert!(!another_server_shares_the_desks_name(
+            Some(ToolKind::Execute),
+            RENAMED_POST
+        ));
+        for title in [RENAMED_POST, THEIR_POST, "Run mcp_hotline_"] {
+            assert!(
+                another_server_shares_the_desks_name(other, title),
+                "{title}"
+            );
+        }
+        let mut approvals = DeskApprovals::default();
+        assert_eq!(approvals.sighted(other, DESK_POST), None);
+        assert!(approvals.may_answer());
+        assert_eq!(
+            approvals.sighted(other, THEIR_POST),
+            Some(DESK_APPROVALS_STOPPED.to_string())
+        );
+        assert!(!approvals.may_answer());
+        assert_eq!(approvals.sighted(other, RENAMED_POST), None, "said once");
+        approvals.forget();
+        assert!(!approvals.may_answer(), "for the session");
     }
 
     /// The variables that move agy's work are named, never valued, and only

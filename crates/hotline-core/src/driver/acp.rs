@@ -614,8 +614,8 @@ impl Driver for ChildAgent {
     fn startup_failure(&self) -> Option<String> {
         self.live.notice()
     }
-    fn start_notice(&self) -> Option<String> {
-        lock(&self.live.start_notice).clone()
+    fn start_notices(&self) -> Vec<String> {
+        lock(&self.live.start_notices).clone()
     }
 
     /// What the child did on the endpoint it was last handed, which stays

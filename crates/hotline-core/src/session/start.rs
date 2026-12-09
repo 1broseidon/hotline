@@ -336,7 +336,7 @@ impl Room {
         // a gate that is not there should be told.
         let notices = acp::containment_notice(&persona.backend_id)
             .into_iter()
-            .chain(session.driver.start_notice());
+            .chain(session.driver.start_notices());
         for text in notices {
             self.write(
                 &persona.id,

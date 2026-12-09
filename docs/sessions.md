@@ -1537,10 +1537,12 @@ input that fits that tool's own schema. agy ignores `trust` and
 can hold a server named `hotline` that then takes the name, so each call let
 through is checked against the desk's endpoint when its step ends: done with
 no call answered there stops this for the session, with one warning on the
-tape ("Desk tools now need approval"), and every later request is a card.
+tape ("Desk tools now need approval"), and every later request is a card. A
+call titled `Run mcp_hotline_<rest>` whose rest is no desk tool (the desk's
+server renamed, or a person's `hotline_post`) stops it the same way on sight.
 Any other request, and one that offers only a standing approval, is a card.
-No tool source can be named `hotline` or `hotline_…` (lowercased, `-` and
-spaces as `_`): it is refused as "Name reserved for Hotline". A session on
+No tool source can be named `hotline` or `hotline_…` (lowercased, every
+character but letters and digits as `_`): it is refused as "Name reserved for Hotline". A session on
 the person's own `agy` that starts with agy's gateway, proxy, certificate or
 safety variables set writes one notice naming them. For Cursor, if `~/.cursor/cli-config.json` has
 `approvalMode` `unrestricted`, a warning notice is written on the tape at

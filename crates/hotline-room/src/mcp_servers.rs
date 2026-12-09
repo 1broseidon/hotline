@@ -10,17 +10,18 @@ use serde_json::{Map, Value, json};
 pub const RESERVED_NAME: &str = "Name reserved for Hotline";
 
 /// Whether `name` is Hotline's own server's, or reads as one of its tools'
-/// prefix: lowercased, `-` and spaces as `_`, it is `hotline` or starts with
-/// `hotline_`. Hotline names its own server `hotline` to every agent, and an
+/// prefix: lowercased, and every character but `a`-`z` and `0`-`9` as `_`
+/// (an agent may keep only those in a name it joins), it is `hotline` or
+/// starts with `hotline_`. Hotline names its own server `hotline` to every agent, and an
 /// agent that joins a server's name and a tool's (`mcp_hotline_send` on
 /// Antigravity) would read another server so named as Hotline's.
 pub fn reserved_name(name: &str) -> bool {
     let name: String = name
         .trim()
         .chars()
-        .map(|c| match c {
-            '-' | ' ' => '_',
-            c => c.to_ascii_lowercase(),
+        .map(|c| match c.to_ascii_lowercase() {
+            c @ ('a'..='z' | '0'..='9') => c,
+            _ => '_',
         })
         .collect();
     name == "hotline" || name.starts_with("hotline_")
@@ -221,10 +222,15 @@ mod tests {
             "Hotline-Post",
             "hotline post",
             "hotline_",
+            "hotline.post",
+            "hotline/post",
+            "Hotline:post",
+            "hotline\tpost",
+            "hotlineé",
         ] {
             assert!(reserved_name(name), "{name}");
         }
-        for name in ["hotlines", "my-hotline", "hot_line", "Docs", ""] {
+        for name in ["hotlines", "my-hotline", "hot_line", "hotline2", "Docs", ""] {
             assert!(!reserved_name(name), "{name}");
         }
         assert_eq!(

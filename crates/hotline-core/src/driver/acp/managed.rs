@@ -789,32 +789,88 @@ impl Setups {
         root: &Path,
         backend_id: &str,
     ) -> Result<HarnessSetup, String> {
+        let job = self.claim(backend_id)?;
+        let setups = self.clone();
+        let data = root.to_path_buf();
+        tokio::spawn(async move {
+            // Its outcome is kept for `status`.
+            let _ = setups.finish(&data, job).await;
+        });
+        self.status(root, backend_id)
+    }
+
+    /// Sets `backend_id`'s CLI up now, as [`Setups::start`] does, and answers
+    /// when done: the Updates screen's Update for Hotline's own copy, which
+    /// waits as every update there does. The version in place after it.
+    pub(crate) async fn run(&self, root: &Path, backend_id: &str) -> Result<String, String> {
+        let job = self.claim(backend_id)?;
+        self.finish(root, job).await.map_err(str::to_string)
+    }
+
+    /// Marks `backend_id`'s set-up running, or says why it may not run.
+    fn claim(&self, backend_id: &str) -> Result<Claimed, String> {
         let vendor = vendor_of(backend_id).ok_or(said::NOT_OFFERED)?;
         let platform = platform(vendor).ok_or(said::NOT_OFFERED)?;
         if vendor.id == AGY.id && super::registry::own_agy().is_some() {
             return Err(said::OWN.to_string());
         }
         let received = Arc::new(AtomicU64::new(0));
-        {
-            let mut jobs = lock(&self.jobs);
-            if matches!(jobs.get(vendor.id), Some(Job::Running(_))) {
-                return Err(said::BUSY.to_string());
-            }
-            jobs.insert(vendor.id, Job::Running(received.clone()));
+        let mut jobs = lock(&self.jobs);
+        if matches!(jobs.get(vendor.id), Some(Job::Running(_))) {
+            return Err(said::BUSY.to_string());
         }
-        let setups = self.clone();
-        let reach = lock(&self.reach).clone();
-        let data = root.to_path_buf();
-        tokio::spawn(async move {
-            let done = install(&data, vendor, platform, reach.as_ref(), &received).await;
-            let mut jobs = lock(&setups.jobs);
-            match done {
-                Ok(_) => jobs.remove(vendor.id),
-                Err(reason) => jobs.insert(vendor.id, Job::Failed(reason)),
-            };
-        });
-        self.status(root, backend_id)
+        jobs.insert(vendor.id, Job::Running(received.clone()));
+        Ok(Claimed {
+            vendor,
+            platform,
+            received,
+        })
     }
+
+    async fn finish(&self, root: &Path, job: Claimed) -> Result<String, &'static str> {
+        let reach = lock(&self.reach).clone();
+        let done = install(
+            root,
+            job.vendor,
+            job.platform,
+            reach.as_ref(),
+            &job.received,
+        )
+        .await;
+        let mut jobs = lock(&self.jobs);
+        match &done {
+            Ok(_) => jobs.remove(job.vendor.id),
+            Err(reason) => jobs.insert(job.vendor.id, Job::Failed(reason)),
+        };
+        done
+    }
+}
+
+/// A set-up marked running.
+struct Claimed {
+    vendor: &'static Vendor,
+    platform: &'static Platform,
+    received: Arc<AtomicU64>,
+}
+
+/// What a session started on one of Hotline's own copies that is behind is
+/// told on its tape: the newer version, which the Updates screen sets up.
+pub(crate) fn behind_notice(root: &Path, backend_id: &str, program: &Path) -> Option<String> {
+    let latest = behind(root, backend_id, program)?;
+    let vendor = vendor_of(backend_id)?;
+    Some(format!("{} {latest} is available", vendor.command))
+}
+
+/// The newer version the last daily check found, when `program` is one of
+/// Hotline's own copies and older than it: what a session started on it is
+/// told.
+pub(crate) fn behind(root: &Path, backend_id: &str, program: &Path) -> Option<String> {
+    let vendor = vendor_of(backend_id)?;
+    if !program.starts_with(vendor_dir(root, vendor)) {
+        return None;
+    }
+    let version = program.parent()?.file_name()?.to_str()?;
+    latest_seen(root, vendor).filter(|latest| super::updates::newer(latest, version))
 }
 
 #[cfg(test)]

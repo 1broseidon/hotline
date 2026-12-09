@@ -307,10 +307,10 @@ pub trait Driver: Send + Sync {
     fn startup_failure(&self) -> Option<String> {
         None
     }
-    /// A warning the session's start writes on the tape once, about how the
-    /// agent was started (names only, never a value).
-    fn start_notice(&self) -> Option<String> {
-        None
+    /// The warnings the session's start writes on the tape once each, about
+    /// how the agent was started (names only, never a value).
+    fn start_notices(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Brings the agent up for this teammate. Everything a driver needs that

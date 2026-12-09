@@ -557,10 +557,13 @@ pub trait RoomHandle: Send + Sync + 'static {
     async fn harness_updates_check(&self) -> hotline_contract::HarnessUpdates {
         hotline_contract::HarnessUpdates::default()
     }
-    /// Updates one harness, every part of it that is behind.
+    /// Updates one harness, every part of it that is behind. `at_desk` is
+    /// whether the desk's own seat asked: setting Hotline's own copy of a
+    /// CLI up again is refused anywhere else.
     async fn harness_update(
         &self,
         _backend_id: &str,
+        _at_desk: bool,
     ) -> Result<hotline_contract::HarnessUpdate, String> {
         Err("This desk runs no agent harnesses to update.".into())
     }

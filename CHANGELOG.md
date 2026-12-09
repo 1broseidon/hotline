@@ -43,7 +43,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   asks at the desk (`harness.setup`), from Google's own update addresses,
   hash-checked, on macOS signature-checked before it first runs, kept in
   Hotline's data folder with its self-update off. Your own `agy` always
-  comes first. Settings → Updates shows the `agy` version Antigravity runs.
+  comes first. Settings → Updates shows the `agy` version Antigravity runs,
+  and offers Update at the desk when Hotline's copy is behind; a teammate
+  started on an older copy says a newer one is available.
+- Registry archives: a zip entry that unpacks to more than it declares is
+  refused, and an archive of more than 100,000 entries is refused.
 
 ### Fixed
 

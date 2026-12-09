@@ -61,9 +61,10 @@ pub(super) struct Live {
     /// The desk tools' calls this session let Antigravity run without a
     /// card, and whether it still may (see [`super::antigravity::DeskApprovals`]).
     pub(super) desk_approvals: Mutex<super::antigravity::DeskApprovals>,
-    /// What the start found worth a warning on the tape, said once
-    /// ([`super::antigravity::environment_notice`]).
-    pub(super) start_notice: Mutex<Option<String>>,
+    /// What the start found worth a warning on the tape, each said once
+    /// ([`super::antigravity::environment_notice`], and a copy of Hotline's
+    /// that is behind, [`super::managed::behind`]).
+    pub(super) start_notices: Mutex<Vec<String>>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// `session/load` replays the whole history, and `session/resume` may

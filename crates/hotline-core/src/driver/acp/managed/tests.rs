@@ -468,3 +468,31 @@ async fn no_redirect_is_followed_and_only_200_is_an_answer() {
     assert_eq!(std::fs::read(file.path()).unwrap(), b"ok");
     assert_eq!(received.load(Ordering::Relaxed), 2);
 }
+
+/// A session started on a copy of Hotline's older than the version the last
+/// daily check found is told, in a few words; one on the newest, or on the
+/// person's own, is told nothing.
+#[test]
+fn a_session_on_a_copy_that_is_behind_is_told() {
+    let root = tempfile::tempdir().unwrap();
+    let copy = vendor_dir(root.path(), &AGY).join("1.5.27").join("agy");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, b"x").unwrap();
+    assert_eq!(behind_notice(root.path(), AGY.backend_id, &copy), None);
+    std::fs::write(vendor_dir(root.path(), &AGY).join(LATEST), "\"1.5.28\"").unwrap();
+    assert_eq!(
+        behind_notice(root.path(), AGY.backend_id, &copy).as_deref(),
+        Some("agy 1.5.28 is available")
+    );
+    assert_eq!(
+        behind_notice(
+            root.path(),
+            AGY.backend_id,
+            Path::new("/home/ada/.local/bin/agy")
+        ),
+        None
+    );
+    assert_eq!(behind_notice(root.path(), "claude-acp", &copy), None);
+    std::fs::write(vendor_dir(root.path(), &AGY).join(LATEST), "\"1.5.27\"").unwrap();
+    assert_eq!(behind_notice(root.path(), AGY.backend_id, &copy), None);
+}

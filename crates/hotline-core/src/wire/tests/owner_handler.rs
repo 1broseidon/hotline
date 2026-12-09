@@ -654,4 +654,41 @@ async fn setting_a_harness_up_is_the_desks_alone_through_the_real_handler() {
     )
     .await;
     assert_eq!(unknown["ok"], false, "{unknown}");
+
+    // Update on that copy once a newer one is published sets it up again,
+    // from the desk's seat alone: an owner's phone, which may otherwise
+    // update harnesses, is refused before anything is fetched.
+    let copy = managed::vendor_dir(root.path(), &AGY)
+        .join("1.5.27")
+        .join("agy");
+    std::fs::write(
+        managed::vendor_dir(root.path(), &AGY).join("latest.json"),
+        "\"1.5.28\"",
+    )
+    .unwrap();
+    let world = Arc::new(
+        crate::driver::acp::updates::Scripted::new()
+            .says(&format!("{} --version", copy.display()), Ok("1.5.27\n")),
+    );
+    desk.test_room().harness_world(world);
+    desk.test_room()
+        .harness_seed(vec![crate::driver::acp::updates::Harness {
+            program: Some(crate::driver::acp::updates::Program {
+                path: copy,
+                managed: true,
+            }),
+            ..crate::driver::acp::updates::harness_for_tests(id, None, None)
+        }])
+        .await;
+    let fetched = reach.asked().len();
+    let refused = remote_control_answer(
+        Seat::Owner,
+        &room,
+        &desk.log,
+        &desk.parts(),
+        json!({"id":402,"cmd":"harness.update","params":{"backendId":id}}),
+    )
+    .await;
+    assert_eq!(refused["error"], "Update at the desk", "{refused}");
+    assert_eq!(reach.asked().len(), fetched, "nothing fetched for a phone");
 }

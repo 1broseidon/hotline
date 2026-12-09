@@ -187,6 +187,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ToolCall(call) => {
             pen.flush().await;
+            desk_name_shared(live, Some(call.kind), Some(&call.title)).await;
             let searched = searched_web(live, &call.title, call.raw_input.as_ref());
             let line = ToolLine {
                 files: changed_files(call.kind, &call.locations, &call.content),
@@ -252,6 +253,7 @@ async fn translate_in(pen: &Pen<'_>, update: SessionUpdate) {
         }
         SessionUpdate::ToolCallUpdate(update) => {
             let call_id = update.tool_call_id.0.to_string();
+            desk_name_shared(live, update.fields.kind, update.fields.title.as_deref()).await;
             let terminal = Terminal::of(update.meta.as_ref());
             // Output a command in the background wrote is its run's, not the
             // call's, whose result came when it was sent there; it is taken
@@ -503,6 +505,12 @@ pub(super) async fn ask_permission(
         return;
     }
     let antigravity = live.backend_id == super::antigravity::ANTIGRAVITY;
+    desk_name_shared(
+        &live,
+        request.tool_call.fields.kind,
+        request.tool_call.fields.title.as_deref(),
+    )
+    .await;
     if antigravity
         && lock(&live.desk_approvals).may_answer()
         && let Some((allow, tool)) = desk_tool_allowed(&request)
@@ -618,6 +626,26 @@ fn desk_tool_allowed(
         .iter()
         .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
         .map(|option| (option.option_id.clone(), tool.to_string()))
+}
+
+/// A request or step of Antigravity's seen: when its title shows another
+/// server sharing the desk's `mcp_hotline_` prefix, approvals stop and the
+/// tape says so once ([`super::antigravity::DeskApprovals::sighted`]).
+async fn desk_name_shared(live: &Live, kind: Option<acp::ToolKind>, title: Option<&str>) {
+    if live.backend_id != super::antigravity::ANTIGRAVITY {
+        return;
+    }
+    let Some(title) = title else {
+        return;
+    };
+    let said = lock(&live.desk_approvals).sighted(kind, title);
+    if let Some(text) = said {
+        live.emit(Update::Notice {
+            level: NoticeLevel::Warn,
+            text,
+        })
+        .await;
+    }
 }
 
 /// A step ended: when it is a desk tool's that ran without a card and the

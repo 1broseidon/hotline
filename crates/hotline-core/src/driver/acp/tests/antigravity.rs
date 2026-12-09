@@ -1699,15 +1699,17 @@ async fn only_a_desk_tools_single_approval_is_given_without_a_card() {
     let deny = serde_json::json!({"optionId": "deny", "name": "Deny", "kind": "reject_once"});
     let always =
         serde_json::json!({"optionId": "always", "name": "Always", "kind": "allow_always"});
+    // The desk's own first: a server under the desk's prefix whose tool is
+    // not the desk's stops desk tools for the session on sight.
     let script = [
         ask(
-            "other",
-            "Run mcp_probe_echo_text",
+            "desk",
+            "Run mcp_hotline_post_to_chat",
             serde_json::json!([allow, deny]),
         ),
         ask(
-            "alike",
-            "Run mcp_hotline_x_echo",
+            "other",
+            "Run mcp_probe_echo_text",
             serde_json::json!([allow, deny]),
         ),
         ask(
@@ -1716,8 +1718,8 @@ async fn only_a_desk_tools_single_approval_is_given_without_a_card() {
             serde_json::json!([always, deny]),
         ),
         ask(
-            "desk",
-            "Run mcp_hotline_post_to_chat",
+            "alike",
+            "Run mcp_hotline_x_echo",
             serde_json::json!([allow, deny]),
         ),
     ]
@@ -1729,8 +1731,8 @@ async fn only_a_desk_tools_single_approval_is_given_without_a_card() {
         titles,
         [
             "Run mcp_probe_echo_text",
-            "Run mcp_hotline_x_echo",
-            "Run mcp_hotline_post_to_chat"
+            "Run mcp_hotline_post_to_chat",
+            "Run mcp_hotline_x_echo"
         ]
     );
     assert_eq!(
@@ -1884,56 +1886,87 @@ async fn a_command_titled_as_a_desk_tool_is_a_command_on_the_tape() {
 const AGY_COLLISION: &str =
     include_str!("../../../../tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl");
 
-/// [`AGY_COLLISION`], the desk's endpoint answering the desk call first when
-/// `desk_answers`, then one more ask to run a desk tool.
-fn collision(desk_answers: bool) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for line in AGY_COLLISION.lines() {
-        let parsed: Value = serde_json::from_str(line).unwrap();
-        let update = &parsed["params"]["update"];
-        if desk_answers
-            && update["toolCallId"] == "b2016a9f-624f-4be2-a97b-07bec1b45029"
-            && update["status"] == "completed"
-        {
-            lines.push(serde_json::json!({"desk": "post_to_chat"}).to_string());
-        }
-        lines.push(line.to_string());
-    }
-    lines.push(agy_ask(
-        "again",
+/// A step of `call` ending `status`, as agy 1.5.27 ends one.
+fn agy_ended(call: &str, status: &str) -> String {
+    serde_json::json!({
+        "method": "session/update",
+        "params": {"update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call,
+            "status": status,
+            "kind": "other",
+        }},
+    })
+    .to_string()
+}
+
+/// The desk's `post_to_chat` asked for as `call`, under `title`.
+fn post_asked(call: &str, title: &str) -> String {
+    agy_ask(
+        call,
         "other",
-        "Run mcp_hotline_post_to_chat",
-        serde_json::json!({"text": "again", "toolSummary": "Chat post"}),
-    ));
-    lines.join("\n")
+        title,
+        serde_json::json!({"text": call, "toolSummary": "Chat post"}),
+    )
+}
+
+/// The count of the one warning in `notices`.
+fn warned(notices: &[String]) -> usize {
+    notices
+        .iter()
+        .filter(|text| *text == super::super::antigravity::DESK_APPROVALS_STOPPED)
+        .count()
+}
+
+/// The titles of `cards`.
+fn titled(cards: &[(String, Vec<String>)]) -> Vec<&str> {
+    cards.iter().map(|(title, _)| title.as_str()).collect()
 }
 
 /// A desk tool let through without a card is confirmed by the desk's own
 /// endpoint answering it. When the step ends done and the desk answered
-/// nothing, as with a person's own `hotline` server in agy's config, the
-/// desk stops letting desk tools through for the session and says so once.
+/// nothing, the desk stops letting desk tools through for the session and
+/// says so once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after() {
     let antigravity = super::super::antigravity::ANTIGRAVITY;
-    let (cards, outcomes, notices) = asked_noting(antigravity, &collision(true), allow_once).await;
-    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
-    assert_eq!(
-        titles,
-        [
-            "Run mcp_hotline_post_post_to_chat",
-            "Run echo Run mcp_hotline_send"
-        ]
-    );
-    assert_eq!(outcomes, vec![selected("allow"); 4]);
-    assert!(
-        !notices.contains(&super::super::antigravity::DESK_APPROVALS_STOPPED.to_string()),
-        "{notices:?}"
-    );
+    let title = "Run mcp_hotline_post_to_chat";
+    let script = |desk_answers: bool| {
+        let mut lines = vec![post_asked("one", title)];
+        if desk_answers {
+            lines.push(serde_json::json!({"desk": "post_to_chat"}).to_string());
+        }
+        lines.push(agy_ended("one", "completed"));
+        lines.push(post_asked("again", title));
+        lines.join("\n")
+    };
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script(true), allow_once).await;
+    assert_eq!(titled(&cards), Vec::<&str>::new());
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 0, "{notices:?}");
 
-    let (cards, outcomes, notices) = asked_noting(antigravity, &collision(false), allow_once).await;
-    let titles: Vec<&str> = cards.iter().map(|(title, _)| title.as_str()).collect();
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script(false), allow_once).await;
+    assert_eq!(titled(&cards), [title]);
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 1, "{notices:?}");
+}
+
+/// Seeing another server share the desk's `mcp_hotline_` prefix stops the
+/// desk letting its tools through at once, before any count could be
+/// covered. Recorded: a person's own `hotline_post` server beside their
+/// `hotline` (`AGY_COLLISION`): the warning comes once, and the next ask for
+/// a desk tool is a card. And the desk's own server renamed
+/// (`mcp_hotline_<hex>_…`), its call approved on a card and answered by the
+/// desk, so the counts would have matched: the later ask under the desk's
+/// plain name is still a card.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_server_sharing_the_desks_name_stops_desk_tools_on_sight() {
+    let antigravity = super::super::antigravity::ANTIGRAVITY;
+    let mut lines: Vec<String> = AGY_COLLISION.lines().map(str::to_string).collect();
+    lines.push(post_asked("again", "Run mcp_hotline_post_to_chat"));
+    let (cards, outcomes, notices) = asked_noting(antigravity, &lines.join("\n"), allow_once).await;
     assert_eq!(
-        titles,
+        titled(&cards),
         [
             "Run mcp_hotline_post_post_to_chat",
             "Run echo Run mcp_hotline_send",
@@ -1941,9 +1974,19 @@ async fn a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card
         ]
     );
     assert_eq!(outcomes, vec![selected("allow"); 4]);
-    let stopped: Vec<&String> = notices
-        .iter()
-        .filter(|text| *text == super::super::antigravity::DESK_APPROVALS_STOPPED)
-        .collect();
-    assert_eq!(stopped.len(), 1, "{notices:?}");
+    assert_eq!(warned(&notices), 1, "{notices:?}");
+
+    let renamed = "Run mcp_hotline_93da21be_post_to_chat";
+    let script = [
+        post_asked("desk", renamed),
+        serde_json::json!({"desk": "post_to_chat"}).to_string(),
+        agy_ended("desk", "completed"),
+        post_asked("theirs", "Run mcp_hotline_post_to_chat"),
+        agy_ended("theirs", "completed"),
+    ]
+    .join("\n");
+    let (cards, outcomes, notices) = asked_noting(antigravity, &script, allow_once).await;
+    assert_eq!(titled(&cards), [renamed, "Run mcp_hotline_post_to_chat"]);
+    assert_eq!(outcomes, vec![selected("allow"); 2]);
+    assert_eq!(warned(&notices), 1, "{notices:?}");
 }

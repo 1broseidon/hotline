@@ -487,7 +487,11 @@ at once, and `harness.setup_status {backendId}` follows it through `missing`,
 three-to-five-word `error`); `own` means the person's own `agy` is in use,
 and `unavailable` that Google publishes nothing Hotline installs here. Both
 commands are the desk's alone: an owner's phone and a companion are refused.
-Setting it up again installs the newer version beside the old one; sessions
+Once the daily check sees a newer version, the Updates row offers Update,
+which runs the same set-up from the desk's seat alone ("Update at the desk"
+anywhere else), and a session started on the older copy says "agy 1.5.28 is
+available" once. Setting it up again installs the newer version beside the
+old one; sessions
 started after use it, and the old copy goes once nothing runs on it. The
 rules it is held to are in `docs/security.md` (Hotline's own copy of an
 agent's CLI).

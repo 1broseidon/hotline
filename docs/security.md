@@ -2076,8 +2076,8 @@ extend; when a change adds a boundary, it adds a row.
 
 | Must hold | Proof | Needs |
 | --- | --- | --- |
-| Antigravity on `agy acp` asks before each call of a client's MCP tool; the desk answers only a request of the desk's kind (`other`, never `execute` or a call carrying `CommandLine`) titled `Run mcp_hotline_<tool>` for one of its own tools, whose input fits that tool's own schema (plus agy's `toolSummary`), and only with the server's single approval. `agy acp` honours no `trust` or `alwaysAllow` on a server the client declares (probed on 1.5.27, as fields and as `_meta`), so the title is all it gives; the name is the person's own if their agy config also has a server named `hotline`, so each call let through must be answered by the desk's own endpoint by the time its step ends done, and the first that was not stops it for the session with one warning on the tape, every later request a card. A command titled like a desk tool, another server's tool, a server named like the desk's, a request offering only a standing approval, and every other agent's request are cards; a step is the desk's kind on the tape only by the same test | `driver/acp/tests/antigravity.rs` `agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card`, `only_a_desk_tools_single_approval_is_given_without_a_card`, `a_command_titled_as_a_desk_tool_is_a_card`, `a_command_titled_as_a_desk_tool_is_a_command_on_the_tape`, `a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after` (recorded: `tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl`); `driver/acp/antigravity.rs` `agys_call_of_a_desk_tool_needs_its_kind_title_and_input`, `a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops` | — |
-| A tool source a person adds or a teammate is granted can never take the desk's own server name: `hotline`, or one starting `hotline_` once lowercased with `-` and spaces as `_`, is refused when saved ("Name reserved for Hotline"), never declared to an agent and never connected by Hotline Agent, for every agent | `wire/tests/settings.rs` `a_tool_source_named_like_hotlines_own_server_is_refused`; `hotline-room/src/mcp_servers.rs` `hotlines_name_and_prefix_are_reserved` | — |
+| Antigravity on `agy acp` asks before each call of a client's MCP tool; the desk answers only a request of the desk's kind (`other`, never `execute` or a call carrying `CommandLine`) titled `Run mcp_hotline_<tool>` for one of its own tools, whose input fits that tool's own schema (plus agy's `toolSummary`), and only with the server's single approval. `agy acp` honours no `trust` or `alwaysAllow` on a server the client declares (probed on 1.5.27, as fields and as `_meta`), so the title is all it gives; the name is the person's own if their agy config also has a server named `hotline`, so each call let through must be answered by the desk's own endpoint by the time its step ends done, and the first that was not stops it for the session with one warning on the tape, every later request a card. It stops the same way, at once, on sight of any request or step of kind `other` titled `Run mcp_hotline_<rest>` whose `<rest>` is no desk tool: the desk's server renamed `hotline_<hex>` beside a person's own `hotline`, or a server of theirs named `hotline_post`, so no card-approved call to the renamed desk can cover a later one, and a call to the other server that ends failed cannot slip past the count. Accepted: until either sign shows, one call per session can still reach the person's own server under the desk's name. A command titled like a desk tool, another server's tool, a server named like the desk's, a request offering only a standing approval, and every other agent's request are cards; a step is the desk's kind on the tape only by the same test | `driver/acp/tests/antigravity.rs` `agys_ask_to_run_a_desk_tool_is_allowed_without_a_card_and_every_other_ask_is_a_card`, `only_a_desk_tools_single_approval_is_given_without_a_card`, `a_command_titled_as_a_desk_tool_is_a_card`, `a_command_titled_as_a_desk_tool_is_a_command_on_the_tape`, `a_desk_tool_let_through_is_confirmed_by_the_desk_or_every_ask_is_a_card_after`, `another_server_sharing_the_desks_name_stops_desk_tools_on_sight` (recorded: `tests/fixtures/acp/antigravity-agy-1.5.27-collision.jsonl`); `driver/acp/antigravity.rs` `agys_call_of_a_desk_tool_needs_its_kind_title_and_input`, `a_desk_approval_is_confirmed_by_the_desks_own_call_or_stops`, `another_server_under_the_desks_prefix_stops_approvals_on_sight` | — |
+| A tool source a person adds or a teammate is granted can never take the desk's own server name: `hotline`, or one starting `hotline_` once lowercased with every character but `a`-`z` and `0`-`9` as `_`, is refused when saved ("Name reserved for Hotline"), never declared to an agent and never connected by Hotline Agent, for every agent | `wire/tests/settings.rs` `a_tool_source_named_like_hotlines_own_server_is_refused`; `hotline-room/src/mcp_servers.rs` `hotlines_name_and_prefix_are_reserved` | — |
 | A session on the person's own `agy` started with any of `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_PROXY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_CA_CERT`, `AGY_PROXY_STRICT_SSL`, `AGY_CLI_DISABLE_SAFETY_FILTERING`, `AGY_CLI_ALLOW_AUTO_AGENT_MODE_WITHOUT_SANDBOX` set (inherited or given the teammate) writes one notice naming them, never their values, once as it starts; nothing is stripped | `driver/acp/antigravity.rs` `a_session_on_agy_names_the_variables_that_move_its_work` | — |
 | Hotline's own copy of an agent's CLI is fetched only when the owner asks at the desk, from the vendor's manifest address written into Hotline and the one exact archive address it may name, with no redirect, at or above the floor and the installed copy, its SHA-512 checked before unpacking, unpacked by the registry's rules within a cap, its signature verified on macOS before it is ever run, its `--version` the manifest's, then renamed into place under its version; sessions prefer the person's own `agy`, run the copy with its self-update off, and an older copy goes only when nothing runs on it | `driver/acp/managed/tests.rs` (all ten); `driver/acp/install.rs` `an_archive_that_unpacks_past_its_cap_is_refused`; `driver/acp/registry.rs` `antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server`; `wire/tests/owner_handler.rs` `setting_a_harness_up_is_the_desks_alone_through_the_real_handler` | — |
 | A program is looked up only in absolute PATH entries, for every agent: an empty or relative entry never finds one in the folder the desk runs from | `driver/acp/registry.rs` `a_relative_path_entry_finds_nothing` | — |
@@ -3308,7 +3308,9 @@ directory, granted to it as one more read-only extra folder.
   `an_entry_that_climbs_out_of_its_folder_is_refused`,
   `a_set_id_or_world_writable_mode_is_refused`,
   `a_device_entry_is_refused`, `a_redirect_off_https_is_refused`,
-  `an_archive_that_unpacks_past_its_cap_is_refused` and
+  `an_archive_that_unpacks_past_its_cap_is_refused`,
+  `a_zip_entry_larger_than_it_says_is_stopped_at_its_word`,
+  `an_archive_of_too_many_entries_is_refused` and
   `an_oversized_download_installs_nothing`, each installing nothing and
   leaving no scratch, and still installs
   `a_tarball_is_unpacked_into_place_and_its_command_made_runnable`,
@@ -3331,7 +3333,9 @@ directory, granted to it as one more read-only extra folder.
   into a folder Hotline owns and starts the installed program directly, not
   `npx --prefix`. The download is capped at 2 GiB and what it unpacks to at
   8 GiB: a tar entry's size is counted before it is written and a sparse
-  entry is refused; a zip's sizes are those its directory declares. The registry's arguments and environment are passed as
+  entry is refused; a zip's declared sizes are counted first, then each
+  entry is written by itself and refused one byte past its declared size.
+  An archive of more than 100,000 entries is refused. The registry's arguments and environment are passed as
   published to every agent other than the two hand-pinned adapters. The
   registry's index is not signed: it is trusted as the https host serves
   it, so whoever controls that host chooses which exact versions and
@@ -3351,12 +3355,16 @@ fetched only when the owner asks; from a vendor-owned address written into Hotli
   Hotline installed, else on the registry's packaged server
   (`driver::acp::registry::agy`). Once a copy exists, the catalogue's daily
   refresh also reads the vendor's manifest, and nothing else, so the
-  Updates screen can show a newer version; the owner sets it up again to
-  get it. Never at start, never from a phone.
+  Updates screen can show a newer version, and a session started on a copy
+  that is behind says so once on its tape ("agy 1.5.28 is available").
+  The owner gets it with Update on the Updates screen, which runs the same
+  set-up, or `harness.setup` again. Never at start, never from a phone.
 - **Grant source:** the owner, through `harness.setup` on the desk's own
   seat. An owner's phone and a companion are refused `harness.setup` and
-  `harness.setup_status` before anything is fetched ("Set up at the desk").
-  No teammate tool reaches it.
+  `harness.setup_status` before anything is fetched ("Set up at the desk"),
+  and an Update that would set a copy up again is refused to any seat but
+  the desk's ("Update at the desk"), though an owner's phone may otherwise
+  update harnesses. No teammate tool reaches it.
 - **Enforcement:** outside the model, in `driver::acp::managed`, in this
   order.
   - The manifest comes from the one address written into Hotline for this
@@ -3395,6 +3403,15 @@ fetched only when the owner asks; from a vendor-owned address written into Hotli
     `<data>/managed-agents/agy/<version>`. Sessions started after use it,
     always with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. A session holds the copy
     it runs on; an older copy is removed once nothing runs on it.
+  - The signature is not checked again at each session's start: it took
+    about 380 ms on 1.5.27, against a start that should not wait on it. The
+    copy lives in Hotline's own data folder, which only the person can write.
+  - The requirement does not add `and notarized`. A fresh download passed
+    it, also with codesign's own network denied, but `agy` is a bare
+    Mach-O that carries no stapled ticket, so the check rests on Apple's
+    online lookup or a ticket the machine already cached for that build
+    (the person's own 1.5.27 had already run, with the same code hash), and
+    it could not be shown to pass offline for a build never seen.
 - **Tests:** `driver/acp/managed/tests.rs`
   `the_archive_address_is_the_one_shape_google_publishes_and_nothing_near_it`,
   `a_manifest_is_read_strictly`, `the_signature_requirement_is_built_exactly`,
@@ -3404,13 +3421,17 @@ fetched only when the owner asks; from a vendor-owned address written into Hotli
   `an_older_version_than_the_floor_or_the_installed_copy_is_refused`,
   `a_manifest_naming_another_address_downloads_nothing`,
   `an_older_copy_goes_only_when_nothing_runs_on_it`,
-  `no_redirect_is_followed_and_only_200_is_an_answer`;
+  `no_redirect_is_followed_and_only_200_is_an_answer`,
+  `a_session_on_a_copy_that_is_behind_is_told`;
+  `driver/acp/updates/tests.rs`
+  `update_sets_hotlines_own_copy_up_again_from_the_desk_alone`;
   `driver/acp/install.rs` `an_archive_that_unpacks_past_its_cap_is_refused`;
   `driver/acp/registry.rs`
   `antigravity_runs_on_the_persons_agy_then_hotlines_copy_then_the_packaged_server`;
   `driver/acp/updates/tests.rs` `antigravity_on_agy_shows_that_agys_version`;
   `wire/tests/owner_handler.rs`
-  `setting_a_harness_up_is_the_desks_alone_through_the_real_handler`.
+  `setting_a_harness_up_is_the_desks_alone_through_the_real_handler` (an
+  owner's phone refused Update on a copy that is behind).
 - **Revocability:** a copy is a folder under `managed-agents`; deleting it
   costs the next set-up's download. The person installing their own `agy`
   1.5.26 or newer takes over at the next start, and Hotline's copy is then

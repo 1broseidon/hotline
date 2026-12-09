@@ -5118,7 +5118,7 @@
 	}
 	/* The Agent row first, its plan straight under it. */
 	.menu-foot > .menu-row + .plan-foot {
-		margin-top: 4px;
+		margin-top: 8px;
 	}
 
 	/* ------------------------------------------------------------- the pages
@@ -5483,85 +5483,100 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	/* The plan at the menu's foot (PlanGauge), one layout for every agent:
-	 * the short windows two to a row, a lone last one the row's width, then
-	 * each long window on a row of its own with when it resets. */
+	/* ---------------------------------------------------- plan dials (begin)
+	 * The plan at the menu's foot (PlanGauge, owner's pick 2026-12-09): a row
+	 * per pool, a dial drawn as the band's gauge was (the week outside, the
+	 * 5 hours inside, a faint track, an arc in the explaining ink from twelve
+	 * o'clock, amber near a limit), its shares as words beside it and when it
+	 * resets under them. Only an arc moves, easing to a new reading; every
+	 * line is always there, so a row keeps its height. */
 	.plan-foot {
 		display: grid;
-		gap: 10px;
-	}
-	.plan-meters {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px 16px;
+		gap: 12px;
 		padding: 0 8px;
 	}
-	.plan-meter[data-span="full"] {
-		grid-column: 1 / -1;
-	}
-	.plan-meter {
-		display: grid;
-		gap: 6px;
-		min-width: 0;
-		padding: 4px 0;
-		text-align: left;
-	}
-	.plan-meter-line {
+	.plan-pool {
 		display: flex;
 		min-width: 0;
-		align-items: baseline;
-		gap: 8px;
-		font-size: var(--text-sm);
-		line-height: var(--text-sm--line-height);
-		color: var(--ink-3);
+		min-height: 36px;
+		align-items: center;
+		gap: 12px;
 	}
-	.plan-meter-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		transition: color var(--dur-press) var(--ease-out);
-	}
-	/* When a long window resets, quieter than its name and straight after it;
-	 * cut before the name or the share is. */
-	.plan-meter-reset {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-xs);
-		flex-shrink: 2;
-	}
-	.plan-meter-share {
+	.plan-dial {
 		flex: none;
-		margin-left: auto;
-		font-family: var(--font-mono);
-		/* The figure shares its name's line: the same 12px, in the instrument face. */
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
+	}
+	.plan-dial-track,
+	.plan-dial-arc {
+		fill: none;
+		stroke-width: 3;
+	}
+	.plan-dial-track {
+		stroke: var(--line-strong);
+	}
+	.plan-dial-arc {
+		stroke: var(--ink-2);
+		stroke-linecap: round;
+		transition: stroke-dasharray 400ms var(--ease-out);
+	}
+	.plan-dial [data-state] > .plan-dial-arc {
+		stroke: var(--warn);
+	}
+	.plan-pool-words {
+		display: grid;
+		min-width: 0;
+		gap: 1px;
+	}
+	.plan-pool-name {
+		overflow: hidden;
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		color: var(--ink-2);
 	}
-	.plan-meter[data-near="true"] .plan-meter-name,
-	.plan-meter[data-near="true"] .plan-meter-share {
+	.plan-pool-figures {
+		display: flex;
+		gap: 14px;
+		font-size: var(--text-sm);
+		line-height: var(--text-sm--line-height);
+	}
+	.plan-pool-figure {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		white-space: nowrap;
+	}
+	.plan-pool-period {
+		color: var(--ink-3);
+	}
+	.plan-pool-share {
+		font-family: var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink);
+	}
+	.plan-pool-figure[data-state] :is(.plan-pool-period, .plan-pool-share) {
 		color: var(--warn-ink);
 	}
-	.plan-meter[data-near="true"] .plan-bar-fill {
-		background: var(--warn);
+	.plan-pool-figure[data-state="reached"] .plan-pool-share {
+		font-family: inherit;
+		font-weight: 600;
 	}
-	.plan-bar-track {
-		position: relative;
-		height: 4px;
-		min-width: 0;
+	.plan-pool-mark {
+		width: 11px;
+		height: 11px;
+		flex: none;
+		color: var(--warn-ink);
+	}
+	.plan-pool-told {
 		overflow: hidden;
-		border-radius: 2px;
-		background: var(--fill-active);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink-3);
 	}
-	.plan-bar-fill {
-		position: absolute;
-		inset: 0 auto 0 0;
-		border-radius: 2px;
-		background: var(--accent);
-	}
+	/* ------------------------------------------------------ plan dials (end) */
 	/* The count key at the band's right, in the pill's shape: the running
 	 * threads, the menu's mark, and an amber mark on its corner while a
 	 * thread waits on the person. */

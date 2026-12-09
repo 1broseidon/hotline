@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { elapsedShare, gaugeLabel, gaugeWindows, meterWindows, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, resetText, rolledOver, runsOutAt, runwayText, shortName, shownWindows, windowName, windowNote, windowUse } from "../src/plan";
+import { elapsedShare, gaugeLabel, gaugeWindows, planPools, nameColumn, nearLimit, paceTick, planAccount, planAsOf, resetShort, resetText, rolledOver, runsOutAt, runwayText, shortName, shownWindows, windowName, windowNote, windowUse } from "../src/plan";
 import type { PlanWindow } from "../src/generated/contract";
 
 describe("a plan's limits", () => {
@@ -16,10 +16,10 @@ describe("a plan's limits", () => {
 		const week: PlanWindow = { kind: "seven_day", usedPercent: 39, status: "allowed", windowMinutes: 10_080 };
 		const opus: PlanWindow = { kind: "seven_day_opus", usedPercent: 85, status: "allowed", windowMinutes: 10_080 };
 		const month: PlanWindow = { kind: "monthly", usedPercent: 12, status: "allowed", windowMinutes: 43_200 };
-		// The long rows' lead, else the short rows' when the login has no longer window.
+		// The first dial's outer ring, else its only one when the login has no longer window.
 		const main = (windows: PlanWindow[]) => {
-			const { short, long } = meterWindows({ at: 1, windows });
-			return (long[0] ?? short[0])?.kind;
+			const first = planPools({ at: 1, windows })[0];
+			return (first?.long ?? first?.short)?.kind;
 		};
 		expect(main([five, opus, week])).toBe("seven_day");
 		expect(main([month, five])).toBe("monthly");

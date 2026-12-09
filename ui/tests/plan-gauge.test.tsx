@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Root } from "react-dom/client";
 import type { PlanUsage, PlanWindow } from "../src/generated/contract";
+import { resetText } from "../src/plan";
 import { installDom } from "./dom";
 
 let act: typeof import("react").act;
@@ -40,190 +41,142 @@ async function gauge(reading: PlanUsage | undefined, onOpen?: () => void) {
 	await act(async () => {
 		root.render(<PlanGauge plan={reading} onOpen={onOpen} />);
 	});
-	return [...container.querySelectorAll<HTMLElement>(".plan-foot .plan-meter")];
+	return [...container.querySelectorAll<HTMLElement>(".plan-foot .plan-pool")];
 }
 
-/** What each meter says: its name, its share, how full its bar is, and whether it is amber. */
-const said = (meters: HTMLElement[]) =>
-	meters.map((meter) => [
-		meter.querySelector(".plan-meter-name")?.textContent,
-		meter.querySelector(".plan-meter-share")?.textContent,
-		meter.querySelector<HTMLElement>(".plan-bar-fill")?.style.width,
-		meter.dataset["near"] === "true",
-	]);
+/** What each pool's row says: its name (or null), its figures, its line under them, and its dial's rings (outer first) with how much each is used and its state. */
+const said = () =>
+	[...container.querySelectorAll<HTMLElement>(".plan-foot .plan-pool")].map((row) => ({
+		name: row.querySelector(".plan-pool-name")?.textContent ?? null,
+		figures: [...row.querySelectorAll<HTMLElement>(".plan-pool-figure")].map((one) => `${one.dataset["state"] === undefined ? "" : `${one.dataset["state"]} `}${one.textContent}`),
+		told: row.querySelector(".plan-pool-told")?.textContent,
+		rings: [...row.querySelectorAll<SVGGElement>(".plan-dial g")].map(
+			(ring) => `${ring.dataset["ring"]} ${ring.querySelector<SVGElement>(".plan-dial-arc")?.dataset["used"]}${ring.dataset["state"] === undefined ? "" : ` ${ring.dataset["state"]}`}`,
+		),
+	}));
+const week = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "seven_day", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 3 * 24 * hour, ...extra });
+const five = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "five_hour", usedPercent: 12, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour, ...extra });
+const fable: PlanWindow = { kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 21, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour };
+/** "Resets" and when, as the row says it. */
+const resets = (at: number) => `Resets ${resetText(at).replace(/^resets /, "")}`;
 
-test("the meters are there only while the login has a plan reading", async () => {
+test("the dials are there only while the login has a plan reading, and ask for a fresh one once drawn", async () => {
 	expect(await gauge(undefined)).toEqual([]);
 	expect(container.querySelector(".plan-foot")).toBeNull();
-	expect((await gauge(plan(9, 39))).length).toBe(2);
-});
-
-/** The rows as laid out: each group's meters by name, with how wide each is. */
-const rows = () =>
-	[...container.querySelectorAll<HTMLElement>(".plan-foot .plan-meters")].map((group) => [
-		group.dataset["rows"],
-		[...group.querySelectorAll<HTMLElement>(".plan-meter")].map((meter) => `${meter.querySelector(".plan-meter-name")?.textContent} ${meter.dataset["span"]}`),
-	]);
-const resets = () => [...container.querySelectorAll<HTMLElement>(".plan-meter")].map((meter) => meter.querySelector(".plan-meter-reset")?.textContent ?? null);
-const week = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 3 * 24 * hour, ...extra });
-const five = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "five_hour", usedPercent: 4, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour, ...extra });
-
-test("one week alone is one full-width row with when it resets, and nothing is pressed", async () => {
 	let read = 0;
-	const meters = await gauge({ at: 1, plan: "Pro", windows: [week()] }, () => read++);
-	expect(rows()).toEqual([["long", ["Week full"]]]);
-	expect(said(meters)).toEqual([["Week", "22%", "22%", false]]);
-	expect(resets()[0]).toMatch(/^resets \w+ \d/);
-	expect(meters[0]!.getAttribute("aria-label")).toMatch(/^Week: 22%, resets /);
-	// Nothing to open: no card, no head naming the agent, no runway, no shared line.
-	expect(container.querySelector(".model-head, .plan-runway, .plan-tick, .plan-told, .plan-foot button")).toBeNull();
+	expect((await gauge(plan(9, 39), () => read++)).length).toBe(1);
 	expect(read).toBe(1);
+	// Nothing to open: no key, no card, no bars.
+	expect(container.querySelector(".plan-foot button, .plan-card, .plan-meter, .plan-bar-track")).toBeNull();
 });
 
-test("the 5-hour window is always there, at any share, full width on top, with the week under it", async () => {
-	await gauge(plan(0, 39));
-	expect(rows()).toEqual([
-		["short", ["5h full"]],
-		["long", ["Week full"]],
+test("Claude Code: its own pool's dial, week outside and 5h inside, then Fable's week as a named dial of one ring", async () => {
+	const own = week();
+	await gauge({ at: 1, plan: "Max", windows: [five(), own, fable, { kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080 }] });
+	// A window the plan does not name, far from its limit, has no dial.
+	expect(said()).toEqual([
+		{ name: null, figures: ["5h12%", "Week38%"], told: resets(own.resetsAt!), rings: ["Week 38", "5h 12"] },
+		{ name: "Fable", figures: ["Week21%"], told: resets(fable.resetsAt!), rings: ["Week 21"] },
 	]);
-	// Only a long window's row says when it resets.
-	expect(resets()[0]).toBeNull();
-	expect(resets()[1]).not.toBeNull();
+	const [mine] = await gauge({ at: 1, plan: "Max", windows: [five(), own, fable] });
+	expect(mine!.getAttribute("role")).toBe("img");
+	expect(mine!.getAttribute("aria-label")).toBe(`5h 12%, Week 38%, ${resets(own.resetsAt!).toLowerCase()}`);
 });
 
-test("Claude Code: 5h on top, then the week and Fable's week each on a row of their own with their own reset", async () => {
-	const sonnet: PlanWindow = { kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 6 * 24 * hour };
-	await gauge({
-		at: 1,
-		plan: "Max",
-		windows: [five({ usedPercent: 12 }), week(), { kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 8 * 24 * hour }, sonnet],
-	});
-	// A window the plan does not name, far from its limit, has no meter.
-	expect(rows()).toEqual([
-		["short", ["5h full"]],
-		["long", ["Week full", "Week · Fable full"]],
-	]);
-	const [, mine, fable] = resets();
-	expect(mine).toMatch(/^resets \w+ \d/);
-	expect(fable).toMatch(/^resets \w+ \d+$/);
-	expect(mine).not.toBe(fable);
+test("Codex: one dial, two rings, and no pool name", async () => {
+	const own = week({ usedPercent: 44 });
+	await gauge({ at: 1, plan: "Pro", windows: [five({ usedPercent: 7 }), own] });
+	expect(said()).toEqual([{ name: null, figures: ["5h7%", "Week44%"], told: resets(own.resetsAt!), rings: ["Week 44", "5h 7"] }]);
 });
 
-test("Antigravity: two pools' 5-hour windows side by side, then each pool's week on its own row, the main pool first", async () => {
-	await gauge({
-		at: 1,
-		plan: "Google AI Ultra",
-		windows: [
-			five({ usedPercent: 0 }),
-			week({ usedPercent: 14 }),
-			{ kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour },
-			{ kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 },
-		],
-	});
-	expect(rows()).toEqual([
-		["short", ["5h half", "Claude/GPT 5h half"]],
-		["long", ["Week full", "Claude/GPT week full"]],
-	]);
-});
-
-test("a pool's main windows are named by the pool when the reading names it", async () => {
-	await gauge({
-		at: 1,
-		windows: [five({ label: "Gemini 5h" }), week({ label: "Gemini week" }), { kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 }],
-	});
-	expect(rows()).toEqual([
-		["short", ["Gemini 5h half", "Claude/GPT 5h half"]],
-		["long", ["Gemini week full"]],
-	]);
-});
-
-test("Antigravity as the desk reads agy usage: Gemini 5h beside Claude/GPT 5h, then each pool's week", async () => {
+test("Antigravity as the desk reads agy usage: a dial per pool, each named, the main pool first", async () => {
 	// The windows in the order and shape agy_usage.rs gives two groups: the main pool's kinds stay the plan's, named by the pool.
-	const meters = await gauge({
+	const gemini = week({ label: "Gemini week", usedPercent: 14 });
+	const other: PlanWindow = { kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour + hour };
+	await gauge({
 		at: 1,
-		windows: [
-			{ kind: "five_hour", label: "Gemini 5h", usedPercent: 100, status: "limited", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
-			{ kind: "seven_day", label: "Gemini week", usedPercent: 56.7, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour },
-			{ kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 6 * 24 * hour },
-			{ kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 },
-		],
+		windows: [five({ label: "Gemini 5h", usedPercent: 18 }), gemini, other, { kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 }],
 	});
-	expect(rows()).toEqual([
-		["short", ["Gemini 5h half", "Claude/GPT 5h half"]],
-		["long", ["Gemini week full", "Claude/GPT week full"]],
-	]);
-	expect(said(meters).map(([name, share, , near]) => [name, share, near])).toEqual([
-		["Gemini 5h", "100%", true],
-		["Claude/GPT 5h", "0%", false],
-		["Gemini week", "57%", false],
-		["Claude/GPT week", "0%", false],
-	]);
-	expect(meters[0]!.getAttribute("aria-label")).toMatch(/^Gemini 5h: /);
-});
-
-test("three short windows wrap in pairs and the lone third runs the row's width: never a half-width meter alone", async () => {
-	const short = (name: string): PlanWindow => ({ kind: `five_hour_${name.toLowerCase()}`, label: `${name} 5h`, usedPercent: 1, status: "allowed", windowMinutes: 300 });
-	await gauge({ at: 1, windows: [five(), short("Claude"), short("GPT"), week()] });
-	expect(rows()).toEqual([
-		["short", ["5h half", "Claude 5h half", "GPT 5h full"]],
-		["long", ["Week full"]],
+	expect(said()).toEqual([
+		{ name: "Gemini", figures: ["5h18%", "Week14%"], told: resets(gemini.resetsAt!), rings: ["Week 14", "5h 18"] },
+		{ name: "Claude/GPT", figures: ["5h0%", "Week0%"], told: resets(other.resetsAt!), rings: ["Week 0", "5h 0"] },
 	]);
 });
 
-test("a meter turns amber at 80% used, warned or refused, and a refused one is full", async () => {
-	const week = Date.now() + 6 * 24 * hour;
-	const meters = await gauge({
-		at: 1,
-		plan: "Max",
-		windows: [
-			{ kind: "seven_day", usedPercent: 61, status: "allowed", windowMinutes: 10_080, resetsAt: week },
-			{ kind: "seven_day_fable", label: "Weekly · Fable", status: "limited", windowMinutes: 10_080, resetsAt: week },
-			{ kind: "overage", usedPercent: 92, status: "warning", resetsAt: week },
-		],
-	});
-	expect(said(meters)).toEqual([
-		["Week", "61%", "61%", false],
-		["Week · Fable", "100%", "100%", true],
-		["Extra", "92%", "92%", true],
-	]);
+test("a week alone is one dial of one ring; a month alone is the same, its outer ring the month", async () => {
+	const own = week({ usedPercent: 44 });
+	await gauge({ at: 1, plan: "Plus", windows: [own] });
+	expect(said()).toEqual([{ name: null, figures: ["Week44%"], told: resets(own.resetsAt!), rings: ["Week 44"] }]);
+	const month: PlanWindow = { kind: "monthly", usedPercent: 12, status: "allowed", windowMinutes: 43_200, resetsAt: Date.now() + 20 * 24 * hour };
+	await gauge({ at: 1, windows: [month] });
+	expect(said()).toEqual([{ name: null, figures: ["Month12%"], told: resets(month.resetsAt!), rings: ["Month 12"] }]);
+	// With a 5-hour window the month is its outer ring.
+	await gauge({ at: 1, windows: [month, five({ usedPercent: 3 })] });
+	expect(said()[0]!.rings).toEqual(["Month 12", "5h 3"]);
 });
 
-test("a fresh reading keeps the rows where they were: a 5-hour window rising past half adds no meter", async () => {
-	await gauge(plan(9, 39));
-	const before = rows();
+test("the 5-hour window is always there at any share, and a fresh reading never moves a row", async () => {
+	await gauge(plan(0, 39));
+	expect(said()[0]!.figures).toEqual(["5h0%", "Week39%"]);
+	const before = container.querySelector(".plan-pool")!.outerHTML.replace(/data-used="\d+"|stroke-dasharray="[^"]+"|\d+%|opacity="0"/g, "").replace(/\s+/g, " ");
 	await gauge(plan(62, 40));
-	expect(rows()).toEqual(before);
+	expect(said()[0]!.figures).toEqual(["5h62%", "Week40%"]);
+	// Only the figures and the arcs change: the same lines, the same rings, the same structure.
+	expect(container.querySelector(".plan-pool")!.outerHTML.replace(/data-used="\d+"|stroke-dasharray="[^"]+"|\d+%|opacity="0"/g, "").replace(/\s+/g, " ")).toBe(before);
 });
 
-test("a window whose reset has passed since it was read keeps its meter with no figure and is not amber", async () => {
+test("near its limit a window's arc is amber and it carries a triangle: not colour alone", async () => {
+	const own = week({ usedPercent: 86, status: "warning" });
+	await gauge({ at: 1, plan: "Max", windows: [five({ usedPercent: 31 }), own] });
+	expect(said()).toEqual([{ name: null, figures: ["5h31%", "near Week86%"], told: resets(own.resetsAt!), rings: ["Week 86 near", "5h 31"] }]);
+	expect(container.querySelector('.plan-pool-figure[data-state="near"] [data-mark="near"]')).not.toBeNull();
+	// Past 80% used is near even when the reading says allowed.
+	await gauge({ at: 1, windows: [week({ usedPercent: 81 })] });
+	expect(said()[0]!.figures).toEqual(["near Week81%"]);
+});
+
+test("reached: a barred circle and full, the arc whole and amber, and the line under says when it is back", async () => {
+	const stuck = five({ usedPercent: 100, status: "limited", resetsAt: Date.now() + 100 * 60_000 });
+	const [row] = await gauge({ at: 1, plan: "Max", windows: [stuck, week({ usedPercent: 52 })] });
+	const back = resetText(stuck.resetsAt!).replace(/^resets /, "");
+	expect(said()).toEqual([{ name: null, figures: ["reached 5hfull", "Week52%"], told: `5h back ${back}`, rings: ["Week 52", "5h 100 reached"] }]);
+	expect(container.querySelector('.plan-pool-figure[data-state="reached"] [data-mark="reached"]')).not.toBeNull();
+	expect(row!.getAttribute("aria-label")).toBe(`5h limit reached, Week 52%, 5h back ${back}`);
+});
+
+test("a window whose reset has passed since it was read keeps its ring with no figure and is not amber", async () => {
 	const reading = plan(9, 100);
 	reading.windows[1] = { ...reading.windows[1]!, status: "limited", resetsAt: Date.now() - hour };
-	const meters = await gauge(reading);
-	expect(said(meters)).toEqual([
-		["5h", "9%", "9%", false],
-		["Week", "–", "0%", false],
-	]);
-	expect(meters[1]!.getAttribute("aria-label")).toBe("Week: reset");
-	// Its reset is behind it: its row waits for the next reading to say the next.
-	expect(resets()[1]).toBeNull();
+	await gauge(reading);
+	expect(said()[0]!.figures).toEqual(["5h9%", "Week–"]);
+	expect(said()[0]!.rings).toEqual(["Week 0", "5h 9"]);
+	// Its reset is behind it: the line says the 5 hours' until the next reading.
+	expect(said()[0]!.told).toMatch(/^Resets /);
 });
 
-test("the meters draw again when a window's reset passes", async () => {
+test("the dials draw again when a window's reset passes", async () => {
 	vi.useFakeTimers();
 	const reading = plan(9, 60);
 	reading.windows[1] = { ...reading.windows[1]!, resetsAt: Date.now() + 50 };
-	const meters = await gauge(reading);
-	expect(said(meters)[1]![1]).toBe("60%");
+	await gauge(reading);
+	expect(said()[0]!.figures[1]).toBe("Week60%");
 	await act(async () => {
 		vi.advanceTimersByTime(1_200);
 	});
-	expect(said([...container.querySelectorAll<HTMLElement>(".plan-meter")])[1]![1]).toBe("–");
+	expect(said()[0]!.figures[1]).toBe("Week–");
 });
 
-test("a meter's name is whole on one line, two meters to a row, and a full one runs the row", () => {
+test("the dial is the band gauge's drawing and only an arc moves: every line keeps its height", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
-	expect(rule(".plan-meters")).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
-	expect(rule(".plan-meter-name")).toMatch(/white-space:\s*nowrap/);
-	expect(rule('.plan-meter\\[data-span="full"\\]')).toMatch(/grid-column:\s*1 \/ -1/);
+	// Every block the selector heads, alone or as the last of a list.
+	const rule = (selector: string) => [...css.matchAll(new RegExp(`\n\t${selector.replace(/\./g, "\\.")} {([^}]*)}`, "g"))].map((found) => found[1]).join("\n");
+	expect(rule(".plan-dial-arc")).toMatch(/stroke-linecap:\s*round/);
+	expect(rule(".plan-dial-arc")).toMatch(/transition:\s*stroke-dasharray/);
+	expect(rule(".plan-pool")).toMatch(/min-height:\s*36px/);
+	expect(rule(".plan-pool-told")).toMatch(/white-space:\s*nowrap/);
+	// The smallest text is the app's 11px (--text-xs).
+	expect(rule(".plan-pool-told")).toMatch(/font-size:\s*var\(--text-xs\)/);
+	// Its own block, apart from its neighbours.
+	expect(css).toContain("plan dials (begin)");
+	expect(css).toContain("plan dials (end)");
 });

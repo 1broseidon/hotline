@@ -243,62 +243,75 @@ export function gaugeLabel(rings: PlanWindow[], now: number = Date.now()): strin
 	return `Plan usage: ${said.join(", ")}`;
 }
 
-/** A window shorter than a day (a 5-hour one): a meter in the short rows, two to a row. */
+/** A window shorter than a day (a 5-hour one): a pool's inner ring. */
 function shortWindow(window: PlanWindow): boolean {
 	if (window.windowMinutes !== undefined) return window.windowMinutes < 24 * 60;
 	return window.kind === "five_hour" || window.kind.startsWith("five_hour_");
 }
 
-/**
- * The meters on the menu's main view, one rule for every agent (owner,
- * 2026-12-09): every 5-hour window at any share, its own pool's or
- * another's, and the short windows first, the plan's main one leading,
- * then the long ones, the week (or the month, or the longest the login
- * has) leading, then a window the plan names (Fable's, another pool's
- * week) whenever it is read, and any other once it nears its limit.
- */
-export function meterWindows(plan: PlanUsage | undefined): { short: PlanWindow[]; long: PlanWindow[] } {
-	if (plan === undefined) return { short: [], long: [] };
-	const main = gaugeWindows(plan);
-	const near = (window: PlanWindow) => window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
-	const named = (window: PlanWindow) => window.label !== undefined && window.usedPercent !== undefined;
-	const shown = plan.windows.filter((window) => shortWindow(window) || main.includes(window) || named(window) || near(window));
-	const leads = (windows: PlanWindow[]) => {
-		const first = windows.find((window) => main.includes(window));
-		return first === undefined ? windows : [first, ...windows.filter((window) => window !== first)];
-	};
-	return { short: leads(shown.filter(shortWindow)), long: leads(shown.filter((window) => !shortWindow(window))) };
+/** A pool of the plan: the windows metered together, the 5-hour one (inner ring) and the week or month (outer). */
+export type PlanPool = {
+	key: string;
+	/** Said above its numbers only when the plan has more than one pool: "Gemini", "Claude/GPT", "Fable". */
+	name: string | undefined;
+	short: PlanWindow | undefined;
+	long: PlanWindow | undefined;
+};
+
+/** A window's pool, from its kind: `five_hour`, `seven_day` and `monthly` are the plan's own; `five_hour_x` and `seven_day_x` are pool x's. */
+function poolKey(window: PlanWindow): string {
+	return window.kind.replace(/^(five_hour|seven_day|monthly)(_|$)/, "") || "";
+}
+
+/** A pool's name as the reading gives it: "Gemini 5h" is Gemini's, "Weekly · Fable" Fable's; else the window's own name ("Opus"). */
+function poolName(window: PlanWindow): string | undefined {
+	const said = window.label?.replace(/^(Weekly|Monthly) · /, "").replace(/ (5h|week|month)$/i, "");
+	if (said !== undefined && said !== "") return said;
+	return poolKey(window) === "" ? undefined : windowName(window);
 }
 
 /**
- * A meter's name, short and plain: "5h", "Week", "Month" for the plan's
- * own, a window's own label when it has one ("Claude/GPT week", a pool's;
- * "Week · Fable", a model's), and a model's window the label does not name
- * by its length and its model ("Week · Opus"). A pool's main windows are
- * named by the pool when the reading names it, else plainly.
+ * The plan as the menu's dials show it (owner's pick, 2026-12-09): a dial
+ * per pool, from the reading alone, never per agent. Every 5-hour window at
+ * any share; the week (or the month, or the longest window the login has);
+ * a window the plan names (Fable's, another pool's) whenever it is read;
+ * any other once it nears its limit. Each pool's 5-hour window is its
+ * inner ring and its week or month its outer; the plan's own pool first,
+ * then the others in the reading's order, each named when there are several.
  */
-export function meterName(window: PlanWindow): string {
-	if (window.label !== undefined) return window.label.replace(/^Weekly(?= · )/, "Week").replace(/^Monthly(?= · )/, "Month");
-	if (window.kind === "five_hour") return "5h";
-	if (window.kind === "seven_day") return "Week";
-	if (window.kind === "monthly") return "Month";
-	if (window.kind.startsWith("seven_day_")) return `Week · ${windowName(window)}`;
-	if (window.kind.startsWith("monthly_")) return `Month · ${windowName(window)}`;
-	if (window.kind.startsWith("five_hour_")) return `5h · ${windowName(window)}`;
+export function planPools(plan: PlanUsage | undefined): PlanPool[] {
+	if (plan === undefined) return [];
+	const main = gaugeWindows(plan);
+	const named = (window: PlanWindow) => window.label !== undefined && window.usedPercent !== undefined;
+	const shown = plan.windows.filter((window) => shortWindow(window) || main.includes(window) || named(window) || windowState(window) !== undefined);
+	const pools: PlanPool[] = [];
+	for (const window of shown) {
+		const key = poolKey(window);
+		let pool = pools.find((one) => one.key === key);
+		if (pool === undefined) {
+			pool = { key, name: undefined, short: undefined, long: undefined };
+			pools.push(pool);
+		}
+		pool.name ??= poolName(window);
+		if (shortWindow(window)) pool.short ??= window;
+		else pool.long ??= window;
+	}
+	const first = main[0] === undefined ? undefined : poolKey(main[0]);
+	const ordered = [...pools.filter((pool) => pool.key === first), ...pools.filter((pool) => pool.key !== first)];
+	return ordered.map((pool) => ({ ...pool, name: ordered.length > 1 ? pool.name : undefined }));
+}
+
+/** A window's own short name beside its share: "5h", "Week", "Month", else its name ("Extra"). */
+export function periodName(window: PlanWindow): string {
+	if (shortWindow(window)) return "5h";
+	if (window.kind === "seven_day" || window.kind.startsWith("seven_day_")) return "Week";
+	if (window.kind === "monthly" || window.kind.startsWith("monthly_")) return "Month";
 	return windowName(window);
 }
 
-/**
- * The short rows' places: two meters to a row, and a lone last one (one
- * short window, or the third of three) the row's whole width, so no meter
- * stands half-width on its own.
- */
-export function meterSpans(count: number): ("half" | "full")[] {
-	return Array.from({ length: count }, (_, at) => (at === count - 1 && count % 2 === 1 ? "full" : "half"));
-}
-
-/** Whether a meter is amber: warned, refused, or past 80% used. */
-export function meterNear(window: PlanWindow): boolean {
-	return window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
+/** Reached (refused), near (warned or past 80% used), or neither. */
+export function windowState(window: PlanWindow): "reached" | "near" | undefined {
+	if (window.status === "limited") return "reached";
+	return window.status === "warning" || (window.usedPercent ?? 0) >= 80 ? "near" : undefined;
 }
 

@@ -383,7 +383,11 @@ media is a WebRTC peer the desk opens with host candidates only). Turn by
 turn turns it off, and a client asks for it per call. The Grok login is
 only ever sent to xAI's voice origin, and GPT Realtime refuses it. GPT-Live
 uses client delegation; each delegated request goes through the same handler
-and the same gates as the other fronts' tool calls.
+and the same gates as the other fronts' tool calls. `HOTLINE_VOICE_DUMP` is a
+debug-build-only aid that saves a GPT-Live call's speech from the teammate to
+WAV files in the directory it names (a directory it creates is 0700, each
+file 0600 on unix); it is compiled out of release builds, which never read the
+variable.
 
 A live call is a layer on the teammate's main conversation (ADR 0008). The
 front holds read-only lookups and four work tools: `tell_teammate` (the

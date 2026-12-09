@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-09
+
+The notes for the person using Hotline are in `docs/releases/0.52.0.md`,
+with the known limits of this release.
+
 ### Added
 
 - Google Antigravity teammates show their plan limits like Claude Code's and
@@ -16,6 +21,29 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   `agy usage --json`, from the same `agy` and sign-in the teammates run on;
   a signed-out `agy`, an API-key sign-in, or teammates still on the
   registry's packaged server show nothing.
+- Gemini Live (`gemini-4-live`) as a call model, on a Google API key: pick
+  it under Settings › Voice › Calls › Model once a Google key is connected,
+  in any of Gemini's 30 voices. It is charged at $0.12 a minute against the
+  Voice budget. Calls on a free-tier key are used by Google to improve its
+  products, and Settings says so under the model (docs/voice.md).
+- The conversation's menu has an Agent page for moving a teammate to
+  another agent. Hotline Agent, Claude Code, Codex, Google Antigravity and
+  Grok Build stand on it in that order, the ready ones first, then the ones
+  that need something, each with the one key that does it; every other
+  agent the registry lists is under Other agents, marked less tested. Press
+  a ready agent to move the teammate there: a teammate mid-turn finishes the
+  turn first, and a line sent meanwhile waits for the switch. If the new
+  agent does not start, the teammate goes back to the agent, model and
+  effort it was on, the row says why ("Didn't start", "Needs sign-in") and
+  the chat gets one quiet line. The model page's Change agent is gone.
+- Sign in on an agent's row runs that agent's own login, in your browser or
+  in a terminal sheet over the window, with no teammate moved; the sheet
+  offers "Open" and the address's host once it shows a whole sign-in link,
+  and a row signed in with an API key says so. Set up on Google Antigravity
+  installs Hotline's own `agy` at the desk, on its row; other agents' Set up
+  opens the docs. Both are the desk's own: a phone is told to do it there.
+  A row whose first check, sign-in or set-up lands while the page is open
+  changes in place, and the list regroups the next time it opens.
 
 ### Changed
 
@@ -43,7 +71,9 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   session that fails to open starts again in the teammate's stored mode.
 - When Grok's `requirements.toml` sets `disable_bypass_permissions_mode`,
   Always approve is refused ("Blocked by Grok Build settings") and a
-  teammate already in it starts without the flag.
+  teammate already in it starts without the flag, its stored mode is
+  cleared, and its chat says once "Always approve is blocked by Grok Build
+  settings".
 - The warning that Grok Build's own settings approve everything is said
   once per teammate while that stays so (read as TOML across
   `managed_config.toml`, `config.toml` and `requirements.toml`), said again
@@ -80,29 +110,45 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   Hotline's data folder with its self-update off. Your own `agy` always
   comes first. Settings → Updates shows the `agy` version Antigravity runs,
   and offers Update at the desk when Hotline's copy is behind; a teammate
-  started on an older copy says a newer one is available.
+  started on an older copy says once, in a quiet line, that a newer one is
+  available.
 - Registry archives: a zip entry that unpacks to more than it declares is
   refused, and an archive of more than 100,000 entries is refused.
+- A live call is a layer on the teammate's main conversation. A live voice reads
+  the chat's current chapter as it goes (its newest 20 messages, the tools
+  each turn used, file names), so a line typed during the call, a reply or a
+  delivered file reaches it, and "redo that" means what was just in the chat.
+- Work asked on a live call goes into the main conversation as your line,
+  marked as said on the call, and joins or waits behind work already running
+  there, as a typed line does. The voice says when it is busy. Stop on the
+  call stops that work. Its reply is said on the call once and kept whole in
+  the chat. Hanging up ends only the audio: the work and its helpers keep
+  running and report in the chat. Before, the work ran on a copy of the
+  teammate on the call's own thread, and the closing note could end its
+  helpers. Applies to Grok Voice, GPT Realtime, GPT-Live and Hotline Voice's
+  local front; Turn by turn is unchanged (ADR 0008, amended 2026-12-07).
+- On a live call the voice can start a helper for a separate piece of work,
+  stop one helper, the main work or all of it when you say so, and check
+  what is running. A helper keeps going after you hang up and posts its
+  result to the chat once: said on the call if you are still on it, pushed
+  to your phone if not, never both. The note after a call says what is
+  still running, and nothing about pending work when nothing is.
+- A call is one quiet line under the conversation's band: its mark, state,
+  Working, the clock and the voice on the left; whoever needs you, Cut in
+  while the teammate talks, and the call's three keys on the right; what was
+  said opens under it. The band keeps the window's top line, with the name
+  pill and the menu's key. As the window narrows, the voice, Working and the
+  clock give way in that order.
+- GPT-Live calls are set up as its own app sets them: it hands everything
+  but small talk to the teammate in plain words, never claims a result that
+  has not come back, is told what work started and ended and none of its
+  steps, and plays its speech from the call's audio track through a short
+  jitter buffer. Grok Voice and Gemini Live are unchanged.
 
 ### Fixed
 
 - The plan name Antigravity gives as each session opens no longer makes the
   kept reading of its limits look fresh, so it is read again when due.
-
-### Security
-
-- The desk no longer reads the Grok CLI's sign-in. Grok Build's plan is read
-  only from the CLI, by `_x.ai/billing` (1.x) or `_x.ai/account/usage`
-  (2.0); the read of `auth.json` (or `GROK_AUTH`) and the token-bearing
-  request to xAI's billing endpoint are removed.
-
-## [0.51.2] - 2026-12-07
-
-The notes for the person using Hotline are in `docs/releases/0.51.2.md`,
-with the known limits of this release.
-
-### Fixed
-
 - A desk that can't be reached is no longer dialled a few times a second.
   The window took the bridge's "unreachable" answer to its hello for a core
   too old to talk to, closed the socket and opened another a quarter of a
@@ -130,6 +176,47 @@ with the known limits of this release.
   the rail's keys and the bar over the message box are gone, so an unreachable
   or unpaired desk no longer says so three times. Pair an unpaired desk again
   from Settings › Desks.
+- A Markdown file opened in the viewer is no longer cut. A table wider than
+  the reading column (a shortlist of seven columns, say) lost its last
+  columns at the column's edge: it could only be scrolled sideways by a
+  trackpad, with the Mac's scrollbar hidden and nothing saying more was
+  there. It now scrolls across in its own box, fading at the edge it goes on
+  past, and Tab reaches it so the arrow keys scroll it; a cell keeps a few
+  words to a line instead of folding to one. A heading with a word longer
+  than the column (a file's name, a path) wraps instead of running past the
+  edge. A CSV or TSV file's table scrolls the same way. Tables in a
+  teammate's message are unchanged.
+- A Settings control whose change the desk refuses goes back to what the
+  desk holds and says so, instead of looking changed.
+- Setting up Hotline's own `agy` no longer stays "Already setting up" when
+  the request that started it was dropped mid-download.
+
+### Security
+
+- The desk no longer reads the Grok CLI's sign-in. Grok Build's plan is read
+  only from the CLI, by `_x.ai/billing` (1.x) or `_x.ai/account/usage`
+  (2.0); the read of `auth.json` (or `GROK_AUTH`) and the token-bearing
+  request to xAI's billing endpoint are removed.
+- A teammate's mode never crosses a change of agent: it arrives on each
+  agent in that agent's default, so Always approve needs a new press every
+  time, back on an agent it was picked on too. A switch that goes back
+  restores a mode only when the person picked it there, and says again
+  "Grok Build skips permission cards" only when the agent it went back to
+  was started in Always approve. An agent is never sent a mode id it did
+  not list.
+- `persona.update` no longer sets a teammate's mode: a patch naming
+  `modeId` is refused ("Use the mode picker"), so a mode is only ever set
+  through the picker's checks.
+- `HOTLINE_VOICE_DUMP`, which writes a GPT-Live call's audio to disk for
+  debugging, exists only in a debug build: a release never reads it.
+
+## [0.51.2] - 2026-12-07
+
+The notes for the person using Hotline are in `docs/releases/0.51.2.md`,
+with the known limits of this release.
+
+### Fixed
+
 - A Hotline Agent turn keeps its prompt cache while its subagents and
   commands run. The line that tells the model which jobs are running went at
   the end of every request and was gone from the next, so no request began
@@ -141,45 +228,6 @@ with the known limits of this release.
   jobs running change, and stays there: the model still hears which jobs run
   whenever that changes, and each job's result still arrives once, as a new
   item at the end.
-- A Markdown file opened in the viewer is no longer cut. A table wider than
-  the reading column (a shortlist of seven columns, say) lost its last
-  columns at the column's edge: it could only be scrolled sideways by a
-  trackpad, with the Mac's scrollbar hidden and nothing saying more was
-  there. It now scrolls across in its own box, fading at the edge it goes on
-  past, and Tab reaches it so the arrow keys scroll it; a cell keeps a few
-  words to a line instead of folding to one. A heading with a word longer
-  than the column (a file's name, a path) wraps instead of running past the
-  edge. A CSV or TSV file's table scrolls the same way. Tables in a
-  teammate's message are unchanged.
-### Added
-
-- Gemini Live (`gemini-4-live`) as a call model, on a Google API key: pick
-  it under Settings › Voice › Calls › Model once a Google key is connected,
-  in any of Gemini's 30 voices. It is charged at $0.12 a minute against the
-  Voice budget. Calls on a free-tier key are used by Google to improve its
-  products, and Settings says so under the model (docs/voice.md).
-
-### Changed
-
-- A live call is a layer on the teammate's main conversation. A live voice reads
-  the chat's current chapter as it goes (its newest 20 messages, the tools
-  each turn used, file names), so a line typed during the call, a reply or a
-  delivered file reaches it, and "redo that" means what was just in the chat.
-- Work asked on a live call goes into the main conversation as your line,
-  marked as said on the call, and joins or waits behind work already running
-  there, as a typed line does. The voice says when it is busy. Stop on the
-  call stops that work. Its reply is said on the call once and kept whole in
-  the chat. Hanging up ends only the audio: the work and its helpers keep
-  running and report in the chat. Before, the work ran on a copy of the
-  teammate on the call's own thread, and the closing note could end its
-  helpers. Applies to Grok Voice, GPT Realtime, GPT-Live and Hotline Voice's
-  local front; Turn by turn is unchanged (ADR 0008, amended 2026-12-07).
-- On a live call the voice can start a helper for a separate piece of work,
-  stop one helper, the main work or all of it when you say so, and check
-  what is running. A helper keeps going after you hang up and posts its
-  result to the chat once: said on the call if you are still on it, pushed
-  to your phone if not, never both. The note after a call says what is
-  still running, and nothing about pending work when nothing is.
 
 ## [0.51.1] - 2026-12-07
 

@@ -496,3 +496,55 @@ fn a_session_on_a_copy_that_is_behind_is_told() {
     std::fs::write(vendor_dir(root.path(), &AGY).join(LATEST), "\"1.5.27\"").unwrap();
     assert_eq!(behind_notice(root.path(), AGY.backend_id, &copy), None);
 }
+
+/// A network that never answers: a download that hangs.
+struct Stalled;
+
+#[async_trait]
+impl Reach for Stalled {
+    async fn get(
+        &self,
+        _url: &str,
+        _most: u64,
+        _into: Option<&Path>,
+        _received: &AtomicU64,
+    ) -> Result<Vec<u8>, &'static str> {
+        std::future::pending().await
+    }
+
+    async fn signed(&self, _vendor: &Vendor, _program: &Path) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    async fn version(&self, _vendor: &Vendor, _program: &Path) -> Option<String> {
+        None
+    }
+}
+
+/// A set-up whose request is dropped mid-download does not stay "Already
+/// setting up": its running mark goes with it.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_setup_dropped_mid_download_is_not_left_running() {
+    let root = tempfile::tempdir().unwrap();
+    let setups = Setups::new(Arc::new(Stalled));
+    let received = Arc::new(AtomicU64::new(0));
+    lock(&setups.jobs).insert(AGY.id, Job::Running(received.clone()));
+    let claimed = Claimed {
+        vendor: &AGY,
+        platform: platform(&AGY).unwrap(),
+        received,
+    };
+    let finishing = setups.finish(root.path(), claimed);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), finishing)
+            .await
+            .is_err(),
+        "the download hangs"
+    );
+    assert!(lock(&setups.jobs).get(AGY.id).is_none());
+    assert_ne!(
+        setups.status(root.path(), AGY.backend_id).unwrap().state,
+        HarnessSetupState::Installing
+    );
+}

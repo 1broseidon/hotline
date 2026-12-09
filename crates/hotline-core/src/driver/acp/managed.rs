@@ -829,6 +829,14 @@ impl Setups {
 
     async fn finish(&self, root: &Path, job: Claimed) -> Result<String, &'static str> {
         let reach = lock(&self.reach).clone();
+        // A request dropped mid-download (the window closed, the answer
+        // given up on) leaves no setup marked running for good.
+        let mut settling = Settling {
+            jobs: &self.jobs,
+            vendor: job.vendor.id,
+            received: job.received.clone(),
+            settled: false,
+        };
         let done = install(
             root,
             job.vendor,
@@ -837,12 +845,35 @@ impl Setups {
             &job.received,
         )
         .await;
+        settling.settled = true;
         let mut jobs = lock(&self.jobs);
         match &done {
             Ok(_) => jobs.remove(job.vendor.id),
             Err(reason) => jobs.insert(job.vendor.id, Job::Failed(reason)),
         };
         done
+    }
+}
+
+/// A set-up under way, which takes its own running mark away when it is
+/// dropped before it settles; a later set-up's mark is left alone.
+struct Settling<'a> {
+    jobs: &'a Mutex<HashMap<&'static str, Job>>,
+    vendor: &'static str,
+    received: Arc<AtomicU64>,
+    settled: bool,
+}
+
+impl Drop for Settling<'_> {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        let mut jobs = lock(self.jobs);
+        if matches!(jobs.get(self.vendor), Some(Job::Running(received)) if Arc::ptr_eq(received, &self.received))
+        {
+            jobs.remove(self.vendor);
+        }
     }
 }
 

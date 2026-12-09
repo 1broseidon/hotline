@@ -8,6 +8,25 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Added
+
+- Google Antigravity teammates show their plan limits like Claude Code's and
+  Codex's: Gemini's 5-hour window and week as the main meters, and the other
+  models' ("Claude/GPT 5h") as a line of their own. The desk reads them with
+  `agy usage --json` (the `agy` CLI 1.5.22 or later on the desk's PATH, with
+  the same sign-in as the teammates); an older or signed-out `agy`, or an
+  API-key sign-in, shows nothing.
+
+### Fixed
+
+- The plan name Antigravity gives as each session opens no longer makes the
+  kept reading of its limits look fresh, so it is read again when due.
+
+## [0.51.2] - 2026-12-07
+
+The notes for the person using Hotline are in `docs/releases/0.51.2.md`,
+with the known limits of this release.
+
 ### Fixed
 
 - A desk that can't be reached is no longer dialled a few times a second.

@@ -278,10 +278,17 @@ jobs:
         with:
           bun-version: 1.4.2
       - uses: dtolnay/rust-toolchain@stable
+      # The cache Desktop saves on the same system: this job builds the same
+      # tests, and a cache of its own held 2 GB more on Linux and 1.8 GB more
+      # on macOS, which with the others is past the 10 GB a repository keeps,
+      # so GitHub evicted the least recently used and a pull request found
+      # no macOS cache and built for 31 minutes instead of 19. Whichever job
+      # reaches main first saves it; the other finds the key taken.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: workspace-isolation-${{ matrix.runner }}-check
+          shared-key: ci-${{ matrix.runner == 'macos-26' && 'macos-macos' || 'linux-check' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
 
       # The cache keeps the speech engine's build-script output and its
       # target/sherpa-onnx-prebuilt folder, but not the library unpacked into
@@ -325,8 +332,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-machete@0.9.2,cargo-deny@0.20.2,cargo-nextest@0.9.152
+      # The whole suite again, in this environment. A pull request already ran
+      # every test on the same system in Desktop, so it takes the focused steps
+      # below; main, a manual run and anything else that is not a pull request
+      # keep the full comparison.
       - name: Compare with the original isolation suite during rollout
-        if: github.event_name == 'workflow_dispatch' || vars.CI_SELECTIVE != 'true'
+        if: github.event_name != 'pull_request'
         run: make check
       - name: Verify tools in the installed runtime environment
         run: cargo nextest run --locked -p hotline-tools --lib --no-tests fail

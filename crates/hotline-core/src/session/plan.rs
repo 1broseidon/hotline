@@ -367,11 +367,13 @@ impl Room {
     /// Reads a login, unless both the reading kept is younger than
     /// `fresh_for` and its harness's models were listed in the last nine
     /// minutes, or the login is being read already, and takes what it gives.
+    /// A reading with no windows (only the plan's name, as Antigravity says
+    /// it when a session opens) is never fresh: it read no use.
     async fn read_login(&self, backend_id: &str, fresh_for: i64, how: PlanRead) {
         let now = now_ms();
         let fresh = self
             .plan_of(backend_id)
-            .is_some_and(|plan| now - plan.at < fresh_for);
+            .is_some_and(|plan| !plan.windows.is_empty() && now - plan.at < fresh_for);
         let listed = how == PlanRead::AfterTurn
             || !catalogued(backend_id)
             || models::catalog_at(self.log.root(), backend_id)

@@ -888,6 +888,26 @@ async fn a_stop_on_a_call_needs_the_persons_stop_words_and_reaches_only_the_call
             answer.starts_with("Nothing was stopped: the person has not said to stop."),
             "{provider}: {answer}"
         );
+        // The person keeps the boat count: the front's stop of everything is
+        // not theirs, and with two pieces left it is not narrowed to one.
+        event(
+            &events,
+            RealtimeEvent::Heard("Stop everything except the boat count.".into()),
+        )
+        .await;
+        stop("keeps-boats", "all").await;
+        let answer = result(&mut asked, "keeps-boats").await;
+        assert!(
+            answer.starts_with("Nothing was stopped: the person's words keep that work running"),
+            "{provider}: {answer}"
+        );
+        // Nor is what they keep, by its id.
+        stop("kept-boats", &boat_key[..8]).await;
+        let answer = result(&mut asked, "kept-boats").await;
+        assert!(
+            answer.starts_with("Nothing was stopped: the person's words keep that work running"),
+            "{provider}: {answer}"
+        );
         let after = check(&events, &mut asked, "after-refusals").await;
         assert!(all_run(&after), "{provider}: nothing stopped: {after}");
         // A stop said for the desk's own thread does not reach it.

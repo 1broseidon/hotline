@@ -16,7 +16,11 @@ describe("a plan's limits", () => {
 		const week: PlanWindow = { kind: "seven_day", usedPercent: 39, status: "allowed", windowMinutes: 10_080 };
 		const opus: PlanWindow = { kind: "seven_day_opus", usedPercent: 85, status: "allowed", windowMinutes: 10_080 };
 		const month: PlanWindow = { kind: "monthly", usedPercent: 12, status: "allowed", windowMinutes: 43_200 };
-		const main = (windows: PlanWindow[]) => meterWindows({ at: 1, windows })[0]?.kind;
+		// The long rows' lead, else the short rows' when the login has no longer window.
+		const main = (windows: PlanWindow[]) => {
+			const { short, long } = meterWindows({ at: 1, windows });
+			return (long[0] ?? short[0])?.kind;
+		};
 		expect(main([five, opus, week])).toBe("seven_day");
 		expect(main([month, five])).toBe("monthly");
 		expect(main([five])).toBe("five_hour");

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Root } from "react-dom/client";
-import type { PlanUsage } from "../src/generated/contract";
+import type { PlanUsage, PlanWindow } from "../src/generated/contract";
 import { installDom } from "./dom";
 
 let act: typeof import("react").act;
@@ -51,43 +51,98 @@ const said = (meters: HTMLElement[]) =>
 		meter.querySelector<HTMLElement>(".plan-bar-fill")?.style.width,
 		meter.dataset["near"] === "true",
 	]);
-const told = () => container.querySelector(".plan-told")?.textContent ?? null;
 
 test("the meters are there only while the login has a plan reading", async () => {
 	expect(await gauge(undefined)).toEqual([]);
 	expect(container.querySelector(".plan-foot")).toBeNull();
-	expect((await gauge(plan(9, 39))).length).toBe(1);
+	expect((await gauge(plan(9, 39))).length).toBe(2);
 });
 
-test("at rest it is the week alone, named whole, with its share and its bar: the 5-hour window under half has no meter", async () => {
+/** The rows as laid out: each group's meters by name, with how wide each is. */
+const rows = () =>
+	[...container.querySelectorAll<HTMLElement>(".plan-foot .plan-meters")].map((group) => [
+		group.dataset["rows"],
+		[...group.querySelectorAll<HTMLElement>(".plan-meter")].map((meter) => `${meter.querySelector(".plan-meter-name")?.textContent} ${meter.dataset["span"]}`),
+	]);
+const resets = () => [...container.querySelectorAll<HTMLElement>(".plan-meter")].map((meter) => meter.querySelector(".plan-meter-reset")?.textContent ?? null);
+const week = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 3 * 24 * hour, ...extra });
+const five = (extra: Partial<PlanWindow> = {}): PlanWindow => ({ kind: "five_hour", usedPercent: 4, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour, ...extra });
+
+test("one week alone is one full-width row with when it resets, and nothing is pressed", async () => {
 	let read = 0;
-	const meters = await gauge(plan(9, 39), () => read++);
-	expect(said(meters)).toEqual([["This week", "39%", "39%", false]]);
-	expect(meters[0]!.getAttribute("aria-label")).toBe("This week: 39%");
-	// Nothing to open: no card, no head naming the agent, no runway.
-	expect(container.querySelector(".model-head, .plan-runway, .plan-tick")).toBeNull();
-	expect(document.querySelector(".plan-card")).toBeNull();
-	// Drawn, it asks for a fresh reading once.
+	const meters = await gauge({ at: 1, plan: "Pro", windows: [week()] }, () => read++);
+	expect(rows()).toEqual([["long", ["Week full"]]]);
+	expect(said(meters)).toEqual([["Week", "22%", "22%", false]]);
+	expect(resets()[0]).toMatch(/^resets \w+ \d/);
+	expect(meters[0]!.getAttribute("aria-label")).toMatch(/^Week: 22%, resets /);
+	// Nothing to open: no card, no head naming the agent, no runway, no shared line.
+	expect(container.querySelector(".model-head, .plan-runway, .plan-tick, .plan-told, .plan-foot button")).toBeNull();
 	expect(read).toBe(1);
 });
 
-test("a model's own window the plan names has a meter whenever it is read, and the 5-hour window once it is past half", async () => {
-	const week = Date.now() + 6 * 24 * hour;
-	const meters = await gauge({
+test("the 5-hour window is always there, at any share, full width on top, with the week under it", async () => {
+	await gauge(plan(0, 39));
+	expect(rows()).toEqual([
+		["short", ["5h full"]],
+		["long", ["Week full"]],
+	]);
+	// Only a long window's row says when it resets.
+	expect(resets()[0]).toBeNull();
+	expect(resets()[1]).not.toBeNull();
+});
+
+test("Claude Code: 5h on top, then the week and Fable's week each on a row of their own with their own reset", async () => {
+	const sonnet: PlanWindow = { kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 6 * 24 * hour };
+	await gauge({
 		at: 1,
 		plan: "Max",
+		windows: [five({ usedPercent: 12 }), week(), { kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 8 * 24 * hour }, sonnet],
+	});
+	// A window the plan does not name, far from its limit, has no meter.
+	expect(rows()).toEqual([
+		["short", ["5h full"]],
+		["long", ["Week full", "Week · Fable full"]],
+	]);
+	const [, mine, fable] = resets();
+	expect(mine).toMatch(/^resets \w+ \d/);
+	expect(fable).toMatch(/^resets \w+ \d+$/);
+	expect(mine).not.toBe(fable);
+});
+
+test("Antigravity: two pools' 5-hour windows side by side, then each pool's week on its own row, the main pool first", async () => {
+	await gauge({
+		at: 1,
+		plan: "Google AI Ultra",
 		windows: [
-			{ kind: "five_hour", usedPercent: 62, status: "allowed", windowMinutes: 300, resetsAt: Date.now() + 2 * hour },
-			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
-			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week },
-			// One the plan does not name, far from its limit, has no meter.
-			{ kind: "seven_day_sonnet", usedPercent: 4, status: "allowed", windowMinutes: 10_080, resetsAt: week },
+			five({ usedPercent: 0 }),
+			week({ usedPercent: 14 }),
+			{ kind: "seven_day_claude_gpt", label: "Claude/GPT week", usedPercent: 0, status: "allowed", windowMinutes: 10_080, resetsAt: Date.now() + 5 * 24 * hour },
+			{ kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 },
 		],
 	});
-	expect(said(meters)).toEqual([
-		["This week", "22%", "22%", false],
-		["5 hours", "62%", "62%", false],
-		["Fable", "38%", "38%", false],
+	expect(rows()).toEqual([
+		["short", ["5h half", "Claude/GPT 5h half"]],
+		["long", ["Week full", "Claude/GPT week full"]],
+	]);
+});
+
+test("a pool's main windows are named by the pool when the reading names it", async () => {
+	await gauge({
+		at: 1,
+		windows: [five({ label: "Gemini 5h" }), week({ label: "Gemini week" }), { kind: "five_hour_claude_gpt", label: "Claude/GPT 5h", usedPercent: 0, status: "allowed", windowMinutes: 300 }],
+	});
+	expect(rows()).toEqual([
+		["short", ["Gemini 5h half", "Claude/GPT 5h half"]],
+		["long", ["Gemini week full"]],
+	]);
+});
+
+test("three short windows wrap in pairs and the lone third runs the row's width: never a half-width meter alone", async () => {
+	const short = (name: string): PlanWindow => ({ kind: `five_hour_${name.toLowerCase()}`, label: `${name} 5h`, usedPercent: 1, status: "allowed", windowMinutes: 300 });
+	await gauge({ at: 1, windows: [five(), short("Claude"), short("GPT"), week()] });
+	expect(rows()).toEqual([
+		["short", ["5h half", "Claude 5h half", "GPT 5h full"]],
+		["long", ["Week full"]],
 	]);
 });
 
@@ -103,35 +158,30 @@ test("a meter turns amber at 80% used, warned or refused, and a refused one is f
 		],
 	});
 	expect(said(meters)).toEqual([
-		["This week", "61%", "61%", false],
-		["Fable", "100%", "100%", true],
+		["Week", "61%", "61%", false],
+		["Week · Fable", "100%", "100%", true],
 		["Extra", "92%", "92%", true],
 	]);
 });
 
-test("one line under the meters always says when the week resets, and nothing is pressed", async () => {
-	const week = Date.now() + 8 * 24 * hour;
-	const meters = await gauge({
-		at: 1,
-		plan: "Max",
-		windows: [
-			{ kind: "seven_day", usedPercent: 22, status: "allowed", windowMinutes: 10_080, resetsAt: week },
-			{ kind: "seven_day_fable", label: "Weekly · Fable", usedPercent: 38, status: "allowed", windowMinutes: 10_080, resetsAt: week + 24 * hour },
-		],
-	});
-	expect(told()).toMatch(/^Resets \w+ \d+$/);
-	expect(container.querySelector(".plan-foot button")).toBeNull();
-	expect(meters.length).toBe(2);
+test("a fresh reading keeps the rows where they were: a 5-hour window rising past half adds no meter", async () => {
+	await gauge(plan(9, 39));
+	const before = rows();
+	await gauge(plan(62, 40));
+	expect(rows()).toEqual(before);
 });
 
 test("a window whose reset has passed since it was read keeps its meter with no figure and is not amber", async () => {
 	const reading = plan(9, 100);
 	reading.windows[1] = { ...reading.windows[1]!, status: "limited", resetsAt: Date.now() - hour };
 	const meters = await gauge(reading);
-	expect(said(meters)).toEqual([["This week", "–", "0%", false]]);
-	expect(meters[0]!.getAttribute("aria-label")).toBe("This week: reset");
-	// Its reset is behind it: the line waits for the next reading.
-	expect(told()).toBeNull();
+	expect(said(meters)).toEqual([
+		["5h", "9%", "9%", false],
+		["Week", "–", "0%", false],
+	]);
+	expect(meters[1]!.getAttribute("aria-label")).toBe("Week: reset");
+	// Its reset is behind it: its row waits for the next reading to say the next.
+	expect(resets()[1]).toBeNull();
 });
 
 test("the meters draw again when a window's reset passes", async () => {
@@ -139,16 +189,17 @@ test("the meters draw again when a window's reset passes", async () => {
 	const reading = plan(9, 60);
 	reading.windows[1] = { ...reading.windows[1]!, resetsAt: Date.now() + 50 };
 	const meters = await gauge(reading);
-	expect(said(meters)[0]![1]).toBe("60%");
+	expect(said(meters)[1]![1]).toBe("60%");
 	await act(async () => {
 		vi.advanceTimersByTime(1_200);
 	});
-	expect(said([...container.querySelectorAll<HTMLElement>(".plan-meter")])[0]![1]).toBe("–");
+	expect(said([...container.querySelectorAll<HTMLElement>(".plan-meter")])[1]![1]).toBe("–");
 });
 
-test("a meter's name is whole on one line, two meters to a row", () => {
+test("a meter's name is whole on one line, two meters to a row, and a full one runs the row", () => {
 	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 	const rule = (selector: string) => css.match(new RegExp(`\\n\\t${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))?.[1] ?? "";
 	expect(rule(".plan-meters")).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
 	expect(rule(".plan-meter-name")).toMatch(/white-space:\s*nowrap/);
+	expect(rule('.plan-meter\\[data-span="full"\\]')).toMatch(/grid-column:\s*1 \/ -1/);
 });

@@ -475,7 +475,7 @@ describe("task-437 in the conversation", () => {
 		// Open on the menu's root, it goes to Settings.
 		await press(container.querySelector("#conversation-menu .menu-back"));
 		expect(container.querySelector("#conversation-menu .menu-tree")).not.toBeNull();
-		expect(container.querySelector('#conversation-menu [aria-label="This week: 42%"]')).not.toBeNull();
+		expect(container.querySelector('#conversation-menu [aria-label="Week: 42%"]')).not.toBeNull();
 		await press(pill());
 		expect(settings()).toBe("Nell's settings");
 		// Open on another page, it goes to Settings.

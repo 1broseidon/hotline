@@ -243,32 +243,58 @@ export function gaugeLabel(rings: PlanWindow[], now: number = Date.now()): strin
 	return `Plan usage: ${said.join(", ")}`;
 }
 
-/**
- * The meters at the menu's foot (owner's pick of three designs, 2026-12-01:
- * two small meters, nothing to open): the week first (or the month, or the
- * longest window a login has), then a window the plan names by its model
- * (Fable's) whenever it is read, the 5-hour window only once it is past
- * half, and any other only once it nears its limit.
- */
-export function meterWindows(plan: PlanUsage | undefined): PlanWindow[] {
-	if (plan === undefined) return [];
-	const main = gaugeWindows(plan)[0];
-	if (main === undefined) return [];
-	const near = (window: PlanWindow) => window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
-	const rest = plan.windows.filter((window) => {
-		if (window === main) return false;
-		if (window.kind === "five_hour") return window.status !== "allowed" || (window.usedPercent ?? 0) >= 50;
-		return (window.label !== undefined && window.usedPercent !== undefined) || near(window);
-	});
-	return [main, ...rest];
+/** A window shorter than a day (a 5-hour one): a meter in the short rows, two to a row. */
+function shortWindow(window: PlanWindow): boolean {
+	if (window.windowMinutes !== undefined) return window.windowMinutes < 24 * 60;
+	return window.kind === "five_hour" || window.kind.startsWith("five_hour_");
 }
 
-/** A meter's name, whole and in plain words: "This week", "This month", "5 hours", else the window's own ("Fable"). */
+/**
+ * The meters on the menu's main view, one rule for every agent (owner,
+ * 2026-12-09): every 5-hour window at any share, its own pool's or
+ * another's, and the short windows first, the plan's main one leading,
+ * then the long ones, the week (or the month, or the longest the login
+ * has) leading, then a window the plan names (Fable's, another pool's
+ * week) whenever it is read, and any other once it nears its limit.
+ */
+export function meterWindows(plan: PlanUsage | undefined): { short: PlanWindow[]; long: PlanWindow[] } {
+	if (plan === undefined) return { short: [], long: [] };
+	const main = gaugeWindows(plan);
+	const near = (window: PlanWindow) => window.status !== "allowed" || (window.usedPercent ?? 0) >= 80;
+	const named = (window: PlanWindow) => window.label !== undefined && window.usedPercent !== undefined;
+	const shown = plan.windows.filter((window) => shortWindow(window) || main.includes(window) || named(window) || near(window));
+	const leads = (windows: PlanWindow[]) => {
+		const first = windows.find((window) => main.includes(window));
+		return first === undefined ? windows : [first, ...windows.filter((window) => window !== first)];
+	};
+	return { short: leads(shown.filter(shortWindow)), long: leads(shown.filter((window) => !shortWindow(window))) };
+}
+
+/**
+ * A meter's name, short and plain: "5h", "Week", "Month" for the plan's
+ * own, a window's own label when it has one ("Claude/GPT week", a pool's;
+ * "Week · Fable", a model's), and a model's window the label does not name
+ * by its length and its model ("Week · Opus"). A pool's main windows are
+ * named by the pool when the reading names it, else plainly.
+ */
 export function meterName(window: PlanWindow): string {
-	if (window.kind === "seven_day") return "This week";
-	if (window.kind === "monthly") return "This month";
-	if (window.kind === "five_hour") return "5 hours";
+	if (window.label !== undefined) return window.label.replace(/^Weekly(?= · )/, "Week").replace(/^Monthly(?= · )/, "Month");
+	if (window.kind === "five_hour") return "5h";
+	if (window.kind === "seven_day") return "Week";
+	if (window.kind === "monthly") return "Month";
+	if (window.kind.startsWith("seven_day_")) return `Week · ${windowName(window)}`;
+	if (window.kind.startsWith("monthly_")) return `Month · ${windowName(window)}`;
+	if (window.kind.startsWith("five_hour_")) return `5h · ${windowName(window)}`;
 	return windowName(window);
+}
+
+/**
+ * The short rows' places: two meters to a row, and a lone last one (one
+ * short window, or the third of three) the row's whole width, so no meter
+ * stands half-width on its own.
+ */
+export function meterSpans(count: number): ("half" | "full")[] {
+	return Array.from({ length: count }, (_, at) => (at === count - 1 && count % 2 === 1 ? "full" : "half"));
 }
 
 /** Whether a meter is amber: warned, refused, or past 80% used. */

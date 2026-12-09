@@ -6,7 +6,7 @@ import { installDom } from "./dom";
 // The agent in use, a page of the conversation's menu (owner's answer 3,
 // 2026-12-08): the agent as its title with Back to the list of agents, a
 // quiet state line, the effort a slider beside the models, Fast on two
-// lines, Hotline Agent's models under each account, and the plan after them.
+// lines, Hotline Agent's models under each account, and Change agent after them.
 
 let act: typeof import("react").act;
 let root: Root;
@@ -121,8 +121,8 @@ test("the page is the agent with Back to the list of agents, a state line, the e
 	expect(models().map((model) => model.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
 	// The models not in use are in the explaining ink: the row carries no data-on.
 	expect(models().map((model) => model.hasAttribute("data-on"))).toEqual([true, false, false, false, false]);
-	// No other agent and no Change agent: the list of agents is one Back away.
-	expect(shown().querySelector(".model-change, .model-foot")).toBeNull();
+	// Change agent at the foot is the one other way to the list of agents (owner, 2026-12-09).
+	expect(shown().querySelectorAll(".model-change").length).toBe(1);
 	await act(async () => back().click());
 	expect(calls).toEqual(["back"]);
 });
@@ -136,16 +136,26 @@ test("a model under another account of Hotline Agent is a model change, and Add 
 	expect(shown().querySelector(".model-add")?.textContent).toBe("Add an account");
 });
 
-test("the plan the agent reports follows its models, after a hairline", async () => {
+test("the plan names the account on the state line but its usage is not on the page: no meters here", async () => {
 	const plan = { at: Date.now(), plan: "Max", windows: [{ kind: "seven_day", usedPercent: 38, resetsAt: Date.now() + 86_400_000, status: "allowed" }] } as import("../src/generated/contract").PlanUsage;
 	await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }], plan });
 	expect(stateLine()).toBe("In use · Max subscription");
-	const flow = shown().querySelector(".menu-scroll .plan-flow")!;
+	expect(shown().querySelector(".plan-foot, .plan-meter, [aria-label='Plan usage']")).toBeNull();
+});
+
+test("Change agent at the page's foot, after a hairline under the models, opens the list of agents as the breadcrumb does", async () => {
+	const calls = await page({ choices: [], backendId: "claude-acp", modelId: "opus", agents: [{ id: "claude-acp", name: "Claude Code", choices: claudeModels }] });
+	const flow = shown().querySelector(".menu-scroll .model-change-flow")!;
 	expect(flow.querySelector("hr.menu-rule")).not.toBeNull();
-	expect(flow.querySelector(".plan-foot")).not.toBeNull();
+	const row = flow.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
+	expect(row.textContent).toBe("Change agent");
+	expect(row.querySelector(".model-page-chevron")).not.toBeNull();
 	// After the models, never above them.
-	const last = models().at(-1)!;
-	expect(last.compareDocumentPosition(flow) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(models().at(-1)!.compareDocumentPosition(flow) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	await act(async () => row.click());
+	expect(calls).toEqual(["back"]);
+	// The breadcrumb is as it was.
+	expect(shown().querySelector(".menu-crumbs .menu-back-crumb")?.textContent).toBe("Agents");
 });
 
 test("choosing another model changes it and keeps the page; the model in use, chosen again, does nothing", async () => {

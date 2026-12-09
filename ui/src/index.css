@@ -5161,8 +5161,8 @@
 	.menu-pane .effort-slider + .model-fast {
 		margin-top: 12px;
 	}
-	/* The plan after the models, past a hairline and a section's gap. */
-	.menu-pane .plan-flow > .menu-rule {
+	/* Change agent after the models, past a hairline and a section's gap. */
+	.menu-pane .model-change-flow > .menu-rule {
 		margin: 20px 8px 8px;
 	}
 
@@ -5483,17 +5483,20 @@
 		line-height: var(--text-sm--line-height);
 		color: var(--ink-3);
 	}
-	/* The plan at the menu's foot (PlanGauge): small meters side by side,
-	 * two to a row, each a name with its share and a thin bar under them.
-	 * One quiet line under them says when the week resets. */
+	/* The plan at the menu's foot (PlanGauge), one layout for every agent:
+	 * the short windows two to a row, a lone last one the row's width, then
+	 * each long window on a row of its own with when it resets. */
+	.plan-foot {
+		display: grid;
+		gap: 10px;
+	}
 	.plan-meters {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 10px 16px;
 		padding: 0 8px;
 	}
-	/* One meter alone runs the foot's width. */
-	.plan-meters > :only-child {
+	.plan-meter[data-span="full"] {
 		grid-column: 1 / -1;
 	}
 	.plan-meter {
@@ -5506,7 +5509,7 @@
 	.plan-meter-line {
 		display: flex;
 		min-width: 0;
-		justify-content: space-between;
+		align-items: baseline;
 		gap: 8px;
 		font-size: var(--text-sm);
 		line-height: var(--text-sm--line-height);
@@ -5519,8 +5522,19 @@
 		white-space: nowrap;
 		transition: color var(--dur-press) var(--ease-out);
 	}
+	/* When a long window resets, quieter than its name and straight after it;
+	 * cut before the name or the share is. */
+	.plan-meter-reset {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--text-xs);
+		flex-shrink: 2;
+	}
 	.plan-meter-share {
 		flex: none;
+		margin-left: auto;
 		font-family: var(--font-mono);
 		/* The figure shares its name's line: the same 12px, in the instrument face. */
 		font-size: var(--text-sm);
@@ -5533,12 +5547,6 @@
 	}
 	.plan-meter[data-near="true"] .plan-bar-fill {
 		background: var(--warn);
-	}
-	.plan-told {
-		padding: 6px 8px 0;
-		font-size: var(--text-xs);
-		line-height: var(--text-xs--line-height);
-		color: var(--ink-3);
 	}
 	.plan-bar-track {
 		position: relative;

@@ -7,7 +7,6 @@ import { Band } from "../ui/Band";
 import { harnessMark, Mark, modelMark, providerMark } from "../ui/Mark";
 import { Scroll } from "../ui/Scroll";
 import { accountName, plainModel } from "../accounts";
-import { PlanGauge } from "./PlanGauge";
 
 /** One account of Hotline Agent and the models it serves, or a harness's own list. */
 type AccountRow = {
@@ -133,7 +132,7 @@ function isAuto(level: ConfigChoice): boolean {
 
 /** What the agent page is handed: the teammate's model, account, effort and agent, and what changes each. */
 export type ModelChoices = {
-	/** The account's plan, named on the page's state line and drawn under its models. */
+	/** The account's plan, named on the page's state line; its usage is on the menu's main view. */
 	plan?: PlanUsage | undefined;
 	/** What the page says before a harness has named its model: the harness. */
 	fallbackName?: string | undefined;
@@ -210,8 +209,8 @@ type Level = { kind: "main" } | { kind: "more"; key: string };
  * agents. Its title is the agent; a quiet line says it is in use and on
  * what account; then the effort as a slider, fast mode, speed and context
  * where the model offers them, and the agent's models, one press each,
- * Hotline Agent's under each account with a way to add one. The plan the
- * agent reports follows the models. Choosing keeps the page open: a model
+ * Hotline Agent's under each account with a way to add one, and Change
+ * agent at the foot, back to the list of agents. Choosing keeps the page open: a model
  * switch shows the new model's levels at once, dimmed with its check beating
  * until the desk answers with the effort it landed on.
  */
@@ -478,12 +477,17 @@ export function ModelPage({
 								</button>
 							)}
 							{extra}
-							{plan !== undefined && (
-								<div className="plan-flow">
-									<hr className="menu-rule" />
-									<PlanGauge plan={plan} />
-								</div>
-							)}
+							{/* Usage lives on the menu's main view; the page's foot changes the agent, where the breadcrumb goes too. */}
+							<div className="model-change-flow">
+								<hr className="menu-rule" />
+								<button type="button" className="menu-row model-change" data-quiet="" onClick={onBack}>
+									<span className="menu-row-icon" />
+									<span className="menu-row-words">
+										<span className="menu-row-title">Change agent</span>
+									</span>
+									<ChevronRightIcon className="model-page-chevron" />
+								</button>
+							</div>
 						</>
 					)}
 					{openGroup !== undefined && (

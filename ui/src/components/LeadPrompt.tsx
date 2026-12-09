@@ -43,7 +43,12 @@ export function LeadPrompt({
 	if (notNow || led || roster.length < 2) return null;
 	const suggested = longestOnTeam(roster);
 	return (
-		<section aria-label="Pick a team lead" className="flex shrink-0 items-center gap-2 rounded-md bg-raised px-4 py-1.5 text-sm text-ink">
+		// On the window's top line: it makes room for the window's lead and its controls (ui/Titlebar.tsx), as a band does.
+		<section
+			aria-label="Pick a team lead"
+			data-top-line=""
+			className="flex shrink-0 items-center gap-2 rounded-md bg-raised py-1.5 pr-[calc(1rem+var(--controls-room,0px))] pl-[calc(1rem+var(--lead-room,0px))] text-sm text-ink"
+		>
 			<span className="min-w-0 flex-1">Pick a team lead. {suggested.persona.name} has been on the team longest.</span>
 			<button type="button" className="control btn btn-sm" onClick={() => onLead(suggested.persona.id)}>
 				Make {suggested.persona.name} lead

@@ -86,8 +86,8 @@ export function harnessMark(backendId: string): string | null {
 	if (said.startsWith("claude")) return "anthropic";
 	if (said.startsWith("codex")) return "openai";
 	if (said.startsWith("gemini") || said.startsWith("antigravity")) return "google";
-	if (said.startsWith("cursor")) return "cursor";
-	if (said.startsWith("grok")) return "xai";
+	// Cursor's CLI became Grok Build's; `cursor` is its old id.
+	if (said.startsWith("grok") || said.startsWith("cursor")) return "xai";
 	// Muse Code is Meta's, under the id its first adapter gave it (`muse-acp`) or the registry's (`muse-code`).
 	if (said.startsWith("muse")) return "meta";
 	return null;

@@ -35,7 +35,7 @@ export type AgentChoice = { id: string; name: string; unavailable?: string; sign
 const MORE_AGENTS = "__more__";
 
 /** The agents people know by name: each stands on its own row, ready or not. */
-const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "cursor", "grok-build"];
+const MAJOR_AGENTS = ["antigravity-acp", "claude-acp", "codex-acp", "grok-build"];
 
 /**
  * How many models the page lists on one scroll. An agent with this many or

@@ -14,7 +14,7 @@ const HOTLINE_AGENT = "hotline";
  * only compete with Hotline Agent for the same keys, so they wait behind
  * the disclosure — still there, still startable.
  */
-const FEATURED = new Set(["claude-acp", "codex-acp", "cursor", "grok-build"]);
+const FEATURED = new Set(["claude-acp", "codex-acp", "grok-build"]);
 
 /**
  * Hotline Agent first, then the featured harnesses by name, each greyed with

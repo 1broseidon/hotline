@@ -127,6 +127,26 @@ test("a press opens the dials above the row and another folds them; Escape folds
 	expect(heard).toBe(true);
 });
 
+test("open, the row is the dials' handle: its share fades in place and its words and ring go quiet, but an amber share and ring keep theirs", () => {
+	const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+	const rule = (selector: string) => [...css.matchAll(new RegExp(`\n\t${selector.replace(/[.[\]()]/g, "\\$&")} {([^}]*)}`, "g"))].map((found) => found[1]).join("\n");
+	// Only a calm share fades, by opacity, so its space is held and nothing in the row moves.
+	expect(rule(".plan-foot[data-open] .plan-peek-share:not([data-state])")).toMatch(/opacity:\s*0;/);
+	expect(rule(".plan-peek .plan-peek-share")).toMatch(/transition:\s*opacity 150ms/);
+	expect(css).not.toMatch(/\.plan-foot\[data-open\] \.plan-peek-share[^:]*\{[^}]*display:\s*none/);
+	expect(rule(".plan-foot[data-open] .plan-peek .menu-row-title")).toMatch(/color:\s*var\(--ink-2\)/);
+	expect(rule(".plan-peek .menu-row-title")).toMatch(/transition:\s*color 150ms/);
+	// The ring quiets only when it is not amber.
+	expect(rule(".plan-foot[data-open] .plan-peek-ring g:not([data-state]) > .plan-dial-arc")).toMatch(/stroke:\s*var\(--ink-3\)/);
+});
+
+test("open, trouble on the row stays: the week's amber share and the second line are still drawn", async () => {
+	await gauge({ at: 1, plan: "Max", windows: [five({ usedPercent: 100, status: "limited" }), week({ usedPercent: 86, status: "warning" })] });
+	await act(async () => peek().click());
+	expect(folded()).toMatchObject({ open: "true", share: "86%", shareState: "near", troubleState: "reached" });
+	expect(folded().trouble).toMatch(/^5h full/);
+});
+
 test("trouble is never folded away: another pool's week near its limit says itself under the row, with its mark, in amber", async () => {
 	await gauge({
 		at: 1,

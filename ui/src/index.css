@@ -5540,6 +5540,35 @@
 		font-family: inherit;
 		font-weight: 600;
 	}
+	/* Open, the row is the dials' handle: its words and ring step down to
+	 * the quieter inks and its share fades in place (its space held, nothing
+	 * moves), as the dials carry the numbers. Trouble stays: a share that is
+	 * amber and an amber ring keep their ink. */
+	.plan-peek .menu-row-title {
+		transition: color 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek .menu-row-title {
+		color: var(--ink-2);
+	}
+	.plan-peek .plan-peek-share {
+		transition: opacity 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-share:not([data-state]) {
+		opacity: 0;
+	}
+	.plan-peek-ring .plan-dial-arc {
+		transition:
+			stroke-dasharray 400ms var(--ease-out),
+			stroke 150ms var(--ease-out);
+	}
+	.plan-foot[data-open] .plan-peek-ring g:not([data-state]) > .plan-dial-arc {
+		stroke: var(--ink-3);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.plan-peek :is(.menu-row-title, .plan-peek-share, .plan-dial-arc) {
+			transition: none;
+		}
+	}
 	/* It opens upward: the chevron points up folded, down open. */
 	.plan-peek-chevron {
 		rotate: 180deg;

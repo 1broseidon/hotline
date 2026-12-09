@@ -17,6 +17,14 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
   the same sign-in as the teammates); an older or signed-out `agy`, or an
   API-key sign-in, shows nothing.
 
+### Changed
+
+- Google Antigravity teammates run on your own `agy` (`agy acp`, Antigravity
+  CLI 1.5.22 or later, found on PATH or in `~/.local/bin`) instead of the
+  registry's packaged server, so they use the same program and sign-in as
+  `agy` in your terminal. With no `agy`, or an older one, they stay on the
+  packaged server as before.
+
 ### Fixed
 
 - The plan name Antigravity gives as each session opens no longer makes the

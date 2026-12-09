@@ -107,7 +107,9 @@ async fn talk(
     let attempt = Attempt::new(CancellationToken::new());
     let reached = tokio::time::timeout(
         Duration::from_secs(5),
-        converse(client_transport(), std::env::temp_dir(), &attempt),
+        converse(client_transport(), std::env::temp_dir(), &attempt, &|_| {
+            false
+        }),
     )
     .await
     .expect("the conversation ended");
@@ -143,7 +145,7 @@ async fn a_refused_sign_in_is_said_in_fixed_words_not_the_agents() {
 
 #[tokio::test]
 async fn a_terminal_login_is_handed_back_to_run_once_the_agent_is_gone() {
-    let (reached, attempt, opens) = talk(&["terminal", "login"], false).await;
+    let (reached, attempt, opens) = talk(&["terminal"], false).await;
     if cfg!(unix) {
         let Ok(Reached::Terminal(method)) = reached else {
             panic!("{reached:?}");
@@ -152,10 +154,88 @@ async fn a_terminal_login_is_handed_back_to_run_once_the_agent_is_gone() {
         // Chosen by sign_in once the ACP process has left.
         assert_eq!(attempt.poll().method, None);
     } else {
-        // No terminal sign-in off unix: the next method is the agent's own.
-        assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
+        // No terminal sign-in off unix.
+        assert_eq!(reached.unwrap_err(), "This agent offers no sign-in here.");
     }
     assert!(opens >= 1);
+}
+
+/// The agent's own sign-in comes before its terminal login, wherever it
+/// lists it.
+#[tokio::test]
+async fn the_agents_own_sign_in_comes_before_its_terminal_login() {
+    let (reached, attempt, opens) = talk(&["terminal", "login"], false).await;
+    assert!(matches!(reached, Ok(Reached::Opened(_))), "{reached:?}");
+    assert_eq!(opens, 2);
+    assert_eq!(attempt.poll().method, Some("agent"));
+}
+
+/// The methods each first-class agent listed to an `initialize` alone on
+/// 2026-12-08 (no session, no sign-in), as they listed them.
+fn listed(agent: &str) -> Vec<AuthMethod> {
+    let methods = match agent {
+        // codex-acp 2.13.0
+        "codex" => serde_json::json!([
+            {"id": "api-key", "name": "API Key", "description": "Use an API key to authenticate",
+             "_meta": {"api-key": {"provider": "openai"}}},
+            {"id": "chat-gpt", "name": "ChatGPT", "description": "Use ChatGPT to authenticate"},
+        ]),
+        // claude-agent-acp 0.115.1
+        "claude" => serde_json::json!([
+            {"type": "terminal", "id": "claude-ai-login", "name": "Claude Subscription",
+             "args": ["--cli", "auth", "login", "--claudeai"]},
+            {"type": "terminal", "id": "console-login", "name": "Anthropic Console",
+             "args": ["--cli", "auth", "login", "--console"]},
+        ]),
+        // antigravity-acp 1.5.2
+        "antigravity" => serde_json::json!([
+            {"id": "oauth-personal", "name": "Log in with Google"},
+            {"id": "oauth-business", "name": "Log in with Gemini Enterprise"},
+            {"id": "gemini-api-key", "name": "Gemini API key"},
+            {"id": "agent-platform", "name": "Gemini Enterprise Agent Platform"},
+        ]),
+        // grok 2.0.15
+        "grok" => serde_json::json!([{"id": "grok.com", "name": "Cursor"}]),
+        other => panic!("{other} was not probed"),
+    };
+    serde_json::from_value(methods).unwrap()
+}
+
+/// By kind, not by agent: the agent's own sign-in, then its terminal login,
+/// then an API key only when the key it names is set.
+#[test]
+fn the_row_signs_in_by_the_agents_own_sign_in_before_a_terminal_and_a_key_last() {
+    let none_set = |_: &str| false;
+    let id = |methods: &[AuthMethod], key_set: &(dyn Fn(&str) -> bool + Sync)| {
+        chosen(methods, key_set).map(|method| method.id().to_string())
+    };
+    // Codex lists its API key first; the row signs in with ChatGPT.
+    assert_eq!(id(&listed("codex"), &none_set).as_deref(), Some("chat-gpt"));
+    assert_eq!(
+        id(&listed("codex"), &|name| name == "OPENAI_API_KEY").as_deref(),
+        Some("chat-gpt"),
+        "a set key still comes last"
+    );
+    // Its key alone: only when OPENAI_API_KEY is set.
+    let key_only = &listed("codex")[..1];
+    assert_eq!(id(key_only, &none_set), None);
+    assert_eq!(
+        id(key_only, &|name| name == "OPENAI_API_KEY").as_deref(),
+        Some("api-key")
+    );
+    if cfg!(unix) {
+        assert_eq!(
+            id(&listed("claude"), &none_set).as_deref(),
+            Some("claude-ai-login")
+        );
+    }
+    assert_eq!(
+        id(&listed("antigravity"), &none_set).as_deref(),
+        Some("oauth-personal")
+    );
+    // A key that names no provider names no variable: never the row's.
+    assert_eq!(id(&listed("antigravity")[2..3], &|_| true), None);
+    assert_eq!(id(&listed("grok"), &none_set).as_deref(), Some("grok.com"));
 }
 
 #[tokio::test]

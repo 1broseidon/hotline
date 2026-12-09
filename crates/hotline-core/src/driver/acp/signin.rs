@@ -1,12 +1,15 @@
 //! Signing an agent in from its row in the switcher, with no teammate on it.
 //!
 //! The agent is started exactly as a look starts it ([`models::Spawned`]):
-//! its registry launch, that launch's environment alone, its own empty look
-//! folder, its own process group. Nothing from the wire reaches the process
+//! its registry launch, the desk's own environment (as every child of the
+//! desk has) plus that launch's variables and no teammate's, its own empty
+//! look folder, its own process group. Nothing from the wire reaches the process
 //! but the agent's id, which must name an installed agent. It is asked to
 //! open a session; one that opens means it was signed in already. One that
-//! is refused as "sign in first" is signed in by the first method it lists
-//! that Hotline runs ([`super::auth::supported`]):
+//! is refused as "sign in first" is signed in by the method [`chosen`] picks
+//! from those Hotline runs ([`super::auth::supported`]), by kind: the
+//! agent's own sign-in first, its terminal login next, an API key last and
+//! only when the key is set:
 //!
 //! - an Agent method is ACP `authenticate` on that connection (the agent
 //!   opens its own login, in the browser), then a session again to confirm;
@@ -150,7 +153,16 @@ async fn sign_in(
 ) -> Result<BackendOffer, String> {
     let mut agent = Spawned::start(root, backend_id, launch).map_err(|_| NO_START.to_string())?;
     let pipes = agent.pipes().ok_or(NO_START)?;
-    let reached = converse(pipes, agent.folder.clone(), attempt).await;
+    // Whether a key is set, never what it is: in the launch's own variables
+    // or the desk's, which the agent inherits.
+    let key_set = |name: &str| {
+        launch
+            .env
+            .iter()
+            .any(|(set, value)| set == name && !value.is_empty())
+            || std::env::var_os(name).is_some_and(|value| !value.is_empty())
+    };
+    let reached = converse(pipes, agent.folder.clone(), attempt, &key_set).await;
     agent.leave().await;
     let method = match reached? {
         Reached::Opened(offer) => return Ok(offer),
@@ -181,9 +193,75 @@ enum Reached {
     Terminal(AuthMethodTerminal),
 }
 
+/// Which of the methods an agent lists the row's Sign in runs, by kind, the
+/// agent's own order within each:
+///
+/// 1. one the agent does itself (an ACP Agent method: its browser or
+///    subscription sign-in) that is not an API key;
+/// 2. its own login in a terminal (a Terminal method);
+/// 3. an Agent method that only takes an API key, and only when the key it
+///    names is set (`key_set`): the row takes no key, so one that is not set
+///    could only fail.
+///
+/// ACP v1 says only Agent or Terminal, so an API-key method is known by what
+/// it says of itself: `_meta["api-key"]` (codex-acp's, with its provider),
+/// or an id or name that says "API key". The key it names is its provider's
+/// `<PROVIDER>_API_KEY`; one that names no provider names no key.
+pub(super) fn chosen(
+    methods: &[AuthMethod],
+    key_set: &(dyn Fn(&str) -> bool + Sync),
+) -> Option<AuthMethod> {
+    methods
+        .iter()
+        .filter(|method| super::auth::supported(method))
+        .filter_map(|method| {
+            let rank = match method {
+                AuthMethod::Terminal(_) => 1,
+                AuthMethod::Agent(agent) => match api_key(agent) {
+                    None => 0,
+                    Some(Some(name)) if key_set(&name) => 2,
+                    Some(_) => return None,
+                },
+                _ => return None,
+            };
+            Some((rank, method))
+        })
+        // The first of the lowest rank: the agent's order within a kind.
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, method)| method.clone())
+}
+
+/// For a method that only takes an API key, the variable the key would be
+/// in, when the method says whose key it is.
+fn api_key(method: &agent_client_protocol::v1::schema::AuthMethodAgent) -> Option<Option<String>> {
+    let declared = method.meta.as_ref().and_then(|meta| meta.get("api-key"));
+    let said = |text: &str| {
+        let text = text.to_ascii_lowercase().replace(['_', ' '], "-");
+        text.contains("api-key") || text.contains("apikey")
+    };
+    if declared.is_none() && !said(&method.id.to_string()) && !said(&method.name) {
+        return None;
+    }
+    let provider = declared
+        .and_then(|declared| declared.get("provider"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|provider| {
+            !provider.is_empty()
+                && provider
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        });
+    Some(provider.map(|provider| {
+        format!(
+            "{}_API_KEY",
+            provider.to_ascii_uppercase().replace('-', "_")
+        )
+    }))
+}
+
 /// ACP with the agent over `transport`: initialize offering terminal
 /// sign-in where Hotline runs one, open a session, and when that is refused
-/// as "sign in first", sign in by the first method Hotline runs.
+/// as "sign in first", sign in by the method [`chosen`] picks.
 async fn converse(
     transport: ByteStreams<
         impl futures_util::AsyncWrite + Send + 'static,
@@ -191,6 +269,7 @@ async fn converse(
     >,
     folder: std::path::PathBuf,
     attempt: &Attempt,
+    key_set: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Reached, String> {
     let (ready, started) = oneshot::channel();
     let (done, finished) = oneshot::channel::<()>();
@@ -222,11 +301,7 @@ async fn converse(
                 return Err("The agent would not open a session.".into());
             }
         }
-        let method = initialized
-            .auth_methods
-            .iter()
-            .find(|method| super::auth::supported(method))
-            .cloned()
+        let method = chosen(&initialized.auth_methods, key_set)
             .ok_or("This agent offers no sign-in here.")?;
         match method {
             AuthMethod::Agent(method) => {

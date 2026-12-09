@@ -396,6 +396,48 @@ async fn session_set_backend_moves_an_idle_teammate_and_withdraws_the_agents_old
     );
 }
 
+/// A mode is not carried across a change of agent, there or back: the
+/// teammate arrives on each agent in its default, so Always approve needs a
+/// new press every time it arrives, even back on the agent it was picked on.
+#[tokio::test]
+async fn a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one() {
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("set-backend-mode", quiet.clone());
+    let mut socket = desk(port).await;
+    let ada = create(&mut socket, 1, "Ada").await;
+    let id = ada["id"].as_str().unwrap().to_string();
+    assert_eq!(set_backend(&mut socket, 2, &id, "codex").await["ok"], true);
+    ask(
+        &mut socket,
+        json!({
+            "id": 3,
+            "cmd": "session.set_mode",
+            "params": { "personaId": id, "modeId": "bypassPermissions" },
+        }),
+    )
+    .await;
+    assert_eq!(answered(&mut socket, 3).await["ok"], true);
+    assert_eq!(
+        room::roster(&log)[0].mode_id.as_deref(),
+        Some("bypassPermissions")
+    );
+    assert_eq!(
+        set_backend(&mut socket, 4, &id, "hotline").await["ok"],
+        true
+    );
+    assert_eq!(
+        room::roster(&log)[0].mode_id,
+        None,
+        "the new agent's default"
+    );
+    assert_eq!(set_backend(&mut socket, 5, &id, "codex").await["ok"], true);
+    assert_eq!(
+        room::roster(&log)[0].mode_id,
+        None,
+        "and back, its default again"
+    );
+}
+
 /// A teammate mid-turn keeps its turn: the record changes now, and the
 /// switch is handed to the room marked as waiting for the turn. The room
 /// lands it when the turn ends, or before the next line

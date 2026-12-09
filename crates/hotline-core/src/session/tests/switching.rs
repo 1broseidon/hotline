@@ -17,6 +17,7 @@ fn begin(room: &Arc<Room>, target: &str, waiting: bool) -> u64 {
     moved.model_id = None;
     moved.effort_id = None;
     moved.config_choices.clear();
+    moved.mode_id = None;
     moved.updated_at = now_ms();
     room::append_persona(&room.log, &moved).unwrap();
     room.agent_switch_begin("ada", &previous, target, waiting)
@@ -514,4 +515,75 @@ async fn going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key
     );
     // Claude's own start holds the key back again.
     assert!(!handed(after.last().unwrap()), "{after:?}");
+}
+
+/// Going back puts back a mode only when the person picked it on the agent
+/// it goes back to: not one the record holds from another writer, and not
+/// one picked on another agent.
+#[tokio::test]
+async fn going_back_restores_only_the_mode_the_person_picked_on_that_agent() {
+    for (case, picked_on) in [
+        ("picked", Some("hotline")),
+        ("unpicked", None),
+        ("elsewhere", Some("codex-acp")),
+    ] {
+        let (room, agents) = running_on_hotline(&format!("switch-mode-{case}")).await;
+        let mut ada = room.persona("ada").unwrap();
+        ada.mode_id = Some("plan".to_string());
+        room::append_persona(&room.log, &ada).unwrap();
+        if let Some(backend) = picked_on {
+            crate::session::switch::mode_chosen(room.log.root(), "ada", backend, "plan");
+        }
+        agents.refuse_backend("codex-acp", &never_started());
+        let token = begin(&room, "codex-acp", false);
+        assert_eq!(
+            room.persona("ada").unwrap().mode_id,
+            None,
+            "{case}: the new agent's default"
+        );
+        room.agent_switch_soon("ada", token).await.unwrap();
+        settled(&room).await.expect("the row says why");
+        let back = room.persona("ada").unwrap();
+        assert_eq!(back.backend_id, "hotline");
+        assert_eq!(
+            back.mode_id.as_deref(),
+            (case == "picked").then_some("plan"),
+            "{case}"
+        );
+    }
+}
+
+/// Back in the mode that approves everything, which the person picked
+/// there, the conversation is told again that no card will appear.
+#[tokio::test]
+async fn going_back_into_always_approve_says_again_that_cards_are_skipped() {
+    use crate::driver::acp::modes::{RUN_EVERYTHING, relaunches};
+    let always = ["cursor", "grok-build"]
+        .into_iter()
+        .find(|backend| relaunches(backend, RUN_EVERYTHING))
+        .expect("an agent whose Always approve is a launch");
+    let (room, agents) = running_on_hotline("switch-mode-always").await;
+    let mut ada = room.persona("ada").unwrap();
+    ada.backend_id = always.to_string();
+    ada.mode_id = Some(RUN_EVERYTHING.to_string());
+    room::append_persona(&room.log, &ada).unwrap();
+    crate::session::switch::mode_chosen(room.log.root(), "ada", always, RUN_EVERYTHING);
+    agents.refuse_backend("codex-acp", &never_started());
+    let token = begin(&room, "codex-acp", false);
+    room.agent_switch_soon("ada", token).await.unwrap();
+    settled(&room).await.expect("the row says why");
+    assert_eq!(
+        room.persona("ada").unwrap().mode_id.as_deref(),
+        Some(RUN_EVERYTHING)
+    );
+    let name = crate::driver::acp::registry::name_of(room.log.root(), always).unwrap();
+    let told: Vec<String> = tape(&room, "ada")
+        .iter()
+        .filter(|event| event["kind"] == "notice")
+        .filter_map(|event| event["text"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        told.contains(&format!("{name} skips permission cards")),
+        "{told:?}"
+    );
 }

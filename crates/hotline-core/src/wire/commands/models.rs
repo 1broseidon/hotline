@@ -441,6 +441,9 @@ pub(super) async fn set_backend(
         moved.model_id = model_id.map(str::to_string);
         moved.effort_id = None;
         moved.config_choices.clear();
+        // Nor its mode: a teammate arrives on an agent in that agent's
+        // default, and Always approve needs a new press each time it does.
+        moved.mode_id = None;
         moved.updated_at = chrono::Utc::now().timestamp_millis();
         // The person's Always to hand it work was given for the agent it ran
         // on: on another one it is suspended and asks once, and back on that

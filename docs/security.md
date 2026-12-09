@@ -3368,6 +3368,32 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   `wire::tests::seats::an_agents_sign_in_is_the_desks_own_and_ends_with_its_socket`.
 
 
+### Moving a teammate to another agent
+
+`session.set_backend` moves the record, then the switch lands or goes back
+(`session/switch.rs`).
+
+- **Mode:** never carried across a change of agent. The teammate arrives on
+  each agent in that agent's default, so Always approve needs a new press
+  every time it arrives, back on an agent it was picked on too. A switch that
+  goes back restores a mode only when the person picked it there with
+  `session.set_mode`, which keeps that pick apart from the record's `modeId`
+  (`modes-chosen.json`: agent and mode by teammate); a mode the agent
+  reported, or any other writer's, is never restored. Back in a mode that
+  approves everything, the conversation is told again that permission cards
+  are skipped. An agent is never sent a mode id its session did not list: an
+  agent that lists none is sent none, and its default stands.
+- **Computer:** going back takes from the computer what a forward change
+  takes (`computer_taken`): back from a confined agent to one that runs as
+  the person, the computer a protected key may have reached is stopped before
+  that agent starts.
+- **Tests:** `session::tests::switching` (`going_back_restores_only_the_mode_the_person_picked_on_that_agent`,
+  `going_back_into_always_approve_says_again_that_cards_are_skipped`,
+  `going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached`);
+  `wire::tests::models::a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one`;
+  `driver::acp::tests::config::an_agent_that_lists_no_modes_is_sent_no_mode_id`.
+
+
 ### An agent installed from the ACP registry
 
 - **Default:** the registry's index is fetched over https once a day, and

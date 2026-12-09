@@ -307,7 +307,11 @@ impl Room {
 
     /// The record back on the agent, model, effort and settings it ran on,
     /// under the policy lock, leaving whatever else changed meanwhile (a new
-    /// name, a goal) as it is now.
+    /// name, a goal) as it is now. Its mode comes back only when the person
+    /// picked it on that agent ([`mode_chosen`]); a mode the agent reported,
+    /// or any other writer's, does not, and the agent's default stands.
+    /// Back in a mode that approves everything, the conversation is told so
+    /// again, as it was when the person chose it.
     ///
     /// Going back is a change of agent like any other, so it takes what a
     /// forward change takes from the teammate's computer
@@ -330,8 +334,27 @@ impl Room {
             back.model_id.clone_from(&previous.model_id);
             back.effort_id.clone_from(&previous.effort_id);
             back.config_choices.clone_from(&previous.config_choices);
+            back.mode_id = previous.mode_id.clone().filter(|mode| {
+                chosen_mode(self.log.root(), persona_id).as_ref()
+                    == Some(&(previous.backend_id.clone(), mode.clone()))
+            });
             back.updated_at = chrono::Utc::now().timestamp_millis();
             room::append_persona(&self.log, &back)?;
+            if let Some(mode) = &back.mode_id
+                && crate::driver::acp::modes::relaunches(&back.backend_id, mode)
+            {
+                let name = crate::driver::acp::registry::name_of(self.log.root(), &back.backend_id)
+                    .unwrap_or_else(|| back.backend_id.clone());
+                self.write(
+                    persona_id,
+                    &TranscriptEvent::Notice {
+                        id: new_id(),
+                        ts: now_ms(),
+                        level: NoticeLevel::Info,
+                        text: format!("{name} skips permission cards"),
+                    },
+                );
+            }
             crate::wire::commands::persona::computer_taken(&now, &back)
         };
         if let Some(taken) = taken
@@ -408,4 +431,56 @@ impl Room {
             held = self.start_gate(persona_id).lock_owned().await;
         }
     }
+}
+
+/// The mode the person last picked for each teammate (`session.set_mode`),
+/// with the agent it was picked on: kept apart from the record's `modeId`,
+/// which a reported or migrated mode may also be written to, so a switch
+/// that goes back restores only the person's own pick. Lost with the file,
+/// nothing is restored, which is the safe side.
+fn chosen_modes_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("modes-chosen.json")
+}
+
+static CHOSEN_MODES: Mutex<()> = Mutex::new(());
+
+fn read_chosen_modes(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<String, (String, String)> {
+    std::fs::read(chosen_modes_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The person picked `mode_id` for this teammate on `backend_id`.
+pub(crate) fn mode_chosen(
+    root: &std::path::Path,
+    persona_id: &str,
+    backend_id: &str,
+    mode_id: &str,
+) {
+    let _held = lock(&CHOSEN_MODES);
+    let mut chosen = read_chosen_modes(root);
+    chosen.insert(
+        persona_id.to_string(),
+        (backend_id.to_string(), mode_id.to_string()),
+    );
+    let path = chosen_modes_path(root);
+    let written = serde_json::to_vec(&chosen)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| {
+            let draft = path.with_extension("json.tmp");
+            std::fs::write(&draft, bytes)?;
+            std::fs::rename(&draft, &path)
+        });
+    if let Err(error) = written {
+        eprintln!("{persona_id}'s chosen mode was not kept: {error}");
+    }
+}
+
+/// The agent and mode the person last picked for this teammate.
+fn chosen_mode(root: &std::path::Path, persona_id: &str) -> Option<(String, String)> {
+    let _held = lock(&CHOSEN_MODES);
+    read_chosen_modes(root).remove(persona_id)
 }

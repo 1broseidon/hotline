@@ -101,7 +101,7 @@ mod secrets;
 mod send_trace;
 mod sides;
 mod start;
-mod switch;
+pub(crate) mod switch;
 pub(crate) use sides::{newest_line, preview_line};
 pub(crate) mod browser;
 mod browser_passkeys;

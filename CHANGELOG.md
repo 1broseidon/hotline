@@ -8,6 +8,38 @@ versions follow [Semantic Versioning](https://semver.org/). A tag
 
 ## [Unreleased]
 
+### Changed
+
+- Cursor and Grok Build are one agent, Grok Build, as Cursor's agent CLI
+  and xAI's Grok CLI merged into Grok Build 2.0. The Grok Build row runs
+  whichever this machine has, newest first: `grok` 2.x, a `cursor-agent`
+  that has switched, the legacy Cursor CLI (`cursor-agent acp`), or the
+  legacy Grok CLI. `cursor` is an alias of `grok-build`, and the ACP
+  registry's own Cursor entry is no longer listed.
+- Teammates on Cursor, and a desk default of Cursor, move to Grok Build once
+  when the desk opens (`backend-id-grok-build`). Model, effort and mode come
+  along; one Grok Build does not offer falls to its default, and the
+  teammate's first Grok Build session says "Model set to default" or
+  "Effort set to default" once. Cursor's session is not handed to Grok
+  Build: the first Grok Build session is a new one, and tapes are kept.
+- Run Everything is Grok Build's Always approve (same mode id): the CLI
+  starts with `--always-approve` (`--force` on the legacy Cursor CLI) and
+  `grok` sessions open in its yolo mode. A permission request that still
+  comes in that mode is answered by the desk with the request's one-time
+  allow, and no card is raised; never an allow-always.
+- The warning that Grok Build's own settings approve everything is said
+  once per teammate, not at every start, and never to a teammate the person
+  put in Always approve.
+- Settings → Updates runs `grok update` for Grok Build, and offers a legacy
+  Grok or Cursor CLI the switch to 2.0 by its own updater, only on Update.
+
+### Security
+
+- The desk no longer reads the Grok CLI's sign-in. Grok Build's plan is read
+  only from the CLI, by `_x.ai/billing` (1.x) or `_x.ai/account/usage`
+  (2.0); the read of `auth.json` (or `GROK_AUTH`) and the token-bearing
+  request to xAI's billing endpoint are removed.
+
 ## [0.51.2] - 2026-12-07
 
 The notes for the person using Hotline are in `docs/releases/0.51.2.md`,

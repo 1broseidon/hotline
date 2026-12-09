@@ -143,8 +143,8 @@ archive Hotline does not download). A missing login is not missing: that shows
 up when the session starts.
 
 The registry is data, not code. It is a table of agents Hotline has been taught
-by hand (Cursor, opencode, Gemini CLI; Claude Code and Codex through their
-ACP adapters), the ACP registry's published catalogue fetched from
+by hand (Grok Build, opencode, Gemini CLI; Claude Code and Codex through
+their ACP adapters), the ACP registry's published catalogue fetched from
 `cdn.agentclientprotocol.com` and cached for a day at
 `cache/acp-registry.json` in the data directory, and a probe of what is
 actually installed. A locally installed binary always wins over a
@@ -1485,8 +1485,8 @@ agent offers the steering extension. The agent says so in `initialize`, under
 `_meta.steering.supported`, which is what sets `capabilities.activeInput`.
 Hotline then sends the line as a `_session/steering` request carrying
 `idleBehavior: "promptRequired"`. Claude Code's, Codex's and Muse Code's
-adapters offer it. Gemini CLI, Cursor, opencode and Grok Build did not as of
-2026-09-24; their lines wait for the turn to end, as every ACP line did before.
+adapters offer it. Gemini CLI, Cursor's CLI, opencode and Grok Build did not
+as of 2026-09-24; their lines wait for the turn to end, as every ACP line did before.
 
 Lines go one at a time, in the order they were said, and only while Hotline's
 `session/prompt` is out. A line the agent does not take comes back to the
@@ -1525,10 +1525,57 @@ servers with no saved token are absent with a sentence saying why, and are
 never labelled connected.
 
 Hotline draws permission cards, but it does not decide whether the agent sends
-the requests. For Cursor, if `~/.cursor/cli-config.json` has
-`approvalMode` `unrestricted`, a warning notice is written on the tape at
-start so a person who thinks they are behind a gate that is not there is
-told. Other backends: Hotline does not guess.
+the requests. A Grok Build teammate not in Always approve whose CLI is set
+to approve everything by itself (`[ui] permission_mode = "always-approve"`
+in the Grok home's `config.toml`, or `approvalMode` `unrestricted` in
+`~/.cursor/cli-config.json` for the legacy Cursor CLI) gets one warning on
+its tape, "Grok Build skips permission cards", the first time it starts and
+never again (`approval-notices.json` in the data directory keeps who was
+told). A teammate the person put in Always approve is not told what it
+chose. Other backends: Hotline does not guess.
+
+### Grok Build
+
+Cursor's agent CLI and xAI's Grok CLI merged into one, Grok Build 2.0, in
+December 2026. Hotline has one agent for it, `grok-build`; `cursor` is an
+alias of it (`driver/acp/grok_build.rs`): a teammate, a draft or a
+`session.set_backend` naming `cursor` lands on `grok-build`, and the ACP
+registry's own `cursor` entry is never listed. Which program runs it is read
+off the machine, by what each says to `--version`, in this order:
+
+1. `grok` that is 2.x (`grok 2.0.15 (…) [unified]`): `grok agent stdio`.
+2. `cursor-agent` that has switched to 2.x: `cursor-agent agent stdio`.
+3. The legacy Cursor CLI (`cursor-agent`, a dated version): `cursor-agent acp`.
+4. The legacy Grok CLI (`grok` 1.x): `grok agent stdio`, as before.
+
+With none of them the row is unavailable, naming `grok`. A legacy CLI keeps
+working, and the Updates screen offers 2.0 as its update, run by the CLI's
+own switch only when the person presses Update (`grok update --channel
+unified`, `cursor-agent update --channel grok`).
+
+Grok Build offers Always approve (mode id `run-everything`, the id Cursor's
+Run Everything had) beside the modes its session lists, and Ask first when it
+lists none. Always approve is a launch, not a session mode: the CLI is
+started with `--always-approve` (`--force` for the legacy Cursor CLI) and,
+for `grok`, `session/new`, `session/load` and `session/resume` carry
+`_meta.yoloMode: true`; moving into or out of it starts the session again.
+A permission request that still arrives in Always approve is answered by
+Hotline with the request's own allow-once option, and logged; with no
+allow-once option, the card is raised as for any teammate
+(`translate.rs` `ask_permission`). Nothing is allowed for always, and every
+other rule of the desk (the folder wall, sign-in requests, a teammate's
+reach) stands as it was.
+
+The room file's migration `backend-id-grok-build` (`hotline-store`
+`Log::migrate_grok_build`) moves every teammate on `cursor`, and a desk
+default of `cursor`, to `grok-build`, once. Model, effort, mode and other
+choices ride along to be tried on Grok Build; one it does not offer falls to
+the agent's own and the teammate's first Grok Build session says one quiet
+line, "Model set to default" or "Effort set to default"
+(`grok-build-moved.json` in the data directory holds who has not opened one
+yet). Cursor's session checkpoints stay under `cursor`, where nothing reads
+them: the first Grok Build session is a new one. Tapes keep the agent each
+chapter ran on.
 
 ## The computer
 
@@ -2840,7 +2887,7 @@ and the session's stop.
 An ACP session id is opaque to the agent that issued it. The teammate's
 record keeps one per backend (`sessionCheckpoints`), so a teammate that
 moves between harnesses and back finds both conversations where it left
-them, and Cursor is never handed Claude's session id.
+them, and Grok Build is never handed Claude's session id.
 
 Some agents issue an id at `session/new` they cannot reopen until a prompt
 has committed, so the checkpoint is written when the first turn of a fresh

@@ -23,10 +23,9 @@ modes:
 | --- | --- |
 | Claude Code | the `claude` CLI, and `npx` |
 | Codex | the `codex` CLI, and `npx` |
-| Cursor | `cursor-agent` |
+| Grok Build | `grok` (Grok Build 2.0), or the older `cursor-agent` or `grok` 1.x |
 | opencode | `opencode` |
 | Gemini CLI | `gemini` |
-| Grok Build | `grok` |
 | Muse Code | the `muse` CLI, and `npx` |
 
 Hotline also reads the [Agent Client Protocol](https://agentclientprotocol.com)
@@ -56,6 +55,25 @@ one trusts its permission model.
 A message you send while a Claude Code, Codex or Muse Code teammate is
 working reaches the task it is on. Other tools read it when they finish the
 turn.
+
+### Grok Build
+
+Cursor's agent CLI and xAI's Grok CLI are now one tool, Grok Build 2.0, and
+Hotline has one Grok Build agent for it. It runs whichever of them this
+machine has, newest first. On an older Cursor or Grok CLI, **Settings →
+Updates** offers **2.0** on the Grok Build row; nothing changes until you
+press **Update**.
+
+Teammates that ran on Cursor move to Grok Build when Hotline updates, with
+their model, effort and permission mode. If Grok Build does not offer the
+model or effort, the teammate uses Grok Build's default and its chat says
+so once. Each starts a new Grok Build session; its chat history stays.
+
+Grok Build's **Always approve** permission mode (Cursor's **Run
+Everything**) lets it run its tools without asking. If it still asks
+about a tool in that mode, Hotline allows that one call and shows no card.
+If Grok Build is set to approve everything in its own settings, the
+teammate's chat says so once, the first time it starts.
 
 **Settings → General → New teammates → Thinks with** sets which driver a
 new teammate gets, and **Model** which model, when that is Hotline Agent.

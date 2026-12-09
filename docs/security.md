@@ -3333,6 +3333,31 @@ directory, granted to it as one more read-only extra folder.
   harness. The updater's and the speech engine build's copies of ZIP are
   older versions, behind their own signature and pinned hash.
 
+### Grok Build's Always approve
+
+- **Default:** off. A Grok Build teammate asks through Hotline's cards like
+  any harness teammate until the person picks Always approve (mode id
+  `run-everything`) in its mode picker.
+- **Grant source:** the person, per teammate, through `session.set_mode` or
+  the teammate's record; a teammate moved from Cursor's Run Everything keeps
+  it (docs/sessions.md, "Grok Build").
+- **Enforcement:** the CLI is started with `--always-approve` (`--force` for
+  the legacy Cursor CLI) and `grok` sessions open with `_meta.yoloMode`
+  (`driver/acp/modes.rs`). A permission request that still arrives is
+  answered in `driver/acp/translate.rs` `ask_permission`, after the check
+  that refuses a harness's own sign-in prompt mid-session: with the
+  request's `allow_once` option only, never `allow_always`, logged as
+  "allowed … without a card (Always approve)"; a request with no
+  `allow_once` option raises the card as before. This sits where the card
+  would, so nothing the card does not decide changes: the folder wall on
+  Hotline's file callbacks, a teammate's reach, its granted folders and
+  MCP servers, and the desk's own consent cards (first contact, cookies,
+  credentials) are untouched. The flag is read from the launch the session
+  started with, so a teammate moved out of Always approve is restarted and
+  asks again.
+- **Proof:** `driver/acp/modes.rs` tests; `driver/acp/tests/turns.rs`
+  `always_approve_answers_a_request_that_still_comes_with_allow_once`.
+
 ### Harness updates (task-341)
 
 - **Default:** nothing is installed or updated until the person presses
@@ -3352,8 +3377,11 @@ directory, granted to it as one more read-only extra folder.
   (`winget upgrade --id <id> --exact`, the id read from the package's folder
   and refused unless it is letters, digits, dots, dashes and plus signs), or
   the CLI's own updater (`claude update`, `cursor-agent update`,
-  `opencode upgrade`). A step that exits cleanly but leaves the version
-  where it was is reported as having changed nothing. On Windows, which
+  `grok update`, `opencode upgrade`; for a legacy Grok or Cursor CLI, its
+  switch to Grok Build 2.0, `grok update --channel unified` or
+  `cursor-agent update --channel grok`, run only on Update). A step that
+  exits cleanly but leaves the version where it was is reported as having
+  changed nothing. On Windows, which
   will not replace a running program's file, a CLI's step that fails
   because the file is in use is run again after five seconds, three times
   in all, and then reported as in use with what to do; nothing is stopped
@@ -5113,30 +5141,28 @@ nothing of the account.
   cannot be started or does not answer, the reading is the last one in
   Codex's own session logs (`driver/acp/plan/codex_log.rs`), which are also
   read after every turn.
-- **Grok Build** (`driver/acp/plan/grok_billing.rs`): the desk reads the
-  Grok CLI's sign-in itself. It reads `auth.json` in `GROK_HOME` (else
-  `~/.grok`), or `GROK_AUTH` when that holds it, and takes the `key` of only
-  the two entries the CLI signs in as
-  (`https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828`, then
-  `https://accounts.x.ai/sign-in`). It reads nothing, and sends nothing, when
-  the entry is in `api_key` mode, when `XAI_API_KEY` is set, when any
-  `GROK_*` setting that chooses another issuer, client, principal, auth
-  command, proxy, models endpoint or config is set, or when the CLI's
-  `config.toml`, `managed_config.toml` or `requirements.toml` (in the Grok
-  home or `/etc/grok`) has an `auth`, `grok_com_config` or `endpoints`
-  section. The token is sent once, as the bearer of one `GET
-  https://cli-chat-proxy.grok.com/v1/billing?format=credits` over rustls with
-  a ten-second bound, and dropped. It is never logged, written, kept, put in
-  a reading, on the wire, in the window or in an error; an error names the
-  failure in the desk's own words (a status code, a timeout), never the
-  response's body. The desk never refreshes the token or writes the file: an
-  expired sign-in is no reading until the CLI signs in again.
+- **Grok Build** (`driver/acp/plan/grok_cli.rs`): the CLI teammates are
+  started with (`grok agent stdio`, or `cursor-agent` as resolved in
+  docs/sessions.md, "Grok Build") is started the same way
+  (`cache/plan-read/grok-build`), sent `initialize` and `_x.ai/billing`
+  (Grok 1.x answers it), and, only when that is unknown (-32601),
+  `_x.ai/account/usage` (Grok Build 2.0), all with no parameters; never
+  `authenticate`, `session/new` or a prompt. It is ended the same way. The
+  CLI reads its own sign-in. The desk reads no Grok sign-in: through 0.51 it
+  read `auth.json` in the Grok home (or `GROK_AUTH`) and sent its token to
+  xAI's billing endpoint when the CLI could not say; that read and that
+  request are gone, and a CLI that cannot say (signed out, too old, slow)
+  is no reading. What the desk reads of the Grok home now holds no
+  credential: `models_cache.json` (Grok 1.x's model list, read only while
+  the legacy CLI is the one in use) and `config.toml`'s `[ui]` approval
+  setting (for the one-time warning in docs/sessions.md); for the legacy
+  Cursor CLI, `approvalMode` in `~/.cursor/cli-config.json`.
 
 | Boundary | Proof |
 | --- | --- |
 | The Claude CLI is sent only control requests, never a user message, and exits when its stdin closes; a login without plan limits is no reading | `driver/acp/plan/claude_cli.rs` `the_cli_is_asked_its_account_and_usage_and_nothing_else`, `a_login_whose_plan_limits_do_not_apply_has_no_reading` |
 | A CLI that never answers is killed, its group with it, when its time is up | `driver/acp/plan/claude_cli.rs` `a_cli_that_never_answers_is_killed_when_its_time_is_up` |
 | `codex app-server` is greeted and asked only its rate limits and its models; one that cannot be reached leaves the reading to Codex's logs | `driver/acp/plan/codex_server.rs` `the_app_server_is_greeted_then_asked_its_rate_limits_and_models`; `driver/acp/plan.rs` `codex_is_read_from_its_app_server_and_from_its_logs_when_that_cannot_be_reached` |
-| Grok's token is the bearer of the one billing request; an API key, another deployment's sign-in, an override or a config section that chooses another account sends nothing | `driver/acp/plan/grok_billing.rs` `the_sign_ins_token_is_the_bearer_of_one_billing_request`, `another_account_or_deployment_or_an_api_key_is_left_to_the_cli` |
-| No error says the token, whatever the endpoint answers or the file holds | `driver/acp/plan/grok_billing.rs` `a_failed_request_never_says_the_token` |
+| The Grok CLI is greeted and asked only its billing, then its account's use when billing is unknown; never a sign-in or a session; it exits when its stdin closes, or is killed when its time is up | `driver/acp/plan/grok_cli.rs` `the_cli_is_greeted_then_asked_its_billing_and_nothing_else`, `grok_build_2_is_asked_its_account_usage_once_billing_is_unknown`, `a_cli_that_never_answers_is_killed_when_its_time_is_up` |
+| A Grok CLI that cannot say gives no plan, and nothing else is asked: the desk reads no Grok sign-in | `driver/acp/plan.rs` `grok_is_read_from_its_cli_only` |
 | The room reads only the logins its teammates run on, each once a round and not while its reading is fresh; Hotline Agent's is never read | `session/tests/plan.rs` `the_desk_reads_each_login_its_teammates_run_on` |

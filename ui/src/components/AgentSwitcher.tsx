@@ -478,7 +478,8 @@ function RowTerminal({ name, terminal, onInput }: { name: string; terminal: { cu
 		let gone = false;
 		let opened: Terminal | null = null;
 		if (host.current !== null)
-			void openPrivateTerminal(host.current, (input) => typed.current(input)).then(
+			// Short enough to leave the list in view; it scrolls back 100 lines.
+			void openPrivateTerminal(host.current, (input) => typed.current(input), 12).then(
 				(term) => {
 					if (gone) {
 						term.dispose();

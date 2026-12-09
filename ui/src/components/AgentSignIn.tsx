@@ -14,13 +14,14 @@ export type AgentSignInAction = {
  * click and only over http(s), and what is typed goes to `onData` alone,
  * never a draft, the console or a local echo.
  */
-export async function openPrivateTerminal(host: HTMLElement, onData: (input: string) => void): Promise<Terminal> {
+export async function openPrivateTerminal(host: HTMLElement, onData: (input: string) => void, rows = 30): Promise<Terminal> {
 	const [{ Terminal }, { WebLinksAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-web-links")]);
 	const followLink = (_event: MouseEvent, url: string) => {
 		// Terminal escape sequences cannot open local files or custom schemes.
 		if (/^https?:\/\//i.test(url)) void openLink(url);
 	};
-	const terminal = new Terminal({ cols: 100, rows: 30, scrollback: 100, fontSize: 12,
+	// As wide as the desk's PTY (driver/auth.rs), so a login's screen lands where it drew it.
+	const terminal = new Terminal({ cols: 100, rows, scrollback: 100, fontSize: 12,
 		screenReaderMode: true, allowProposedApi: false, linkHandler: { activate: followLink },
 		theme: { background: "#151515", foreground: "#eeeeee" },
 	});

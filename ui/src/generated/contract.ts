@@ -25,6 +25,33 @@ export type AccessGrowth = "workspace" | "folder" | "computer" | "secret" | "mcp
 export type AgentKind = "hotline" | "acp";
 
 /**
+ * A teammate's move to another agent (`session.set_backend`), as the
+ * switcher shows it on that agent's row: on its way, waiting for the turn
+ * in progress, or why it did not land. A start that fails puts the
+ * teammate back on the agent, model and effort it ran on before, so a
+ * failed switch is said here and not by moving the tick.
+ */
+export type AgentSwitch = { 
+/**
+ * The agent being moved to.
+ */
+backendId: string, 
+/**
+ * It waits for the turn in progress to end before it starts.
+ */
+waiting?: boolean, 
+/**
+ * Why it did not land: a failure kind of the desk's
+ * (`startup`, `agent_auth`, `no_provider`, ...) or a refusal before
+ * anything changed (`not_ready`, `no_agent`). Absent while on its way.
+ */
+failure?: string, 
+/**
+ * The desk's own words for it, for the row's tooltip.
+ */
+said?: string, };
+
+/**
  * One sender's Always for a receiver, as the receiver's roster row lists
  * it: who may hand it work without the person's card, the footings that
  * covers, and whether the receiver stands on one of them now. A footing is
@@ -3291,7 +3318,13 @@ planUsage?: PlanUsage,
 /**
  * The teammate's desk browser, once it has opened a page this run.
  */
-browser?: BrowserView, };
+browser?: BrowserView, 
+/**
+ * A move to another agent on its way, or the last one that did not
+ * land, for the switcher's row. Held by the running desk only: a desk
+ * that restarts mid-switch has the record it wrote, and nothing here.
+ */
+agentSwitch?: AgentSwitch, };
 
 /**
  * One command a session holds running, as the desk's chip shows it.

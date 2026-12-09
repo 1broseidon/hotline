@@ -218,6 +218,32 @@ pub trait RoomHandle: Send + Sync + 'static {
     }
     /// Every live session: a change to the room's servers reaches all of them.
     async fn reattach_all(&self) -> Result<(), String>;
+    /// A move to another agent is on its way: the teammate's record already
+    /// names `backend_id`, and `previous` is the record it ran on, which a
+    /// switch that does not start goes back to. `waiting` while a turn in
+    /// progress holds it. Answers the switch's token, which a later switch
+    /// supersedes. A room that keeps no switches answers 0.
+    fn agent_switch_begin(
+        &self,
+        _persona_id: &str,
+        _previous: &hotline_contract::Persona,
+        _backend_id: &str,
+        _waiting: bool,
+    ) -> u64 {
+        0
+    }
+    /// The switch `token` named, behind the teammate's start gate: the
+    /// teammate up on its new agent, or, when that does not start, back on
+    /// the one it ran on. Answers once the work is placed behind the gate,
+    /// as [`Self::reattach_soon`] does. A room that keeps no switches
+    /// restarts the teammate on its record.
+    async fn agent_switch(&self, persona_id: &str, _token: u64) -> Result<(), String> {
+        self.reattach_soon(persona_id).await
+    }
+    /// A move refused before anything changed, for the switcher's row to say
+    /// why: `kind` is the refusal (`not_ready`, `no_agent`), `said` its words.
+    fn agent_switch_refused(&self, _persona_id: &str, _backend_id: &str, _kind: &str, _said: &str) {
+    }
     async fn prompt(
         &self,
         persona_id: &str,

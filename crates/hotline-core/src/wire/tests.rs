@@ -69,6 +69,7 @@ fn idle(persona_id: &str) -> SessionInfo {
         processes: Vec::new(),
         plan_usage: None,
         browser: None,
+        agent_switch: None,
     }
 }
 
@@ -303,6 +304,26 @@ impl RoomHandle for CoreHandle {
 
     async fn reattach_all(&self) -> Result<(), String> {
         self.room.reattach_all().await
+    }
+
+    fn agent_switch_begin(
+        &self,
+        persona_id: &str,
+        previous: &crate::contract::Persona,
+        backend_id: &str,
+        waiting: bool,
+    ) -> u64 {
+        self.room
+            .agent_switch_begin(persona_id, previous, backend_id, waiting)
+    }
+
+    async fn agent_switch(&self, persona_id: &str, token: u64) -> Result<(), String> {
+        self.room.agent_switch_soon(persona_id, token).await
+    }
+
+    fn agent_switch_refused(&self, persona_id: &str, backend_id: &str, kind: &str, said: &str) {
+        self.room
+            .agent_switch_refused(persona_id, backend_id, kind, said);
     }
 
     async fn computer_taken_away(&self, persona_id: &str, remake: bool) -> Result<(), String> {

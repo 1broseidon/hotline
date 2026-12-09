@@ -72,6 +72,12 @@ move the teammate there; a teammate in the middle of a turn finishes it
 first. Every other agent the registry lists is under **Other agents**: they
 are less tested and may break.
 
+If the new agent does not start, the teammate goes back to the agent, model
+and effort it was on and starts there again. The conversation gets one quiet
+line, and the agent's row says why (**Didn't start**, **Sign-in expired**)
+with the key that fixes it. A message sent while a switch is under way waits
+for it to land or go back.
+
 ## The teammate pane
 
 Open it with <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>I</kbd>, or by pressing the

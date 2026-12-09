@@ -15,8 +15,6 @@ use crate::realtime::RealtimeEvent;
 use bytes::Bytes;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -47,9 +45,6 @@ pub(super) const TRACK_WAIT: Duration = Duration::from_secs(3);
 pub(super) const TAIL_QUIET: Duration = Duration::from_millis(500);
 /// ...or this long after the reply ended, at most.
 pub(super) const TAIL_MAX: Duration = Duration::from_secs(10);
-/// The environment variable naming a directory to write each call's track
-/// and sideband speech to, as WAV, for comparing the two.
-pub(super) const DUMP_VAR: &str = "HOTLINE_VOICE_DUMP";
 
 /// One RTP packet off the remote track, stamped when it reached the desk.
 pub(super) struct Rtp {
@@ -409,11 +404,13 @@ pub(super) struct Output {
     dropped: u32,
     /// The first sideband speech chunk has been described in the log.
     noted: bool,
-    dump: Option<Dump>,
+    /// The call's speech written out, in a debug build ([`super::dump`]).
+    #[cfg(debug_assertions)]
+    dump: Option<super::dump::Dump>,
 }
 
 impl Output {
-    pub(super) fn new(now: Instant, dump: Option<Dump>) -> Self {
+    pub(super) fn new(now: Instant) -> Self {
         let track = Track::new().ok();
         let source = if track.is_some() {
             Source::Waiting
@@ -440,8 +437,16 @@ impl Output {
             outside: (0, 0),
             dropped: 0,
             noted: false,
-            dump,
+            #[cfg(debug_assertions)]
+            dump: None,
         }
+    }
+
+    /// The same, writing the call's speech to `dump`.
+    #[cfg(debug_assertions)]
+    pub(super) fn with_dump(mut self, dump: Option<super::dump::Dump>) -> Self {
+        self.dump = dump;
+        self
     }
 
     /// The model is in a reply, its speech on the track included.
@@ -473,6 +478,7 @@ impl Output {
         ) {
             let pcm = super::audio_delta(event)?;
             self.note(event, pcm.len());
+            #[cfg(debug_assertions)]
             if let Some(dump) = &mut self.dump {
                 dump.sideband.write(&pcm);
             }
@@ -716,6 +722,7 @@ impl Output {
 
     /// One decoded frame of the track.
     fn frame(&mut self, pcm: Vec<i16>, now: Instant) -> Vec<RealtimeEvent> {
+        #[cfg(debug_assertions)]
         if let Some(dump) = &mut self.dump {
             dump.track.write(&bytes(&pcm));
         }
@@ -806,91 +813,5 @@ impl Output {
             self.source = Source::Track;
         }
         out
-    }
-}
-
-/// A call's speech written out as it comes, for comparing by ear and by
-/// numbers: what the track decoded and what the sideband sent, each a 24 kHz
-/// mono PCM16 WAV in the directory [`DUMP_VAR`] names. Off unless it is set.
-pub(super) struct Dump {
-    pub(super) track: Wav,
-    pub(super) sideband: Wav,
-}
-
-impl Dump {
-    pub(super) fn from_env(session: &str) -> Option<Self> {
-        let dir = std::env::var_os(DUMP_VAR).filter(|dir| !dir.is_empty())?;
-        match Self::create(Path::new(&dir), session) {
-            Ok(dump) => {
-                eprintln!(
-                    "[voice] GPT-Live writing the call's track and sideband speech to {}",
-                    dump.track.path.display()
-                );
-                Some(dump)
-            }
-            Err(error) => {
-                eprintln!("[voice] GPT-Live could not write the call's speech: {error}");
-                None
-            }
-        }
-    }
-
-    pub(super) fn create(dir: &Path, session: &str) -> std::io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let short: String = session
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .take(8)
-            .collect();
-        let path = |which: &str| dir.join(format!("gpt-live-{stamp}-{short}-{which}.wav"));
-        Ok(Self {
-            track: Wav::create(path("track"))?,
-            sideband: Wav::create(path("sideband"))?,
-        })
-    }
-}
-
-/// A WAV written as it comes, its lengths set when it closes.
-pub(super) struct Wav {
-    pub(super) path: PathBuf,
-    file: std::io::BufWriter<std::fs::File>,
-    bytes: u32,
-}
-
-impl Wav {
-    fn create(path: PathBuf) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        let mut file = std::io::BufWriter::new(file);
-        file.write_all(&crate::speech::wav::pcm16_wav(&[], RATE))?;
-        Ok(Self {
-            path,
-            file,
-            bytes: 0,
-        })
-    }
-
-    pub(super) fn write(&mut self, pcm: &[u8]) {
-        let room = (u32::MAX - 36 - self.bytes) as usize;
-        let pcm = &pcm[..pcm.len().min(room)];
-        if self.file.write_all(pcm).is_ok() {
-            self.bytes += pcm.len() as u32;
-        }
-    }
-}
-
-impl Drop for Wav {
-    fn drop(&mut self) {
-        let bytes = self.bytes;
-        let _ = self.file.flush();
-        let file = self.file.get_mut();
-        let _ = file
-            .seek(SeekFrom::Start(4))
-            .and_then(|_| file.write_all(&(36 + bytes).to_le_bytes()))
-            .and_then(|()| file.seek(SeekFrom::Start(40)))
-            .and_then(|_| file.write_all(&bytes.to_le_bytes()));
     }
 }

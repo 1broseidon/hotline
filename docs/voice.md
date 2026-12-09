@@ -1609,9 +1609,9 @@ the desk (`[voice] GPT-Live reply audio:` its source, length, frames or
 chunk sizes, the largest gap between track frames, packets lost, concealed,
 late or repeated, and how late its latest piece came against the window's
 80 ms start), so a gap in the speech can be told from an artefact of
-playback (task-592). `HOTLINE_VOICE_DUMP=<dir>` writes each GPT-Live call's
-track and sideband speech there as two 24 kHz mono WAVs, to compare. Creating
-the call logs the instructions' length in bytes and the HTTP status
+playback (task-592). In a debug build only, `HOTLINE_VOICE_DUMP=<dir>`
+writes each GPT-Live call's track and sideband speech there as two 24 kHz
+mono WAVs, to compare. Creating the call logs the instructions' length in bytes and the HTTP status
 (`[voice] gpt-live-1-codex session=… call create:`), and each sideband
 event received, sent or held for `session.started` logs one line in the
 socket providers' style (`… +<ms>ms received event=<type>`): the type, and

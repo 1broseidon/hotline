@@ -1126,7 +1126,7 @@ fn a_lost_packet_is_concealed_not_a_gap_or_zeros() {
 #[test]
 fn quiet_track_audio_outside_a_reply_is_dropped() {
     let at = Instant::now();
-    let mut output = Output::new(at, None);
+    let mut output = Output::new(at);
     let silence = opus_packets(5, 0.0);
     let tone = opus_packets(5, 8000.0);
     let mut events = Vec::new();
@@ -1163,7 +1163,7 @@ fn quiet_track_audio_outside_a_reply_is_dropped() {
 #[test]
 fn with_no_rtp_the_sideband_speaks() {
     let at = Instant::now();
-    let mut output = Output::new(at, None);
+    let mut output = Output::new(at);
     let loud = json!({"type": "output_audio.delta", "delta": pcm(&[4000, -4000])});
     let said = json!({"type": "output_transcript.added", "item": {"text": " Hi"}});
     assert_eq!(output.sideband(&reply_starts(), at).unwrap(), none());
@@ -1216,7 +1216,7 @@ fn with_no_rtp_the_sideband_speaks() {
 #[test]
 fn the_sideband_speech_is_not_played_twice_when_the_track_delivers() {
     let at = Instant::now();
-    let mut output = Output::new(at, None);
+    let mut output = Output::new(at);
     let loud = json!({"type": "output_audio.delta", "delta": pcm(&[4000; 4800])});
     output.sideband(&reply_starts(), at).unwrap();
     assert_eq!(output.sideband(&loud, at + 50 * MS).unwrap(), none());
@@ -1276,7 +1276,7 @@ impl Clock {
 #[test]
 fn a_replys_end_waits_for_the_rest_of_its_speech_on_the_track() {
     let at = Instant::now();
-    let mut output = Output::new(at, None);
+    let mut output = Output::new(at);
     let tone = opus_packets(6, 8000.0);
     let silence = opus_packets(40, 0.0);
     output.sideband(&reply_starts(), at).unwrap();
@@ -1360,13 +1360,14 @@ async fn the_offer_receives_the_models_speech_on_one_sendrecv_opus_track() {
 
 /// With `HOTLINE_VOICE_DUMP` set, a call writes what the track decoded and
 /// what the sideband sent as two 24 kHz mono WAVs, all of each, the quiet
-/// between replies included.
+/// between replies included. A debug build's aid only.
+#[cfg(debug_assertions)]
 #[test]
 fn a_dump_writes_the_track_and_the_sideband_as_two_wavs() {
     let dir = tempfile::tempdir().unwrap();
     let at = Instant::now();
-    let dump = track::Dump::create(dir.path(), "1b2c3d4e-ffff").unwrap();
-    let mut output = Output::new(at, Some(dump));
+    let dump = dump::Dump::create(dir.path(), "1b2c3d4e-ffff").unwrap();
+    let mut output = Output::new(at).with_dump(Some(dump));
     for (n, payload) in opus_packets(3, 0.0).iter().enumerate() {
         output.track(FromTrack::Packet(packet(n as u16, payload, at)), at);
     }
@@ -1389,5 +1390,26 @@ fn a_dump_writes_the_track_and_the_sideband_as_two_wavs() {
             u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize,
             samples * 2
         );
+    }
+}
+
+/// The dump saves the teammate's speech: on unix the directory it makes is
+/// the owner's alone, and so is each file.
+#[cfg(all(debug_assertions, unix))]
+#[test]
+fn a_dump_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("calls").join("today");
+    let dump = dump::Dump::create(&dir, "1b2c3d4e").unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&root.path().join("calls")), 0o700);
+    for path in [&dump.track.path, &dump.sideband.path] {
+        assert_eq!(mode(path), 0o600, "{}", path.display());
+    }
+    drop(dump);
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        assert_eq!(mode(&entry.unwrap().path()), 0o600, "after closing");
     }
 }

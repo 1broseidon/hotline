@@ -121,6 +121,8 @@ const EVENT_QUEUE: usize = 256;
 /// The track's packets waiting for the driver: five seconds of them.
 const TRACK_QUEUE: usize = 256;
 
+#[cfg(debug_assertions)]
+mod dump;
 mod track;
 
 type Sideband = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -406,7 +408,9 @@ impl Realtime for GptLive {
             sent,
         } = placed;
         let now = Instant::now();
-        let dump = track::Dump::from_env(&who.session);
+        let output = Output::new(now);
+        #[cfg(debug_assertions)]
+        let output = output.with_dump(dump::Dump::from_env(&who.session));
         let driver = Driver {
             requests: super::diagnostics::Requests::default(),
             opened: now,
@@ -419,7 +423,7 @@ impl Realtime for GptLive {
             track_open: true,
             events: event_queue,
             mic: Mic::default(),
-            output: Output::new(now, dump),
+            output,
             held: Some(Vec::new()),
             start_by: now + START_WAIT,
             carry: Carry::default(),

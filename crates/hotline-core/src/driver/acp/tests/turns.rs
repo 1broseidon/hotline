@@ -351,7 +351,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
     let briefing = crate::session::preamble(&ada, None, None, &[], false);
     let driver = ChildAgent::new(
         root,
-        "cursor".to_string(),
+        "grok-build".to_string(),
         briefing.clone(),
         TeammateTools::new(&held, "ada"),
     );
@@ -361,7 +361,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
     let info = driver.handshake(&ada, client_transport()).await.unwrap();
     assert_eq!(*info_updates.borrow_and_update(), info);
     // A listed backend goes by its listed name, not the one it reports.
-    assert_eq!(info.agent_name, "Cursor");
+    assert_eq!(info.agent_name, "Grok Build");
     assert_eq!(info.agent_version.as_deref(), Some("1.2.3"));
     assert_eq!(info.session_id.as_deref(), Some("fresh-session"));
     assert!(!info.context_restored);
@@ -370,7 +370,7 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
             .iter()
             .map(|mode| mode.id.as_str())
             .collect::<Vec<_>>(),
-        // Cursor's Run Everything beside the modes its session lists.
+        // Grok Build's Always approve beside the modes its session lists.
         ["ask", "agent", crate::driver::acp::modes::RUN_EVERYTHING]
     );
     assert_eq!(info.current_mode_id.as_deref(), Some("ask"));
@@ -448,6 +448,63 @@ async fn a_turn_becomes_updates_in_the_order_the_agent_sent_them() {
         2,
         "house style is in the preamble, not a second block"
     );
+}
+
+/// A Grok Build teammate in Always approve was started to approve every
+/// tool call itself; a request that still comes is answered by Hotline with
+/// its one-time allow, and no card is raised. Out of it, the same request is
+/// a card.
+#[tokio::test(flavor = "multi_thread")]
+async fn always_approve_answers_a_request_that_still_comes_with_allow_once() {
+    for approves in [true, false] {
+        let root = scratch("always-approve");
+        let heard = Heard::default();
+        let agent = scripted_agent(heard.clone(), false);
+        let held = room("always-approve-room");
+        let ada = persona(&scratch_cwd(), Vec::new());
+        let driver = ChildAgent::new(
+            root,
+            "grok-build".to_string(),
+            String::new(),
+            TeammateTools::new(&held, "ada"),
+        );
+        tokio::spawn(agent);
+        driver.handshake(&ada, client_transport()).await.unwrap();
+        driver
+            .live
+            .approves_everything
+            .store(approves, Ordering::SeqCst);
+        let mut updates = driver
+            .prompt(
+                "check the harbour".to_string(),
+                Vec::new(),
+                Reach::Workspace,
+            )
+            .await;
+        let mut carded = None;
+        loop {
+            match next(&mut updates).await {
+                Update::Permission { request_id, .. } => {
+                    carded = Some(request_id.clone());
+                    assert!(driver.answer_permission(&request_id, "once"));
+                }
+                Update::ToolResult { ok, output, .. } => {
+                    assert!(ok, "the call was allowed");
+                    assert_eq!(output, "all clear");
+                }
+                Update::Turn { stop_reason, .. } => {
+                    assert_eq!(stop_reason, "end_turn");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            carded.is_none(),
+            approves,
+            "a card only outside Always approve"
+        );
+    }
 }
 
 #[tokio::test]

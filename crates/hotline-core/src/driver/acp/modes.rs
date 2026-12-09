@@ -1,59 +1,94 @@
-//! Modes a harness has that its ACP session does not list. Cursor runs
-//! every command without asking ("Run Everything") when its CLI is started
-//! with `--force`, which is a choice of launch, not one `session/set_mode`
-//! can make: its session lists Agent, Plan and Ask. Hotline offers it beside
-//! them, starts the agent with the flag for a teammate in it, and starts the
-//! session again when a live teammate moves into it or out of it. Cursor
-//! still keeps to the deny list and to a team that forbids it.
+//! Modes a harness has that its ACP session does not list.
+//!
+//! Grok Build approves every tool call by itself ("always-approve") when it
+//! is started that way, which is a choice of launch rather than one
+//! `session/set_mode` makes: the 2.x CLI and the legacy Grok CLI read
+//! `grok agent --always-approve stdio` (both list the flag in their help,
+//! 2.0.15 and 1.0.106) and take `_meta.yoloMode` on a session they open
+//! (`~/.grok/docs/user-guide/15-agent-mode.md`); the legacy Cursor CLI reads
+//! `cursor-agent --force acp` ("Run Everything"). Hotline offers it as a mode
+//! of its own, Always approve, beside whatever modes the session lists,
+//! starts the agent that way for a teammate in it, and starts the session
+//! again when a live teammate moves into it or out of it. A session that
+//! lists no modes at all is given Ask first beside it, so there is a way
+//! back. The agent still keeps to its deny rules and hooks, and Hotline to
+//! every rule it enforces itself (its file callbacks, its tools' reach).
+//!
+//! The mode id is the one Cursor's Run Everything had, so a teammate that
+//! was on Cursor in it is in Always approve on Grok Build with nothing moved.
 
+use super::grok_build::GROK_BUILD;
 use super::registry::Launch;
 use crate::contract::ConfigChoice;
 
-/// The mode id Hotline gives Cursor's Run Everything.
+/// The mode id Hotline gives Grok Build's always-approve.
 pub const RUN_EVERYTHING: &str = "run-everything";
 
-const CURSOR: &str = "cursor";
+/// Its counterpart, for a session that lists no modes of its own: the agent
+/// started as it starts by default, asking.
+pub const ASK_FIRST: &str = "ask-first";
 
-/// The session mode Run Everything is: Cursor's Agent, started with `--force`.
-pub(crate) const CURSOR_AGENT: &str = "agent";
+/// The flag each CLI reads always-approve from, and where it goes.
+const ALWAYS_APPROVE: &str = "--always-approve";
+const FORCE: &str = "--force";
 
-/// Adds the modes the agent has outside its session to the ones it listed,
-/// once each. An agent that lists no modes is left with none.
-pub(crate) fn add(backend_id: &str, modes: &mut Vec<ConfigChoice>) {
-    if backend_id != CURSOR
-        || modes.is_empty()
-        || modes.iter().any(|mode| mode.id == RUN_EVERYTHING)
-    {
-        return;
-    }
-    modes.push(ConfigChoice {
-        id: RUN_EVERYTHING.to_string(),
-        name: "Run Everything".to_string(),
-        description: Some(
-            "Runs every command without asking, unless Cursor's deny list or team says no."
-                .to_string(),
-        ),
+/// Modes a session reports that keep the agent from acting at all, which a
+/// launch in always-approve does not override.
+const READ_ONLY: &[&str] = &["plan", "ask"];
+
+fn launch_mode(id: &str, name: &str, description: &str) -> ConfigChoice {
+    ConfigChoice {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: Some(description.to_string()),
         group: None,
         account: None,
         efforts: None,
         default_effort: None,
         fast: None,
         speeds: None,
-    });
+    }
+}
+
+/// Adds the modes the agent has outside its session to the ones it listed,
+/// once each.
+pub(crate) fn add(backend_id: &str, modes: &mut Vec<ConfigChoice>) {
+    if backend_id != GROK_BUILD || modes.iter().any(|mode| mode.id == RUN_EVERYTHING) {
+        return;
+    }
+    if modes.is_empty() {
+        modes.push(launch_mode(ASK_FIRST, "Ask first", "Asks before it acts"));
+    }
+    modes.push(launch_mode(
+        RUN_EVERYTHING,
+        "Always approve",
+        "Runs every tool without asking",
+    ));
 }
 
 /// Whether moving into or out of this mode starts the agent again.
 pub fn relaunches(backend_id: &str, mode_id: &str) -> bool {
-    backend_id == CURSOR && mode_id == RUN_EVERYTHING
+    backend_id == GROK_BUILD && (mode_id == RUN_EVERYTHING || mode_id == ASK_FIRST)
 }
 
-/// The launch for a teammate in `mode_id`: Cursor in Run Everything has
-/// `--force` before its subcommand, where its CLI reads it.
+/// The legacy Cursor CLI's ACP server, which reads `--force` before `acp`.
+fn cursor_cli(launch: &Launch) -> bool {
+    launch.args.iter().any(|arg| arg == "acp")
+}
+
+/// The launch for a teammate in `mode_id`: Grok Build in Always approve has
+/// `agent --always-approve stdio`, or the legacy Cursor CLI `--force acp`.
 pub(crate) fn launch_for(backend_id: &str, mode_id: Option<&str>, mut launch: Launch) -> Launch {
-    if mode_id.is_some_and(|mode| relaunches(backend_id, mode))
-        && !launch.args.iter().any(|arg| arg == "--force")
+    if backend_id != GROK_BUILD
+        || mode_id != Some(RUN_EVERYTHING)
+        || launched_in(backend_id, Some(&launch)).is_some()
     {
-        launch.args.insert(0, "--force".to_string());
+        return launch;
+    }
+    if cursor_cli(&launch) {
+        launch.args.insert(0, FORCE.to_string());
+    } else if let Some(at) = launch.args.iter().position(|arg| arg == "agent") {
+        launch.args.insert(at + 1, ALWAYS_APPROVE.to_string());
     }
     launch
 }
@@ -61,9 +96,60 @@ pub(crate) fn launch_for(backend_id: &str, mode_id: Option<&str>, mut launch: La
 /// The mode a session started with `launch` is in, when the launch says it
 /// rather than the session.
 pub(crate) fn launched_in(backend_id: &str, launch: Option<&Launch>) -> Option<&'static str> {
-    (backend_id == CURSOR
-        && launch.is_some_and(|launch| launch.args.iter().any(|arg| arg == "--force")))
+    (backend_id == GROK_BUILD
+        && launch.is_some_and(|launch| {
+            launch
+                .args
+                .iter()
+                .any(|arg| arg == ALWAYS_APPROVE || arg == FORCE)
+        }))
     .then_some(RUN_EVERYTHING)
+}
+
+/// The `_meta` a session Grok Build opens, loads or resumes is asked with:
+/// `yoloMode` for one launched in always-approve, so a session reopened
+/// in a process that took the flag is in it too. The legacy Cursor CLI is
+/// not sent it.
+pub(crate) fn session_meta(
+    backend_id: &str,
+    launch: Option<&Launch>,
+) -> Option<agent_client_protocol::v1::schema::Meta> {
+    let launch = launch?;
+    if launched_in(backend_id, Some(launch)).is_none() || cursor_cli(launch) {
+        return None;
+    }
+    let mut meta = agent_client_protocol::v1::schema::Meta::new();
+    meta.insert("yoloMode".into(), serde_json::Value::Bool(true));
+    Some(meta)
+}
+
+/// The mode to show for a session: the one the launch put it in, unless
+/// the session itself says it is in a mode that does not act; else what it
+/// reported; else Ask first, when Hotline gave it that.
+pub(crate) fn current(
+    backend_id: &str,
+    launch: Option<&Launch>,
+    reported: Option<String>,
+    listed: &[ConfigChoice],
+) -> Option<String> {
+    if let Some(launched) = launched_in(backend_id, launch)
+        && !reported
+            .as_deref()
+            .is_some_and(|mode| READ_ONLY.contains(&mode))
+    {
+        return Some(launched.to_string());
+    }
+    reported.or_else(|| {
+        (backend_id == GROK_BUILD && listed.iter().any(|mode| mode.id == ASK_FIRST))
+            .then(|| ASK_FIRST.to_string())
+    })
+}
+
+/// Whether the agent was started to approve everything itself, so a
+/// permission request that still arrives is answered by Hotline rather
+/// than raised as a card ([`super::translate::ask_permission`]).
+pub(crate) fn approves_everything(backend_id: &str, launch: Option<&Launch>) -> bool {
+    launched_in(backend_id, launch).is_some()
 }
 
 #[cfg(test)]
@@ -84,6 +170,14 @@ mod tests {
         }
     }
 
+    fn grok() -> Launch {
+        Launch {
+            command: "/Users/me/.grok/bin/grok".into(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        }
+    }
+
     fn cursor() -> Launch {
         Launch {
             command: "/usr/local/bin/cursor-agent".into(),
@@ -92,39 +186,106 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cursor_offers_run_everything_beside_its_own_modes_once() {
-        let mut modes = vec![mode("agent"), mode("plan"), mode("ask")];
-        add("cursor", &mut modes);
-        add("cursor", &mut modes);
-        let ids: Vec<&str> = modes.iter().map(|one| one.id.as_str()).collect();
-        assert_eq!(ids, ["agent", "plan", "ask", RUN_EVERYTHING]);
-        assert_eq!(modes[3].name, "Run Everything");
-        // Another agent, or one that lists no modes, gets nothing.
-        let mut claude = vec![mode("default")];
-        add("claude-acp", &mut claude);
-        assert_eq!(claude.len(), 1);
-        let mut none = Vec::new();
-        add("cursor", &mut none);
-        assert_eq!(none, []);
+    fn ids(modes: &[ConfigChoice]) -> Vec<&str> {
+        modes.iter().map(|one| one.id.as_str()).collect()
     }
 
     #[test]
-    fn run_everything_is_cursor_started_with_force_on_its_agent_mode() {
-        let forced = launch_for("cursor", Some(RUN_EVERYTHING), cursor());
-        assert_eq!(forced.args, ["--force", "acp"]);
+    fn grok_build_offers_always_approve_beside_its_own_modes_once() {
+        let mut modes = vec![mode("agent"), mode("plan"), mode("ask")];
+        add("grok-build", &mut modes);
+        add("grok-build", &mut modes);
+        assert_eq!(ids(&modes), ["agent", "plan", "ask", RUN_EVERYTHING]);
+        assert_eq!(modes[3].name, "Always approve");
+        // With no modes of its own, Ask first comes with it.
+        let mut none = Vec::new();
+        add("grok-build", &mut none);
+        assert_eq!(ids(&none), [ASK_FIRST, RUN_EVERYTHING]);
+        // Every label is a few plain words.
+        for one in &none {
+            let words = one.description.as_deref().unwrap().split(' ').count();
+            assert!((3..=5).contains(&words), "{one:?}");
+        }
+        // Another agent gets nothing.
+        let mut claude = vec![mode("default")];
+        add("claude-acp", &mut claude);
+        assert_eq!(ids(&claude), ["default"]);
+    }
+
+    #[test]
+    fn always_approve_is_the_flag_each_cli_reads() {
+        let forced = launch_for("grok-build", Some(RUN_EVERYTHING), grok());
+        assert_eq!(forced.args, ["agent", "--always-approve", "stdio"]);
         assert_eq!(
-            launch_for("cursor", Some(RUN_EVERYTHING), forced.clone()).args,
-            ["--force", "acp"]
+            launch_for("grok-build", Some(RUN_EVERYTHING), forced.clone()).args,
+            forced.args,
+            "once"
         );
-        assert_eq!(launch_for("cursor", Some("plan"), cursor()).args, ["acp"]);
+        let legacy = launch_for("grok-build", Some(RUN_EVERYTHING), cursor());
+        assert_eq!(legacy.args, ["--force", "acp"]);
         assert_eq!(
-            launch_for("claude-acp", Some(RUN_EVERYTHING), cursor()).args,
+            launch_for("grok-build", Some(ASK_FIRST), grok()).args,
+            ["agent", "stdio"]
+        );
+        assert_eq!(
+            launch_for("grok-build", Some("plan"), cursor()).args,
             ["acp"]
         );
-        assert_eq!(launched_in("cursor", Some(&forced)), Some(RUN_EVERYTHING));
-        assert_eq!(launched_in("cursor", Some(&cursor())), None);
-        assert!(relaunches("cursor", RUN_EVERYTHING));
-        assert!(!relaunches("cursor", "agent"));
+        assert_eq!(
+            launch_for("claude-acp", Some(RUN_EVERYTHING), grok()).args,
+            ["agent", "stdio"]
+        );
+        for launched in [&forced, &legacy] {
+            assert_eq!(
+                launched_in("grok-build", Some(launched)),
+                Some(RUN_EVERYTHING)
+            );
+            assert!(approves_everything("grok-build", Some(launched)));
+        }
+        assert_eq!(launched_in("grok-build", Some(&grok())), None);
+        assert!(!approves_everything("grok-build", Some(&grok())));
+        assert!(!approves_everything("claude-acp", Some(&forced)));
+        assert!(relaunches("grok-build", RUN_EVERYTHING));
+        assert!(relaunches("grok-build", ASK_FIRST));
+        assert!(!relaunches("grok-build", "agent"));
+        assert!(!relaunches("claude-acp", RUN_EVERYTHING));
+    }
+
+    #[test]
+    fn a_session_in_always_approve_is_asked_with_yolo_mode_and_cursor_s_is_not() {
+        let forced = launch_for("grok-build", Some(RUN_EVERYTHING), grok());
+        let meta = session_meta("grok-build", Some(&forced)).unwrap();
+        assert_eq!(meta.get("yoloMode"), Some(&serde_json::Value::Bool(true)));
+        assert_eq!(session_meta("grok-build", Some(&grok())), None);
+        let legacy = launch_for("grok-build", Some(RUN_EVERYTHING), cursor());
+        assert_eq!(session_meta("grok-build", Some(&legacy)), None);
+        assert_eq!(session_meta("grok-build", None), None);
+    }
+
+    #[test]
+    fn the_mode_shown_is_the_launch_s_unless_the_session_is_read_only() {
+        let forced = launch_for("grok-build", Some(RUN_EVERYTHING), grok());
+        let listed = vec![mode(ASK_FIRST), mode(RUN_EVERYTHING)];
+        assert_eq!(
+            current("grok-build", Some(&forced), Some("agent".into()), &listed).as_deref(),
+            Some(RUN_EVERYTHING)
+        );
+        assert_eq!(
+            current("grok-build", Some(&forced), None, &listed).as_deref(),
+            Some(RUN_EVERYTHING)
+        );
+        assert_eq!(
+            current("grok-build", Some(&forced), Some("plan".into()), &listed).as_deref(),
+            Some("plan")
+        );
+        assert_eq!(
+            current("grok-build", Some(&grok()), None, &listed).as_deref(),
+            Some(ASK_FIRST)
+        );
+        assert_eq!(
+            current("grok-build", Some(&grok()), Some("agent".into()), &listed).as_deref(),
+            Some("agent")
+        );
+        assert_eq!(current("claude-acp", None, None, &listed), None);
     }
 }

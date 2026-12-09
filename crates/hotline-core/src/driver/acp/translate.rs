@@ -489,6 +489,32 @@ pub(super) async fn ask_permission(
         ));
         return;
     }
+    // A teammate the person put in Always approve was started to approve
+    // every tool call itself; one the agent still asks about (its own
+    // allowlist, a sandbox exit, a server it was not told to trust) is
+    // answered here with the one-time allow it offers, never a standing one,
+    // so the agent's own rules are not widened past this call. Nothing else
+    // Hotline guards is touched: file reads and writes still come through its
+    // workspace, its tools still keep their reach. With no one-time allow on
+    // offer the request is a card, as any other.
+    if live.approves_everything.load(Ordering::SeqCst)
+        && let Some(allow) = request
+            .options
+            .iter()
+            .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+    {
+        eprintln!(
+            "[acp] {}: allowed \"{}\" without a card (Always approve)",
+            live.backend_id,
+            describe_request(&live, &request.tool_call)
+        );
+        let _ = responder.respond(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                allow.option_id.clone(),
+            )),
+        ));
+        return;
+    }
     let request_id = new_id();
     let title = describe_request(&live, &request.tool_call);
     let mut options: Vec<CardOption> = request

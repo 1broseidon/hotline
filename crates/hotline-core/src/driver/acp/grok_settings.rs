@@ -66,6 +66,32 @@ fn says_approves(ui: &toml::Table) -> Option<bool> {
     ui.get("yolo").and_then(toml::Value::as_bool)
 }
 
+/// The `requirements.toml` on this machine that bars always-approve, when
+/// one does: what a pick of Always approve and a start in it both ask, for
+/// the desk whose data is at `root`.
+pub(crate) fn barred_here(root: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    if super::lock(&BARRED_FOR_TESTS).contains(root) {
+        return Some(root.join("requirements.toml"));
+    }
+    #[cfg(not(test))]
+    let _ = root;
+    Homes::here().as_ref().and_then(bypass_barred)
+}
+
+/// The desks a test has barred always-approve for, by data root, so a test
+/// never writes the person's own Grok settings or this process's
+/// environment.
+#[cfg(test)]
+static BARRED_FOR_TESTS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Bars always-approve for the desk at `root`, in tests.
+#[cfg(test)]
+pub(crate) fn bar_for_tests(root: &Path) {
+    super::lock(&BARRED_FOR_TESTS).insert(root.to_path_buf());
+}
+
 /// The `requirements.toml` that bars always-approve, when one does.
 pub(crate) fn bypass_barred(homes: &Homes) -> Option<PathBuf> {
     [Some(homes.grok.clone()), homes.system.clone()]

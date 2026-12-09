@@ -384,6 +384,11 @@ pub(crate) fn containment_notice(root: &Path, persona: &Persona) -> Option<Strin
     grok_build::tell_once(root, &persona.id).then(|| APPROVES_BY_ITSELF.to_string())
 }
 
+/// What a Grok Build teammate in Always approve is told, once, when its
+/// start finds the agent's settings bar it: it was started asking, and its
+/// mode is no longer kept as Always approve.
+pub(crate) const ALWAYS_APPROVE_BLOCKED: &str = "Always approve is blocked by Grok Build settings";
+
 /// What a teammate moved from Cursor says at its first Grok Build session
 /// when its model or effort did not come along.
 pub(crate) const MODEL_RESET: &str = "Model set to default";
@@ -808,6 +813,12 @@ impl Driver for ChildAgent {
     fn start_notices(&self) -> Vec<String> {
         lock(&self.live.start_notices).clone()
     }
+    fn start_infos(&self) -> Vec<String> {
+        lock(&self.live.start_infos).clone()
+    }
+    fn barred_mode(&self) -> Option<String> {
+        lock(&self.live.barred_mode).clone()
+    }
 
     /// What the child did on the endpoint it was last handed, which stays
     /// readable after the child and its endpoint are gone. None of it when
@@ -827,20 +838,20 @@ impl Driver for ChildAgent {
         registry::install(&self.root, &self.backend_id).await?;
         let mut launch = registry::launch(&self.root, &self.backend_id)?;
         let mut mode = persona.mode_id.as_deref();
+        *lock(&self.live.barred_mode) = None;
         if self.backend_id == grok_build::GROK_BUILD {
             // The legacy CLI this teammate ran on, when both are here.
             launch = grok_build::launch_for_teammate(&self.root, &persona.id, launch);
             // A CLI barred from always-approve is not started in it.
             if mode == Some(modes::RUN_EVERYTHING)
-                && let Some(barred) = grok_settings::Homes::here()
-                    .as_ref()
-                    .and_then(grok_settings::bypass_barred)
+                && let Some(barred) = grok_settings::barred_here(&self.root)
             {
                 eprintln!(
                     "[acp] {}: not started in Always approve, which {} bars",
                     persona.id,
                     barred.display()
                 );
+                *lock(&self.live.barred_mode) = Some(modes::RUN_EVERYTHING.to_string());
                 mode = None;
             }
         }

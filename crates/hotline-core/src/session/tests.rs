@@ -120,6 +120,14 @@ pub(crate) struct Scripted {
     /// notice they start with, and the agent the last start was for.
     signed_out: Mutex<HashMap<String, String>>,
     last_started: Mutex<String>,
+    /// The mode each agent's process takes as a launch flag, by backend id
+    /// (Grok Build's Always approve), and the one the last start took.
+    launch_modes: Mutex<HashMap<String, String>>,
+    launched: Mutex<Option<String>>,
+    /// The mode each agent's own settings bar, by backend id, and the one
+    /// the last start was barred from.
+    bars: Mutex<HashMap<String, String>>,
+    barred: Mutex<Option<String>>,
     /// Each line handed over, by its words, with the agent the last start
     /// was for: which agent heard it.
     prompted_on: Arc<Mutex<Vec<(String, String)>>>,
@@ -186,6 +194,10 @@ impl Scripted {
             refused_backends: Mutex::new(HashMap::new()),
             signed_out: Mutex::new(HashMap::new()),
             last_started: Mutex::new(String::new()),
+            launch_modes: Mutex::new(HashMap::new()),
+            launched: Mutex::new(None),
+            bars: Mutex::new(HashMap::new()),
+            barred: Mutex::new(None),
             prompted_on: Arc::default(),
             plan: Arc::new(Mutex::new(None)),
             plan_reads: Arc::default(),
@@ -344,7 +356,23 @@ impl Driver for Scripted {
             return Err(reason);
         }
         lock(&self.last_started).clone_from(&persona.backend_id);
+        let barred = persona
+            .mode_id
+            .clone()
+            .filter(|mode| lock(&self.bars).get(&persona.backend_id) == Some(mode));
+        *lock(&self.launched) = persona.mode_id.clone().filter(|mode| {
+            barred.is_none() && lock(&self.launch_modes).get(&persona.backend_id) == Some(mode)
+        });
+        *lock(&self.barred) = barred;
         Ok(self.reported())
+    }
+
+    fn launched_mode(&self) -> Option<String> {
+        lock(&self.launched).clone()
+    }
+
+    fn barred_mode(&self) -> Option<String> {
+        lock(&self.barred).clone()
     }
 
     fn startup_failure(&self) -> Option<String> {
@@ -590,6 +618,18 @@ impl Fake {
     /// From now on a start on `backend_id` is refused; the others come up.
     pub(crate) fn refuse_backend(&self, backend_id: &str, reason: &str) {
         lock(&self.driver.refused_backends).insert(backend_id.to_string(), reason.to_string());
+    }
+
+    /// From now on a teammate in `mode_id` on `backend_id` has its process
+    /// started in it, as Grok Build's Always approve is a launch flag.
+    pub(crate) fn launch_in_mode(&self, backend_id: &str, mode_id: &str) {
+        lock(&self.driver.launch_modes).insert(backend_id.to_string(), mode_id.to_string());
+    }
+
+    /// From now on `backend_id`'s own settings bar `mode_id`: a start in it
+    /// is launched without it.
+    pub(crate) fn bar_mode(&self, backend_id: &str, mode_id: &str) {
+        lock(&self.driver.bars).insert(backend_id.to_string(), mode_id.to_string());
     }
 
     /// From now on `backend_id` comes up signed out, starting with this notice.

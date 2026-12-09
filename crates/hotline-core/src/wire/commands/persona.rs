@@ -363,6 +363,9 @@ fn validate_computer_memory(memory: &str, capacity: u64) -> Result<(), String> {
 /// `requirements.toml` bars it.
 pub(crate) const ALWAYS_APPROVE_BARRED: &str = "Blocked by Grok Build settings";
 
+/// What a `persona.update` that names a mode is refused with.
+pub(crate) const USE_MODE_PICKER: &str = "Use the mode picker";
+
 /// Switches a harness teammate's mode and keeps it, so the teammate comes
 /// back in it after a restart. A resting teammate's choice is kept unchecked
 /// and put on its next session when the harness offers it then; the answer
@@ -384,10 +387,7 @@ pub(super) async fn set_mode(
     // before anything is kept.
     if mode_id == crate::driver::acp::modes::RUN_EVERYTHING
         && backend_id == crate::driver::acp::grok_build::GROK_BUILD
-        && crate::driver::acp::grok_settings::Homes::here()
-            .as_ref()
-            .and_then(crate::driver::acp::grok_settings::bypass_barred)
-            .is_some()
+        && crate::driver::acp::grok_settings::barred_here(log.root()).is_some()
     {
         return Err(ALWAYS_APPROVE_BARRED.to_string());
     }
@@ -449,6 +449,13 @@ pub(super) async fn apply_persona_update(
     id: &str,
     patch: &Value,
 ) -> Result<Value, String> {
+    // A mode is the picker's alone (`session.set_mode`): it is checked
+    // against what the agent offers and its settings, starts the agent again
+    // for a launch mode, and is marked as the person's own pick. A patch
+    // would skip all of that.
+    if patch.get("modeId").is_some() {
+        return Err(USE_MODE_PICKER.to_string());
+    }
     let held = room.policy_update_lock().lock_owned().await;
     apply_persona_update_locked(log, room, id, patch, held).await
 }

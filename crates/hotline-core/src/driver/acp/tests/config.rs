@@ -544,6 +544,64 @@ async fn an_agent_that_lists_no_modes_is_sent_no_mode_id() {
     assert_eq!(started.current_mode_id, None);
 }
 
+/// Grok Build's Always approve is Hotline's own mode, not one the session
+/// lists: a teammate in it whose session lists no modes is still started
+/// with the flag, is shown in Always approve (beside Ask first, its way
+/// back), and is sent no mode id, since a launch mode is never asked of a
+/// session.
+#[tokio::test(flavor = "multi_thread")]
+async fn grok_build_in_always_approve_with_no_listed_modes_starts_with_the_flag_and_is_sent_no_mode_id()
+ {
+    use crate::driver::acp::modes::{self, ASK_FIRST, RUN_EVERYTHING};
+    let held = room("grok-always-room");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let driver = ChildAgent::new(
+        scratch("grok-always"),
+        "grok-build".to_string(),
+        "you are Ada".to_string(),
+        TeammateTools::new(&held, "grok-always"),
+    );
+    tokio::spawn(agent_recording(asked.clone(), false));
+    let mut ada = persona(&scratch_cwd(), Vec::new());
+    ada.id = "grok-always".to_string();
+    ada.backend_id = "grok-build".to_string();
+    ada.mode_id = Some(RUN_EVERYTHING.to_string());
+    let launch = modes::launch_for(
+        "grok-build",
+        ada.mode_id.as_deref(),
+        crate::driver::acp::registry::Launch {
+            command: "grok".into(),
+            args: vec!["agent".into(), "stdio".into()],
+            env: Vec::new(),
+        },
+    );
+    assert_eq!(launch.args, ["agent", "--always-approve", "stdio"]);
+    *lock(&driver.launch) = Some(launch);
+    let started = driver.handshake(&ada, client_transport()).await.unwrap();
+    assert_eq!(started.current_mode_id.as_deref(), Some(RUN_EVERYTHING));
+    assert_eq!(
+        started
+            .modes
+            .iter()
+            .map(|mode| mode.id.as_str())
+            .collect::<Vec<_>>(),
+        [ASK_FIRST, RUN_EVERYTHING]
+    );
+    assert_eq!(
+        crate::driver::Driver::launched_mode(&driver).as_deref(),
+        Some(RUN_EVERYTHING)
+    );
+    assert!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|one| !one.starts_with("mode = ")),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+}
+
 /// What a teammate chose while it was not running is put on the session
 /// that opens next — mode, model, then effort, which a model can change —
 /// and a choice the agent no longer offers is not sent at all. What the

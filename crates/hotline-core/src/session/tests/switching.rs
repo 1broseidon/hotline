@@ -554,36 +554,96 @@ async fn going_back_restores_only_the_mode_the_person_picked_on_that_agent() {
 }
 
 /// Back in the mode that approves everything, which the person picked
-/// there, the conversation is told again that no card will appear.
+/// there, the conversation is told again that no card will appear, once the
+/// agent is up in it. It is said from what was started: a launch mode that
+/// asks first (Ask first), or Always approve that the agent's own settings
+/// barred so its process was started without the flag, says nothing.
 #[tokio::test]
 async fn going_back_into_always_approve_says_again_that_cards_are_skipped() {
-    use crate::driver::acp::modes::{RUN_EVERYTHING, relaunches};
+    use crate::driver::acp::modes::{ASK_FIRST, RUN_EVERYTHING, relaunches};
     let always = ["cursor", "grok-build"]
         .into_iter()
         .find(|backend| relaunches(backend, RUN_EVERYTHING))
         .expect("an agent whose Always approve is a launch");
-    let (room, agents) = running_on_hotline("switch-mode-always").await;
+    for (case, mode, launched) in [
+        ("always", RUN_EVERYTHING, true),
+        ("ask-first", ASK_FIRST, false),
+        ("barred", RUN_EVERYTHING, false),
+    ] {
+        let (room, agents) = running_on_hotline(&format!("switch-mode-{case}")).await;
+        if launched {
+            agents.launch_in_mode(always, mode);
+        }
+        if case == "barred" {
+            agents.launch_in_mode(always, mode);
+            agents.bar_mode(always, mode);
+        }
+        let mut ada = room.persona("ada").unwrap();
+        ada.backend_id = always.to_string();
+        ada.mode_id = Some(mode.to_string());
+        room::append_persona(&room.log, &ada).unwrap();
+        crate::session::switch::mode_chosen(room.log.root(), "ada", always, mode);
+        agents.refuse_backend("codex-acp", &never_started());
+        let token = begin(&room, "codex-acp", false);
+        room.agent_switch_soon("ada", token).await.unwrap();
+        settled(&room).await.expect("the row says why");
+        // The switch holds the start gate until the agent it went back to is
+        // up and anything it says of that is said.
+        drop(room.start_gate("ada").lock().await);
+        // A barred mode is not kept: the start that was refused it clears it.
+        let barred = case == "barred";
+        assert_eq!(
+            room.persona("ada").unwrap().mode_id.as_deref(),
+            (!barred).then_some(mode),
+            "{case}"
+        );
+        let name = crate::driver::acp::registry::name_of(room.log.root(), always).unwrap();
+        let told: Vec<String> = tape(&room, "ada")
+            .iter()
+            .filter(|event| event["kind"] == "notice")
+            .filter_map(|event| event["text"].as_str().map(str::to_string))
+            .collect();
+        let count = |said: &str| told.iter().filter(|text| *text == said).count();
+        assert_eq!(
+            count(&format!("{name} skips permission cards")),
+            usize::from(launched),
+            "{case}: {told:?}"
+        );
+        assert_eq!(
+            count(crate::driver::acp::ALWAYS_APPROVE_BLOCKED),
+            usize::from(barred),
+            "{case}: {told:?}"
+        );
+    }
+}
+
+/// A teammate in a mode its agent's own settings bar (Grok Build's Always
+/// approve under `disable_bypass_permissions_mode`) is started without it;
+/// its record stops naming it, it is not kept as the pick to restore, and
+/// the conversation is told once, not at every start.
+#[tokio::test]
+async fn a_start_barred_from_always_approve_clears_it_and_says_so_once() {
+    use crate::driver::acp::modes::RUN_EVERYTHING;
+    let (room, agents) = running_on_hotline("barred-always").await;
+    agents.launch_in_mode("grok-build", RUN_EVERYTHING);
+    agents.bar_mode("grok-build", RUN_EVERYTHING);
     let mut ada = room.persona("ada").unwrap();
-    ada.backend_id = always.to_string();
+    ada.backend_id = "grok-build".to_string();
     ada.mode_id = Some(RUN_EVERYTHING.to_string());
     room::append_persona(&room.log, &ada).unwrap();
-    crate::session::switch::mode_chosen(room.log.root(), "ada", always, RUN_EVERYTHING);
-    agents.refuse_backend("codex-acp", &never_started());
-    let token = begin(&room, "codex-acp", false);
-    room.agent_switch_soon("ada", token).await.unwrap();
-    settled(&room).await.expect("the row says why");
+    crate::session::switch::mode_chosen(room.log.root(), "ada", "grok-build", RUN_EVERYTHING);
+    room.reattach("ada").await.unwrap();
+    room.reattach("ada").await.unwrap();
+    assert_eq!(room.persona("ada").unwrap().mode_id, None);
+    assert_eq!(room.launched_mode("ada"), None);
     assert_eq!(
-        room.persona("ada").unwrap().mode_id.as_deref(),
-        Some(RUN_EVERYTHING)
+        crate::session::switch::chosen_mode(room.log.root(), "ada"),
+        None
     );
-    let name = crate::driver::acp::registry::name_of(room.log.root(), always).unwrap();
-    let told: Vec<String> = tape(&room, "ada")
+    let blocked = tape(&room, "ada")
         .iter()
         .filter(|event| event["kind"] == "notice")
-        .filter_map(|event| event["text"].as_str().map(str::to_string))
-        .collect();
-    assert!(
-        told.contains(&format!("{name} skips permission cards")),
-        "{told:?}"
-    );
+        .filter(|event| event["text"] == crate::driver::acp::ALWAYS_APPROVE_BLOCKED)
+        .count();
+    assert_eq!(blocked, 1);
 }

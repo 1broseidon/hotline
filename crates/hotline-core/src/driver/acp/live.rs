@@ -62,9 +62,14 @@ pub(super) struct Live {
     /// card, and whether it still may (see [`super::antigravity::DeskApprovals`]).
     pub(super) desk_approvals: Mutex<super::antigravity::DeskApprovals>,
     /// What the start found worth a warning on the tape, each said once
-    /// ([`super::antigravity::environment_notice`], and a copy of Hotline's
-    /// that is behind, [`super::managed::behind`]).
+    /// ([`super::antigravity::environment_notice`]).
     pub(super) start_notices: Mutex<Vec<String>>,
+    /// What the start says quietly on the tape, once each: a copy of
+    /// Hotline's that is behind ([`super::managed::behind`]).
+    pub(super) start_infos: Mutex<Vec<String>>,
+    /// The mode the teammate's record names that the start did not launch
+    /// in, because the agent's own settings bar it.
+    pub(super) barred_mode: Mutex<Option<String>>,
     /// Permission requests waiting on a person, by the id their card carries.
     pub(super) pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     /// `session/load` replays the whole history, and `session/resume` may

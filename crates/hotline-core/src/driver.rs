@@ -313,6 +313,19 @@ pub trait Driver: Send + Sync {
         Vec::new()
     }
 
+    /// The quiet lines the session's start writes on the tape once each,
+    /// such as a newer version of the agent being available.
+    fn start_infos(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A mode the teammate's record names that the last start did not
+    /// launch the agent in, because the agent's own settings bar it (Grok
+    /// Build's Always approve under `disable_bypass_permissions_mode`).
+    fn barred_mode(&self) -> Option<String> {
+        None
+    }
+
     /// Brings the agent up for this teammate. Everything a driver needs that
     /// is not on the persona — a preamble, the conversation so far — it was
     /// built with.

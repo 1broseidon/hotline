@@ -1481,6 +1481,45 @@ async fn a_live_grok_build_teammate_moving_into_always_approve_is_started_again(
     assert_eq!(kept.mode_id.as_deref(), Some("plan"));
 }
 
+/// Where Grok Build's own settings bar always-approve, a pick of Always
+/// approve is refused and nothing is kept or restarted; and no patch sets a
+/// mode around the picker's checks.
+#[tokio::test]
+async fn always_approve_barred_by_grok_build_settings_is_refused_and_no_patch_sets_a_mode() {
+    use crate::driver::acp::modes::RUN_EVERYTHING;
+    let quiet = Arc::new(Quiet::new());
+    let (_root, log, port) = door_with("grok-barred", quiet.clone());
+    crate::driver::acp::grok_settings::bar_for_tests(log.root());
+    let mut socket = desk(port).await;
+    let bob = create_on(&mut socket, 1, "Bob", "grok-build").await;
+    let bob = bob["id"].as_str().unwrap();
+    let refused = command(
+        &mut socket,
+        2,
+        "session.set_mode",
+        json!({ "personaId": bob, "modeId": RUN_EVERYTHING }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"].as_str(),
+        Some(crate::wire::commands::persona::ALWAYS_APPROVE_BARRED)
+    );
+    let refused = command(
+        &mut socket,
+        3,
+        "persona.update",
+        json!({ "id": bob, "patch": { "modeId": RUN_EVERYTHING } }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"].as_str(),
+        Some(crate::wire::commands::persona::USE_MODE_PICKER)
+    );
+    let kept = room::roster(&log).into_iter().next().unwrap();
+    assert_eq!(kept.mode_id, None);
+    assert!(quiet.reattached().is_empty());
+}
+
 /// Started in Always approve, a Grok Build session can report another mode
 /// (`plan`) while its process keeps the flag. A pick of any mode but Always
 /// approve then starts it again, kept in that mode, so the new process has

@@ -3388,10 +3388,16 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   goes back restores a mode only when the person picked it there with
   `session.set_mode`, which keeps that pick apart from the record's `modeId`
   (`modes-chosen.json`: agent and mode by teammate); a mode the agent
-  reported, or any other writer's, is never restored. Back in a mode that
-  approves everything, the conversation is told again that permission cards
-  are skipped. An agent is never sent a mode id its session did not list: an
-  agent that lists none is sent none, and its default stands.
+  reported, or any other writer's, is never restored. Once the agent it went
+  back to is up, if its process was started in a mode that approves
+  everything (`launched_mode`: Grok Build's Always approve, not Ask first,
+  and not one the agent's own settings barred), the conversation is told
+  again that permission cards are skipped. An agent is never sent a mode id
+  its session did not list: an agent that lists none is sent none, and its
+  default stands. Grok Build's Always approve and Ask first are Hotline's own
+  modes, a launch flag rather than a session mode, and are never sent as one.
+  A mode is set only through `session.set_mode`: a `persona.update` patch
+  naming `modeId` is refused ("Use the mode picker").
 - **Computer:** going back takes from the computer what a forward change
   takes (`computer_taken`): back from a confined agent to one that runs as
   the person, the computer a protected key may have reached is stopped before
@@ -3400,7 +3406,12 @@ moving any teammate onto it (`driver/acp/signin.rs`, `backend.auth.*`).
   `going_back_into_always_approve_says_again_that_cards_are_skipped`,
   `going_back_to_an_agent_that_runs_as_the_person_stops_the_computer_a_key_reached`);
   `wire::tests::models::a_teammate_arrives_on_each_agent_in_its_default_mode_even_back_where_it_picked_one`;
-  `driver::acp::tests::config::an_agent_that_lists_no_modes_is_sent_no_mode_id`.
+  `going_back_into_always_approve_says_again_that_cards_are_skipped` (Always
+  approve, Ask first, and Always approve barred by Grok's settings),
+  `a_start_barred_from_always_approve_clears_it_and_says_so_once`;
+  `driver::acp::tests::config::an_agent_that_lists_no_modes_is_sent_no_mode_id`,
+  `grok_build_in_always_approve_with_no_listed_modes_starts_with_the_flag_and_is_sent_no_mode_id`;
+  `wire::tests::models::always_approve_barred_by_grok_build_settings_is_refused_and_no_patch_sets_a_mode`.
 
 
 ### An agent installed from the ACP registry
@@ -3608,14 +3619,18 @@ fetched only when the owner asks; from a vendor-owned address written into Hotli
 - **Default:** off. A Grok Build teammate asks through Hotline's cards like
   any harness teammate until the person picks Always approve (mode id
   `run-everything`) in its mode picker.
-- **Grant source:** the person, per teammate, through `session.set_mode` or
-  the teammate's record; a teammate moved from Cursor's Run Everything keeps
+- **Grant source:** the person, per teammate, through `session.set_mode`; a
+  teammate moved from Cursor's Run Everything keeps
   it and is told so once at its first Grok Build session (docs/sessions.md,
   "Grok Build"). A `requirements.toml` that bars always-approve (`[ui]
   disable_bypass_permissions_mode = true`, or `[ui] yolo = false`, in the
   Grok home or `/etc/grok`) wins: the pick is refused with "Blocked by Grok
-  Build settings", and a teammate already in it is started without the flag
-  (`driver/acp/grok_settings.rs` `bypass_barred`).
+  Build settings", and a teammate already in it is started without the flag,
+  its record no longer names the mode nor keeps it as the person's pick to
+  restore, and its conversation says once "Always approve is blocked by Grok
+  Build settings" (`driver/acp/grok_settings.rs` `bypass_barred`,
+  `session/start.rs` `forget_barred_mode`). The record's `modeId` is not a
+  grant source of its own: `persona.update` refuses a patch naming it.
 - **Enforcement:** the CLI is started with `--always-approve` (`--force` for
   the legacy Cursor CLI) and `grok` sessions open, load and resume with
   `_meta.yoloMode` (`driver/acp/modes.rs`). That is the whole of it: Hotline

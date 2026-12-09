@@ -21,12 +21,11 @@ impl ChildAgent {
             |name| std::env::var_os(name).is_some(),
         )
         .into_iter()
-        .chain(managed::behind_notice(
-            &self.root,
-            &self.backend_id,
-            program,
-        ))
         .collect();
+        *lock(&self.live.start_infos) =
+            managed::behind_notice(&self.root, &self.backend_id, program)
+                .into_iter()
+                .collect();
         *lock(&self.held) = managed::hold(&self.root, program);
         let mut command = crate::process::command(&launch.command);
         command

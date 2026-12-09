@@ -76,7 +76,8 @@ Everything**) lets it run its tools without asking. What Grok Build still
 asks in that mode, such as its own ask rules or a question for you, comes
 as a permission card as usual. If your Grok settings forbid the mode
 (`disable_bypass_permissions_mode` in `requirements.toml`), picking it says
-"Blocked by Grok Build settings". If Grok Build is set to approve
+"Blocked by Grok Build settings", and a teammate already in it starts
+asking and says so once. If Grok Build is set to approve
 everything in its own settings, the teammate's chat says so once while it
 stays that way.
 

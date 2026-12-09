@@ -1599,7 +1599,9 @@ moving into Always approve. A session that fails to open starts again in the
 teammate's stored mode, or a reported one only when it is listed and is not
 a launch mode (`modes::after_failure`). When Grok's `requirements.toml` bars
 the mode, picking it is refused with "Blocked by Grok Build settings", and a
-teammate already in it starts without the flag.
+teammate already in it starts without the flag: its stored mode is cleared,
+and its conversation says once "Always approve is blocked by Grok Build
+settings".
 
 What Grok keeps asking under `--always-approve` (its `ask`/`deny` rules and
 hooks, plan approvals, questions to the person) is a card, as for any

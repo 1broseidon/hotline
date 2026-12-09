@@ -288,6 +288,25 @@ impl Room {
                 previous.backend_id
             );
             self.say_refused_start(persona_id, error);
+            return;
+        }
+        // Back up in a mode its process was started in (Grok Build's Always
+        // approve), the conversation is told again that no card will appear.
+        // Said from what was started, not from the record: a mode the
+        // agent's own settings barred was started without it, and a launch
+        // mode that asks first skips nothing.
+        if self.launched_mode(persona_id).is_some() {
+            let name = crate::driver::acp::registry::name_of(self.log.root(), &previous.backend_id)
+                .unwrap_or_else(|| previous.backend_id.clone());
+            self.write(
+                persona_id,
+                &TranscriptEvent::Notice {
+                    id: new_id(),
+                    ts: now_ms(),
+                    level: NoticeLevel::Info,
+                    text: format!("{name} skips permission cards"),
+                },
+            );
         }
     }
 
@@ -310,8 +329,8 @@ impl Room {
     /// name, a goal) as it is now. Its mode comes back only when the person
     /// picked it on that agent ([`mode_chosen`]); a mode the agent reported,
     /// or any other writer's, does not, and the agent's default stands.
-    /// Back in a mode that approves everything, the conversation is told so
-    /// again, as it was when the person chose it.
+    /// Once it is up again in a mode that approves everything, the
+    /// conversation is told so again ([`Self::agent_switch_held`]).
     ///
     /// Going back is a change of agent like any other, so it takes what a
     /// forward change takes from the teammate's computer
@@ -340,21 +359,6 @@ impl Room {
             });
             back.updated_at = chrono::Utc::now().timestamp_millis();
             room::append_persona(&self.log, &back)?;
-            if let Some(mode) = &back.mode_id
-                && crate::driver::acp::modes::relaunches(&back.backend_id, mode)
-            {
-                let name = crate::driver::acp::registry::name_of(self.log.root(), &back.backend_id)
-                    .unwrap_or_else(|| back.backend_id.clone());
-                self.write(
-                    persona_id,
-                    &TranscriptEvent::Notice {
-                        id: new_id(),
-                        ts: now_ms(),
-                        level: NoticeLevel::Info,
-                        text: format!("{name} skips permission cards"),
-                    },
-                );
-            }
             crate::wire::commands::persona::computer_taken(&now, &back)
         };
         if let Some(taken) = taken
@@ -466,8 +470,34 @@ pub(crate) fn mode_chosen(
         persona_id.to_string(),
         (backend_id.to_string(), mode_id.to_string()),
     );
+    write_chosen_modes(root, persona_id, &chosen);
+}
+
+/// The person's pick of `mode_id` on `backend_id` no longer stands (the
+/// agent's own settings bar it): a switch that goes back does not restore
+/// it. A later pick of another mode is left as it is.
+pub(crate) fn mode_unchosen(
+    root: &std::path::Path,
+    persona_id: &str,
+    backend_id: &str,
+    mode_id: &str,
+) {
+    let _held = lock(&CHOSEN_MODES);
+    let mut chosen = read_chosen_modes(root);
+    if chosen.get(persona_id) != Some(&(backend_id.to_string(), mode_id.to_string())) {
+        return;
+    }
+    chosen.remove(persona_id);
+    write_chosen_modes(root, persona_id, &chosen);
+}
+
+fn write_chosen_modes(
+    root: &std::path::Path,
+    persona_id: &str,
+    chosen: &std::collections::BTreeMap<String, (String, String)>,
+) {
     let path = chosen_modes_path(root);
-    let written = serde_json::to_vec(&chosen)
+    let written = serde_json::to_vec(chosen)
         .map_err(std::io::Error::other)
         .and_then(|bytes| {
             let draft = path.with_extension("json.tmp");
@@ -480,7 +510,7 @@ pub(crate) fn mode_chosen(
 }
 
 /// The agent and mode the person last picked for this teammate.
-fn chosen_mode(root: &std::path::Path, persona_id: &str) -> Option<(String, String)> {
+pub(crate) fn chosen_mode(root: &std::path::Path, persona_id: &str) -> Option<(String, String)> {
     let _held = lock(&CHOSEN_MODES);
     read_chosen_modes(root).remove(persona_id)
 }

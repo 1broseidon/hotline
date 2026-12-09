@@ -498,6 +498,10 @@ fn a_session_on_a_copy_that_is_behind_is_told() {
 }
 
 /// A network that never answers: a download that hangs.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "used only by tests that run on unix")
+)]
 struct Stalled;
 
 #[async_trait]

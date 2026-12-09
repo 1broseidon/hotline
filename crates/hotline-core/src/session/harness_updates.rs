@@ -75,6 +75,10 @@ impl Room {
     /// Has the Updates screen hold `harnesses`, checked, standing for the
     /// registry's listing.
     #[cfg(test)]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "used only by tests that run on unix")
+    )]
     pub(crate) async fn harness_seed(&self, harnesses: Vec<crate::driver::acp::updates::Harness>) {
         self.harness_updates.seed(harnesses);
         self.harness_updates
@@ -84,6 +88,10 @@ impl Room {
 
     /// Sets harnesses' CLIs up on a scripted machine.
     #[cfg(test)]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "used only by tests that run on unix")
+    )]
     pub(crate) fn harness_reach(&self, reach: Arc<dyn crate::driver::acp::managed::Reach>) {
         self.harness_updates.setups().use_reach(reach);
     }

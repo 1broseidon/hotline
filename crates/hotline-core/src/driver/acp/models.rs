@@ -527,12 +527,12 @@ impl Spawned {
             lock(&GROUPS).push(id as libc::pid_t);
         }
         #[cfg(windows)]
-        let _job =
+        let job =
             crate::process_windows::Job::attach(child.id()).map_err(|error| error.to_string())?;
         Ok(Self {
             child,
             #[cfg(windows)]
-            _job,
+            _job: job,
             folder,
         })
     }
@@ -561,6 +561,10 @@ impl Spawned {
 
     /// The process id, for a test that the group was ended.
     #[cfg(test)]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "used only by tests that run on unix")
+    )]
     pub(super) fn id(&self) -> Option<u32> {
         self.child.id()
     }

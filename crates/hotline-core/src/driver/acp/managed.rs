@@ -739,6 +739,10 @@ impl Setups {
 
     /// Sets up on a scripted machine from now on.
     #[cfg(test)]
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "used only by tests that run on unix")
+    )]
     pub(crate) fn use_reach(&self, reach: Arc<dyn Reach>) {
         *lock(&self.reach) = reach;
     }

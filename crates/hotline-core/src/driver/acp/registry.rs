@@ -496,6 +496,10 @@ thread_local! {
 
 /// Has this thread's listings find `agy` at `paths` and nowhere else.
 #[cfg(test)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "used only by tests that run on unix")
+)]
 pub(crate) fn agy_for_tests(paths: Vec<PathBuf>) {
     AGY_FOR_TESTS.with(|found| *found.borrow_mut() = paths);
 }

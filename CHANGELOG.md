@@ -50,6 +50,11 @@ with the known limits of this release.
 
 ### Changed
 
+- The conversation's menu opens on the teammate: its picture, name, goal and
+  reach, then Threads, the next scheduled run (Next) and the last three files
+  it sent (Recent), each shown only when it has something. Search, Files and
+  links, and Settings are pinned above Agent at the foot; on a short window
+  only the top scrolls.
 - The teammate's status is a pill above the message box, in conversations
   and threads alike: the moving mark and the status line, on the bubbles'
   edge, in the name pill's shape. It leaves the message box, where Stop

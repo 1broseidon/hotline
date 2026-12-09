@@ -245,7 +245,7 @@ describe("the key and the pane", () => {
 						onAllThreads={() => {}}
 						onSearch={() => {}}
 						onFiles={() => {}}
-						onModel={() => {}}
+						onAgent={() => {}}
 						onSettings={() => {}}
 						models={[]}
 						onSaid={() => {}}
@@ -284,7 +284,7 @@ describe("the key and the pane", () => {
 					onAllThreads={() => picked.push("all")}
 					onSearch={() => picked.push("search")}
 					onFiles={() => picked.push("files")}
-					onModel={() => picked.push("model")}
+					onAgent={() => picked.push("agent")}
 					onSettings={() => picked.push("settings")}
 					models={[]}
 					onSaid={() => {}}
@@ -300,9 +300,11 @@ describe("the key and the pane", () => {
 		expect(pane.querySelector("nav")?.getAttribute("aria-label")).toBe("Goldie's menu");
 		const rows = [...pane.querySelectorAll<HTMLButtonElement>("button.menu-row")];
 		const titles = rows.map((one) => one.querySelector(".menu-row-title")?.textContent);
-		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Model"]);
-		// Model is the foot's own row, pinned above the plan's meters.
-		expect(container.querySelector(".menu-foot .menu-row .menu-row-title")?.textContent).toBe("Model");
+		expect(titles).toEqual(["Conversation", "Draft the renewal reminders", "Reschedule the dentist", "Compare three boiler services", "npm run dev", "All threads", "Search", "Files and links", "Settings", "Agent"]);
+		// Agent heads the foot, the plan's meters under it, and opens a page as its chevron says.
+		const agent = container.querySelector<HTMLElement>(".menu-foot > .menu-row:first-child")!;
+		expect(agent.querySelector(".menu-row-title")?.textContent).toBe("Agent");
+		expect(agent.querySelector(".model-page-chevron")).not.toBeNull();
 		// The conversation says its chapter and is where the person is; a thread has no icon, its tree line and dot say what it is.
 		expect(rows[0]?.querySelector(".menu-row-under")?.textContent).toBe("Renewals and the boiler");
 		expect(rows[0]?.getAttribute("aria-current")).toBe("page");
@@ -311,9 +313,10 @@ describe("the key and the pane", () => {
 		expect(rows[1]?.querySelector(".menu-row-live")).not.toBeNull();
 		expect(rows[2]?.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("needs");
 		for (const one of rows) await act(async () => one.click());
-		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "model"]);
+		expect(picked).toEqual(["conversation", "side:s-remind", "side:s-dentist", "run:r-boiler", "process p1", "all", "search", "files", "settings", "agent"]);
 		// What runs the teammate is said once, on the Model row.
-		expect(rows[9]?.querySelector(".menu-row-under")?.textContent).toBe("gemini-9");
+		// The agent, by its id until the desk's list names it, and its model.
+		expect(rows[9]?.querySelector(".menu-row-under")?.textContent).toBe("gemini · gemini-9");
 	});
 
 	test("All threads counts what the teammate was told that the person has not read", async () => {
@@ -322,7 +325,7 @@ describe("the key and the pane", () => {
 		await act(async () =>
 			root.render(
 				<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={false}
-					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+					onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 			),
 		);
 		await settle();
@@ -338,7 +341,7 @@ describe("the key and the pane", () => {
 			act(async () =>
 				root.render(
 					<MenuPane entry={row} roster={[row]} current={null} width={300} onWidth={() => {}} overlay={overlay}
-						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onModel={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
+						onConversation={() => {}} onThread={() => {}} onProcess={() => {}} onAllThreads={() => {}} onSearch={() => {}} onFiles={() => {}} onAgent={() => {}} onSettings={() => {}} models={[]} onSaid={() => {}} />,
 				),
 			);
 		await draw(true);

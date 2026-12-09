@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect } from "react";
 import { plainModel } from "../accounts";
+import { HOTLINE } from "../agents";
 import type { ConfigChoice, SessionConfig } from "../generated/contract";
 import { landsOn } from "../effortLanding";
 import { lastKnown, rememberKnown } from "../lastKnown";
@@ -8,9 +9,6 @@ import { useRawSetting, useRoomSettings } from "../room";
 import { Picker } from "../ui/Menu";
 import { modelWords, type Fast, type ModelChoices, type Speed } from "./ModelPicker";
 import { wire, type RosterEntry } from "../wire";
-
-/** Hotline Agent's stored backend id. Any other id is an ACP harness. */
-const HOTLINE_AGENT = "hotline";
 
 /**
  * The open teammate's model and effort, for the menu's Model row and its
@@ -43,7 +41,7 @@ export function useModelChoices({
 	const personaId = persona.id;
 	const { defaultModelId, lastModelId } = useRoomSettings();
 
-	const hotline = persona.backendId === HOTLINE_AGENT;
+	const hotline = persona.backendId === HOTLINE;
 	const modelChoices = session.models.length > 0 ? session.models : hotline ? models : [];
 	// The strip names the model a turn would run on, whether or not a
 	// session is up. For Hotline Agent that is the driver's own rule: the
@@ -56,7 +54,7 @@ export function useModelChoices({
 	const currentModel =
 		session.currentModelId ??
 		(hotline ? hotlineModel(persona.modelId, defaultModelId, lastModelId, modelChoices) : (persona.modelId ?? ""));
-	// Every agent the teammate could run on, for the picker's Agents (task-287).
+	// Every agent the teammate could run on, for the agent's own models and name.
 	const backends = useRoomRead("backends.list", "", true);
 	const harnessName = backends?.find((one) => one.id === persona.backendId)?.name ?? null;
 	const idleEfforts = useRoomRead("models.efforts", currentModel, hotline && currentModel !== "");
@@ -120,12 +118,6 @@ export function useModelChoices({
 		});
 	};
 
-	const setBackend = async (backendId: string, modelId: string | undefined) => {
-		onSaid(null);
-		await wire
-			.command("session.set_backend", { personaId, backendId, ...(modelId !== undefined ? { modelId } : {}) })
-			.catch((error: Error) => onSaid(error.message));
-	};
 	const agents = (backends ?? []).map((backend) => ({
 		id: backend.id,
 		name: backend.name,
@@ -156,11 +148,6 @@ export function useModelChoices({
 	}, [live, personaId, currentModel, namedHere, liveEffortName]);
 	const known = lastKnown(personaId, currentModel);
 
-	// Model, account, effort and agent in one pull-down: Hotline Agent's
-	// accounts, then the other agents. It is always there, being the
-	// teammate's menu as well: before the agents are read it has the model
-	// alone, and a Hotline Agent teammate with no account left can still
-	// move to an installed agent or add an account.
 	const effort = configs.find((config) => config.category === "effort");
 	// A harness that has never reported its levels here offers none to
 	// change: the strip names the one it last ran at, a single level, so
@@ -201,7 +188,6 @@ export function useModelChoices({
 		modelId: currentModel,
 		backendId: persona.backendId,
 		agents,
-		onAgent: setBackend,
 		...(!hotline && currentModel === "" && harnessName !== null ? { fallbackName: harnessName } : {}),
 		...(known !== null ? { knownName: known.name } : {}),
 		effort: shownEffort,
@@ -254,11 +240,12 @@ function restingSpeed(speeds: ConfigChoice[] | undefined, kept: string | undefin
 function fastHint(backendId: string, modelId: string): string {
 	if (backendId === "claude-acp") return "Extra usage only";
 	if (backendId === "codex-acp") return "Uses more of plan";
-	if (backendId === HOTLINE_AGENT && plainModel(modelId).startsWith("openai-codex/")) return "Uses more of plan";
+	if (backendId === HOTLINE && plainModel(modelId).startsWith("openai-codex/")) return "Uses more of plan";
 	return "Costs more";
 }
 
-function hotlineModel(
+/** The model Hotline Agent runs: the teammate's when listed, else the room default, else the last used, else the first. */
+export function hotlineModel(
 	chosen: string | undefined,
 	defaultModelId: string | null,
 	lastModelId: string | null,

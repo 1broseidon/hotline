@@ -836,7 +836,7 @@ export function App() {
 							onAllThreads={openThreadList}
 							onSearch={() => openPage({ kind: "search" })}
 							onFiles={() => openPage({ kind: "files" })}
-							onModel={() => openPage({ kind: "model" })}
+							onAgent={() => openPage({ kind: "agents" })}
 							onSettings={() => openPage({ kind: "settings" })}
 							page={
 								page === null ? undefined : (

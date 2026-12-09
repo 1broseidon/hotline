@@ -1026,39 +1026,6 @@
 	.mark-none {
 		visibility: hidden;
 	}
-	/* The agent and its account, at the head of the Model page and the plan's card. */
-	.model-head {
-		display: flex;
-		min-width: 0;
-		align-items: baseline;
-		gap: 6px;
-		padding: 7px 8px 5px 6px;
-	}
-	.model-head .mark {
-		align-self: center;
-		margin-right: 2px;
-	}
-	.model-head-name {
-		flex-shrink: 0;
-		max-width: 60%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-md);
-		font-weight: 500;
-		color: var(--ink);
-	}
-	.model-head-kind {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		color: var(--ink-3);
-	}
-	.model-head-kind::before {
-		content: "· ";
-	}
 	.menu-heading .mark {
 		margin-right: 6px;
 		vertical-align: -2px;
@@ -4726,7 +4693,6 @@
 	.model-page-check {
 		color: var(--accent-ink);
 	}
-	.model-change .model-page-check,
 	.model-add .model-page-check {
 		color: var(--ink-2);
 	}
@@ -4775,22 +4741,7 @@
 	.menu-row-under[data-tone="lit"] {
 		color: var(--accent-ink);
 	}
-	.model-page-row[aria-disabled="true"] {
-		color: var(--ink-3);
-	}
 	/* The right slot: a value, a value with its picker's chevron, a chevron. */
-	.menu-pane :is(.model-page-hint, .model-page-signin) {
-		min-width: 0;
-		max-width: 50%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-sm);
-		color: var(--ink-2);
-	}
-	.model-page-signin {
-		color: var(--accent-ink);
-	}
 	.model-page-chevron {
 		flex: none;
 		color: var(--ink-3);
@@ -5124,8 +5075,8 @@
 	}
 
 	/* ------------------------------------------------------------------ foot
-	 * The plan's meters between the content edges, the Model row under them
-	 * on the rows' edges. */
+	 * The Agent row on the rows' edges, the plan's meters under it between
+	 * the content edges. */
 	.menu-foot {
 		flex-shrink: 0;
 		padding: 8px var(--over) 12px;
@@ -5133,14 +5084,14 @@
 	.menu-foot:empty {
 		display: none;
 	}
-	.menu-foot > .plan-foot + .menu-row {
-		margin-top: 8px;
+	/* The Agent row first, its plan straight under it. */
+	.menu-foot > .menu-row + .plan-foot {
+		margin-top: 4px;
 	}
 
 	/* ------------------------------------------------------------- the pages
-	 * The Model page: the agent a row of its own, its mark in the icon
-	 * column, its plan the quiet value at the right; the effort, then the
-	 * models, which scroll under them; Change agent pinned at its foot. */
+	 * The agent in use: its state line, the effort, then the models, which
+	 * scroll under them, and its plan after them. */
 	.model-page-fixed {
 		flex-shrink: 0;
 		padding-bottom: 0;
@@ -5148,41 +5099,107 @@
 	.model-page-fixed + .menu-scroll .model-page-body {
 		padding-top: 0;
 	}
-	.menu-pane .model-page-body > .model-head {
-		min-height: 36px;
-		align-items: center;
-		gap: 12px;
+	/* The page's state line, in the instrument face, on the content edge. */
+	.menu-pane .state-line {
+		margin: 0;
 		padding: 0 8px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--text-xs--line-height);
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
 	}
-	.menu-pane .model-head .mark {
-		margin: 0 1px;
-	}
-	.menu-pane .model-head-name {
-		max-width: none;
-		min-width: 0;
-		flex: 1;
-		font-size: var(--row-title-size);
-		line-height: var(--row-title-line);
+	/* A model and Fast name a thing: the title's weight, which the rows' type above would make 400.
+	 * The models not in use in the explaining ink; Fast's bolt grey until it is on. */
+	.menu-pane .model-page-row:is([data-model], .model-fast) .model-page-name {
 		font-weight: var(--row-title-weight);
 	}
-	.menu-pane .model-head-kind {
-		flex: none;
-		max-width: 50%;
+	.menu-pane .model-page-row[data-model]:not([data-on]) .model-page-name {
 		color: var(--ink-2);
 	}
-	.menu-pane .model-head-kind::before {
-		content: none;
+	.model-fast .model-page-check {
+		color: var(--ink-3);
 	}
-	.model-change .model-page-name {
-		flex: 1 0 auto;
-		overflow: visible;
+	.model-fast[data-on] .model-page-check {
+		color: var(--accent-ink);
 	}
-	.model-change-marks {
+	.menu-pane .model-fast {
+		min-height: 48px;
+	}
+	.menu-pane .effort-slider + .model-fast {
+		margin-top: 12px;
+	}
+	/* The plan after the models, past a hairline and a section's gap. */
+	.menu-pane .plan-flow > .menu-rule {
+		margin: 20px 8px 8px;
+	}
+
+	/* ------------------------------------------------------------ the agents
+	 * The Agent page: a mark in the icon column and nothing else there; the
+	 * agent in use in full ink, its peers in the explaining ink; at the right
+	 * one thing: the tick and chevron, a quiet key, or nothing. */
+	.agent-mark {
+		display: flex;
+		width: 16px;
+		height: 16px;
+		align-items: center;
+		justify-content: center;
+		color: var(--ink-2);
+	}
+	.menu-pane .agent-row .menu-row-title {
+		color: var(--ink-2);
+	}
+	.menu-pane .agent-row[data-in-use] .menu-row-title {
+		color: var(--ink);
+	}
+	.menu-pane .agent-row[data-plain] .menu-row-title {
+		font-weight: var(--row-name-weight);
+	}
+	.agent-check {
 		display: flex;
 		flex: none;
+		color: var(--accent-ink);
+	}
+	/* A switch on its way (Starting, After this turn), between the two quiet inks. */
+	.menu-pane .menu-row-under[data-tone="moving"] {
+		color: color-mix(in oklab, var(--ink-2) 50%, var(--ink-3));
+	}
+	.menu-pane .menu-row-under[data-tone="danger"] {
+		display: flex;
 		align-items: center;
-		gap: 8px;
-		color: var(--ink-2);
+		gap: 4px;
+		color: var(--danger);
+	}
+	.menu-row-under[data-tone="danger"] > svg {
+		width: 12px;
+		height: 12px;
+		flex: none;
+	}
+	.menu-row-under[data-tone="danger"] > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.set-key-out {
+		margin-left: 4px;
+		color: var(--ink-3);
+	}
+	.menu-pane .agent-door-hint {
+		padding-top: 0;
+	}
+	.menu-pane .agent-fold .model-page-name {
+		font-weight: var(--row-name-weight);
+		color: var(--ink-3);
+	}
+	.agent-fold-count {
+		flex: none;
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-3);
+	}
+	.agent-fold[aria-expanded="true"] .model-page-chevron {
+		rotate: 180deg;
 	}
 	.model-sizes .segmented {
 		flex: none;

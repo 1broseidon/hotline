@@ -231,13 +231,6 @@ export const ChevronRightIcon = ({ className }: IconProps) => (
 	</Icon>
 );
 
-/* Change agent: one arrow out, one back. */
-export const SwapIcon = ({ className }: IconProps) => (
-	<Icon className={className}>
-		<path d="M3 5.5h9.5M10.25 3.25l2.25 2.25-2.25 2.25M13 10.5H3.5M5.75 8.25L3.5 10.5l2.25 2.25" />
-	</Icon>
-);
-
 /** Fast mode: a bolt. */
 export const FastIcon = ({ className }: IconProps) => (
 	<Icon className={className}>

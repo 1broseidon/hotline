@@ -9,6 +9,7 @@ import { Band } from "../ui/Band";
 import { Scroll } from "../ui/Scroll";
 import { wire, type RosterEntry } from "../wire";
 import type { ConfigChoice } from "../generated/contract";
+import { HOTLINE } from "../agents";
 import { modelWords } from "./ModelPicker";
 import { PaneEdge } from "./PaneEdge";
 import { useModelChoices } from "./Pickers";
@@ -106,9 +107,10 @@ export function MenuKey({
  * the teammate's light. It has no head of its own: the band's pill names
  * the teammate, and its band is room to drag under the key. Under THREADS the
  * conversation and the threads going now as a quiet tree, a line and a dot
- * each and no icons, then All threads; then its rows, and the plan's bar at
- * its foot. The rows are the phone's: its Computer, or its desk Browser for
- * one without a computer, then Search, Files and links, Model and Settings;
+ * each and no icons, then All threads; then its rows, and the Agent row
+ * with the plan's meters at its foot. The rows are the phone's: its
+ * Computer, or its desk Browser for one without a computer, then Search,
+ * Files and links and Settings;
  * a row whose feature the teammate does not have is left out, never drawn
  * dead. A row opens its page in the pane (`page`), which has its own
  * header and Back. Where the window is too narrow to keep it beside the
@@ -131,7 +133,7 @@ export function MenuPane({
 	onAllThreads,
 	onSearch,
 	onFiles,
-	onModel,
+	onAgent,
 	onSettings,
 	models,
 	onSaid,
@@ -153,9 +155,9 @@ export function MenuPane({
 	onAllThreads(): void;
 	onSearch(): void;
 	onFiles(): void;
-	onModel(): void;
+	onAgent(): void;
 	onSettings(): void;
-	/** The room's models, for what the Model row says runs the teammate. */
+	/** The room's models, for what the Agent row says runs the teammate. */
 	models: ConfigChoice[];
 	/** Where a refusal from the desk goes, for the conversation to say. */
 	onSaid(said: string | null): void;
@@ -178,7 +180,7 @@ export function MenuPane({
 						onAllThreads={onAllThreads}
 						onSearch={onSearch}
 						onFiles={onFiles}
-						onModel={onModel}
+						onAgent={onAgent}
 						onSettings={onSettings}
 						models={models}
 						onSaid={onSaid}
@@ -200,7 +202,7 @@ function MenuRoot({
 	onAllThreads,
 	onSearch,
 	onFiles,
-	onModel,
+	onAgent,
 	onSettings,
 	models,
 	onSaid,
@@ -215,7 +217,7 @@ function MenuRoot({
 	onAllThreads(): void;
 	onSearch(): void;
 	onFiles(): void;
-	onModel(): void;
+	onAgent(): void;
 	onSettings(): void;
 	models: ConfigChoice[];
 	onSaid(said: string | null): void;
@@ -235,8 +237,10 @@ function MenuRoot({
 	// A teammate with a computer has its Computer row; one without, its desk browser's, while it has one this run (the phone's rule).
 	const browser = useBrowserLine(persona.computer?.enabled === true ? undefined : session.browser);
 	const remote = useActiveDesk()?.kind === "remote";
-	// What runs the teammate, said once, on the Model row: "Opus 5.5 · High".
-	const modelLine = modelWords(useModelChoices({ entry, models, onSaid }).choices).line;
+	// What runs the teammate, said once, on the Agent row: "Claude Code · Opus 5.5".
+	const choices = useModelChoices({ entry, models, onSaid }).choices;
+	const agentName = persona.backendId === HOTLINE ? "Hotline Agent" : (choices.agents?.find((agent) => agent.id === persona.backendId)?.name ?? persona.backendId);
+	const agentLine = `${agentName} · ${modelWords(choices).model}`;
 	const fresh = entry.asidesNew ?? 0;
 	return (
 		<>
@@ -312,15 +316,15 @@ function MenuRoot({
 					</ul>
 				</nav>
 			</Scroll>
-			{/* What runs the teammate and how much of it is left are one subject: the Model row is the
-			    last thing in the menu, always in the same place whether or not the plan has a reading, with the
-			    plan's meters just above it (owner, 2026-12-01). */}
+			{/* What runs the teammate and how much of it is left are one subject: the Agent row heads the
+			    menu's foot, always in the same place whether or not the plan has a reading, with the plan's
+			    meters straight under it (owner's design pick, 2026-12-08). */}
 			<div className="menu-foot">
+				<MenuRow icon={<SparkleIcon />} title="Agent" under={agentLine} chevron onPress={onAgent} />
 				<PlanGauge
 					plan={session.planUsage}
 					onOpen={() => void wire.command("plan.refresh", { personaId: persona.id }).catch(() => {})}
 				/>
-				<MenuRow icon={<SparkleIcon />} title="Model" under={modelLine} onPress={onModel} />
 			</div>
 		</>
 	);
@@ -334,7 +338,8 @@ function MenuRoot({
  * (a computer being set up). On a page whose other rows are switches and
  * pickers (a teammate's Settings) a row that opens a page carries a
  * chevron, which is how it reads apart from them; the menu's own rows all
- * open pages, so they need none.
+ * open pages, so they need none, but for the Agent row at its foot, which
+ * stands apart from them over the plan.
  */
 export function MenuRow({
 	icon,

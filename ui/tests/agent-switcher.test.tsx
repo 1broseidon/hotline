@@ -1,0 +1,328 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { Root } from "react-dom/client";
+import type { BackendChoice, ConfigChoice } from "../src/generated/contract";
+import type { RosterEntry } from "../src/wire";
+import { installDom } from "./dom";
+
+// The Agent page of the conversation's menu (owner's design pick,
+// 2026-12-08): the five first-class agents in their fixed order, Ready over
+// Needs setup, the agent in use with its tick and chevron, a ready row
+// pressed to switch, a quiet key where something is needed first, the rest
+// of the desk's agents behind a door, and the line under the agent in use
+// giving way whole parts at a time.
+
+Object.assign(globalThis, { window: { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) } });
+const { replaceDesks, setActiveDesk, wireFor } = await import("../src/desks");
+const agents = await import("../src/agents");
+
+/** The desk's agents, as `backends.list` answers. */
+let listed: BackendChoice[] = [];
+/** How `session.set_backend` answers: at once, held until released, or refused. */
+let backendAnswer: { kind: "ok" } | { kind: "hold" } | { kind: "refuse"; error: string } = { kind: "ok" };
+
+class FakeCore {
+	static readonly OPEN = 1;
+	static all: FakeCore[] = [];
+	readyState = 1;
+	sent: Record<string, unknown>[] = [];
+	held: (() => void)[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((message: { data: string }) => void) | null = null;
+	onclose: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	constructor(readonly url: string) {
+		FakeCore.all.push(this);
+		queueMicrotask(() => this.onopen?.());
+	}
+	reply(frame: Record<string, unknown>) {
+		this.onmessage?.({ data: JSON.stringify(frame) });
+	}
+	send(data: string) {
+		const frame = JSON.parse(data) as Record<string, unknown>;
+		this.sent.push(frame);
+		queueMicrotask(() => {
+			if ("sub" in frame) this.reply({ sub: frame["id"], snapshot: [] });
+			if (!("cmd" in frame)) return;
+			if (frame["cmd"] === "session.set_backend") {
+				if (backendAnswer.kind === "refuse") this.reply({ id: frame["id"], ok: false, error: backendAnswer.error });
+				else if (backendAnswer.kind === "hold") this.held.push(() => this.reply({ id: frame["id"], ok: true, result: null }));
+				else this.reply({ id: frame["id"], ok: true, result: null });
+				return;
+			}
+			const answers: Record<string, unknown> = {
+				"client.hello": { capabilities: ["threads2"] },
+				"backends.list": listed,
+				"models.efforts": { choices: [], defaultId: null },
+			};
+			this.reply({ id: frame["id"], ok: true, result: answers[String(frame["cmd"])] ?? null });
+		});
+	}
+	asked(cmd: string) {
+		return this.sent.filter((frame) => frame["cmd"] === cmd).map((frame) => frame["params"]);
+	}
+	close() {
+		this.readyState = 3;
+		this.onclose?.();
+	}
+}
+const core = () => FakeCore.all[0]!;
+
+let act: typeof import("react").act;
+let root: Root;
+let container: HTMLDivElement;
+let teardown: () => Promise<void>;
+
+beforeEach(async () => {
+	FakeCore.all = [];
+	backendAnswer = { kind: "ok" };
+	listed = desk();
+	({ teardown } = installDom({ WebSocket: FakeCore, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } }));
+	replaceDesks([{ id: "local", name: "Local", kind: "local" as const, origin: "ws://local", token: "local-key" }]);
+	setActiveDesk("local");
+	act = (await import("react")).act;
+	container = document.createElement("div");
+	document.body.append(container);
+	root = (await import("react-dom/client")).createRoot(container);
+	await act(async () => {
+		wireFor("local").connect();
+	});
+});
+
+afterEach(async () => {
+	await act(async () => {
+		root.unmount();
+		replaceDesks([]);
+	});
+	await teardown();
+});
+
+const opus: ConfigChoice = { id: "opus", name: "Opus 5.5" };
+const backend = (id: string, name: string, more: Partial<BackendChoice> = {}): BackendChoice => ({ id, name, description: "", ...more });
+/** A desk as the mock draws it: Claude Code in use, Codex ready, Antigravity signed out, Grok Build not installed, three more behind the door. */
+const desk = (): BackendChoice[] => [
+	backend("hotline", "Hotline Agent"),
+	backend("grok-build", "Grok Build", { unavailable: "Not installed" }),
+	backend("antigravity-acp", "Google Antigravity", { signIn: true, models: [{ id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }] }),
+	backend("codex-acp", "Codex", { models: [{ id: "gpt-5.5", name: "GPT-5.5" }, { id: "gpt-5.5-mini", name: "GPT-5.5 Mini" }] }),
+	backend("claude-acp", "Claude Code", { models: [opus, { id: "sonnet", name: "Sonnet 5" }] }),
+	backend("cursor", "Cursor"),
+	backend("opencode", "OpenCode"),
+	backend("gemini", "Gemini CLI", { signIn: true }),
+	backend("amp", "Amp", { unavailable: "Not installed" }),
+	backend("corust", "Corust Agent", { unavailable: "is not published for this computer" }),
+];
+const roomModels: ConfigChoice[] = [{ id: "anthropic/claude-sonnet-5", name: "Sonnet 5" }];
+
+const entry = (backendId = "claude-acp", state: RosterEntry["session"]["state"] = "idle"): RosterEntry => ({
+	persona: {
+		id: "mack", name: "Mack", goal: "", backendId, cwd: "/work",
+		mcpPolicy: { mode: "all", serverIds: [] }, skillPolicy: { mode: "all", names: [] },
+		backgroundWork: false, sessionCheckpoints: [], createdAt: 0, updatedAt: 0,
+	},
+	session: {
+		personaId: "mack", state, contextRestored: false, models: backendId === "claude-acp" ? [opus] : [], ...(backendId === "claude-acp" ? { currentModelId: "opus" } : {}), modes: [],
+		configs: [{ id: "effort", name: "Effort", category: "effort", currentId: "high", options: [{ id: "low", name: "Low" }, { id: "high", name: "High" }] }],
+		slashCommands: [],
+		capabilities: { activeInput: false, loadSession: false, resume: false, fork: false, mcpHttp: false, image: false, additionalDirectories: false },
+	},
+	waiting: false,
+	drawing: false,
+});
+
+const pressed: string[] = [];
+async function showList(row: RosterEntry = entry()) {
+	pressed.length = 0;
+	const { AgentsPage } = await import("../src/components/AgentSwitcher");
+	await act(async () => {
+		root.render(
+			<div className="menu-pane">
+				<AgentsPage entry={row} models={roomModels} onSaid={() => {}} onOpenAgent={() => pressed.push("agent")} onOthers={() => pressed.push("others")} onProviders={() => pressed.push("providers")} />
+			</div>,
+		);
+	});
+	await settle();
+}
+async function showOthers(row: RosterEntry = entry()) {
+	const { OtherAgentsPage } = await import("../src/components/AgentSwitcher");
+	await act(async () => {
+		root.render(<OtherAgentsPage entry={row} models={roomModels} onSaid={() => {}} onOpenAgent={() => {}} onProviders={() => {}} />);
+	});
+	await settle();
+}
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const labels = () => [...container.querySelectorAll(".menu-label")].map((one) => one.textContent);
+const rows = () => [...container.querySelectorAll<HTMLElement>(".agent-row")];
+const rowOf = (name: string) => rows().find((one) => one.querySelector(".menu-row-title")?.textContent === name)!;
+const titles = () => rows().map((one) => one.querySelector(".menu-row-title")?.textContent);
+const under = (name: string) => rowOf(name).querySelector(".menu-row-under")?.textContent;
+const keyOf = (name: string) => rowOf(name).querySelector<HTMLButtonElement>(".set-key");
+
+test("the five first-class agents stand in their fixed order, Ready over Needs setup, the rest behind the door", async () => {
+	expect(agents.FIRST_CLASS).toEqual(["hotline", "claude-acp", "codex-acp", "antigravity-acp", "grok-build"]);
+	await showList();
+	expect(labels()).toEqual(["Ready", "Needs setup"]);
+	expect(titles()).toEqual(["Hotline Agent", "Claude Code", "Codex", "Google Antigravity", "Grok Build"]);
+	const door = container.querySelector<HTMLButtonElement>("button.menu-row[data-quiet]")!;
+	expect(door.querySelector(".menu-row-title")?.textContent).toBe("Other agents");
+	expect(door.querySelector(".menu-row-under")?.textContent).toBe("Best effort · 2 ready");
+	await act(async () => door.click());
+	expect(pressed).toEqual(["others"]);
+});
+
+test("the agent in use has the tick and the chevron and opens its own page; a ready row has nothing at its right", async () => {
+	await showList();
+	const claude = rowOf("Claude Code");
+	expect(claude.tagName).toBe("BUTTON");
+	expect(claude.hasAttribute("data-in-use")).toBe(true);
+	expect(claude.querySelector(".agent-check svg")).not.toBeNull();
+	expect(claude.querySelector(".model-page-chevron")).not.toBeNull();
+	expect(under("Claude Code")).toBe("Opus 5.5 · High");
+	await act(async () => claude.click());
+	expect(pressed).toEqual(["agent"]);
+	expect(core().asked("session.set_backend")).toEqual([]);
+	const codex = rowOf("Codex");
+	expect(codex.hasAttribute("data-in-use")).toBe(false);
+	expect(codex.querySelector(".agent-check, .model-page-chevron, .set-key")).toBeNull();
+	// Only the in-use row has a tick anywhere on the page.
+	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
+});
+
+test("a ready row switches on press, to the model its line names", async () => {
+	await showList();
+	expect(under("Codex")).toBe("GPT-5.5");
+	expect(under("Hotline Agent")).toBe("Sonnet 5");
+	await act(async () => rowOf("Codex").click());
+	await act(async () => rowOf("Hotline Agent").click());
+	expect(core().asked("session.set_backend")).toEqual([
+		{ personaId: "mack", backendId: "codex-acp", modelId: "gpt-5.5" },
+		{ personaId: "mack", backendId: "hotline", modelId: "anthropic/claude-sonnet-5" },
+	]);
+});
+
+test("an agent that needs something first says what on its row, with the one quiet key that does it", async () => {
+	await showList();
+	expect(under("Google Antigravity")).toBe("Signed out");
+	expect(keyOf("Google Antigravity")?.textContent).toBe("Sign in");
+	expect(under("Grok Build")).toBe("Not installed");
+	expect(keyOf("Grok Build")?.textContent).toBe("Set up↗");
+	// A row that needs setting up is not a switch itself: only its key acts.
+	expect(rowOf("Grok Build").tagName).toBe("DIV");
+	// Hotline Agent with no account connected sends the person to connect one.
+	pressed.length = 0;
+	const { AgentsPage } = await import("../src/components/AgentSwitcher");
+	await act(async () => {
+		root.render(<AgentsPage entry={entry()} models={[]} onSaid={() => {}} onOpenAgent={() => {}} onOthers={() => {}} onProviders={() => pressed.push("providers")} />);
+	});
+	await settle();
+	expect(under("Hotline Agent")).toBe("No account connected");
+	await act(async () => keyOf("Hotline Agent")!.click());
+	expect(pressed).toEqual(["providers"]);
+});
+
+test("pressed, the tick moves to the new agent at once and beats while it starts, with no chevron; a busy teammate's waits for the turn", async () => {
+	backendAnswer = { kind: "hold" };
+	await showList();
+	await act(async () => rowOf("Codex").click());
+	const codex = rowOf("Codex");
+	expect(codex.hasAttribute("data-in-use")).toBe(true);
+	expect(codex.querySelector(".agent-check")?.classList.contains("beat")).toBe(true);
+	expect(codex.querySelector(".model-page-chevron")).toBeNull();
+	expect(under("Codex")).toBe("Starting");
+	expect(codex.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("moving");
+	// The agent being left is a plain ready row: one tick on the page.
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(false);
+	expect(container.querySelectorAll(".agent-check")).toHaveLength(1);
+
+	await act(async () => root.unmount());
+	root = (await import("react-dom/client")).createRoot(container);
+	await showList(entry("claude-acp", "thinking"));
+	await act(async () => rowOf("Codex").click());
+	expect(under("Codex")).toBe("After this turn");
+});
+
+test("a refused switch says why on the row it was pressed on, with the key that helps, and the tick never leaves the agent in use", async () => {
+	backendAnswer = { kind: "refuse", error: "Codex is not ready: Not installed" };
+	await showList();
+	await act(async () => rowOf("Codex").click());
+	await settle();
+	const codex = rowOf("Codex");
+	expect(codex.querySelector(".menu-row-under")?.getAttribute("data-tone")).toBe("danger");
+	expect(under("Codex")).toBe("No longer installed");
+	expect(codex.querySelector<HTMLElement>(".menu-row-under")?.title).toBe("Codex is not ready: Not installed");
+	expect(keyOf("Codex")?.textContent).toBe("Set up↗");
+	expect(rowOf("Claude Code").hasAttribute("data-in-use")).toBe(true);
+	// It stays where it was pressed, under Ready.
+	expect(titles().slice(0, 3)).toEqual(["Hotline Agent", "Claude Code", "Codex"]);
+});
+
+test("behind the door: less tested, ready ones one line each, a sign-in under Needs setup, and the not installed folded with their count", async () => {
+	await showOthers();
+	expect(container.querySelector(".agent-door-hint")?.textContent).toBe("Less tested, may break");
+	expect(labels()).toEqual(["Ready", "Needs setup"]);
+	expect(titles()).toEqual(["Cursor", "OpenCode", "Gemini CLI"]);
+	expect(rowOf("Cursor").querySelector(".menu-row-under")).toBeNull();
+	expect(rowOf("Cursor").hasAttribute("data-plain")).toBe(true);
+	expect(keyOf("Gemini CLI")?.textContent).toBe("Sign in");
+	const fold = container.querySelector<HTMLButtonElement>(".agent-fold")!;
+	expect(fold.textContent).toBe("Not installed2");
+	expect(fold.getAttribute("aria-expanded")).toBe("false");
+	await act(async () => fold.click());
+	expect(titles()).toEqual(["Cursor", "OpenCode", "Gemini CLI", "Amp", "Corust Agent"]);
+	expect(under("Amp")).toBe("Not installed");
+	expect(under("Corust Agent")).toBe("Desk can't see it");
+});
+
+test("a teammate on an agent behind the door: the door names it, and its row there has the tick", async () => {
+	await showList(entry("cursor"));
+	expect(container.querySelector("button.menu-row[data-quiet] .menu-row-under")?.textContent).toBe("In use · Cursor");
+	expect(container.querySelectorAll(".agent-row[data-in-use]")).toHaveLength(0);
+	await showOthers(entry("cursor"));
+	expect(rowOf("Cursor").hasAttribute("data-in-use")).toBe(true);
+});
+
+test("every reason a row gives is a few words, from the core's failure kinds and the switch's refusals", () => {
+	for (const kind of ["not_ready", "no_agent", "startup", "agent_auth", "no_provider", "account_gone", "harness_outdated", "something_new"]) {
+		const { words } = agents.failureWords({ kind });
+		expect(words.split(" ").length).toBeLessThanOrEqual(5);
+	}
+	expect(agents.failureWords({ kind: "startup" })).toEqual({ words: "Didn't start", key: "try-again" });
+	expect(agents.failureWords({ kind: "agent_auth" })).toEqual({ words: "Sign-in expired", key: "sign-in" });
+	expect(agents.failureWords({ kind: "not_ready" })).toEqual({ words: "No longer installed", key: "set-up" });
+});
+
+test("the in-use line gives way whole parts at a time: Fast, then the context size, and only then the model's name is cut", () => {
+	expect(agents.splitContext("Claude Opus 5.5 (1M)")).toEqual({ model: "Claude Opus 5.5", context: "1M" });
+	expect(agents.splitContext("Opus 5.5 (1M context)")).toEqual({ model: "Opus 5.5", context: "1M" });
+	expect(agents.splitContext("sonnet[1m]")).toEqual({ model: "sonnet", context: "1M" });
+	expect(agents.splitContext("GPT-5.5 (Codex)")).toEqual({ model: "GPT-5.5 (Codex)", context: null });
+	const parts = agents.lineParts({ model: "Claude Opus 5.5 (1M)", context: null, effort: "Xhigh", fast: "Fast" });
+	expect(agents.shedSteps(parts)).toEqual(["Claude Opus 5.5 (1M) · Xhigh · Fast", "Claude Opus 5.5 (1M) · Xhigh", "Claude Opus 5.5 · Xhigh"]);
+	expect(agents.shedSteps(agents.lineParts({ model: "Opus 5.5", context: null, effort: "High", fast: null }))).toEqual(["Opus 5.5 · High"]);
+});
+
+test("FitLine drops parts until the line fits its width, and says the whole line on hover", async () => {
+	const { FitLine } = await import("../src/components/AgentSwitcher");
+	// Seven pixels a character, in a line as wide as the test says.
+	let width = 200;
+	const proto = window.HTMLElement.prototype;
+	const was = { scroll: Object.getOwnPropertyDescriptor(proto, "scrollWidth"), client: Object.getOwnPropertyDescriptor(proto, "clientWidth") };
+	Object.defineProperty(proto, "scrollWidth", { configurable: true, get(this: HTMLElement) { return (this.textContent?.length ?? 0) * 7; } });
+	Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return width; } });
+	try {
+		const parts = agents.lineParts({ model: "Claude Opus 5.5 (1M)", context: null, effort: "Xhigh", fast: "Fast" });
+		const line = () => container.querySelector<HTMLElement>(".menu-row-under")!;
+		// Fast alone goes where that is enough.
+		await act(async () => root.render(<FitLine key="wide" parts={parts} />));
+		expect(line().textContent).toBe("Claude Opus 5.5 (1M) · Xhigh");
+		expect(line().title).toBe("Claude Opus 5.5 (1M) · Xhigh · Fast");
+		// Narrower, the context size goes too; what is left is cut by its ellipsis.
+		width = 120;
+		await act(async () => root.render(<FitLine key="narrow" parts={parts} />));
+		expect(line().textContent).toBe("Claude Opus 5.5 · Xhigh");
+	} finally {
+		if (was.scroll !== undefined) Object.defineProperty(proto, "scrollWidth", was.scroll);
+		else delete (proto as unknown as Record<string, unknown>)["scrollWidth"];
+		if (was.client !== undefined) Object.defineProperty(proto, "clientWidth", was.client);
+		else delete (proto as unknown as Record<string, unknown>)["clientWidth"];
+	}
+});

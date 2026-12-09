@@ -150,6 +150,9 @@ test("Change agent at the page's foot, after a hairline under the models, opens 
 	const row = flow.querySelector<HTMLButtonElement>("button.menu-row.model-change")!;
 	expect(row.textContent).toBe("Change agent");
 	expect(row.querySelector(".model-page-chevron")).not.toBeNull();
+	// Flush on the content edge with the hairline, the state line and the labels: no icon column to indent it.
+	expect(row.querySelector(".menu-row-icon")).toBeNull();
+	expect(row.firstElementChild?.className).toBe("menu-row-words");
 	// After the models, never above them.
 	expect(models().at(-1)!.compareDocumentPosition(flow) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	await act(async () => row.click());

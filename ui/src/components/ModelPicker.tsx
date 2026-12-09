@@ -480,8 +480,8 @@ export function ModelPage({
 							{/* Usage lives on the menu's main view; the page's foot changes the agent, where the breadcrumb goes too. */}
 							<div className="model-change-flow">
 								<hr className="menu-rule" />
+								{/* No icon column: its words stand on the content edge, with the hairline, the state line and the labels. */}
 								<button type="button" className="menu-row model-change" data-quiet="" onClick={onBack}>
-									<span className="menu-row-icon" />
 									<span className="menu-row-words">
 										<span className="menu-row-title">Change agent</span>
 									</span>

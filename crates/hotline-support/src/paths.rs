@@ -142,6 +142,20 @@ pub fn acp_started_path(root: &Path) -> PathBuf {
     root.join("cache").join("acp-started.json")
 }
 
+/// The teammates already told that their agent approves everything by its
+/// own settings, so it is said once and not at every start. Deleting it
+/// says it once more.
+pub fn approval_notices_path(root: &Path) -> PathBuf {
+    root.join("approval-notices.json")
+}
+
+/// The teammates moved from Cursor to Grok Build whose first Grok Build
+/// session has not opened yet: a JSON array of persona ids, written by the
+/// room file's migration and taken from at each one's first start.
+pub fn grok_build_moved_path(root: &Path) -> PathBuf {
+    root.join("grok-build-moved.json")
+}
+
 /// The models each ACP agent last reported on this machine, and when, so the
 /// picker can list them before a teammate runs on the agent. A cache.
 pub fn acp_models_path(root: &Path) -> PathBuf {

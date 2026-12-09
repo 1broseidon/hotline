@@ -323,6 +323,14 @@ impl Persona {
     /// `secrets` keeps its own.
     pub fn from_record(record: &serde_json::Value) -> serde_json::Result<Self> {
         let mut persona = Self::deserialize(record)?;
+        // A record written before Cursor became Grok Build, or by a client
+        // that still says `cursor`, is a Grok Build teammate.
+        if let Some((_, now)) = RENAMED_BACKENDS
+            .iter()
+            .find(|(was, _)| *was == persona.backend_id)
+        {
+            persona.backend_id = (*now).to_string();
+        }
         if persona.secrets.is_none()
             && let Some(names) = record.pointer("/computer/secrets")
         {
@@ -353,6 +361,12 @@ impl Persona {
             .collect()
     }
 }
+
+/// Backend ids that were renamed, `(was, is)`. Cursor became Grok Build on
+/// 2026-11-30 and its CLI merged into Grok Build's; `hotline-store` rewrites
+/// stored records once, and a record read before or after is read as the new
+/// id here.
+pub const RENAMED_BACKENDS: &[(&str, &str)] = &[("cursor", "grok-build")];
 
 /// The linked desktop a teammate lives on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

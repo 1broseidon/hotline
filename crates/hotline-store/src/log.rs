@@ -814,6 +814,78 @@ impl Log {
         record.sync_all()
     }
 
+    /// Cursor became Grok Build on 2026-11-30, and Cursor's CLI merged into
+    /// Grok Build's: a teammate stored on `cursor`, and a desk whose default
+    /// agent is `cursor`, are moved to `grok-build`, once, in the room file,
+    /// line for line, as [`Log::migrate_backend_id`] does. Everything else on
+    /// the record stays as it was: its model, effort and mode are tried on
+    /// Grok Build and any it does not offer falls to its own default, and its
+    /// Cursor session checkpoint is kept under `cursor`, where nothing reads
+    /// it, rather than handed to a CLI that did not issue it. Tapes are
+    /// history and keep the agent each chapter ran on. Runs at open; a desk
+    /// that never had Cursor writes only its marker.
+    pub fn migrate_grok_build(&self) -> io::Result<()> {
+        const NAME: &str = "backend-id-grok-build";
+        let mut cache = self.lock_cache();
+        let marker = self.root.join(".migrations");
+        let done = fs::read_to_string(&marker).unwrap_or_default();
+        if done.lines().any(|line| line == NAME) {
+            return Ok(());
+        }
+        cache.clear();
+        let file = room_path(&self.root);
+        match fs::read_to_string(&file) {
+            Ok(before) => {
+                let mut changed = false;
+                let mut moved: Vec<String> = Vec::new();
+                let lines: Vec<String> = before
+                    .lines()
+                    .map(|line| {
+                        let Ok(mut event) = serde_json::from_str::<Value>(line) else {
+                            return line.to_string();
+                        };
+                        if rename_renamed_backend(&mut event) {
+                            changed = true;
+                            if event["kind"] == "persona"
+                                && let Some(id) = event["id"].as_str()
+                                && !moved.iter().any(|one| one == id)
+                            {
+                                moved.push(id.to_string());
+                            }
+                            event.to_string()
+                        } else {
+                            line.to_string()
+                        }
+                    })
+                    .collect();
+                if changed {
+                    let mut after = lines.join("\n");
+                    if before.ends_with('\n') {
+                        after.push('\n');
+                    }
+                    // Who moved, for the one line each says at its first
+                    // Grok Build session when its model or effort did not
+                    // come along. Written before the room file, so a crash
+                    // between the two leaves a list and an unmoved file,
+                    // which the next open moves again.
+                    if !moved.is_empty() {
+                        hotline_support::credentials::atomic_write(
+                            &hotline_support::paths::grok_build_moved_path(&self.root),
+                            &serde_json::to_vec(&moved).map_err(io::Error::other)?,
+                        )?;
+                    }
+                    hotline_support::credentials::atomic_write(&file, after.as_bytes())?;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::create_dir_all(&self.root)?;
+        let mut record = OpenOptions::new().create(true).append(true).open(&marker)?;
+        writeln!(record, "{NAME}")?;
+        record.sync_all()
+    }
+
     /// Rewrites the file this stream is written to with its fold, and answers
     /// the epoch it rewrote. A tape's older segments are closed history and
     /// are left alone, duplicates and all.
@@ -1257,6 +1329,32 @@ fn rename_backend(event: &mut Value) -> bool {
     changed
 }
 
+/// A teammate's or the desk default's backend id, moved off one that was
+/// renamed ([`hotline_contract::RENAMED_BACKENDS`]). Session checkpoints are
+/// left under the id that issued them.
+fn rename_renamed_backend(event: &mut Value) -> bool {
+    let renamed = |value: &Value| {
+        hotline_contract::RENAMED_BACKENDS
+            .iter()
+            .find(|(was, _)| value == was)
+            .map(|(_, now)| Value::from(*now))
+    };
+    if event["kind"] == "persona"
+        && let Some(now) = renamed(&event["backendId"])
+    {
+        event["backendId"] = now;
+        return true;
+    }
+    if event["kind"] == "setting"
+        && event["id"] == "defaultBackendId"
+        && let Some(now) = renamed(&event["value"])
+    {
+        event["value"] = now;
+        return true;
+    }
+    false
+}
+
 /// One line is one event; a torn final line from an unclean exit is skipped.
 pub fn parse_lines(text: &str) -> impl Iterator<Item = Value> + '_ {
     text.lines()
@@ -1661,6 +1759,131 @@ mod tests {
         );
         // An empty directory is a finished migration too.
         scratch("rename-empty").migrate_backend_id().unwrap();
+    }
+
+    /// Cursor teammates as 0.51 stored them: the whole record, with the
+    /// model, effort and mode Cursor offered, and a Cursor session.
+    #[test]
+    fn cursor_teammates_and_the_default_move_to_grok_build_once() {
+        let log = scratch("grok-build");
+        let root = log.root().to_path_buf();
+        let room = root.join("room.jsonl");
+        let before = concat!(
+            r#"{"kind":"persona","id":"cy","name":"Cy","backendId":"cursor","modelId":"claude-opus-5-5","effortId":"high","modeId":"run-everything","goal":"use cursor","sessionCheckpoints":[{"backendId":"cursor","sessionId":"c-1"},{"backendId":"claude-acp","sessionId":"k-1"}],"createdAt":1,"updatedAt":2}"#,
+            "\n",
+            r#"{"kind":"persona","id":"gro","name":"Gro","backendId":"grok-build","modelId":"grok-4.7","sessionCheckpoints":[{"backendId":"grok-build","sessionId":"g-1"}],"createdAt":1,"updatedAt":2}"#,
+            "\n",
+            r#"{"kind":"persona","id":"ada","backendId":"claude-acp","goal":"not cursor","createdAt":1,"updatedAt":2}"#,
+            "\n",
+            r#"{"kind":"setting","id":"defaultBackendId","value":"cursor"}"#,
+            "\n",
+            r#"{"kind":"setting","id":"theme","value":"cursor"}"#,
+            "\n",
+            r#"{"kind":"persona","id":"torn","backendId":"cursor"#,
+        );
+        fs::write(&room, before).unwrap();
+        let tape = root.join("transcripts").join("cy.jsonl");
+        fs::create_dir_all(tape.parent().unwrap()).unwrap();
+        let chapter = concat!(
+            r#"{"kind":"chapter","id":"c1","ts":1,"backendId":"cursor"}"#,
+            "\n"
+        );
+        fs::write(&tape, chapter).unwrap();
+
+        log.migrate_grok_build().unwrap();
+
+        let after = fs::read_to_string(&room).unwrap();
+        let lines: Vec<&str> = after.lines().collect();
+        assert_eq!(lines.len(), 6, "line for line: {after}");
+        let cy: Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(cy["backendId"], "grok-build");
+        // Its choices ride along, to be tried on Grok Build.
+        assert_eq!(cy["modelId"], "claude-opus-5-5");
+        assert_eq!(cy["effortId"], "high");
+        assert_eq!(cy["modeId"], "run-everything");
+        assert_eq!(cy["goal"], "use cursor");
+        // Cursor's session stays Cursor's; nothing hands it to another CLI.
+        assert_eq!(
+            cy["sessionCheckpoints"],
+            serde_json::json!([{"backendId":"cursor","sessionId":"c-1"},{"backendId":"claude-acp","sessionId":"k-1"}])
+        );
+        assert_eq!(
+            lines[1],
+            before.lines().nth(1).unwrap(),
+            "a Grok Build teammate is untouched"
+        );
+        assert_eq!(lines[2], before.lines().nth(2).unwrap());
+        assert!(lines[3].contains(r#""value":"grok-build""#));
+        assert_eq!(
+            lines[4],
+            r#"{"kind":"setting","id":"theme","value":"cursor"}"#
+        );
+        assert_eq!(
+            lines[5], r#"{"kind":"persona","id":"torn","backendId":"cursor"#,
+            "a torn line stays torn"
+        );
+        assert!(!after.ends_with('\n'), "the file keeps its ending");
+        assert_eq!(
+            fs::read_to_string(&tape).unwrap(),
+            chapter,
+            "history is not rewritten"
+        );
+        assert_eq!(log.load(&StreamId::Room)[0]["backendId"], "grok-build");
+        // Who moved, for the one line at each one's first Grok Build session.
+        let moved: Vec<String> = serde_json::from_slice(
+            &fs::read(hotline_support::paths::grok_build_moved_path(&root)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(moved, ["cy"]);
+
+        // Once: a record that says `cursor` later is not the migrator's.
+        fs::write(
+            &room,
+            concat!(r#"{"kind":"persona","id":"cy","backendId":"cursor"}"#, "\n"),
+        )
+        .unwrap();
+        Log::open(&root).migrate_grok_build().unwrap();
+        assert!(
+            fs::read_to_string(&room)
+                .unwrap()
+                .contains(r#""backendId":"cursor""#)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(".migrations")).unwrap(),
+            "backend-id-grok-build\n"
+        );
+    }
+
+    /// A desk that never ran Cursor, or has no room yet, only records the pass.
+    #[test]
+    fn a_desk_that_never_had_cursor_is_left_as_it_was() {
+        let log = scratch("grok-build-none");
+        let root = log.root().to_path_buf();
+        log.migrate_grok_build().unwrap();
+        assert!(!root.join("room.jsonl").exists());
+        let room = root.join("room.jsonl");
+        let line = concat!(
+            r#"{"kind":"persona","id":"ada","backendId":"claude-acp"}"#,
+            "\n"
+        );
+        let other = scratch("grok-build-other");
+        let other_room = other.root().join("room.jsonl");
+        fs::write(&other_room, line).unwrap();
+        let written = fs::metadata(&other_room).unwrap().modified().unwrap();
+        other.migrate_grok_build().unwrap();
+        assert_eq!(fs::read_to_string(&other_room).unwrap(), line);
+        assert_eq!(
+            fs::metadata(&other_room).unwrap().modified().unwrap(),
+            written
+        );
+        assert!(
+            fs::read_to_string(other.root().join(".migrations"))
+                .unwrap()
+                .contains("backend-id-grok-build")
+        );
+        assert!(!room.exists());
+        assert!(!hotline_support::paths::grok_build_moved_path(other.root()).exists());
+        assert!(!hotline_support::paths::grok_build_moved_path(&root).exists());
     }
 
     /// A room moved over from Toad 0.13: its records say `toad`, and 0.14.0's
